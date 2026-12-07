@@ -161,6 +161,9 @@ impl LayoutTree {
                     }
                     frame.nodes.push(fresh);
                     frame.behaviour.push(Rc::clone(&ex.behaviour));
+                    if ex.behaviour.handlers.window_key.is_some() {
+                        frame.window_keys.push(index);
+                    }
                     if spans {
                         locate_spans(frame, index, text);
                     }
@@ -209,6 +212,16 @@ impl LayoutTree {
                             }
                         }
                         let handles = b.scroll.is_some() != ex.behaviour.scroll.is_some();
+                        let window_key = ex.behaviour.handlers.window_key.is_some();
+                        if b.handlers.window_key.is_some() != window_key {
+                            match (frame.window_keys.binary_search(&index), window_key) {
+                                (Ok(at), false) => {
+                                    frame.window_keys.remove(at);
+                                }
+                                (Err(at), true) => frame.window_keys.insert(at, index),
+                                _ => {}
+                            }
+                        }
                         *b = Rc::clone(&ex.behaviour);
                         if !changed {
                             frame.changes.log.push(Changed {

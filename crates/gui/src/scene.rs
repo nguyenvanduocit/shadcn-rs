@@ -847,8 +847,8 @@ gui_api! {
     pub struct GroupTransform {
         /// Pivot for the transform in group coordinates.
         pub origin: (f32, f32),
-        /// Uniform scale factor around the pivot.
-        pub scale: f32,
+        /// Local X and Y scale factors around the pivot.
+        pub scale: (f32, f32),
         /// Degrees, clockwise.
         pub rotate: f32,
     }
@@ -873,8 +873,8 @@ impl GroupTransform {
             return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         }
         let (sin, cos) = self.rotate.to_radians().sin_cos();
-        let k = self.scale;
-        let (a, b, c, d) = (cos * k, sin * k, -sin * k, cos * k);
+        let (x, y) = self.scale;
+        let (a, b, c, d) = (cos * x, sin * x, -sin * y, cos * y);
         let (ox, oy) = self.origin;
         [a, b, c, d, ox - (a * ox + c * oy), oy - (b * ox + d * oy)]
     }

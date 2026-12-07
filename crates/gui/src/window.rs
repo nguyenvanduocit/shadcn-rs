@@ -34,8 +34,9 @@ use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::WindowEvent;
+use winit::event::{DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{NativeKeyCode, PhysicalKey};
 use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clock;
@@ -66,8 +67,8 @@ pub enum Input {
     },
     /// The pointer left the window and no longer designates a hovered node.
     PointerLeft,
-    /// The window lost the keyboard focus: every pointer down is cancelled,
-    /// as Chrome sends `pointercancel` and `lostpointercapture` then.
+    /// The window lost keyboard focus. Held keys release in press order,
+    /// then the window cancels its pointer captures.
     Blur,
     /// The primary pointer button was pressed at this position.
     MouseDown {
@@ -118,12 +119,10 @@ pub enum Input {
         /// is there.
         target: Option<crate::compositor::HitTarget>,
     },
-    /// Deliver a keyboard event to the focused target.
+    /// Deliver a key press (including auto-repeat) to the focused target.
     Key(KeyEvent),
-    /// A key held down, sent again by the platform: a key press, but Space
-    /// presses the focused control once per press (a browser activates a
-    /// button on Space's release), so holding it toggles nothing again.
-    KeyRepeat(KeyEvent),
+    /// Release a held key through the focused path and then the layer floor.
+    KeyUp(KeyEvent),
     /// A finger or a pen touched, moved, lifted or was taken away.
     Touch(TouchEvent),
     /// An input method composed or committed text.
@@ -1369,12 +1368,41 @@ struct WindowState {
 }
 
 /// The platform thread's side of the window.
+/// Match native releases before the ordered stream records their logical keys.
+/// A modifier or layout change can change winit's logical value mid-press.
+#[derive(Default)]
+pub(crate) struct NativeKeyPairs(foldhash::HashMap<(DeviceId, PhysicalKey), crate::events::Key>);
+
+impl NativeKeyPairs {
+    pub(crate) fn pair(&mut self, physical: (DeviceId, PhysicalKey), event: &mut input_log::Event) {
+        if physical.1 == PhysicalKey::Unidentified(NativeKeyCode::Unidentified) {
+            return;
+        }
+        match event {
+            input_log::Event::Key { key, repeat: false, .. } => {
+                self.0.entry(physical).or_insert_with(|| key.clone());
+            }
+            input_log::Event::KeyUp { key } => {
+                if let Some(pressed) = self.0.remove(&physical) {
+                    *key = pressed;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 struct Platform {
     title: String,
     start: Option<Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>>,
     state: Option<WindowState>,
     /// The pointer and the modifiers, which input is routed with.
     router: Router,
+    key_pairs: NativeKeyPairs,
     /// An input log is recorded (`GUI_RECORD_INPUT`): the render thread
     /// writes it, each event in the order it takes them (ADR-0033), and
     /// each is sent to it with what it routes.
@@ -1429,6 +1457,7 @@ pub(crate) fn run_field(
         start: Some(Box::new(start)),
         state: None,
         router: Router::default(),
+        key_pairs: NativeKeyPairs::default(),
         recording: false,
         field,
         ime: None,
@@ -2060,9 +2089,10 @@ impl ApplicationHandler<UserEvent> for Platform {
                 if focused {
                     self.tell(Said::Focused);
                 }
-                // Losing focus loses the pointers' capture: what they held
-                // is cancelled, in order with the input before it.
+                // Losing focus releases held keys and cancels pointers,
+                // in order with the input before it.
                 if !focused {
+                    self.key_pairs.clear();
                     self.forward(input_log::Event::Blur, Instant::now());
                 }
                 self.follow_chrome();
@@ -2090,7 +2120,14 @@ impl ApplicationHandler<UserEvent> for Platform {
             // A scroll event winit made: where the window's scroll tap
             // takes them (macOS), winit makes none.
             event => {
-                if let Some(input) = input_log::from_winit(event, scale) {
+                let physical = match &event {
+                    WindowEvent::KeyboardInput { device_id, event, .. } => Some((*device_id, event.physical_key)),
+                    _ => None,
+                };
+                if let Some(mut input) = input_log::from_winit(event, scale) {
+                    if let Some(physical) = physical {
+                        self.key_pairs.pair(physical, &mut input);
+                    }
                     self.forward(input, Instant::now());
                 }
             }
@@ -2541,6 +2578,8 @@ mod tests {
             if let Ok(log) = input_log::InputLog::parse(&text)
                 && log.events.len() == 2
             {
+                assert_eq!(text.lines().next(), Some("gui-input-log 3"));
+                assert!(log.field.is_none(), "a standalone recording has no field metadata");
                 break log;
             }
             assert!(Instant::now() < until, "the log has both: {text}");

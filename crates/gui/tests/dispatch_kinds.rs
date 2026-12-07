@@ -9,7 +9,7 @@
 //!   ring, the cursor, the pointer, and where the scroll containers are.
 //!
 //! The kinds: handlers of every [`gui::Div`] registration (hover, pointer
-//! move, press, click, release, secondary click, drag, key down, the
+//! move, press, click, release, secondary click, drag, key down and up, the
 //! window's keys, key repeat, wheel, touch, long press, focus on press,
 //! press focuses, IME preedit and commit, measured, stage), a span's
 //! click, a layer's dismiss answer (a press outside, Escape, a scroll,
@@ -130,6 +130,7 @@ enum Step {
     Up(f32, f32),
     Secondary(f32, f32),
     Key(NamedKey),
+    KeyUp(NamedKey),
     Repeat(NamedKey),
     Leave,
     Wheel(f32, f32, f32),
@@ -191,6 +192,8 @@ const SCRIPT: &[Step] = &[
     Step::LongPress(20., 20.),
     Step::Act(accesskit::Action::Click, "A"),
     Step::Act(accesskit::Action::Focus, "B"),
+    Step::Key(NamedKey::F1),
+    Step::KeyUp(NamedKey::F1),
     Step::Act(accesskit::Action::ScrollIntoView, "far"),
     Step::Link,
     Step::Shift(true),
@@ -293,6 +296,10 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                 .on_secondary_click(move |_| call("B", "secondary_click", ""))
                 .on_key_down(move |k| {
                     call("B", "key_down", format!("{:?}", k.key));
+                    false
+                })
+                .on_key_up(move |k| {
+                    call("B", "key_up", format!("{:?}", k.key));
                     false
                 })
                 .on_ime(move |e| {
@@ -581,7 +588,12 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
             },
         ),
         Step::Key(k) => send(s, path, Input::Key(key(k))),
-        Step::Repeat(k) => send(s, path, Input::KeyRepeat(key(k))),
+        Step::KeyUp(k) => send(s, path, Input::KeyUp(key(k))),
+        Step::Repeat(k) => {
+            let mut ev = key(k);
+            ev.repeat = true;
+            send(s, path, Input::Key(ev));
+        }
         Step::Leave => send(s, path, Input::PointerLeft),
         Step::Wheel(x, y, dy) => {
             send(s, path, Input::PointerMoved { x, y });
@@ -668,13 +680,14 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
 /// Run `step` as a devtools session's command where one sends it (a
 /// pointer's moves, presses and releases, a secondary press, keys, the
 /// wheel, a screen reader's click and focus); the rest (touch, IME, key
-/// repeat, scroll into view, a step of state) by the session's scenario.
+/// release and repeat, scroll into view, a step of state) by the session's scenario.
 fn devtools(session: &mut gui::devtools::Session, step: Step, cx: &Ctx) {
     let at = |x: f32, y: f32| format!("{x},{y}");
     let named = |k: NamedKey| match k {
         NamedKey::Tab => "tab",
         NamedKey::Escape => "esc",
         NamedKey::Enter => "enter",
+        NamedKey::F1 => "f1",
         _ => "down",
     };
     let line = match step {
@@ -848,6 +861,7 @@ const KINDS: &[&str] = &[
     "secondary_click",
     "drag",
     "key_down",
+    "key_up",
     "window_key",
     "wheel",
     "touch",
@@ -949,6 +963,7 @@ const fn case(site: Site) -> &'static str {
         Site::Measured => "measured",
         Site::Drag => "drag",
         Site::KeyDown => "key_down",
+        Site::KeyUp => "key_up",
         Site::WindowKey => "window_key",
         Site::SecondaryClick => "secondary_click",
         Site::Hover => "hover",
@@ -1090,6 +1105,11 @@ const CATCHES: &[(&str, usize, &str)] = &[
         "testing.rs",
         2,
         "the seeded test harness: names the seed of a failing run, then lets it fail",
+    ),
+    (
+        "testing/input_events.rs",
+        5,
+        "unit fixtures: verify panics reach the caller after input releases and modifier restoration",
     ),
     (
         "holder.rs",

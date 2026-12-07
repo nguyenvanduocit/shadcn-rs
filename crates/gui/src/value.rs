@@ -631,6 +631,10 @@ pub enum Field {
     Rotate,
     /// Binding slot written by [`Styled::scale`](crate::styled::Styled::scale).
     Scale,
+    /// Binding slot for the horizontal scale factor.
+    ScaleX,
+    /// Binding slot for the vertical scale factor.
+    ScaleY,
     /// Binding slot written by [`Styled::translate_x`](crate::styled::Styled::translate_x).
     TranslateX,
     /// Binding slot written by [`Styled::translate_y`](crate::styled::Styled::translate_y).
@@ -781,6 +785,8 @@ impl Field {
             Self::Opacity => 1 << 63,
             Self::Rotate => 1 << 64,
             Self::Scale => 1 << 65,
+            Self::ScaleX => 1 << 106,
+            Self::ScaleY => 1 << 107,
             Self::TranslateX => 1 << 66,
             Self::TranslateY => 1 << 67,
             Self::Origin => 1 << 68,
@@ -1506,6 +1512,8 @@ mod tests {
         Opacity,
         Rotate,
         Scale,
+        ScaleX,
+        ScaleY,
         TranslateX,
         TranslateY,
         Origin,

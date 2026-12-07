@@ -242,6 +242,10 @@ macro_rules! properties {
         rotate: f32 [Rotate] => |s, v| s.transform.rotate = v;
         /// Scale the node's painting about its origin (`1.0` as laid out).
         scale: f32 [Scale] => |s, v| s.transform.scale = v;
+        /// Scale the painting along its local X axis about the origin.
+        scale_x: f32 [ScaleX] => |s, v| s.transform.scale_x = v;
+        /// Scale the painting along its local Y axis about the origin.
+        scale_y: f32 [ScaleY] => |s, v| s.transform.scale_y = v;
         /// Move the node: a fraction of its own width plus pixels.
         translate_x: Calc [TranslateX] => |s, v| s.transform.translate[0] = v;
         translate_y: Calc [TranslateY] => |s, v| s.transform.translate[1] = v;

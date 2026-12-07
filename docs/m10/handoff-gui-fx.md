@@ -44,3 +44,29 @@ Write a short report and add an "r1" section here:
 - the measure lines;
 - the check.sh result;
 - the consumer follow-ups.
+
+## r1
+
+- **457.** `ScrollHandle::scroll_to_smooth` uses a 250 ms ease-out on the exact scroll grid. The presenting window samples its active scrolls before layout. A second smooth request starts from the current offset, an instant write or user scroll takes over, and a shrink clamps the destination while preserving the deadline. Unmount and close stop the run. Reduced motion jumps. The existing keyboard writes still use the instant path.
+- **424.** `scale_x` and `scale_y` compose with uniform scale and rotation and use the existing compositor transition path. Paint, hit testing and AccessKit use the shared affine matrix. AccessKit resends only the node that owns the changed transform.
+- **Red before.** All seven scroll tests failed against the instant-write baseline. The seeded referee first saw 1148 px where it expected 604.60114 px. The scale test accepted two clicks with uniform scaling where it expected one. The old accessibility bridge emitted an empty delta after the transform changed.
+- **Focused verification.** 9 passed plain and 9 passed with `GUI_COLD_CHECK=1`. The seeded referee checked 192 frame steps over 8 seeds. The transition start ran one binding and zero layout algorithms.
+- **Scoped check.** The final `tools/check.sh` retry passed, including all-target GUI Clippy with `-D warnings` and the scoreboard ratchets. The scoreboard warned that open engine debt rose from 20 to 29 and showed no Vega verdict file. The original run ran out of disk space. The first retry encountered an unused lint expectation in the shared input-events fixture, which was removed before the final run.
+- **Consumer follow-ups.** Use smooth pointer-driven jumps in chatcn research-report and document-viewer. Use `scale_x` for the timeline fill in chatcn runs/computer_view.
+
+```text
+AXIS_SCALE-MEASURE playback: setups 0 unmounts 0 bindings 0 measures 0 placements 0
+```
+
+Shared-file edits are `app.rs:434` and `app.rs:1230` for close and frame sampling, `interact.rs:7591` and `interact.rs:7592` for the uniform-scale fixture, `interact/shown.rs:272` for the laid matrix, and `testing/motion_check.rs:151` for the existing scale probe.
+
+Files changed under `crates/gui/src/` are `access.rs`, `app.rs`, `compositor/mod.rs`, `focus.rs`, `gpu/clips.rs`, `gpu/frame.rs`, `gpu/tests.rs`, `interact.rs`, `interact/shown.rs`, `motion.rs`, `motion/referee.rs`, `paint.rs`, `scene.rs`, `scroll.rs`, `style.rs`, `styled.rs`, `testing/motion_check.rs`, and `value.rs`. Docs changed are `docs/api/gui.txt`, `docs/research-2026-12-07-gui-fx.md`, and this handoff.
+
+## r2
+
+- **Late scroll requests.** Both scroll commands check the handle's attachment and the owning window's lifetime before any write. The mount registry retires the attachment when the frame loses or replaces it. On the red run, a write from another window changed the closed scroller's offset from 322.56 px to 900 px for smooth and 750 px for instant.
+- **Unmount ordering.** The first layout pass reconciles the current mounts before playback samples the presentation clock. Layout hooks see the sampled positions after placement. On the red run, the unmount frame advanced from 322.56 px to 522.24 px, and late writes made the retained handle remount at 750 px.
+- **Accessibility during scale transitions.** AccessKit uses the compositor curve's destination for the painted transform. The rotated, non-uniform parent regression checks the destination during flight, one delta on retarget, and agreement between AccessKit, hit testing and pixels at rest. The old bridge failed the destination check as soon as the transition started.
+- **Seeded referees.** The scroll referee now also varies unmount and close timestamps and checks that retained handles reject late writes. The axis-scale referee varies retarget time and both targets, and checks the accessibility delta and presented geometry. All three focused regressions failed plain and cold before the fixes.
+- **Focused verification.** 13 passed plain and 13 passed with `GUI_COLD_CHECK=1`. Axis-scale playback still recorded zero setups, unmounts, binding runs, measures and placements.
+- **Scoped check.** `tools/check.sh` passed, including all-target GUI Clippy and the scoreboard ratchets. The scoreboard retained the engine-debt warning and showed no Vega verdict file.

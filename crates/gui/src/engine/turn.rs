@@ -293,6 +293,8 @@ sites! {
     Drag,
     /// A key down while focus is inside a node.
     KeyDown,
+    /// A key release while focus is inside a node.
+    KeyUp,
     /// A key down in the window no node took.
     WindowKey,
     /// A secondary click.
@@ -389,6 +391,7 @@ impl Site {
             | Self::MouseDown
             | Self::Drag
             | Self::KeyDown
+            | Self::KeyUp
             | Self::WindowKey
             | Self::SecondaryClick
             | Self::Hover

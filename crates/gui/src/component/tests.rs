@@ -695,6 +695,7 @@ fn handlers_given_to_one_node_add_up_by_their_rules() {
     }
     let key = |named| KeyEvent {
         key: crate::events::Key::Named(named),
+        repeat: false,
         text: None,
         modifiers: Modifiers::default(),
     };

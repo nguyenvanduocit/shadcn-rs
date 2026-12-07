@@ -5686,8 +5686,9 @@ fn past_the_last_recovery_a_drag_a_key_and_a_wheel_go_on_with_no_grant() {
     );
     w.input(Input::MouseUp { x: 40.0, y: 30.0 });
     assert!(heard(&|h| matches!(h, Heard::Click(_))).is_some(), "the click");
-    w.input(Input::KeyRepeat(KeyEvent {
+    w.input(Input::Key(KeyEvent {
         key: Key::Named(NamedKey::ArrowDown),
+        repeat: true,
         text: None,
         modifiers: Modifiers::default(),
     }));

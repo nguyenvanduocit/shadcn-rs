@@ -61,6 +61,7 @@ pub struct Handlers {
     pub(crate) mouse_down: Option<Handler<ClickEvent>>,
     pub(crate) drag: Option<Handler<DragEvent>>,
     pub(crate) key_down: Option<KeyHandler>,
+    pub(crate) key_up: Option<KeyHandler>,
     /// Told each key nothing on the focused node's way up took, wherever
     /// focus is ([`Div::on_window_key`]).
     pub(crate) window_key: Option<KeyHandler>,
@@ -2137,6 +2138,23 @@ impl<K> Node<K> {
             },
         );
         self.common.handlers.key_down = Some(or_consumed(self.common.handlers.key_down.take(), f));
+        self
+    }
+
+    /// Called on release of a held key, along the current focused path and
+    /// then the active layer's floor. Return `true` to stop propagation.
+    /// Losing window focus releases its held keys in press order.
+    #[must_use]
+    pub fn on_key_up(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
+        let f = self.answered(
+            Site::KeyUp,
+            f,
+            InFork::Refuse {
+                site: "on_key_up",
+                inert: true,
+            },
+        );
+        self.common.handlers.key_up = Some(or_consumed(self.common.handlers.key_up.take(), f));
         self
     }
 

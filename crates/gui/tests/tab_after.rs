@@ -513,3 +513,140 @@ fn seeded_dispatch_follows_carriers_across_presence_edits() {
         }
     }
 }
+
+#[test]
+fn seeded_dispatch_matches_the_keyboard_model() {
+    use std::cell::{Cell, RefCell};
+    use std::panic::{AssertUnwindSafe, catch_unwind, panic_any};
+    use std::rc::Rc;
+
+    use gui::events::{Key, KeyEvent};
+    use gui::testing::{Rng, run_seeded};
+    use gui::window::Input;
+
+    run_seeded(4, &[], |seed| {
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let fail_repeat = Rc::new(Cell::new(false));
+        let active = Signal::new(false);
+        let mut s = Scenario::measuring(
+            {
+                let hits = hits.clone();
+                let fail_repeat = fail_repeat.clone();
+                move || {
+                    let release = hits.clone();
+                    div()
+                        .on_key_down(move |ev| {
+                            if ev.repeat && fail_repeat.replace(false) {
+                                panic_any("generated repeat panic");
+                            }
+                            false
+                        })
+                        .on_key_up(move |ev| {
+                            release
+                                .borrow_mut()
+                                .push((true, ev.key.clone(), ev.modifiers, ev.repeat));
+                            true
+                        })
+                        .child(gui::component::dynamic_view(
+                            move || active.get(),
+                            move |&active| {
+                                let hits = hits.clone();
+                                let node = div();
+                                if active {
+                                    node.on_window_key(move |ev| {
+                                        hits.borrow_mut().push((false, ev.key.clone(), ev.modifiers, ev.repeat));
+                                        true
+                                    })
+                                } else {
+                                    node
+                                }
+                            },
+                        ))
+                }
+            },
+            120,
+            100,
+            1.0,
+        )
+        .expect("scenario");
+        s.settle().expect("initial frame");
+
+        let mut rng = Rng::new(seed);
+        let keys = [NamedKey::F1, NamedKey::F2];
+        // Model each key as either absent or stamped with its first press.
+        let mut pressed_at = [None; 2];
+        let mut listening = false;
+        let mut modifiers = Modifiers::default();
+        for step in 0..48 {
+            let [first, second] = &mut pressed_at;
+            let [a, b] = keys;
+            let (named, stamp) = if rng.below(2) == 1 { (b, second) } else { (a, first) };
+            let key = Key::Named(named);
+            let mut expected = Vec::new();
+            let op = rng.below(8);
+            match op {
+                0 | 1 => {
+                    let repeat = op == 1;
+                    if !repeat {
+                        stamp.get_or_insert(step);
+                    }
+                    if listening {
+                        expected.push((false, key.clone(), modifiers, repeat));
+                    }
+                    let mut ev = KeyEvent::for_test(key, None, modifiers);
+                    ev.repeat = repeat;
+                    s.send(Input::Key(ev));
+                }
+                2 => {
+                    if stamp.take().is_some() {
+                        expected.push((true, key, modifiers, false));
+                    }
+                    s.key_up(named);
+                }
+                3 => {
+                    let mut ordered: Vec<_> = pressed_at
+                        .iter()
+                        .zip(keys)
+                        .filter_map(|(&stamp, k)| stamp.map(|stamp| (stamp, k)))
+                        .collect();
+                    ordered.sort_unstable_by_key(|&(stamp, _)| stamp);
+                    expected.extend(
+                        ordered
+                            .into_iter()
+                            .map(|(_, k)| (true, Key::Named(k), modifiers, false)),
+                    );
+                    pressed_at.fill(None);
+                    s.send(Input::Blur);
+                }
+                4 | 5 => {
+                    modifiers = Modifiers::default().shift(op == 4).control(op == 5);
+                    s.send(Input::Modifiers(modifiers));
+                }
+                6 => {
+                    listening = !listening;
+                    s.act("toggle listener registration", || active.set(listening));
+                }
+                _ => {
+                    let fail = rng.below(2) == 1;
+                    fail_repeat.set(fail);
+                    if listening {
+                        expected.push((false, key.clone(), modifiers, false));
+                        for _ in 0..if fail { 1 } else { 2 } {
+                            expected.push((false, key.clone(), modifiers, true));
+                        }
+                    }
+                    expected.push((true, key, modifiers, false));
+                    stamp.take();
+                    let result = catch_unwind(AssertUnwindSafe(|| s.hold(named, 2)));
+                    assert_eq!(result.is_err(), fail, "step {step}, hold panic");
+                }
+            }
+            s.settle().expect("frame after generated input");
+            assert_eq!(
+                std::mem::take(&mut *hits.borrow_mut()),
+                expected,
+                "step {step}, op {op}"
+            );
+        }
+    });
+}

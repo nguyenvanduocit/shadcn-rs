@@ -109,6 +109,8 @@ pub struct WheelEvent {
     pub dy: f32,
     /// Window bounds of the receiving node.
     pub bounds: Bounds,
+    /// Modifier keys held when the wheel arrived.
+    pub modifiers: Modifiers,
 }
 
 /// Where a drag is: it starts, moves, and then ends or is cancelled, once.
@@ -224,16 +226,18 @@ pub struct TouchEvent {
     pub y: f32,
 }
 
-/// A key press.
+/// A key press or release.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct KeyEvent {
     /// Logical key reported by the platform.
     pub key: Key,
-    /// The text the key types, if any.
+    /// Text typed by the press, if any. A release has no text.
     pub text: Option<String>,
     /// Modifier keys held when the event arrived.
     pub modifiers: Modifiers,
+    /// Whether the platform repeated a held press.
+    pub repeat: bool,
 }
 
 /// What an input method does to the focused text input (winit's `Ime`).
@@ -260,7 +264,12 @@ impl KeyEvent {
     #[cfg(any(test, feature = "testing"))]
     #[must_use]
     pub fn for_test(key: Key, text: Option<String>, modifiers: Modifiers) -> Self {
-        Self { key, text, modifiers }
+        Self {
+            key,
+            text,
+            modifiers,
+            repeat: false,
+        }
     }
 
     /// Whether this is the named key `k`.

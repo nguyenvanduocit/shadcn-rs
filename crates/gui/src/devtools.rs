@@ -620,6 +620,7 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 let s = c.to_string();
                 let out = target.send(Input::Key(KeyEvent {
                     key: Key::Character(s.as_str().into()),
+                    repeat: false,
                     text: Some(s),
                     modifiers: Modifiers::default(),
                 }));
@@ -764,6 +765,7 @@ fn key_event(chord: &str) -> Result<KeyEvent, String> {
         let text = (named == NamedKey::Space).then(|| " ".to_owned());
         return Ok(KeyEvent {
             key: Key::Named(named),
+            repeat: false,
             text,
             modifiers,
         });
@@ -772,6 +774,7 @@ fn key_event(chord: &str) -> Result<KeyEvent, String> {
     match (chars.next(), chars.next()) {
         (Some(c), None) => Ok(KeyEvent {
             key: Key::Character(c.to_string().as_str().into()),
+            repeat: false,
             text: Some(c.to_string()),
             modifiers,
         }),

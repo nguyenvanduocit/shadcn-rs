@@ -15,7 +15,7 @@
 //! written by hand:
 //!
 //! ```text
-//! gui-input-log 2
+//! gui-input-log 3
 //! platform macos
 //! window 480 320 2
 //! source synthesized from ...
@@ -33,7 +33,8 @@
 //!   from (`source` lines join with a space, their text as it stands;
 //!   `source-quoted "…"`, as a source of several lines or with edge spaces
 //!   is written, is its text exactly, after a line break). Lines starting
-//!   with `#` are comments, anywhere.
+//!   with `#` are comments, anywhere. An explicit empty field record has
+//!   a `field` line.
 //! - An event line starts with its time, milliseconds since recording
 //!   began (written to the nanosecond: a gesture's resampling and its
 //!   fling read event times, so a rounded time replays to another
@@ -53,6 +54,7 @@
 //!     key pressed, its logical key and the text it types, the key one of
 //!     `named <Name>` (every winit named key, by its name), `char <text>`,
 //!     `dead "<char>"|none`, `native unidentified|<kind> <code>`;
+//!   - `keyup <key>`: a release of that logical key;
 //!   - `preedit <text> <start> <end>` or `preedit <text> -`, `commit <text>`:
 //!     the input method;
 //!   - `act <action> <node> <tree> [data]`: an assistive technology's
@@ -103,7 +105,7 @@ use crate::layer::{PointerButton, PointerKind};
 use crate::window::Input;
 
 /// The log format's version, the header's first line.
-const MAGIC: &str = "gui-input-log 2";
+const V2_MAGIC: &str = "gui-input-log 2";
 pub(crate) const FIELD_MAGIC: &str = "gui-input-log 3";
 
 /// A wheel phase's name in the log, and back.
@@ -126,7 +128,7 @@ pub enum Event {
     Moved(f32, f32),
     /// Pointer left the window.
     Left,
-    /// The window lost the keyboard focus: the pointers down are cancelled.
+    /// The window lost keyboard focus: held keys release, then pointers cancel.
     Blur,
     /// The primary button went down (`true`) or up, where the pointer is.
     Primary(bool),
@@ -151,6 +153,11 @@ pub enum Event {
         text: Option<String>,
         /// The platform sent it again for a key held down.
         repeat: bool,
+    },
+    /// A previously pressed logical key was released.
+    KeyUp {
+        /// Logical key released.
+        key: Key,
     },
     /// The input method composes.
     Preedit(Preedit),
@@ -452,7 +459,7 @@ impl InputLog {
             .map(|(i, l)| (i.saturating_add(1), l.trim()))
             .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
         let mut field = match lines.next() {
-            Some((_, MAGIC)) => None,
+            Some((_, V2_MAGIC)) => None,
             Some((_, FIELD_MAGIC)) => Some(FieldFacts::default()),
             _ => return Err("not a version 2 or 3 input log".to_owned()),
         };
@@ -464,6 +471,7 @@ impl InputLog {
         };
         let mut events = Vec::new();
         let mut observed = Vec::new();
+        let mut explicit_field = false;
         for (n, line) in lines {
             let fail = |why: &str| format!("line {n}: {why}: {line:?}");
             let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -537,6 +545,7 @@ impl InputLog {
                 "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" if let Some(facts) = &mut field => {
                     facts.header.push(line.to_owned());
                 }
+                "field" if rest.is_empty() && field.is_some() => explicit_field = true,
                 "end"
                     if rest == "clean"
                         && let Some(facts) = &mut field =>
@@ -568,7 +577,7 @@ impl InputLog {
             header,
             events,
             observed,
-            field,
+            field: field.filter(|facts| explicit_field || *facts != FieldFacts::default()),
         })
     }
 
@@ -576,9 +585,13 @@ impl InputLog {
     #[must_use]
     #[cfg(any(test, feature = "testing"))]
     pub fn write(&self) -> String {
-        let magic = if self.field.is_some() { FIELD_MAGIC } else { MAGIC };
-        let mut out = header_text(&self.header, magic);
+        let mut out = header_text(&self.header, FIELD_MAGIC);
         if let Some(field) = &self.field {
+            // Real recordings carry field facts. Mark an explicitly empty
+            // field log so it still round-trips as distinct from a plain log.
+            if *field == FieldFacts::default() {
+                out.push_str("field\n");
+            }
             for fact in &field.header {
                 out.push_str(fact);
                 out.push('\n');
@@ -770,6 +783,7 @@ fn event_line(at: f64, event: &Event) -> String {
                 s.push_str(&quote(t));
             }
         }
+        Event::KeyUp { key } => s.push_str(&format!("keyup {}", key_text(key))),
         Event::Preedit(p) => {
             s.push_str(&format!("preedit {}", quote(&p.text)));
             match p.cursor {
@@ -1134,6 +1148,13 @@ fn parse_event(rest: &str) -> Result<Event, String> {
                 text,
                 repeat: *verb == "repeat",
             }
+        }
+        ["keyup", rest @ ..] => {
+            let (key, suffix) = parse_key(rest)?;
+            if !suffix.is_empty() {
+                return Err("a key release has no text".to_owned());
+            }
+            Event::KeyUp { key }
         }
         ["preedit", text, "-"] => Event::Preedit(Preedit {
             text: (*text).to_owned(),
@@ -1666,10 +1687,13 @@ pub fn from_winit(event: winit::event::WindowEvent, scale: f32) -> Option<Event>
                 command: s.contains(ModifiersState::SUPER),
             })
         }
-        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => Event::Key {
-            key: event.logical_key,
-            text: event.text.map(|t| t.to_string()),
-            repeat: event.repeat,
+        WindowEvent::KeyboardInput { event, .. } => match event.state {
+            ElementState::Pressed => Event::Key {
+                key: event.logical_key,
+                text: event.text.map(|t| t.to_string()),
+                repeat: event.repeat,
+            },
+            ElementState::Released => Event::KeyUp { key: event.logical_key },
         },
         WindowEvent::Ime(Ime::Preedit(text, cursor)) => Event::Preedit(Preedit { text, cursor }),
         WindowEvent::Ime(Ime::Commit(text)) => Event::Commit(text),
@@ -1788,14 +1812,18 @@ impl Router {
                 self.modifiers = m;
                 Input::Modifiers(m)
             }
-            Event::Key { key, text, repeat } => {
-                let ev = KeyEvent {
-                    key,
-                    text,
-                    modifiers: self.modifiers,
-                };
-                if repeat { Input::KeyRepeat(ev) } else { Input::Key(ev) }
-            }
+            Event::Key { key, text, repeat } => Input::Key(KeyEvent {
+                key,
+                text,
+                modifiers: self.modifiers,
+                repeat,
+            }),
+            Event::KeyUp { key } => Input::KeyUp(KeyEvent {
+                key,
+                text: None,
+                modifiers: self.modifiers,
+                repeat: false,
+            }),
             Event::Preedit(p) => Input::Ime(ImeEvent::Preedit(p)),
             Event::Commit(t) => Input::Ime(ImeEvent::Commit(t)),
             Event::Act(r) => Input::Act(r),
@@ -1881,20 +1909,25 @@ fn mask(s: &str) -> String {
     s.chars().map(substitute).collect()
 }
 
+fn redact_key(key: &mut Key) {
+    match key {
+        Key::Character(chars) | Key::Unidentified(NativeKey::Web(chars)) => {
+            *chars = mask(chars).as_str().into();
+        }
+        Key::Dead(Some(c)) => *c = substitute(*c),
+        _ => {}
+    }
+}
+
 fn redact(event: &mut Event) {
     match event {
         Event::Key { key, text, .. } => {
-            match key {
-                Key::Character(chars) | Key::Unidentified(NativeKey::Web(chars)) => {
-                    *chars = mask(chars).as_str().into();
-                }
-                Key::Dead(Some(c)) => *c = substitute(*c),
-                _ => {}
-            }
+            redact_key(key);
             if let Some(s) = text {
                 *s = mask(s);
             }
         }
+        Event::KeyUp { key } => redact_key(key),
         Event::Preedit(p) => {
             // The original offsets count UTF-8 bytes. Each replacement
             // occupies one byte, so count the preceding characters.
@@ -1922,7 +1955,7 @@ impl Recorder {
     /// When the file cannot be made or the writing thread cannot start.
     pub fn start(path: &Path, header: &Header) -> std::io::Result<Self> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        file.write_all(header_text(header, MAGIC).as_bytes())?;
+        file.write_all(header_text(header, FIELD_MAGIC).as_bytes())?;
         file.flush()?;
         let (tx, rx) = mpsc::channel::<(Instant, Line)>();
         let start = Instant::now();
@@ -2167,10 +2200,10 @@ mod tests {
                 scale: 1.0,
                 source: "a test".to_owned(),
             },
-            MAGIC,
+            V2_MAGIC,
         );
         assert!(one.ends_with("\nsource a test\n"), "{one}");
-        let by_hand = format!("{MAGIC}\nsource recorded on a\nsource synthesized from b  \n");
+        let by_hand = format!("{V2_MAGIC}\nsource recorded on a\nsource synthesized from b  \n");
         let back = InputLog::parse(&by_hand).map(|l| l.header.source);
         assert_eq!(back.as_deref(), Ok("recorded on a synthesized from b"));
     }
@@ -2179,11 +2212,11 @@ mod tests {
     /// a quoted one keeping its quotes.
     #[test]
     fn a_source_line_reads_as_it_always_did() {
-        let back = InputLog::parse(&format!("{MAGIC}\nsource \"field A\"\n")).map(|l| l.header.source);
+        let back = InputLog::parse(&format!("{V2_MAGIC}\nsource \"field A\"\n")).map(|l| l.header.source);
         assert_eq!(back.as_deref(), Ok("\"field A\""));
-        let back = InputLog::parse(&format!("{MAGIC}\nsource a\nsource-quoted \" b\"\n")).map(|l| l.header.source);
+        let back = InputLog::parse(&format!("{V2_MAGIC}\nsource a\nsource-quoted \" b\"\n")).map(|l| l.header.source);
         assert_eq!(back.as_deref(), Ok("a\n b"));
-        assert!(InputLog::parse(&format!("{MAGIC}\nsource-quoted a b\n")).is_err());
+        assert!(InputLog::parse(&format!("{V2_MAGIC}\nsource-quoted a b\n")).is_err());
     }
 
     #[test]
@@ -2407,6 +2440,68 @@ mod tests {
             Ok(mut back) if back.events.len() == 1 => back.events.remove(0).event,
             other => panic!("{text} read back as {other:?}"),
         }
+    }
+
+    #[test]
+    fn input_events_r2_key_up_records_use_version_three() {
+        let legacy = InputLog::parse("gui-input-log 2\n0 key named Space\n").expect("v2 accepted");
+        let mut log = legacy;
+        log.events.push(Stamped {
+            at: 0.01,
+            event: Event::KeyUp {
+                key: Key::Named(NamedKey::Space),
+            },
+        });
+        let text = log.write();
+        assert_eq!(text.lines().next(), Some("gui-input-log 3"));
+        assert_eq!(InputLog::parse(&text), Ok(log));
+        let mut explicit = InputLog::parse(&text).expect("plain v3 accepted");
+        explicit.field = Some(FieldFacts::default());
+        assert_eq!(InputLog::parse(&explicit.write()), Ok(explicit));
+    }
+
+    #[test]
+    fn input_events_key_log_round_trips_releases_and_preserves_modifiers() {
+        let key = Key::Character("Ā".into());
+        let mut redacted = Event::KeyUp { key: key.clone() };
+        redact(&mut redacted);
+        assert_eq!(
+            redacted,
+            Event::KeyUp {
+                key: Key::Character("A".into())
+            }
+        );
+        assert!(parse_event("keyup named Space \" \"").is_err());
+
+        let mut router = Router::default();
+        let modifiers = Modifiers::default().shift(true);
+        router.route(Event::Modifiers(modifiers));
+        for repeat in [false, true] {
+            let event = round_trip(Event::Key {
+                key: key.clone(),
+                text: Some("Ā".to_owned()),
+                repeat,
+            });
+            assert_eq!(
+                router.route(event),
+                Routed::Ui(Input::Key(KeyEvent {
+                    key: key.clone(),
+                    text: Some("Ā".to_owned()),
+                    modifiers,
+                    repeat
+                })),
+            );
+        }
+        let event = round_trip(Event::KeyUp { key: key.clone() });
+        assert_eq!(
+            router.route(event),
+            Routed::Ui(Input::KeyUp(KeyEvent {
+                key,
+                text: None,
+                modifiers,
+                repeat: false
+            })),
+        );
     }
 
     /// Codex r11 4: a key the app reads (`Redo`, a shortcut) is the same

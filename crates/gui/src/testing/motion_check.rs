@@ -148,7 +148,7 @@ impl MotionCheck {
                         .map_or(1.0, |e| e.opacity),
                     entry.offset.0,
                     entry.offset.1,
-                    entry.matrix.map_or(1.0, |v| v.scale),
+                    entry.matrix.map_or(1.0, |v| v.scale.0),
                 ]
             };
             let (a, e) = (values(actual), values(expected));

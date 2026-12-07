@@ -458,6 +458,8 @@ pub struct Frame {
     pub(crate) before: Option<Before>,
     /// The nodes that hold a scroll handle.
     pub(crate) handles: Vec<usize>,
+    /// The nodes with window key handlers, in paint order.
+    pub(crate) window_keys: Vec<usize>,
 }
 
 /// Frame indices for each attached name, kept in paint order. The common

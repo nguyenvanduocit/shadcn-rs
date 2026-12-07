@@ -129,7 +129,7 @@ fn a_turned_group_turns_about_its_origin() {
         },
         GroupTransform {
             origin: (50.0, 50.0),
-            scale: 1.0,
+            scale: (1.0, 1.0),
             rotate: 45.0,
         },
     );
@@ -503,7 +503,7 @@ fn an_icon_is_drawn_from_the_atlas_and_as_paths_when_turned() {
         },
         GroupTransform {
             origin: (32.0, 32.0),
-            scale: 1.000_01,
+            scale: (1.000_01, 1.000_01),
             rotate: 0.0,
         },
     );
@@ -554,7 +554,7 @@ fn a_continuous_zoom_does_not_jitter() {
             },
             GroupTransform {
                 origin: (0.0, 8.0),
-                scale: k,
+                scale: (k, k),
                 rotate: 0.0,
             },
         );
@@ -678,7 +678,7 @@ fn turned_text_is_drawn_from_its_curves() {
     let mut text = Glyphs::for_os();
     let t = GroupTransform {
         origin: (40.0, 40.0),
-        scale: 1.3,
+        scale: (1.3, 1.3),
         rotate: 30.0,
     };
     let (scene, key) = glyph_scene(&mut text, 56.0, Some(t));
@@ -1893,7 +1893,7 @@ fn a_cached_filtered_layer_turned_under_a_clip_that_stays_is_drawn_again() {
         let mut scene = Scene::new((64, 64), 1.0, Some(Color::WHITE));
         let turn = |rotate: f32| GroupTransform {
             origin: (32.0, 32.0),
-            scale: 1.0,
+            scale: (1.0, 1.0),
             rotate,
         };
         let t = scene.add_transform((0.0, 0.0), Some(turn(0.0)));
@@ -2542,7 +2542,7 @@ fn curve_text_in_a_filter_layer_under_a_turned_clip_is_cut_as_without_the_layer(
             (0.0, 0.0),
             Some(GroupTransform {
                 origin: (w / 2.0, h / 2.0),
-                scale: 1.0,
+                scale: (1.0, 1.0),
                 rotate: 30.0,
             }),
         );
@@ -2697,7 +2697,7 @@ fn turned_layer_under_its_output_clip(turn: f32, clipped: bool) -> (Scene, u32, 
         (0.0, 0.0),
         Some(GroupTransform {
             origin: (32.0, 32.0),
-            scale: 1.0,
+            scale: (1.0, 1.0),
             rotate: turn,
         }),
     );
@@ -2771,7 +2771,7 @@ fn a_layer_turned_under_its_output_clip_keeps_its_texture() {
         if let Some(n) = scene.properties.transforms.get_mut(usize::try_from(t).unwrap_or(0)) {
             n.matrix = Some(GroupTransform {
                 origin: (32.0, 32.0),
-                scale: 1.0,
+                scale: (1.0, 1.0),
                 rotate: 90.0,
             });
         }
@@ -2939,7 +2939,7 @@ fn a_quad_and_a_path_cut_by_one_rounded_clip_in_a_layer_scaled_twice_cover_alike
             (0.0, 0.0),
             Some(GroupTransform {
                 origin: (0.0, 0.0),
-                scale: 2.0,
+                scale: (2.0, 2.0),
                 rotate: 0.0,
             }),
         );
@@ -3019,7 +3019,7 @@ fn scaled_twice(scene: &mut Scene) -> (u32, u32) {
         (0.0, 0.0),
         Some(GroupTransform {
             origin: (0.0, 0.0),
-            scale: 2.0,
+            scale: (2.0, 2.0),
             rotate: 0.0,
         }),
     );
@@ -3102,7 +3102,7 @@ fn an_outer_clip_the_canvas_leaves_out_moved_draws_a_scaled_layer_again() {
 fn an_outer_clip_the_canvas_leaves_out_moved_by_its_transform_draws_a_scaled_layer_again() {
     let about = |scale: f32| GroupTransform {
         origin: (41.0, 0.0),
-        scale,
+        scale: (scale, scale),
         rotate: 0.0,
     };
     let (mut scene, (outer, _)) = coincident_edges_scaled_twice();
@@ -3134,7 +3134,7 @@ fn a_clips_transform_moved_from_under_a_scaled_layer_to_the_root_draws_it_again(
         (0.0, 0.0),
         Some(GroupTransform {
             origin: (0.0, 0.0),
-            scale: 1.0,
+            scale: (1.0, 1.0),
             rotate: 0.0,
         }),
     );
@@ -3174,7 +3174,7 @@ fn a_layer_scaled_under_a_clip_of_the_canvas_draws_its_texels_again() {
         {
             n.matrix = Some(GroupTransform {
                 origin: (0.0, 0.0),
-                scale: 1.5,
+                scale: (1.5, 1.5),
                 rotate: 0.0,
             });
         }
@@ -3268,7 +3268,7 @@ fn a_collapsed_clip_in_a_scaled_space_paints_nothing() {
         (0.0, 0.0),
         Some(GroupTransform {
             origin: (0.0, 0.0),
-            scale: 2.5,
+            scale: (2.5, 2.5),
             rotate: 0.0,
         }),
     );
@@ -3304,7 +3304,7 @@ fn a_layer_moved_with_the_clips_inside_it_keeps_its_texture() {
         let mut scene = Scene::new((64, 64), 1.0, Some(Color::WHITE));
         let g = |(rotate, scale): (f32, f32)| GroupTransform {
             origin: (32.0, 32.0),
-            scale,
+            scale: (scale, scale),
             rotate,
         };
         let t = scene.add_transform((0.0, 0.0), Some(g(from)));
@@ -3387,7 +3387,7 @@ fn dialog(rows: u16) -> (Scene, [u32; 3]) {
         (0.0, 0.0),
         Some(GroupTransform {
             origin: (200.0, 200.0),
-            scale: 0.9,
+            scale: (0.9, 0.9),
             rotate: 0.0,
         }),
     );
@@ -3452,7 +3452,7 @@ fn grow(scene: &mut Scene, [t, effect, _]: [u32; 3], f: u16) -> Changed {
     if let Some(n) = scene.properties.transforms.get_mut(usize::try_from(t).unwrap_or(0)) {
         n.matrix = Some(GroupTransform {
             origin: (200.0, 200.0),
-            scale: 0.9 + 0.015 * k,
+            scale: (0.9 + 0.015 * k, 0.9 + 0.015 * k),
             rotate: 0.0,
         });
     }

@@ -353,6 +353,8 @@ struct WindowWork {
     /// ended, once, as it closes, whatever still holds them (ADR-0034,
     /// S4). Held weakly: one already gone is let go as more are made.
     owned: Vec<std::rc::Weak<dyn WindowOwned>>,
+    /// Programmatic scrolls active on this window's frame clock.
+    smooth_scrolls: crate::scroll::ActiveScrolls,
 }
 
 // A logged value (ADR-0034 S7, audited): `&WindowWork` changes nothing.
@@ -367,6 +369,7 @@ impl crate::engine::Parts for WindowWork {
             effects,
             owned,
             speech,
+            smooth_scrolls,
         } = self;
         speech.parts(out);
         for e in effects {
@@ -376,12 +379,13 @@ impl crate::engine::Parts for WindowWork {
             crate::engine::whole(o, out);
         }
         crate::engine::whole(life, out);
+        crate::engine::whole(smooth_scrolls, out);
     }
 }
 impl crate::engine::sealed::Sealed for WindowWork {}
 impl crate::engine::ForkClone for WindowWork {
-    /// A copy of two short lists, on a fork's first write to the entry
-    /// (a fork makes no effect it keeps, and owns no obligation).
+    /// Copy the short work lists and active scroll index on a fork's
+    /// first write to the entry.
     fn fork_clone(&self) -> Self {
         self.clone()
     }
@@ -439,6 +443,19 @@ fn window_work<R>(salt: u64, f: impl FnOnce(&mut WindowWork) -> R) -> Option<R> 
         .ok()
         .flatten()
         .flatten()
+}
+
+pub(crate) fn edit_smooth_scrolls<R>(
+    window: WindowId,
+    edit: impl FnOnce(&mut crate::scroll::ActiveScrolls) -> R,
+) -> Option<R> {
+    window_work(window.get(), |w| edit(&mut w.smooth_scrolls))
+}
+
+pub(crate) fn accepts_scroll_writes(window: WindowId) -> bool {
+    !in_closed_window()
+        && (window.get() == 0
+            || WINDOW_WORK.with_borrow(|w| w.get(&window.get()).is_some_and(|entry| entry.life == Life::Open)))
 }
 
 /// A live obligation of the engine's that its window ends as it closes

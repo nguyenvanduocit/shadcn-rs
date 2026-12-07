@@ -2370,11 +2370,13 @@ fn a_held_space_toggles_a_trigger_once_and_tab_enters_the_panel() {
     plain(&mut s, NamedKey::Space);
     assert!(open_one(&n), "Space toggles");
     let repeat = || {
-        Input::KeyRepeat(gui::KeyEvent::for_test(
+        let mut ev = gui::KeyEvent::for_test(
             gui::events::Key::Named(NamedKey::Space),
             Some(" ".to_owned()),
             Modifiers::default(),
-        ))
+        );
+        ev.repeat = true;
+        Input::Key(ev)
     };
     s.send(repeat());
     s.send(repeat());

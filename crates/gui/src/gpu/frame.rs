@@ -484,7 +484,7 @@ pub(super) struct Plan {
     /// Each transform's own part of the space it makes ([`space_of`]):
     /// a frame tells the transforms that moved what lies under them from
     /// those moved with what lies above.
-    spaces: Vec<(u32, [u32; 4])>,
+    spaces: Vec<(u32, [u32; 5])>,
     /// The chunks a frame reaches ([`GpuRenderer::replan`]), kept so a
     /// frame that reaches as many allocates nothing for them.
     dirty: Vec<usize>,
@@ -492,10 +492,10 @@ pub(super) struct Plan {
 
 /// Transform `t`'s parent and its own matrix (bits; all ones for none):
 /// what a clip under it, read from a space above it, moves with.
-fn space_of(props: &Properties, t: u32) -> (u32, [u32; 4]) {
+fn space_of(props: &Properties, t: u32) -> (u32, [u32; 5]) {
     let n = props.transform(t);
-    let m = n.matrix.map_or([u32::MAX; 4], |g| {
-        [g.origin.0, g.origin.1, g.scale, g.rotate].map(f32::to_bits)
+    let m = n.matrix.map_or([u32::MAX; 5], |g| {
+        [g.origin.0, g.origin.1, g.scale.0, g.scale.1, g.rotate].map(f32::to_bits)
     });
     (n.parent, m)
 }

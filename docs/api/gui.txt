@@ -9120,6 +9120,8 @@ pub const fn gui::style::TextStyle::wrap_style(self, core::option::Option<gui::s
 pub const fn gui::style::Transform::origin(self, gui::style::Origin) -> Self
 pub const fn gui::style::Transform::rotate(self, f32) -> Self
 pub const fn gui::style::Transform::scale(self, f32) -> Self
+pub const fn gui::style::Transform::scale_x(self, f32) -> Self
+pub const fn gui::style::Transform::scale_y(self, f32) -> Self
 pub const fn gui::style::Transform::toward_anchor(self, f32) -> Self
 pub const fn gui::style::Transform::translate(self, [gui::style::Calc; 2]) -> Self
 pub const fn gui::style::pct(f32) -> gui::style::Length
@@ -9851,6 +9853,8 @@ pub fn gui::Styled::ring<M>(self, impl gui::value::IntoValue<core::option::Optio
 pub fn gui::Styled::rotate<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::row_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::Styled::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::Styled::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
@@ -9980,6 +9984,8 @@ pub fn gui::app::Scenario::click(&mut self, f32, f32) -> gui::interact::Outcome
 pub fn gui::app::Scenario::click(&mut self, f32, f32) -> gui::interact::Outcome
 pub fn gui::app::Scenario::click_text(&mut self, &str) -> core::result::Result<(), gui::app::ScenarioError>
 pub fn gui::app::Scenario::click_text(&mut self, &str) -> core::result::Result<(), gui::app::ScenarioError>
+pub fn gui::app::Scenario::click_with(&mut self, f32, f32, gui::events::Modifiers) -> gui::interact::Outcome
+pub fn gui::app::Scenario::click_with(&mut self, f32, f32, gui::events::Modifiers) -> gui::interact::Outcome
 pub fn gui::app::Scenario::commit(&mut self, &str) -> gui::interact::Outcome
 pub fn gui::app::Scenario::commit(&mut self, &str) -> gui::interact::Outcome
 pub fn gui::app::Scenario::compose(&mut self, &str) -> gui::interact::Outcome
@@ -9998,10 +10004,14 @@ pub fn gui::app::Scenario::frame(&mut self, &str) -> core::result::Result<gui::i
 pub fn gui::app::Scenario::frame(&mut self, &str) -> core::result::Result<gui::inspect::FrameReport, gui::app::ScenarioError>
 pub fn gui::app::Scenario::handle(&mut self, gui::app::Queued) -> gui::interact::Outcome
 pub fn gui::app::Scenario::handle(&mut self, gui::app::Queued) -> gui::interact::Outcome
+pub fn gui::app::Scenario::hold(&mut self, winit::keyboard::NamedKey, u32)
+pub fn gui::app::Scenario::hold(&mut self, winit::keyboard::NamedKey, u32)
 pub fn gui::app::Scenario::hover(&mut self, f32, f32)
 pub fn gui::app::Scenario::hover(&mut self, f32, f32)
 pub fn gui::app::Scenario::ime_target(&mut self) -> core::option::Option<gui::interact::ImeTarget>
 pub fn gui::app::Scenario::ime_target(&mut self) -> core::option::Option<gui::interact::ImeTarget>
+pub fn gui::app::Scenario::key_up(&mut self, winit::keyboard::NamedKey)
+pub fn gui::app::Scenario::key_up(&mut self, winit::keyboard::NamedKey)
 pub fn gui::app::Scenario::last(&self) -> &gui::layout::Frame
 pub fn gui::app::Scenario::last(&self) -> &gui::layout::Frame
 pub fn gui::app::Scenario::leave(&mut self)
@@ -10060,6 +10070,8 @@ pub fn gui::app::Scenario::wait(&mut self, core::time::Duration)
 pub fn gui::app::Scenario::wait(&mut self, core::time::Duration)
 pub fn gui::app::Scenario::wheel(&mut self, f32) -> bool
 pub fn gui::app::Scenario::wheel(&mut self, f32) -> bool
+pub fn gui::app::Scenario::wheel_with(&mut self, f32, gui::events::Modifiers) -> bool
+pub fn gui::app::Scenario::wheel_with(&mut self, f32, gui::events::Modifiers) -> bool
 pub fn gui::app::ScenarioError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::app::ScenarioError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::app::ScenarioError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -11388,6 +11400,7 @@ pub fn gui::element::Node<K>::on_drag(self, impl core::ops::function::Fn(&gui::e
 pub fn gui::element::Node<K>::on_hover(self, impl core::ops::function::Fn(bool) + 'static) -> Self
 pub fn gui::element::Node<K>::on_ime(self, impl core::ops::function::Fn(&gui::events::ImeEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
+pub fn gui::element::Node<K>::on_key_up(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
 pub fn gui::element::Node<K>::on_long_press(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_measured(self, impl core::ops::function::Fn(&gui::geometry::Bounds) + 'static) -> Self
 pub fn gui::element::Node<K>::on_mouse_down(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
@@ -11507,6 +11520,14 @@ pub fn gui::element::Node<K>::scale<M>(self, impl gui::value::IntoValue<f32, M>)
 pub fn gui::element::Node<K>::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -12201,6 +12222,16 @@ pub fn gui::element::Span::scale<M>(self, impl gui::value::IntoValue<f32, M>) ->
 pub fn gui::element::Span::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Span::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Span::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -14323,6 +14354,8 @@ pub fn gui::prelude::Styled::ring<M>(self, impl gui::value::IntoValue<core::opti
 pub fn gui::prelude::Styled::rotate<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::row_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::prelude::Styled::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::prelude::Styled::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::prelude::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::prelude::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
@@ -14516,6 +14549,8 @@ pub fn gui::scroll::ScrollHandle::reset(&self)
 pub fn gui::scroll::ScrollHandle::reset(&self)
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
+pub fn gui::scroll::ScrollHandle::scroll_to_smooth(&self, (f32, f32))
+pub fn gui::scroll::ScrollHandle::scroll_to_smooth(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
 pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64
@@ -15658,6 +15693,16 @@ pub fn gui::style::Style::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> 
 pub fn gui::style::Style::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::style::Style::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::style::Style::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -15966,6 +16011,8 @@ pub fn gui::styled::Styled::ring<M>(self, impl gui::value::IntoValue<core::optio
 pub fn gui::styled::Styled::rotate<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::row_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::styled::Styled::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::styled::Styled::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::styled::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::styled::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
@@ -16212,6 +16259,8 @@ pub fn gui::value::PresetStyle::ring<M>(self, impl gui::value::IntoValue<core::o
 pub fn gui::value::PresetStyle::rotate<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::row_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::scale<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::scale_x<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::scale_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::value::PresetStyle::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::value::PresetStyle::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
@@ -16708,6 +16757,7 @@ pub gui::Justify::Start
 pub gui::Justify::Stretch
 pub gui::KeyEvent::key: winit::keyboard::Key
 pub gui::KeyEvent::modifiers: gui::events::Modifiers
+pub gui::KeyEvent::repeat: bool
 pub gui::KeyEvent::text: core::option::Option<alloc::string::String>
 pub gui::Length::Auto
 pub gui::Length::Calc
@@ -16973,6 +17023,7 @@ pub gui::ValueRange::text: core::option::Option<alloc::string::String>
 pub gui::WheelEvent::bounds: gui::geometry::Bounds
 pub gui::WheelEvent::dx: f32
 pub gui::WheelEvent::dy: f32
+pub gui::WheelEvent::modifiers: gui::events::Modifiers
 pub gui::WheelEvent::x: f32
 pub gui::WheelEvent::y: f32
 pub gui::WrapStyle::Auto
@@ -17248,6 +17299,7 @@ pub gui::engine::Site::FocusOnPress
 pub gui::engine::Site::Hover
 pub gui::engine::Site::Ime
 pub gui::engine::Site::KeyDown
+pub gui::engine::Site::KeyUp
 pub gui::engine::Site::LaidOut
 pub gui::engine::Site::ListLayout
 pub gui::engine::Site::LongPress
@@ -17286,6 +17338,7 @@ pub gui::events::ImeEvent::Commit(alloc::string::String)
 pub gui::events::ImeEvent::Preedit(gui::edit::Preedit)
 pub gui::events::KeyEvent::key: winit::keyboard::Key
 pub gui::events::KeyEvent::modifiers: gui::events::Modifiers
+pub gui::events::KeyEvent::repeat: bool
 pub gui::events::KeyEvent::text: core::option::Option<alloc::string::String>
 pub gui::events::Modifiers::alt: bool
 pub gui::events::Modifiers::command: bool
@@ -17308,6 +17361,7 @@ pub gui::events::TouchPhase::Started
 pub gui::events::WheelEvent::bounds: gui::geometry::Bounds
 pub gui::events::WheelEvent::dx: f32
 pub gui::events::WheelEvent::dy: f32
+pub gui::events::WheelEvent::modifiers: gui::events::Modifiers
 pub gui::events::WheelEvent::x: f32
 pub gui::events::WheelEvent::y: f32
 pub gui::field::App::commit: core::option::Option<&'static str>
@@ -18377,6 +18431,8 @@ pub gui::style::Overflow::Visible
 pub gui::style::Painted::origin: (f32, f32)
 pub gui::style::Painted::rotate: f32
 pub gui::style::Painted::scale: f32
+pub gui::style::Painted::scale_x: f32
+pub gui::style::Painted::scale_y: f32
 pub gui::style::Position::Absolute
 pub gui::style::Position::Relative
 pub gui::style::ResolvedText::align: gui::style::TextAlign
@@ -18516,6 +18572,8 @@ pub gui::style::Track::Px(f32)
 pub gui::style::Transform::origin: gui::style::Origin
 pub gui::style::Transform::rotate: f32
 pub gui::style::Transform::scale: f32
+pub gui::style::Transform::scale_x: f32
+pub gui::style::Transform::scale_y: f32
 pub gui::style::Transform::toward_anchor: f32
 pub gui::style::Transform::translate: [gui::style::Calc; 2]
 pub gui::style::WrapStyle::Auto
@@ -18634,6 +18692,8 @@ pub gui::value::Field::Ring
 pub gui::value::Field::Rotate
 pub gui::value::Field::RowGap
 pub gui::value::Field::Scale
+pub gui::value::Field::ScaleX
+pub gui::value::Field::ScaleY
 pub gui::value::Field::ScrollbarHidden
 pub gui::value::Field::SelectionColor
 pub gui::value::Field::Shadows
@@ -18680,7 +18740,7 @@ pub gui::window::Input::ButtonDown::x: f32
 pub gui::window::Input::ButtonDown::y: f32
 pub gui::window::Input::Ime(gui::events::ImeEvent)
 pub gui::window::Input::Key(gui::events::KeyEvent)
-pub gui::window::Input::KeyRepeat(gui::events::KeyEvent)
+pub gui::window::Input::KeyUp(gui::events::KeyEvent)
 pub gui::window::Input::Modifiers(gui::events::Modifiers)
 pub gui::window::Input::MouseDown
 pub gui::window::Input::MouseDown::x: f32
@@ -19717,6 +19777,7 @@ shape variant gui::engine::Site::FocusOnPress exhaustive plain
 shape variant gui::engine::Site::Hover exhaustive plain
 shape variant gui::engine::Site::Ime exhaustive plain
 shape variant gui::engine::Site::KeyDown exhaustive plain
+shape variant gui::engine::Site::KeyUp exhaustive plain
 shape variant gui::engine::Site::LaidOut exhaustive plain
 shape variant gui::engine::Site::ListLayout exhaustive plain
 shape variant gui::engine::Site::LongPress exhaustive plain
@@ -20245,6 +20306,8 @@ shape variant gui::value::Field::Ring exhaustive plain
 shape variant gui::value::Field::Rotate exhaustive plain
 shape variant gui::value::Field::RowGap exhaustive plain
 shape variant gui::value::Field::Scale exhaustive plain
+shape variant gui::value::Field::ScaleX exhaustive plain
+shape variant gui::value::Field::ScaleY exhaustive plain
 shape variant gui::value::Field::ScrollbarHidden exhaustive plain
 shape variant gui::value::Field::SelectionColor exhaustive plain
 shape variant gui::value::Field::Shadows exhaustive plain
@@ -20273,7 +20336,7 @@ shape variant gui::window::Input::Blur exhaustive plain
 shape variant gui::window::Input::ButtonDown exhaustive struct x:public y:public button:public
 shape variant gui::window::Input::Ime exhaustive tuple 0:public
 shape variant gui::window::Input::Key exhaustive tuple 0:public
-shape variant gui::window::Input::KeyRepeat exhaustive tuple 0:public
+shape variant gui::window::Input::KeyUp exhaustive tuple 0:public
 shape variant gui::window::Input::Modifiers exhaustive tuple 0:public
 shape variant gui::window::Input::MouseDown exhaustive struct x:public y:public
 shape variant gui::window::Input::MouseUp exhaustive struct x:public y:public

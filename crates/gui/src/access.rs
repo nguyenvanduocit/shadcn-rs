@@ -30,6 +30,8 @@
 //! inside it have their boxes relative to that content, as Chromium's
 //! accessibility tree keeps a scroll offset apart from the boxes under it:
 //! a scroll sends the container alone.
+//! A painted transform likewise belongs to the node that declares it.
+//! AccessKit applies the affine to that node and all of its descendants.
 //!
 //! **Layers** (ADR-0024): a modal layer's region is marked modal, and
 //! while it is open every subtree below it (the page, the layers under it)
@@ -282,8 +284,8 @@ struct Field {
 struct Inputs<'f> {
     role: Role,
     bounds: Bounds,
-    /// A scroll container's move from its parent's space to its content's.
-    transform: Option<(f32, f32)>,
+    /// The node's painted transform and scroll translation in its parent's space.
+    transform: Option<Affine>,
     label: Option<Cow<'f, str>>,
     value: Option<Cow<'f, str>>,
     placeholder: Option<Cow<'f, str>>,
@@ -1118,7 +1120,7 @@ fn inputs_of<'f>(
     let mut inputs = Inputs {
         role,
         bounds: local(n.bounds(SIGHT), space),
-        transform: (space != outer).then_some((space.0 - outer.0, space.1 - outer.1)),
+        transform: access_transform(n, outer, space),
         label,
         value: None,
         placeholder: None,
@@ -1220,8 +1222,8 @@ fn node_of(inputs: &Inputs<'_>) -> Node {
         node.set_hidden();
     }
     node.set_bounds(rect(inputs.bounds));
-    if let Some((x, y)) = inputs.transform {
-        node.set_transform(Affine::translate((f64::from(x), f64::from(y))));
+    if let Some(transform) = inputs.transform {
+        node.set_transform(transform);
     }
     if let Some(label) = &inputs.label {
         node.set_label(&**label);
@@ -1555,12 +1557,246 @@ fn local(b: Bounds, space: (f32, f32)) -> Bounds {
     }
 }
 
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "AccessKit affine multiplication is float arithmetic"
+)]
+fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32)) -> Option<Affine> {
+    let b = n.bounds(SIGHT);
+    // Accessibility describes the stable destination of a transition.
+    // The compositor can show intermediate matrices without sending a
+    // new accessibility node on every animation frame.
+    let t = n
+        .moving
+        .as_ref()
+        .filter(|m| m.curves.track_end().is_some())
+        .map_or(n.look.transform, |m| {
+            m.curves.destination_transform(m.transform).painted(b, m.opened)
+        });
+    if t.is_identity() {
+        return (space != outer)
+            .then(|| Affine::translate((f64::from(space.0 - outer.0), f64::from(space.1 - outer.1))));
+    }
+    let matrix = crate::scene::GroupTransform {
+        origin: (b.x + t.origin.0, b.y + t.origin.1),
+        scale: t.scales(),
+        rotate: t.rotate,
+    }
+    .matrix();
+    // Move the node's local coordinates to the laid-out frame, apply
+    // the shared paint matrix there, then express it in its parent's space.
+    Some(
+        Affine::translate((-f64::from(outer.0), -f64::from(outer.1)))
+            * Affine::new(matrix.map(f64::from))
+            * Affine::translate((f64::from(space.0), f64::from(space.1))),
+    )
+}
+
 fn rect(b: Bounds) -> Rect {
     Rect {
         x0: f64::from(b.x),
         y0: f64::from(b.y),
         x1: f64::from(b.right()),
         y1: f64::from(b.bottom()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn axis_scale_access_reports_the_target_through_compositor_flight() {
+    axis_scale_access_flight(80, 1.4, 2.0, false);
+}
+
+#[cfg(test)]
+#[test]
+fn axis_scale_access_seeded_retargets_keep_one_stable_destination() {
+    crate::testing::run_seeded(8, &[], |seed| {
+        let mut rng = crate::random::seeded::Rng::new(seed);
+        let time = 32_u64.saturating_add(rng.below(89));
+        let first = 1.4 + 0.4 * rng.unit();
+        let last = 1.9 + 0.3 * rng.unit();
+        axis_scale_access_flight(time, first, last, true);
+    });
+}
+
+#[cfg(test)]
+fn axis_scale_access_flight(retarget_ms: u64, first: f32, last: f32, cold: bool) {
+    use crate::prelude::*;
+    let zoom = crate::Signal::new(1.0);
+    let origin = crate::style::Origin::At([crate::style::Calc::default(); 2]);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::div().size(260.0).child(
+                crate::div()
+                    .position(crate::Position::Absolute)
+                    .left(100.0)
+                    .size(100.0)
+                    .scale_x(2.0)
+                    .scale_y(0.5)
+                    .rotate(90.0)
+                    .origin(origin)
+                    .child(
+                        crate::div()
+                            .position(crate::Position::Absolute)
+                            .left(10.0)
+                            .top(10.0)
+                            .width(50.0)
+                            .height(20.0)
+                            .origin(origin)
+                            .background(crate::Color::BLACK)
+                            .scale_x(move || zoom.get())
+                            .transition(crate::motion::Properties::TRANSFORM)
+                            .duration_ms(200.0)
+                            .ease(crate::motion::Easing::Linear)
+                            .aria_label("target")
+                            .on_click(|_| {}),
+                    ),
+            )
+        },
+        260,
+        260,
+        1.0,
+    )
+    .expect("a scenario");
+    if cold {
+        s.check_cold(true);
+    }
+    s.play_motion();
+    s.settle().expect("mounted");
+    let initial = s.pipeline_mut().access_update(1.0, "access");
+    let target = initial
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("target"))
+        .expect("target")
+        .0;
+    let bottom = |s: &mut crate::Scenario| {
+        let tree = accesskit_consumer::Tree::new(s.pipeline_mut().access_tree(1.0, "access"), true);
+        tree.state()
+            .node_by_tree_local_id(target, TreeId::ROOT)
+            .and_then(|node| node.bounding_box())
+            .expect("accessible bounds")
+            .y1
+    };
+    let get_delta = |s: &mut crate::Scenario| {
+        s.pipeline_mut()
+            .access_update(1.0, "access")
+            .nodes
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    let key = s
+        .pipeline()
+        .frame()
+        .nodes
+        .iter()
+        .find(|node| id_of(node.id) == target)
+        .map(|node| crate::compositor::NodeKey::of(node.id))
+        .expect("target hit key");
+    let hit = |s: &crate::Scenario, y| crate::clip::hit_in(&s.presented(), (90.0, y), |t| t.key == key).is_some();
+    let endpoint = |factor| 20.0 + 100.0 * f64::from(factor);
+    s.act("start", || zoom.set(first));
+    s.settle().expect("started");
+    assert!((bottom(&mut s) - endpoint(first)).abs() < 0.001);
+    assert_eq!(get_delta(&mut s), [target]);
+
+    let time = std::time::Duration::from_millis(retarget_ms);
+    s.at(time);
+    s.parts().1.draw(time);
+    assert!(hit(&s, 119.0), "the in-flight button still covers its initial bounds");
+    assert!(
+        !hit(&s, crate::convert::f64_to_f32(endpoint(first) - 1.0)),
+        "the in-flight button has not reached the delivered target"
+    );
+    assert!((bottom(&mut s) - endpoint(first)).abs() < 0.001);
+    assert!(get_delta(&mut s).is_empty());
+
+    s.act("retarget", || zoom.set(last));
+    s.settle().expect("retargeted");
+    assert_eq!(get_delta(&mut s), [target]);
+    assert!((bottom(&mut s) - endpoint(last)).abs() < 0.001);
+    assert!(get_delta(&mut s).is_empty());
+    s.at(std::time::Duration::from_millis(retarget_ms.saturating_add(201)));
+    s.settle().expect("settled");
+    let edge = bottom(&mut s);
+    assert!((edge - endpoint(last)).abs() < 0.001);
+    assert!(hit(&s, crate::convert::f64_to_f32(edge - 0.5)));
+    assert!(!hit(&s, crate::convert::f64_to_f32(edge + 0.5)));
+    let pixel_y = crate::convert::f32_to_u32(crate::convert::f64_to_f32(edge.floor()));
+    let pixels = s.shot(false).expect("settled pixels");
+    assert_eq!(pixels.pixel(90, pixel_y.saturating_sub(2)), Some([0, 0, 0, 255]));
+    assert_eq!(pixels.pixel(90, pixel_y.saturating_add(2)), Some([255, 255, 255, 255]));
+    assert!(
+        get_delta(&mut s).is_empty(),
+        "the final frame keeps the delivered target"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn painted_transform_updates_only_the_accessibility_node_that_owns_it() {
+    use crate::prelude::*;
+    let active = crate::Signal::new(false);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::div().size(240.0).child(
+                crate::div()
+                    .position(crate::Position::Absolute)
+                    .left(80.0)
+                    .top(20.0)
+                    .width(120.0)
+                    .height(80.0)
+                    .role(Role::Group)
+                    .aria_label("transformed")
+                    .origin(crate::style::Origin::At([crate::style::Calc::default(); 2]))
+                    .scale(move || if active.get() { 2.0 } else { 1.0 })
+                    .scale_x(move || if active.get() { 2.0 } else { 1.0 })
+                    .scale_y(move || if active.get() { 0.5 } else { 1.0 })
+                    .rotate(move || if active.get() { 90.0 } else { 0.0 })
+                    .child(
+                        crate::div()
+                            .position(crate::Position::Absolute)
+                            .left(10.0)
+                            .top(5.0)
+                            .width(20.0)
+                            .height(10.0)
+                            .role(Role::Button)
+                            .aria_label("child"),
+                    ),
+            )
+        },
+        240,
+        240,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("mounted");
+    let initial = s.pipeline_mut().access_update(1.0, "access");
+    let id = |label| {
+        initial
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .expect("named node")
+            .0
+    };
+    let (group, child) = (id("transformed"), id("child"));
+    s.act("transform", || active.set(true));
+    s.settle().expect("transformed");
+    let delta = s.pipeline_mut().access_update(1.0, "access");
+    assert_eq!(delta.nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [group]);
+    let tree = accesskit_consumer::Tree::new(s.pipeline_mut().access_tree(1.0, "access"), true);
+    let bounds = tree
+        .state()
+        .node_by_tree_local_id(child, accesskit::TreeId::ROOT)
+        .and_then(|node| node.bounding_box())
+        .expect("accessible bounds");
+    for (actual, expected) in [bounds.x0, bounds.y0, bounds.x1, bounds.y1]
+        .into_iter()
+        .zip([65.0, 60.0, 75.0, 140.0])
+    {
+        assert!((actual - expected).abs() < 0.001, "bounds: {bounds:?}");
     }
 }
 

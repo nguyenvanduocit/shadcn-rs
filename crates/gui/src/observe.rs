@@ -92,7 +92,9 @@ impl InputObserver {
     fn tell(&self, seen: InputSeen) -> bool {
         // Caught by the engine's one catching site; its panic is dropped
         // quietly, and the observer is called no more.
-        crate::engine::attempt(|| (self.0)(seen)).map_err(crate::engine::Failed::dismiss).is_ok()
+        crate::engine::attempt(|| (self.0)(seen))
+            .map_err(crate::engine::Failed::dismiss)
+            .is_ok()
     }
 }
 
@@ -221,7 +223,7 @@ impl Watch {
                 told.push(seen);
             }
             Input::Wheel { .. } => told.push(InputSeen::new(InputKind::Scroll)),
-            Input::Key(key) | Input::KeyRepeat(key) => told.push(typed(
+            Input::Key(key) => told.push(typed(
                 frame,
                 InputKind::Key,
                 match &key.key {

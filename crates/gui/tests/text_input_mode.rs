@@ -356,12 +356,10 @@ fn keydown_cannot_edit_a_locked_removed_or_newly_focused_field() {
             .expect("scenario");
             s.settle().expect("mount");
             s.act("focus", || original.focus.focus());
-            let key = gui::KeyEvent::for_test(gui::Key::Character("x".into()), Some("x".into()), Default::default());
-            s.send(if repeat {
-                gui::window::Input::KeyRepeat(key)
-            } else {
-                gui::window::Input::Key(key)
-            });
+            let mut key =
+                gui::KeyEvent::for_test(gui::Key::Character("x".into()), Some("x".into()), Default::default());
+            key.repeat = repeat;
+            s.send(gui::window::Input::Key(key));
             assert_eq!(original.text(), "a", "action {action}, repeat {repeat}");
             assert_eq!(other.text(), "b");
         }

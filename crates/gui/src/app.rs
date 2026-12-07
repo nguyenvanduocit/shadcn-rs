@@ -431,6 +431,7 @@ fn close_window(window: &Rc<crate::focus::FocusRoot>, close_root: impl FnOnce())
             });
             // Closed whatever happened above, inside this turn.
             access::Speech::close();
+            crate::scroll::close_smooth();
             window.finish_close(matches!(settled, Some(Ok(()))));
             // A close that never settles is a fault of the close: handed
             // to this turn's arbiter, which answers it as the close's own.
@@ -863,7 +864,7 @@ impl Pipeline {
         let mut out = match input {
             Input::PointerMoved { x, y } => self.input_state.pointer_moved(f, t, x, y),
             Input::PointerLeft => self.input_state.pointer_left(f),
-            Input::Blur => self.input_state.blur(f),
+            Input::Blur => self.route_blur(),
             Input::MouseDown { x, y } => self.input_state.mouse_down(f, t, x, y),
             Input::MouseUp { x, y } => self.input_state.mouse_up(f, x, y),
             Input::ButtonDown { x, y, button } => self.input_state.button_down(f, x, y, button),
@@ -879,8 +880,14 @@ impl Pipeline {
                 self.stale |= out.redraw;
                 out
             }
-            Input::Key(ev) => self.route_key(&ev, false),
-            Input::KeyRepeat(ev) => self.route_key(&ev, true),
+            Input::Key(ev) => self.route_key(&ev),
+            Input::KeyUp(ev) => {
+                if self.input_state.release_key(&ev.key) {
+                    self.route_key_up(ev.key, ev.modifiers)
+                } else {
+                    Outcome::default()
+                }
+            }
             Input::Touch(ev) => self.input_state.touch(f, t, &ev),
             Input::Ime(ev) => self.input_state.ime(f, &ev),
             Input::Act(request) => self.input_state.act(f, t, &request),
@@ -910,7 +917,7 @@ impl Pipeline {
         out
     }
 
-    fn route_key(&mut self, ev: &KeyEvent, repeating: bool) -> Outcome {
+    fn route_key(&mut self, ev: &KeyEvent) -> Outcome {
         let target = match self.input_state.begin_key(self.tree.frame(), ev) {
             Ok(target) => target,
             Err(handled) => return handled,
@@ -918,8 +925,56 @@ impl Pipeline {
         let refreshed = target.handler_ran && self.refresh();
         let mut out = self
             .input_state
-            .finish_key(self.tree.frame(), &mut self.text, ev, target, repeating);
+            .finish_key(self.tree.frame(), &mut self.text, ev, target);
         out.redraw |= refreshed;
+        out
+    }
+
+    fn route_blur(&mut self) -> Outcome {
+        let held = self.input_state.take_held_keys();
+        let modifiers = self.input_state.modifiers();
+        let mut out = Outcome::default();
+        for key in held {
+            out = out.merge(self.route_key_up(key, modifiers));
+        }
+        out.merge(self.input_state.blur(self.tree.frame()))
+    }
+
+    fn route_key_up(&mut self, key: Key, modifiers: Modifiers) -> Outcome {
+        let ev = KeyEvent {
+            key,
+            text: None,
+            modifiers,
+            repeat: false,
+        };
+        let mut focused = self.input_state.key_up_path(self.tree.frame(), false);
+        let mut out = self.bubble_key_up(&ev, &mut focused);
+        if out.handled_by.is_none() {
+            let mut floor = self.input_state.key_up_path(self.tree.frame(), true);
+            floor.retain(|(_, id)| !focused.iter().any(|(_, seen)| seen == id));
+            out = out.merge(self.bubble_key_up(&ev, &mut floor));
+        }
+        out
+    }
+
+    fn bubble_key_up(&mut self, ev: &KeyEvent, path: &mut interact::KeyPath) -> Outcome {
+        let mut out = Outcome::default();
+        let mut remaining = path.as_mut_slice();
+        while let Some(((at, _), rest)) = remaining.split_first_mut() {
+            if let Some(i) = *at
+                && let Some(step) = self.input_state.key_up_at(self.tree.frame(), ev, i)
+            {
+                out = out.merge(step);
+                if self.refresh() {
+                    out.redraw = true;
+                    interact::repair_key_path(self.tree.frame(), rest);
+                }
+                if out.handled_by.is_some() {
+                    break;
+                }
+            }
+            remaining = rest;
+        }
         out
     }
 
@@ -942,7 +997,7 @@ impl Pipeline {
         self.dirty = true;
         self.input_state.sync_focus(&self.tree);
         reactive::begin_frame();
-        self.lay_out();
+        self.lay_out(false);
         self.stale = self.root.is_poisoned();
         true
     }
@@ -962,8 +1017,8 @@ impl Pipeline {
     /// the turn's input is routed into it; the tree mounts again at the
     /// next turn's refresh (the root poisoned keeps the frame stale). Should
     /// that pass panic too, the frame stays as the arbiter found it, stale.
-    fn lay_out(&mut self) -> Timings {
-        match crate::engine::attempt(|| self.lay_out_once()) {
+    fn lay_out(&mut self, sample_scroll: bool) -> Timings {
+        match crate::engine::attempt(|| self.lay_out_once(sample_scroll)) {
             Ok(timings) => {
                 #[cfg(debug_assertions)]
                 self.tree.judge_identity(self.last_root.as_ref());
@@ -971,7 +1026,7 @@ impl Pipeline {
             }
             Err(failed) => {
                 self.root.failed(failed);
-                match crate::engine::attempt(|| self.lay_out_once()) {
+                match crate::engine::attempt(|| self.lay_out_once(false)) {
                     Ok(timings) => {
                         #[cfg(debug_assertions)]
                         self.tree.judge_identity(self.last_root.as_ref());
@@ -987,9 +1042,14 @@ impl Pipeline {
     }
 
     /// `Self::lay_out`, once.
-    fn lay_out_once(&mut self) -> Timings {
+    fn lay_out_once(&mut self, sample_scroll: bool) -> Timings {
         let mut timings = Timings::default();
         let mut again = self.pass(&mut timings, 0);
+        // The first pass reconciles the mounts. Sample only surviving
+        // scrolls, then place the new offsets before notifying layout hooks.
+        if sample_scroll && crate::scroll::tick_smooth() {
+            again |= self.pass(&mut timings, 0);
+        }
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
@@ -1172,7 +1232,7 @@ impl Pipeline {
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
         self.stale = false;
-        let timings = self.lay_out();
+        let timings = self.lay_out(true);
         // What the frame allocated before paint records it: the input
         // state taken in, the bindings run, the tree laid out.
         let built = heap::thread();
@@ -2099,12 +2159,14 @@ impl WindowHandler for Live {
 
     fn input(&mut self, input: Input, presented: &Shown) -> bool {
         if let Input::Key(ev) = &input
+            && !ev.repeat
             && ev.is(NamedKey::F12)
         {
             self.pipeline.toggle_overlay();
             return true;
         }
         if let Input::Key(ev) = &input
+            && !ev.repeat
             && ev.is(NamedKey::F10)
         {
             self.hud = !self.hud;
@@ -3230,6 +3292,32 @@ impl Scenario {
         self.send(Input::MouseUp { x, y })
     }
 
+    /// Click at `(x, y)` while the given modifiers are held.
+    pub fn click_with(&mut self, x: f32, y: f32, modifiers: Modifiers) -> Outcome {
+        self.with_modifiers(modifiers, |s| s.click(x, y))
+    }
+
+    fn with_modifiers<R: Default>(&mut self, modifiers: Modifiers, drive: impl FnOnce(&mut Self) -> R) -> R {
+        let previous = self.pipeline.input_state.modifiers();
+        self.restoring_modifiers(previous, |s| {
+            s.send(Input::Modifiers(modifiers));
+            drive(s)
+        })
+    }
+
+    fn restoring_modifiers<R: Default>(&mut self, previous: Modifiers, drive: impl FnOnce(&mut Self) -> R) -> R {
+        // Keep the restore in the turn even when a handler panics.
+        crate::engine::in_turn(|_| {
+            let out = crate::engine::attempt(|| drive(self)).unwrap_or_else(|failed| {
+                failed.report();
+                R::default()
+            });
+            self.send(Input::Modifiers(previous));
+            out
+        })
+        .unwrap_or_default()
+    }
+
     /// Press at `from`, move to `to` and release.
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.send(Input::PointerMoved { x: from.0, y: from.1 });
@@ -3283,6 +3371,11 @@ impl Scenario {
         }
     }
 
+    /// Turn the wheel while the given modifiers are held.
+    pub fn wheel_with(&mut self, dy: f32, modifiers: Modifiers) -> bool {
+        self.with_modifiers(modifiers, |s| s.wheel(dy))
+    }
+
     /// The centre of the first node showing exactly `text`, or of the first
     /// line of a link span showing it.
     pub fn locate(&self, text: &str) -> Result<(f32, f32), ScenarioError> {
@@ -3319,6 +3412,7 @@ impl Scenario {
                 key: Key::Character(text.as_str().into()),
                 text: Some(text),
                 modifiers: Modifiers::default(),
+                repeat: false,
             }));
         }
     }
@@ -3339,11 +3433,53 @@ impl Scenario {
 
     /// Press a named key with `modifiers`.
     pub fn press(&mut self, key: NamedKey, modifiers: Modifiers) {
-        self.send(Input::Key(KeyEvent {
+        let previous = self.pipeline.input_state.modifiers();
+        if let Err(failed) = crate::engine::attempt(|| {
+            self.send(Input::Key(KeyEvent {
+                key: Key::Named(key),
+                text: None,
+                modifiers,
+                repeat: false,
+            }));
+        }) {
+            self.restoring_modifiers(previous, |_| failed.report());
+        }
+    }
+
+    /// Release a named key with the modifiers currently held.
+    pub fn key_up(&mut self, key: NamedKey) {
+        self.send(Input::KeyUp(KeyEvent {
             key: Key::Named(key),
             text: None,
-            modifiers,
+            modifiers: self.pipeline.input_state.modifiers(),
+            repeat: false,
         }));
+    }
+
+    /// Press a named key, repeat it once per scripted frame interval for
+    /// `frames` intervals, then release it. The release and modifier restore
+    /// also run when a handler unwinds.
+    pub fn hold(&mut self, key: NamedKey, frames: u32) {
+        let modifiers = self.pipeline.input_state.modifiers();
+        let held = crate::engine::attempt(|| {
+            self.press(key, modifiers);
+            for _ in 0..frames {
+                self.at(clock::shifted(clock::current_nanos(), RASTER_FRAME));
+                self.send(Input::Key(KeyEvent {
+                    key: Key::Named(key),
+                    text: None,
+                    modifiers: self.pipeline.input_state.modifiers(),
+                    repeat: true,
+                }));
+            }
+        });
+        self.restoring_modifiers(modifiers, |s| {
+            // Record the first panic before a release handler can fail too.
+            if let Err(failed) = held {
+                failed.report();
+            }
+            s.key_up(key);
+        });
     }
 
     /// Press the character key `c` with `modifiers` (a shortcut such as ⌘K);
@@ -3354,6 +3490,7 @@ impl Scenario {
             key: Key::Character(text.as_str().into()),
             text: Some(text),
             modifiers,
+            repeat: false,
         }));
     }
 }
@@ -3391,6 +3528,10 @@ pub fn snapshot(view: impl IntoElement, path: &Path, width: u32, height: u32, sc
         .ok_or_else(|| ScenarioError::Gpu("the frame could not be read back".to_owned()))?;
     save(pixels, path)
 }
+
+#[cfg(test)]
+#[path = "testing/input_events.rs"]
+mod input_events;
 
 #[cfg(test)]
 mod tests {

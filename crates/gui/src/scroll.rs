@@ -6,12 +6,16 @@
 //! in the frame's interaction state, moved only by the wheel.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
+use crate::compositor::NodeKey;
 use crate::element::ElementKey;
 use crate::engine::{ForkSlab, SlabId};
-use crate::geometry::Bounds;
+use crate::focus::WindowId;
+use crate::geometry::{Bounds, NodeId};
+use crate::motion::SmoothScroll;
 use crate::style::Edges;
 
 /// A scroll container as last laid out.
@@ -108,6 +112,9 @@ struct State {
     /// whole by a layout that differs (in place while live holds it alone),
     /// never written in part, so a check's copy shares it.
     laid: Option<Rc<ScrollLayout>>,
+    window: WindowId,
+    attachment: Attachment,
+    smooth: Option<SmoothScroll>,
     /// The reader scrolled it since the last [`ScrollHandle::take_wheeled`]
     /// (moved or held against an edge).
     wheeled: bool,
@@ -138,6 +145,13 @@ struct State {
     reach: (f32, f32),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attachment {
+    New,
+    Mounted(NodeKey),
+    Unmounted,
+}
+
 // A logged value (ADR-0034 S7, audited): `&State` changes nothing; every
 // callback is called, never replaced, through it.
 crate::engine::fork_value_audited!(State);
@@ -155,6 +169,9 @@ impl crate::engine::Parts for State {
             pos,
             end,
             laid,
+            window,
+            attachment,
+            smooth,
             wheeled,
             wheels,
             added,
@@ -171,7 +188,9 @@ impl crate::engine::Parts for State {
         reveal.parts(out);
         on_wheel.parts(out);
         // Data: nothing to drop.
-        let _data = (version, moved, pos, end, wheeled, wheels, added, generation, reach);
+        let _data = (
+            version, moved, pos, end, window, attachment, smooth, wheeled, wheels, added, generation, reach,
+        );
     }
 }
 impl crate::engine::sealed::Sealed for State {}
@@ -187,6 +206,9 @@ impl crate::engine::ForkClone for State {
             pos,
             end,
             laid,
+            window,
+            attachment,
+            smooth,
             wheeled,
             wheels,
             added,
@@ -203,6 +225,9 @@ impl crate::engine::ForkClone for State {
             pos: *pos,
             end: *end,
             laid: laid.as_ref().map(Rc::clone),
+            window: *window,
+            attachment: *attachment,
+            smooth: *smooth,
             wheeled: *wheeled,
             wheels: *wheels,
             added: *added,
@@ -220,6 +245,60 @@ crate::engine::engine_local! {
     /// Every scroll handle's state, by its id (ADR-0028, rule 4: a handle
     /// is an id): what a cold layout writes through a handle is the fork's.
     [Fork(log)] static HANDLES: RefCell<ForkSlab<State>> = RefCell::default();
+}
+
+pub(crate) type ActiveScrolls = BTreeMap<NodeId, ScrollHandle>;
+
+/// Advance the current window's programmatic offsets before layout, once
+/// per presentation timestamp. No registered runs means no layout work.
+pub(crate) fn tick_smooth() -> bool {
+    let now = crate::clock::frame_nanos();
+    let window = crate::focus::window_id();
+    let mut changed = smallvec::SmallVec::<[crate::Signal<u64>; 8]>::new();
+    let active = crate::focus::edit_smooth_scrolls(window, |runs| {
+        if runs.is_empty() {
+            return false;
+        }
+        let reduced = crate::untracked(crate::environment::reduced_motion);
+        runs.retain(|_, h| {
+            h.write(|s| {
+                let Some(run) = s.smooth else { return false };
+                let done = reduced || now >= run.end;
+                let pos = if done { run.target } else { run.sample(now) };
+                if pos != s.pos {
+                    s.pos = pos;
+                    changed.push(s.moved);
+                }
+                if done {
+                    s.smooth = None;
+                }
+                !done
+            })
+            .unwrap_or(false)
+        });
+        !runs.is_empty()
+    });
+    if active == Some(true) {
+        crate::clock::request_frame();
+    }
+    if changed.is_empty() {
+        return false;
+    }
+    crate::batch(|| {
+        for moved in changed {
+            moved.update(|m| *m = m.wrapping_add(1));
+        }
+    });
+    true
+}
+
+pub(crate) fn close_smooth() {
+    let window = crate::focus::window_id();
+    if let Some(runs) = crate::focus::edit_smooth_scrolls(window, std::mem::take) {
+        for h in runs.into_values() {
+            h.write(|s| s.smooth = None);
+        }
+    }
 }
 
 /// Holds one scroll container's offset (see [`crate::Div::track_scroll`]):
@@ -253,6 +332,9 @@ impl ScrollHandle {
             pos: (0, 0),
             end: (false, false),
             laid: None,
+            window: crate::focus::window_id(),
+            attachment: Attachment::New,
+            smooth: None,
             wheeled: false,
             wheels: 0,
             added: (0, 0),
@@ -273,6 +355,11 @@ impl ScrollHandle {
         // `try_with`: a holder may drop it as the thread's state is torn
         // down, when the state is gone already.
         if let Ok(Some(s)) = HANDLES.try_with(|h| h.with_mut(|h| h.remove(self.0))) {
+            if s.smooth.is_some()
+                && let Some(laid) = &s.laid
+            {
+                self.unregister_smooth(s.window, laid.id);
+            }
             s.version.dispose_quietly();
             s.moved.dispose_quietly();
         }
@@ -307,6 +394,7 @@ impl ScrollHandle {
     #[track_caller]
     pub fn reset(&self) {
         self.used();
+        self.cancel_smooth();
         let signals = self.write(|s| {
             Self::jumped(s);
             s.pos = (0, 0);
@@ -332,8 +420,8 @@ impl ScrollHandle {
     }
 
     /// Its owner's code uses it: gone, that is a bug, loud in a debug build
-    /// ([`crate::engine::check_alive`]). Every `pub` method but `dispose`
-    /// and `is_alive` asks this; the engine's own (`pub(crate)`) do not.
+    /// ([`crate::engine::check_alive`]). The public scroll requests can
+    /// arrive late and disregard an ended target.
     #[track_caller]
     #[inline]
     fn used(self) {
@@ -356,11 +444,87 @@ impl ScrollHandle {
     /// Scroll to `offset`; the next layout clamps it to what the content
     /// allows. Always a jump (`Move::Jump`), even to the offset this
     /// side holds: the compositor may show it elsewhere (a fling it runs),
-    /// and a program asking for a place gets that place.
-    #[track_caller]
+    /// and a program asking for a place gets that place. Late requests
+    /// after the scroller unmounts or its window closes are ignored.
     pub fn scroll_to(&self, offset: (f32, f32)) {
-        self.used();
-        self.put(offset, Move::Jump);
+        if self.accepts_scroll_write() {
+            self.put(offset, Move::Jump);
+        }
+    }
+
+    /// Ease from the current offset to the target on the frame clock.
+    /// A new request replaces the running one, user scrolling takes over,
+    /// and a smaller scroll range clamps the target. With reduced motion,
+    /// or before the first layout, this jumps as [`Self::scroll_to`] does.
+    /// Late requests are ignored.
+    /// For an instant jump from an app's key handler, call [`Self::scroll_to`].
+    pub fn scroll_to_smooth(&self, offset: (f32, f32)) {
+        if !self.accepts_scroll_write() {
+            return;
+        }
+        self.cancel_smooth();
+        let next = self
+            .read(|s| {
+                let laid = s.laid.as_ref()?;
+                let from = motion::clamp2(Self::pos_now(s), laid.end);
+                let to = motion::clamp2(motion::units2(offset), laid.end);
+                (from != to).then_some((s.window, laid.id, from, to))
+            })
+            .flatten();
+        let Some((window, id, from, to)) = next.filter(|_| !crate::untracked(crate::environment::reduced_motion))
+        else {
+            self.put(offset, Move::Jump);
+            return;
+        };
+        let now = crate::clock::current_nanos();
+        let Some(replaced) = crate::focus::edit_smooth_scrolls(window, |runs| runs.insert(id, *self)) else {
+            return;
+        };
+        if let Some(other) = replaced.filter(|&h| h != *self) {
+            other.cancel_smooth();
+        }
+        self.write(|s| {
+            Self::jumped(s);
+            s.pos = from;
+            s.end = (false, false);
+            s.smooth = Some(SmoothScroll::new(from, to, now));
+        });
+        self.moved();
+        crate::clock::request_frame();
+    }
+
+    fn accepts_scroll_write(&self) -> bool {
+        self.read(|s| (s.attachment != Attachment::Unmounted).then_some(s.window))
+            .flatten()
+            .is_some_and(crate::focus::accepts_scroll_writes)
+    }
+
+    /// The frame stopped carrying this handle at `key`. A handle can
+    /// already have been laid out in another mount in the same pass.
+    pub(crate) fn unmounted(&self, key: NodeKey) {
+        let window = crate::focus::window_id();
+        if self.read(|s| s.window == window && s.attachment == Attachment::Mounted(key)) == Some(true) {
+            self.cancel_smooth();
+            self.write(|s| s.attachment = Attachment::Unmounted);
+        }
+    }
+
+    fn unregister_smooth(&self, window: WindowId, id: NodeId) {
+        crate::focus::edit_smooth_scrolls(window, |runs| {
+            if runs.get(&id) == Some(self) {
+                runs.remove(&id);
+            }
+        });
+    }
+
+    fn cancel_smooth(&self) {
+        let active = self
+            .read(|s| s.smooth.and(s.laid.as_ref()).map(|l| (s.window, l.id)))
+            .flatten();
+        if let Some((window, id)) = active {
+            self.write(|s| s.smooth = None);
+            self.unregister_smooth(window, id);
+        }
     }
 
     /// Put it at `offset` (`f32::MAX` on an axis: its end) as `kind` says,
@@ -395,6 +559,7 @@ impl ScrollHandle {
         });
         if kind == Move::Jump {
             // The commit carries the new generation.
+            self.cancel_smooth();
             self.moved();
         }
     }
@@ -405,6 +570,9 @@ impl ScrollHandle {
     /// lands on the grid ([`motion::units`]): a jump to 0.1 px is a whole
     /// number of units, and motion from there is exact. Whether it wrote.
     fn put(&self, offset: (f32, f32), kind: Move) -> bool {
+        if kind == Move::Jump {
+            self.cancel_smooth();
+        }
         let pos = motion::units2(offset);
         let wrote = self.write(|s| {
             if s.pos == pos && kind == Move::Rebase {
@@ -499,6 +667,7 @@ impl ScrollHandle {
         if steps == 0 {
             return;
         }
+        self.cancel_smooth();
         let told = self
             .write(|s| {
                 s.wheeled = true;
@@ -634,10 +803,22 @@ impl ScrollHandle {
     }
 
     pub(crate) fn laid_out(&self, layout: ScrollLayout) {
+        let window = crate::focus::window_id();
+        if self
+            .read(|s| s.smooth.is_some() && (s.window != window || s.laid.as_ref().is_none_or(|l| l.id != layout.id)))
+            == Some(true)
+        {
+            self.cancel_smooth();
+        }
         let changed = self.write(|s| {
             // Exactly where the layout put it: the clamp of an exact place,
             // never its pixels read back (a list deep down would round).
+            if let Some(run) = &mut s.smooth {
+                run.reclamp(layout.pos, layout.pos != s.pos, layout.end, crate::clock::frame_nanos());
+            }
             s.pos = layout.pos;
+            s.window = window;
+            s.attachment = Attachment::Mounted(NodeKey::of(layout.id));
             if s.laid.as_deref() == Some(&layout) {
                 return None;
             }
@@ -726,6 +907,245 @@ mod tests {
             1.0,
         )
         .expect("a scenario")
+    }
+
+    fn smooth_step(s: &mut Scenario, ms: u64) {
+        s.at(std::time::Duration::from_millis(ms));
+        s.settle().expect("a frame");
+    }
+
+    fn smooth_list() -> (ScrollHandle, Signal<u32>, Scenario) {
+        let handle = ScrollHandle::new();
+        let rows = Signal::new(100);
+        let mut s = list(&handle, rows);
+        s.settle().expect("mounted");
+        (handle, rows, s)
+    }
+
+    #[test]
+    fn smooth_scroll_retargets_from_the_shown_offset() {
+        let (h, _, mut s) = smooth_list();
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, 125);
+        let at = h.offset().1;
+        assert!(at > 0.0 && at < 600.0);
+        s.act("reverse", || h.scroll_to_smooth((0.0, 30.0)));
+        smooth_step(&mut s, 125);
+        assert_eq!(h.offset().1, at);
+        smooth_step(&mut s, 250);
+        assert!(h.offset().1 < at && h.offset().1 > 30.0);
+        smooth_step(&mut s, 375);
+        assert_eq!(h.offset().1, 30.0);
+    }
+
+    #[test]
+    fn smooth_scroll_gives_way_to_wheel_and_touch_drag() {
+        use crate::events::{TouchEvent, TouchPhase};
+        use crate::window::Input;
+        let (h, _, mut s) = smooth_list();
+        s.hover(50.0, 50.0);
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, 80);
+        let at = h.offset().1;
+        assert!(at > 0.0 && at < 600.0);
+        assert!(s.wheel(20.0));
+        smooth_step(&mut s, 100);
+        assert_eq!(h.offset().1, at + 20.0);
+        smooth_step(&mut s, 500);
+        assert_eq!(h.offset().1, at + 20.0);
+
+        s.act("start again", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, 580);
+        let at = h.offset().1;
+        for (phase, y) in [(TouchPhase::Started, 80.0), (TouchPhase::Moved, 20.0)] {
+            s.send(Input::Touch(TouchEvent {
+                id: 1,
+                kind: crate::layer::PointerKind::Touch,
+                phase,
+                x: 50.0,
+                y,
+            }));
+        }
+        smooth_step(&mut s, 600);
+        let dragged = h.offset().1;
+        assert!(dragged > at && dragged < 600.0);
+        smooth_step(&mut s, 900);
+        assert_eq!(h.offset().1, dragged);
+    }
+
+    #[test]
+    fn smooth_scroll_key_handler_can_take_over_instantly() {
+        let h = ScrollHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .size(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&h)
+                    .focusable()
+                    .on_key_down(move |_| {
+                        h.scroll_to((0.0, 40.0));
+                        true
+                    })
+                    .child(div().height(2_000.0))
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("a scenario");
+        s.settle().expect("mounted");
+        s.click(50.0, 50.0);
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, 80);
+        assert!(h.offset().1 > 0.0 && h.offset().1 < 600.0);
+        s.press(crate::events::NamedKey::ArrowDown, crate::events::Modifiers::default());
+        smooth_step(&mut s, 80);
+        assert_eq!(h.offset().1, 40.0);
+        smooth_step(&mut s, 500);
+        assert_eq!(h.offset().1, 40.0);
+    }
+
+    #[test]
+    fn smooth_scroll_late_writes_after_window_close_are_inert() {
+        late_scroll_after_close(80, false);
+    }
+
+    fn late_scroll_after_close(at_ms: u64, cold: bool) {
+        let (_, _, mut other) = smooth_list();
+        let (h, _, mut s) = smooth_list();
+        if cold {
+            other.check_cold(true);
+            s.check_cold(true);
+        }
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, at_ms);
+        let shown = h.offset();
+        s.pipeline_mut().close().expect("closed");
+        other.act("late smooth request", || h.scroll_to_smooth((0.0, 900.0)));
+        let after_smooth = h.offset();
+        other.act("late instant request", || h.scroll_to((0.0, 750.0)));
+        assert_eq!((after_smooth, h.offset()), (shown, shown));
+        h.dispose();
+        other.act("late writes after scope disposal", || {
+            h.scroll_to_smooth((0.0, 100.0));
+            h.scroll_to((0.0, 100.0));
+        });
+    }
+
+    #[test]
+    fn smooth_scroll_stops_when_the_scroller_unmounts() {
+        unmount_during_smooth_scroll(80, 160, false);
+    }
+
+    fn unmount_during_smooth_scroll(presented_ms: u64, unmount_ms: u64, cold: bool) {
+        let h = ScrollHandle::new();
+        let mounted = Signal::new(true);
+        let mut s = Scenario::measuring(
+            move || {
+                div().child(crate::component::show(
+                    move || mounted.get(),
+                    move || {
+                        div()
+                            .size(100.0)
+                            .overflow_y(Overflow::Scroll)
+                            .track_scroll(&h)
+                            .child(div().height(2_000.0))
+                    },
+                ))
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("a scenario");
+        if cold {
+            s.check_cold(true);
+        }
+        s.settle().expect("mounted");
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, presented_ms);
+        let at = h.offset().1;
+        assert!(at > 0.0 && at < 600.0);
+        s.act("unmount", || mounted.set(false));
+        smooth_step(&mut s, unmount_ms);
+        let unmounted = h.offset().1;
+        s.act("late writes on detached scroller", || {
+            h.scroll_to_smooth((0.0, 900.0));
+            h.scroll_to((0.0, 750.0));
+        });
+        let after_requests = h.offset().1;
+        s.act("remount", || mounted.set(true));
+        smooth_step(&mut s, 500);
+        assert_eq!((unmounted, after_requests, h.offset().1), (at, at, at));
+        h.dispose();
+    }
+
+    #[test]
+    fn smooth_scroll_clamps_a_shrinking_target_without_reversing() {
+        let (h, rows, mut s) = smooth_list();
+        s.act("start", || h.scroll_to_smooth((0.0, 1_000.0)));
+        smooth_step(&mut s, 60);
+        let before = h.offset().1;
+        assert!(before > 0.0 && before < 500.0);
+        s.act("shrink", || rows.set(30));
+        smooth_step(&mut s, 60);
+        assert_eq!(h.offset().1, before);
+        smooth_step(&mut s, 120);
+        assert!(h.offset().1 >= before && h.offset().1 < 500.0);
+        s.act("grow again", || rows.set(100));
+        smooth_step(&mut s, 250);
+        assert_eq!(h.offset().1, 500.0, "growth does not restore the discarded target");
+    }
+
+    #[test]
+    fn smooth_scroll_honors_reduced_motion_during_and_before_a_run() {
+        let (h, _, mut s) = smooth_list();
+        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
+        smooth_step(&mut s, 80);
+        assert!(h.offset().1 > 0.0 && h.offset().1 < 600.0);
+        s.act("reduce motion", || crate::environment::set_reduced_motion(true));
+        smooth_step(&mut s, 80);
+        assert_eq!(h.offset().1, 600.0);
+        s.act("instant", || h.scroll_to_smooth((0.0, 50.0)));
+        smooth_step(&mut s, 80);
+        assert_eq!(h.offset().1, 50.0);
+    }
+
+    #[test]
+    fn smooth_scroll_seeded_frames_match_the_position_referee() {
+        crate::testing::run_seeded(8, &[], |seed| {
+            let mut rng = crate::random::seeded::Rng::new(seed);
+            let (h, _, mut s) = smooth_list();
+            s.check_cold(true);
+            let mut from = 0.0_f32;
+            let mut target = 0.0_f32;
+            let mut start = 0_u64;
+            let mut at = 0_u64;
+            for step in 0..24 {
+                if step % 3 == 0 {
+                    start = at;
+                    from = h.offset().1;
+                    target = f32::from(u16::try_from(rng.below(1300)).expect("in range"));
+                    s.act("retarget", || h.scroll_to_smooth((0.0, target)));
+                }
+                at = at.saturating_add(1_u64.saturating_add(rng.below(180)));
+                smooth_step(&mut s, at);
+                let elapsed = u16::try_from(at.saturating_sub(start).min(250)).expect("in range");
+                let left = 1.0 - f32::from(elapsed) / 250.0;
+                let expected = target + (from - target) * left.powi(2);
+                let shown = h.layout().expect("laid out").offset.1;
+                assert!(
+                    (shown - expected).abs() < 0.01,
+                    "seed {seed} step {step}: {shown} != {expected}"
+                );
+            }
+            h.dispose();
+            let presented = 30_u64.saturating_add(rng.below(80));
+            let unmount = presented.saturating_add(20).saturating_add(rng.below(70));
+            unmount_during_smooth_scroll(presented, unmount, true);
+            late_scroll_after_close(presented, true);
+        });
     }
 
     /// Opus r11: a frame runs each tracked handle's hook once, finding
@@ -968,6 +1388,7 @@ mod tests {
     fn arrow() -> crate::window::Input {
         crate::window::Input::Key(crate::events::KeyEvent {
             key: crate::events::Key::Named(crate::events::NamedKey::Home),
+            repeat: false,
             text: None,
             modifiers: crate::events::Modifiers::default(),
         })
@@ -1260,6 +1681,7 @@ mod tests {
         s.act("the program jumps", || h.scroll_to((0.0, 500.0)));
         let key = crate::events::KeyEvent {
             key: crate::events::Key::Named(crate::events::NamedKey::ArrowDown),
+            repeat: false,
             text: None,
             modifiers: crate::events::Modifiers::default(),
         };
@@ -1317,6 +1739,7 @@ mod tests {
         s.frame("focused").expect("a frame");
         let end = crate::events::KeyEvent {
             key: crate::events::Key::Named(crate::events::NamedKey::End),
+            repeat: false,
             text: None,
             modifiers: crate::events::Modifiers::default(),
         };
@@ -1340,7 +1763,9 @@ mod tests {
         assert!(!h.is_alive());
         assert_eq!(h.generation(), 0, "the engine reads it quietly");
         assert!(format!("{h:?}").contains("None"), "and its Debug");
-        let used = std::panic::catch_unwind(|| h.scroll_to((0.0, 20.0)));
+        h.scroll_to((0.0, 20.0));
+        h.scroll_to_smooth((0.0, 20.0));
+        let used = std::panic::catch_unwind(|| h.offset());
         let message = used
             .expect_err("loud")
             .downcast::<String>()

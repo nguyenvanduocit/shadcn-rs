@@ -4130,6 +4130,7 @@ mod tests {
         let key = el.common.handlers.key_down.clone().expect("a key handler");
         let event = crate::events::KeyEvent {
             key: crate::events::Key::Named(crate::events::NamedKey::Enter),
+            repeat: false,
             text: None,
             modifiers: crate::events::Modifiers::default(),
         };

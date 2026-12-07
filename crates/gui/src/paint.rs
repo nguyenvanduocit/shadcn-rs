@@ -134,10 +134,10 @@ pub struct Painter {
     /// is ([`ScrollNode::instance`]): one that leaves them and comes back
     /// under the same key, or whose component another replaced at its key,
     /// is a new one.
-    scroll_instances: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), u64>,
+    scroll_instances: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
     /// The last map of them emptied, kept for the next layout's
     /// ([`Self::mount_scrollers`]).
-    scroll_spare: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), u64>,
+    scroll_spare: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
     /// The instance the next new scroll container is.
     next_scroll: u64,
     /// The scene as last recorded (and committed).
@@ -518,13 +518,29 @@ enum Input {
     },
 }
 
+#[derive(Clone, Copy)]
+struct ScrollMount {
+    instance: u64,
+    handle: Option<crate::ScrollHandle>,
+}
+
+fn scroll_mount(next: &mut u64, was: Option<&ScrollMount>, handle: Option<crate::ScrollHandle>) -> ScrollMount {
+    if let Some(mount) = was.filter(|mount| mount.handle == handle) {
+        return *mount;
+    }
+    *next = next.wrapping_add(1);
+    ScrollMount {
+        instance: *next,
+        handle,
+    }
+}
+
 /// What may change about a node without recording it again.
 #[derive(Clone, Copy, PartialEq)]
 struct Moved {
     offset: (f32, f32),
     opacity: f32,
-    scale: f32,
-    rotate: f32,
+    transform: crate::style::Painted,
     clip: Option<Bounds>,
 }
 
@@ -533,8 +549,7 @@ impl Moved {
         Self {
             offset: node.offset(SIGHT),
             opacity: node.look.opacity,
-            scale: node.look.transform.scale,
-            rotate: node.look.transform.rotate,
+            transform: node.look.transform,
             clip: node.clip(SIGHT),
         }
     }
@@ -687,6 +702,8 @@ fn bare_in_space(node: &FrameNode) -> FrameNode {
     look.opacity = 1.0;
     look.transform = crate::style::Painted {
         scale: 1.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
         rotate: 0.0,
         origin: (0.0, 0.0),
     };
@@ -1198,7 +1215,7 @@ impl Painter {
     /// what the compositor's scroll for it must name to be taken in
     /// (ADR-0033); none when no such container is there.
     pub(crate) fn scroll_instance(&self, key: NodeKey, owner: Option<crate::reactive::OwnerId>) -> Option<u64> {
-        self.scroll_instances.get(&(key, owner)).copied()
+        self.scroll_instances.get(&(key, owner)).map(|mount| mount.instance)
     }
 
     /// Take in the scroll containers `frame` laid out, painted or not: one
@@ -1214,11 +1231,18 @@ impl Painter {
                 continue;
             }
             let identity = (NodeKey::of(node.id), crate::interact::owner_of(frame, i));
-            let instance = was.get(&identity).copied().unwrap_or_else(|| {
-                self.next_scroll = self.next_scroll.wrapping_add(1);
-                self.next_scroll
-            });
-            now.insert(identity, instance);
+            let handle = frame.behaviour(i).and_then(|b| b.scroll);
+            let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
+            now.insert(identity, mount);
+        }
+        for ((key, owner), previous) in &was {
+            if let Some(handle) = previous.handle
+                && now
+                    .get(&(*key, *owner))
+                    .is_none_or(|mount| mount.handle != Some(handle))
+            {
+                handle.unmounted(*key);
+            }
         }
         was.clear();
         self.scroll_spare = was;
@@ -1851,7 +1875,8 @@ impl Painter {
                 .and_then(|b| b.handlers.instance)
                 .or_else(|| node.parent.and_then(|q| instance_of.get(q).copied().flatten()));
             instance_of.push(instance);
-            // A parent that scrolls ends the run: what is above it is its own.
+            // The run below a scroller ends at it. The scroller summarizes
+            // its own handler and the rest of the path.
             let inherited = node.parent.is_some_and(|q| {
                 frame.nodes.get(q).is_some_and(|n| n.scroll(SIGHT).is_none())
                     && wheel_below.get(q).copied().unwrap_or(false)
@@ -1864,15 +1889,17 @@ impl Painter {
                     // Its identity as the UI names it (`interact::owner_of`).
                     let owner = instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner));
                     let identity = (key, owner);
-                    let instance = was.get(&identity).copied().unwrap_or_else(|| {
-                        self.next_scroll = self.next_scroll.wrapping_add(1);
-                        self.next_scroll
-                    });
-                    self.scroll_instances.insert(identity, instance);
+                    let handle = frame.behaviour(i).and_then(|b| b.scroll);
+                    let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
+                    self.scroll_instances.insert(identity, mount);
+                    let wheel_above = inherited
+                        || around
+                            .and_then(|i| scrollers.get(usize::try_from(i).ok()?))
+                            .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
                     scrollers.push(ScrollNode {
                         key,
                         owner,
-                        instance,
+                        instance: mount.instance,
                         content: p.content,
                         offset: sc.offset,
                         applied: sc.applied,
@@ -1884,7 +1911,7 @@ impl Painter {
                         thumb: self.thumb_nodes.get(&key).copied(),
                         parent: around,
                         wheel: handles,
-                        wheel_above: inherited,
+                        wheel_above,
                         below_modal: i < floor,
                     });
                     index
@@ -2154,7 +2181,7 @@ impl Painter {
                 (node.bounds(SIGHT).x + t.origin.0) * scale,
                 (node.bounds(SIGHT).y + t.origin.1) * scale,
             ),
-            scale: t.scale,
+            scale: t.scales(),
             rotate: t.rotate,
         });
         let transform = if node.translating || matrix.is_some() || node.moving.is_some() {
@@ -3294,6 +3321,87 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
 #[expect(clippy::arithmetic_side_effects, reason = "test rooms are far from overflowing")]
 mod tests {
     use super::*;
+
+    #[test]
+    #[expect(clippy::print_stdout, reason = "the report records deterministic work counts")]
+    fn axis_scale_animates_without_layout_or_setup() {
+        use crate::prelude::*;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let scale = crate::Signal::new(1.0);
+        let clicks = Rc::new(Cell::new(0));
+        let seen = Rc::clone(&clicks);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                let seen = Rc::clone(&seen);
+                crate::div().size(pct(100.0)).child(crate::component(move || {
+                    crate::div()
+                        .width(100.0)
+                        .height(40.0)
+                        .background(Color::BLACK)
+                        .origin(crate::style::Origin::At([crate::style::Calc::default(); 2]))
+                        .duration_ms(200.0)
+                        .ease(crate::motion::Easing::Linear)
+                        .transition(crate::motion::Properties::TRANSFORM)
+                        .scale_y(0.5)
+                        .scale_x(|| 3.0)
+                        .scale_x(move || scale.get())
+                        .role(accesskit::Role::Button)
+                        .on_click({
+                            let seen = Rc::clone(&seen);
+                            move |_| seen.set(seen.get() + 1)
+                        })
+                }))
+            },
+            240,
+            120,
+            1.0,
+        )
+        .expect("a scenario");
+        s.play_motion();
+        s.settle().expect("mounted");
+        let before = crate::component::stats();
+        s.act("one binding changes", || scale.set(2.0));
+        let start = s.frame("transition starts").expect("a frame");
+        assert_eq!(start.bindings, 1);
+        assert_eq!(start.layout.ran, Default::default());
+        let mut bindings = 0;
+        let mut measures = 0;
+        let mut placements = 0;
+        for ms in [25, 50, 100, 200] {
+            s.at(std::time::Duration::from_millis(ms));
+            let tick = s.frame("a tick").expect("a frame");
+            bindings += tick.bindings;
+            measures += tick.layout.measures;
+            placements += tick.layout.placements;
+            assert_eq!(tick.layout.ran, Default::default());
+        }
+        let after = crate::component::stats();
+        let setups = after.setups - before.setups;
+        let unmounts = after.unmounts - before.unmounts;
+        println!(
+            "AXIS_SCALE-MEASURE playback: setups {setups} unmounts {unmounts} bindings {bindings} measures {measures} placements {placements}"
+        );
+        assert_eq!((setups, unmounts, bindings, measures, placements), (0, 0, 0, 0, 0));
+        s.click(150.0, 10.0);
+        s.click(150.0, 30.0);
+        assert_eq!(clicks.get(), 1, "hit area is 200×20");
+        let access = s.pipeline_mut().access_tree(1.0, "axis scale");
+        let (id, _) = access
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == accesskit::Role::Button)
+            .expect("accessible button");
+        let id = *id;
+        let tree = accesskit_consumer::Tree::new(access, true);
+        let bounds = tree
+            .state()
+            .node_by_tree_local_id(id, accesskit::TreeId::ROOT)
+            .and_then(|node| node.bounding_box())
+            .expect("accessible button bounds");
+        assert_eq!((bounds.width(), bounds.height()), (200.0, 20.0));
+    }
 
     #[test]
     fn a_caret_blinks_from_its_last_change_until_it_has_been_idle_a_while() {

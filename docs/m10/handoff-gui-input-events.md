@@ -39,3 +39,82 @@ Write a short report and add an "r1" section here:
 - test counts in plain and cold mode;
 - the check.sh result;
 - the consumer follow-ups.
+
+## r1
+
+- **562/585.** `WheelEvent` supplies held modifiers alongside its existing
+  pointer position. Consuming a modified wheel leaves the scroll offset
+  alone. An ordinary wheel can still reach the scroller. D243 excludes
+  native pinch and Shift-wheel mapping.
+- **570.** `KeyEvent.repeat` carries auto-repeat. `Div::on_key_up` follows the
+  current focused path and then the layer floor, without press defaults.
+  Blur releases held keys in press order before pointer cancellation.
+  The winit adapter pairs each native key and device with its press-time
+  logical key before logging. The adapter clears its table on blur. The
+  public event and v3 `keyup` record carry logical keys.
+- **590.** `Scenario::click_with` and `wheel_with` dispatch modifier changes
+  around the gesture and restore the previous modifiers. `key_up` and
+  `hold` use normal dispatch and `press` accepts modifiers.
+- **591.** The existing `Div::on_window_key` walks only its frame's indexed
+  listeners in paint order. The modal floor and node lifetime still apply.
+  The cost test visits one listener with either 0 or 512 ordinary nodes.
+
+The four pre-feature tests failed in the expected places for re-entry,
+mid-dispatch disposal, late release after Blur, and panic during a Blur
+flush. Before native pairing, replay of Shift+A down, Shift up, a up
+released Shift only. It now also releases A. The research note is
+[input-events](../research-2026-12-07-input-events.md).
+
+The three `scroll.rs` test literals (Home, ArrowDown and End) gained only
+`repeat: false`. They were at lines 1170, 1463 and 1521 when edited.
+The regenerated GUI API snapshot also records GUI-FX signatures from the
+shared checkout.
+
+Eighteen focused tests passed in each mode, plain and with
+`GUI_COLD_CHECK=1`. They cover nine unit tests, the seeded keyboard model,
+two repeat regressions, and six dispatch and ownership checks. The model
+compared handler output with its independent press-order model for 48
+steps per seed across four seeds. The broader dispatch panic sweep passed
+in plain mode. Its cold run was interrupted after nine minutes once the
+focused verification and scoped `tools/check.sh` had passed.
+
+Consumer follow-ups
+
+- `knowledge/embedding_map` uses the pointer anchor for zoom and retains
+  the points layer on pan.
+- `computer_use/sensitive_action_gate` uses key down, repeat and key up for
+  the Space/Enter hold.
+- `span-annotator` exercises Shift-click to extend selection.
+- `pairwise-vote` adopts `on_window_key` for unfocused keys 1–4.
+
+## r2
+
+- `Scenario::hold` releases the key and restores modifiers before propagating
+  a panic. A panic from the release handler preserves the original repeat
+  panic. `press` restores modifiers on unwind. The audit also verified
+  modifier restoration for panicking `click_with` and `wheel_with` handlers.
+- The log writer and standalone recorder emit v3. The parser accepts v2 and
+  v3. The v3 encoding distinguishes a standalone log from explicitly empty
+  field metadata.
+- The UI bubbles wheel handlers past nested scrollers before applying default
+  scroll. Paint propagates the ancestor-handler flag across scroll containers,
+  so the compositor can dispatch a handler-free wheel directly from its
+  existing hit and scroller tables.
+
+Before the fixes, the hold delivered zero releases before unwinding,
+`press` leaked Shift into the next input, the key-up log advertised v2,
+and a Ctrl+wheel moved the nested scroller by 30 px. The handler-free
+compositor test was green on the baseline. The keyboard model now generates
+panicking holds, and the wheel model checks offset and delivered modifiers
+after every generated step on both routes.
+
+Twenty filtered tests passed plain and twenty passed with
+`GUI_COLD_CHECK=1`. The log property checked 5,000 generated round trips
+in each run. Scoped `tools/check.sh` passed.
+
+Shared GUI-FX hunks at edit time
+
+- `crates/gui/src/compositor/mod.rs` line 124 and lines 2188–2193 document
+  and check the ancestor flag before default scroll.
+- `crates/gui/src/paint.rs` lines 1878–1879, 1895–1898, and 1914 document,
+  compute, and store the propagated flag.

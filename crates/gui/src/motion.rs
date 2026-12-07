@@ -30,6 +30,70 @@ pub enum Easing {
     CubicBezier(f32, f32, f32, f32),
 }
 
+/// A programmatic scroll's segment on the frame clock. Scroll offsets
+/// stay on their integer grid even at distances an f32 cannot represent.
+#[derive(Clone, Copy)]
+pub(crate) struct SmoothScroll {
+    from: crate::compositor::motion::Exact,
+    pub(crate) target: crate::compositor::motion::Exact,
+    start: u64,
+    pub(crate) end: u64,
+}
+
+impl SmoothScroll {
+    pub(crate) fn new(
+        from: crate::compositor::motion::Exact,
+        target: crate::compositor::motion::Exact,
+        start: u64,
+    ) -> Self {
+        Self {
+            from,
+            target,
+            start,
+            end: start.saturating_add(250_000_000),
+        }
+    }
+
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a 250 ms squared weight times an i64 fits in i128"
+    )]
+    pub(crate) fn sample(self, now: u64) -> crate::compositor::motion::Exact {
+        if now >= self.end {
+            return self.target;
+        }
+        if now <= self.start {
+            return self.from;
+        }
+        let duration = i128::from(self.end.saturating_sub(self.start));
+        let left = i128::from(self.end.saturating_sub(now));
+        // Quadratic ease-out, evaluated as a rational with a shared
+        // denominator, rounded to the nearest grid unit.
+        let whole = duration * duration;
+        let remaining = left * left;
+        let axis = |from, to| {
+            let place = i128::from(from) * remaining + i128::from(to) * (whole - remaining);
+            i64::try_from((place + whole / 2) / whole).unwrap_or(i64::MAX)
+        };
+        (axis(self.from.0, self.target.0), axis(self.from.1, self.target.1))
+    }
+
+    pub(crate) fn reclamp(
+        &mut self,
+        pos: crate::compositor::motion::Exact,
+        clamped: bool,
+        end: crate::compositor::motion::Exact,
+        now: u64,
+    ) {
+        let target = crate::compositor::motion::clamp2(self.target, end);
+        if clamped || target != self.target {
+            self.from = pos;
+            self.target = target;
+            self.start = now.min(self.end);
+        }
+    }
+}
+
 impl Easing {
     /// CSS `ease`, an animation's default timing.
     pub const EASE: Self = Self::CubicBezier(0.25, 0.1, 0.25, 1.0);
@@ -102,7 +166,7 @@ impl Properties {
     pub const OPACITY: Self = Self(8);
     /// `box-shadow`: the shadows and the ring Tailwind draws as one.
     pub const SHADOW: Self = Self(16);
-    /// `transform`, `translate`, `scale`, `rotate`.
+    /// `transform`, `translate`, `scale`, `scale_x`, `scale_y`, `rotate`.
     pub const TRANSFORM: Self = Self(32);
     /// Interpolate changes to the laid-out width.
     pub const WIDTH: Self = Self(64);
@@ -922,6 +986,7 @@ struct NodeState {
     translate_x: Option<Track<Calc>>,
     translate_y: Option<Track<Calc>>,
     scale: Option<Track<f32>>,
+    axis_scale: [Option<Track<f32>>; 2],
     rotate: Option<Track<f32>>,
     width: Option<Track<Length>>,
     height: Option<Track<Length>>,
@@ -976,7 +1041,8 @@ impl NodeState {
 
     fn runs_transform(&self, now: u64) -> bool {
         [&self.scale, &self.rotate]
-            .iter()
+            .into_iter()
+            .chain(&self.axis_scale)
             .any(|t| t.as_ref().is_some_and(|t| t.live(now).is_some()))
             || [&self.translate_x, &self.translate_y]
                 .iter()
@@ -999,6 +1065,9 @@ impl NodeState {
         end(&mut self.translate_x);
         end(&mut self.translate_y);
         end(&mut self.scale);
+        for axis in &mut self.axis_scale {
+            end(axis);
+        }
         end(&mut self.rotate);
         end(&mut self.width);
         end(&mut self.height);
@@ -1287,6 +1356,9 @@ impl Motion {
         };
         target(&state.opacity, &mut own.opacity);
         target(&state.scale, &mut own.scale);
+        for (track, value) in state.axis_scale.iter().zip(&mut own.axis_scale) {
+            target(track, value);
+        }
         target(&state.rotate, &mut own.rotate);
         for (t, v) in [&state.translate_x, &state.translate_y]
             .into_iter()
@@ -1332,6 +1404,11 @@ impl Motion {
                 if let Some(r) = state.scale.as_ref().and_then(|t| t.run.as_deref()) {
                     from.scale = r.from;
                 }
+                for (track, value) in state.axis_scale.iter().zip(&mut from.axis_scale) {
+                    if let Some(r) = track.as_ref().and_then(|t| t.run.as_deref()) {
+                        *value = r.from;
+                    }
+                }
                 if let Some(r) = state.rotate.as_ref().and_then(|t| t.run.as_deref()) {
                     from.rotate = r.from;
                 }
@@ -1345,6 +1422,10 @@ impl Motion {
                 translate_x: state.translate_x.as_ref().and_then(|t| t.live(now)),
                 translate_y: state.translate_y.as_ref().and_then(|t| t.live(now)),
                 scale: state.scale.as_ref().and_then(|t| t.live(now)),
+                axis_scale: state
+                    .axis_scale
+                    .each_ref()
+                    .map(|t| t.as_ref().and_then(|t| t.live(now))),
                 rotate: state.rotate.as_ref().and_then(|t| t.live(now)),
                 playing: playing.as_ref().map(|p| {
                     let (duration, easing) = p.animation.timing(&m);
@@ -1459,6 +1540,9 @@ fn transitions(state: &mut NodeState, style: &mut Style, m: &MotionStyle, still:
         transition(&mut state.translate_y, y, on(Properties::TRANSFORM), now, busy),
     ];
     t.scale = transition(&mut state.scale, t.scale, on(Properties::TRANSFORM), now, busy);
+    let [x, y] = &mut state.axis_scale;
+    t.scale_x = transition(x, t.scale_x, on(Properties::TRANSFORM), now, busy);
+    t.scale_y = transition(y, t.scale_y, on(Properties::TRANSFORM), now, busy);
     t.rotate = transition(&mut state.rotate, t.rotate, on(Properties::TRANSFORM), now, busy);
     style.width = transition(&mut state.width, style.width, on(Properties::WIDTH), now, busy);
     style.height = transition(&mut state.height, style.height, on(Properties::HEIGHT), now, busy);
@@ -1575,6 +1659,7 @@ struct Own {
     translate: [Calc; 2],
     toward_anchor: f32,
     scale: f32,
+    axis_scale: [f32; 2],
     rotate: f32,
 }
 
@@ -1584,6 +1669,8 @@ impl Own {
             translate: self.translate,
             toward_anchor: self.toward_anchor,
             scale: self.scale,
+            scale_x: self.axis_scale[0],
+            scale_y: self.axis_scale[1],
             rotate: self.rotate,
             ..base
         }
@@ -1596,6 +1683,7 @@ impl Own {
             translate: t.translate,
             toward_anchor: t.toward_anchor,
             scale: t.scale,
+            axis_scale: [t.scale_x, t.scale_y],
             rotate: t.rotate,
         }
     }
@@ -1606,6 +1694,7 @@ impl Own {
         t.translate = self.translate;
         t.toward_anchor = self.toward_anchor;
         t.scale = self.scale;
+        [t.scale_x, t.scale_y] = self.axis_scale;
         t.rotate = self.rotate;
     }
 
@@ -1660,6 +1749,7 @@ pub struct Curves {
     translate_x: Option<Run<Calc>>,
     translate_y: Option<Run<Calc>>,
     scale: Option<Run<f32>>,
+    axis_scale: [Option<Run<f32>>; 2],
     rotate: Option<Run<f32>>,
     playing: Option<CurvePlay>,
 }
@@ -1697,6 +1787,8 @@ impl Curves {
             self.translate_x.as_ref().map(Run::end),
             self.translate_y.as_ref().map(Run::end),
             self.scale.as_ref().map(Run::end),
+            self.axis_scale[0].as_ref().map(Run::end),
+            self.axis_scale[1].as_ref().map(Run::end),
             self.rotate.as_ref().map(Run::end),
         ]
         .into_iter()
@@ -1716,8 +1808,15 @@ impl Curves {
     #[must_use]
     pub fn turns(&self) -> bool {
         self.scale.is_some()
+            || self.axis_scale.iter().any(Option::is_some)
             || self.rotate.is_some()
-            || !crate::style::paints_as_identity(self.own.scale, self.own.rotate)
+            || !crate::style::paints_as_identity(
+                (
+                    self.own.scale * self.own.axis_scale[0],
+                    self.own.scale * self.own.axis_scale[1],
+                ),
+                self.own.rotate,
+            )
             || self.playing.as_ref().is_some_and(|p| {
                 p.animation
                     .keyframes
@@ -1745,6 +1844,10 @@ impl Curves {
             ],
             toward_anchor: o.toward_anchor,
             scale: run(self.scale.as_ref(), o.scale, now),
+            axis_scale: [
+                run(self.axis_scale[0].as_ref(), o.axis_scale[0], now),
+                run(self.axis_scale[1].as_ref(), o.axis_scale[1], now),
+            ],
             rotate: run(self.rotate.as_ref(), o.rotate, now),
         };
         if let Some(p) = &self.playing
@@ -1754,13 +1857,7 @@ impl Curves {
         }
         Moment {
             opacity: v.opacity,
-            transform: crate::style::Transform {
-                translate: v.translate,
-                toward_anchor: v.toward_anchor,
-                scale: v.scale,
-                rotate: v.rotate,
-                ..transform
-            },
+            transform: v.transform(transform),
         }
     }
 }
@@ -2256,6 +2353,7 @@ mod tests {
                 translate_x: None,
                 translate_y: None,
                 scale: None,
+                axis_scale: [None, None],
                 rotate: None,
                 playing: Some(CurvePlay {
                     animation: Arc::clone(&pulse),

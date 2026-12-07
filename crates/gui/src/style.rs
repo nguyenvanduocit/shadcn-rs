@@ -1751,6 +1751,10 @@ pub struct Transform {
     pub toward_anchor: f32,
     /// Uniform scale applied about the transform origin.
     pub scale: f32,
+    /// Local X scale about the origin, multiplied by the uniform scale.
+    pub scale_x: f32,
+    /// Local Y scale about the origin, multiplied by the uniform scale.
+    pub scale_y: f32,
     /// Degrees, clockwise.
     pub rotate: f32,
     /// Pivot for rotating and scaling the box.
@@ -1765,6 +1769,10 @@ impl Transform {
         toward_anchor: f32 => [const],
         /// Set [`scale`](Self::scale).
         scale: f32 => [const],
+        /// Set [`scale_x`](Self::scale_x).
+        scale_x: f32 => [const],
+        /// Set [`scale_y`](Self::scale_y).
+        scale_y: f32 => [const],
         /// Set [`rotate`](Self::rotate).
         rotate: f32 => [const],
         /// Set [`origin`](Self::origin).
@@ -1778,6 +1786,8 @@ impl Default for Transform {
             translate: [Calc::default(); 2],
             toward_anchor: 0.0,
             scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             rotate: 0.0,
             origin: Origin::CENTER,
         }
@@ -1813,6 +1823,8 @@ impl Transform {
         };
         Painted {
             scale: self.scale,
+            scale_x: self.scale_x,
+            scale_y: self.scale_y,
             rotate: self.rotate,
             origin,
         }
@@ -1826,6 +1838,10 @@ impl Transform {
 pub struct Painted {
     /// Resolved uniform scale about the pivot.
     pub scale: f32,
+    /// Resolved horizontal scale factor, multiplied by the uniform scale.
+    pub scale_x: f32,
+    /// Resolved vertical scale factor, multiplied by the uniform scale.
+    pub scale_y: f32,
     /// Clockwise rotation in degrees.
     pub rotate: f32,
     /// Pivot in logical pixels relative to the border-box origin.
@@ -1836,13 +1852,17 @@ impl Painted {
     /// Paints as laid out.
     #[must_use]
     pub fn is_identity(&self) -> bool {
-        paints_as_identity(self.scale, self.rotate)
+        paints_as_identity(self.scales(), self.rotate)
+    }
+
+    pub(crate) fn scales(&self) -> (f32, f32) {
+        (self.scale * self.scale_x, self.scale * self.scale_y)
     }
 }
 
 /// Whether a scale and rotation paint exactly as laid out, for any pivot.
-pub(crate) fn paints_as_identity(scale: f32, rotate: f32) -> bool {
-    (scale - 1.0).abs() < 1e-4 && rotate.rem_euclid(360.0) < 1e-4
+pub(crate) fn paints_as_identity(scale: (f32, f32), rotate: f32) -> bool {
+    (scale.0 - 1.0).abs() < 1e-4 && (scale.1 - 1.0).abs() < 1e-4 && rotate.rem_euclid(360.0) < 1e-4
 }
 
 /// How a flex item grows and shrinks, and from what size (CSS `flex`).

@@ -162,6 +162,12 @@ pub(super) fn ui(s: &super::NodeState, style: &mut super::Style, now: u64, hold:
     t.translate[1] = property(t.translate[1], run(&s.translate_y), p, now, |k| k.translate_y);
     t.toward_anchor = property(t.toward_anchor, None, p, now, |k| k.toward_anchor);
     t.scale = property(t.scale, run(&s.scale), p, now, |k| k.scale);
+    if let Some(r) = run(&s.axis_scale[0]) {
+        t.scale_x = run_value(r, now);
+    }
+    if let Some(r) = run(&s.axis_scale[1]) {
+        t.scale_y = run_value(r, now);
+    }
     t.rotate = property(t.rotate, run(&s.rotate), p, now, |k| k.rotate);
     if let Some(image) = &mut style.effects.background_image {
         let x = &mut image.position[0];
@@ -198,6 +204,7 @@ pub(super) fn ui(s: &super::NodeState, style: &mut super::Style, now: u64, hold:
         .any(|r| now < r.end())
         || [run(&s.rotate), run(&s.scale)]
             .into_iter()
+            .chain(s.axis_scale.iter().map(run))
             .flatten()
             .any(|r| now < r.end());
     let curves = s
@@ -235,6 +242,8 @@ pub(crate) fn declared(c: &Curves, transform: Transform, now: u64) -> Moment {
             ],
             toward_anchor: property(c.own.toward_anchor, None, p, now, |v| v.toward_anchor),
             scale: property(c.own.scale, c.scale.as_ref(), p, now, |v| v.scale),
+            scale_x: property(c.own.axis_scale[0], c.axis_scale[0].as_ref(), None, now, |_| None),
+            scale_y: property(c.own.axis_scale[1], c.axis_scale[1].as_ref(), None, now, |_| None),
             rotate: property(c.own.rotate, c.rotate.as_ref(), p, now, |v| v.rotate),
             ..transform
         },

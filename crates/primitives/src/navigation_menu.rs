@@ -65,7 +65,7 @@
 //!   hover, the pointer leaving closes nothing, a press outside its panel
 //!   does not close it, and Escape closes its panel alone.
 //! - **Space** toggles once per press: a held Space's repeats press
-//!   nothing (`gui::window::Input::KeyRepeat`).
+//!   nothing (`gui::KeyEvent::repeat`).
 //!
 //! The indicator's place is [`NavigationMenu::active_trigger`].
 

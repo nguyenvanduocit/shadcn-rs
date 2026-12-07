@@ -834,6 +834,8 @@ impl LayoutTree {
             }
         }
         frame.behaviour.truncate(start);
+        let keep = frame.window_keys.partition_point(|&i| i < start);
+        frame.window_keys.truncate(keep);
         frame.layers.retain(|l| l.root < start);
         // Of what is dropped, the nodes not kept yet: from `at` on they are.
         let fresh = match &frame.before {

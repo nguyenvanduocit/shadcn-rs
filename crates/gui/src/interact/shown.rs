@@ -269,7 +269,7 @@ fn laid_matrix(frame: &Frame, i: usize) -> Option<[f32; 6]> {
         if !t.is_identity() {
             let g = crate::scene::GroupTransform {
                 origin: (n.bounds(SIGHT).x + t.origin.0, n.bounds(SIGHT).y + t.origin.1),
-                scale: t.scale,
+                scale: t.scales(),
                 rotate: t.rotate,
             };
             m = Some(m.map_or_else(|| g.matrix(), |inner| crate::gpu::path::then(inner, g.matrix())));

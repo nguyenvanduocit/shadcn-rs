@@ -121,8 +121,7 @@ pub struct ScrollNode {
     pub parent: Option<u32>,
     /// It has a wheel handler of its own: the UI is asked before it scrolls.
     pub wheel: bool,
-    /// A node between it and [`Self::parent`] has one: the UI is asked
-    /// when it cannot scroll that way.
+    /// An ancestor has a wheel handler: the UI is asked before default scroll.
     pub wheel_above: bool,
     /// It is below the top modal layer: no wheel reaches it, a gesture
     /// latched to it before that layer opened included (the UI's rule).
@@ -612,7 +611,7 @@ fn place_moment(
             (bounds.x + painted.origin.0) * scale,
             (bounds.y + painted.origin.1) * scale,
         ),
-        scale: painted.scale,
+        scale: painted.scales(),
         rotate: painted.rotate,
     });
     let opacity = if m.invisible { 0.0 } else { moment.opacity };
@@ -2186,14 +2185,11 @@ impl Compositor {
             let Some(node) = usize::try_from(i).ok().and_then(|i| c.scrollers.get(i)) else {
                 break;
             };
-            if node.wheel {
+            if node.wheel || node.wheel_above {
                 return routed(Some(Latched::Ui(Some(hit.target))));
             }
             if self.can_scroll(node, delta) {
                 return routed(Some(Latched::Scroll(node.instance)));
-            }
-            if node.wheel_above {
-                return routed(Some(Latched::Ui(Some(hit.target))));
             }
             s = node.parent;
         }

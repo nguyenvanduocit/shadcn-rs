@@ -82,6 +82,7 @@ const fn kind(site: Site) -> &'static str {
         Site::Measured => "measured",
         Site::Drag => "drag",
         Site::KeyDown => "key_down",
+        Site::KeyUp => "key_up",
         Site::WindowKey => "window_key",
         Site::SecondaryClick => "secondary_click",
         Site::Hover => "hover",
@@ -229,6 +230,10 @@ fn portal(cx: &Cx, members: &Members<u32>, scroll: &ScrollHandle, list: &ListSta
         .on_secondary_click(|_| log("secondary_click"))
         .on_key_down(|_| {
             log("key_down");
+            false
+        })
+        .on_key_up(|_| {
+            log("key_up");
             false
         })
         .on_ime(|_: &ImeEvent| log("ime"))
@@ -433,6 +438,7 @@ fn inputs(s: &mut Scenario) {
     ] {
         drop(s.send(input));
     }
+    s.key_up(NamedKey::ArrowDown);
     act_on(s, accesskit::Action::ScrollIntoView, "far");
     if let Ok((x, y)) = s.locate("link") {
         drop(s.send(Input::PointerMoved { x, y }));

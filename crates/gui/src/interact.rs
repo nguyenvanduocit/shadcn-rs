@@ -1023,8 +1023,31 @@ struct HoveredDrawing {
 /// pipeline's refresh before the default action.
 pub(crate) struct KeyTarget {
     focus: Option<FocusId>,
-    path: smallvec::SmallVec<[(Option<usize>, NodeId); 8]>,
+    path: KeyPath,
     pub(crate) handler_ran: bool,
+}
+
+pub(crate) type KeyPath = smallvec::SmallVec<[(Option<usize>, NodeId); 8]>;
+
+/// Repair all shifted indices in one walk after a handler changes the tree.
+pub(crate) fn repair_key_path(frame: &Frame, path: &mut [(Option<usize>, NodeId)]) {
+    let mut missing = foldhash::HashMap::default();
+    for (at, id) in path {
+        if !at.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.id == *id) {
+            *at = None;
+            missing.insert(*id, at);
+        }
+    }
+    if !missing.is_empty() {
+        for (i, n) in frame.nodes.iter().enumerate() {
+            if let Some(at) = missing.remove(&n.id) {
+                *at = Some(i);
+                if missing.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// The window's input state that lives between frames: hover, the pointers
@@ -1049,6 +1072,10 @@ pub struct InputState {
     /// The pointers down, each with all it holds.
     pointers: Vec<Pointer>,
     modifiers: Modifiers,
+    /// Press order matters when blur releases several keys at once.
+    held_keys: smallvec::SmallVec<[Key; 8]>,
+    #[cfg(test)]
+    pub(crate) window_key_visits: usize,
     /// The field an input method is composing in, so its composition goes
     /// when focus leaves it.
     composing: Option<TextField>,
@@ -1262,7 +1289,7 @@ impl Outcome {
         }
     }
 
-    fn merge(self, other: Self) -> Self {
+    pub(crate) fn merge(self, other: Self) -> Self {
         Self {
             redraw: self.redraw || other.redraw,
             handled_by: self.handled_by.or(other.handled_by),
@@ -1895,6 +1922,10 @@ impl InputState {
     /// Record the modifiers held for subsequent input events.
     pub fn set_modifiers(&mut self, m: Modifiers) {
         self.modifiers = m;
+    }
+
+    pub(crate) fn modifiers(&self) -> Modifiers {
+        self.modifiers
     }
 
     /// Refresh the focus part of the state from the focus signals, and,
@@ -2921,7 +2952,7 @@ impl InputState {
     /// then on, so the rest of the gesture stays on its container. One
     /// side latches a gesture at a time: the UI keeps none it hands, unless
     /// the compositor would route the gesture to it anyway (a wheel handler
-    /// on the container, or between it and the one around it, the paint's
+    /// on the container or any ancestor, the paint's
     /// `ScrollNode::wheel` and `wheel_above`), where it keeps it (`.1`).
     pub(crate) fn hand_gesture(&mut self, frame: &Frame) -> Option<crate::compositor::HandedGesture> {
         let mut keeps = false;
@@ -2930,7 +2961,6 @@ impl InputState {
                 let i = held.find(frame)?;
                 keeps = frame
                     .ancestors(i)
-                    .take_while(|&a| a == i || frame.nodes.get(a).is_some_and(|n| laid_scroll(n).is_none()))
                     .any(|a| frame.behaviour(a).is_some_and(|b| b.handlers.wheel.is_some()));
                 Some(crate::compositor::HitTarget {
                     key: crate::compositor::NodeKey::of(held.id),
@@ -3051,24 +3081,32 @@ impl InputState {
                 .filter(|b| Reach::Gesture.runs_on(b))
                 .and_then(|b| b.handlers.wheel.clone())
         };
-        // The nearest that takes it: a node whose wheel handler consumes it
-        // (a canvas zooming, a focused number field stepping), or the
-        // container its gesture latched to, or else one that can scroll
-        // that way. A handler that declines passes it on up.
+        // Remember the first container that can scroll, then keep bubbling
+        // the wheel before applying that default. An ancestor can consume
+        // the event even when the container can move.
         let mut target = latched;
         // By the same rule: what went down before a modal opened (a pan's
         // contact) finds nothing below it.
         for i in frame.ancestors(h).filter(|&i| self.reaches_scroll(frame, i)) {
             if let Some(f) = wheel(i) {
                 let ((x, y), bounds) = self.shown(frame).event(i, at);
-                let consumed = f(&crate::events::WheelEvent { x, y, dx, dy, bounds });
+                let consumed = f(&crate::events::WheelEvent {
+                    x,
+                    y,
+                    dx,
+                    dy,
+                    bounds,
+                    modifiers: self.modifiers,
+                });
                 if consumed {
                     return Outcome::redraw();
                 }
             }
-            if latched.is_none() && can_scroll(i) {
+            if target.is_none() && can_scroll(i) {
                 target = Some(i);
-                break;
+                if whose != PointerId::Mouse {
+                    break;
+                }
             }
         }
         // None can move that way: the innermost that scrolls along that
@@ -3985,7 +4023,7 @@ impl InputState {
     #[cfg(test)]
     fn key(&mut self, frame: &Frame, text: &mut TextSystem, ev: &KeyEvent) -> Outcome {
         match self.begin_key(frame, ev) {
-            Ok(target) => self.finish_key(frame, text, ev, target, false),
+            Ok(target) => self.finish_key(frame, text, ev, target),
             Err(handled) => handled,
         }
     }
@@ -3994,6 +4032,9 @@ impl InputState {
         self.take_in(frame);
         acts_by(Modality::Keyboard);
         self.modifiers = ev.modifiers;
+        if !ev.repeat && !self.held_keys.contains(&ev.key) {
+            self.held_keys.push(ev.key.clone());
+        }
         let focused = focus::focused().and_then(|id| {
             let i = focused_node(frame, id).filter(|&i| !self.layers.blocked(i))?;
             Some((i, frame.nodes.get(i)?.id, id))
@@ -4022,27 +4063,10 @@ impl InputState {
         text: &mut TextSystem,
         ev: &KeyEvent,
         mut target: KeyTarget,
-        repeating: bool,
     ) -> Outcome {
         if target.handler_ran {
             self.take_in(frame);
-            let mut missing = foldhash::HashMap::default();
-            for (at, id) in &mut target.path {
-                if !at.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.id == *id) {
-                    *at = None;
-                    missing.insert(*id, at);
-                }
-            }
-            if !missing.is_empty() {
-                for (i, n) in frame.nodes.iter().enumerate() {
-                    if let Some(at) = missing.remove(&n.id) {
-                        *at = Some(i);
-                        if missing.is_empty() {
-                            break;
-                        }
-                    }
-                }
-            }
+            repair_key_path(frame, &mut target.path);
         }
         let live = |layers: &Stack, i| frame.shown(i) && !disabled(frame, i) && !layers.blocked(i);
         let focused = target.path.first().and_then(|(at, _)| *at).filter(|&i| {
@@ -4100,8 +4124,13 @@ impl InputState {
             return out;
         }
         // A key no one on the way took goes to the window's listeners.
-        for (i, b) in frame.behaviour.iter().enumerate() {
-            if let Some(f) = &b.handlers.window_key
+        for &i in &frame.window_keys {
+            #[cfg(test)]
+            {
+                self.window_key_visits = self.window_key_visits.saturating_add(1);
+            }
+            if let Some(b) = frame.behaviour(i)
+                && let Some(f) = &b.handlers.window_key
                 && frame.shown(i)
                 && !b.disabled
                 && !self.layers.blocked(i)
@@ -4113,7 +4142,7 @@ impl InputState {
         // Enter and Space press the focused control; a held Space only
         // once (a browser presses a button on Space's release).
         let space = ev.is(NamedKey::Space) || ev.text.as_deref() == Some(" ");
-        let activates = ev.is(NamedKey::Enter) || (space && !repeating);
+        let activates = ev.is(NamedKey::Enter) || (space && !ev.repeat);
         if activates
             && let Some(i) = focused
             && self.press(frame, i, ev.modifiers)
@@ -4121,6 +4150,45 @@ impl InputState {
             return Outcome::by(format!("key {:?} pressed {}", ev.key, label(frame, i)));
         }
         Outcome::default()
+    }
+
+    pub(crate) fn release_key(&mut self, key: &Key) -> bool {
+        let Some(i) = self.held_keys.iter().position(|k| k == key) else {
+            return false;
+        };
+        self.held_keys.remove(i);
+        true
+    }
+
+    pub(crate) fn take_held_keys(&mut self) -> smallvec::SmallVec<[Key; 8]> {
+        std::mem::take(&mut self.held_keys)
+    }
+
+    pub(crate) fn key_up_path(&mut self, frame: &Frame, floor: bool) -> KeyPath {
+        self.take_in(frame);
+        let start = if floor {
+            Some(self.layers.floor)
+        } else {
+            focus::focused().and_then(|id| focused_node(frame, id).filter(|&i| !self.layers.blocked(i)))
+        };
+        start
+            .into_iter()
+            .flat_map(|i| frame.ancestors(i))
+            .filter_map(|i| Some((Some(i), frame.nodes.get(i)?.id)))
+            .collect()
+    }
+
+    pub(crate) fn key_up_at(&mut self, frame: &Frame, ev: &KeyEvent, i: usize) -> Option<Outcome> {
+        self.take_in(frame);
+        if !frame.shown(i) || disabled(frame, i) || self.layers.blocked(i) {
+            return None;
+        }
+        let handler = frame.behaviour(i)?.handlers.key_up.as_ref()?;
+        Some(if handler(ev) {
+            Outcome::by(format!("key up {:?} -> {}", ev.key, label(frame, i)))
+        } else {
+            Outcome::default()
+        })
     }
 
     /// Run the click handler of the node at `i` as a click at its centre
@@ -4192,6 +4260,7 @@ impl InputState {
                 b.handlers.key_down.as_ref().is_some_and(|h| {
                     h(&KeyEvent {
                         key: crate::events::Key::Named(key),
+                        repeat: false,
                         text: None,
                         modifiers: Modifiers::default(),
                     })
@@ -4658,6 +4727,7 @@ mod tests {
     fn key(c: &str, primary: bool) -> KeyEvent {
         KeyEvent {
             key: Key::Character(c.into()),
+            repeat: false,
             text: Some(c.to_owned()),
             modifiers: Modifiers {
                 command: primary,
@@ -4670,6 +4740,7 @@ mod tests {
     fn named(k: NamedKey, word: bool, shift: bool) -> KeyEvent {
         KeyEvent {
             key: Key::Named(k),
+            repeat: false,
             text: None,
             modifiers: Modifiers {
                 shift,
@@ -7517,6 +7588,8 @@ mod tests {
         let key = crate::compositor::NodeKey::of(path_at(&rested, 10.0, 10.0));
         let turned = crate::style::Painted {
             scale: 2.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
             rotate: 0.0,
             origin: (0.0, 0.0),
         };
