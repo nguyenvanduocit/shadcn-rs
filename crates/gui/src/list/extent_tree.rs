@@ -215,7 +215,13 @@ impl ExtentTree {
     /// Whether `row` was measured.
     #[must_use]
     pub fn is_measured(&self, row: u64) -> bool {
-        self.find(row).is_some_and(|(_, _, r)| r.measured)
+        self.measured_height(row).is_some()
+    }
+
+    /// The last measured height of `row`, excluding estimates.
+    pub(super) fn measured_height(&self, row: u64) -> Option<u32> {
+        let (_, _, run) = self.find(row)?;
+        run.measured.then_some(run.height)
     }
 
     /// The row at `offset` units from the top and how far into it; the last

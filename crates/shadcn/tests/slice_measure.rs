@@ -237,3 +237,53 @@ fn slice_options_mount() {
         print(&format!("options mount n={n}"), options_mount(n));
     }
 }
+
+#[test]
+fn select_window_measures_pinned_alignment_anchor() {
+    use gui::component::once;
+    use gui::list::{ListState, virtual_each_in};
+
+    const ANCHOR: u64 = 9_000;
+    let list = ListState::new(24.0);
+    let mut scene = Scenario::measuring(
+        move || {
+            once::component(move || {
+                list.active_from(|| Some(ANCHOR));
+                virtual_each_in(
+                    &list,
+                    || 10_000,
+                    std::convert::identity,
+                    |row| {
+                        if row.index_untracked() == ANCHOR {
+                            div().named("select-anchor").height(48.0)
+                        } else {
+                            div().height(24.0)
+                        }
+                    },
+                    |viewport| viewport,
+                )
+                .width(180.0)
+                .height(240.0)
+            })
+            .into_element()
+        },
+        400,
+        300,
+        1.0,
+    )
+    .expect("select window");
+    scene.settle().expect("settled");
+    assert_eq!(list.pinned(), [ANCHOR]);
+    let text = scene
+        .last()
+        .nodes
+        .iter()
+        .find(|node| node.name == Some("select-anchor"))
+        .expect("pinned anchor is built");
+    assert_eq!(text.bounds(gui::inspect::OUTSIDE).height, 48.0);
+    assert!(
+        list.is_measured(ANCHOR),
+        "the built anchor is 48 px, but the extent uses {} px",
+        list.offset_of(ANCHOR + 1) - list.offset_of(ANCHOR)
+    );
+}

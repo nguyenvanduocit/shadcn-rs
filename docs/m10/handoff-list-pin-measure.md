@@ -72,3 +72,60 @@ Add an "r1" section here and write a short report. Include:
 - measures;
 - the check.sh result;
 - every changed file.
+
+## r1
+
+- List layout records pinned heights through the same extent and estimate
+  update as window rows. The settled hook reports pins in data order at
+  their logical list positions. Only window rows determine the scroll
+  anchor. Placement refreshes a tracked scroll snapshot when a direct
+  child moves, including when an absolute child resizes independently.
+- Before the fix, the existing Select repro saw row 9,000 at 48 px in the
+  frame and 24 px in the extent tree. All eight list tests failed before
+  the list fix. The separate placement regression also failed before its
+  fix, with 48 px in the frame and 24 px in the scroll snapshot.
+- Nine GUI tests and the Select repro passed plain and with
+  `GUI_COLD_CHECK=1`, for 10 passes in each mode. The seeded referee
+  checks five seeds against a fresh cold column and retains measurements
+  from intermediate layout passes.
+- Resizing a pin used 0 setups, 0 mounts, 0 unmounts and 1 binding at both
+  10,000 and 10,000,000 rows, matching the before-fix sample at 10,000.
+- Scoped `tools/check.sh` passed the workspace type check, formatting,
+  Clippy, API snapshots, motion checks and doctests. It exited 1 at the
+  scoreboard because `legacy_total` rose from 0 to 1. The remaining
+  false positive is ChatCN's “Rendered image” label in
+  `crates/chatcn/src/image_studio/realtime_canvas.rs:285` (issue 671).
+- Files edited for the fix and handoff
+  - `crates/gui/src/layout/place.rs`
+  - `crates/gui/src/list/virtual_list.rs`
+  - `crates/gui/src/list/virtual_list/windowed/tests.rs`
+  - `crates/shadcn/tests/slice_measure.rs`
+  - `docs/research-2026-12-07-list-pin-measure.md`
+  - `docs/m10/handoff-list-pin-measure.md`
+- Guard bookkeeping updated `docs/issues.tsv` and `.claude/guard/log.tsv`.
+  The scoreboard finding filed during r1 was superseded by existing issue
+  671.
+
+## r2
+
+- A splice or reorder that releases built rows discards the cached plan
+  when it contains off-window pins. The layout hook takes measurements
+  once the rebuilt plan is available.
+- Anchor selection uses the previous measured heights of window rows
+  before recording their new heights. An active row growing in the
+  overscan keeps the visible row and its offset in place.
+- Both regressions ran red. A replaced pin carried its old 72 px height
+  into the replacement, and an overscan resize moved the anchor from row
+  102 to 100. The seeded referee now varies rows, heights and offsets
+  across both transitions.
+- Eleven focused GUI tests and the Select repro passed plain and with
+  `GUI_COLD_CHECK=1`, for 12 passes in each mode.
+- The resize measure still reported 0 setups, 0 mounts, 0 unmounts and
+  1 binding at 10,000 and 10,000,000 rows.
+- Scoped `tools/check.sh` passed. The scoreboard reported zero legacy
+  sites.
+- Round 2 edits
+  - `crates/gui/src/list/extent_tree.rs`
+  - `crates/gui/src/list/virtual_list.rs`
+  - `crates/gui/src/list/virtual_list/windowed/tests.rs`
+  - `docs/m10/handoff-list-pin-measure.md`

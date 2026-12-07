@@ -16,6 +16,7 @@ use crate::component::{StructureStats, once, structure_stats};
 use crate::element::text_bound;
 use crate::inspect::OUTSIDE;
 use crate::layout::Content;
+use crate::list::Anchor;
 use crate::reactive::{Signal, on_cleanup};
 use crate::window::Input;
 
@@ -483,6 +484,418 @@ fn the_active_row_stays_built_while_scrolled_away() {
     assert!(state.pinned().is_empty());
     assert!(s.locate("row 800").is_err());
     assert_eq!(log.cleanups(800), 1);
+}
+
+const PIN: u64 = 900;
+
+fn pin_measure_scene(
+    list: ListState,
+    active: Signal<Option<u64>>,
+    count: impl Fn() -> u64 + Clone + 'static,
+    height: impl Fn(u64) -> f32 + Clone + 'static,
+) -> Scenario {
+    pin_measure_page(list, active, count, move |r| {
+        let height = height.clone();
+        div().height(move || height(r.index()))
+    })
+}
+
+fn pin_measure_page(
+    list: ListState,
+    active: Signal<Option<u64>>,
+    count: impl Fn() -> u64 + Clone + 'static,
+    body: impl Fn(ListRow) -> Div + Clone + 'static,
+) -> Scenario {
+    list.hide_scrollbar(true);
+    scenario(move || {
+        let count = count.clone();
+        let body = body.clone();
+        once::component(move || {
+            list.active_from(move || active.get());
+            virtual_each(&list, count, std::convert::identity, move |r| {
+                body(r).child(text_bound(move || format!("row {}", r.index())))
+            })
+            .width(300.0)
+            .height(400.0)
+        })
+        .into_element()
+    })
+}
+
+fn assert_pin_height(list: ListState, row: u64, height: f32) {
+    assert!(
+        list.is_measured(row),
+        "row {row} should have been measured at {height} px"
+    );
+    assert_eq!(list.row_height(row), height);
+    assert_eq!(
+        list.offset_of(row.saturating_add(1)) - list.offset_of(row),
+        f64::from(height)
+    );
+}
+
+fn resize_pin(rows: u64) -> (usize, u64, u64, u64) {
+    let list = ListState::new(24.0);
+    let height = Signal::new(24.0);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(PIN)),
+        move || rows,
+        move |r| {
+            if r == PIN { height.get() } else { 24.0 }
+        },
+    );
+    let before = structure_stats();
+    let anchor = list.anchor();
+    let above = shown_rows(&s).into_iter().find(|&(row, _)| row == 0);
+    s.act("resize the pin", || height.set(48.0));
+    let report = s.frame("resize the pin").unwrap();
+    let changes = since(before);
+    assert_eq!(list.anchor(), anchor);
+    assert_eq!(shown_rows(&s).into_iter().find(|&(row, _)| row == 0), above);
+    let counts = (report.setups.len(), changes.mounts, changes.unmounts, report.bindings);
+    eprintln!(
+        "PIN-MEASURE rows={rows} setups {} mounts {} unmounts {} bindings {}",
+        counts.0, counts.1, counts.2, counts.3
+    );
+    assert_eq!(list.row_height(PIN), 48.0, "resized pin's cached height");
+    assert_pin_height(list, PIN, 48.0);
+    // The measured pin contributes to the estimate of unmeasured rows.
+    assert!(list.row_height(PIN + 1) > 24.0);
+    counts
+}
+
+#[test]
+fn pin_measure_resize() {
+    let small = resize_pin(10_000);
+    let large = resize_pin(MILLIONS);
+    assert_eq!(small, large);
+    assert_eq!(large, (0, 0, 0, 1));
+}
+
+#[test]
+fn pin_measure_data_edit() {
+    let list = ListState::new(24.0);
+    let data = Signal::new([24.0, 24.0]);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(PIN)),
+        || 1_000,
+        move |r| {
+            if r == PIN { data.with(|d| d[0] + d[1]) } else { 24.0 }
+        },
+    );
+    s.act("replace the pinned item's data", || data.set([8.0, 48.0]));
+    s.settle().unwrap();
+    assert_pin_height(list, PIN, 56.0);
+}
+
+#[test]
+fn pin_measure_moves_to_a_row_before_the_window() {
+    let list = ListState::new(24.0);
+    let active = Signal::new(Some(PIN));
+    let mut s = pin_measure_scene(list, active, || 1_000, |r| if r == 100 { 60.0 } else { 24.0 });
+    s.act("scroll below the next pin", || list.scroll_to_row(500));
+    s.settle().unwrap();
+    s.act("move the pin from after the window to before it", || {
+        active.set(Some(100))
+    });
+    s.settle().unwrap();
+    assert_eq!(list.pinned(), [100]);
+    assert_eq!(list.anchor().row, 500);
+    assert_pin_height(list, 100, 60.0);
+}
+
+#[test]
+fn pin_measure_enters_and_leaves_the_window() {
+    let list = ListState::new(24.0);
+    let height = Signal::new(36.0);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(PIN)),
+        || 1_000,
+        move |r| {
+            if r == PIN { height.get() } else { 24.0 }
+        },
+    );
+    s.act("enter the window", || list.scroll_to_row(PIN));
+    s.settle().unwrap();
+    assert!(list.pinned().is_empty());
+    assert_pin_height(list, PIN, 36.0);
+    s.act("leave and resize", || {
+        list.scroll_to_row(0);
+        height.set(52.0);
+    });
+    s.settle().unwrap();
+    assert_eq!(list.pinned(), [PIN]);
+    assert_pin_height(list, PIN, 52.0);
+}
+
+#[test]
+fn pin_measure_removal_drops_its_extent() {
+    let list = ListState::new(24.0);
+    let count = Signal::new(PIN + 1);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(PIN)),
+        move || count.get(),
+        |r| {
+            if r == PIN { 72.0 } else { 24.0 }
+        },
+    );
+    let estimate_with_pin = list.row_height(PIN - 1);
+    s.act("remove the pinned row", || count.set(PIN));
+    s.settle().unwrap();
+    assert!(list.pinned().is_empty());
+    assert!(!list.is_measured(PIN));
+    assert_eq!(list.extent(), 24.0 * f64::from(u32::try_from(PIN).unwrap()));
+    assert!(estimate_with_pin > list.row_height(PIN - 1));
+}
+
+#[test]
+fn pin_measure_during_user_scroll() {
+    let list = ListState::new(24.0);
+    let height = Signal::new(24.0);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(PIN)),
+        || 1_000,
+        move |r| {
+            if r == PIN { height.get() } else { 24.0 }
+        },
+    );
+    s.hover(100.0, 200.0);
+    s.settle().unwrap();
+    assert!(s.wheel(48.0));
+    s.act("resize before the wheel's UI frame", || height.set(64.0));
+    s.settle().unwrap();
+    assert_eq!(list.anchor().row, 2);
+    assert_eq!(list.view_top(), 48.0);
+    assert_pin_height(list, PIN, 64.0);
+}
+
+#[test]
+fn pin_measure_is_available_in_the_same_layout_hook() {
+    let list = ListState::new(24.0);
+    list.set_end_space(30.0);
+    let active = Signal::new(None);
+    let mut s = pin_measure_scene(list, active, || PIN + 1, |r| if r == 800 { 48.0 } else { 24.0 });
+    s.act("lay out the end spacer", || list.scroll_to_end());
+    s.settle().unwrap();
+    let observed = Rc::new(Cell::new(None));
+    s.act("observe a pin before the window and an end spacer after it", || {
+        let observed = Rc::clone(&observed);
+        list.on_layout(move |l| {
+            if let (Some(pin), Some(last)) = (l.rows.first(), l.rows.last()) {
+                observed.set(Some((*pin, list.row_height(800), l.top, last.row)));
+            }
+            false
+        });
+        active.set(Some(800));
+    });
+    s.settle().unwrap();
+    assert_eq!(list.pinned(), [800]);
+    let (row, measured, top, last) = observed.get().unwrap();
+    assert_eq!(row.row, 800);
+    assert_eq!(row.height, 48.0);
+    assert_eq!(measured, 48.0);
+    assert_eq!(f64::from(row.top), list.offset_of(800) - top);
+    assert_eq!(last, PIN);
+}
+
+#[test]
+fn pin_measure_replaced_during_layout() {
+    replace_pin_during_layout(100, 72.0, 96.0);
+}
+
+fn replace_pin_during_layout(row: u64, old_height: f32, new_height: f32) {
+    let first = ListState::new(24.0);
+    let list = ListState::new(24.0);
+    let active = Signal::new(Some(row));
+    let replaced = Signal::new(false);
+    let mut s = scenario(move || {
+        once::component(move || {
+            list.active_from(move || active.get());
+            div()
+                .width(300.0)
+                .child(virtual_each(&first, || 100, std::convert::identity, |_| div().height(24.0)).height(80.0))
+                .child(
+                    virtual_each(
+                        &list,
+                        || 160,
+                        move |i| if i == row && replaced.get() { 160 } else { i },
+                        move |r| {
+                            div().height(if r.key() == row {
+                                old_height
+                            } else if r.key() == 160 {
+                                new_height
+                            } else {
+                                24.0
+                            })
+                        },
+                    )
+                    .height(300.0),
+                )
+        })
+        .into_element()
+    });
+    assert_pin_height(list, row, old_height);
+    s.act("replace the pin from an earlier list's layout hook", || {
+        first.on_layout(move |_| {
+            if replaced.get_untracked() {
+                return false;
+            }
+            list.splice(row, 1, 1);
+            replaced.set(true);
+            active.set(None);
+            true
+        });
+        first.scroll_to_row(10);
+    });
+    s.settle().unwrap();
+    assert!(list.pinned().is_empty());
+    assert!(
+        !list.is_measured(row),
+        "the replaced item's old pinned measurement survived: {}",
+        list.row_height(row)
+    );
+    s.act("pin the replacement", || active.set(Some(row)));
+    s.settle().unwrap();
+    assert_pin_height(list, row, new_height);
+}
+
+#[test]
+fn pin_measure_resize_in_overscan_keeps_the_visible_row() {
+    resize_pin_in_overscan(100, 96.0, 6.0);
+}
+
+fn resize_pin_in_overscan(row: u64, new_height: f32, offset: f32) {
+    let list = ListState::new(24.0);
+    let height = Signal::new(24.0);
+    let mut s = pin_measure_scene(
+        list,
+        Signal::new(Some(row)),
+        || 1_000,
+        move |r| if r == row { height.get() } else { 24.0 },
+    );
+    let visible = row.saturating_add(2);
+    s.act("scroll just past the active row", || {
+        list.scroll_to(Anchor {
+            row: visible,
+            offset,
+            ..Anchor::default()
+        });
+    });
+    s.settle().unwrap();
+    assert!(list.window().contains(&row));
+    assert!(list.pinned().is_empty());
+    let row_top = |s: &Scenario| shown_rows(s).into_iter().find(|&(r, _)| r == visible).unwrap().1;
+    let before = row_top(&s);
+    s.act("grow the active row inside the overscan", || height.set(new_height));
+    s.settle().unwrap();
+    assert_eq!(list.anchor().row, visible);
+    assert_eq!(list.anchor().offset, offset);
+    assert_eq!(row_top(&s), before);
+    assert_pin_height(list, row, new_height);
+}
+
+#[test]
+fn pin_measure_seeded_against_cold_layout() {
+    const ROWS: usize = 160;
+    crate::testing::run_seeded(4, &[666], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let list = ListState::new(24.0);
+        let active = Signal::new(Some(122));
+        let data = Signal::new([24_u16; ROWS]);
+        // A frame can measure a row in one pass and drop it from the
+        // window in the next. Observe placed boxes before either is lost.
+        let placed = Rc::new(RefCell::new([None; ROWS]));
+        let observed = Rc::clone(&placed);
+        let mut s = pin_measure_page(
+            list,
+            active,
+            || 160,
+            move |r| {
+                let observed = Rc::clone(&observed);
+                div()
+                    .height(move || data.with(|h| f32::from(h[usize::try_from(r.index()).unwrap()])))
+                    .on_measured(move |b| {
+                        observed.borrow_mut()[usize::try_from(r.index_untracked()).unwrap()] = Some(b.height);
+                    })
+            },
+        );
+        let mut measured = [None; ROWS];
+        let mut fonts = crate::text::TextSystem::new();
+        for step in 0..24 {
+            if step > 0 {
+                let row = [0, 64, 122][usize::try_from(rng.below(3)).unwrap()];
+                s.act(format!("pin measure seed {seed} step {step}"), || match step % 3 {
+                    1 => {
+                        active.set(Some(row));
+                        data.update(|h| h[usize::try_from(row).unwrap()] = 24 + u16::try_from(rng.below(40)).unwrap());
+                    }
+                    2 => list.scroll_to_row(row),
+                    _ => data.update(|h| {
+                        let current = active.get_untracked().unwrap();
+                        h[usize::try_from(current).unwrap()] = 24 + u16::try_from(rng.below(40)).unwrap();
+                    }),
+                });
+                s.settle().unwrap();
+            }
+            let data = data.get_untracked();
+            let cold = crate::layout::layout(
+                &div()
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .children(
+                        data.into_iter()
+                            .map(|height| div().named("cold-row").flex(Flex::NONE).height(f32::from(height))),
+                    )
+                    .into_element(),
+                300.0,
+                400.0,
+                &crate::layout::UiState::default(),
+                &mut crate::motion::Motion::default(),
+                &mut fonts,
+            );
+            let heights = cold.nodes.iter().filter(|n| n.name == Some("cold-row"));
+            let shown = shown_rows(&s);
+            let current = active.get_untracked().unwrap();
+            assert!(shown.iter().any(|&(row, _)| row == current), "active row is laid out");
+            let placed = std::mem::replace(&mut *placed.borrow_mut(), [None; ROWS]);
+            for (r, (height, node)) in data.into_iter().zip(heights).enumerate() {
+                if let Some(px) = placed[r] {
+                    assert_eq!(px, node.bounds(OUTSIDE).height, "cold row {r}, step {step}");
+                    assert_eq!(px, f32::from(height));
+                    measured[r] = Some(u32::from(height) * 64);
+                }
+            }
+            let n = u32::try_from(measured.iter().flatten().count()).unwrap();
+            let estimate = (measured.iter().flatten().sum::<u32>() + n / 2) / n;
+            let mut prefix = 0_u32;
+            for (r, height) in measured.iter().enumerate() {
+                let r = u64::try_from(r).unwrap();
+                assert_eq!(
+                    list.is_measured(r),
+                    height.is_some(),
+                    "measurement at row {r}, step {step}"
+                );
+                assert_eq!(
+                    list.offset_of(r),
+                    f64::from(prefix) / 64.0,
+                    "offset at row {r}, step {step}"
+                );
+                prefix += height.unwrap_or(estimate);
+            }
+            assert_eq!(list.extent(), f64::from(prefix) / 64.0, "extent at step {step}");
+        }
+        let row = 80_u64.saturating_add(rng.below(50));
+        let old_height = 64.0 + f32::from(u16::try_from(rng.below(48)).unwrap());
+        let new_height = 32.0 + f32::from(u16::try_from(rng.below(32)).unwrap());
+        replace_pin_during_layout(row, old_height, new_height);
+        let offset = f32::from(u8::try_from(rng.below(24)).unwrap());
+        resize_pin_in_overscan(row, old_height, offset);
+    });
 }
 
 /// Rows inserted above the reader's row: the anchor follows its key, so the

@@ -251,7 +251,8 @@ fn resize(ext: &mut ExtentTree, rows: u64) {
 pub struct RowLayout {
     /// Index of the laid-out row.
     pub row: u64,
-    /// Its top from the viewport's top (negative above it).
+    /// Its top from the viewport's top (negative above it). For a pinned
+    /// row this is its position in the list, before offscreen placement.
     pub top: f32,
     /// Height of the row in logical pixels.
     pub height: f32,
@@ -271,7 +272,7 @@ pub struct ListLayout {
     pub top: f64,
     /// The rows' total height, measured and estimated, the end space left out.
     pub extent: f64,
-    /// The rows built, in order.
+    /// The rows built, including pins, in data order.
     pub rows: Vec<RowLayout>,
     /// The reader moved it with the wheel since the last layout.
     pub wheeled: bool,
@@ -398,8 +399,8 @@ struct State {
     /// Held by the owner's instance while it is mounted: a list state that
     /// outlives it (reused by another list) never calls it once it left.
     active_from: crate::Holder<ActiveFrom>,
-    /// The plan last taken in: taken once, and again after the rows built
-    /// were let go ([`forget_built`]).
+    /// The plan last taken in, cleared when the rows built are let go
+    /// ([`forget_built`]).
     taken: Option<u64>,
     /// The plan a windowed list's last commit built its rows from
     /// ([`virtual_each`]) and its number: its source's result, kept while
@@ -441,14 +442,19 @@ fn spliced_row(row: u64, at: u64, removed: u64, inserted: u64) -> Option<u64> {
 }
 
 /// The rows built, and those pinned, were found by position and no longer
-/// are (a splice, a reorder): the window is decided anew, and the plan
-/// standing, equal or not, is taken in again. Focus is where `focus`,
-/// found before and carried through the move, says.
+/// are (a splice, a reorder): the window is decided anew and a plan with
+/// pinned boxes is discarded. Focus is where `focus`, found before and
+/// carried through the move, says.
 fn forget_built(s: &mut State, focus: FocusNow) {
     s.pins.set_focus_row(focus.0);
     s.window = Window::default();
     Built::set(&mut s.built, &[], &[], 0, Signalled::default());
     s.taken = None;
+    // The off-window boxes belong to the items the source built. A
+    // sibling's layout hook can replace those items before this hook runs.
+    if s.planned.as_ref().is_some_and(|(_, plan)| !plan.pins.is_empty()) {
+        s.planned = None;
+    }
 }
 
 /// The rows the last render built ([`State::built`]): replaced whole when
@@ -1131,6 +1137,34 @@ fn row_of_child(first: u64, built: &Built, j: usize) -> Option<KeyedRow> {
     built.pins.get(after).copied()
 }
 
+/// Find the visible row in the geometry the scroll offset was applied to.
+/// Restore height changes in the prefix while retaining the actual gaps
+/// and the sizes of rows being laid out for the first time.
+fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32) -> Option<Anchor> {
+    let mut previous_shift = 0.0;
+    let mut anchor = None;
+    for (j, child) in children.iter().enumerate() {
+        let row = s.window.first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX));
+        let height = child.bounds.height;
+        let previous_height = s
+            .extents
+            .measured_height(row)
+            .filter(|&old| old != units(height))
+            .map_or(height, |old| crate::convert::f64_to_f32(pixels(u64::from(old))));
+        let top = child.bounds.y + previous_shift;
+        anchor = Some(Anchor {
+            row,
+            key: s.built.keys.get(j).copied(),
+            offset: (y - top).max(0.0),
+        });
+        if top + previous_height > y {
+            break;
+        }
+        previous_shift += previous_height - height;
+    }
+    anchor
+}
+
 /// What a layout found, measured into the state ([`ListState::laid_out`]).
 enum Measured {
     /// Focus left the row kept built for it: the list renders again.
@@ -1242,7 +1276,7 @@ impl ListState {
         };
         let me = Self(crate::engine::allocate(&LISTS, state));
         scroll.on_layout_built(move |l, built| me.laid_out(scroll, l, built));
-        scroll.on_built(move |built| me.take(built));
+        scroll.on_built(move |built| me.take(built).unwrap_or(false));
         scroll.on_reveal(move |k| me.reveal(k));
         // The reader scrolled it, moved or held against an edge (which lays
         // nothing out again): the thumb shows.
@@ -2235,8 +2269,12 @@ impl ListState {
     /// viewport is, and whether the window must move (another pass).
     /// `scroll` is its scroll container's handle (its own for life).
     fn laid_out(&self, scroll: ScrollHandle, l: &ScrollLayout, built: Option<&crate::scroll::Built>) -> bool {
-        if let Some(b) = built {
-            let _moved = self.take(b);
+        if let Some(b) = built
+            && self.take(b).is_none()
+        {
+            // A structural edit discarded the plan and woke its source.
+            // The *next* layout will report the new items' boxes.
+            return false;
         }
         let width = l.bounds.width;
         let height = (l.bounds.height - l.padding.top - l.padding.bottom).max(0.0);
@@ -2252,14 +2290,9 @@ impl ListState {
                 s.viewport_path = Some(l.path.clone());
             }
             s.top = l.bounds.y;
-            if old_width > 0.0 && old_width != width {
-                // Heights measured at another width: estimates again.
-                s.extents.reset();
-                reshaped(s);
-            }
             let w = s.window;
             let built = usize::try_from(w.last.saturating_sub(w.first)).unwrap_or(usize::MAX);
-            // The rows, not the pinned rows around them or the room below them.
+            // Only scrolling children can name the viewport's anchor.
             let before = s.built.pins_before.min(l.children.len());
             let rows = before..before.saturating_add(built).min(l.children.len());
             let children = l.children.get(rows.clone()).unwrap_or_default();
@@ -2276,32 +2309,33 @@ impl ListState {
             // Through its setter: the window's source reads it, and runs
             // again for it (the rows kept around it, [`Pins`]).
             s.pins.set_focus_row(focus);
-            if unpinned {
-                return Measured::Unpinned;
+            let asked = s.request;
+            if asked.is_none()
+                && !unpinned
+                && let Some(anchor) = layout_anchor(s, children, y)
+            {
+                s.anchor = anchor;
+            }
+            if old_width > 0.0 && old_width != width {
+                // Heights measured at another width: estimates again.
+                s.extents.reset();
+                reshaped(s);
             }
             // The rows not built take the mean of those measured, which the
-            // heights keep themselves ([`ExtentTree::estimate`]).
-            for (row, c) in (w.first..w.last).zip(children) {
-                let height = units(c.bounds.height);
+            // heights keep themselves ([`ExtentTree::estimate`]). Every
+            // laid-out row contributes, including pins outside the window.
+            for (j, child) in l.children.iter().enumerate() {
+                let Some((row, _)) = row_of_child(w.first, &s.built, j) else {
+                    // The trailing end space is not a row.
+                    break;
+                };
+                let height = units(child.bounds.height);
                 if s.extents.set(row, height) {
                     note_measured(s, row, height);
                 }
             }
-            let asked = s.request;
-            if asked.is_none() {
-                let at = children
-                    .iter()
-                    .enumerate()
-                    .find(|(_, c)| c.bounds.y + c.bounds.height > y)
-                    .or_else(|| children.iter().enumerate().next_back());
-                if let Some((j, c)) = at {
-                    let key = s.built.keys.get(j).copied();
-                    s.anchor = Anchor {
-                        row: w.first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX)),
-                        key,
-                        offset: (y - c.bounds.y).max(0.0),
-                    };
-                }
+            if unpinned {
+                return Measured::Unpinned;
             }
             Measured::Rows {
                 w,
@@ -2324,7 +2358,6 @@ impl ListState {
                 refocused,
             }) => (w, asked, rows, refocused),
         };
-        let children = l.children.get(rows).unwrap_or_default();
         let (_, reach) = scroll.reach();
         // One step for what the layout settles: run every layout pass of
         // every list, it reads the state once.
@@ -2379,24 +2412,36 @@ impl ListState {
                 if s.request.map(|r| r.rev) == asked.map(|r| r.rev) {
                     s.request = None;
                 }
-                let origin = pixels(s.extents.offset_of(w.first));
-                s.hook.clone().map(|f| (f, origin, pixels(s.extents.extent())))
+                let f = s.hook.clone()?;
+                let top = pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1);
+                let laid_out = l
+                    .children
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, child)| {
+                        let (row, _) = row_of_child(w.first, &s.built, j)?;
+                        let row_top = if rows.contains(&j) {
+                            child.bounds.y - y
+                        } else {
+                            crate::convert::f64_to_f32(pixels(s.extents.offset_of(row)) - top)
+                        };
+                        Some(RowLayout {
+                            row,
+                            top: row_top,
+                            height: child.bounds.height,
+                        })
+                    })
+                    .collect();
+                Some((f, top, pixels(s.extents.extent()), laid_out))
             })
             .flatten();
-        let owner = hook.is_some_and(|(f, origin, extent)| {
+        let owner = hook.is_some_and(|(f, top, extent, rows)| {
             f(&ListLayout {
                 width,
                 viewport: height,
-                top: origin + f64::from(l.offset.1),
+                top,
                 extent,
-                rows: (w.first..w.last)
-                    .zip(children)
-                    .map(|(row, c)| RowLayout {
-                        row,
-                        top: c.bounds.y - y,
-                        height: c.bounds.height,
-                    })
-                    .collect(),
+                rows,
                 wheeled: scroll.take_wheeled(),
             })
         });
@@ -2507,21 +2552,17 @@ impl ListState {
         }
     }
 
-    /// Apply the windowed control's current plan once, or again after its
-    /// built rows were released. Returns whether the scroll offset moved.
-    fn take(&self, built: &crate::scroll::Built) -> bool {
+    /// Apply the windowed control's current plan. Returns whether the
+    /// scroll offset moved, or `None` when those boxes have no live plan.
+    fn take(&self, built: &crate::scroll::Built) -> Option<bool> {
         if !built.is::<windowed::Windowed>() {
-            return false;
+            return Some(false);
         }
-        let Some((number, p)) = self.peek(|s| s.planned.clone()).flatten() else {
-            return false;
-        };
+        let (number, p) = self.peek(|s| s.planned.clone()).flatten()?;
         if self.write(|s| s.taken.replace(number)) == Some(Some(number)) {
-            return false;
+            return Some(false);
         }
-        let Some(scroll) = self.scroll() else {
-            return false;
-        };
+        let scroll = self.scroll()?;
         let was = scroll.offset();
         self.sync_len(p.rows);
         // A scroll asked for since the render (a later effect's) is newer
@@ -2544,7 +2585,7 @@ impl ListState {
             Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read);
             s.pins.adopt_focus_row(p.focus);
         });
-        scroll.offset() != was
+        Some(scroll.offset() != was)
     }
 
     /// Show the thumb, and hide it [`THUMB_SHOWN_MS`] after the last call:

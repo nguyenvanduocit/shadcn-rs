@@ -134,7 +134,15 @@ impl LayoutTree {
         let moved = node.take_moved();
         let ran = node.run();
         let ran_again = ran != ex.ran;
-        let recompute = append || again || all || ex.own & need::PLACE != 0 || moved || ran_again;
+        let recompute = append
+            || again
+            || all
+            || ex.own & need::PLACE != 0
+            || moved
+            || ran_again
+            // A positioned child can move without rerunning this node's
+            // layout. Its tracked scroll snapshot still reads that box.
+            || (ex.behaviour.scroll.is_some() && node.children.iter().any(Node::moved));
         let mut kids_changed = false;
         let mut text_moved = append;
         if recompute {
@@ -850,4 +858,56 @@ fn locate_spans_at(frame: &mut Frame, i: usize, text: &mut TextSystem) {
 /// Find where the pointer-taking spans of the frame node just pushed at `i` lie.
 fn locate_spans(frame: &mut Frame, i: usize, text: &mut TextSystem) {
     locate_spans_at(frame, i, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Signal;
+    use crate::app::Scenario;
+    use crate::element::div;
+    use crate::inspect::OUTSIDE;
+    use crate::prelude::*;
+    use crate::scroll::ScrollHandle;
+
+    #[test]
+    fn pin_measure_scroll_snapshot_follows_a_resized_absolute_child() {
+        let height = Signal::new(24.0);
+        let scroll = ScrollHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .width(300.0)
+                    .height(400.0)
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&scroll)
+                    .child(div().flex(Flex::NONE).height(600.0))
+                    .child(
+                        div()
+                            .key(1_u64)
+                            .named("absolute-child")
+                            .position(Position::Absolute)
+                            .width(pct(100.0))
+                            .left(0.0)
+                            .bottom(pct(100.0))
+                            .child(div().height(move || height.get())),
+                    )
+            },
+            300,
+            400,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        s.act("resize the absolute child", || height.set(48.0));
+        s.settle().unwrap();
+        let frame = s.last();
+        let actual = frame.nodes.iter().find(|n| n.name == Some("absolute-child")).unwrap();
+        assert_eq!(actual.bounds(OUTSIDE).height, 48.0);
+        let snapshot = scroll.layout().unwrap();
+        let child = snapshot.children.iter().find(|c| c.key == Some(1_u64)).unwrap();
+        assert_eq!(child.bounds.height, 48.0);
+        assert_eq!(snapshot.max.1, 200.0);
+    }
 }
