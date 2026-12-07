@@ -67,7 +67,7 @@ pub(crate) struct Curve {
 }
 
 impl Curve {
-    fn new(points: &[[f32; 2]]) -> Self {
+    pub(crate) fn new(points: &[[f32; 2]]) -> Self {
         let mut p = [[0.0; 2]; 4];
         for (d, s) in p.iter_mut().zip(points) {
             *d = *s;
@@ -139,34 +139,28 @@ impl Curve {
     /// The part from `t0` to `t1`, as a curve of the same order (de Casteljau).
     #[must_use]
     pub fn segment(&self, t0: f32, t1: f32) -> Self {
-        let n = usize::from(self.order).clamp(2, 4);
-        let split = |pts: &[[f32; 2]], t: f32| -> (Vec<[f32; 2]>, Vec<[f32; 2]>) {
-            let mut left = Vec::with_capacity(pts.len());
-            let mut right = Vec::with_capacity(pts.len());
-            let mut level: Vec<[f32; 2]> = pts.to_vec();
-            while !level.is_empty() {
-                if let Some(f) = level.first() {
-                    left.push(*f);
-                }
-                if let Some(l) = level.last() {
-                    right.push(*l);
-                }
-                level = level
-                    .windows(2)
-                    .map(|w| match w {
-                        [a, b] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-                        _ => [0.0; 2],
-                    })
-                    .collect();
+        let n = usize::from(self.order);
+        let split = |[a, b, c, d]: [[f32; 2]; 4], t: f32| {
+            let lerp = |l: [f32; 2], r: [f32; 2]| [l[0] + (r[0] - l[0]) * t, l[1] + (r[1] - l[1]) * t];
+            let ab = lerp(a, b);
+            let z = [0.0; 2];
+            if n == 2 {
+                return ([a, ab, z, z], [ab, b, z, z]);
             }
-            right.reverse();
-            (left, right)
+            let bc = lerp(b, c);
+            let abc = lerp(ab, bc);
+            if n == 3 {
+                return ([a, ab, abc, z], [abc, bc, c, z]);
+            }
+            let cd = lerp(c, d);
+            let bcd = lerp(bc, cd);
+            let at = lerp(abc, bcd);
+            ([a, ab, abc, at], [at, bcd, cd, d])
         };
-        let pts: Vec<[f32; 2]> = self.points.iter().take(n).copied().collect();
-        let (_, tail) = split(&pts, t0);
+        let (_, tail) = split(self.points, t0);
         let rest = if t0 < 1.0 { (t1 - t0) / (1.0 - t0) } else { 0.0 };
-        let (piece, _) = split(&tail, rest.clamp(0.0, 1.0));
-        Self::new(&piece)
+        let (piece, _) = split(tail, rest.clamp(0.0, 1.0));
+        Self::new(piece.get(..n).unwrap_or_default())
     }
 }
 
@@ -304,7 +298,44 @@ impl Path {
     }
 
     fn superellipse_builder(mut p: PathBuilder, b: Bounds, [tl, tr, br, bl]: [f32; 4], k: f32) -> PathBuilder {
-        /// Segments per corner.
+        let mut first = true;
+        for corner in Self::superellipse_corners(b, [tl, tr, br, bl], k) {
+            for [x, y] in corner {
+                p = if std::mem::take(&mut first) {
+                    p.move_to(x, y)
+                } else {
+                    p.line_to(x, y)
+                };
+            }
+        }
+        p.close()
+    }
+
+    /// The same corner samples as the fill contour, with each side running
+    /// between the midpoints of the corners at its ends.
+    pub(crate) fn superellipse_sides(b: Bounds, r: Corners, k: f32) -> [Self; 4] {
+        let [tl, tr, br, bl] = Self::superellipse_corners(b, used(b, r), k);
+        [(&tl, &tr), (&tr, &br), (&br, &bl), (&bl, &tl)].map(|(before, after)| {
+            let mut points = before
+                .clone()
+                .skip(before.len() / 2)
+                .chain(after.clone().take((after.len() / 2).saturating_add(1)));
+            let mut path = Self::builder();
+            if let Some([x, y]) = points.next() {
+                path = path.move_to(x, y);
+            }
+            for [x, y] in points {
+                path = path.line_to(x, y);
+            }
+            path.build()
+        })
+    }
+
+    fn superellipse_corners(
+        b: Bounds,
+        [tl, tr, br, bl]: [f32; 4],
+        k: f32,
+    ) -> [impl ExactSizeIterator<Item = [f32; 2]> + Clone; 4] {
         const STEPS: u16 = 24;
         let (x0, y0, x1, y1) = (b.x, b.y, b.x + b.width, b.y + b.height);
         let n = crate::shape::curve_exponent(k);
@@ -316,31 +347,21 @@ impl Path {
             (br, (x1, y1 - br), (x1 - br, y1), (x1, y1), (x1 - br, y1 - br)),
             (bl, (x0 + bl, y1), (x0, y1 - bl), (x0, y1), (x0 + bl, y1 - bl)),
         ];
-        let mut first = true;
-        for (r, start, end, outer, inner) in corners {
-            let mut to = |p: PathBuilder, (x, y): (f32, f32)| {
-                if std::mem::take(&mut first) {
-                    p.move_to(x, y)
-                } else {
-                    p.line_to(x, y)
-                }
-            };
-            if r <= 0.0 {
-                p = to(p, outer);
-                continue;
-            }
+        corners.map(|(r, start, end, outer, inner)| {
             // The draft's `mapPointToCorner`: about the inner point for a
             // convex curve, about the corner for a concave one.
             let centre = if k >= 0.0 { inner } else { outer };
-            for i in 0..=STEPS {
+            (0..if r > 0.0 { STEPS + 1 } else { 1 }).map(move |i| {
+                if r <= 0.0 {
+                    return [outer.0, outer.1];
+                }
                 let t = f32::from(i) / f32::from(STEPS);
                 let (u, v) = (t.powf(1.0 / n), (1.0 - t).powf(1.0 / n));
                 let x = centre.0 + (end.0 - centre.0) * u + (start.0 - centre.0) * v;
                 let y = centre.1 + (end.1 - centre.1) * u + (start.1 - centre.1) * v;
-                p = to(p, (x, y));
-            }
-        }
-        p.close()
+                [x, y]
+            })
+        })
     }
 
     /// Return the path commands in replay order.
@@ -435,20 +456,20 @@ impl Path {
     /// dash pattern is defined: a zoom scales the dashes with the path.
     #[must_use]
     pub fn dashed(&self, dash: &Dash) -> Self {
-        let mut array: Vec<f32> = dash.array.iter().map(|v| v.max(0.0)).collect();
+        let mut array: Vec<f64> = dash.array.iter().map(|v| f64::from(v.max(0.0))).collect();
         if array.len() % 2 == 1 {
             array.extend_from_within(..);
         }
-        let period: f32 = array.iter().sum();
-        if array.is_empty() || period <= 0.0 {
+        let period: f64 = array.iter().sum();
+        if !period.is_finite() || period <= 0.0 || !dash.offset.is_finite() {
             return self.clone();
         }
         let mut b = Self::builder().fill_rule(self.fill_rule());
         for sub in self.subpaths() {
             // Where in the pattern the subpath starts.
-            let mut phase = dash.offset.rem_euclid(period);
+            let mut phase = f64::from(dash.offset).rem_euclid(period);
             let mut index = 0;
-            while phase >= array.get(index).copied().unwrap_or(f32::MAX) {
+            while phase > 0.0 && phase >= array.get(index).copied().unwrap_or(f64::MAX) {
                 phase -= array.get(index).copied().unwrap_or(0.0);
                 index = index.saturating_add(1).checked_rem(array.len()).unwrap_or(0);
             }
@@ -457,18 +478,39 @@ impl Path {
             let mut open = false;
             for c in &sub.curves {
                 // The curve as many short chords, their lengths to find t by length.
-                let steps = 64_u16;
+                let steps = c.dash_steps();
                 let mut t0 = 0.0_f32;
                 let mut prev = c.start();
                 for i in 1..=steps {
                     let t1 = f32::from(i) / f32::from(steps);
                     let p = c.eval(t1);
-                    let mut len = (p[0] - prev[0]).hypot(p[1] - prev[1]);
+                    let len = distance(prev, p);
+                    if !len.is_finite() {
+                        return self.clone();
+                    }
                     let mut t = t0;
-                    while len > 0.0 {
-                        let take = len.min(left);
-                        let t_end = if len > 0.0 { t + (t1 - t) * (take / len) } else { t1 };
-                        if on {
+                    let mut at = 0.0_f64;
+                    while len > 0.0 && (at < len || left == 0.0) {
+                        if left == 0.0 {
+                            if on && array.get(index) == Some(&0.0) {
+                                // A zero-length on interval is a stroke with
+                                // two caps at the same point, even at an end.
+                                let [x, y] = c.eval(t);
+                                b = b.move_to(x, y).line_to(x, y);
+                            }
+                            index = index.saturating_add(1).checked_rem(array.len()).unwrap_or(0);
+                            left = array.get(index).copied().unwrap_or(0.0);
+                            on = !on;
+                            open = false;
+                            continue;
+                        }
+                        let take = (len - at).min(left);
+                        let next = at + take;
+                        if next <= at {
+                            break;
+                        }
+                        let t_end = t0 + (t1 - t0) * crate::convert::f64_to_f32(next / len);
+                        if on && t_end > t {
                             let piece = c.segment(t, t_end);
                             if !open {
                                 let s = piece.start();
@@ -478,14 +520,8 @@ impl Path {
                             b = b.curve(&piece);
                         }
                         left -= take;
-                        len -= take;
+                        at = next;
                         t = t_end;
-                        if left <= 0.0 {
-                            index = index.saturating_add(1).checked_rem(array.len()).unwrap_or(0);
-                            left = array.get(index).copied().unwrap_or(0.0);
-                            on = !on;
-                            open = false;
-                        }
                     }
                     t0 = t1;
                     prev = p;
@@ -494,6 +530,72 @@ impl Path {
         }
         b.build()
     }
+
+    /// Length in the same chord metric that consumes a dash pattern.
+    pub(crate) fn dash_length(&self) -> f64 {
+        self.subpaths()
+            .iter()
+            .flat_map(|sub| &sub.curves)
+            .map(|c| {
+                let mut prev = c.start();
+                let steps = c.dash_steps();
+                (1..=steps)
+                    .map(|i| {
+                        let p = c.eval(f32::from(i) / f32::from(steps));
+                        distance(std::mem::replace(&mut prev, p), p)
+                    })
+                    .sum::<f64>()
+            })
+            .sum()
+    }
+}
+
+impl Curve {
+    fn dash_steps(&self) -> u16 {
+        if self.order == 2 { 1 } else { 64 }
+    }
+}
+
+fn distance(a: [f32; 2], b: [f32; 2]) -> f64 {
+    (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
+}
+
+/// Fit the gaps without shortening the marks. Closed contours start in a
+/// gap so the seam cannot split a mark into two strokes with end caps.
+pub(crate) fn fitted_dash(length: f64, mark: f32, gap: f32, closed: bool) -> Option<Dash> {
+    // A pathological aspect ratio or sub-pixel width must not produce an
+    // unbounded number of paths. Keep each mark's size and spread them out.
+    const MAX_GAPS: f64 = 8192.0;
+    let (mark, gap) = (f64::from(mark), f64::from(gap));
+    let available = length - if closed { 0.0 } else { mark };
+    if !available.is_finite() || available <= mark || !gap.is_finite() || gap <= 0.0 {
+        return None;
+    }
+    let ideal = available / (mark + gap);
+    let lower = ideal.floor().clamp(1.0, MAX_GAPS);
+    let upper = (lower + 1.0).min(MAX_GAPS);
+    let a = available / lower - mark;
+    let b = available / upper - mark;
+    let fitted = if b > 0.0 && (b - gap).abs() < (a - gap).abs() {
+        b
+    } else {
+        a
+    };
+    let fitted = crate::convert::f64_to_f32(fitted);
+    // Round toward the interior for endpoint dots on an open path.
+    let fitted = if mark == 0.0 && !closed {
+        fitted.next_down().max(fitted * 0.5)
+    } else {
+        fitted
+    };
+    Some(Dash {
+        array: vec![crate::convert::f64_to_f32(mark), fitted],
+        offset: if closed {
+            crate::convert::f64_to_f32(mark) + fitted / 2.0
+        } else {
+            0.0
+        },
+    })
 }
 
 /// Builds a [`Path`]; [`PathBuilder::fill`] and [`PathBuilder::stroke`]
@@ -509,6 +611,14 @@ pub struct PathBuilder {
 }
 
 impl PathBuilder {
+    /// Append independent contours before building a combined path.
+    pub(crate) fn append_contours(mut self, path: &Path) -> Self {
+        self.verbs.extend_from_slice(path.verbs());
+        self.points.extend_from_slice(path.points());
+        self.open = false;
+        self
+    }
+
     /// Begin a new contour at the supplied point.
     #[must_use]
     pub fn move_to(mut self, x: f32, y: f32) -> Self {

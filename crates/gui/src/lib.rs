@@ -190,10 +190,10 @@ pub use reactive::{
 pub use scroll::{ScrollChild, ScrollHandle, ScrollLayout};
 pub use shape::{Backdrop, Blend, Decoration, EdgeBar, InsetLayer, OverlayBorder, Shape};
 pub use style::{
-    Align, Axis, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filter, Filters,
-    Flex, FlexDirection, FontFamily, GenericFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight,
-    LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow, Shadows, Stop,
-    StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
+    Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,
+    Display, Edges, Filter, Filters, Flex, FlexDirection, FontFamily, GenericFamily, GridAutoFlow, GridSpan, Justify,
+    Length, LineHeight, LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow,
+    Shadows, Stop, StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
 };
 pub use styled::{Fluent, Styled};
 pub use value::Preset;
@@ -205,10 +205,10 @@ pub mod prelude {
     pub use crate::motion::{Animation, Easing, Properties, Slide};
     pub use crate::shape::{Backdrop, Blend, EdgeBar, InsetLayer, OverlayBorder, Shape};
     pub use crate::style::{
-        Align, Axis, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filter, Flex,
-        FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, LinearGradient, MaskImage,
-        Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow, Shadows, Stop, StopColor, Stops, TextAlign,
-        TextStyle, Track, Tracks, WrapStyle, pct, px,
+        Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,
+        Display, Edges, Filter, Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight,
+        LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow, Shadows, Stop,
+        StopColor, Stops, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
     };
     pub use crate::styled::{Fluent, Styled};
 }

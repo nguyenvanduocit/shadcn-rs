@@ -83,6 +83,434 @@ fn at(p: &Pixels, x: u32, y: u32) -> [u8; 4] {
     p.pixel(x, y).unwrap_or_else(|| panic!("({x}, {y}) is outside"))
 }
 
+#[test]
+fn fx_stroke_zero_length_dashes_paint_round_endpoint_dots() {
+    use crate::figure::{Dash, Path, PathStyle, Stroke};
+
+    let line = Path::builder().move_to(4.0, 8.0).line_to(28.0, 8.0).build();
+    let dotted = line.dashed(&Dash {
+        array: vec![0.0, 8.0],
+        offset: 0.0,
+    });
+    let mut scene = Scene::new((32, 16), 1.0, Some(Color::WHITE));
+    scene.push_under(
+        State::default(),
+        vec![Item::Path {
+            origin: (0.0, 0.0),
+            path: dotted,
+            style: PathStyle::stroke(Gradient::Solid(Color::BLACK), Stroke::round(4.0)),
+        }],
+    );
+    let pixels = gpu().capture(&scene, None, &mut Glyphs::for_os()).expect("dotted path");
+    for x in 0..32 {
+        let center = [4.0, 12.0, 20.0, 28.0]
+            .into_iter()
+            .any(|dot| (crate::convert::u32_to_f32(x) + 0.5 - dot).abs() <= 1.5);
+        let dark = at(&pixels, x, 8)[0] < 128;
+        assert_eq!(dark, center, "pixel x={x}");
+    }
+}
+
+#[test]
+fn fx_stroke_unequal_dots_stay_inside_the_box() {
+    use crate::prelude::*;
+    for scale in [1.0, 2.0] {
+        let shape = crate::Signal::new(crate::Shape::Rect);
+        let mut live = crate::Scenario::measuring(
+            move || {
+                crate::div().padding(8.0).background(Color::WHITE).child(
+                    crate::div()
+                        .size(40.0)
+                        .shape(move || shape.get())
+                        .border(Edges {
+                            top: 12.0,
+                            ..Edges::all(2.0)
+                        })
+                        .border_color(Color::BLACK)
+                        .border_style(BorderStyle::Dotted),
+                )
+            },
+            112,
+            112,
+            scale,
+        )
+        .expect("unequal dotted border");
+        let px = |x| crate::convert::f32_to_u32(x * scale);
+        for next in [
+            crate::Shape::Rect,
+            crate::Shape::Rounded(Corners::all(6.0)),
+            crate::Shape::squircle(6.0),
+        ] {
+            shape.set(next);
+            live.frame("dots").expect("dotted border frame");
+            let shot = live.shot(false).expect("dotted border pixels");
+            let outside = (0..112)
+                .flat_map(|y| (0..112).map(move |x| (x, y)))
+                .filter(|&(x, y)| !(px(8.0)..px(48.0)).contains(&x) || !(px(8.0)..px(48.0)).contains(&y))
+                .filter(|&(x, y)| at(&shot, x, y)[0] != 255)
+                .count();
+            assert_eq!(outside, 0, "pixels outside the {next:?} border box at {scale}×");
+            assert_eq!(at(&shot, px(14.0), px(14.0))[0], 0, "a full top endpoint dot");
+        }
+    }
+}
+
+#[test]
+fn fx_stroke_box_decoration_is_invariant_to_span_splits() {
+    use crate::prelude::*;
+    for style in [DecorationStyle::Dashed, DecorationStyle::Dotted] {
+        let split = crate::Signal::new(false);
+        let mut live = crate::Scenario::measuring(
+            move || {
+                crate::div().background(Color::WHITE).child(
+                    crate::text_spans(move || {
+                        if split.get() {
+                            vec![crate::span("HHHH ").text_color(Color::BLACK), crate::span("HHHH")]
+                        } else {
+                            vec![crate::span("HHHH HHHH")]
+                        }
+                    })
+                    .text_color(Color::BLACK)
+                    .text_size(24.0)
+                    .underline(true)
+                    .line_through(true)
+                    .decoration_style(style)
+                    .decoration_color(Color::hex(0xc00000)),
+                )
+            },
+            320,
+            96,
+            1.0,
+        )
+        .expect("decorated text");
+        live.frame("one run").expect("unsplit text frame");
+        let before = live.shot(false).expect("unsplit text pixels");
+        split.set(true);
+        live.frame("two runs").expect("split text frame");
+        let after = live.shot(false).expect("split text pixels");
+        let changed = before
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(after.data().as_chunks::<4>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(changed, 0, "{style:?} pixels changed after splitting identical text");
+    }
+}
+
+#[test]
+fn fx_stroke_negative_border_style_flip_preserves_layout() {
+    use crate::prelude::*;
+    let style = crate::Signal::new(BorderStyle::Solid);
+    let mut live = crate::Scenario::measuring(
+        move || {
+            crate::div()
+                .background(Color::WHITE)
+                .child(
+                    crate::div()
+                        .border(-3.0)
+                        .border_style(move || style.get())
+                        .child(crate::div().size(10.0)),
+                )
+                .child(crate::div().size(8.0).background(Color::BLACK))
+        },
+        64,
+        64,
+        1.0,
+    )
+    .expect("negative border");
+    live.frame("solid").expect("solid border frame");
+    let before = live.shot(false).expect("solid border pixels");
+    style.set(BorderStyle::Dashed);
+    let report = live.frame("dashed").expect("dashed border frame");
+    let after = live.shot(false).expect("dashed border pixels");
+    assert_eq!(report.layout.misses, 0);
+    assert_eq!(at(&after, 2, 8), [255; 4], "the child consumes its full 10px");
+    assert_eq!(before.data(), after.data(), "the sibling stays in place");
+}
+
+#[test]
+fn fx_stroke_unequal_patterned_corners_follow_the_box_shape() {
+    use crate::prelude::*;
+    let squircle = crate::Signal::new(false);
+    let mut live = crate::Scenario::measuring(
+        move || {
+            crate::div().background(Color::WHITE).child(
+                crate::div()
+                    .size(44.0)
+                    .shape(move || {
+                        if squircle.get() {
+                            crate::Shape::squircle(16.0)
+                        } else {
+                            crate::Shape::Rounded(Corners::all(16.0))
+                        }
+                    })
+                    .border(Edges {
+                        top: 6.0,
+                        ..Edges::all(2.0)
+                    })
+                    .border_color(Color::BLACK)
+                    .border_style(BorderStyle::Dashed),
+            )
+        },
+        128,
+        128,
+        2.0,
+    )
+    .expect("unequal rounded border");
+    live.frame("round").expect("round border frame");
+    let round = live.shot(false).expect("round border pixels");
+    squircle.set(true);
+    live.frame("squircle").expect("squircle border frame");
+    let square = live.shot(false).expect("squircle border pixels");
+    let mut corner = (0..24).flat_map(|y| (0..24).map(move |x| (x, y)));
+    assert!(
+        corner.any(|(x, y)| at(&square, x, y)[0] < 64 && at(&round, x, y)[0] > 192),
+        "the squircle's top-left corner reaches further toward the outside"
+    );
+}
+
+#[test]
+#[expect(clippy::print_stdout, reason = "report deterministic paint and raster work")]
+fn fx_stroke_seeded_paint_edits_match_cold_frames() {
+    use crate::prelude::*;
+    use crate::{Signal, div, span, text};
+
+    let border = Signal::new(BorderStyle::Solid);
+    let widths = Signal::new(Edges::all(2.0));
+    let shape = Signal::new(crate::Shape::Rect);
+    let line = Signal::new(DecorationStyle::Solid);
+    let box_line = Signal::new(DecorationStyle::Solid);
+    let split = Signal::new(0_u64);
+    let color = Signal::new(Color::hex(0xcc2222));
+    let view = move || {
+        div()
+            .background(Color::WHITE)
+            .child(
+                div()
+                    .width(66.0)
+                    .height(32.0)
+                    .border(move || widths.get())
+                    .shape(move || shape.get())
+                    .border_color(Color::BLACK)
+                    .border_style(move || border.get()),
+            )
+            .child(
+                text("Paragraph ")
+                    .span(
+                        span("styled span")
+                            .decoration_style(|| DecorationStyle::Wavy)
+                            .provide_content(ContentStyle::default().decoration_color(Some(Color::WHITE)))
+                            .line_through(true)
+                            .decoration_style(move || line.get())
+                            .decoration_color(move || color.get()),
+                    )
+                    .text_color(Color::BLACK)
+                    .text_size(24.0),
+            )
+            .child(
+                crate::text_spans(move || match split.get() {
+                    1 => vec![span("HgyH ").text_color(Color::BLACK), span("gypH")],
+                    2 => vec![span("HgyH g").text_color(Color::BLACK), span("ypH")],
+                    _ => vec![span("HgyH gypH")],
+                })
+                .text_color(Color::BLACK)
+                .text_size(24.0)
+                .decoration_style(move || box_line.get())
+                .underline(true)
+                .line_through(true),
+            )
+    };
+    for scale in [1.0, 1.5, 2.0] {
+        border.set(BorderStyle::Solid);
+        widths.set(Edges::all(2.0));
+        shape.set(crate::Shape::Rect);
+        line.set(DecorationStyle::Solid);
+        box_line.set(DecorationStyle::Solid);
+        split.set(0);
+        color.set(Color::hex(0xcc2222));
+        let mut live = crate::Scenario::measuring(view, 512, 200, scale).expect("live scene");
+        live.check_cold(true);
+        live.frame("warm").expect("warm frame");
+        let solid = live.frame("solid rest").expect("steady solid frame");
+        assert_eq!(solid.paint.recorded, 0);
+        assert_eq!(solid.drawn.encoded, 0);
+        assert_eq!(solid.drawn.damage, 0);
+        assert_eq!(solid.footprint.paths.count, 0);
+
+        border.set(BorderStyle::Dashed);
+        let changed = live.frame("dashed").expect("dashed frame");
+        assert_eq!(changed.paint.recorded, 1);
+        assert_eq!(changed.paint.relaid, 0);
+        assert_eq!(changed.drawn.encoded, 1);
+        let shot = live.shot(false).expect("pixels for the dashed border");
+        assert!(
+            shot.data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|rgba| matches!(rgba, [r, g, b, _] if *r > 160 && *g < 64 && *b < 64))
+        );
+        let x = |v| crate::convert::f32_to_u32(v * scale);
+        // Side length 66, width 2: seven 6px marks and six 4px gaps.
+        for (px, dark) in [(3.0, true), (8.0, false), (13.0, true), (58.0, false), (63.0, true)] {
+            assert_eq!(at(&shot, x(px), x(1.0))[0] < 128, dark, "scale {scale}, x {px}");
+        }
+
+        let mut rng = crate::testing::Rng::new(524);
+        let borders = [BorderStyle::Solid, BorderStyle::Dashed, BorderStyle::Dotted];
+        let lines = [
+            DecorationStyle::Solid,
+            DecorationStyle::Dotted,
+            DecorationStyle::Dashed,
+            DecorationStyle::Wavy,
+        ];
+        let mut edits = 1_usize;
+        for step in 0..16 {
+            let edit = rng.below(3);
+            let changed = match edit {
+                0 => {
+                    let next = *borders
+                        .get(usize::try_from(rng.below(3)).expect("border index"))
+                        .expect("border");
+                    let changed = border.get() != next;
+                    border.set(next);
+                    changed
+                }
+                1 => {
+                    let next = *lines
+                        .get(usize::try_from(rng.below(4)).expect("line index"))
+                        .expect("decoration");
+                    let changed = line.get() != next;
+                    line.set(next);
+                    changed
+                }
+                _ => {
+                    let next = Color::hex(if rng.below(2) == 0 { 0xcc2222 } else { 0x2255cc });
+                    let changed = color.get() != next;
+                    color.set(next);
+                    changed
+                }
+            };
+            let report = live.frame("stroke edit").expect("retained frame");
+            assert_eq!(
+                report.paint.recorded,
+                usize::from(changed),
+                "scale {scale}, step {step}"
+            );
+            assert_eq!(report.paint.relaid, 0);
+            assert_eq!(report.drawn.encoded, usize::from(changed));
+            assert_eq!(report.shaped, 0);
+            edits = edits.saturating_add(usize::from(changed));
+        }
+
+        widths.set(Edges {
+            top: 6.0,
+            left: -3.0,
+            ..Edges::all(2.0)
+        });
+        let unequal = live.frame("unequal signed widths").expect("unequal border frame");
+        assert_eq!((unequal.paint.recorded, unequal.drawn.encoded), (1, 1));
+        edits = edits.saturating_add(1);
+        for (next_shape, next_border) in [
+            (crate::Shape::Rounded(Corners::all(12.0)), BorderStyle::Solid),
+            (crate::Shape::squircle(12.0), BorderStyle::Dashed),
+        ] {
+            shape.set(next_shape);
+            let corner = live.frame("corner shape").expect("corner edit");
+            assert_eq!((corner.paint.recorded, corner.drawn.encoded), (1, 1));
+            assert_eq!(corner.layout.misses, 0);
+            edits = edits.saturating_add(1);
+            if border.get() != next_border {
+                border.set(next_border);
+                let flip = live.frame("pattern with a negative side").expect("border style edit");
+                assert_eq!(flip.layout.misses, 0);
+                assert_eq!((flip.paint.recorded, flip.drawn.encoded), (1, 1));
+                edits = edits.saturating_add(1);
+            }
+        }
+
+        let mut split_edits = 0_usize;
+        let mut split_encodes = 0_usize;
+        for style in [DecorationStyle::Dashed, DecorationStyle::Dotted] {
+            box_line.set(style);
+            let pattern = live.frame("box decoration pattern").expect("box decoration edit");
+            assert_eq!((pattern.paint.recorded, pattern.drawn.encoded), (1, 1));
+            edits = edits.saturating_add(1);
+            let reference = live.shot(false).expect("reference pixels");
+            for _ in 0..8 {
+                let next = rng.below(3);
+                let changed = split.get() != next;
+                split.set(next);
+                let markup = live.frame("equivalent span split").expect("span edit");
+                assert_eq!(markup.paint.recorded, usize::from(changed));
+                assert!(markup.drawn.encoded <= usize::from(changed));
+                assert_eq!(
+                    live.shot(false).expect("span pixels").data(),
+                    reference.data(),
+                    "{style:?} shape-equivalent split {next} at {scale}×"
+                );
+                split_edits = split_edits.saturating_add(usize::from(changed));
+                split_encodes = split_encodes.saturating_add(markup.drawn.encoded);
+            }
+        }
+        let rest = live.frame("patterned rest").expect("steady patterned frame");
+        assert_eq!(rest.paint.recorded, 0);
+        assert_eq!(rest.drawn.encoded, 0);
+        assert_eq!(rest.drawn.damage, 0);
+        println!(
+            "GUI_FX_STROKE-MEASURE scale-{scale}: edits {edits} recorded {edits} encoded {edits} split_edits {split_edits} split_encoded {split_encodes} steady_recorded 0 steady_encoded 0 steady_damage 0 solid_paths 0"
+        );
+    }
+}
+
+#[test]
+fn fx_stroke_rounded_border_phase_continues_through_the_corner() {
+    use crate::prelude::*;
+    let width = crate::Signal::new(2.0);
+    let mut live = crate::Scenario::measuring(
+        move || {
+            crate::div().background(Color::WHITE).child(
+                crate::div()
+                    .width(44.0)
+                    .height(32.0)
+                    .radius(12.0)
+                    .border(move || Edges::all(width.get()))
+                    .border_color(Color::BLACK)
+                    .border_style(BorderStyle::Dashed),
+            )
+        },
+        192,
+        144,
+        4.0,
+    )
+    .expect("rounded border scene");
+    live.check_cold(true);
+    live.frame("rounded border").expect("rounded border frame");
+    let shot = live.shot(false).expect("rounded border pixels");
+    // Two 20px and two 8px straights, then four 11px quarter circles.
+    // Fitting thirteen marks of length 6 puts the seam midway in a gap.
+    let gap = (56.0 + std::f32::consts::TAU * 11.0) / 13.0 - 6.0;
+    let px = |x| crate::convert::f32_to_u32(x * 4.0);
+    assert_eq!(at(&shot, 1, 1)[0], 255, "the outer corner stays clear");
+    for theta in [0.2_f32, 0.53, 0.88, 1.25] {
+        let distance = 20.0 + 11.0 * theta;
+        let phase = (distance + 6.0 + gap / 2.0).rem_euclid(6.0 + gap);
+        let x = 32.0 + 11.0 * theta.sin();
+        let y = 12.0 - 11.0 * theta.cos();
+        assert_eq!(at(&shot, px(x), px(y))[0] < 128, phase < 6.0, "corner angle {theta}");
+    }
+    for invalid in [f32::NAN, f32::INFINITY] {
+        width.set(invalid);
+        live.frame("non-finite width")
+            .expect("a non-finite border width is omitted");
+        let shot = live.shot(false).expect("non-finite width pixels");
+        assert_eq!(at(&shot, px(16.0), px(1.0))[0], 255);
+    }
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds {
     Bounds {
         x,

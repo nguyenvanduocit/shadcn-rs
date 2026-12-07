@@ -46,8 +46,8 @@ use crate::convert::{f32_to_i32, f32_to_u32, i32_to_f32};
 use crate::geometry::Bounds;
 use crate::scene::Item;
 use crate::style::{
-    ContentStyle, Direction, Edges, FontFamily, GenericFamily, ResolvedText, TextAlign, TextDecoration,
-    TextDecorations, WrapStyle,
+    ContentStyle, DecorationStyle, Direction, Edges, FontFamily, GenericFamily, ResolvedText, TextAlign,
+    TextDecoration, TextDecorations, WrapStyle,
 };
 
 /// Subdivisions of a pixel lengths are kept in (Blink's `LayoutUnit`).
@@ -2526,8 +2526,10 @@ impl TextSystem {
         let boxes = sc.boxes.reuse();
         t.decorations.collect(boxes);
         let paragraph_underline = boxes.iter().any(|d| d.lines.underline());
+        let mut box_dashes = false;
         let through_ascents = sc.ascents.reuse();
         for d in boxes.iter() {
+            box_dashes |= is_dash(d.style);
             let mut ascent = None;
             let own_font = (d.size, d.family, d.weight, d.italic) == (t.size, t.family, t.weight, t.italic);
             if d.lines.line_through() && !own_font {
@@ -2749,19 +2751,39 @@ impl TextSystem {
                     // declared by a box of its font is placed by it.
                     let root_ascent = layout.root_span_metrics().map(|m| m.ascent);
                     let backgrounds = sc.backgrounds.reuse();
+                    sc.under.clear();
+                    sc.through.clear();
                     let mut lines = Decorator {
                         fonts: &mut self.fonts,
                         inked,
                         cuts: &mut sc.cuts,
                         pieces: &mut sc.segments,
-                        under: sc.under.reuse(),
-                        through: sc.through.reuse(),
+                        under: &mut sc.under,
+                        through: &mut sc.through,
                         base: line_base,
                         scale,
                     };
+                    let line_start = groups.first().map_or(origin.0, |g| g.ink.0);
+                    if box_dashes {
+                        let first = groups.iter().find(|g| g.ink.1 > 0.0).map_or(line_start, |g| g.ink.0);
+                        let last = groups
+                            .iter()
+                            .rfind(|g| g.ink.1 > 0.0)
+                            .map_or(first, |g| g.ink.0 + g.ink.1);
+                        for (di, d) in sc.boxes.buf.iter().enumerate() {
+                            let ascent = sc.ascents.buf.get(di).copied().flatten().or(root_ascent);
+                            lines.box_lines(groups, d, opacity, (first, last), ascent);
+                        }
+                    }
+                    let mut run_start = line_start;
+                    let mut last_brush = None;
                     for (gi, g) in groups.iter().enumerate() {
                         let own = style_of(g.brush);
                         let ink = g.ink;
+                        if last_brush != Some(g.brush) {
+                            run_start = ink.0;
+                            last_brush = Some(g.brush);
+                        }
                         if ink.1 > 0.0 {
                             // CSS draws a decoration by the box that declares it
                             // (Blink's decorating box), over all it holds: the
@@ -2770,9 +2792,11 @@ impl TextSystem {
                             // run, which cannot take it off; a run's own,
                             // declared besides, by the run's font over the run.
                             // Each box's lines, outermost first.
-                            for (di, d) in sc.boxes.buf.iter().enumerate() {
+                            let boxes = if box_dashes { &[][..] } else { sc.boxes.buf.as_slice() };
+                            for (di, d) in boxes.iter().enumerate() {
+                                let pattern = DecorationPattern::unfitted(d.style, line_start);
                                 if d.lines.underline() {
-                                    lines.underline(gi, d, opacity, ink);
+                                    lines.underline(gi..gi.saturating_add(1), d, opacity, ink, pattern);
                                 }
                                 if d.lines.line_through() {
                                     // The declaring box's primary font's.
@@ -2784,18 +2808,19 @@ impl TextSystem {
                                         .flatten()
                                         .or(root_ascent)
                                         .unwrap_or(g.ascent);
-                                    lines.line_through(g.ascent, ascent, d, opacity, ink);
+                                    lines.line_through(g.ascent, ascent, d, opacity, ink, pattern);
                                 }
                             }
                             if let Some(r) = own {
                                 r.text.decorations.collect(sc.own.reuse());
                             }
                             for d in own.iter().flat_map(|_| sc.own.buf.iter()) {
+                                let pattern = DecorationPattern::fit(d, ink.0, ink.0 + ink.1, run_start, scale);
                                 if d.lines.underline() {
-                                    lines.underline(gi, d, opacity, ink);
+                                    lines.underline(gi..gi.saturating_add(1), d, opacity, ink, pattern);
                                 }
                                 if d.lines.line_through() {
-                                    lines.line_through(g.ascent, g.ascent, d, opacity, ink);
+                                    lines.line_through(g.ascent, g.ascent, d, opacity, ink, pattern);
                                 }
                             }
                         } else if cut_line.is_some() {
@@ -2821,9 +2846,7 @@ impl TextSystem {
                     for &(b, radius, color) in backgrounds.iter() {
                         target.fill_rounded(b, radius, color);
                     }
-                    for &(b, color) in lines.under.iter() {
-                        target.fill_rect(b, color);
-                    }
+                    lines.under.record(target);
                 }
                 let mut clusters = None;
                 let mut packer = Packer::new(pack, &trims);
@@ -2930,9 +2953,7 @@ impl TextSystem {
                     }
                 }
                 if decorates {
-                    for &(b, color) in &sc.through.buf {
-                        target.fill_rect(b, color);
-                    }
+                    sc.through.record(target);
                 }
             }
         }
@@ -3685,8 +3706,8 @@ struct DrawScratch {
     ascents: Scratch<Option<f32>>,
     cuts: Scratch<(f32, f32)>,
     segments: Scratch<(f32, f32)>,
-    under: Scratch<(Bounds, Color)>,
-    through: Scratch<(Bounds, Color)>,
+    under: DecorationMarks,
+    through: DecorationMarks,
     backgrounds: Scratch<(Bounds, f32, Color)>,
 }
 
@@ -3715,21 +3736,79 @@ struct Decorator<'a> {
     inked: &'a [(usize, Inked)],
     cuts: &'a mut Scratch<(f32, f32)>,
     pieces: &'a mut Scratch<(f32, f32)>,
-    under: &'a mut Vec<(Bounds, Color)>,
-    through: &'a mut Vec<(Bounds, Color)>,
+    under: &'a mut DecorationMarks,
+    through: &'a mut DecorationMarks,
     base: f32,
     scale: f32,
 }
 
 impl Decorator<'_> {
+    /// Fit each declaring box's pattern over the whole line. Adjacent runs
+    /// share a stroke and a skip-ink pass, even if their brushes differ.
+    fn box_lines(
+        &mut self,
+        groups: &[Group],
+        by: &TextDecoration,
+        opacity: f32,
+        (first, last): (f32, f32),
+        decorating_ascent: Option<f32>,
+    ) {
+        let pattern = DecorationPattern::fit(by, first, last, first, self.scale);
+        let scale = self.scale;
+        let dashed = matches!(pattern, DecorationPattern::Dash(Some(_)));
+        let ink_runs = |a: &Group, b: &Group| {
+            dashed
+                && a.ink.1 > 0.0
+                && b.ink.1 > 0.0
+                && dash_pixel(a.ink.0 + a.ink.1, scale) == dash_pixel(b.ink.0, scale)
+        };
+        if by.lines.underline() {
+            let mut from = 0_usize;
+            for run in groups.chunk_by(ink_runs) {
+                let to = from.saturating_add(run.len());
+                if let Some((ink, _)) = decoration_run(run) {
+                    self.underline(from..to, by, opacity, ink, pattern);
+                }
+                from = to;
+            }
+        }
+        if by.lines.line_through() {
+            for run in groups.chunk_by(|a, b| {
+                ink_runs(a, b)
+                    && a.ascent.round() == b.ascent.round()
+                    && (decorating_ascent.is_some() || a.ascent == b.ascent)
+            }) {
+                if let Some((ink, ascent)) = decoration_run(run) {
+                    self.line_through(ascent, decorating_ascent.unwrap_or(ascent), by, opacity, ink, pattern);
+                }
+            }
+        }
+    }
+
     /// The underline `by`, its colour's alpha times `opacity`, over the
-    /// ink `(x, width)` of group `group`, skipping its glyphs' ink.
-    fn underline(&mut self, group: usize, by: &TextDecoration, opacity: f32, (x, width): (f32, f32)) {
+    /// ink `(x, width)` of these groups, skipping their glyphs' ink.
+    fn underline(
+        &mut self,
+        groups: std::ops::Range<usize>,
+        by: &TextDecoration,
+        opacity: f32,
+        (x, width): (f32, f32),
+        pattern: DecorationPattern,
+    ) {
         let color = by.color.opacity(opacity);
-        let (below, thickness) = underline(by.size, by.offset);
-        let (top, bottom) = ink::band(below, thickness);
-        let from = self.inked.partition_point(|(at, _)| *at < group);
-        let to = self.inked.partition_point(|(at, _)| *at <= group);
+        let (mut below, thickness) = underline(by.size, by.offset);
+        let (top, bottom) = if by.style == DecorationStyle::Wavy {
+            // Blink offsets a wavy underline by thickness plus a pixel.
+            below += thickness + 1.0;
+            // The extrema of the cubic are at t=(3 ± √3)/6, at a
+            // distance √3/6 of the control point's offset from the center.
+            let amplitude = wave_size(thickness).1 * 0.288_675_13;
+            ink::band(below + 0.5 - thickness / 2.0 - amplitude, thickness + 2.0 * amplitude)
+        } else {
+            ink::band(below, thickness)
+        };
+        let from = self.inked.partition_point(|(at, _)| *at < groups.start);
+        let to = self.inked.partition_point(|(at, _)| *at < groups.end);
         let fonts = &mut *self.fonts;
         // Through the scratch, so each use counts toward what it keeps.
         let cuts = self.cuts.reuse();
@@ -3753,9 +3832,8 @@ impl Decorator<'_> {
         let pieces = self.pieces.reuse();
         ink::segments(x, x + width, cuts, ink::dilation(thickness), pieces);
         for &(a, b) in pieces.iter() {
-            if let Some(rect) = line_rect(a, b, self.base + below, thickness, self.scale) {
-                self.under.push((rect, color));
-            }
+            self.under
+                .push(a, b, self.base + below, thickness, self.scale, (pattern, color));
         }
     }
 
@@ -3769,13 +3847,310 @@ impl Decorator<'_> {
         by: &TextDecoration,
         opacity: f32,
         (x, width): (f32, f32),
+        pattern: DecorationPattern,
     ) {
         let color = by.color.opacity(opacity);
         let (above, thickness) = line_through(ascent, decorating_ascent, by.size);
-        if let Some(rect) = line_rect(x, x + width, self.base + above, thickness, self.scale) {
-            self.through.push((rect, color));
+        self.through
+            .push(x, x + width, self.base + above, thickness, self.scale, (pattern, color));
+    }
+}
+
+fn decoration_run(run: &[Group]) -> Option<((f32, f32), f32)> {
+    let first = run.first()?;
+    let last = run.last()?;
+    let width = last.ink.0 + last.ink.1 - first.ink.0;
+    (width > 0.0).then_some(((first.ink.0, width), first.ascent))
+}
+
+fn is_dash(style: DecorationStyle) -> bool {
+    matches!(style, DecorationStyle::Dashed | DecorationStyle::Dotted)
+}
+
+fn dash_pixel(x: f32, scale: f32) -> f32 {
+    (x * scale + 0.5).floor()
+}
+
+#[derive(Clone, Copy)]
+enum DecorationPattern {
+    Solid,
+    Wave(f32),
+    Dash(Option<DecorationDash>),
+}
+
+impl DecorationPattern {
+    fn unfitted(style: DecorationStyle, phase: f32) -> Self {
+        match style {
+            DecorationStyle::Solid => Self::Solid,
+            DecorationStyle::Wavy => Self::Wave(phase),
+            _ => Self::Dash(None),
         }
     }
+
+    fn fit(by: &TextDecoration, start: f32, end: f32, phase: f32, scale: f32) -> Self {
+        if is_dash(by.style) {
+            Self::Dash(DecorationDash::fit(by.style, thickness(by.size), start, end, scale))
+        } else {
+            Self::unfitted(by.style, phase)
+        }
+    }
+}
+
+/// An open pattern fitted once in the declaring line's coordinates.
+#[derive(Clone, Copy)]
+struct DecorationDash {
+    start: f32,
+    end: f32,
+    width: f32,
+    round: bool,
+    intervals: Option<[f32; 2]>,
+}
+
+impl DecorationDash {
+    fn fit(style: DecorationStyle, thickness: f32, start: f32, end: f32, scale: f32) -> Option<Self> {
+        use crate::figure::fitted_dash;
+
+        let (start, end) = (dash_pixel(start, scale) / scale, dash_pixel(end, scale) / scale);
+        let width = (thickness * scale).round().max(1.0) / scale;
+        let round = style == DecorationStyle::Dotted && thickness.round() > 3.0;
+        let length = end - start - if round { width } else { 0.0 };
+        let fit =
+            |mark, gap| fitted_dash(f64::from(length), mark, gap, false).and_then(|dash| dash.array.try_into().ok());
+        let intervals = match style {
+            DecorationStyle::Dashed => {
+                let (mark, gap) = if thickness.round() >= 3.0 {
+                    (2.0, 1.0)
+                } else {
+                    (3.0, 2.0)
+                };
+                let (mark, gap) = (mark * width, gap * width);
+                if length <= 2.0 * mark {
+                    None
+                } else if length <= 2.0 * mark + gap {
+                    let ratio = length / (2.0 * mark + gap);
+                    Some([mark * ratio, gap * ratio])
+                } else {
+                    fit(mark, gap)
+                }
+            }
+            DecorationStyle::Dotted if round && length >= 2.0 * width => fit(0.0, 2.0 * width),
+            DecorationStyle::Dotted if !round && length > 2.0 * width => fit(width, width),
+            _ => None,
+        };
+        (start.is_finite() && end.is_finite() && end > start).then_some(Self {
+            start,
+            end,
+            width,
+            round,
+            intervals,
+        })
+    }
+
+    fn path(self, b: Bounds) -> crate::figure::Path {
+        use crate::figure::{Dash, Path};
+        let line = |a, z| Path::builder().move_to(a, 0.0).line_to(z, 0.0).build();
+        let (from, to, anchor) = if self.round {
+            // Only emit whole round dots where their caps clear the ink cut.
+            let cap = (self.width / 2.0).min((self.end - self.start) / 2.0);
+            (cap, b.width - cap, self.start + cap)
+        } else {
+            (0.0, b.width, self.start)
+        };
+        if from > to {
+            return Path::builder().build();
+        }
+        if let Some([mark, gap]) = self.intervals {
+            // Start the fragment at the phase it occupies in the full line.
+            let offset = (b.x - anchor) + from;
+            line(from, to).dashed(&Dash {
+                array: vec![mark, gap],
+                offset,
+            })
+        } else if self.round {
+            let x = f32::midpoint(self.start, self.end) - b.x;
+            if (from..=to).contains(&x) {
+                line(x, x)
+            } else {
+                Path::builder().build()
+            }
+        } else {
+            line(from, to)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DecorationMark {
+    bounds: Bounds,
+    color: Color,
+    pattern: DecorationPattern,
+}
+
+#[derive(Default)]
+struct DecorationMarks {
+    rects: Scratch<(Bounds, Color)>,
+    /// The number of solid rectangles preceding each patterned mark.
+    patterns: Scratch<(usize, DecorationMark)>,
+}
+
+impl DecorationMarks {
+    fn clear(&mut self) {
+        self.rects.clear();
+        self.patterns.clear();
+    }
+
+    fn trim(&mut self) {
+        self.rects.trim();
+        self.patterns.trim();
+    }
+
+    fn push(
+        &mut self,
+        x: f32,
+        end: f32,
+        top: f32,
+        thickness: f32,
+        scale: f32,
+        (pattern, color): (DecorationPattern, Color),
+    ) {
+        let bounds = match pattern {
+            DecorationPattern::Solid => {
+                if let Some(b) = line_rect(x, end, top, thickness, scale) {
+                    self.rects.buf.push((b, color));
+                }
+                return;
+            }
+            DecorationPattern::Wave(_) => Bounds {
+                x,
+                y: top,
+                width: end - x,
+                height: thickness,
+            },
+            DecorationPattern::Dash(Some(dash)) => {
+                let x = dash_pixel(x, scale) / scale;
+                let end = dash_pixel(end, scale) / scale;
+                Bounds {
+                    x,
+                    y: dash_pixel(top, scale) / scale,
+                    width: end - x,
+                    height: dash.width,
+                }
+            }
+            DecorationPattern::Dash(None) => return,
+        };
+        self.patterns
+            .buf
+            .push((self.rects.buf.len(), DecorationMark { bounds, color, pattern }));
+    }
+
+    fn record(&self, target: &mut Target<'_>) {
+        let mut rects = self.rects.buf.iter();
+        let mut first = 0;
+        for &(before, mark) in &self.patterns.buf {
+            for &(b, color) in rects.by_ref().take(before.saturating_sub(first)) {
+                target.fill_rect(b, color);
+            }
+            first = before;
+            mark.record(target);
+        }
+        for &(b, color) in rects {
+            target.fill_rect(b, color);
+        }
+    }
+}
+
+impl DecorationMark {
+    fn record(self, target: &mut Target<'_>) {
+        use crate::figure::{Join, PathStyle, Stroke};
+        use crate::scene::Gradient;
+
+        let b = self.bounds;
+        if b.is_empty() || !b.width.is_finite() || !b.height.is_finite() || self.color.is_transparent() {
+            return;
+        }
+        let (path, stroke, center) = match self.pattern {
+            DecorationPattern::Wave(phase) => {
+                // Round joins keep the turn at the rasterizer's curve
+                // subdivisions inside the wave.
+                let (period, control) = wave_size(b.height);
+                let offset = (b.x - phase).rem_euclid(period);
+                (
+                    wave_path(b.width, offset, period, control),
+                    Stroke::new(b.height).join(Join::Round),
+                    0.5,
+                )
+            }
+            DecorationPattern::Dash(Some(dash)) => {
+                let stroke = if dash.round {
+                    Stroke::round(dash.width)
+                } else {
+                    Stroke::new(dash.width)
+                };
+                (dash.path(b), stroke, dash.width / 2.0)
+            }
+            _ => return,
+        };
+        if path.is_empty() {
+            return;
+        }
+        target.items.push(Item::Path {
+            origin: (b.x, b.y + center),
+            path,
+            style: PathStyle::stroke(Gradient::Solid(self.color), stroke),
+        });
+    }
+}
+
+fn wave_size(thickness: f32) -> (f32, f32) {
+    let thickness = thickness.max(1.0);
+    (
+        1.0 + 2.0 * (2.0 * thickness + 0.5).round(),
+        0.5 + (3.0 * thickness + 0.5).round(),
+    )
+}
+
+fn wave_path(width: f32, phase: f32, period: f32, control: f32) -> crate::figure::Path {
+    use crate::figure::{Curve, Path};
+
+    let mut p = Path::builder();
+    if width <= 0.0 || !period.is_finite() || !control.is_finite() || !phase.is_finite() {
+        return p.build();
+    }
+    let mut tile = -phase;
+    // Only the first and last cubic need de Casteljau cuts. Solve their
+    // parameters by x, since the horizontal speed is not constant.
+    let parameter = |c: &Curve, x: f32| {
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..16 {
+            let mid = (lo + hi) * 0.5;
+            if c.eval(mid)[0] < x {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        (lo + hi) * 0.5
+    };
+    for i in 0..8192 {
+        let next = tile + period;
+        if tile >= width || next <= tile {
+            break;
+        }
+        let mid = tile + period / 2.0;
+        let mut piece = Curve::new(&[[tile, 0.0], [mid, control], [mid, -control], [next, 0.0]]);
+        if tile < 0.0 || next > width {
+            let a = if tile < 0.0 { parameter(&piece, 0.0) } else { 0.0 };
+            let b = if next > width { parameter(&piece, width) } else { 1.0 };
+            piece = piece.segment(a, b);
+        }
+        if i == 0 {
+            let [x, y] = piece.start();
+            p = p.move_to(x, y);
+        }
+        p = p.curve(&piece);
+        tile = next;
+    }
+    p.build()
 }
 
 /// Add `g` to the line's groups, joined with the last when the same run

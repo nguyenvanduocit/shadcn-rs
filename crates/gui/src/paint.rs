@@ -28,13 +28,15 @@ use crate::color::Color;
 use crate::compositor::Commit;
 use crate::compositor::{Compositing, Hit, MovingNode, NodeKey, ScrollNode, ShownText, ThumbNode};
 use crate::effects;
+use crate::figure::{Path, PathBuilder, PathStyle, Stroke, fitted_dash};
 use crate::geometry::{Bounds, NodeId};
 use crate::inspect::{PaintStats, Repaint};
 use crate::layout::{Changed, Content, Frame, FrameNode, Look, ReadAt, Since, input_text, text_width};
 use crate::scene::{
-    Chunk, ChunkId, Clip, ClipNode, Display, EffectNode, GroupTransform, Item, Properties, Scene, State, TransformNode,
+    Chunk, ChunkId, Clip, ClipNode, Display, EffectNode, Gradient, GroupTransform, Item, Properties, Scene, State,
+    TransformNode,
 };
-use crate::style::{BackgroundClip, Corners, Edges, ResolvedText};
+use crate::style::{BackgroundClip, BorderStyle, Corners, Edges, ResolvedText};
 use crate::text::{Paragraph, Target, TextSystem, physical, physical_pos};
 
 /// Paint's reader of laid-out geometry ([`crate::layout::Sight`]).
@@ -649,6 +651,7 @@ fn same_look(a: &Look, b: &Look) -> bool {
     a.background == b.background
         && a.border == b.border
         && a.border_color == b.border_color
+        && a.border_style == b.border_style
         && a.shape == b.shape
         && a.shadows == b.shadows
         && a.ring == b.ring
@@ -2900,7 +2903,11 @@ fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) 
         effects::record_background(target, node, img, clip, text);
     }
     if let Some(color) = border_color.filter(|c| !c.is_transparent()) {
-        border_band(target, b, radius, *border, k, color);
+        if node.look.border_style == BorderStyle::Solid {
+            border_band(target, b, radius, *border, k, color);
+        } else {
+            patterned_border(target, b, radius, k, *border, node.look.border_style, color);
+        }
     }
     if let Some(layer) = &decoration.inset {
         // Placed against the padding box, as an absolute pseudo-element's
@@ -2983,6 +2990,246 @@ fn border_band(target: &mut Target<'_>, b: Bounds, radius: Corners, widths: Edge
     if let Some(inner) = border_inner(b, radius, widths) {
         band(target, (b, radius), inner, k, color);
     }
+}
+
+/// The resulting path lives in the retained display list. Its coordinates
+/// are local to the snapped box, so a move can keep the same raster path.
+fn patterned_border(
+    target: &mut Target<'_>,
+    b: Bounds,
+    radius: Corners,
+    k: f32,
+    widths: Edges<f32>,
+    style: BorderStyle,
+    color: Color,
+) {
+    if b.is_empty() || !b.width.is_finite() || !b.height.is_finite() {
+        return;
+    }
+    let dotted = style == BorderStyle::Dotted;
+    let width = |w: f32, extent: f32| {
+        let limit = if dotted { b.width.min(b.height) } else { extent };
+        if w.is_finite() { w.clamp(0.0, limit) } else { 0.0 }
+    };
+    let top = width(widths.top, b.height);
+    let right = width(widths.right, b.width);
+    let bottom = width(widths.bottom, b.height);
+    let left = width(widths.left, b.width);
+    let widths = [top, right, bottom, left];
+    if widths == [0.0; 4] {
+        return;
+    }
+    let uniform = widths == [top; 4];
+    let local = Bounds { x: 0.0, y: 0.0, ..b };
+    let mut emit = |path, w| {
+        let stroke = if dotted { Stroke::round(w) } else { Stroke::new(w) };
+        target.items.push(Item::Path {
+            origin: (b.x, b.y),
+            path,
+            style: PathStyle::stroke(Gradient::Solid(color), stroke),
+        });
+    };
+    let half = Edges {
+        top: top * 0.5,
+        right: right * 0.5,
+        bottom: bottom * 0.5,
+        left: left * 0.5,
+    };
+    let Some((center, mut radii)) = border_inner(local, radius, half) else {
+        return;
+    };
+    if !uniform
+        && !radius.is_zero()
+        && let Some((inner, inner_radii)) = border_inner(
+            local,
+            radius,
+            Edges {
+                top,
+                right,
+                bottom,
+                left,
+            },
+        )
+        && !inner.is_empty()
+    {
+        // Corresponding points of the two contours are linear in the box
+        // edges and corner radius. Average the solid band's *used* radii,
+        // including corners where the inner radius collapsed to zero.
+        let inner_radii = crate::shape::Shape::Rounded(inner_radii).used(inner.width, inner.height);
+        radii = Corners {
+            top_left: f32::midpoint(radius.top_left, inner_radii.top_left),
+            top_right: f32::midpoint(radius.top_right, inner_radii.top_right),
+            bottom_right: f32::midpoint(radius.bottom_right, inner_radii.bottom_right),
+            bottom_left: f32::midpoint(radius.bottom_left, inner_radii.bottom_left),
+        };
+    }
+    if uniform && radius != Corners::default() && !center.is_empty() {
+        let path = if k == 1.0 {
+            Path::rounded_rect(center, radii)
+        } else {
+            Path::superellipse(center, radii, k)
+        }
+        .build();
+        emit(pattern_border_path(path, top, dotted, true), top);
+        return;
+    }
+    let rounded = !radii.is_zero() && !center.is_empty();
+    let sides = if rounded {
+        if k == crate::shape::ROUND {
+            rounded_border_sides(center, radii)
+        } else {
+            Path::superellipse_sides(center, radii, k)
+        }
+    } else {
+        // At square corners a dot's centre needs room for its own cap.
+        // For butt marks the horizontal sides own the corners.
+        let ends = |a: f32, c: f32, extent: f32, cap: f32| {
+            let far = (extent - cap).max(cap);
+            let start = a.clamp(cap, far);
+            (start, (extent - c).clamp(start, far))
+        };
+        let [
+            (top_l, top_r),
+            (right_t, right_b),
+            (bottom_l, bottom_r),
+            (left_t, left_b),
+        ] = if dotted {
+            [
+                ends(half.left, half.right, b.width, half.top),
+                ends(half.top, half.bottom, b.height, half.right),
+                ends(half.left, half.right, b.width, half.bottom),
+                ends(half.top, half.bottom, b.height, half.left),
+            ]
+        } else {
+            let bottom_edge = (b.height - bottom).max(top);
+            [(0.0, b.width), (top, bottom_edge), (0.0, b.width), (top, bottom_edge)]
+        };
+        [
+            ((top_l, half.top), (top_r, half.top)),
+            ((b.width - half.right, right_t), (b.width - half.right, right_b)),
+            ((bottom_r, b.height - half.bottom), (bottom_l, b.height - half.bottom)),
+            ((half.left, left_b), (half.left, left_t)),
+        ]
+        .map(|((x, y), (u, v))| Path::builder().move_to(x, y).line_to(u, v).build())
+    };
+    let mut combined = Path::builder();
+    for (side, w) in sides.into_iter().zip(widths) {
+        if w <= 0.0 {
+            continue;
+        }
+        let side = if dotted && rounded {
+            dot_centers(&side, local, w / 2.0)
+        } else {
+            side
+        };
+        if side.is_empty() {
+            continue;
+        }
+        let side = pattern_border_path(side, w, dotted, false);
+        if uniform {
+            combined = combined.append_contours(&side);
+        } else {
+            emit(side, w);
+        }
+    }
+    if uniform {
+        emit(combined.build(), top);
+    }
+}
+
+/// Shorten a rounded side to where its dot centres have room for a full cap.
+/// Each straight or corner segment is monotonic on both axes.
+fn dot_centers(side: &Path, b: Bounds, cap: f32) -> Path {
+    let mut path = Path::builder();
+    let mut pen = None;
+    for c in side.subpaths().into_iter().flat_map(|s| s.curves) {
+        let start = c.start();
+        let end = c.end();
+        let mut from = 0.0_f32;
+        let mut to = 1.0_f32;
+        for (axis, (a, z, extent)) in start
+            .into_iter()
+            .zip(end)
+            .zip([b.width, b.height])
+            .map(|((a, z), extent)| (a, z, extent))
+            .enumerate()
+        {
+            let (low, high) = (cap, extent - cap);
+            if a.max(z) < low || a.min(z) > high {
+                to = -1.0;
+                break;
+            }
+            let find = |edge, increasing| {
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..24 {
+                    let mid = f32::midpoint(lo, hi);
+                    if (c.eval(mid).get(axis).copied().unwrap_or(0.0) < edge) == increasing {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                (lo, hi)
+            };
+            if a < low || a > high {
+                from = from.max(find(a.clamp(low, high), a < z).1);
+            }
+            if z < low || z > high {
+                to = to.min(find(z.clamp(low, high), a < z).0);
+            }
+        }
+        if from <= to {
+            let piece = c.segment(from, to);
+            let [x, y] = piece.start();
+            if pen != Some([x, y]) {
+                path = path.move_to(x, y);
+            }
+            path = path.curve(&piece);
+            pen = Some(piece.end());
+        }
+    }
+    path.build()
+}
+
+/// Split a rounded centreline at the diagonals of its corners when width
+/// differs by side. A uniform rounded border uses the closed contour above.
+fn rounded_border_sides(b: Bounds, r: Corners) -> [Path; 4] {
+    let r = crate::shape::Shape::Rounded(r).used(b.width, b.height);
+    let path = Path::rounded_rect(b, r).build();
+    let mut curves = path.subpaths().into_iter().flat_map(|s| s.curves);
+    let sections = [r.top_right, r.bottom_right, r.bottom_left, r.top_left]
+        .map(|radius| (curves.next(), if radius > 0.0 { curves.next() } else { None }));
+    let [top, right, bottom, left] = sections;
+    [(left.1, top), (top.1, right), (right.1, bottom), (bottom.1, left)].map(|(before, (straight, after))| {
+        let mut path = PathBuilder::default();
+        for (j, c) in before
+            .map(|c| c.segment(0.5, 1.0))
+            .into_iter()
+            .chain(straight)
+            .chain(after.map(|c| c.segment(0.0, 0.5)))
+            .enumerate()
+        {
+            if j == 0 {
+                let [x, y] = c.start();
+                path = path.move_to(x, y);
+            }
+            path = path.curve(&c);
+        }
+        path.build()
+    })
+}
+
+fn pattern_border_path(path: Path, width: f32, dotted: bool, closed: bool) -> Path {
+    let length = path.dash_length();
+    if dotted && length <= f64::from(width) {
+        let [l, t, r, b] = path.bounds();
+        let (x, y) = (f32::midpoint(l, r), f32::midpoint(t, b));
+        return Path::builder().move_to(x, y).line_to(x, y).build();
+    }
+    let mark = if dotted { 0.0 } else { width * 3.0 };
+    fitted_dash(length, mark, width * 2.0, closed)
+        .map(|dash| path.dashed(&dash))
+        .unwrap_or(path)
 }
 
 /// The inner edge of a border of `widths` inside `b` (used radii
@@ -3345,6 +3592,52 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
 #[expect(clippy::arithmetic_side_effects, reason = "test rooms are far from overflowing")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fx_stroke_pattern_geometry_is_bounded_and_rejects_invalid_widths() {
+        let mut items = Vec::new();
+        let mut target = Target {
+            items: &mut items,
+            scale: 1.5,
+            size: (96, 96),
+            cull: None,
+            snap: true,
+        };
+        let mut b = Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 96.0,
+            height: 96.0,
+        };
+        for width in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            patterned_border(
+                &mut target,
+                b,
+                Corners::all(6.0),
+                1.0,
+                Edges::all(width),
+                BorderStyle::Dashed,
+                Color::BLACK,
+            );
+            assert!(target.items.is_empty(), "width {width}");
+        }
+        b.width = 10_000_000.0;
+        patterned_border(
+            &mut target,
+            b,
+            Corners::all(6.0),
+            1.0,
+            Edges::all(0.125),
+            BorderStyle::Dotted,
+            Color::BLACK,
+        );
+        let [Item::Path { path, .. }] = target.items.as_slice() else {
+            panic!("a uniform rounded border has one path");
+        };
+        assert!(path.verbs().len() > 8000, "sub-pixel widths still paint");
+        assert!(path.verbs().len() <= 16_386, "huge perimeters have bounded geometry");
+        assert!(path.points().iter().flatten().all(|v| v.is_finite()));
+    }
 
     #[test]
     #[expect(clippy::print_stdout, reason = "the report records deterministic work counts")]

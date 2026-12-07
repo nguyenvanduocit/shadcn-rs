@@ -25,6 +25,8 @@ gui_api! {
         pub border: Edges<f32>,
         /// Colour of the node's border, when painted.
         pub border_color: Option<Color>,
+        /// Pattern used for all painted border sides.
+        pub border_style: crate::style::BorderStyle,
         /// Its shape as asked; paint resolves its radii against the box it
         /// paints (`Shape::used`).
         pub shape: crate::shape::Shape,

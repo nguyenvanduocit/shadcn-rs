@@ -788,7 +788,8 @@ pub(crate) struct SpanSpec {
 /// Text inside a paragraph in an inline style of its own, wrapping with the
 /// rest of it (`<a>`, `<code>`, `<strong>`, a highlighted token). Of its style
 /// it honours its content ([`crate::style::ContentStyle`]: colour, size,
-/// weight, family, italic, underline, line-through, tracking), each field
+/// weight, family, italic, underline, line-through, decoration style and
+/// colour, tracking), each inherited field
 /// it does not set taken from its paragraph (ADR-0001, ADR-0022), a
 /// background with its corner radius and padding, and the cursor; layout
 /// properties have no effect.

@@ -14,9 +14,10 @@ use crate::color::Color;
 use crate::motion::{Animation, Easing, MotionStyle, Properties};
 use crate::shape::{Backdrop, EdgeBar, InsetLayer, OverlayBorder, Shape};
 use crate::style::{
-    Align, BackgroundClip, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filters,
-    Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
-    Position, Ring, Shadows, Style, TextAlign, TextCase, Tracks, WrapStyle, finite_or,
+    Align, BackgroundClip, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle,
+    Direction, Display, Edges, Filters, Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length,
+    LineHeight, MaskImage, Origin, Overflow, Position, Ring, Shadows, Style, TextAlign, TextCase, Tracks, WrapStyle,
+    finite_or,
 };
 use crate::value::{Bindings, Field, Fields, IntoValue, Preset, PresetStyle, set};
 
@@ -205,6 +206,8 @@ macro_rules! properties {
         border_bottom: f32 [BorderBottom] => |s, v| s.border_widths.bottom = v;
         border_left: f32 [BorderLeft] => |s, v| s.border_widths.left = v;
         border_color: Option<Color> [BorderColor] => |s, v| s.border_color = v;
+        /// Pattern painted along the whole border.
+        border_style: BorderStyle [BorderStyle] => |s, v| s.border_style = v;
         /// The node's shape ([`Shape`]): what its background, border, ring,
         /// shadows, clip and hit testing follow; a radius (`f32` or
         /// [`Corners`]) gives round corners.
@@ -282,7 +285,7 @@ macro_rules! properties {
         /// Everything it provides to the text and icons of its subtree at
         /// once ([`ContentStyle`]): each field set replaces the enclosing
         /// provider's, `None` leaves it.
-        provide_content: ContentStyle [TextColor, TextSize, LineHeight, FontWeight, FontFamily, TextAlign, Nowrap, Truncate, LineClamp, TextWrap, Italic, Underline, UnderlineOffset, LineThrough, Tracking, TabularNums, TextCase, IconSize] => |s, v| s.content = v;
+        provide_content: ContentStyle [TextColor, TextSize, LineHeight, FontWeight, FontFamily, TextAlign, Nowrap, Truncate, LineClamp, TextWrap, Italic, Underline, UnderlineOffset, LineThrough, DecorationStyle, DecorationColor, Tracking, TabularNums, TextCase, IconSize] => |s, v| s.content = v;
         /// The colour it provides to its text and icons, and its
         /// `currentColor`; `None` leaves the enclosing provider's. Read
         /// where they paint: a change repaints them and lays out nothing.
@@ -321,6 +324,10 @@ macro_rules! properties {
         /// as with `underline`, `false` cannot take off an enclosing
         /// node's.
         line_through: bool [LineThrough] => |s, v| s.content.text.line_through = Some(v);
+        /// Pattern of the decoration lines declared here. `None` uses solid.
+        decoration_style: Option<DecorationStyle> [DecorationStyle] => |s, v| s.content.decoration_style = v;
+        /// Colour of the decoration lines declared here. `None` uses the text colour.
+        decoration_color: Option<Color> [DecorationColor] => |s, v| s.content.decoration_color = v;
         /// Letter spacing in em.
         tracking: f32 [Tracking] => |s, v| s.content.text.tracking = Some(v);
         /// Every digit as wide as the others (OpenType `tnum`).

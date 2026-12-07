@@ -614,6 +614,12 @@ pub enum Field {
     BorderLeft,
     /// Binding slot written by [`Styled::border_color`](crate::styled::Styled::border_color).
     BorderColor,
+    /// Binding slot written by [`Styled::border_style`](crate::styled::Styled::border_style).
+    BorderStyle,
+    /// Binding slot written by [`Styled::decoration_style`](crate::styled::Styled::decoration_style).
+    DecorationStyle,
+    /// Binding slot written by [`Styled::decoration_color`](crate::styled::Styled::decoration_color).
+    DecorationColor,
     /// Write the upper-left corner radius.
     RadiusTopLeft,
     /// The curve that a partial radius setter preserves.
@@ -779,6 +785,9 @@ impl Field {
             Self::BorderBottom => 1 << 54,
             Self::BorderLeft => 1 << 55,
             Self::BorderColor => 1 << 56,
+            Self::BorderStyle => 1 << 108,
+            Self::DecorationStyle => 1 << 109,
+            Self::DecorationColor => 1 << 110,
             Self::RadiusTopLeft => 1 << 57,
             Self::RadiusTopRight => 1 << 58,
             Self::RadiusBottomRight => 1 << 59,
@@ -1506,6 +1515,9 @@ mod tests {
         BorderBottom,
         BorderLeft,
         BorderColor,
+        BorderStyle,
+        DecorationStyle,
+        DecorationColor,
         RadiusTopLeft,
         ShapeCurve,
         RadiusTopRight,

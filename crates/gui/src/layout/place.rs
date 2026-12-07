@@ -685,6 +685,7 @@ impl LayoutTree {
                 background: ex.style.background,
                 border: ex.style.border_widths,
                 border_color: ex.style.border_color,
+                border_style: ex.style.border_style,
                 shape: ex.style.shape,
                 shadows: ex.style.shadows.clone(),
                 ring: if node.span_overlay

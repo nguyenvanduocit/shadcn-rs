@@ -1185,6 +1185,10 @@ pub struct ContentStyle {
     pub color: Option<Color>,
     /// Typography provided to descendant text.
     pub text: TextStyle,
+    /// Pattern of the decoration lines declared here. Defaults to solid.
+    pub decoration_style: Option<DecorationStyle>,
+    /// Tint of the decoration lines declared here. Defaults to this box's text colour.
+    pub decoration_color: Option<Color>,
     /// The width and height of an icon that sets no size of its own.
     pub icon_size: Option<f32>,
 }
@@ -1195,9 +1199,39 @@ impl ContentStyle {
         color: Option<Color> => [const],
         /// Set [`text`](Self::text).
         text: TextStyle => [const],
+        /// Set the style of the decoration lines this box declares.
+        decoration_style: Option<DecorationStyle> => [const],
+        /// Set the colour of the decoration lines this box declares.
+        decoration_color: Option<Color> => [const],
         /// Set [`icon_size`](Self::icon_size).
         icon_size: Option<f32> => [const],
     );
+}
+
+/// Pattern painted along a box's border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BorderStyle {
+    /// A continuous border.
+    #[default]
+    Solid,
+    /// A row of dashes.
+    Dashed,
+    /// A row of round dots.
+    Dotted,
+}
+
+/// Pattern of an underline or line-through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DecorationStyle {
+    /// A continuous line.
+    #[default]
+    Solid,
+    /// A row of dots.
+    Dotted,
+    /// A row of dashes.
+    Dashed,
+    /// A repeating wave whose phase starts with the line.
+    Wavy,
 }
 
 /// The decoration lines one box declares, as that box (CSS's decorating
@@ -1210,7 +1244,9 @@ impl ContentStyle {
 pub struct TextDecoration {
     /// Lines painted from this decoration declaration.
     pub lines: DecorationLines,
-    /// Colour at the box declaring the decoration.
+    /// Pattern of the line.
+    pub style: DecorationStyle,
+    /// Explicit decoration colour or the declaring box's text colour.
     pub color: Color,
     /// The declaring box's font: its size (the lines' thickness), and with
     /// its family, weight and slant the ascent a line-through sits by.
@@ -1229,6 +1265,8 @@ impl TextDecoration {
     gui_api!(
         /// Set [`lines`](Self::lines).
         lines: DecorationLines => [const],
+        /// Set the line pattern.
+        style: DecorationStyle => [const],
         /// Set [`color`](Self::color).
         color: Color => [const],
         /// Set [`size`](Self::size).
@@ -1296,6 +1334,7 @@ impl TextDecoration {
     pub fn new(t: &ResolvedText) -> Self {
         Self {
             lines: DecorationLines::NONE,
+            style: DecorationStyle::Solid,
             color: t.color,
             size: t.size,
             family: t.family,
@@ -1358,6 +1397,7 @@ static DEAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 struct LinkKey {
     parent: usize,
     lines: DecorationLines,
+    style: DecorationStyle,
     color: [u32; 4],
     size: u32,
     family: FontFamily,
@@ -1372,6 +1412,7 @@ impl LinkKey {
         Self {
             parent: parent.addr(),
             lines: d.lines,
+            style: d.style,
             color: c.to_rgba().map(f32::to_bits),
             size: d.size.to_bits(),
             family: d.family,
@@ -1726,6 +1767,8 @@ impl ResolvedText {
     pub fn declares(&self, own: &ContentStyle) -> TextDecoration {
         TextDecoration {
             lines: DecorationLines::of(own.text.underline == Some(true), own.text.line_through == Some(true)),
+            style: own.decoration_style.unwrap_or_default(),
+            color: own.decoration_color.unwrap_or(self.color),
             ..TextDecoration::of(self)
         }
     }
@@ -2086,6 +2129,9 @@ pub struct Style {
     pub background: Option<Color>,
     /// Colour painted within the border widths.
     pub border_color: Option<Color>,
+    /// Pattern used for all painted border sides.
+    /// A patterned side with a negative or non-finite width is omitted.
+    pub border_style: BorderStyle,
     /// The outline everything of the node follows: background, border,
     /// ring, shadows, clip, hit testing.
     pub shape: crate::shape::Shape,
@@ -2136,6 +2182,8 @@ impl Style {
     gui_api!(
         /// Set [`border_widths`](Self::border_widths).
         border_widths: Edges<f32> => [const],
+        /// Set the border pattern.
+        border_style: BorderStyle => [const],
         /// Set [`shadows`](Self::shadows).
         shadows: Shadows => [],
         /// Set [`decoration`](Self::decoration).
@@ -2212,6 +2260,7 @@ impl Default for Style {
             overflow_y: Overflow::Visible,
             background: None,
             border_color: None,
+            border_style: BorderStyle::Solid,
             shape: crate::shape::Shape::Rect,
             shadows: Shadows::new(),
             ring: None,
@@ -2343,7 +2392,8 @@ impl Style {
             aspect_ratio: self.aspect_ratio,
             margin: margin.map(len),
             padding: self.padding.map(|v| v),
-            border: self.border_widths.map(|v| v),
+            border: self.used_border_widths().map(|v| v),
+            border_style: self.border_style,
             flex_direction: match self.flex_direction {
                 FlexDirection::Row => ts::FlexDirection::Row,
                 FlexDirection::Column => ts::FlexDirection::Column,
@@ -2387,6 +2437,17 @@ impl Style {
             },
         }
         .settled()
+    }
+
+    pub(crate) fn used_border_widths(&self) -> Edges<f32> {
+        let w = self.border_widths;
+        let used = |width: f32| finite_or(width, 0.0).max(0.0);
+        Edges {
+            top: used(w.top),
+            right: used(w.right),
+            bottom: used(w.bottom),
+            left: used(w.left),
+        }
     }
 }
 

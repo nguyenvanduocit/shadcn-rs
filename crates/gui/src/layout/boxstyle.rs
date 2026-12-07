@@ -117,6 +117,9 @@ gui_api! {
         pub padding: Rect<f32>,
         /// Border thickness on the four physical sides.
         pub border: Rect<f32>,
+        /// Border pattern in the source style. The layout tree normalizes this
+        /// field because the pattern cannot affect layout.
+        pub border_style: crate::style::BorderStyle,
         /// Main axis and order for flex children.
         pub flex_direction: FlexDirection,
         /// Whether flex items can form multiple lines.

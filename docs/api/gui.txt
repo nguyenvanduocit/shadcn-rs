@@ -821,6 +821,9 @@ impl core::clone::Clone for gui::style::BackgroundClip
 impl core::clone::Clone for gui::style::BackgroundImage
 impl core::clone::Clone for gui::style::BackgroundImage
 impl core::clone::Clone for gui::style::BackgroundImage
+impl core::clone::Clone for gui::style::BorderStyle
+impl core::clone::Clone for gui::style::BorderStyle
+impl core::clone::Clone for gui::style::BorderStyle
 impl core::clone::Clone for gui::style::Calc
 impl core::clone::Clone for gui::style::Calc
 impl core::clone::Clone for gui::style::Calc
@@ -831,6 +834,9 @@ impl core::clone::Clone for gui::style::Cursor
 impl core::clone::Clone for gui::style::Cursor
 impl core::clone::Clone for gui::style::Cursor
 impl core::clone::Clone for gui::style::DecorationLines
+impl core::clone::Clone for gui::style::DecorationStyle
+impl core::clone::Clone for gui::style::DecorationStyle
+impl core::clone::Clone for gui::style::DecorationStyle
 impl core::clone::Clone for gui::style::Direction
 impl core::clone::Clone for gui::style::Direction
 impl core::clone::Clone for gui::style::Direction
@@ -1171,6 +1177,9 @@ impl core::clone::TrivialClone for gui::style::Axis
 impl core::clone::TrivialClone for gui::style::Axis
 impl core::clone::TrivialClone for gui::style::Axis
 impl core::clone::TrivialClone for gui::style::BackgroundClip
+impl core::clone::TrivialClone for gui::style::BorderStyle
+impl core::clone::TrivialClone for gui::style::BorderStyle
+impl core::clone::TrivialClone for gui::style::BorderStyle
 impl core::clone::TrivialClone for gui::style::Calc
 impl core::clone::TrivialClone for gui::style::Calc
 impl core::clone::TrivialClone for gui::style::Calc
@@ -1181,6 +1190,9 @@ impl core::clone::TrivialClone for gui::style::Cursor
 impl core::clone::TrivialClone for gui::style::Cursor
 impl core::clone::TrivialClone for gui::style::Cursor
 impl core::clone::TrivialClone for gui::style::DecorationLines
+impl core::clone::TrivialClone for gui::style::DecorationStyle
+impl core::clone::TrivialClone for gui::style::DecorationStyle
+impl core::clone::TrivialClone for gui::style::DecorationStyle
 impl core::clone::TrivialClone for gui::style::Direction
 impl core::clone::TrivialClone for gui::style::Direction
 impl core::clone::TrivialClone for gui::style::Direction
@@ -1468,10 +1480,16 @@ impl core::cmp::Eq for gui::style::Axis
 impl core::cmp::Eq for gui::style::Axis
 impl core::cmp::Eq for gui::style::Axis
 impl core::cmp::Eq for gui::style::BackgroundClip
+impl core::cmp::Eq for gui::style::BorderStyle
+impl core::cmp::Eq for gui::style::BorderStyle
+impl core::cmp::Eq for gui::style::BorderStyle
 impl core::cmp::Eq for gui::style::Cursor
 impl core::cmp::Eq for gui::style::Cursor
 impl core::cmp::Eq for gui::style::Cursor
 impl core::cmp::Eq for gui::style::DecorationLines
+impl core::cmp::Eq for gui::style::DecorationStyle
+impl core::cmp::Eq for gui::style::DecorationStyle
+impl core::cmp::Eq for gui::style::DecorationStyle
 impl core::cmp::Eq for gui::style::Direction
 impl core::cmp::Eq for gui::style::Direction
 impl core::cmp::Eq for gui::style::Direction
@@ -1865,6 +1883,9 @@ impl core::cmp::PartialEq for gui::style::BackgroundClip
 impl core::cmp::PartialEq for gui::style::BackgroundImage
 impl core::cmp::PartialEq for gui::style::BackgroundImage
 impl core::cmp::PartialEq for gui::style::BackgroundImage
+impl core::cmp::PartialEq for gui::style::BorderStyle
+impl core::cmp::PartialEq for gui::style::BorderStyle
+impl core::cmp::PartialEq for gui::style::BorderStyle
 impl core::cmp::PartialEq for gui::style::Calc
 impl core::cmp::PartialEq for gui::style::Calc
 impl core::cmp::PartialEq for gui::style::Calc
@@ -1875,6 +1896,9 @@ impl core::cmp::PartialEq for gui::style::Cursor
 impl core::cmp::PartialEq for gui::style::Cursor
 impl core::cmp::PartialEq for gui::style::Cursor
 impl core::cmp::PartialEq for gui::style::DecorationLines
+impl core::cmp::PartialEq for gui::style::DecorationStyle
+impl core::cmp::PartialEq for gui::style::DecorationStyle
+impl core::cmp::PartialEq for gui::style::DecorationStyle
 impl core::cmp::PartialEq for gui::style::Direction
 impl core::cmp::PartialEq for gui::style::Direction
 impl core::cmp::PartialEq for gui::style::Direction
@@ -2162,6 +2186,9 @@ impl core::default::Default for gui::shape::Shape
 impl core::default::Default for gui::shape::Shape
 impl core::default::Default for gui::shape::Shape
 impl core::default::Default for gui::style::BackgroundClip
+impl core::default::Default for gui::style::BorderStyle
+impl core::default::Default for gui::style::BorderStyle
+impl core::default::Default for gui::style::BorderStyle
 impl core::default::Default for gui::style::Calc
 impl core::default::Default for gui::style::Calc
 impl core::default::Default for gui::style::Calc
@@ -2172,6 +2199,9 @@ impl core::default::Default for gui::style::Cursor
 impl core::default::Default for gui::style::Cursor
 impl core::default::Default for gui::style::Cursor
 impl core::default::Default for gui::style::DecorationLines
+impl core::default::Default for gui::style::DecorationStyle
+impl core::default::Default for gui::style::DecorationStyle
+impl core::default::Default for gui::style::DecorationStyle
 impl core::default::Default for gui::style::Direction
 impl core::default::Default for gui::style::Direction
 impl core::default::Default for gui::style::Direction
@@ -2604,6 +2634,9 @@ impl core::fmt::Debug for gui::style::BackgroundClip
 impl core::fmt::Debug for gui::style::BackgroundImage
 impl core::fmt::Debug for gui::style::BackgroundImage
 impl core::fmt::Debug for gui::style::BackgroundImage
+impl core::fmt::Debug for gui::style::BorderStyle
+impl core::fmt::Debug for gui::style::BorderStyle
+impl core::fmt::Debug for gui::style::BorderStyle
 impl core::fmt::Debug for gui::style::Calc
 impl core::fmt::Debug for gui::style::Calc
 impl core::fmt::Debug for gui::style::Calc
@@ -2614,6 +2647,9 @@ impl core::fmt::Debug for gui::style::Cursor
 impl core::fmt::Debug for gui::style::Cursor
 impl core::fmt::Debug for gui::style::Cursor
 impl core::fmt::Debug for gui::style::DecorationLines
+impl core::fmt::Debug for gui::style::DecorationStyle
+impl core::fmt::Debug for gui::style::DecorationStyle
+impl core::fmt::Debug for gui::style::DecorationStyle
 impl core::fmt::Debug for gui::style::Direction
 impl core::fmt::Debug for gui::style::Direction
 impl core::fmt::Debug for gui::style::Direction
@@ -2820,7 +2856,13 @@ impl core::hash::Hash for gui::scene::ChunkId
 impl core::hash::Hash for gui::scene::PixelRect
 impl core::hash::Hash for gui::scroll::ScrollHandle
 impl core::hash::Hash for gui::scroll::ScrollHandle
+impl core::hash::Hash for gui::style::BorderStyle
+impl core::hash::Hash for gui::style::BorderStyle
+impl core::hash::Hash for gui::style::BorderStyle
 impl core::hash::Hash for gui::style::DecorationLines
+impl core::hash::Hash for gui::style::DecorationStyle
+impl core::hash::Hash for gui::style::DecorationStyle
+impl core::hash::Hash for gui::style::DecorationStyle
 impl core::hash::Hash for gui::style::Direction
 impl core::hash::Hash for gui::style::Direction
 impl core::hash::Hash for gui::style::Direction
@@ -3069,6 +3111,9 @@ impl core::marker::Copy for gui::style::Axis
 impl core::marker::Copy for gui::style::Axis
 impl core::marker::Copy for gui::style::Axis
 impl core::marker::Copy for gui::style::BackgroundClip
+impl core::marker::Copy for gui::style::BorderStyle
+impl core::marker::Copy for gui::style::BorderStyle
+impl core::marker::Copy for gui::style::BorderStyle
 impl core::marker::Copy for gui::style::Calc
 impl core::marker::Copy for gui::style::Calc
 impl core::marker::Copy for gui::style::Calc
@@ -3079,6 +3124,9 @@ impl core::marker::Copy for gui::style::Cursor
 impl core::marker::Copy for gui::style::Cursor
 impl core::marker::Copy for gui::style::Cursor
 impl core::marker::Copy for gui::style::DecorationLines
+impl core::marker::Copy for gui::style::DecorationStyle
+impl core::marker::Copy for gui::style::DecorationStyle
+impl core::marker::Copy for gui::style::DecorationStyle
 impl core::marker::Copy for gui::style::Direction
 impl core::marker::Copy for gui::style::Direction
 impl core::marker::Copy for gui::style::Direction
@@ -3577,6 +3625,9 @@ impl core::marker::Freeze for gui::style::BackgroundClip
 impl core::marker::Freeze for gui::style::BackgroundImage
 impl core::marker::Freeze for gui::style::BackgroundImage
 impl core::marker::Freeze for gui::style::BackgroundImage
+impl core::marker::Freeze for gui::style::BorderStyle
+impl core::marker::Freeze for gui::style::BorderStyle
+impl core::marker::Freeze for gui::style::BorderStyle
 impl core::marker::Freeze for gui::style::Calc
 impl core::marker::Freeze for gui::style::Calc
 impl core::marker::Freeze for gui::style::Calc
@@ -3587,6 +3638,9 @@ impl core::marker::Freeze for gui::style::Cursor
 impl core::marker::Freeze for gui::style::Cursor
 impl core::marker::Freeze for gui::style::Cursor
 impl core::marker::Freeze for gui::style::DecorationLines
+impl core::marker::Freeze for gui::style::DecorationStyle
+impl core::marker::Freeze for gui::style::DecorationStyle
+impl core::marker::Freeze for gui::style::DecorationStyle
 impl core::marker::Freeze for gui::style::Direction
 impl core::marker::Freeze for gui::style::Direction
 impl core::marker::Freeze for gui::style::Direction
@@ -4052,6 +4106,9 @@ impl core::marker::Send for gui::style::BackgroundClip
 impl core::marker::Send for gui::style::BackgroundImage
 impl core::marker::Send for gui::style::BackgroundImage
 impl core::marker::Send for gui::style::BackgroundImage
+impl core::marker::Send for gui::style::BorderStyle
+impl core::marker::Send for gui::style::BorderStyle
+impl core::marker::Send for gui::style::BorderStyle
 impl core::marker::Send for gui::style::Calc
 impl core::marker::Send for gui::style::Calc
 impl core::marker::Send for gui::style::Calc
@@ -4062,6 +4119,9 @@ impl core::marker::Send for gui::style::Cursor
 impl core::marker::Send for gui::style::Cursor
 impl core::marker::Send for gui::style::Cursor
 impl core::marker::Send for gui::style::DecorationLines
+impl core::marker::Send for gui::style::DecorationStyle
+impl core::marker::Send for gui::style::DecorationStyle
+impl core::marker::Send for gui::style::DecorationStyle
 impl core::marker::Send for gui::style::Direction
 impl core::marker::Send for gui::style::Direction
 impl core::marker::Send for gui::style::Direction
@@ -4481,6 +4541,9 @@ impl core::marker::StructuralPartialEq for gui::style::BackgroundClip
 impl core::marker::StructuralPartialEq for gui::style::BackgroundImage
 impl core::marker::StructuralPartialEq for gui::style::BackgroundImage
 impl core::marker::StructuralPartialEq for gui::style::BackgroundImage
+impl core::marker::StructuralPartialEq for gui::style::BorderStyle
+impl core::marker::StructuralPartialEq for gui::style::BorderStyle
+impl core::marker::StructuralPartialEq for gui::style::BorderStyle
 impl core::marker::StructuralPartialEq for gui::style::Calc
 impl core::marker::StructuralPartialEq for gui::style::Calc
 impl core::marker::StructuralPartialEq for gui::style::Calc
@@ -4491,6 +4554,9 @@ impl core::marker::StructuralPartialEq for gui::style::Cursor
 impl core::marker::StructuralPartialEq for gui::style::Cursor
 impl core::marker::StructuralPartialEq for gui::style::Cursor
 impl core::marker::StructuralPartialEq for gui::style::DecorationLines
+impl core::marker::StructuralPartialEq for gui::style::DecorationStyle
+impl core::marker::StructuralPartialEq for gui::style::DecorationStyle
+impl core::marker::StructuralPartialEq for gui::style::DecorationStyle
 impl core::marker::StructuralPartialEq for gui::style::Direction
 impl core::marker::StructuralPartialEq for gui::style::Direction
 impl core::marker::StructuralPartialEq for gui::style::Direction
@@ -4945,6 +5011,9 @@ impl core::marker::Sync for gui::style::BackgroundClip
 impl core::marker::Sync for gui::style::BackgroundImage
 impl core::marker::Sync for gui::style::BackgroundImage
 impl core::marker::Sync for gui::style::BackgroundImage
+impl core::marker::Sync for gui::style::BorderStyle
+impl core::marker::Sync for gui::style::BorderStyle
+impl core::marker::Sync for gui::style::BorderStyle
 impl core::marker::Sync for gui::style::Calc
 impl core::marker::Sync for gui::style::Calc
 impl core::marker::Sync for gui::style::Calc
@@ -4955,6 +5024,9 @@ impl core::marker::Sync for gui::style::Cursor
 impl core::marker::Sync for gui::style::Cursor
 impl core::marker::Sync for gui::style::Cursor
 impl core::marker::Sync for gui::style::DecorationLines
+impl core::marker::Sync for gui::style::DecorationStyle
+impl core::marker::Sync for gui::style::DecorationStyle
+impl core::marker::Sync for gui::style::DecorationStyle
 impl core::marker::Sync for gui::style::Direction
 impl core::marker::Sync for gui::style::Direction
 impl core::marker::Sync for gui::style::Direction
@@ -5484,6 +5556,9 @@ impl core::marker::Unpin for gui::style::BackgroundClip
 impl core::marker::Unpin for gui::style::BackgroundImage
 impl core::marker::Unpin for gui::style::BackgroundImage
 impl core::marker::Unpin for gui::style::BackgroundImage
+impl core::marker::Unpin for gui::style::BorderStyle
+impl core::marker::Unpin for gui::style::BorderStyle
+impl core::marker::Unpin for gui::style::BorderStyle
 impl core::marker::Unpin for gui::style::Calc
 impl core::marker::Unpin for gui::style::Calc
 impl core::marker::Unpin for gui::style::Calc
@@ -5494,6 +5569,9 @@ impl core::marker::Unpin for gui::style::Cursor
 impl core::marker::Unpin for gui::style::Cursor
 impl core::marker::Unpin for gui::style::Cursor
 impl core::marker::Unpin for gui::style::DecorationLines
+impl core::marker::Unpin for gui::style::DecorationStyle
+impl core::marker::Unpin for gui::style::DecorationStyle
+impl core::marker::Unpin for gui::style::DecorationStyle
 impl core::marker::Unpin for gui::style::Direction
 impl core::marker::Unpin for gui::style::Direction
 impl core::marker::Unpin for gui::style::Direction
@@ -6029,6 +6107,9 @@ impl core::marker::UnsafeUnpin for gui::style::BackgroundClip
 impl core::marker::UnsafeUnpin for gui::style::BackgroundImage
 impl core::marker::UnsafeUnpin for gui::style::BackgroundImage
 impl core::marker::UnsafeUnpin for gui::style::BackgroundImage
+impl core::marker::UnsafeUnpin for gui::style::BorderStyle
+impl core::marker::UnsafeUnpin for gui::style::BorderStyle
+impl core::marker::UnsafeUnpin for gui::style::BorderStyle
 impl core::marker::UnsafeUnpin for gui::style::Calc
 impl core::marker::UnsafeUnpin for gui::style::Calc
 impl core::marker::UnsafeUnpin for gui::style::Calc
@@ -6039,6 +6120,9 @@ impl core::marker::UnsafeUnpin for gui::style::Cursor
 impl core::marker::UnsafeUnpin for gui::style::Cursor
 impl core::marker::UnsafeUnpin for gui::style::Cursor
 impl core::marker::UnsafeUnpin for gui::style::DecorationLines
+impl core::marker::UnsafeUnpin for gui::style::DecorationStyle
+impl core::marker::UnsafeUnpin for gui::style::DecorationStyle
+impl core::marker::UnsafeUnpin for gui::style::DecorationStyle
 impl core::marker::UnsafeUnpin for gui::style::Direction
 impl core::marker::UnsafeUnpin for gui::style::Direction
 impl core::marker::UnsafeUnpin for gui::style::Direction
@@ -6528,6 +6612,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BackgroundClip
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BackgroundImage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BackgroundImage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BackgroundImage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BorderStyle
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BorderStyle
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::BorderStyle
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Calc
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Calc
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Calc
@@ -6538,6 +6625,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::DecorationLines
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::DecorationStyle
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::DecorationStyle
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::DecorationStyle
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Direction
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Direction
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Direction
@@ -7014,6 +7104,9 @@ impl core::panic::unwind_safe::UnwindSafe for gui::style::BackgroundClip
 impl core::panic::unwind_safe::UnwindSafe for gui::style::BackgroundImage
 impl core::panic::unwind_safe::UnwindSafe for gui::style::BackgroundImage
 impl core::panic::unwind_safe::UnwindSafe for gui::style::BackgroundImage
+impl core::panic::unwind_safe::UnwindSafe for gui::style::BorderStyle
+impl core::panic::unwind_safe::UnwindSafe for gui::style::BorderStyle
+impl core::panic::unwind_safe::UnwindSafe for gui::style::BorderStyle
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Calc
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Calc
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Calc
@@ -7024,6 +7117,9 @@ impl core::panic::unwind_safe::UnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Cursor
 impl core::panic::unwind_safe::UnwindSafe for gui::style::DecorationLines
+impl core::panic::unwind_safe::UnwindSafe for gui::style::DecorationStyle
+impl core::panic::unwind_safe::UnwindSafe for gui::style::DecorationStyle
+impl core::panic::unwind_safe::UnwindSafe for gui::style::DecorationStyle
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Direction
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Direction
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Direction
@@ -8971,6 +9067,12 @@ pub const fn gui::style::Calc::px(f32) -> Self
 pub const fn gui::style::ContentStyle::color(self, core::option::Option<gui::color::Color>) -> Self
 pub const fn gui::style::ContentStyle::color(self, core::option::Option<gui::color::Color>) -> Self
 pub const fn gui::style::ContentStyle::color(self, core::option::Option<gui::color::Color>) -> Self
+pub const fn gui::style::ContentStyle::decoration_color(self, core::option::Option<gui::color::Color>) -> Self
+pub const fn gui::style::ContentStyle::decoration_color(self, core::option::Option<gui::color::Color>) -> Self
+pub const fn gui::style::ContentStyle::decoration_color(self, core::option::Option<gui::color::Color>) -> Self
+pub const fn gui::style::ContentStyle::decoration_style(self, core::option::Option<gui::style::DecorationStyle>) -> Self
+pub const fn gui::style::ContentStyle::decoration_style(self, core::option::Option<gui::style::DecorationStyle>) -> Self
+pub const fn gui::style::ContentStyle::decoration_style(self, core::option::Option<gui::style::DecorationStyle>) -> Self
 pub const fn gui::style::ContentStyle::icon_size(self, core::option::Option<f32>) -> Self
 pub const fn gui::style::ContentStyle::icon_size(self, core::option::Option<f32>) -> Self
 pub const fn gui::style::ContentStyle::icon_size(self, core::option::Option<f32>) -> Self
@@ -9071,6 +9173,8 @@ pub const fn gui::style::Shadow::x(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
+pub const fn gui::style::Style::border_style(self, gui::style::BorderStyle) -> Self
+pub const fn gui::style::Style::border_style(self, gui::style::BorderStyle) -> Self
 pub const fn gui::style::Style::border_widths(self, gui::style::Edges<f32>) -> Self
 pub const fn gui::style::Style::border_widths(self, gui::style::Edges<f32>) -> Self
 pub const fn gui::style::Style::placeholder_color(self, core::option::Option<gui::color::Color>) -> Self
@@ -9087,6 +9191,7 @@ pub const fn gui::style::TextDecoration::italic(self, bool) -> Self
 pub const fn gui::style::TextDecoration::lines(self, gui::style::DecorationLines) -> Self
 pub const fn gui::style::TextDecoration::offset(self, core::option::Option<f32>) -> Self
 pub const fn gui::style::TextDecoration::size(self, f32) -> Self
+pub const fn gui::style::TextDecoration::style(self, gui::style::DecorationStyle) -> Self
 pub const fn gui::style::TextDecoration::weight(self, u16) -> Self
 pub const fn gui::style::TextStyle::align(self, core::option::Option<gui::style::TextAlign>) -> Self
 pub const fn gui::style::TextStyle::align(self, core::option::Option<gui::style::TextAlign>) -> Self
@@ -9320,8 +9425,10 @@ pub enum gui::Align
 pub enum gui::AutoFocus
 pub enum gui::Axis
 pub enum gui::Blend
+pub enum gui::BorderStyle
 pub enum gui::Cap
 pub enum gui::Cursor
+pub enum gui::DecorationStyle
 pub enum gui::Direction
 pub enum gui::Dismiss
 pub enum gui::DismissReason
@@ -9428,7 +9535,9 @@ pub enum gui::motion::Stage
 pub enum gui::prelude::Align
 pub enum gui::prelude::Axis
 pub enum gui::prelude::Blend
+pub enum gui::prelude::BorderStyle
 pub enum gui::prelude::Cursor
+pub enum gui::prelude::DecorationStyle
 pub enum gui::prelude::Direction
 pub enum gui::prelude::Display
 pub enum gui::prelude::Easing
@@ -9459,7 +9568,9 @@ pub enum gui::shape::Shape
 pub enum gui::style::Align
 pub enum gui::style::Axis
 pub enum gui::style::BackgroundClip
+pub enum gui::style::BorderStyle
 pub enum gui::style::Cursor
+pub enum gui::style::DecorationStyle
 pub enum gui::style::Direction
 pub enum gui::style::Display
 pub enum gui::style::Filter
@@ -9784,10 +9895,13 @@ pub fn gui::Styled::border_bottom<M>(self, impl gui::value::IntoValue<f32, M>) -
 pub fn gui::Styled::border_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::Styled::border_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::Styled::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::Styled::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::Styled::column_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::Styled::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::Styled::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::Styled::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::direction<M>(self, impl gui::value::IntoValue<gui::style::Direction, M>) -> Self
 pub fn gui::Styled::display<M>(self, impl gui::value::IntoValue<gui::style::Display, M>) -> Self
@@ -11145,6 +11259,10 @@ pub fn gui::element::Node<K>::border_right<M>(self, impl gui::value::IntoValue<f
 pub fn gui::element::Node<K>::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Node<K>::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Node<K>::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Node<K>::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::element::Node<K>::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -11164,6 +11282,14 @@ pub fn gui::element::Node<K>::cursor<M>(self, impl gui::value::IntoValue<core::o
 pub fn gui::element::Node<K>::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
 pub fn gui::element::Node<K>::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
 pub fn gui::element::Node<K>::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Node<K>::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::element::Node<K>::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -11794,6 +11920,11 @@ pub fn gui::element::Span::border_right<M>(self, impl gui::value::IntoValue<f32,
 pub fn gui::element::Span::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Span::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Span::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Span::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Span::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::element::Span::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::element::Span::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -11816,6 +11947,16 @@ pub fn gui::element::Span::cursor<M>(self, impl gui::value::IntoValue<core::opti
 pub fn gui::element::Span::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
 pub fn gui::element::Span::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
 pub fn gui::element::Span::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::element::Span::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Span::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Span::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Span::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Span::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Span::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Span::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Span::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Span::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::element::Span::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::element::Span::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Span::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -14368,10 +14509,13 @@ pub fn gui::prelude::Styled::border_bottom<M>(self, impl gui::value::IntoValue<f
 pub fn gui::prelude::Styled::border_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::prelude::Styled::border_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::prelude::Styled::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::prelude::Styled::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::prelude::Styled::column_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::prelude::Styled::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::prelude::Styled::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::prelude::Styled::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::prelude::Styled::direction<M>(self, impl gui::value::IntoValue<gui::style::Direction, M>) -> Self
 pub fn gui::prelude::Styled::display<M>(self, impl gui::value::IntoValue<gui::style::Display, M>) -> Self
@@ -14828,6 +14972,24 @@ pub fn gui::style::BackgroundImage::gradient(self, gui::style::LinearGradient) -
 pub fn gui::style::BackgroundImage::new(gui::style::LinearGradient) -> Self
 pub fn gui::style::BackgroundImage::new(gui::style::LinearGradient) -> Self
 pub fn gui::style::BackgroundImage::new(gui::style::LinearGradient) -> Self
+pub fn gui::style::BorderStyle::assert_fields_are_eq(&self)
+pub fn gui::style::BorderStyle::assert_fields_are_eq(&self)
+pub fn gui::style::BorderStyle::assert_fields_are_eq(&self)
+pub fn gui::style::BorderStyle::clone(&self) -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::clone(&self) -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::clone(&self) -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::default() -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::default() -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::default() -> gui::style::BorderStyle
+pub fn gui::style::BorderStyle::eq(&self, &gui::style::BorderStyle) -> bool
+pub fn gui::style::BorderStyle::eq(&self, &gui::style::BorderStyle) -> bool
+pub fn gui::style::BorderStyle::eq(&self, &gui::style::BorderStyle) -> bool
+pub fn gui::style::BorderStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::BorderStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::BorderStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::BorderStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::BorderStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::BorderStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::style::Calc::clone(&self) -> gui::style::Calc
 pub fn gui::style::Calc::clone(&self) -> gui::style::Calc
 pub fn gui::style::Calc::clone(&self) -> gui::style::Calc
@@ -14910,6 +15072,24 @@ pub fn gui::style::DecorationLines::default() -> gui::style::DecorationLines
 pub fn gui::style::DecorationLines::eq(&self, &gui::style::DecorationLines) -> bool
 pub fn gui::style::DecorationLines::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::style::DecorationLines::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::DecorationStyle::assert_fields_are_eq(&self)
+pub fn gui::style::DecorationStyle::assert_fields_are_eq(&self)
+pub fn gui::style::DecorationStyle::assert_fields_are_eq(&self)
+pub fn gui::style::DecorationStyle::clone(&self) -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::clone(&self) -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::clone(&self) -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::default() -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::default() -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::default() -> gui::style::DecorationStyle
+pub fn gui::style::DecorationStyle::eq(&self, &gui::style::DecorationStyle) -> bool
+pub fn gui::style::DecorationStyle::eq(&self, &gui::style::DecorationStyle) -> bool
+pub fn gui::style::DecorationStyle::eq(&self, &gui::style::DecorationStyle) -> bool
+pub fn gui::style::DecorationStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::DecorationStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::DecorationStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::DecorationStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::DecorationStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::style::DecorationStyle::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::style::Direction::assert_fields_are_eq(&self)
 pub fn gui::style::Direction::assert_fields_are_eq(&self)
 pub fn gui::style::Direction::assert_fields_are_eq(&self)
@@ -15334,6 +15514,11 @@ pub fn gui::style::Style::border_right<M>(self, impl gui::value::IntoValue<f32, 
 pub fn gui::style::Style::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::style::Style::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::style::Style::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::style::Style::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::style::Style::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
+pub fn gui::style::Style::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::style::Style::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::style::Style::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -15366,6 +15551,16 @@ pub fn gui::style::Style::cursor<M>(self, impl gui::value::IntoValue<core::optio
 pub fn gui::style::Style::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
 pub fn gui::style::Style::decoration(self, gui::shape::Decoration) -> Self
 pub fn gui::style::Style::decoration(self, gui::shape::Decoration) -> Self
+pub fn gui::style::Style::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::style::Style::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::style::Style::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::style::Style::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::style::Style::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::style::Style::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::style::Style::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::style::Style::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::style::Style::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
+pub fn gui::style::Style::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::style::Style::default() -> Self
 pub fn gui::style::Style::default() -> Self
 pub fn gui::style::Style::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -16026,10 +16221,13 @@ pub fn gui::styled::Styled::border_bottom<M>(self, impl gui::value::IntoValue<f3
 pub fn gui::styled::Styled::border_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::styled::Styled::border_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::styled::Styled::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::styled::Styled::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::styled::Styled::column_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::styled::Styled::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::styled::Styled::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::styled::Styled::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::styled::Styled::direction<M>(self, impl gui::value::IntoValue<gui::style::Direction, M>) -> Self
 pub fn gui::styled::Styled::display<M>(self, impl gui::value::IntoValue<gui::style::Display, M>) -> Self
@@ -16274,10 +16472,13 @@ pub fn gui::value::PresetStyle::border_bottom<M>(self, impl gui::value::IntoValu
 pub fn gui::value::PresetStyle::border_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::value::PresetStyle::border_left<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::border_right<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::value::PresetStyle::border_style<M>(self, impl gui::value::IntoValue<gui::style::BorderStyle, M>) -> Self
 pub fn gui::value::PresetStyle::border_top<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::bottom<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::value::PresetStyle::column_gap<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::cursor<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::Cursor>, M>) -> Self
+pub fn gui::value::PresetStyle::decoration_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::value::PresetStyle::decoration_style<M>(self, impl gui::value::IntoValue<core::option::Option<gui::style::DecorationStyle>, M>) -> Self
 pub fn gui::value::PresetStyle::default() -> gui::value::PresetStyle
 pub fn gui::value::PresetStyle::delay_ms<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::value::PresetStyle::direction<M>(self, impl gui::value::IntoValue<gui::style::Direction, M>) -> Self
@@ -16569,6 +16770,9 @@ pub gui::BackgroundImage::size: [gui::style::Calc; 2]
 pub gui::Blend::Darken
 pub gui::Blend::Lighten
 pub gui::Blend::Normal
+pub gui::BorderStyle::Dashed
+pub gui::BorderStyle::Dotted
+pub gui::BorderStyle::Solid
 pub gui::Bounds::height: f32
 pub gui::Bounds::width: f32
 pub gui::Bounds::x: f32
@@ -16588,6 +16792,8 @@ pub gui::Color::b: f32
 pub gui::Color::g: f32
 pub gui::Color::r: f32
 pub gui::ContentStyle::color: core::option::Option<gui::color::Color>
+pub gui::ContentStyle::decoration_color: core::option::Option<gui::color::Color>
+pub gui::ContentStyle::decoration_style: core::option::Option<gui::style::DecorationStyle>
 pub gui::ContentStyle::icon_size: core::option::Option<f32>
 pub gui::ContentStyle::text: gui::style::TextStyle
 pub gui::Corners::bottom_left: T
@@ -16623,6 +16829,10 @@ pub gui::Decoration::background_clip: gui::style::BackgroundClip
 pub gui::Decoration::edge_bar: core::option::Option<gui::shape::EdgeBar>
 pub gui::Decoration::inset: core::option::Option<gui::shape::InsetLayer>
 pub gui::Decoration::overlay: core::option::Option<gui::shape::OverlayBorder>
+pub gui::DecorationStyle::Dashed
+pub gui::DecorationStyle::Dotted
+pub gui::DecorationStyle::Solid
+pub gui::DecorationStyle::Wavy
 pub gui::Direction::Ltr
 pub gui::Direction::Rtl
 pub gui::Dismiss::Close
@@ -17032,6 +17242,7 @@ pub gui::Style::align_self: core::option::Option<gui::style::Align>
 pub gui::Style::aspect_ratio: core::option::Option<f32>
 pub gui::Style::background: core::option::Option<gui::color::Color>
 pub gui::Style::border_color: core::option::Option<gui::color::Color>
+pub gui::Style::border_style: gui::style::BorderStyle
 pub gui::Style::border_widths: gui::style::Edges<f32>
 pub gui::Style::column_gap: f32
 pub gui::Style::content: gui::style::ContentStyle
@@ -18091,10 +18302,15 @@ pub gui::prelude::BackgroundImage::size: [gui::style::Calc; 2]
 pub gui::prelude::Blend::Darken
 pub gui::prelude::Blend::Lighten
 pub gui::prelude::Blend::Normal
+pub gui::prelude::BorderStyle::Dashed
+pub gui::prelude::BorderStyle::Dotted
+pub gui::prelude::BorderStyle::Solid
 pub gui::prelude::Calc::ch: f32
 pub gui::prelude::Calc::fraction: f32
 pub gui::prelude::Calc::px: f32
 pub gui::prelude::ContentStyle::color: core::option::Option<gui::color::Color>
+pub gui::prelude::ContentStyle::decoration_color: core::option::Option<gui::color::Color>
+pub gui::prelude::ContentStyle::decoration_style: core::option::Option<gui::style::DecorationStyle>
 pub gui::prelude::ContentStyle::icon_size: core::option::Option<f32>
 pub gui::prelude::ContentStyle::text: gui::style::TextStyle
 pub gui::prelude::Corners::bottom_left: T
@@ -18119,6 +18335,10 @@ pub gui::prelude::Cursor::ResizeSouthEast
 pub gui::prelude::Cursor::ResizeSouthWest
 pub gui::prelude::Cursor::ResizeWest
 pub gui::prelude::Cursor::Text
+pub gui::prelude::DecorationStyle::Dashed
+pub gui::prelude::DecorationStyle::Dotted
+pub gui::prelude::DecorationStyle::Solid
+pub gui::prelude::DecorationStyle::Wavy
 pub gui::prelude::Direction::Ltr
 pub gui::prelude::Direction::Rtl
 pub gui::prelude::Display::Block
@@ -18452,10 +18672,15 @@ pub gui::style::BackgroundClip::Text
 pub gui::style::BackgroundImage::gradient: gui::style::LinearGradient
 pub gui::style::BackgroundImage::position: [gui::style::Calc; 2]
 pub gui::style::BackgroundImage::size: [gui::style::Calc; 2]
+pub gui::style::BorderStyle::Dashed
+pub gui::style::BorderStyle::Dotted
+pub gui::style::BorderStyle::Solid
 pub gui::style::Calc::ch: f32
 pub gui::style::Calc::fraction: f32
 pub gui::style::Calc::px: f32
 pub gui::style::ContentStyle::color: core::option::Option<gui::color::Color>
+pub gui::style::ContentStyle::decoration_color: core::option::Option<gui::color::Color>
+pub gui::style::ContentStyle::decoration_style: core::option::Option<gui::style::DecorationStyle>
 pub gui::style::ContentStyle::icon_size: core::option::Option<f32>
 pub gui::style::ContentStyle::text: gui::style::TextStyle
 pub gui::style::Corners::bottom_left: T
@@ -18480,6 +18705,10 @@ pub gui::style::Cursor::ResizeSouthEast
 pub gui::style::Cursor::ResizeSouthWest
 pub gui::style::Cursor::ResizeWest
 pub gui::style::Cursor::Text
+pub gui::style::DecorationStyle::Dashed
+pub gui::style::DecorationStyle::Dotted
+pub gui::style::DecorationStyle::Solid
+pub gui::style::DecorationStyle::Wavy
 pub gui::style::Direction::Ltr
 pub gui::style::Direction::Rtl
 pub gui::style::Display::Block
@@ -18592,6 +18821,7 @@ pub gui::style::Style::align_self: core::option::Option<gui::style::Align>
 pub gui::style::Style::aspect_ratio: core::option::Option<f32>
 pub gui::style::Style::background: core::option::Option<gui::color::Color>
 pub gui::style::Style::border_color: core::option::Option<gui::color::Color>
+pub gui::style::Style::border_style: gui::style::BorderStyle
 pub gui::style::Style::border_widths: gui::style::Edges<f32>
 pub gui::style::Style::column_gap: f32
 pub gui::style::Style::content: gui::style::ContentStyle
@@ -18657,6 +18887,7 @@ pub gui::style::TextDecoration::italic: bool
 pub gui::style::TextDecoration::lines: gui::style::DecorationLines
 pub gui::style::TextDecoration::offset: core::option::Option<f32>
 pub gui::style::TextDecoration::size: f32
+pub gui::style::TextDecoration::style: gui::style::DecorationStyle
 pub gui::style::TextDecoration::weight: u16
 pub gui::style::TextStyle::align: core::option::Option<gui::style::TextAlign>
 pub gui::style::TextStyle::case: core::option::Option<gui::style::TextCase>
@@ -18728,9 +18959,12 @@ pub gui::value::Field::BorderBottom
 pub gui::value::Field::BorderColor
 pub gui::value::Field::BorderLeft
 pub gui::value::Field::BorderRight
+pub gui::value::Field::BorderStyle
 pub gui::value::Field::BorderTop
 pub gui::value::Field::ColumnGap
 pub gui::value::Field::Cursor
+pub gui::value::Field::DecorationColor
+pub gui::value::Field::DecorationStyle
 pub gui::value::Field::Delay
 pub gui::value::Field::Direction
 pub gui::value::Field::Display
@@ -19465,7 +19699,9 @@ shape enum gui::shape::Shape exhaustive
 shape enum gui::style::Align exhaustive
 shape enum gui::style::Axis exhaustive
 shape enum gui::style::BackgroundClip exhaustive
+shape enum gui::style::BorderStyle exhaustive
 shape enum gui::style::Cursor exhaustive
+shape enum gui::style::DecorationStyle exhaustive
 shape enum gui::style::Direction exhaustive
 shape enum gui::style::Display exhaustive
 shape enum gui::style::Filter exhaustive
@@ -20232,6 +20468,9 @@ shape variant gui::style::Axis::Vertical exhaustive plain
 shape variant gui::style::BackgroundClip::BorderBox exhaustive plain
 shape variant gui::style::BackgroundClip::PaddingBox exhaustive plain
 shape variant gui::style::BackgroundClip::Text exhaustive plain
+shape variant gui::style::BorderStyle::Dashed exhaustive plain
+shape variant gui::style::BorderStyle::Dotted exhaustive plain
+shape variant gui::style::BorderStyle::Solid exhaustive plain
 shape variant gui::style::Cursor::Default exhaustive plain
 shape variant gui::style::Cursor::Grab exhaustive plain
 shape variant gui::style::Cursor::Move exhaustive plain
@@ -20250,6 +20489,10 @@ shape variant gui::style::Cursor::ResizeSouthEast exhaustive plain
 shape variant gui::style::Cursor::ResizeSouthWest exhaustive plain
 shape variant gui::style::Cursor::ResizeWest exhaustive plain
 shape variant gui::style::Cursor::Text exhaustive plain
+shape variant gui::style::DecorationStyle::Dashed exhaustive plain
+shape variant gui::style::DecorationStyle::Dotted exhaustive plain
+shape variant gui::style::DecorationStyle::Solid exhaustive plain
+shape variant gui::style::DecorationStyle::Wavy exhaustive plain
 shape variant gui::style::Direction::Ltr exhaustive plain
 shape variant gui::style::Direction::Rtl exhaustive plain
 shape variant gui::style::Display::Block exhaustive plain
@@ -20347,9 +20590,12 @@ shape variant gui::value::Field::BorderBottom exhaustive plain
 shape variant gui::value::Field::BorderColor exhaustive plain
 shape variant gui::value::Field::BorderLeft exhaustive plain
 shape variant gui::value::Field::BorderRight exhaustive plain
+shape variant gui::value::Field::BorderStyle exhaustive plain
 shape variant gui::value::Field::BorderTop exhaustive plain
 shape variant gui::value::Field::ColumnGap exhaustive plain
 shape variant gui::value::Field::Cursor exhaustive plain
+shape variant gui::value::Field::DecorationColor exhaustive plain
+shape variant gui::value::Field::DecorationStyle exhaustive plain
 shape variant gui::value::Field::Delay exhaustive plain
 shape variant gui::value::Field::Direction exhaustive plain
 shape variant gui::value::Field::Display exhaustive plain

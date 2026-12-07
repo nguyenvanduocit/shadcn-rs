@@ -1,4 +1,99 @@
 use super::*;
+
+#[test]
+fn fx_stroke_wave_matches_cubic_pixels_and_keeps_phase_after_a_cut() {
+    use crate::gpu::GpuRenderer;
+    use crate::scene::{Renderer, Scene, State};
+
+    let shot = |x, width, phase| {
+        let mut items = Vec::new();
+        let mark = DecorationMark {
+            bounds: Bounds {
+                x,
+                y: 7.5,
+                width,
+                height: 2.0,
+            },
+            color: Color::BLACK,
+            pattern: DecorationPattern::Wave(phase),
+        };
+        mark.record(&mut Target {
+            items: &mut items,
+            scale: 4.0,
+            size: (192, 64),
+            cull: None,
+            snap: true,
+        });
+        let mut scene = Scene::new((192, 64), 4.0, Some(Color::WHITE));
+        scene.push_under(State::default(), items);
+        scene
+    };
+    let mut gpu = GpuRenderer::headless().expect("GPU");
+    let mut glyphs = Glyphs::for_os();
+    let mut draw = |x, w, phase| gpu.capture(&shot(x, w, phase), None, &mut glyphs).expect("wave pixels");
+    let full = draw(2.0, 38.0, 2.0);
+    let cut = draw(7.0, 21.0, 2.0);
+    let extended = draw(2.0, 44.0, 2.0);
+    let restarted = draw(7.0, 21.0, 7.0);
+    let mut cut_delta = 0;
+    let mut restarted_delta = 0;
+    for x in 35..106 {
+        for y in 18..46 {
+            let value = full.pixel(x, y).expect("full wave")[0];
+            cut_delta = cut_delta.max(value.abs_diff(cut.pixel(x, y).expect("cut wave")[0]));
+            restarted_delta = restarted_delta.max(value.abs_diff(restarted.pixel(x, y).expect("restarted wave")[0]));
+            assert_eq!(full.pixel(x, y), extended.pixel(x, y), "edit phase at {x},{y}");
+        }
+    }
+    // Tessellation of a trimmed cubic can shift its antialiasing fringe.
+    assert!(cut_delta <= 16, "cut edge difference: {cut_delta} of 255");
+    assert!(
+        restarted_delta > 128,
+        "the referee detects a restarted phase: {restarted_delta} of 255"
+    );
+    // A 2px stroke has an 11px cubic with controls ±7.5px. Evaluating
+    // Bernstein weights at t=1/4 and t=3/4 gives offset ±2.109375px,
+    // at 19/64 and 45/64 of the wavelength. Probe both sides of center.
+    for (x, y) in [(21, 40), (38, 23), (65, 40), (82, 23)] {
+        assert!(full.pixel(x, y).expect("pixel")[0] < 32, "cubic center at {x},{y}");
+        assert_eq!(full.pixel(x, 31).expect("pixel")[0], 255, "gap at x={x}");
+    }
+}
+
+#[test]
+fn fx_stroke_span_uses_its_own_decoration_color_and_style() {
+    let red = Color::hex(0xb41721);
+    let blue = Color::hex(0x1754ba);
+    let parent = ResolvedText::root(Color::BLACK).provide(&ContentStyle {
+        text: crate::style::TextStyle {
+            underline: Some(true),
+            ..Default::default()
+        },
+        decoration_color: Some(red),
+        decoration_style: Some(DecorationStyle::Dashed),
+        ..Default::default()
+    });
+    let own = ContentStyle {
+        color: Some(blue),
+        text: crate::style::TextStyle {
+            underline: Some(true),
+            ..Default::default()
+        },
+        decoration_style: Some(DecorationStyle::Dotted),
+        ..Default::default()
+    };
+    let run = Run::style_in(&parent, &own);
+    let provided = run.decorations.to_vec();
+    let span_line = provided.first().expect("span declaration");
+    assert_eq!((span_line.color, span_line.style), (blue, DecorationStyle::Dotted));
+    let inherited = parent
+        .provide(&own.text(crate::style::TextStyle::default()))
+        .decorations
+        .to_vec();
+    let parent_line = inherited.first().expect("inherited declaration");
+    assert_eq!((parent_line.color, parent_line.style), (red, DecorationStyle::Dashed));
+    assert_eq!(inherited.len(), 1);
+}
 use crate::inspect::OUTSIDE;
 
 crate::engine::engine_local! {
@@ -1629,6 +1724,7 @@ fn an_enclosing_boxs_decoration_keeps_its_colour_size_and_offset() {
     let child = parent.provide(&own);
     let by_parent = TextDecoration {
         lines: crate::style::DecorationLines::UNDERLINE,
+        style: crate::style::DecorationStyle::Solid,
         color: red,
         size: 16.0,
         family: FontFamily::INTER,

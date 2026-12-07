@@ -1022,6 +1022,7 @@ impl LayoutTree {
             style.cursor = Some(Cursor::Text);
         }
         let mut b = style.box_style(text.direction);
+        b.border_style = crate::style::BorderStyle::Solid;
         if matches!(el, Element::Icon(_)) {
             let size = Len::Px(text.icon_size);
             if style.width == Length::Auto {
