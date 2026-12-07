@@ -414,8 +414,22 @@ cpSync(join(here, "public"), dist, { recursive: true });
       if (!existsSync(join(here, "public", shot))) throw new Error(`apps.mjs: ${app.id}'s shot ${shot} is not in site/public`);
   }
   const repoOf = (url) => url?.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)/)?.[1];
+  // A link into this repository's master shows only once its path is on GitHub: the site deploys from a local master
+  // that can be ahead of origin, and a link to a path not pushed yet is a 404.
+  const pushed = (url) => {
+    const path = url?.startsWith(`${REPO}/`) && url.slice(REPO.length).match(/^\/(?:tree|blob|edit)\/master\/(.+)$/)?.[1];
+    if (!path) return url;
+    try {
+      execFileSync("git", ["cat-file", "-e", `origin/master:${path}`], { cwd: root, stdio: "ignore" });
+      return url;
+    } catch {
+      console.warn(`apps: ${url} is not on origin/master yet; its link is left out`);
+      return undefined;
+    }
+  };
   const PLATFORM = { macOS: "macOS", Windows: "Windows", Linux: "Linux" };
-  const card = (app, big) => {
+  const card = (entry, big) => {
+    const app = { ...entry, source: pushed(entry.source), website: pushed(entry.website) };
     const shot = app.shot
       ? `<img class="${app.shot.dark ? "only-light" : ""}" src="${app.shot.light}" alt="${escape(app.name)}" loading="lazy">${
           app.shot.dark ? `<img class="only-dark" src="${app.shot.dark}" alt="${escape(app.name)}" loading="lazy">` : ""
@@ -431,7 +445,11 @@ cpSync(join(here, "public"), dist, { recursive: true });
       .join("");
     const searchable = [app.name, app.author, app.description, app.category, ...app.platforms].join(" ").toLowerCase();
     return `<article class="app-card${big ? " app-card-lg" : ""}" data-category="${escape(app.category)}" data-published="${app.published}" data-search="${escape(searchable)}"${repo ? ` data-repo="${repo}"` : ""}>
-      <a class="app-shot" href="${escape(app.website ?? app.source ?? "#")}" target="_blank" rel="noreferrer">${shot}</a>
+      ${
+        app.website || app.source
+          ? `<a class="app-shot" href="${escape(app.website ?? app.source)}" target="_blank" rel="noreferrer">${shot}</a>`
+          : `<div class="app-shot">${shot}</div>`
+      }
       <div class="app-body">
         <div class="app-head"><h3>${escape(app.name)}</h3>${badges}</div>
         <div class="app-author">by ${escape(app.author)}</div>
@@ -450,7 +468,8 @@ cpSync(join(here, "public"), dist, { recursive: true });
     .map(([c, n], i) => `<button class="chip"${i === 0 ? " data-active" : ""} data-filter="${c === "All" ? "" : escape(c)}">${escape(c)} <span>${n}</span></button>`)
     .join("");
   const platforms = [...new Set(APPS.flatMap((a) => a.platforms))];
-  const submit = `${REPO}/edit/master/site/apps.mjs`;
+  // Editing apps.mjs on GitHub forks the repository and opens the pull request; before it is pushed, the repository.
+  const submit = pushed(`${REPO}/edit/master/site/apps.mjs`) ?? REPO;
   const description = "Real apps, shipped with shadcn-rs: native desktop apps painted on the GPU, from developer tools to AI chat.";
   write(
     "/apps",
