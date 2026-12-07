@@ -31,5 +31,8 @@ mod playground;
 mod research;
 mod runs;
 mod safety;
+mod settings;
+mod shell;
+mod voice;
 mod workspace;
 mod writing;

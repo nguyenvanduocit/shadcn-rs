@@ -29,6 +29,9 @@ pub mod primitives;
 pub mod research;
 pub mod runs;
 pub mod safety;
+pub mod settings;
+pub mod shell;
+pub mod voice;
 pub mod workspace;
 pub mod writing;
 
@@ -158,6 +161,18 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Commerce",
         pages: commerce::PAGES,
+    },
+    Category {
+        title: "Settings",
+        pages: settings::PAGES,
+    },
+    Category {
+        title: "Shell",
+        pages: shell::PAGES,
+    },
+    Category {
+        title: "Voice",
+        pages: voice::PAGES,
     },
 ];
 
