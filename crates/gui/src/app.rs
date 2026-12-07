@@ -1398,7 +1398,10 @@ impl Pipeline {
         }
         match report {
             CheckReport::Ok | CheckReport::Skipped(_) | CheckReport::Cancelled => {}
-            CheckReport::Mismatch(Mismatch::Panicked(said)) => std::panic::resume_unwind(Box::new(said)),
+            // Raised through the panic hook, so the test prints it: the
+            // cold build's own panic may never have passed it (the
+            // structural referee says its words with `resume_unwind`).
+            CheckReport::Mismatch(Mismatch::Panicked(said)) => panic!("{said}"),
             CheckReport::Mismatch(Mismatch::Wrote(wrote)) => {
                 panic!("a cold frame wrote live state, which a render, a getter or a binding must not: {wrote}")
             }
@@ -3391,6 +3394,61 @@ pub fn snapshot(view: impl IntoElement, path: &Path, width: u32, height: u32, sc
 
 #[cfg(test)]
 mod tests {
+    /// Issue 427: a cold build's panic that never passed the panic hook
+    /// (the structural referee raises its words with `resume_unwind`, as
+    /// this one does) fails the check through the hook, so a failing
+    /// `GUI_COLD_CHECK` test prints what the referee said. The hook here
+    /// notes what it heard (the words are this test's own), and hands on.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_cold_builds_quiet_panic_fails_the_check_through_the_panic_hook() {
+        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+        use crate::element::IntoElement;
+        static HEARD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let p = info.payload();
+                let said = p
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_owned())
+                    .or_else(|| p.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                if said.contains("only the cold build says this") {
+                    HEARD
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(said);
+                }
+                previous(info);
+            }));
+        });
+        let mut s = super::Scenario::measuring(
+            || {
+                crate::div()
+                    .width(|| {
+                        if crate::engine::forking() {
+                            resume_unwind(Box::new(String::from("only the cold build says this")));
+                        }
+                        10.0
+                    })
+                    .height(10.0)
+                    .into_element()
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("a scenario");
+        s.check_cold(true);
+        let failed = catch_unwind(AssertUnwindSafe(|| s.frame("first")));
+        assert!(failed.is_err(), "the cold build's panic fails the check");
+        let heard = HEARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        assert!(!heard.is_empty(), "the panic hook heard the cold build's words");
+    }
+
     #[test]
     fn announcement_burst_drains_without_a_frame_and_withdrawal_leaves_idle() {
         use crate::access::{Live, announce};

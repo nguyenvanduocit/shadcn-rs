@@ -1507,3 +1507,100 @@ fn a_cold_frame_costs_its_writes_not_the_size_of_another_window() {
     assert!(few.0 > 0 && few.1 > 0, "the check logs its writes: {few:?}");
     assert_eq!(few, many, "the same steps however large the other window");
 }
+
+/// Issue 559 (class 1, a read invalidates what read it): a `Bind` whose
+/// only change is a new `on_change` handler differs from the old one
+/// (D220: a callback is equal only to its own clones), so a signal holding
+/// it re-runs its reader, which then calls the new handler, never the
+/// stale one. A clone of the same handler stays equal and runs nothing.
+#[test]
+fn a_bind_with_a_new_handler_reruns_its_reader_and_calls_the_new_one() {
+    let scope = Scope::detached();
+    scope.run(|| {
+        let heard = Rc::new(Cell::new(0_u8));
+        let handler = |tag: u8| {
+            let heard = Rc::clone(&heard);
+            Callback::new(move |_: u8| heard.set(tag))
+        };
+        let a = handler(1);
+        let held = Signal::new(Bind::value(0_u8).on_change(a.clone()));
+        let runs = Rc::new(Cell::new(0_u32));
+        let r = Rc::clone(&runs);
+        let _reader = crate::reactive::Effect::new(move || {
+            held.with(|_| ());
+            r.set(r.get() + 1);
+        });
+        assert_eq!(runs.get(), 1);
+        held.set(Bind::value(0_u8).on_change(a));
+        assert_eq!(runs.get(), 1, "a clone of the same handler is equal");
+        held.set(Bind::value(0_u8).on_change(handler(2)));
+        assert_eq!(runs.get(), 2, "a new handler is a change");
+        let model = scope.run(|| once::use_model(held.get_untracked()));
+        model.set(5);
+        assert_eq!(heard.get(), 2, "the write calls the new handler");
+        held.set(Bind::value(0_u8));
+        assert_eq!(runs.get(), 3, "dropping the handler is a change");
+    });
+    scope.dispose();
+}
+
+/// Issue 559, seeded: a signal holding a `Bind` is set to random binds
+/// over a few values and a few handlers (or none). The model, kept apart
+/// from `Bind::eq`: the reader runs exactly when the value or the handler
+/// it holds changed (a handler by identity, D220), and a write through
+/// the bind held calls the handler it holds, never an earlier one.
+#[test]
+fn seeded_binds_rerun_their_reader_exactly_when_value_or_handler_changes() {
+    crate::testing::run_seeded(64, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let scope = Scope::detached();
+        scope.run(|| {
+            let heard = Rc::new(Cell::new(None::<usize>));
+            let handlers: Vec<Callback<u8>> = (0..3)
+                .map(|tag| {
+                    let heard = Rc::clone(&heard);
+                    Callback::new(move |_: u8| heard.set(Some(tag)))
+                })
+                .collect();
+            let bind = |value: u8, handler: Option<usize>| {
+                let b = Bind::value(value);
+                match handler {
+                    Some(h) => b.on_change(handlers[h].clone()),
+                    None => b,
+                }
+            };
+            let mut model = (0_u8, None::<usize>);
+            let held = Signal::new(bind(model.0, model.1));
+            let runs = Rc::new(Cell::new(0_u32));
+            let r = Rc::clone(&runs);
+            let _reader = crate::reactive::Effect::new(move || {
+                held.with(|_| ());
+                r.set(r.get() + 1);
+            });
+            for step in 0..24 {
+                let next = (
+                    u8::try_from(rng.below(2)).unwrap_or(0),
+                    rng.chance(0.75).then(|| rng.index(handlers.len())),
+                );
+                let before = runs.get();
+                held.set(bind(next.0, next.1));
+                let ran = runs.get() - before;
+                assert_eq!(
+                    ran,
+                    u32::from(next != model),
+                    "seed {seed} step {step}: {model:?} -> {next:?}"
+                );
+                model = next;
+                heard.set(None);
+                let writer = scope.run(|| once::use_model(held.get_untracked()));
+                writer.set(9);
+                assert_eq!(
+                    heard.get(),
+                    model.1,
+                    "seed {seed} step {step}: the handler held hears the write"
+                );
+            }
+        });
+        scope.dispose();
+    });
+}

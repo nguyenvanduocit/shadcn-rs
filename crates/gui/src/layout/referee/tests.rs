@@ -765,9 +765,9 @@ fn run_states(states: Vec<M>) {
 /// (still at `Index(1)`) and its row under new ids (n6.1, n7.1 for n3.1,
 /// n4.1), and the new node at `Index(2)` under n3.2: the leaving layer row
 /// lost its identity.
-/// Open, not fixed in K4GREEN (docs/issues.tsv, filed with this test).
+/// Filed in K4GREEN (issue 86); green on the ENGINE-BUGS tree (2026-12-07),
+/// as is the generator at seed 41, so it runs with the rest.
 #[test]
-#[ignore = "known red, K4GREEN r2 generator finding (docs/issues.tsv): run with --ignored"]
 fn an_each_in_a_layer_moved_on_by_an_insert_before_it_keeps_its_rows() {
     let mut two = M::leaf(2, None, false);
     (two.layer, two.exit, two.rows) = (true, true, Some(vec![0]));

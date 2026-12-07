@@ -1963,6 +1963,60 @@ fn a_hover_card_waits_700ms_for_keyboard_focus_and_300ms_after_it_leaves() {
     assert!(!p.card.is_open());
 }
 
+/// Issue 383 (class 4, a late answer): Tab queues an open after the open
+/// delay; the caller opening the card through its model and closing it
+/// again before then wins. The queued open does not bring the card back
+/// (chatcn's citation opens at once on focus, then its caller closes it),
+/// as `set_open` cancels it.
+#[test]
+fn a_caller_closing_a_hover_card_through_its_model_cancels_a_queued_open() {
+    let elsewhere_open = Signal::new(false);
+    let mut p = card_page(
+        Open {
+            open: Bind::model(elsewhere_open),
+        },
+        false,
+    );
+    plain(&mut p.s, NamedKey::Tab);
+    assert!(focused(&mut p.s, p.card.trigger_focus()));
+    p.s.act("the caller opens it", || elsewhere_open.set(true));
+    p.s.settle().expect("settled");
+    assert!(p.card.is_open());
+    p.s.act("the caller closes it", || elsewhere_open.set(false));
+    p.s.settle().expect("settled");
+    wait(&mut p.s, 1000 * MS);
+    assert!(
+        !p.card.is_open() && !elsewhere_open.get_untracked(),
+        "the open queued by focus did not override the caller's close"
+    );
+}
+
+/// Issue 383, the other half: a caller writing the value the model
+/// already holds (false while the focus open is pending) asks for
+/// nothing, as an equal write to a Radix controlled `open` fires no
+/// change. The queued open still opens the card after its delay.
+#[test]
+fn an_equal_write_of_a_hover_cards_model_leaves_a_queued_open_queued() {
+    let elsewhere_open = Signal::new(false);
+    let mut p = card_page(
+        Open {
+            open: Bind::model(elsewhere_open),
+        },
+        false,
+    );
+    plain(&mut p.s, NamedKey::Tab);
+    assert!(focused(&mut p.s, p.card.trigger_focus()));
+    p.s.act("the caller writes false again", || elsewhere_open.set(false));
+    p.s.settle().expect("settled");
+    wait(&mut p.s, 690 * MS);
+    assert!(!p.card.is_open(), "the open delay still runs");
+    wait(&mut p.s, 20 * MS);
+    assert!(
+        p.card.is_open() && elsewhere_open.get_untracked(),
+        "an equal write is not a request: the queued open fires"
+    );
+}
+
 #[test]
 fn a_tap_toggles_a_hover_card_only_when_touch_is_on() {
     let mut off = card_page(Open::closed(), false);

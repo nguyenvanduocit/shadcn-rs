@@ -275,14 +275,26 @@ impl<T: 'static> Signal<T> {
     /// check's stand-in dropped as the check ends, its arena values taken
     /// first). An owner's end reads what it must release this way, so an
     /// end that comes after its signals stays quiet.
+    ///
+    /// A slot held by a write under way is none of those: what the end
+    /// would release stays held. That is a fault named through the arbiter
+    /// (dropped while the thread unwinds, so a teardown never aborts), and
+    /// `None` (issue 623).
     pub(crate) fn get_quietly(&self) -> Option<T>
     where
         T: Clone,
     {
         let cell = runtime::try_with(|rt| rt.live(self.id).and_then(|n| n.value.clone())).flatten()?;
         let cell = Rc::downcast::<RefCell<Slot<T>>>(cell).ok()?;
-        let value = cell.try_borrow().ok()?.value.clone();
-        Some(value)
+        let Ok(slot) = cell.try_borrow() else {
+            crate::engine::raise(Box::new(format!(
+                "the signal made at {} was read for its teardown while a write of it is under way; what it holds \
+                 was not released",
+                self.created_at
+            )));
+            return None;
+        };
+        Some(slot.value.clone())
     }
 
     /// Write `value`; what read the signal runs only if it differs from what

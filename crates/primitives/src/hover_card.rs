@@ -176,6 +176,21 @@ impl HoverCard {
                 }
             },
         );
+        // The open state changed, by the caller's model or by the card's
+        // own delays: what was queued is settled, as `set_open` settles it.
+        // A caller closing the card before the open delay ends wins over
+        // the open that focus or the pointer queued (issue 383); the
+        // delay's own write cancels nothing still pending (each request
+        // cancels the other first). A write of the value the model already
+        // holds is not a request (a Radix controlled `open` fires no change
+        // for it): it changes nothing here, and a queued open still fires.
+        gui::watch(
+            move || card.open.get(),
+            move |_, _| {
+                card.opening.cancel();
+                card.closing.cancel();
+            },
+        );
         // Focus on the trigger asks it to open; losing it, to close.
         gui::watch(
             move || card.trigger.is_focused(),

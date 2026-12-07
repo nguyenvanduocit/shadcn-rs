@@ -3455,6 +3455,14 @@ mod tests {
         quit: std::sync::mpsc::Sender<super::ToUi>,
         /// The field its input method types into.
         ime: crate::focus::FocusId,
+        /// How long its first idle stalls before it reads the screen: a
+        /// loaded machine's late start (issue 577).
+        stall: Option<std::time::Duration>,
+        /// Entered by its first idle, once it has read the screen: a frame
+        /// for a vblank this long after that idle. Timed from the idle,
+        /// not from the test's start, so how late the loop starts cannot
+        /// skip the frame before it (issue 577).
+        enter: Option<(std::time::Duration, Box<dyn FnOnce(std::time::Instant)>)>,
     }
 
     impl super::WindowHandler for Idles {
@@ -3492,10 +3500,18 @@ mod tests {
         }
         fn access_reset(&mut self) {}
         fn idle(&mut self, target: &mut dyn super::Compose) -> super::Wake {
-            let (now, next) = target.shown_and_next();
+            if let Some(stall) = self.stall.take() {
+                std::thread::sleep(stall);
+            }
+            let (now, mut next) = target.shown_and_next();
             let at = format!("@{}", frame_of(&now));
             if self.log.last() != Some(&at) {
                 self.log.push(at);
+            }
+            if let Some((after, enter)) = self.enter.take() {
+                enter(std::time::Instant::now() + after);
+                // Only the wake it asks for: what shows is read next idle.
+                next = target.shown_and_next().1;
             }
             self.shows_last = now.seen() == crate::compositor::Seen::Frame(self.last);
             if self.shows_last {
@@ -3523,8 +3539,16 @@ mod tests {
     /// the resting pointer, wakes the UI then, with no message: what it
     /// does at each frame shown (hover) is timed by the timeline, not by a
     /// message that may come late or not at all.
+    ///
+    /// Issue 577: the frame is entered by the loop's first idle, for a
+    /// vblank 30 ms after it, so the frame before it shows first however
+    /// late the loop starts; the first idle stalls 40 ms to prove it (the
+    /// vblank timed from the test's start was past by then, and `@1` was
+    /// never seen).
     #[test]
     fn the_ui_wakes_at_the_vblank_a_frame_entered_shows_from() {
+        use std::cell::Cell;
+        use std::rc::Rc;
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
 
@@ -3532,17 +3556,21 @@ mod tests {
         let (to_render, _render) = mpsc::channel();
         let presented = kept(&[1]);
         presented.point(Some((10.0, 10.0)));
-        let start = Instant::now();
-        let vblank = start + Duration::from_millis(30);
         let rect = crate::geometry::Bounds {
             x: 0.0,
             y: 0.0,
             width: 32.0,
             height: 32.0,
         };
-        let b = crate::compositor::Presented::boxed(2, crate::clock::nanos(vblank), Some((7, rect)));
-        let moves = presented.presented(std::sync::Arc::new(b), &mut std::collections::VecDeque::new());
-        assert!(moves, "the box comes under the pointer");
+        // The vblank it was entered for, and whether the box came under
+        // the pointer.
+        let entered: Rc<Cell<Option<(Instant, bool)>>> = Rc::default();
+        let (on, e) = (std::sync::Arc::clone(&presented), Rc::clone(&entered));
+        let enter = Box::new(move |vblank: Instant| {
+            let b = crate::compositor::Presented::boxed(2, crate::clock::nanos(vblank), Some((7, rect)));
+            let moves = on.presented(std::sync::Arc::new(b), &mut std::collections::VecDeque::new());
+            e.set(Some((vblank, moves)));
+        });
         let mut link = super::RenderLink {
             tx: to_render,
             feedback: super::Feedback::default(),
@@ -3562,6 +3590,8 @@ mod tests {
             shows_last: false,
             quit: to_ui,
             ime: crate::focus::FocusHandle::new().id(),
+            stall: Some(Duration::from_millis(40)),
+            enter: Some((Duration::from_millis(30), enter)),
         };
         let cursors = std::cell::RefCell::new(Vec::new());
         let imes = std::cell::RefCell::new(Vec::new());
@@ -3571,6 +3601,9 @@ mod tests {
             _ => {}
         };
         super::ui_loop(&mut idles, &rx, &mut link, &platform, "test");
+        let ended = Instant::now();
+        let (vblank, moves) = entered.get().expect("the first idle entered the frame");
+        assert!(moves, "the box comes under the pointer");
         assert_eq!(idles.log, ["@1", "@2"]);
         // Opus r9 P1: the cursor follows hover worked out at the vblank,
         // with no input and no frame drawn.
@@ -3583,10 +3616,12 @@ mod tests {
         // Review r12: so does the input method's area, a value of the frame
         // on screen as the cursor is, told once each time it changes.
         assert_eq!(*imes.borrow(), [Some(0.0), Some(20.0)]);
-        let woke = start.elapsed();
+        // It woke at the vblank, not before, and not at the 2 s fallback.
         assert!(
-            woke >= Duration::from_millis(30) && woke < Duration::from_secs(1),
-            "woke at the vblank: {woke:?}"
+            crate::clock::nanos(ended) >= crate::clock::nanos(vblank)
+                && ended.saturating_duration_since(vblank) < Duration::from_secs(1),
+            "woke at the vblank: {:?} after it",
+            ended.saturating_duration_since(vblank)
         );
     }
 

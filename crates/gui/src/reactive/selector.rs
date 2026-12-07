@@ -264,10 +264,16 @@ crate::engine::engine_local! {
 /// Tests: run `f` with the broken `set` ([`BROKEN`]).
 #[cfg(test)]
 pub(crate) fn broken_set<R>(f: impl FnOnce() -> R) -> R {
+    /// Puts the right `set` back however `f` ends, a panic included.
+    struct Mended;
+    impl Drop for Mended {
+        fn drop(&mut self) {
+            BROKEN.set(false);
+        }
+    }
     BROKEN.set(true);
-    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    BROKEN.set(false);
-    out.unwrap_or_else(|p| std::panic::resume_unwind(p))
+    let _mended = Mended;
+    f()
 }
 
 #[cfg(test)]

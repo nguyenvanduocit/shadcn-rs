@@ -372,14 +372,18 @@ impl<T: Clone + 'static> Clone for Bind<T> {
     }
 }
 
+/// Equal when both the source and the handler are: a handler is equal only
+/// to its own clones (D220), so a `Bind` whose only change is a new
+/// `on_change` is a change, and what holds it never keeps the stale one.
 impl<T: PartialEq + 'static> PartialEq for Bind<T> {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.source, &other.source) {
+        let source = match (&self.source, &other.source) {
             (Source::Model(a), Source::Model(b)) => a == b,
             (Source::Getter(a), Source::Getter(b)) => Rc::ptr_eq(&a.0, &b.0),
             (Source::Value(a), Source::Value(b)) | (Source::Default(a), Source::Default(b)) => a == b,
             _ => false,
-        }
+        };
+        source && self.on_change == other.on_change
     }
 }
 

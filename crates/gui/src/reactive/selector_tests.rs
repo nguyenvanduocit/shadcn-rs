@@ -582,3 +582,21 @@ fn a_reader_of_a_flag_and_a_signal_runs_for_each() {
         "mount, flip on, the signal, flip off; the move 2 -> 3 runs nothing"
     );
 }
+
+/// Issue 623 (threat model: a fault that names it, never a silent skip):
+/// a teardown read whose slot is held by a write under way cannot release
+/// the selector's flags; it fails naming the signal and what was not
+/// released, instead of leaving the flags held unseen.
+#[test]
+fn a_release_its_flags_cannot_reach_is_a_named_fault() {
+    let s = Selector::<u32>::new();
+    let _e = Effect::new(move || {
+        let _ = s.is(&1);
+    });
+    let table = s.table;
+    let said = caught(|| table.update(|_| s.dispose_quietly())).expect_err("a skipped release is reported");
+    assert!(said.contains("was not released"), "{said}");
+    // What the fault left is released as it should be, once reachable.
+    s.dispose_quietly();
+    assert!(!s.is_alive());
+}

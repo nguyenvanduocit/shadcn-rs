@@ -5,7 +5,15 @@
 //! is.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// A moment on the engine's clock ([`crate::clock::current_time`]): real
+/// time live, the script's in a scenario, the log's in a replay.
+type Moment = Duration;
+
+fn now() -> Moment {
+    crate::clock::current_time()
+}
 
 use crate::element::InputType;
 use crate::events::{ImeEvent, Key, TouchPhase};
@@ -82,7 +90,9 @@ impl InputObserver {
     }
 
     fn tell(&self, seen: InputSeen) -> bool {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.0)(seen))).is_ok()
+        // Caught by the engine's one catching site; its panic is dropped
+        // quietly, and the observer is called no more.
+        crate::engine::attempt(|| (self.0)(seen)).map_err(crate::engine::Failed::dismiss).is_ok()
     }
 }
 
@@ -108,7 +118,7 @@ impl Eq for InputObserver {}
 /// What the pointer rests on.
 struct Resting {
     node: NodeId,
-    since: Instant,
+    since: Moment,
     seen: InputSeen,
 }
 
@@ -116,7 +126,7 @@ struct Resting {
 struct Press {
     /// The finger, `None` for the mouse.
     finger: Option<u64>,
-    since: Instant,
+    since: Moment,
     /// Where it is now.
     at: (f32, f32),
     dragged: bool,
@@ -127,7 +137,7 @@ struct Press {
 /// A window's observer and the gestures under way.
 pub(crate) struct Watch {
     observer: Option<InputObserver>,
-    scrolled: Option<Instant>,
+    scrolled: Option<Moment>,
     resting: Option<Resting>,
     press: Option<Press>,
 }
@@ -150,11 +160,8 @@ impl Watch {
     fn tell(&mut self, seen: InputSeen) {
         // The devtools' wheel and the compositor's scrolls share one rate.
         if seen.kind == InputKind::Scroll {
-            let now = Instant::now();
-            if self
-                .scrolled
-                .is_some_and(|at| now.saturating_duration_since(at) < SCROLL_EVERY)
-            {
+            let now = now();
+            if self.scrolled.is_some_and(|at| now.saturating_sub(at) < SCROLL_EVERY) {
                 return;
             }
             self.scrolled = Some(now);
@@ -181,7 +188,7 @@ impl Watch {
     /// What `input` says the user did, against the frame on screen. Called in a turn of its window, whose focus it
     /// reads.
     pub(crate) fn read(&mut self, frame: &Frame, input: &Input) -> Vec<InputSeen> {
-        let now = Instant::now();
+        let now = now();
         let mut told = Vec::new();
         match input {
             Input::PointerMoved { x, y } => self.moved(frame, None, (*x, *y), now, &mut told),
@@ -229,9 +236,9 @@ impl Watch {
     }
 
     /// The hover under way ends; it is one when it lasted.
-    fn left(&mut self, now: Instant, told: &mut Vec<InputSeen>) {
+    fn left(&mut self, now: Moment, told: &mut Vec<InputSeen>) {
         if let Some(resting) = self.resting.take() {
-            let took = now.saturating_duration_since(resting.since);
+            let took = now.saturating_sub(resting.since);
             let names_something = !resting.seen.path.is_empty() || resting.seen.label.is_some();
             if took >= HOVER && names_something {
                 let mut seen = resting.seen;
@@ -241,7 +248,7 @@ impl Watch {
         }
     }
 
-    fn moved(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Instant, told: &mut Vec<InputSeen>) {
+    fn moved(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
         if let Some(press) = &mut self.press {
             if press.finger == finger {
                 press.at = at;
@@ -265,7 +272,7 @@ impl Watch {
         });
     }
 
-    fn pressed(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Instant, told: &mut Vec<InputSeen>) {
+    fn pressed(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
         self.left(now, told);
         // A second finger leaves the first to its own release.
         if self.press.is_some() {
@@ -280,14 +287,7 @@ impl Watch {
         });
     }
 
-    fn released(
-        &mut self,
-        frame: &Frame,
-        finger: Option<u64>,
-        at: (f32, f32),
-        now: Instant,
-        told: &mut Vec<InputSeen>,
-    ) {
+    fn released(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Moment, told: &mut Vec<InputSeen>) {
         self.moved(frame, finger, at, now, told);
         let Some(press) = self.press.take_if(|p| p.finger == finger) else {
             return;
@@ -299,7 +299,7 @@ impl Watch {
             seen.to = Some(at);
             seen.to_path = end.path;
             seen.to_label = end.label;
-            seen.took = Some(now.saturating_duration_since(press.since));
+            seen.took = Some(now.saturating_sub(press.since));
         }
         told.push(seen);
     }
@@ -385,5 +385,55 @@ fn typed(frame: &Frame, kind: InputKind, content: String) -> InputSeen {
         key: (!secure).then_some(content),
         secure,
         ..InputSeen::new(kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use super::{InputKind, InputObserver, InputSeen, Watch};
+    use crate::layout::Frame;
+    use crate::window::Input;
+
+    fn watching() -> (Watch, Arc<Mutex<Vec<InputSeen>>>) {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let t = Arc::clone(&told);
+        let observer = InputObserver::new(move |seen| t.lock().unwrap_or_else(PoisonError::into_inner).push(seen));
+        (Watch::new(Some(observer)), told)
+    }
+
+    /// Issue 624 (time goes through `gui::clock`): the scroll rate and a
+    /// drag's length are read on the engine's clock, so a scripted or
+    /// replayed run reports what it scripted, not the wall time it took.
+    #[test]
+    fn scrolls_and_drags_are_timed_by_the_engine_clock() {
+        let (mut w, told) = watching();
+        crate::clock::script_fresh(Duration::ZERO);
+        w.scrolled();
+        crate::clock::script(Duration::from_millis(400));
+        w.scrolled();
+        crate::clock::script(Duration::from_millis(900));
+        w.scrolled();
+        let scrolls = told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|s| s.kind == InputKind::Scroll)
+            .count();
+        assert_eq!(scrolls, 2, "one scroll per 500 ms of the engine's clock");
+        let frame = Frame::default();
+        let seen = w.read(&frame, &Input::MouseDown { x: 0.0, y: 0.0 });
+        assert!(seen.is_empty());
+        crate::clock::script(Duration::from_millis(1200));
+        let seen = w.read(&frame, &Input::MouseUp { x: 40.0, y: 0.0 });
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].kind, InputKind::Drag);
+        assert_eq!(
+            seen[0].took,
+            Some(Duration::from_millis(300)),
+            "the drag took 300 ms of the engine's clock"
+        );
     }
 }
