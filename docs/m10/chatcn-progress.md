@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 = 319 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 + 9 + 8 = 336 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -27,6 +27,8 @@ thinking-indicator counted once).
 | CHATCN-B16 | Data (20) | done (2 rounds; typed group keys with a total order and row id = group key, distinct counts for dimensions, the bin cap widens bins and the table uses the plot's bins, keyboard grab per the doc) | see git log |
 | CHATCN-B17 | Observability (19) | done (3 rounds, EM +1 D221; a pick kept by its range, one date one count, cap 0 is reached, unknown uptime is not 100%; 6 minor findings filed) | see git log |
 | CHATCN-B18 | Evals (27) | done (3 rounds, EM +1 D233; votes and spans keyed by what they judge, zero limit is unknown, structured JSON paths, unique imported ids, Myers diff with a stated line fallback, unscored tokens left out; decisions take one answer per state, actions hold only while the app's callback runs) | see git log |
+| CHATCN-B21 | App builder (9) | done (2 rounds; scroll-space drag, windowed layer rows and thumbnails, fields follow after Tab or click away, ages from an owned tick, hidden row buttons out of the tab order, keyed timeline for the cold referee) | 9ca81d21 |
+| CHATCN-B22 | Writing (8) | done (2 rounds; OnePress take/run guards, windowed deck, focus kept while translating, decisions keyed to the change, unknown counts unknown) | cbed3c56 |
 
 CHATCN-UNWORKAROUND done (1 round, D223): the GUI-SHOW-DEDUP workarounds are gone from agents, code, research and
 workspace; four were kept with reasons, and the `Latest` sweep (about 55 files) and the runs/repo_map leftovers are filed.
