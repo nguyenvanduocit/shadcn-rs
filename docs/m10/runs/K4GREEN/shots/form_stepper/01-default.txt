@@ -1,0 +1,94 @@
+frame 1: redraw
+  signals  wrote [disabled, disabled, disabled, stepper triggers laid out]  read [focus, focus-visible, stepper step, signal#97, signal#88, form field errors, theme, signal#113, form field errors, design, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#196, signal#203, signal#204, window active, toasts paused, signal#212, focus visible, focus visible, focus visible, signal#85, signal#101, focus visible, focus visible, signal#86, signal#102, signal#291]  effects run 11
+  renders  12 [app ← mount, stepper ← mount, stepper_item ← mount, Button> ← mount, stepper_item ← mount, Button> ← mount, stepper_item ← mount, Button> ← mount, input ← mount ×2, toaster ← mount, stepper ← stepper triggers laid out]  bindings 35
+  time     build 2.34ms  layout 8.06ms  paint 15.85ms  vsync 0.00ms
+  layout   42 nodes, 42 changed: 42 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered
+  + n0.1           Div #ffffff 960x640 at (0,0)
+  + n1.1           Text "Form (stepper)" 896x32 at (32,32)
+  + n2.1           Div 896x334 at (32,88)
+  + n3.1           StepperForm.vue: Div 768x334 at (32,88)
+  + n4.1           Div 768x334 at (32,88)
+  + n5.1           stepper: Div 768x108 at (32,88)
+  + n6.1           stepper-item: Div 251x108 at (32,88)
+  + n7.1           stepper-separator: Div #f5f5f5 221x2 at (177,108)
+  + n8.1           button: Div #171717 36x36 at (139,88)
+  + n9.1           Icon circle 16x16 at (149,98)
+  + n10.1          Div 192x44 at (61,152)
+  + n11.1          stepper-title: Text "Your details" 91x24 at (112,152)
+  + n12.1          stepper-description: Text "Provide your name and em…" 192x20 at (61,176)
+  + n13.1          stepper-item: Div 251x108 at (291,88)
+  + n14.1          stepper-separator: Div #f5f5f5 221x2 at (436,108)
+  + n15.1          button: Div #ffffff 36x36 at (398,88)
+  + n16.1          Icon dot 16x16 at (408,98)
+  + n17.1          Div 131x44 at (350,152)
+  + n18.1          stepper-title: Text "Your password" 115x24 at (359,152)
+  + n19.1          stepper-description: Text "Choose a password" 131x20 at (350,176)
+  + n20.1          stepper-item: Div 251x108 at (549,88)
+  + n21.1          button: Div #ffffff 36x36 at (657,88)
+  + n22.1          Icon dot 16x16 at (667,98)
+  + n23.1          Div 146x44 at (602,152)
+  + n24.1          stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)
+  + n25.1          stepper-description: Text "Choose a drink" 100x20 at (625,176)
+  + n26.1          Div 0x0 at (32,88)
+  + n27.1          field-group: Div 768x162 at (32,212)
+  + n28.1          field: Div 768x67 at (32,212)
+  + n29.1          field-label: Div 768x19 at (32,212)
+  + n30.1          Text "Full Name" 66x19 at (32,212)
+  + n31.1          input: Input "" 768x36 at (32,243)
+  + n32.1          field: Div 768x67 at (32,307)
+  + n33.1          field-label: Div 768x19 at (32,307)
+  + n34.1          Text "Email" 36x19 at (32,307)
+  + n35.1          input: Input "" 768x36 at (32,338)
+  + n36.1          Div 768x32 at (32,390)
+  + n37.1          button: Div #ffffff 55x32 at (32,390)
+  + n38.1          Text "Back" 33x20 at (43,396)
+  + n39.1          Div 53x32 at (747,390)
+  + n40.1          button: Div #171717 53x32 at (747,390)
+  + n41.1          Text "Next" 31x20 at (758,396)  calls 369  misses 159  measures 34  placed 23  jobs 0  text shaped 13
+  visits   resolved 51  walked 17 (repainted 0)  placed 51  rebuilt 1
+  paint    chunks 26  recorded 44 (layout 0, paint 0)  moved 0  visited 42  gpu signed 26 (whole)  encoded 26  uploaded 9.1 KB  damage 2457600 px in 1 rects  layers 3 (kept 0)  folded 0
+  holds    42 nodes  13 shaped  glyphs 101 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 3 (9.6 MB)  chunks 26 (5.9 KB)  signals 149  computed 58  effects 30  subscriptions 208  heap 27.2 MB live, this frame 5677 allocations 20.7 MB (5677 on this thread, 20.7 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x334 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x334 at (32,88)
+      0/1/0/0      Div 768x334 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #f5f5f5 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon circle 16x16 at (149,98)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #171717
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #f5f5f5 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #ffffff 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon dot 16x16 at (408,98)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #ffffff 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon dot 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #0a0a0a
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k1   field-group: Div 768x162 at (32,212)
+          0/1/0/0/k1/0 field: Div 768x67 at (32,212)
+            0/1/0/0/k1/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k1/0/0/0 Text "Full Name" 66x19 at (32,212)  14px w500 #0a0a0a
+            0/1/0/0/k1/0/1 input: Input "" 768x36 at (32,243)
+          0/1/0/0/k1/1 field: Div 768x67 at (32,307)
+            0/1/0/0/k1/1/0 field-label: Div 768x19 at (32,307)
+              0/1/0/0/k1/1/0/0 Text "Email" 36x19 at (32,307)  14px w500 #0a0a0a
+            0/1/0/0/k1/1/1 input: Input "" 768x36 at (32,338)
+        0/1/0/0/2    Div 768x32 at (32,390)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,390)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,396)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 53x32 at (747,390)
+            0/1/0/0/2/1/0 button: Div #171717 53x32 at (747,390)
+              0/1/0/0/2/1/0/0 Text "Next" 31x20 at (758,396)  14px w500 #fafafa

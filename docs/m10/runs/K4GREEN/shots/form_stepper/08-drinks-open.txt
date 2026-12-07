@@ -1,0 +1,89 @@
+frame 10: mouse down -> 0/1/0/0/k3/0/1 select-trigger: Div
+  signals  wrote [pointer, hovered, focus, pressed, signal#4294967554, signal#4294967560, scroll layout, scroll offset, signal#4294967547, focused, focus within, focused, focus within, scroll layout, focus, signal#4294967553, focused, focus within, scroll layout, pressed, signal#4294967554, hovered]  read [focus, focus-visible, signal#4294967560, signal#85899346220, signal#84, signal#4294967556, signal#4294967555, signal#4294967584, signal#339, signal#4294967547, signal#4294967543, scroll offset, signal#347, signal#4294967553, signal#352, signal#357]  effects run 3
+  renders  5 [String>> ← signal#4294967560, select_content ← signal#4294967560, select_item ← signal#4294967553 ×3]  bindings 1
+  time     build 0.00ms  layout 0.00ms  paint 4.09ms  vsync 0.00ms
+  layout   54 nodes, 25 changed: 12 added, 12 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n40.1          button: Div #171717 repainted
+  + n59.2          select-content: Div #ffffff 768x106 at (32,283)
+  + n58.2          select-viewport: Div 766x104 at (33,284)
+  + n57.2          select-group: Div 758x96 at (37,288)
+  + n56.2          select-item: Div #f5f5f5 758x32 at (37,288)
+  + n55.2          Div 14x14 at (773,297)
+  + n54.2          select-item-text: Text "Coffee" 44x20 at (45,294)
+  + n53.2          select-item: Div 758x32 at (37,320)
+  + n52.2          Div 14x14 at (773,329)
+  + n51.2          select-item-text: Text "Tea" 24x20 at (45,326)
+  + n27.3          select-item: Div 758x32 at (37,352)
+  + n28.3          Div 14x14 at (773,361)
+  + n29.3          select-item-text: Text "Soda" 34x20 at (45,358)
+  - n29.2          select-content: Div #ffffff was 2x2 at (45,260)
+  - n28.2          select-viewport: Div was 8x8 at (46,261)
+  - n27.2          select-group: Div was 0x96 at (50,265)
+  - n51.1          select-item: Div was 0x32 at (50,265)
+  - n52.1          Div was 14x14 at (28,274)
+  - n53.1          select-item-text: Text "Coffee" was 44x20 at (58,271)
+  - n54.1          select-item: Div was 0x32 at (50,297)
+  - n55.1          Div was 14x14 at (28,306)
+  - n56.1          select-item-text: Text "Tea" was 24x20 at (58,303)
+  - n57.1          select-item: Div was 0x32 at (50,329)
+  - n58.1          Div was 14x14 at (28,338)
+  - n59.1          select-item-text: Text "Soda" was 34x20 at (58,335)  calls 167  misses 56  measures 9  placed 20  jobs 0  text shaped 2
+  visits   resolved 40  walked 56 (repainted 0)  placed 74  rebuilt 1
+  paint    chunks 30  recorded 13 (layout 0, paint 1)  moved 0  visited 54  gpu signed 30 (whole)  encoded 6  uploaded 1.2 KB  damage 442741 px in 2 rects  layers 0 (kept 0)  folded 1
+  holds    54 nodes  26 shaped  glyphs 234 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 30 (6.7 KB)  signals 161  computed 58  effects 32  subscriptions 309  heap 27.8 MB live, this frame 748 allocations 18.9 MB (748 on this thread, 18.9 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x271 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x271 at (32,88)
+      0/1/0/0      Div 768x271 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #171717 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon check 20x20 at (147,96)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #0a0a0a
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #171717 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #171717 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon check 20x20 at (406,96)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #171717 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon circle 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #171717
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k3   field-group: Div 768x99 at (32,212)
+          0/1/0/0/k3/0 field: Div 768x99 at (32,212)
+            0/1/0/0/k3/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k3/0/0/0 Text "Drink" 35x19 at (32,212)  14px w500 #e7000b
+            0/1/0/0/k3/0/1 select-trigger: Div 768x36 at (32,243)
+              0/1/0/0/k3/0/1/k14217500298450774687 select-value: Text "Select a drink" 90x20 at (45,251)  14px w400 #737373
+              0/1/0/0/k3/0/1/2 Icon chevron-down 16x16 at (771,253)
+            0/1/0/0/k3/0/2 field-error: Div 768x20 at (32,291)
+              0/1/0/0/k3/0/2/0 Text "Required" 768x20 at (32,291)  14px w400 #e7000b
+        0/1/0/0/2    Div 768x32 at (32,327)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,327)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,333)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 69x32 at (731,327)
+            0/1/0/0/2/1/0 button: Div #171717 69x32 at (731,327)
+              0/1/0/0/2/1/0/0 Text "Submit" 47x20 at (742,333)  14px w500 #fafafa
+1            select-content: Div #ffffff 768x106 at (32,283) layer 1
+  1/1          select-viewport: Div 766x104 at (33,284) layer 1
+    1/1/0        select-group: Div 758x96 at (37,288) layer 1
+      1/1/0/0      select-item: Div #f5f5f5 758x32 at (37,288) layer 1
+        1/1/0/0/0    Div 14x14 at (773,297) layer 1
+        1/1/0/0/1    select-item-text: Text "Coffee" 44x20 at (45,294)  14px w400 #171717 layer 1
+      1/1/0/1      select-item: Div 758x32 at (37,320) layer 1
+        1/1/0/1/0    Div 14x14 at (773,329) layer 1
+        1/1/0/1/1    select-item-text: Text "Tea" 24x20 at (45,326)  14px w400 #0a0a0a layer 1
+      1/1/0/2      select-item: Div 758x32 at (37,352) layer 1
+        1/1/0/2/0    Div 14x14 at (773,361) layer 1
+        1/1/0/2/1    select-item-text: Text "Soda" 34x20 at (45,358)  14px w400 #0a0a0a layer 1

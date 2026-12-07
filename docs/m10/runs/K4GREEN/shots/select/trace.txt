@@ -1,0 +1,1032 @@
+── 01-default
+frame 1: redraw
+  signals  wrote [scroll layout, scroll layout, scroll layout, scroll layout, signal#94, signal#165, signal#236, signal#448, signal#92, signal#163, signal#234, signal#446]  read [focus, focus-visible, theme, fruit, timezone, signal#80, signal#78, signal#84, signal#85, signal#92, signal#107, signal#111, signal#98, signal#115, signal#119, signal#123, signal#86, signal#128, signal#133, signal#138, signal#143, signal#151, signal#148, signal#149, signal#155, signal#156, signal#163, signal#178, signal#182, signal#169, signal#186, signal#190, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214, signal#222, signal#219, signal#220, signal#226, signal#227, signal#234, signal#249, signal#253, signal#240, signal#257, signal#261, signal#265, signal#228, signal#270, signal#275, signal#280, signal#285, signal#290, signal#295, signal#299, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#333, signal#337, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#371, signal#375, signal#379, signal#384, signal#389, signal#394, signal#399, signal#404, signal#408, signal#412, signal#417, signal#422, signal#427, signal#434, signal#432, signal#438, signal#439, signal#446, signal#461, signal#465, signal#452, signal#469, signal#473, signal#477, signal#440, signal#482, signal#487, signal#492, signal#496, signal#500, signal#505, scroll offset, scroll offset, scroll offset, scroll offset]  effects run 64
+  renders  81 [app ← mount, String>> ← mount, select_value ← mount, select_content ← mount, select_group ← mount, select_label ← mount, select_item ← mount ×5, String>> ← mount, select_value ← mount, select_content ← mount, select_group ← mount, select_label ← mount, … 36 more]  bindings 16
+  time     build 2.53ms  layout 9.47ms  paint 14.91ms  vsync 0.00ms
+  layout   185 nodes, 185 changed: 185 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered
+  + n0.1           Div #ffffff 960x640 at (0,0)
+  + n1.1           Text "Select" 896x32 at (32,32)
+  + n2.1           Div 896x288 at (32,88)
+  + n3.1           SelectDemo.vue: Div 768x36 at (32,88)
+  + n4.1           select-trigger: Div 180x36 at (32,88)
+  + n5.1           select-value: Text "Select a fruit" 84x20 at (45,96)
+  + n6.1           select-content: Div #ffffff 2x2 at (45,105)
+  + n7.1           select-viewport: Div 8x8 at (46,106)
+  + n8.1           select-group: Div 0x188 at (50,110)
+  + n9.1           select-label: Div 16x28 at (50,110)
+  + n10.1          Text "Fruits" 0x16 at (58,116)
+  + n11.1          select-item: Div 0x32 at (50,138)
+  + n12.1          Div 14x14 at (28,147)
+  + n13.1          select-item-text: Text "Apple" 38x20 at (58,144)
+  + n14.1          select-item: Div 0x32 at (50,170)
+  + n15.1          Div 14x14 at (28,179)
+  + n16.1          select-item-text: Text "Banana" 49x20 at (58,176)
+  + n17.1          select-item: Div 0x32 at (50,202)
+  + n18.1          Div 14x14 at (28,211)
+  + n19.1          select-item-text: Text "Blueberry" 65x20 at (58,208)
+  + n20.1          select-item: Div 0x32 at (50,234)
+  + n21.1          Div 14x14 at (28,243)
+  + n22.1          select-item-text: Text "Grapes" 48x20 at (58,240)
+  + n23.1          select-item: Div 0x32 at (50,266)
+  + n24.1          Div 14x14 at (28,275)
+  + n25.1          select-item-text: Text "Pineapple" 65x20 at (58,272)
+  + n26.1          Icon chevron-down 16x16 at (183,98)
+  + n27.1          SelectMultipleDemo.vue: Div 768x36 at (32,148)
+  + n28.1          select-trigger: Div 180x36 at (32,148)
+  + n29.1          select-value: Text "Select a fruit" 84x20 at (45,156)
+  + n30.1          select-content: Div #ffffff 2x2 at (45,165)
+  + n31.1          select-viewport: Div 8x8 at (46,166)
+  + n32.1          select-group: Div 0x188 at (50,170)
+  + n33.1          select-label: Div 16x28 at (50,170)
+  + n34.1          Text "Fruits" 0x16 at (58,176)
+  + n35.1          select-item: Div 0x32 at (50,198)
+  + n36.1          Div 14x14 at (28,207)
+  + n37.1          select-item-text: Text "Apple" 38x20 at (58,204)
+  + n38.1          select-item: Div 0x32 at (50,230)
+  + n39.1          Div 14x14 at (28,239)
+  + n40.1          select-item-text: Text "Banana" 49x20 at (58,236)
+  + n41.1          select-item: Div 0x32 at (50,262)
+  + n42.1          Div 14x14 at (28,271)
+  + n43.1          select-item-text: Text "Blueberry" 65x20 at (58,268)
+  + n44.1          select-item: Div 0x32 at (50,294)
+  + n45.1          Div 14x14 at (28,303)
+  + n46.1          select-item-text: Text "Grapes" 48x20 at (58,300)
+  + n47.1          select-item: Div 0x32 at (50,326)
+  + n48.1          Div 14x14 at (28,335)
+  + n49.1          select-item-text: Text "Pineapple" 65x20 at (58,332)
+  + n50.1          Icon chevron-down 16x16 at (183,158)
+  + n51.1          SelectScrollable.vue: Div 768x36 at (32,208)
+  + n52.1          select-trigger: Div 280x36 at (32,208)
+  + n53.1          select-value: Text "Select a timezone" 118x20 at (45,216)
+  + n54.1          select-content: Div #ffffff 2x2 at (45,225)
+  + n55.1          select-viewport: Div 8x8 at (46,226)
+  + n56.1          select-group: Div 0x220 at (50,230)
+  + n57.1          select-label: Div 16x28 at (50,230)
+  + n58.1          Text "North America" 0x16 at (58,236)
+  + n59.1          select-item: Div 0x32 at (50,258)
+  + n60.1          Div 14x14 at (28,267)
+  + n61.1          select-item-text: Text "Eastern Standard Time (E…" 191x20 at (58,264)
+  + n62.1          select-item: Div 0x32 at (50,290)
+  + n63.1          Div 14x14 at (28,299)
+  + n64.1          select-item-text: Text "Central Standard Time (C…" 191x20 at (58,296)
+  + n65.1          select-item: Div 0x32 at (50,322)
+  + n66.1          Div 14x14 at (28,331)
+  + n67.1          select-item-text: Text "Mountain Standard Time (…" 207x20 at (58,328)
+  + n68.1          select-item: Div 0x32 at (50,354)
+  + n69.1          Div 14x14 at (28,363)
+  + n70.1          select-item-text: Text "Pacific Standard Time (P…" 186x20 at (58,360)
+  + n71.1          select-item: Div 0x32 at (50,386)
+  + n72.1          Div 14x14 at (28,395)
+  + n73.1          select-item-text: Text "Alaska Standard Time (AK…" 195x20 at (58,392)
+  + n74.1          select-item: Div 0x32 at (50,418)
+  + n75.1          Div 14x14 at (28,427)
+  + n76.1          select-item-text: Text "Hawaii Standard Time (HS…" 187x20 at (58,424)
+  + n77.1          select-group: Div 0x220 at (50,450)
+  + n78.1          select-label: Div 16x28 at (50,450)
+  + n79.1          Text "Europe & Africa" 0x16 at (58,456)
+  + n80.1          select-item: Div 0x32 at (50,478)
+  + n81.1          Div 14x14 at (28,487)
+  + n82.1          select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (58,484)
+  + n83.1          select-item: Div 0x32 at (50,510)
+  + n84.1          Div 14x14 at (28,519)
+  + n85.1          select-item-text: Text "Central European Time (C…" 193x20 at (58,516)
+  + n86.1          select-item: Div 0x32 at (50,542)
+  + n87.1          Div 14x14 at (28,551)
+  + n88.1          select-item-text: Text "Eastern European Time (E…" 194x20 at (58,548)
+  + n89.1          select-item: Div 0x32 at (50,574)
+  + n90.1          Div 14x14 at (28,583)
+  + n91.1          select-item-text: Text "Western European Summer …" 272x20 at (58,580)
+  + n92.1          select-item: Div 0x32 at (50,606)
+  + n93.1          Div 14x14 at (28,615)
+  + n94.1          select-item-text: Text "Central Africa Time (CAT…" 170x20 at (58,612)
+  + n95.1          select-item: Div 0x32 at (50,638)
+  + n96.1          Div 14x14 at (28,647)
+  + n97.1          select-item-text: Text "East Africa Time (EAT)" 149x20 at (58,644)
+  + n98.1          select-group: Div 0x220 at (50,670)
+  + n99.1          select-label: Div 16x28 at (50,670)
+  + n100.1         Text "Asia" 0x16 at (58,676)
+  + n101.1         select-item: Div 0x32 at (50,698)
+  + n102.1         Div 14x14 at (28,707)
+  + n103.1         select-item-text: Text "Moscow Time (MSK)" 138x20 at (58,704)
+  + n104.1         select-item: Div 0x32 at (50,730)
+  + n105.1         Div 14x14 at (28,739)
+  + n106.1         select-item-text: Text "India Standard Time (IST…" 168x20 at (58,736)
+  + n107.1         select-item: Div 0x32 at (50,762)
+  + n108.1         Div 14x14 at (28,771)
+  + n109.1         select-item-text: Text "China Standard Time (CST…" 181x20 at (58,768)
+  + n110.1         select-item: Div 0x32 at (50,794)
+  + n111.1         Div 14x14 at (28,803)
+  + n112.1         select-item-text: Text "Japan Standard Time (JST…" 181x20 at (58,800)
+  + n113.1         select-item: Div 0x32 at (50,826)
+  + n114.1         Div 14x14 at (28,835)
+  + n115.1         select-item-text: Text "Korea Standard Time (KST…" 180x20 at (58,832)
+  + n116.1         select-item: Div 0x32 at (50,858)
+  + n117.1         Div 14x14 at (28,867)
+  + n118.1         select-item-text: Text "Indonesia Central Standa…" 266x20 at (58,864)
+  + n119.1         select-group: Div 0x188 at (50,890)
+  + n120.1         select-label: Div 16x28 at (50,890)
+  + n121.1         Text "Australia & Pacific" 0x16 at (58,896)
+  + n122.1         select-item: Div 0x32 at (50,918)
+  + n123.1         Div 14x14 at (28,927)
+  + n124.1         select-item-text: Text "Australian Western Stand…" 280x20 at (58,924)
+  + n125.1         select-item: Div 0x32 at (50,950)
+  + n126.1         Div 14x14 at (28,959)
+  + n127.1         select-item-text: Text "Australian Central Stand…" 270x20 at (58,956)
+  + n128.1         select-item: Div 0x32 at (50,982)
+  + n129.1         Div 14x14 at (28,991)
+  + n130.1         select-item-text: Text "Australian Eastern Stand…" 271x20 at (58,988)
+  + n131.1         select-item: Div 0x32 at (50,1014)
+  + n132.1         Div 14x14 at (28,1023)
+  + n133.1         select-item-text: Text "New Zealand Standard Tim…" 239x20 at (58,1020)
+  + n134.1         select-item: Div 0x32 at (50,1046)
+  + n135.1         Div 14x14 at (28,1055)
+  + n136.1         select-item-text: Text "Fiji Time (FJT)" 94x20 at (58,1052)
+  + n137.1         select-group: Div 0x156 at (50,1078)
+  + n138.1         select-label: Div 16x28 at (50,1078)
+  + n139.1         Text "South America" 0x16 at (58,1084)
+  + n140.1         select-item: Div 0x32 at (50,1106)
+  + n141.1         Div 14x14 at (28,1115)
+  + n142.1         select-item-text: Text "Argentina Time (ART)" 142x20 at (58,1112)
+  + n143.1         select-item: Div 0x32 at (50,1138)
+  + n144.1         Div 14x14 at (28,1147)
+  + n145.1         select-item-text: Text "Bolivia Time (BOT)" 123x20 at (58,1144)
+  + n146.1         select-item: Div 0x32 at (50,1170)
+  + n147.1         Div 14x14 at (28,1179)
+  + n148.1         select-item-text: Text "Brasilia Time (BRT)" 126x20 at (58,1176)
+  + n149.1         select-item: Div 0x32 at (50,1202)
+  + n150.1         Div 14x14 at (28,1211)
+  + n151.1         select-item-text: Text "Chile Standard Time (CLT…" 174x20 at (58,1208)
+  + n152.1         Icon chevron-down 16x16 at (283,218)
+  + n153.1         section: Div 896x64 at (32,268)
+  + n154.1         Text "Small, groups, separator…" 896x20 at (32,268)
+  + n155.1         Div 896x32 at (32,300)
+  + n156.1         select-trigger: Div 280x32 at (32,300)
+  + n157.1         select-value: Text "Eastern Standard Time (E…" 191x20 at (45,306)
+  + n158.1         select-content: Div #ffffff 2x2 at (45,315)
+  + n159.1         select-viewport: Div 8x8 at (46,316)
+  + n160.1         select-group: Div 0x124 at (50,320)
+  + n161.1         select-label: Div 16x28 at (50,320)
+  + n162.1         Text "North America" 0x16 at (58,326)
+  + n163.1         select-item: Div 0x32 at (50,348)
+  + n164.1         Div 14x14 at (28,357)
+  + n165.1         Icon check 16x16 at (27,356)
+  + n166.1         select-item-text: Text "Eastern Standard Time (E…" 191x20 at (58,354)
+  + n167.1         select-item: Div 0x32 at (50,380)
+  + n168.1         Div 14x14 at (28,389)
+  + n169.1         select-item-text: Text "Central Standard Time (C…" 191x20 at (58,386)
+  + n170.1         select-item: Div 0x32 at (50,412)
+  + n171.1         Div 14x14 at (28,421)
+  + n172.1         select-item-text: Text "Pacific Standard Time (P…" 186x20 at (58,418)
+  + n173.1         select-separator: Div #e5e5e5 8x1 at (46,448)
+  + n174.1         select-group: Div 0x92 at (50,453)
+  + n175.1         select-label: Div 16x28 at (50,453)
+  + n176.1         Text "Europe & Africa" 0x16 at (58,459)
+  + n177.1         select-item: Div 0x32 at (50,481)
+  + n178.1         Div 14x14 at (28,490)
+  + n179.1         select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (58,487)
+  + n180.1         select-item: Div 0x32 at (50,513)
+  + n181.1         Div 14x14 at (28,522)
+  + n182.1         select-item-text: Text "Central European Time (C…" 193x20 at (58,519)
+  + n183.1         Icon chevron-down 16x16 at (283,308)
+  + n184.1         Text "Fruit: . Timezone: est." 896x20 at (32,356)  calls 714  misses 446  measures 151  placed 88  jobs 24  text shaped 63
+  visits   resolved 204  walked 59 (repainted 0)  placed 229  rebuilt 1
+  paint    chunks 16  recorded 185 (layout 0, paint 0)  moved 0  visited 185  gpu signed 16 (whole)  encoded 16  uploaded 7.1 KB  damage 2457600 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  6 shaped  glyphs 83 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 16 (5.2 KB)  signals 188  computed 54  effects 64  subscriptions 639  heap 29.9 MB live, this frame 12349 allocations 24.3 MB (8725 on this thread, 23.1 MB)
+
+── 02-opening-0ms
+frame 3: clock 0s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.07ms  paint 2.81ms  vsync 0.00ms
+  layout   185 nodes, 0 changed: 0 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 0
+  visits   resolved 1  walked 69 (repainted 0)  placed 1  rebuilt 0
+  paint    chunks 24  recorded 0 (layout 0, paint 0)  moved 0  visited 0  gpu signed 0  nothing submitted
+  holds    185 nodes  20 shaped  glyphs 102 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 1 (10.4 MB)  chunks 24 (7.0 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 388 allocations 18.8 MB (388 on this thread, 18.8 MB)
+
+── 03-opening-75ms
+frame 4: clock 0.075s
+  signals  wrote [scroll layout]  read [focus, focus-visible, scroll offset]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.10ms  paint 3.31ms  vsync 0.00ms
+  layout   185 nodes, 20 changed: 0 added, 0 removed, 20 moved, 0 resized, 1 repainted, 0 reordered (largest shift 6px)
+  ~ n25.2          select-content: Div #ffffff moved (+0,+6), repainted
+  ~ n24.2          select-viewport: Div moved (+0,+6)
+  ~ n23.2          select-group: Div moved (+0,+6)
+  ~ n22.2          select-label: Div moved (+0,+6)
+  ~ n21.2          Text "Fruits" moved (+0,+6)
+  ~ n20.2          select-item: Div #f5f5f5 moved (+0,+6)
+  ~ n19.2          Div moved (+0,+6)
+  ~ n18.2          select-item-text: Text "Apple" moved (+0,+6)
+  ~ n17.2          select-item: Div moved (+0,+6)
+  ~ n16.2          Div moved (+0,+6)
+  ~ n15.2          select-item-text: Text "Banana" moved (+0,+6)
+  ~ n14.2          select-item: Div moved (+0,+6)
+  ~ n13.2          Div moved (+0,+6)
+  ~ n12.2          select-item-text: Text "Blueberry" moved (+0,+6)
+  ~ n11.2          select-item: Div moved (+0,+6)
+  ~ n10.2          Div moved (+0,+6)
+  ~ n9.2           select-item-text: Text "Grapes" moved (+0,+6)
+  ~ n8.2           select-item: Div moved (+0,+6)
+  ~ n7.2           Div moved (+0,+6)
+  ~ n6.2           select-item-text: Text "Pineapple" moved (+0,+6)  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 1  walked 69 (repainted 0)  placed 20  rebuilt 0
+  paint    chunks 24  recorded 0 (layout 0, paint 0)  moved 20  visited 20  gpu signed 8  encoded 0  uploaded 300 B  damage 181076 px in 1 rects  layers 0 (kept 1)  folded 4
+  holds    185 nodes  20 shaped  glyphs 117 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 1 (10.4 MB)  chunks 24 (7.0 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 553 allocations 18.9 MB (553 on this thread, 18.9 MB)
+
+── 04-opening-150ms
+frame 5: clock 0.15s
+  signals  wrote [scroll layout]  read [focus, focus-visible, scroll offset]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.08ms  paint 4.60ms  vsync 0.00ms
+  layout   185 nodes, 20 changed: 0 added, 0 removed, 20 moved, 0 resized, 1 repainted, 0 reordered (largest shift 2px)
+  ~ n25.2          select-content: Div #ffffff moved (+0,+2), repainted
+  ~ n24.2          select-viewport: Div moved (+0,+2)
+  ~ n23.2          select-group: Div moved (+0,+2)
+  ~ n22.2          select-label: Div moved (+0,+2)
+  ~ n21.2          Text "Fruits" moved (+0,+2)
+  ~ n20.2          select-item: Div #f5f5f5 moved (+0,+2)
+  ~ n19.2          Div moved (+0,+2)
+  ~ n18.2          select-item-text: Text "Apple" moved (+0,+2)
+  ~ n17.2          select-item: Div moved (+0,+2)
+  ~ n16.2          Div moved (+0,+2)
+  ~ n15.2          select-item-text: Text "Banana" moved (+0,+2)
+  ~ n14.2          select-item: Div moved (+0,+2)
+  ~ n13.2          Div moved (+0,+2)
+  ~ n12.2          select-item-text: Text "Blueberry" moved (+0,+2)
+  ~ n11.2          select-item: Div moved (+0,+2)
+  ~ n10.2          Div moved (+0,+2)
+  ~ n9.2           select-item-text: Text "Grapes" moved (+0,+2)
+  ~ n8.2           select-item: Div moved (+0,+2)
+  ~ n7.2           Div moved (+0,+2)
+  ~ n6.2           select-item-text: Text "Pineapple" moved (+0,+2)  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 1  walked 69 (repainted 0)  placed 20  rebuilt 0
+  paint    chunks 24  recorded 20 (layout 0, paint 20)  moved 0  visited 20  gpu signed 24 (whole)  encoded 8  uploaded 304 B  damage 181482 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  21 shaped  glyphs 125 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.0 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 734 allocations 18.9 MB (734 on this thread, 18.9 MB)
+
+── 05-opening-300ms
+frame 6: clock 0.3s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.06ms  paint 2.77ms  vsync 0.00ms
+  layout   185 nodes, 0 changed: 0 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 0  walked 70 (repainted 0)  placed 0  rebuilt 0
+  paint    chunks 24  recorded 0 (layout 0, paint 0)  moved 0  visited 0  gpu signed 0  nothing submitted
+  holds    185 nodes  21 shaped  glyphs 126 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.0 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 341 allocations 18.8 MB (341 on this thread, 18.8 MB)
+
+── 06-closing-0ms
+frame 9: clock 0.3s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.08ms  paint 2.84ms  vsync 0.00ms
+  layout   185 nodes, 0 changed: 0 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 0
+  visits   resolved 4  walked 66 (repainted 0)  placed 4  rebuilt 0
+  paint    chunks 16  recorded 0 (layout 0, paint 0)  moved 0  visited 4  gpu signed 0  nothing submitted
+  holds    185 nodes  12 shaped  glyphs 126 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 16 (5.3 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 314 allocations 18.8 MB (314 on this thread, 18.8 MB)
+
+── 07-closing-75ms
+frame 10: clock 0.375s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.08ms  paint 4.40ms  vsync 0.00ms
+  layout   185 nodes, 1 changed: 0 added, 0 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 9
+  visits   resolved 1  walked 69 (repainted 0)  placed 1  rebuilt 0
+  paint    chunks 16  recorded 1 (layout 0, paint 1)  moved 0  visited 1  gpu signed 1  encoded 1  uploaded 44 B  damage 32538 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  15 shaped  glyphs 144 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 16 (5.3 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 423 allocations 18.8 MB (423 on this thread, 18.8 MB)
+
+── 08-closing-150ms
+frame 11: clock 0.45000002s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.10ms  paint 3.54ms  vsync 0.00ms
+  layout   185 nodes, 1 changed: 0 added, 0 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 1  walked 69 (repainted 0)  placed 1  rebuilt 0
+  paint    chunks 16  recorded 1 (layout 0, paint 1)  moved 0  visited 1  gpu signed 1  encoded 1  uploaded 44 B  damage 32912 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  16 shaped  glyphs 145 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 16 (5.3 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 413 allocations 18.8 MB (413 on this thread, 18.8 MB)
+
+── 09-closing-300ms
+frame 12: clock 0.6s
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.06ms  paint 4.21ms  vsync 0.00ms
+  layout   185 nodes, 0 changed: 0 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 0
+  visits   resolved 0  walked 70 (repainted 0)  placed 0  rebuilt 0
+  paint    chunks 16  recorded 0 (layout 0, paint 0)  moved 0  visited 0  gpu signed 0  nothing submitted
+  holds    185 nodes  15 shaped  glyphs 145 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 16 (5.3 KB)  signals 189  computed 54  effects 64  subscriptions 656  heap 30.2 MB live, this frame 303 allocations 18.8 MB (303 on this thread, 18.8 MB)
+
+── 10-open
+frame 14: mouse down -> 0/1/0/0 select-trigger: Div
+  signals  wrote [modality, focus-visible, pressed, signal#93, signal#80, scroll layout, scroll offset, signal#94, focus visible, scroll layout, focus, signal#86, focused, focus within, scroll layout, pressed, signal#93, hovered]  read [signal#80, focus, focus-visible, signal#78, fruit, signal#84, signal#85, signal#92, signal#111, signal#94, signal#98, scroll offset, scroll offset, scroll offset, scroll offset, signal#123, signal#86, signal#128, signal#133, signal#138, signal#143]  effects run 5
+  renders  7 [String>> ← signal#80, select_content ← signal#80, select_item ← signal#86 ×5]  bindings 2
+  time     build 0.00ms  layout 0.01ms  paint 3.77ms  vsync 0.00ms
+  layout   185 nodes, 41 changed: 20 added, 20 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted
+  + n25.4          select-content: Div #ffffff 180x198 at (32,128)
+  + n24.4          select-viewport: Div 178x196 at (33,129)
+  + n23.4          select-group: Div 170x188 at (37,133)
+  + n22.4          select-label: Div 170x28 at (37,133)
+  + n21.4          Text "Fruits" 154x16 at (45,139)
+  + n20.4          select-item: Div #f5f5f5 170x32 at (37,161)
+  + n19.4          Div 14x14 at (185,170)
+  + n18.4          select-item-text: Text "Apple" 38x20 at (45,167)
+  + n17.4          select-item: Div 170x32 at (37,193)
+  + n16.4          Div 14x14 at (185,202)
+  + n15.4          select-item-text: Text "Banana" 49x20 at (45,199)
+  + n14.4          select-item: Div 170x32 at (37,225)
+  + n13.4          Div 14x14 at (185,234)
+  + n12.4          select-item-text: Text "Blueberry" 65x20 at (45,231)
+  + n11.4          select-item: Div 170x32 at (37,257)
+  + n10.4          Div 14x14 at (185,266)
+  + n9.4           select-item-text: Text "Grapes" 48x20 at (45,263)
+  + n8.4           select-item: Div 170x32 at (37,289)
+  + n7.4           Div 14x14 at (185,298)
+  + n6.4           select-item-text: Text "Pineapple" 65x20 at (45,295)
+  - n6.3           select-content: Div #ffffff was 2x2 at (45,105)
+  - n7.3           select-viewport: Div was 8x8 at (46,106)
+  - n8.3           select-group: Div was 0x188 at (50,110)
+  - n9.3           select-label: Div was 16x28 at (50,110)
+  - n10.3          Text "Fruits" was 0x16 at (58,116)
+  - n11.3          select-item: Div was 0x32 at (50,138)
+  - n12.3          Div was 14x14 at (28,147)
+  - n13.3          select-item-text: Text "Apple" was 38x20 at (58,144)
+  - n14.3          select-item: Div was 0x32 at (50,170)
+  - n15.3          Div was 14x14 at (28,179)
+  - n16.3          select-item-text: Text "Banana" was 49x20 at (58,176)
+  - n17.3          select-item: Div was 0x32 at (50,202)
+  - n18.3          Div was 14x14 at (28,211)
+  - n19.3          select-item-text: Text "Blueberry" was 65x20 at (58,208)
+  - n20.3          select-item: Div was 0x32 at (50,234)
+  - n21.3          Div was 14x14 at (28,243)
+  - n22.3          select-item-text: Text "Grapes" was 48x20 at (58,240)
+  - n23.3          select-item: Div was 0x32 at (50,266)
+  - n24.3          Div was 14x14 at (28,275)
+  - n25.3          select-item-text: Text "Pineapple" was 65x20 at (58,272)  calls 180  misses 73  measures 19  placed 23  jobs 0  text shaped 6
+  visits   resolved 55  walked 178 (repainted 0)  placed 211  rebuilt 1
+  paint    chunks 24  recorded 21 (layout 0, paint 1)  moved 0  visited 185  gpu signed 24 (whole)  encoded 9  uploaded 6.6 KB  damage 298557 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  21 shaped  glyphs 145 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.0 KB)  signals 189  computed 54  effects 64  subscriptions 657  heap 30.2 MB live, this frame 1171 allocations 19.1 MB (1171 on this thread, 19.1 MB)
+
+── 11-hover-banana
+frame 15: redraw
+  signals  wrote [pointer, focus, signal#86]  read [focus, focus-visible, signal#123, signal#78, fruit, signal#86, signal#84, signal#128, signal#133, signal#138, signal#143, scroll offset]  effects run 4
+  renders  5 [select_item ← signal#86 ×5]  bindings 0
+  time     build 0.06ms  layout 0.12ms  paint 4.20ms  vsync 0.00ms
+  layout   185 nodes, 4 changed: 0 added, 0 removed, 0 moved, 0 resized, 4 repainted, 0 reordered
+  ~ n20.4          select-item: Div repainted
+  ~ n18.4          select-item-text: Text "Apple" repainted
+  ~ n17.4          select-item: Div #f5f5f5 repainted
+  ~ n15.4          select-item-text: Text "Banana" repainted  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 26  walked 54 (repainted 0)  placed 26  rebuilt 0
+  paint    chunks 24  recorded 4 (layout 0, paint 4)  moved 0  visited 197  gpu signed 24 (whole)  encoded 3  uploaded 424 B  damage 52150 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  20 shaped  glyphs 145 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (7.1 KB)  signals 189  computed 54  effects 64  subscriptions 657  heap 30.2 MB live, this frame 787 allocations 19.0 MB (787 on this thread, 19.0 MB)
+
+── 12-arrow-down
+frame 16: key Named(ArrowDown) -> 0/1/0/0/1 select-content: Div #ffffff
+  signals  wrote [modality, signal#86, focus, focus-visible]  read [focus, focus-visible, signal#123, signal#78, fruit, signal#86, signal#84, signal#128, signal#133, signal#138, signal#143, scroll offset]  effects run 4
+  renders  5 [select_item ← signal#86 ×5]  bindings 0
+  time     build 0.06ms  layout 0.11ms  paint 3.29ms  vsync 0.00ms
+  layout   185 nodes, 4 changed: 0 added, 0 removed, 0 moved, 0 resized, 4 repainted, 0 reordered
+  ~ n17.4          select-item: Div repainted
+  ~ n15.4          select-item-text: Text "Banana" repainted
+  ~ n14.4          select-item: Div #f5f5f5 repainted
+  ~ n12.4          select-item-text: Text "Blueberry" repainted  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 2
+  visits   resolved 26  walked 54 (repainted 0)  placed 26  rebuilt 0
+  paint    chunks 24  recorded 4 (layout 0, paint 4)  moved 0  visited 200  gpu signed 24 (whole)  encoded 3  uploaded 548 B  damage 52150 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    185 nodes  22 shaped  glyphs 157 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (7.1 KB)  signals 189  computed 54  effects 64  subscriptions 657  heap 30.3 MB live, this frame 785 allocations 19.0 MB (785 on this thread, 19.0 MB)
+
+── 13-enter-picks-blueberry
+frame 17: key Named(Enter) -> 0/1/0/0/1 select-content: Div #ffffff
+  signals  wrote [fruit, signal#88, signal#80, focus, signal#86, focused, focus visible, focus within, signal#78, signal#111, signal#115, signal#119, signal#123, signal#128, signal#133, signal#138, signal#143, signal#148, signal#182, signal#186, signal#190, signal#194, signal#199, signal#204, signal#209, signal#214, signal#219, signal#253, signal#257, signal#261, signal#265, signal#270, signal#275, signal#280, signal#285, signal#290, signal#295, signal#299, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#333, signal#337, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#371, signal#375, signal#379, signal#384, signal#389, signal#394, signal#399, signal#404, signal#408, signal#412, signal#417, signal#422, signal#427, signal#432, signal#465, signal#469, signal#473, signal#477, signal#482, signal#487, signal#492, signal#496, signal#500, signal#505, scroll layout, signal#94, hovered]  read [focus, signal#78, fruit, signal#80, focus-visible, timezone, signal#84, signal#85, signal#92, signal#111, signal#98, signal#115, signal#119, signal#123, signal#86, signal#128, signal#133, signal#138, signal#143, signal#148, signal#151, signal#149, signal#155, signal#156, signal#163, signal#182, signal#169, signal#186, signal#190, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214, signal#219, signal#222, signal#220, signal#226, signal#227, signal#234, signal#253, signal#240, signal#257, signal#261, signal#265, signal#228, signal#270, signal#275, signal#280, signal#285, signal#290, signal#295, signal#299, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#333, signal#337, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#371, signal#375, signal#379, signal#384, signal#389, signal#394, signal#399, signal#404, signal#408, signal#412, signal#417, signal#422, signal#427, signal#432, signal#434, signal#438, signal#439, signal#446, signal#465, signal#452, signal#469, signal#473, signal#477, signal#440, signal#482, signal#487, signal#492, signal#496, signal#500, signal#505, scroll offset, scroll offset, scroll offset, scroll offset]  effects run 61
+  renders  71 [app ← fruit, String>> ← fruit, select_value ← fruit, select_content ← signal#80, select_group ← signal#115, select_label ← signal#119, select_item ← fruit ×5, String>> ← signal#148, select_content ← signal#182, select_group ← signal#186, select_label ← signal#190, select_item ← signal#194, … 52 more]  bindings 16
+  time     build 0.61ms  layout 0.53ms  paint 3.44ms  vsync 0.00ms
+  layout   186 nodes, 44 changed: 21 added, 20 removed, 0 moved, 1 resized, 3 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted
+  ~ n5.1           select-value: Text "Blueberry" resized 84x20 -> 65x20, repainted
+  + n6.5           select-content: Div #ffffff 2x2 at (45,105)
+  + n7.5           select-viewport: Div 8x8 at (46,106)
+  + n8.5           select-group: Div 0x188 at (50,110)
+  + n9.5           select-label: Div 16x28 at (50,110)
+  + n10.5          Text "Fruits" 0x16 at (58,116)
+  + n11.5          select-item: Div 0x32 at (50,138)
+  + n12.5          Div 14x14 at (28,147)
+  + n13.5          select-item-text: Text "Apple" 38x20 at (58,144)
+  + n14.5          select-item: Div 0x32 at (50,170)
+  + n15.5          Div 14x14 at (28,179)
+  + n16.5          select-item-text: Text "Banana" 49x20 at (58,176)
+  + n17.5          select-item: Div 0x32 at (50,202)
+  + n18.5          Div 14x14 at (28,211)
+  + n19.5          Icon check 16x16 at (27,210)
+  + n20.5          select-item-text: Text "Blueberry" 65x20 at (58,208)
+  + n21.5          select-item: Div 0x32 at (50,234)
+  + n22.5          Div 14x14 at (28,243)
+  + n23.5          select-item-text: Text "Grapes" 48x20 at (58,240)
+  + n24.5          select-item: Div 0x32 at (50,266)
+  + n25.5          Div 14x14 at (28,275)
+  + n185.1         select-item-text: Text "Pineapple" 65x20 at (58,272)
+  ~ n184.1         Text "Fruit: blueberry. Timezo…" repainted
+  - n25.4          select-content: Div #ffffff was 180x198 at (32,128)
+  - n24.4          select-viewport: Div was 178x196 at (33,129)
+  - n23.4          select-group: Div was 170x188 at (37,133)
+  - n22.4          select-label: Div was 170x28 at (37,133)
+  - n21.4          Text "Fruits" was 154x16 at (45,139)
+  - n20.4          select-item: Div was 170x32 at (37,161)
+  - n19.4          Div was 14x14 at (185,170)
+  - n18.4          select-item-text: Text "Apple" was 38x20 at (45,167)
+  - n17.4          select-item: Div was 170x32 at (37,193)
+  - n16.4          Div was 14x14 at (185,202)
+  - n15.4          select-item-text: Text "Banana" was 49x20 at (45,199)
+  - n14.4          select-item: Div #f5f5f5 was 170x32 at (37,225)
+  - n13.4          Div was 14x14 at (185,234)
+  - n12.4          select-item-text: Text "Blueberry" was 65x20 at (45,231)
+  - n11.4          select-item: Div was 170x32 at (37,257)
+  - n10.4          Div was 14x14 at (185,266)
+  - n9.4           select-item-text: Text "Grapes" was 48x20 at (45,263)
+  - n8.4           select-item: Div was 170x32 at (37,289)
+  - n7.4           Div was 14x14 at (185,298)
+  - n6.4           select-item-text: Text "Pineapple" was 65x20 at (45,295)  calls 128  misses 61  measures 19  placed 15  jobs 0  text shaped 1
+  visits   resolved 188  walked 66 (repainted 0)  placed 190  rebuilt 1
+  paint    chunks 16  recorded 24 (layout 1, paint 2)  moved 0  visited 186  gpu signed 16 (whole)  encoded 3  uploaded 1.8 KB  damage 339465 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  21 shaped  glyphs 167 (4.2 MB)  icons 1 (1.0 MB)  images 0 (0 B)  paths 1 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 758  heap 30.3 MB live, this frame 3429 allocations 20.5 MB (3429 on this thread, 20.5 MB)
+
+── 14-reopen-highlights-the-chosen
+frame 19: redraw
+  signals  wrote []  read [focus, focus-visible]  effects run 0
+  renders  0 []  bindings 0
+  time     build 0.00ms  layout 0.04ms  paint 2.34ms  vsync 0.00ms
+  layout   186 nodes, 0 changed: 0 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 0
+  visits   resolved 0  walked 70 (repainted 0)  placed 0  rebuilt 0
+  paint    chunks 25  recorded 0 (layout 0, paint 0)  moved 0  visited 0  gpu signed 0  nothing submitted
+  holds    186 nodes  21 shaped  glyphs 178 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 30.4 MB live, this frame 339 allocations 18.8 MB (339 on this thread, 18.8 MB)
+
+── 15-typeahead-p
+frame 20: key Character("p") -> 0/1/0/0/1 select-content: Div #ffffff
+  signals  wrote [modality, typeahead, signal#90, signal#86, focus, focus-visible]  read [focus, focus-visible, signal#123, signal#78, fruit, signal#86, signal#84, signal#128, signal#133, signal#138, signal#143, scroll offset]  effects run 4
+  renders  5 [select_item ← signal#86 ×5]  bindings 0
+  time     build 0.06ms  layout 0.12ms  paint 4.99ms  vsync 0.00ms
+  layout   186 nodes, 4 changed: 0 added, 0 removed, 0 moved, 0 resized, 4 repainted, 0 reordered
+  ~ n15.6          select-item: Div repainted
+  ~ n12.6          select-item-text: Text "Blueberry" repainted
+  ~ n8.6           select-item: Div #f5f5f5 repainted
+  ~ n6.6           select-item-text: Text "Pineapple" repainted  calls 0  misses 0  measures 0  placed 0  jobs 0  text shaped 1
+  visits   resolved 27  walked 54 (repainted 0)  placed 27  rebuilt 0
+  paint    chunks 25  recorded 4 (layout 0, paint 4)  moved 0  visited 204  gpu signed 25 (whole)  encoded 3  uploaded 836 B  damage 55650 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  20 shaped  glyphs 179 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 26 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 30.4 MB live, this frame 821 allocations 19.0 MB (821 on this thread, 19.0 MB)
+
+── 16-escape-closes
+frame 21: Escape -> Close 0/1/0/0/1 select-content: Div #ffffff
+  signals  wrote [signal#80, signal#90, typeahead, focus, signal#86, focused, focus visible, focus within, scroll layout, signal#94, hovered]  read [focus, signal#80, focus-visible, signal#78, fruit, signal#84, signal#85, signal#92, signal#111, signal#98, signal#123, signal#86, signal#128, signal#133, signal#138, signal#143, scroll offset, scroll offset, scroll offset, scroll offset]  effects run 5
+  renders  7 [String>> ← signal#80, select_content ← signal#80, select_item ← signal#86 ×5]  bindings 2
+  time     build 0.08ms  layout 0.29ms  paint 3.31ms  vsync 0.00ms
+  layout   186 nodes, 43 changed: 21 added, 21 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted
+  + n6.7           select-content: Div #ffffff 2x2 at (45,105)
+  + n7.7           select-viewport: Div 8x8 at (46,106)
+  + n8.7           select-group: Div 0x188 at (50,110)
+  + n9.7           select-label: Div 16x28 at (50,110)
+  + n10.7          Text "Fruits" 0x16 at (58,116)
+  + n11.7          select-item: Div 0x32 at (50,138)
+  + n12.7          Div 14x14 at (28,147)
+  + n13.7          select-item-text: Text "Apple" 38x20 at (58,144)
+  + n14.7          select-item: Div 0x32 at (50,170)
+  + n15.7          Div 14x14 at (28,179)
+  + n16.7          select-item-text: Text "Banana" 49x20 at (58,176)
+  + n17.7          select-item: Div 0x32 at (50,202)
+  + n18.7          Div 14x14 at (28,211)
+  + n19.7          Icon check 16x16 at (27,210)
+  + n20.7          select-item-text: Text "Blueberry" 65x20 at (58,208)
+  + n21.7          select-item: Div 0x32 at (50,234)
+  + n22.7          Div 14x14 at (28,243)
+  + n23.7          select-item-text: Text "Grapes" 48x20 at (58,240)
+  + n24.7          select-item: Div 0x32 at (50,266)
+  + n25.7          Div 14x14 at (28,275)
+  + n185.3         select-item-text: Text "Pineapple" 65x20 at (58,272)
+  - n185.2         select-content: Div #ffffff was 180x198 at (32,128)
+  - n25.6          select-viewport: Div was 178x196 at (33,129)
+  - n24.6          select-group: Div was 170x188 at (37,133)
+  - n23.6          select-label: Div was 170x28 at (37,133)
+  - n22.6          Text "Fruits" was 154x16 at (45,139)
+  - n21.6          select-item: Div was 170x32 at (37,161)
+  - n20.6          Div was 14x14 at (185,170)
+  - n19.6          select-item-text: Text "Apple" was 38x20 at (45,167)
+  - n18.6          select-item: Div was 170x32 at (37,193)
+  - n17.6          Div was 14x14 at (185,202)
+  - n16.6          select-item-text: Text "Banana" was 49x20 at (45,199)
+  - n15.6          select-item: Div was 170x32 at (37,225)
+  - n14.6          Div was 14x14 at (185,234)
+  - n13.6          Icon check was 16x16 at (184,233)
+  - n12.6          select-item-text: Text "Blueberry" was 65x20 at (45,231)
+  - n11.6          select-item: Div was 170x32 at (37,257)
+  - n10.6          Div was 14x14 at (185,266)
+  - n9.6           select-item-text: Text "Grapes" was 48x20 at (45,263)
+  - n8.6           select-item: Div #f5f5f5 was 170x32 at (37,289)
+  - n7.6           Div was 14x14 at (185,298)
+  - n6.6           select-item-text: Text "Pineapple" was 65x20 at (45,295)  calls 125  misses 56  measures 16  placed 15  jobs 0  text shaped 1
+  visits   resolved 30  walked 124 (repainted 0)  placed 186  rebuilt 1
+  paint    chunks 16  recorded 22 (layout 0, paint 1)  moved 0  visited 186  gpu signed 16 (whole)  encoded 1  uploaded 492 B  damage 298557 px in 1 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  21 shaped  glyphs 179 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 758  heap 30.4 MB live, this frame 1526 allocations 19.7 MB (1526 on this thread, 19.7 MB)
+
+── 17-small-open
+frame 22: mouse down -> 0/1/3/1/0 select-trigger: Div
+  signals  wrote [modality, pointer, hovered, hovered, focus, focus-visible, pressed, signal#447, signal#434, scroll layout, scroll offset, signal#448, focused, focus visible, focus within, focused, focus within, scroll layout, focus, signal#440, focused, focus within, scroll layout, pressed, signal#447, hovered]  read [focus, signal#434, focus-visible, signal#432, timezone, signal#438, signal#439, signal#446, signal#465, signal#448, signal#452, scroll offset, scroll offset, scroll offset, scroll offset, signal#477, signal#440, signal#482, signal#487, signal#500, signal#505]  effects run 9
+  renders  7 [String>> ← signal#434, select_content ← signal#434, select_item ← signal#440 ×5]  bindings 2
+  time     build 0.00ms  layout 0.01ms  paint 5.12ms  vsync 0.00ms
+  layout   186 nodes, 51 changed: 25 added, 25 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n4.1           select-trigger: Div repainted
+  + n182.2         select-content: Div #ffffff 280x235 at (32,336)
+  + n181.2         select-viewport: Div 278x233 at (33,337)
+  + n180.2         select-group: Div 270x124 at (37,341)
+  + n179.2         select-label: Div 270x28 at (37,341)
+  + n178.2         Text "North America" 254x16 at (45,347)
+  + n177.2         select-item: Div #f5f5f5 270x32 at (37,369)
+  + n176.2         Div 14x14 at (285,378)
+  + n175.2         Icon check 16x16 at (284,377)
+  + n174.2         select-item-text: Text "Eastern Standard Time (E…" 191x20 at (45,375)
+  + n173.2         select-item: Div 270x32 at (37,401)
+  + n172.2         Div 14x14 at (285,410)
+  + n171.2         select-item-text: Text "Central Standard Time (C…" 191x20 at (45,407)
+  + n170.2         select-item: Div 270x32 at (37,433)
+  + n169.2         Div 14x14 at (285,442)
+  + n168.2         select-item-text: Text "Pacific Standard Time (P…" 186x20 at (45,439)
+  + n167.2         select-separator: Div #e5e5e5 278x1 at (33,469)
+  + n166.2         select-group: Div 270x92 at (37,474)
+  + n165.2         select-label: Div 270x28 at (37,474)
+  + n164.2         Text "Europe & Africa" 254x16 at (45,480)
+  + n163.2         select-item: Div 270x32 at (37,502)
+  + n162.2         Div 14x14 at (285,511)
+  + n161.2         select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (45,508)
+  + n160.2         select-item: Div 270x32 at (37,534)
+  + n159.2         Div 14x14 at (285,543)
+  + n158.2         select-item-text: Text "Central European Time (C…" 193x20 at (45,540)
+  - n158.1         select-content: Div #ffffff was 2x2 at (45,315)
+  - n159.1         select-viewport: Div was 8x8 at (46,316)
+  - n160.1         select-group: Div was 0x124 at (50,320)
+  - n161.1         select-label: Div was 16x28 at (50,320)
+  - n162.1         Text "North America" was 0x16 at (58,326)
+  - n163.1         select-item: Div was 0x32 at (50,348)
+  - n164.1         Div was 14x14 at (28,357)
+  - n165.1         Icon check was 16x16 at (27,356)
+  - n166.1         select-item-text: Text "Eastern Standard Time (E…" was 191x20 at (58,354)
+  - n167.1         select-item: Div was 0x32 at (50,380)
+  - n168.1         Div was 14x14 at (28,389)
+  - n169.1         select-item-text: Text "Central Standard Time (C…" was 191x20 at (58,386)
+  - n170.1         select-item: Div was 0x32 at (50,412)
+  - n171.1         Div was 14x14 at (28,421)
+  - n172.1         select-item-text: Text "Pacific Standard Time (P…" was 186x20 at (58,418)
+  - n173.1         select-separator: Div #e5e5e5 was 8x1 at (46,448)
+  - n174.1         select-group: Div was 0x92 at (50,453)
+  - n175.1         select-label: Div was 16x28 at (50,453)
+  - n176.1         Text "Europe & Africa" was 0x16 at (58,459)
+  - n177.1         select-item: Div was 0x32 at (50,481)
+  - n178.1         Div was 14x14 at (28,490)
+  - n179.1         select-item-text: Text "Greenwich Mean Time (GMT…" was 195x20 at (58,487)
+  - n180.1         select-item: Div was 0x32 at (50,513)
+  - n181.1         Div was 14x14 at (28,522)
+  - n182.1         select-item-text: Text "Central European Time (C…" was 193x20 at (58,519)  calls 217  misses 93  measures 21  placed 29  jobs 0  text shaped 8
+  visits   resolved 63  walked 175 (repainted 0)  placed 214  rebuilt 1
+  paint    chunks 27  recorded 26 (layout 0, paint 1)  moved 0  visited 186  gpu signed 27 (whole)  encoded 12  uploaded 6.4 KB  damage 351297 px in 3 rects  layers 1 (kept 0)  folded 4
+  holds    186 nodes  28 shaped  glyphs 226 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 1 (9.7 MB)  chunks 27 (10.9 KB)  signals 189  computed 54  effects 64  subscriptions 760  heap 30.6 MB live, this frame 1560 allocations 19.1 MB (1560 on this thread, 19.1 MB)
+
+── 18-picked-gmt
+frame 23: click (143,518) -> 0/1/3/1/0/1/1/2/1 select-item: Div #f5f5f5
+  signals  wrote [pointer, focus, signal#440, scroll layout, timezone, signal#442, signal#434, focus, signal#440, focused, focus within, signal#78, signal#111, signal#115, signal#119, signal#123, signal#128, signal#133, signal#138, signal#143, signal#148, signal#182, signal#186, signal#190, signal#194, signal#199, signal#204, signal#209, signal#214, signal#219, signal#253, signal#257, signal#261, signal#265, signal#270, signal#275, signal#280, signal#285, signal#290, signal#295, signal#299, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#333, signal#337, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#371, signal#375, signal#379, signal#384, signal#389, signal#394, signal#399, signal#404, signal#408, signal#412, signal#417, signal#422, signal#427, signal#432, signal#465, signal#469, signal#473, signal#477, signal#482, signal#487, signal#492, signal#496, signal#500, signal#505, scroll layout, signal#448]  read [focus, focus-visible, signal#477, signal#432, timezone, signal#440, signal#438, signal#482, signal#487, signal#500, signal#505, scroll offset, signal#434, fruit, signal#78, signal#80, signal#84, signal#85, signal#92, signal#111, signal#98, signal#115, signal#119, signal#123, signal#86, signal#128, signal#133, signal#138, signal#143, signal#148, signal#151, signal#149, signal#155, signal#156, signal#163, signal#182, signal#169, signal#186, signal#190, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214, signal#219, signal#222, signal#220, signal#226, signal#227, signal#234, signal#253, signal#240, signal#257, signal#261, signal#265, signal#228, signal#270, signal#275, signal#280, signal#285, signal#290, signal#295, signal#299, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#333, signal#337, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#371, signal#375, signal#379, signal#384, signal#389, signal#394, signal#399, signal#404, signal#408, signal#412, signal#417, signal#422, signal#427, signal#439, signal#446, signal#465, signal#452, signal#469, signal#473, signal#492, signal#496, scroll offset, scroll offset, scroll offset]  effects run 65
+  renders  76 [select_item ← signal#440 ×5, app ← timezone, String>> ← signal#78, select_value ← signal#78, select_content ← signal#111, select_group ← signal#115, select_label ← signal#119, select_item ← signal#78 ×5, String>> ← signal#148, select_content ← signal#182, select_group ← signal#186, select_label ← signal#190, … 53 more]  bindings 16
+  time     build 0.44ms  layout 0.46ms  paint 4.56ms  vsync 0.00ms
+  layout   186 nodes, 52 changed: 25 added, 25 removed, 0 moved, 1 resized, 2 repainted, 0 reordered
+  ~ n157.1         select-value: Text "Greenwich Mean Time (GMT…" resized 191x20 -> 195x20, repainted
+  + n158.3         select-content: Div #ffffff 2x2 at (45,315)
+  + n159.3         select-viewport: Div 8x8 at (46,316)
+  + n160.3         select-group: Div 0x124 at (50,320)
+  + n161.3         select-label: Div 16x28 at (50,320)
+  + n162.3         Text "North America" 0x16 at (58,326)
+  + n163.3         select-item: Div 0x32 at (50,348)
+  + n164.3         Div 14x14 at (28,357)
+  + n165.3         select-item-text: Text "Eastern Standard Time (E…" 191x20 at (58,354)
+  + n166.3         select-item: Div 0x32 at (50,380)
+  + n167.3         Div 14x14 at (28,389)
+  + n168.3         select-item-text: Text "Central Standard Time (C…" 191x20 at (58,386)
+  + n169.3         select-item: Div 0x32 at (50,412)
+  + n170.3         Div 14x14 at (28,421)
+  + n171.3         select-item-text: Text "Pacific Standard Time (P…" 186x20 at (58,418)
+  + n172.3         select-separator: Div #e5e5e5 8x1 at (46,448)
+  + n173.3         select-group: Div 0x92 at (50,453)
+  + n174.3         select-label: Div 16x28 at (50,453)
+  + n175.3         Text "Europe & Africa" 0x16 at (58,459)
+  + n176.3         select-item: Div 0x32 at (50,481)
+  + n177.3         Div 14x14 at (28,490)
+  + n178.3         Icon check 16x16 at (27,489)
+  + n179.3         select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (58,487)
+  + n180.3         select-item: Div 0x32 at (50,513)
+  + n181.3         Div 14x14 at (28,522)
+  + n182.3         select-item-text: Text "Central European Time (C…" 193x20 at (58,519)
+  ~ n184.1         Text "Fruit: blueberry. Timezo…" repainted
+  - n182.2         select-content: Div #ffffff was 280x235 at (32,336)
+  - n181.2         select-viewport: Div was 278x233 at (33,337)
+  - n180.2         select-group: Div was 270x124 at (37,341)
+  - n179.2         select-label: Div was 270x28 at (37,341)
+  - n178.2         Text "North America" was 254x16 at (45,347)
+  - n177.2         select-item: Div was 270x32 at (37,369)
+  - n176.2         Div was 14x14 at (285,378)
+  - n175.2         Icon check was 16x16 at (284,377)
+  - n174.2         select-item-text: Text "Eastern Standard Time (E…" was 191x20 at (45,375)
+  - n173.2         select-item: Div was 270x32 at (37,401)
+  - n172.2         Div was 14x14 at (285,410)
+  - n171.2         select-item-text: Text "Central Standard Time (C…" was 191x20 at (45,407)
+  - n170.2         select-item: Div was 270x32 at (37,433)
+  - n169.2         Div was 14x14 at (285,442)
+  - n168.2         select-item-text: Text "Pacific Standard Time (P…" was 186x20 at (45,439)
+  - n167.2         select-separator: Div #e5e5e5 was 278x1 at (33,469)
+  - n166.2         select-group: Div was 270x92 at (37,474)
+  - n165.2         select-label: Div was 270x28 at (37,474)
+  - n164.2         Text "Europe & Africa" was 254x16 at (45,480)
+  - n163.2         select-item: Div #f5f5f5 was 270x32 at (37,502)
+  - n162.2         Div was 14x14 at (285,511)
+  - n161.2         select-item-text: Text "Greenwich Mean Time (GMT…" was 195x20 at (45,508)
+  - n160.2         select-item: Div was 270x32 at (37,534)
+  - n159.2         Div was 14x14 at (285,543)
+  - n158.2         select-item-text: Text "Central European Time (C…" was 193x20 at (45,540)  calls 148  misses 72  measures 21  placed 18  jobs 0  text shaped 2
+  visits   resolved 216  walked 119 (repainted 0)  placed 218  rebuilt 1
+  paint    chunks 16  recorded 27 (layout 1, paint 1)  moved 0  visited 186  gpu signed 16 (whole)  encoded 2  uploaded 1.0 KB  damage 350974 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  23 shaped  glyphs 228 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 27 (10.8 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 30.5 MB live, this frame 2964 allocations 20.4 MB (2964 on this thread, 20.4 MB)
+
+── 19-pick-then-click
+frame 26: mouse down -> 0/1/1/0 select-trigger: Div
+  signals  wrote [pointer, hovered, hovered, focus, pressed, signal#164, signal#151, scroll layout, scroll offset, signal#165, focused, focus within, focused, focus within, scroll layout, focus, signal#157, focused, focus within, scroll layout, pressed, signal#164, hovered]  read [focus, signal#151, focus-visible, signal#149, signal#148, signal#155, signal#156, signal#163, signal#182, signal#165, signal#169, scroll offset, scroll offset, scroll offset, scroll offset, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214]  effects run 9
+  renders  7 [String>> ← signal#151, select_content ← signal#151, select_item ← signal#157 ×5]  bindings 0
+  time     build 0.00ms  layout 0.01ms  paint 3.64ms  vsync 0.00ms
+  layout   186 nodes, 40 changed: 20 added, 20 removed, 0 moved, 0 resized, 0 repainted, 0 reordered
+  + n49.2          select-content: Div #ffffff 180x198 at (32,188)
+  + n48.2          select-viewport: Div 178x196 at (33,189)
+  + n47.2          select-group: Div 170x188 at (37,193)
+  + n46.2          select-label: Div 170x28 at (37,193)
+  + n45.2          Text "Fruits" 154x16 at (45,199)
+  + n44.2          select-item: Div #f5f5f5 170x32 at (37,221)
+  + n43.2          Div 14x14 at (185,230)
+  + n42.2          select-item-text: Text "Apple" 38x20 at (45,227)
+  + n41.2          select-item: Div 170x32 at (37,253)
+  + n40.2          Div 14x14 at (185,262)
+  + n39.2          select-item-text: Text "Banana" 49x20 at (45,259)
+  + n38.2          select-item: Div 170x32 at (37,285)
+  + n37.2          Div 14x14 at (185,294)
+  + n36.2          select-item-text: Text "Blueberry" 65x20 at (45,291)
+  + n35.2          select-item: Div 170x32 at (37,317)
+  + n34.2          Div 14x14 at (185,326)
+  + n33.2          select-item-text: Text "Grapes" 48x20 at (45,323)
+  + n32.2          select-item: Div 170x32 at (37,349)
+  + n31.2          Div 14x14 at (185,358)
+  + n30.2          select-item-text: Text "Pineapple" 65x20 at (45,355)
+  - n30.1          select-content: Div #ffffff was 2x2 at (45,165)
+  - n31.1          select-viewport: Div was 8x8 at (46,166)
+  - n32.1          select-group: Div was 0x188 at (50,170)
+  - n33.1          select-label: Div was 16x28 at (50,170)
+  - n34.1          Text "Fruits" was 0x16 at (58,176)
+  - n35.1          select-item: Div was 0x32 at (50,198)
+  - n36.1          Div was 14x14 at (28,207)
+  - n37.1          select-item-text: Text "Apple" was 38x20 at (58,204)
+  - n38.1          select-item: Div was 0x32 at (50,230)
+  - n39.1          Div was 14x14 at (28,239)
+  - n40.1          select-item-text: Text "Banana" was 49x20 at (58,236)
+  - n41.1          select-item: Div was 0x32 at (50,262)
+  - n42.1          Div was 14x14 at (28,271)
+  - n43.1          select-item-text: Text "Blueberry" was 65x20 at (58,268)
+  - n44.1          select-item: Div was 0x32 at (50,294)
+  - n45.1          Div was 14x14 at (28,303)
+  - n46.1          select-item-text: Text "Grapes" was 48x20 at (58,300)
+  - n47.1          select-item: Div was 0x32 at (50,326)
+  - n48.1          Div was 14x14 at (28,335)
+  - n49.1          select-item-text: Text "Pineapple" was 65x20 at (58,332)  calls 180  misses 73  measures 19  placed 23  jobs 0  text shaped 0
+  visits   resolved 55  walked 178 (repainted 0)  placed 212  rebuilt 1
+  paint    chunks 24  recorded 20 (layout 0, paint 0)  moved 0  visited 186  gpu signed 24 (whole)  encoded 8  uploaded 5.4 KB  damage 183605 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  12 shaped  glyphs 237 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.2 KB)  signals 189  computed 54  effects 64  subscriptions 760  heap 30.5 MB live, this frame 1114 allocations 19.1 MB (1114 on this thread, 19.1 MB)
+
+── 20-multiple-open
+frame 28: mouse down -> 0/1/1/0 select-trigger: Div
+  signals  wrote [modality, focus-visible, pressed, signal#164, signal#151, scroll layout, scroll offset, signal#165, focus visible, scroll layout, focus, signal#157, focused, focus within, scroll layout, pressed, signal#164, hovered]  read [signal#151, focus, focus-visible, signal#149, signal#148, signal#155, signal#156, signal#163, signal#182, signal#165, signal#169, scroll offset, scroll offset, scroll offset, scroll offset, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214]  effects run 5
+  renders  7 [String>> ← signal#151, select_content ← signal#151, select_item ← signal#157 ×5]  bindings 2
+  time     build 0.00ms  layout 0.01ms  paint 4.41ms  vsync 0.00ms
+  layout   186 nodes, 41 changed: 20 added, 20 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n28.1          select-trigger: Div repainted
+  + n49.4          select-content: Div #ffffff 180x198 at (32,188)
+  + n48.4          select-viewport: Div 178x196 at (33,189)
+  + n47.4          select-group: Div 170x188 at (37,193)
+  + n46.4          select-label: Div 170x28 at (37,193)
+  + n45.4          Text "Fruits" 154x16 at (45,199)
+  + n44.4          select-item: Div #f5f5f5 170x32 at (37,221)
+  + n43.4          Div 14x14 at (185,230)
+  + n42.4          select-item-text: Text "Apple" 38x20 at (45,227)
+  + n41.4          select-item: Div 170x32 at (37,253)
+  + n40.4          Div 14x14 at (185,262)
+  + n39.4          select-item-text: Text "Banana" 49x20 at (45,259)
+  + n38.4          select-item: Div 170x32 at (37,285)
+  + n37.4          Div 14x14 at (185,294)
+  + n36.4          select-item-text: Text "Blueberry" 65x20 at (45,291)
+  + n35.4          select-item: Div 170x32 at (37,317)
+  + n34.4          Div 14x14 at (185,326)
+  + n33.4          select-item-text: Text "Grapes" 48x20 at (45,323)
+  + n32.4          select-item: Div 170x32 at (37,349)
+  + n31.4          Div 14x14 at (185,358)
+  + n30.4          select-item-text: Text "Pineapple" 65x20 at (45,355)
+  - n30.3          select-content: Div #ffffff was 2x2 at (45,165)
+  - n31.3          select-viewport: Div was 8x8 at (46,166)
+  - n32.3          select-group: Div was 0x188 at (50,170)
+  - n33.3          select-label: Div was 16x28 at (50,170)
+  - n34.3          Text "Fruits" was 0x16 at (58,176)
+  - n35.3          select-item: Div was 0x32 at (50,198)
+  - n36.3          Div was 14x14 at (28,207)
+  - n37.3          select-item-text: Text "Apple" was 38x20 at (58,204)
+  - n38.3          select-item: Div was 0x32 at (50,230)
+  - n39.3          Div was 14x14 at (28,239)
+  - n40.3          select-item-text: Text "Banana" was 49x20 at (58,236)
+  - n41.3          select-item: Div was 0x32 at (50,262)
+  - n42.3          Div was 14x14 at (28,271)
+  - n43.3          select-item-text: Text "Blueberry" was 65x20 at (58,268)
+  - n44.3          select-item: Div was 0x32 at (50,294)
+  - n45.3          Div was 14x14 at (28,303)
+  - n46.3          select-item-text: Text "Grapes" was 48x20 at (58,300)
+  - n47.3          select-item: Div was 0x32 at (50,326)
+  - n48.3          Div was 14x14 at (28,335)
+  - n49.3          select-item-text: Text "Pineapple" was 65x20 at (58,332)  calls 180  misses 73  measures 19  placed 23  jobs 0  text shaped 0
+  visits   resolved 55  walked 178 (repainted 0)  placed 212  rebuilt 1
+  paint    chunks 24  recorded 21 (layout 0, paint 1)  moved 0  visited 186  gpu signed 24 (whole)  encoded 9  uploaded 7.7 KB  damage 200153 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    186 nodes  20 shaped  glyphs 237 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (7.2 KB)  signals 189  computed 54  effects 64  subscriptions 760  heap 30.7 MB live, this frame 1135 allocations 19.1 MB (1135 on this thread, 19.1 MB)
+
+── 21-apple-and-grapes--still-open
+frame 29: click (64,237) -> 0/1/1/0/1/1/0/1 select-item: Div #f5f5f5; click (69,333) -> 0/1/1/0/1/1/0/4 select-item: Div #f5f5f5
+  signals  wrote [pointer, signal#149, pointer, focus, signal#157, focus, signal#157, signal#149]  read [focus, signal#149, focus-visible, signal#151, signal#148, signal#155, signal#156, signal#163, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214, scroll offset]  effects run 8
+  renders  19 [String>> ← signal#149, select_value ← signal#149, select_item ← signal#149 ×5, select_item ← signal#157 ×5, String>> ← signal#149, select_value ← signal#149, select_item ← signal#149 ×5]  bindings 0
+  time     build 0.04ms  layout 0.14ms  paint 4.11ms  vsync 0.00ms
+  layout   188 nodes, 7 changed: 2 added, 0 removed, 0 moved, 1 resized, 5 repainted, 0 reordered
+  ~ n29.1          select-value: Text "Apple, Grapes" resized 84x20 -> 94x20, repainted
+  ~ n44.4          select-item: Div repainted
+  + n186.1         Icon check 16x16 at (184,229)
+  ~ n42.4          select-item-text: Text "Apple" repainted
+  ~ n35.4          select-item: Div #f5f5f5 repainted
+  + n187.1         Icon check 16x16 at (184,325)
+  ~ n33.4          select-item-text: Text "Grapes" repainted  calls 224  misses 70  measures 4  placed 42  jobs 0  text shaped 2
+  visits   resolved 86  walked 162 (repainted 0)  placed 90  rebuilt 2
+  paint    chunks 26  recorded 7 (layout 1, paint 4)  moved 0  visited 188  gpu signed 26 (whole)  encoded 6  uploaded 896 B  damage 81088 px in 3 rects  layers 0 (kept 0)  folded 4
+  holds    188 nodes  20 shaped  glyphs 240 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 27 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 30.7 MB live, this frame 1176 allocations 19.1 MB (1176 on this thread, 19.1 MB)
+
+── 22-multiple-shows-both
+frame 30: Escape -> Close 0/1/1/0/1 select-content: Div #ffffff
+  signals  wrote [modality, signal#151, focus, focus-visible, signal#157, focused, focus visible, focus within, scroll layout, signal#165]  read [focus, signal#151, focus-visible, signal#149, signal#148, signal#155, signal#156, signal#163, signal#182, signal#169, signal#194, signal#157, signal#199, signal#204, signal#209, signal#214, scroll offset, scroll offset, scroll offset, scroll offset]  effects run 5
+  renders  7 [String>> ← signal#151, select_content ← signal#151, select_item ← signal#157 ×5]  bindings 2
+  time     build 0.08ms  layout 0.32ms  paint 4.23ms  vsync 0.00ms
+  layout   188 nodes, 45 changed: 22 added, 22 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n28.1          select-trigger: Div repainted
+  + n30.5          select-content: Div #ffffff 2x2 at (45,165)
+  + n31.5          select-viewport: Div 8x8 at (46,166)
+  + n32.5          select-group: Div 0x188 at (50,170)
+  + n33.5          select-label: Div 16x28 at (50,170)
+  + n187.2         Text "Fruits" 0x16 at (58,176)
+  + n34.5          select-item: Div 0x32 at (50,198)
+  + n35.5          Div 14x14 at (28,207)
+  + n36.5          Icon check 16x16 at (27,206)
+  + n37.5          select-item-text: Text "Apple" 38x20 at (58,204)
+  + n38.5          select-item: Div 0x32 at (50,230)
+  + n39.5          Div 14x14 at (28,239)
+  + n40.5          select-item-text: Text "Banana" 49x20 at (58,236)
+  + n41.5          select-item: Div 0x32 at (50,262)
+  + n42.5          Div 14x14 at (28,271)
+  + n186.2         select-item-text: Text "Blueberry" 65x20 at (58,268)
+  + n43.5          select-item: Div 0x32 at (50,294)
+  + n44.5          Div 14x14 at (28,303)
+  + n45.5          Icon check 16x16 at (27,302)
+  + n46.5          select-item-text: Text "Grapes" 48x20 at (58,300)
+  + n47.5          select-item: Div 0x32 at (50,326)
+  + n48.5          Div 14x14 at (28,335)
+  + n49.5          select-item-text: Text "Pineapple" 65x20 at (58,332)
+  - n49.4          select-content: Div #ffffff was 180x198 at (32,188)
+  - n48.4          select-viewport: Div was 178x196 at (33,189)
+  - n47.4          select-group: Div was 170x188 at (37,193)
+  - n46.4          select-label: Div was 170x28 at (37,193)
+  - n45.4          Text "Fruits" was 154x16 at (45,199)
+  - n44.4          select-item: Div was 170x32 at (37,221)
+  - n43.4          Div was 14x14 at (185,230)
+  - n186.1         Icon check was 16x16 at (184,229)
+  - n42.4          select-item-text: Text "Apple" was 38x20 at (45,227)
+  - n41.4          select-item: Div was 170x32 at (37,253)
+  - n40.4          Div was 14x14 at (185,262)
+  - n39.4          select-item-text: Text "Banana" was 49x20 at (45,259)
+  - n38.4          select-item: Div was 170x32 at (37,285)
+  - n37.4          Div was 14x14 at (185,294)
+  - n36.4          select-item-text: Text "Blueberry" was 65x20 at (45,291)
+  - n35.4          select-item: Div #f5f5f5 was 170x32 at (37,317)
+  - n34.4          Div was 14x14 at (185,326)
+  - n187.1         Icon check was 16x16 at (184,325)
+  - n33.4          select-item-text: Text "Grapes" was 48x20 at (45,323)
+  - n32.4          select-item: Div was 170x32 at (37,349)
+  - n31.4          Div was 14x14 at (185,358)
+  - n30.4          select-item-text: Text "Pineapple" was 65x20 at (45,355)  calls 127  misses 58  measures 16  placed 16  jobs 0  text shaped 2
+  visits   resolved 31  walked 124 (repainted 0)  placed 188  rebuilt 1
+  paint    chunks 16  recorded 23 (layout 0, paint 1)  moved 0  visited 188  gpu signed 16 (whole)  encoded 1  uploaded 536 B  damage 200153 px in 2 rects  layers 0 (kept 0)  folded 4
+  holds    188 nodes  22 shaped  glyphs 244 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 26 (7.3 KB)  signals 189  computed 54  effects 64  subscriptions 758  heap 30.7 MB live, this frame 1500 allocations 19.6 MB (1500 on this thread, 19.6 MB)
+
+── 23-scrollable-open
+frame 31: mouse down -> 0/1/2/0 select-trigger: Div
+  signals  wrote [modality, pointer, hovered, focus, focus-visible, pressed, signal#235, signal#222, scroll layout, scroll offset, signal#236, focused, focus visible, focus within, focused, focus within, scroll layout, signal#236, focus, signal#228, focused, focus within, scroll layout, pressed, signal#235, hovered]  read [focus, signal#222, focus-visible, signal#220, signal#219, signal#226, signal#227, signal#234, signal#253, signal#236, signal#240, scroll offset, scroll offset, scroll offset, scroll offset, signal#265, signal#228, signal#270, signal#275, signal#280, signal#285, signal#290, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#379, signal#384, signal#389, signal#394, signal#399, signal#412, signal#417, signal#422, signal#427]  effects run 9
+  renders  30 [String>> ← signal#222, select_content ← signal#222, select_content ← signal#236, select_item ← signal#228 ×27]  bindings 2
+  time     build 0.00ms  layout 0.02ms  paint 8.73ms  vsync 0.00ms
+  layout   190 nodes, 199 changed: 100 added, 98 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n28.1          select-trigger: Div repainted
+  + n151.2         select-content: Div #ffffff 330x384 at (32,248)
+  + n150.2         select-viewport: Div 328x358 at (33,249)
+  + n149.2         select-group: Div 320x220 at (37,253)
+  + n148.2         select-label: Div 320x28 at (37,253)
+  + n147.2         Text "North America" 304x16 at (45,259)
+  + n146.2         select-item: Div #f5f5f5 320x32 at (37,281)
+  + n145.2         Div 14x14 at (335,290)
+  + n144.2         select-item-text: Text "Eastern Standard Time (E…" 191x20 at (45,287)
+  + n143.2         select-item: Div 320x32 at (37,313)
+  + n142.2         Div 14x14 at (335,322)
+  + n141.2         select-item-text: Text "Central Standard Time (C…" 191x20 at (45,319)
+  + n140.2         select-item: Div 320x32 at (37,345)
+  + n139.2         Div 14x14 at (335,354)
+  + n138.2         select-item-text: Text "Mountain Standard Time (…" 207x20 at (45,351)
+  + n137.2         select-item: Div 320x32 at (37,377)
+  + n136.2         Div 14x14 at (335,386)
+  + n135.2         select-item-text: Text "Pacific Standard Time (P…" 186x20 at (45,383)
+  + n134.2         select-item: Div 320x32 at (37,409)
+  + n133.2         Div 14x14 at (335,418)
+  + n132.2         select-item-text: Text "Alaska Standard Time (AK…" 195x20 at (45,415)
+  + n131.2         select-item: Div 320x32 at (37,441)
+  + n130.2         Div 14x14 at (335,450)
+  + n129.2         select-item-text: Text "Hawaii Standard Time (HS…" 187x20 at (45,447)
+  + n128.2         select-group: Div 320x220 at (37,473)
+  + n127.2         select-label: Div 320x28 at (37,473)
+  + n126.2         Text "Europe & Africa" 304x16 at (45,479)
+  + n125.2         select-item: Div 320x32 at (37,501)
+  + n124.2         Div 14x14 at (335,510)
+  + n123.2         select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (45,507)
+  + n122.2         select-item: Div 320x32 at (37,533)
+  + n121.2         Div 14x14 at (335,542)
+  + n120.2         select-item-text: Text "Central European Time (C…" 193x20 at (45,539)
+  + n119.2         select-item: Div 320x32 at (37,565)
+  + n118.2         Div 14x14 at (335,574)
+  + n117.2         select-item-text: Text "Eastern European Time (E…" 194x20 at (45,571)
+  + n116.2         select-item: Div 320x32 at (37,597)
+  + n115.2         Div 14x14 at (335,606)
+  + n114.2         select-item-text: Text "Western European Summer …" 272x20 at (45,603)
+  + n113.2         select-item: Div 320x32 at (37,629)
+  + n112.2         Div 14x14 at (335,638)
+  + n111.2         select-item-text: Text "Central Africa Time (CAT…" 170x20 at (45,635)
+  + n110.2         select-item: Div 320x32 at (37,661)
+  + n109.2         Div 14x14 at (335,670)
+  + n108.2         select-item-text: Text "East Africa Time (EAT)" 149x20 at (45,667)
+  + n107.2         select-group: Div 320x220 at (37,693)
+  + n106.2         select-label: Div 320x28 at (37,693)
+  + n105.2         Text "Asia" 304x16 at (45,699)
+  + n104.2         select-item: Div 320x32 at (37,721)
+  + n103.2         Div 14x14 at (335,730)
+  + n102.2         select-item-text: Text "Moscow Time (MSK)" 138x20 at (45,727)
+  + n101.2         select-item: Div 320x32 at (37,753)
+  + n100.2         Div 14x14 at (335,762)
+  + n99.2          select-item-text: Text "India Standard Time (IST…" 168x20 at (45,759)
+  + n98.2          select-item: Div 320x32 at (37,785)
+  + n97.2          Div 14x14 at (335,794)
+  + n96.2          select-item-text: Text "China Standard Time (CST…" 181x20 at (45,791)
+  + n95.2          select-item: Div 320x32 at (37,817)
+  + n94.2          Div 14x14 at (335,826)
+  + n93.2          select-item-text: Text "Japan Standard Time (JST…" 181x20 at (45,823)
+  + n92.2          select-item: Div 320x32 at (37,849)
+  + n91.2          Div 14x14 at (335,858)
+  + n90.2          select-item-text: Text "Korea Standard Time (KST…" 180x20 at (45,855)
+  + n89.2          select-item: Div 320x32 at (37,881)
+  + n88.2          Div 14x14 at (335,890)
+  + n87.2          select-item-text: Text "Indonesia Central Standa…" 266x20 at (45,887)
+  + n86.2          select-group: Div 320x188 at (37,913)
+  + n85.2          select-label: Div 320x28 at (37,913)
+  + n84.2          Text "Australia & Pacific" 304x16 at (45,919)
+  + n83.2          select-item: Div 320x32 at (37,941)
+  + n82.2          Div 14x14 at (335,950)
+  + n81.2          select-item-text: Text "Australian Western Stand…" 280x20 at (45,947)
+  + n80.2          select-item: Div 320x32 at (37,973)
+  + n79.2          Div 14x14 at (335,982)
+  + n78.2          select-item-text: Text "Australian Central Stand…" 270x20 at (45,979)
+  + n77.2          select-item: Div 320x32 at (37,1005)
+  + n76.2          Div 14x14 at (335,1014)
+  + n75.2          select-item-text: Text "Australian Eastern Stand…" 271x20 at (45,1011)
+  + n74.2          select-item: Div 320x32 at (37,1037)
+  + n73.2          Div 14x14 at (335,1046)
+  + n72.2          select-item-text: Text "New Zealand Standard Tim…" 239x20 at (45,1043)
+  + n71.2          select-item: Div 320x32 at (37,1069)
+  + n70.2          Div 14x14 at (335,1078)
+  + n69.2          select-item-text: Text "Fiji Time (FJT)" 94x20 at (45,1075)
+  + n68.2          select-group: Div 320x156 at (37,1101)
+  + n67.2          select-label: Div 320x28 at (37,1101)
+  + n66.2          Text "South America" 304x16 at (45,1107)
+  + n65.2          select-item: Div 320x32 at (37,1129)
+  + n64.2          Div 14x14 at (335,1138)
+  + n63.2          select-item-text: Text "Argentina Time (ART)" 142x20 at (45,1135)
+  + n62.2          select-item: Div 320x32 at (37,1161)
+  + n61.2          Div 14x14 at (335,1170)
+  + n60.2          select-item-text: Text "Bolivia Time (BOT)" 123x20 at (45,1167)
+  + n59.2          select-item: Div 320x32 at (37,1193)
+  + n58.2          Div 14x14 at (335,1202)
+  + n57.2          select-item-text: Text "Brasilia Time (BRT)" 126x20 at (45,1199)
+  + n56.2          select-item: Div 320x32 at (37,1225)
+  + n55.2          Div 14x14 at (335,1234)
+  + n54.2          select-item-text: Text "Chile Standard Time (CLT…" 174x20 at (45,1231)
+  + n188.1         select-scroll-button: Div 328x24 at (33,607)
+  + n189.1         Icon chevron-down 16x16 at (189,611)
+  - n54.1          select-content: Div #ffffff was 2x2 at (45,225)
+  - n55.1          select-viewport: Div was 8x8 at (46,226)
+  - n56.1          select-group: Div was 0x220 at (50,230)
+  - n57.1          select-label: Div was 16x28 at (50,230)
+  - n58.1          Text "North America" was 0x16 at (58,236)
+  - n59.1          select-item: Div was 0x32 at (50,258)
+  - n60.1          Div was 14x14 at (28,267)
+  - n61.1          select-item-text: Text "Eastern Standard Time (E…" was 191x20 at (58,264)
+  - n62.1          select-item: Div was 0x32 at (50,290)
+  - n63.1          Div was 14x14 at (28,299)
+  - n64.1          select-item-text: Text "Central Standard Time (C…" was 191x20 at (58,296)
+  - n65.1          select-item: Div was 0x32 at (50,322)
+  - n66.1          Div was 14x14 at (28,331)
+  - n67.1          select-item-text: Text "Mountain Standard Time (…" was 207x20 at (58,328)
+  - n68.1          select-item: Div was 0x32 at (50,354)
+  - n69.1          Div was 14x14 at (28,363)
+  - n70.1          select-item-text: Text "Pacific Standard Time (P…" was 186x20 at (58,360)
+  - n71.1          select-item: Div was 0x32 at (50,386)
+  - n72.1          Div was 14x14 at (28,395)
+  - n73.1          select-item-text: Text "Alaska Standard Time (AK…" was 195x20 at (58,392)
+  - n74.1          select-item: Div was 0x32 at (50,418)
+  - n75.1          Div was 14x14 at (28,427)
+  - n76.1          select-item-text: Text "Hawaii Standard Time (HS…" was 187x20 at (58,424)
+  - n77.1          select-group: Div was 0x220 at (50,450)
+  - n78.1          select-label: Div was 16x28 at (50,450)
+  - n79.1          Text "Europe & Africa" was 0x16 at (58,456)
+  - n80.1          select-item: Div was 0x32 at (50,478)
+  - n81.1          Div was 14x14 at (28,487)
+  - n82.1          select-item-text: Text "Greenwich Mean Time (GMT…" was 195x20 at (58,484)
+  - n83.1          select-item: Div was 0x32 at (50,510)
+  - n84.1          Div was 14x14 at (28,519)
+  - n85.1          select-item-text: Text "Central European Time (C…" was 193x20 at (58,516)
+  - n86.1          select-item: Div was 0x32 at (50,542)
+  - n87.1          Div was 14x14 at (28,551)
+  - n88.1          select-item-text: Text "Eastern European Time (E…" was 194x20 at (58,548)
+  - n89.1          select-item: Div was 0x32 at (50,574)
+  - n90.1          Div was 14x14 at (28,583)
+  - n91.1          select-item-text: Text "Western European Summer …" was 272x20 at (58,580)
+  - n92.1          select-item: Div was 0x32 at (50,606)
+  - n93.1          Div was 14x14 at (28,615)
+  - n94.1          select-item-text: Text "Central Africa Time (CAT…" was 170x20 at (58,612)
+  - n95.1          select-item: Div was 0x32 at (50,638)
+  - n96.1          Div was 14x14 at (28,647)
+  - n97.1          select-item-text: Text "East Africa Time (EAT)" was 149x20 at (58,644)
+  - n98.1          select-group: Div was 0x220 at (50,670)
+  - n99.1          select-label: Div was 16x28 at (50,670)
+  - n100.1         Text "Asia" was 0x16 at (58,676)
+  - n101.1         select-item: Div was 0x32 at (50,698)
+  - n102.1         Div was 14x14 at (28,707)
+  - n103.1         select-item-text: Text "Moscow Time (MSK)" was 138x20 at (58,704)
+  - n104.1         select-item: Div was 0x32 at (50,730)
+  - n105.1         Div was 14x14 at (28,739)
+  - n106.1         select-item-text: Text "India Standard Time (IST…" was 168x20 at (58,736)
+  - n107.1         select-item: Div was 0x32 at (50,762)
+  - n108.1         Div was 14x14 at (28,771)
+  - n109.1         select-item-text: Text "China Standard Time (CST…" was 181x20 at (58,768)
+  - n110.1         select-item: Div was 0x32 at (50,794)
+  - n111.1         Div was 14x14 at (28,803)
+  - n112.1         select-item-text: Text "Japan Standard Time (JST…" was 181x20 at (58,800)
+  - n113.1         select-item: Div was 0x32 at (50,826)
+  - n114.1         Div was 14x14 at (28,835)
+  - n115.1         select-item-text: Text "Korea Standard Time (KST…" was 180x20 at (58,832)
+  - n116.1         select-item: Div was 0x32 at (50,858)
+  - n117.1         Div was 14x14 at (28,867)
+  - n118.1         select-item-text: Text "Indonesia Central Standa…" was 266x20 at (58,864)
+  - n119.1         select-group: Div was 0x188 at (50,890)
+  - n120.1         select-label: Div was 16x28 at (50,890)
+  - n121.1         Text "Australia & Pacific" was 0x16 at (58,896)
+  - n122.1         select-item: Div was 0x32 at (50,918)
+  - n123.1         Div was 14x14 at (28,927)
+  - n124.1         select-item-text: Text "Australian Western Stand…" was 280x20 at (58,924)
+  - n125.1         select-item: Div was 0x32 at (50,950)
+  - n126.1         Div was 14x14 at (28,959)
+  - n127.1         select-item-text: Text "Australian Central Stand…" was 270x20 at (58,956)
+  - n128.1         select-item: Div was 0x32 at (50,982)
+  - n129.1         Div was 14x14 at (28,991)
+  - n130.1         select-item-text: Text "Australian Eastern Stand…" was 271x20 at (58,988)
+  - n131.1         select-item: Div was 0x32 at (50,1014)
+  - n132.1         Div was 14x14 at (28,1023)
+  - n133.1         select-item-text: Text "New Zealand Standard Tim…" was 239x20 at (58,1020)
+  - n134.1         select-item: Div was 0x32 at (50,1046)
+  - n135.1         Div was 14x14 at (28,1055)
+  - n136.1         select-item-text: Text "Fiji Time (FJT)" was 94x20 at (58,1052)
+  - n137.1         select-group: Div was 0x156 at (50,1078)
+  - n138.1         select-label: Div was 16x28 at (50,1078)
+  - n139.1         Text "South America" was 0x16 at (58,1084)
+  - n140.1         select-item: Div was 0x32 at (50,1106)
+  - n141.1         Div was 14x14 at (28,1115)
+  - n142.1         select-item-text: Text "Argentina Time (ART)" was 142x20 at (58,1112)
+  - n143.1         select-item: Div was 0x32 at (50,1138)
+  - n144.1         Div was 14x14 at (28,1147)
+  - n145.1         select-item-text: Text "Bolivia Time (BOT)" was 123x20 at (58,1144)
+  - n146.1         select-item: Div was 0x32 at (50,1170)
+  - n147.1         Div was 14x14 at (28,1179)
+  - n148.1         select-item-text: Text "Brasilia Time (BRT)" was 126x20 at (58,1176)
+  - n149.1         select-item: Div was 0x32 at (50,1202)
+  - n150.1         Div was 14x14 at (28,1211)
+  - n151.1         select-item-text: Text "Chile Standard Time (CLT…" was 174x20 at (58,1208)  calls 558  misses 290  measures 91  placed 52  jobs 0  text shaped 33
+  visits   resolved 206  walked 125 (repainted 0)  placed 296  rebuilt 2
+  paint    chunks 51  recorded 101 (layout 0, paint 1)  moved 0  visited 190  gpu signed 51 (whole)  encoded 36  uploaded 31.4 KB  damage 608239 px in 3 rects  layers 0 (kept 0)  folded 4
+  holds    190 nodes  54 shaped  glyphs 299 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 51 (30.4 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 31.3 MB live, this frame 2321 allocations 19.6 MB (2321 on this thread, 19.6 MB)
+

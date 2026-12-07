@@ -1,0 +1,359 @@
+── 01-default
+frame 1: redraw
+  signals  wrote [disabled, disabled, disabled, stepper triggers laid out]  read [focus, focus-visible, stepper step, signal#97, signal#88, form field errors, theme, signal#113, form field errors, design, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#196, signal#203, signal#204, window active, toasts paused, signal#212, focus visible, focus visible, focus visible, signal#85, signal#101, focus visible, focus visible, signal#86, signal#102, signal#291]  effects run 11
+  renders  12 [app ← mount, stepper ← mount, stepper_item ← mount, Button> ← mount, stepper_item ← mount, Button> ← mount, stepper_item ← mount, Button> ← mount, input ← mount ×2, toaster ← mount, stepper ← stepper triggers laid out]  bindings 35
+  time     build 2.34ms  layout 8.06ms  paint 15.85ms  vsync 0.00ms
+  layout   42 nodes, 42 changed: 42 added, 0 removed, 0 moved, 0 resized, 0 repainted, 0 reordered
+  + n0.1           Div #ffffff 960x640 at (0,0)
+  + n1.1           Text "Form (stepper)" 896x32 at (32,32)
+  + n2.1           Div 896x334 at (32,88)
+  + n3.1           StepperForm.vue: Div 768x334 at (32,88)
+  + n4.1           Div 768x334 at (32,88)
+  + n5.1           stepper: Div 768x108 at (32,88)
+  + n6.1           stepper-item: Div 251x108 at (32,88)
+  + n7.1           stepper-separator: Div #f5f5f5 221x2 at (177,108)
+  + n8.1           button: Div #171717 36x36 at (139,88)
+  + n9.1           Icon circle 16x16 at (149,98)
+  + n10.1          Div 192x44 at (61,152)
+  + n11.1          stepper-title: Text "Your details" 91x24 at (112,152)
+  + n12.1          stepper-description: Text "Provide your name and em…" 192x20 at (61,176)
+  + n13.1          stepper-item: Div 251x108 at (291,88)
+  + n14.1          stepper-separator: Div #f5f5f5 221x2 at (436,108)
+  + n15.1          button: Div #ffffff 36x36 at (398,88)
+  + n16.1          Icon dot 16x16 at (408,98)
+  + n17.1          Div 131x44 at (350,152)
+  + n18.1          stepper-title: Text "Your password" 115x24 at (359,152)
+  + n19.1          stepper-description: Text "Choose a password" 131x20 at (350,176)
+  + n20.1          stepper-item: Div 251x108 at (549,88)
+  + n21.1          button: Div #ffffff 36x36 at (657,88)
+  + n22.1          Icon dot 16x16 at (667,98)
+  + n23.1          Div 146x44 at (602,152)
+  + n24.1          stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)
+  + n25.1          stepper-description: Text "Choose a drink" 100x20 at (625,176)
+  + n26.1          Div 0x0 at (32,88)
+  + n27.1          field-group: Div 768x162 at (32,212)
+  + n28.1          field: Div 768x67 at (32,212)
+  + n29.1          field-label: Div 768x19 at (32,212)
+  + n30.1          Text "Full Name" 66x19 at (32,212)
+  + n31.1          input: Input "" 768x36 at (32,243)
+  + n32.1          field: Div 768x67 at (32,307)
+  + n33.1          field-label: Div 768x19 at (32,307)
+  + n34.1          Text "Email" 36x19 at (32,307)
+  + n35.1          input: Input "" 768x36 at (32,338)
+  + n36.1          Div 768x32 at (32,390)
+  + n37.1          button: Div #ffffff 55x32 at (32,390)
+  + n38.1          Text "Back" 33x20 at (43,396)
+  + n39.1          Div 53x32 at (747,390)
+  + n40.1          button: Div #171717 53x32 at (747,390)
+  + n41.1          Text "Next" 31x20 at (758,396)  calls 369  misses 159  measures 34  placed 23  jobs 0  text shaped 13
+  visits   resolved 51  walked 17 (repainted 0)  placed 51  rebuilt 1
+  paint    chunks 26  recorded 44 (layout 0, paint 0)  moved 0  visited 42  gpu signed 26 (whole)  encoded 26  uploaded 9.1 KB  damage 2457600 px in 1 rects  layers 3 (kept 0)  folded 0
+  holds    42 nodes  13 shaped  glyphs 101 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 3 (9.6 MB)  chunks 26 (5.9 KB)  signals 149  computed 58  effects 30  subscriptions 208  heap 27.2 MB live, this frame 5677 allocations 20.7 MB (5677 on this thread, 20.7 MB)
+
+── 02-next-on-empty-step--required
+frame 2: click (773,406) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, focus, pressed, pressed, signal#94, form field errors, signal#110, form field errors, focused, focus within, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#203, hovered]  read [focus, focus-visible, signal#97, signal#88, signal#113, signal#104, stepper step, form field errors, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#203, focus visible, focus visible, focus visible, focus visible, signal#85, focus visible, signal#101, focus visible, focus visible, signal#86, signal#102]  effects run 3
+  renders  10 [app ← form field errors, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, input ← signal#195, input ← signal#203]  bindings 36
+  time     build 0.39ms  layout 0.32ms  paint 4.37ms  vsync 0.00ms
+  layout   46 nodes, 21 changed: 4 added, 0 removed, 10 moved, 6 resized, 11 repainted, 0 reordered (largest shift 64px)
+  ~ n2.1           Div resized 896x334 -> 896x398, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x334 -> 768x398, repainted
+  ~ n4.1           Div resized 768x334 -> 768x398, repainted
+  ~ n27.1          field-group: Div resized 768x162 -> 768x226, repainted
+  ~ n28.1          field: Div resized 768x67 -> 768x99, repainted
+  ~ n30.1          Text "Full Name" repainted
+  ~ n31.1          input: Input "" repainted
+  + n42.1          field-error: Div 768x20 at (32,291)
+  + n43.1          Text "Required" 768x20 at (32,291)
+  ~ n32.1          field: Div moved (+0,+32), resized 768x67 -> 768x99, repainted
+  ~ n33.1          field-label: Div moved (+0,+32)
+  ~ n34.1          Text "Email" moved (+0,+32), repainted
+  ~ n35.1          input: Input "" moved (+0,+32), repainted
+  + n44.1          field-error: Div 768x20 at (32,418)
+  + n45.1          Text "Required" 768x20 at (32,418)
+  ~ n36.1          Div moved (+0,+64)
+  ~ n37.1          button: Div #ffffff moved (+0,+64)
+  ~ n38.1          Text "Back" moved (+0,+64)
+  ~ n39.1          Div moved (+0,+64)
+  ~ n40.1          button: Div #171717cc moved (+0,+64), repainted
+  ~ n41.1          Text "Next" moved (+0,+64)  calls 123  misses 30  measures 2  placed 10  jobs 0  text shaped 9
+  visits   resolved 56  walked 26 (repainted 0)  placed 56  rebuilt 1
+  paint    chunks 28  recorded 23 (layout 6, paint 13)  moved 0  visited 46  gpu signed 28 (whole)  encoded 12  uploaded 2.6 KB  damage 922628 px in 1 rects  layers 1 (kept 0)  folded 0
+  holds    46 nodes  22 shaped  glyphs 104 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 3 (9.6 MB)  chunks 28 (6.4 KB)  signals 150  computed 58  effects 30  subscriptions 248  heap 27.3 MB live, this frame 1401 allocations 19.4 MB (1401 on this thread, 19.4 MB)
+
+── 03-step-1-filled
+frame 4: key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input ""; key Character("d") -> edit 0/1/0/0/k1/1/1 input: Input "a"; key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input "ad"; key Character("@") -> edit 0/1/0/0/k1/1/1 input: Input "ada"; key Character("e") -> edit 0/1/0/0/k1/1/1 input: Input "ada@"; key Character("x") -> edit 0/1/0/0/k1/1/1 input: Input "ada@e"; key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input "ada@ex"; key Character("m") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exa"; key Character("p") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exam"; key Character("l") -> edit 0/1/0/0/k1/1/1 input: Input "ada@examp"; key Character("e") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exampl"; key Character(".") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example"; key Character("c") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example."; key Character("o") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example.c"; key Character("m") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example.co"
+  signals  wrote [modality, pointer, hovered, hovered, focus, pressed, signal#101, focused, focus visible, focus within, focused, focus visible, focus within, pressed, modality, signal#101, signal#104, signal#111, form field errors, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, form field errors, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, disabled, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#102]  read [signal#101, focus, focus-visible, signal#85, focus visible, signal#86, signal#102, signal#104, signal#113, signal#204, stepper step, signal#97, signal#88, form field errors, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, focus visible, focus visible, focus visible, focus visible, focus visible]  effects run 89
+  renders  134 [app ← signal#101, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, input ← signal#203, app ← signal#101, stepper ← signal#160, stepper_item ← signal#160, … 122 more]  bindings 465
+  time     build 0.12ms  layout 0.07ms  paint 4.31ms  vsync 0.00ms
+  layout   42 nodes, 17 changed: 0 added, 2 removed, 6 moved, 5 resized, 9 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x366 -> 896x334, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x366 -> 768x334, repainted
+  ~ n4.1           Div resized 768x366 -> 768x334, repainted
+  ~ n15.1          button: Div #ffffff repainted
+  ~ n27.1          field-group: Div resized 768x194 -> 768x162, repainted
+  ~ n31.1          input: Input "Ada Lovelace" repainted
+  ~ n32.1          field: Div resized 768x99 -> 768x67, repainted
+  ~ n34.1          Text "Email" repainted
+  ~ n35.1          input: Input "ada@example.com" repainted
+  ~ n36.1          Div moved (+0,-32)
+  ~ n37.1          button: Div #ffffff moved (+0,-32)
+  ~ n38.1          Text "Back" moved (+0,-32)
+  ~ n39.1          Div moved (+0,-32)
+  ~ n40.1          button: Div #171717 moved (+0,-32)
+  ~ n41.1          Text "Next" moved (+0,-32)
+  - n44.1          field-error: Div was 768x20 at (32,386)
+  - n45.1          Text "Invalid email" was 768x20 at (32,386)  calls 137  misses 52  measures 31  placed 8  jobs 0  text shaped 16
+  visits   resolved 762  walked 220 (repainted 0)  placed 764  rebuilt 1
+  paint    chunks 26  recorded 16 (layout 5, paint 11)  moved 1  visited 42  gpu signed 26 (whole)  encoded 11  uploaded 3.0 KB  damage 691558 px in 4 rects  layers 1 (kept 0)  folded 0
+  holds    42 nodes  51 shaped  glyphs 137 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 2 (9.5 MB)  chunks 26 (6.9 KB)  signals 150  computed 58  effects 30  subscriptions 290  heap 27.5 MB live, this frame 1205 allocations 19.2 MB (1205 on this thread, 19.2 MB)
+
+── 04-step-2
+frame 5: click (773,406) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [modality, pointer, hovered, hovered, focus, pressed, pressed, stepper step, focused, focus visible, focus within, focused, focus within, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, disabled]  read [focus, focus-visible, signal#97, signal#88, signal#113, signal#104, stepper step, signal#74, signal#65, form field errors, signal#129, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#55834575032, signal#4294967599, signal#313, signal#314, focus visible, focus visible, focus visible, signal#62, signal#117, focus visible, focus visible, signal#63, signal#118]  effects run 7
+  renders  10 [app ← stepper step, stepper ← stepper step, stepper_item ← stepper step, Button> ← stepper step, stepper_item ← stepper step, Button> ← stepper step, stepper_item ← stepper step, Button> ← stepper step, input ← mount ×2]  bindings 35
+  time     build 0.24ms  layout 0.48ms  paint 4.69ms  vsync 0.00ms
+  layout   42 nodes, 27 changed: 9 added, 9 removed, 1 moved, 1 resized, 9 repainted, 0 reordered (largest shift 2px)
+  ~ n7.1           stepper-separator: Div #171717 repainted
+  ~ n8.1           button: Div #171717 repainted
+  ~ n9.1           Icon check moved (-2,-2), resized 16x16 -> 20x20, repainted
+  ~ n11.1          stepper-title: Text "Your details" repainted
+  ~ n15.1          button: Div #171717 repainted
+  ~ n16.1          Icon circle repainted
+  ~ n18.1          stepper-title: Text "Your password" repainted
+  + n45.2          field-group: Div 768x162 at (32,212)
+  + n44.2          field: Div 768x67 at (32,212)
+  + n43.2          field-label: Div 768x19 at (32,212)
+  + n42.2          Text "Password" 66x19 at (32,212)
+  + n46.1          input: Input "" 768x36 at (32,243)
+  + n47.1          field: Div 768x67 at (32,307)
+  + n48.1          field-label: Div 768x19 at (32,307)
+  + n49.1          Text "Confirm Password" 123x19 at (32,307)
+  + n50.1          input: Input "" 768x36 at (32,338)
+  ~ n37.1          button: Div #ffffff repainted
+  ~ n40.1          button: Div #171717cc repainted
+  - n27.1          field-group: Div was 768x162 at (32,212)
+  - n28.1          field: Div was 768x67 at (32,212)
+  - n29.1          field-label: Div was 768x19 at (32,212)
+  - n30.1          Text "Full Name" was 66x19 at (32,212)
+  - n31.1          input: Input "Ada Lovelace" was 768x36 at (32,243)
+  - n32.1          field: Div was 768x67 at (32,307)
+  - n33.1          field-label: Div was 768x19 at (32,307)
+  - n34.1          Text "Email" was 36x19 at (32,307)
+  - n35.1          input: Input "ada@example.com" was 768x36 at (32,338)  calls 177  misses 49  measures 8  placed 13  jobs 0  text shaped 4
+  visits   resolved 48  walked 23 (repainted 0)  placed 48  rebuilt 1
+  paint    chunks 26  recorded 19 (layout 1, paint 7)  moved 1  visited 42  gpu signed 26 (whole)  encoded 16  uploaded 3.2 KB  damage 621240 px in 8 rects  layers 0 (kept 0)  folded 0
+  holds    42 nodes  40 shaped  glyphs 175 (4.2 MB)  icons 3 (1.0 MB)  images 0 (0 B)  paths 3 (976.0 KB)  layers 1 (9.4 MB)  chunks 32 (7.9 KB)  signals 150  computed 58  effects 30  subscriptions 247  heap 27.5 MB live, this frame 1981 allocations 19.5 MB (1981 on this thread, 19.5 MB)
+
+── 05-passwords-differ
+frame 6: key Character("s") -> edit 0/1/0/0/k2/0/1 input: Input ""; key Character("e") -> edit 0/1/0/0/k2/0/1 input: Input "•"; key Character("c") -> edit 0/1/0/0/k2/0/1 input: Input "••"; key Character("r") -> edit 0/1/0/0/k2/0/1 input: Input "•••"; key Character("e") -> edit 0/1/0/0/k2/0/1 input: Input "••••"; key Character("t") -> edit 0/1/0/0/k2/0/1 input: Input "•••••"; key Character("s") -> edit 0/1/0/0/k2/1/1 input: Input ""; key Character("e") -> edit 0/1/0/0/k2/1/1 input: Input "•"; key Character("c") -> edit 0/1/0/0/k2/1/1 input: Input "••"; key Character("r") -> edit 0/1/0/0/k2/1/1 input: Input "•••"; key Character("e") -> edit 0/1/0/0/k2/1/1 input: Input "••••"; key Character("T") -> edit 0/1/0/0/k2/1/1 input: Input "•••••"
+  signals  wrote [pointer, hovered, hovered, focus, pressed, signal#62, focused, focus within, focused, focus visible, focus within, pressed, modality, signal#62, signal#65, signal#72, signal#71, form field errors, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#55834575032, signal#63, signal#62, signal#72, form field errors, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#55834575032, signal#63, signal#62, signal#72, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#63, signal#62, signal#72, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#63, signal#62, signal#72, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#63, signal#62, signal#72, signal#4294967599, signal#63, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#63, modality, pointer, hovered, hovered, focus, pressed, signal#117, focused, focus visible, focus within, focused, focus visible, focus within, pressed, modality, signal#117, signal#120, signal#127, signal#126, form field errors, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118, signal#117, signal#127, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118, signal#117, signal#127, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118, signal#117, signal#127, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118, signal#117, signal#127, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118, signal#117, signal#127, signal#314, signal#118, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#313, signal#118]  read [focus, focus-visible, signal#62, signal#63, signal#65, signal#74, signal#4294967599, stepper step, form field errors, signal#129, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#55834575032, focus visible, focus visible, focus visible, focus visible, focus visible, focus visible, signal#118, signal#120, signal#117, signal#314, signal#313, focus visible]  effects run 68
+  renders  104 [app ← signal#62, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, input ← signal#55834575032, app ← signal#62, stepper ← signal#160, stepper_item ← signal#160, … 92 more]  bindings 351
+  time     build 0.09ms  layout 0.07ms  paint 3.50ms  vsync 0.00ms
+  layout   44 nodes, 16 changed: 2 added, 0 removed, 6 moved, 5 resized, 9 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x334 -> 896x366, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x334 -> 768x366, repainted
+  ~ n4.1           Div resized 768x334 -> 768x366, repainted
+  ~ n45.2          field-group: Div resized 768x162 -> 768x194, repainted
+  ~ n46.1          input: Input "••••••" repainted
+  ~ n47.1          field: Div resized 768x67 -> 768x99, repainted
+  ~ n49.1          Text "Confirm Password" repainted
+  ~ n50.1          input: Input "••••••" repainted
+  + n34.3          field-error: Div 768x20 at (32,386)
+  + n35.3          Text "Passwords must match!" 768x20 at (32,386)
+  ~ n36.1          Div moved (+0,+32)
+  ~ n37.1          button: Div #ffffff moved (+0,+32)
+  ~ n38.1          Text "Back" moved (+0,+32)
+  ~ n39.1          Div moved (+0,+32)
+  ~ n40.1          button: Div #171717 moved (+0,+32), repainted
+  ~ n41.1          Text "Next" moved (+0,+32)  calls 308  misses 85  measures 26  placed 23  jobs 0  text shaped 10
+  visits   resolved 602  walked 218 (repainted 0)  placed 610  rebuilt 3
+  paint    chunks 27  recorded 17 (layout 5, paint 10)  moved 0  visited 44  gpu signed 27 (whole)  encoded 9  uploaded 2.5 KB  damage 341186 px in 4 rects  layers 0 (kept 0)  folded 0
+  holds    44 nodes  32 shaped  glyphs 194 (4.2 MB)  icons 3 (1.0 MB)  images 0 (0 B)  paths 3 (976.0 KB)  layers 1 (9.4 MB)  chunks 27 (7.3 KB)  signals 150  computed 58  effects 30  subscriptions 270  heap 27.6 MB live, this frame 1176 allocations 19.2 MB (1176 on this thread, 19.2 MB)
+
+── 06-step-3
+frame 8: click (773,406) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [modality, pointer, hovered, hovered, focus, pressed, pressed, stepper step, focused, focus visible, focus within, focused, focus within, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, scroll layout, signal#4294967547, signal#4294967584, hovered]  read [focus, focus-visible, signal#74, signal#65, signal#129, signal#120, stepper step, signal#142, signal#84, signal#133, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#4294967560, signal#85899346220, signal#4294967556, signal#4294967555, signal#4294967584, signal#335, signal#339, signal#4294967543, signal#343, signal#347, signal#4294967553, signal#352, signal#357, focus visible, focus visible, focus visible, focus visible, focus visible, scroll offset]  effects run 9
+  renders  17 [app ← stepper step, stepper ← stepper step, stepper_item ← stepper step, Button> ← stepper step, stepper_item ← stepper step, Button> ← stepper step, stepper_item ← stepper step, Button> ← stepper step, String>> ← mount, select_value ← mount, select_content ← mount, select_group ← mount, … 3 more]  bindings 28
+  time     build 0.70ms  layout 0.42ms  paint 4.02ms  vsync 0.00ms
+  layout   52 nodes, 44 changed: 19 added, 9 removed, 7 moved, 7 resized, 13 repainted, 0 reordered (largest shift 95px)
+  ~ n2.1           Div resized 896x334 -> 896x239, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x334 -> 768x239, repainted
+  ~ n4.1           Div resized 768x334 -> 768x239, repainted
+  ~ n14.1          stepper-separator: Div #171717 repainted
+  ~ n15.1          button: Div #171717 repainted
+  ~ n16.1          Icon check moved (-2,-2), resized 16x16 -> 20x20, repainted
+  ~ n18.1          stepper-title: Text "Your password" repainted
+  ~ n21.1          button: Div #171717 repainted
+  ~ n22.1          Icon circle repainted
+  ~ n24.1          stepper-title: Text "Your Favorite Drink" repainted
+  + n35.4          field-group: Div 768x67 at (32,212)
+  + n34.4          field: Div 768x67 at (32,212)
+  + n33.2          field-label: Div 768x19 at (32,212)
+  + n32.2          Text "Drink" 35x19 at (32,212)
+  + n31.2          select-trigger: Div 768x36 at (32,243)
+  + n30.2          select-value: Text "Select a drink" 90x20 at (45,251)
+  + n29.2          select-content: Div #ffffff 2x2 at (45,260)
+  + n28.2          select-viewport: Div 8x8 at (46,261)
+  + n27.2          select-group: Div 0x96 at (50,265)
+  + n51.1          select-item: Div 0x32 at (50,265)
+  + n52.1          Div 14x14 at (28,274)
+  + n53.1          select-item-text: Text "Coffee" 44x20 at (58,271)
+  + n54.1          select-item: Div 0x32 at (50,297)
+  + n55.1          Div 14x14 at (28,306)
+  + n56.1          select-item-text: Text "Tea" 24x20 at (58,303)
+  + n57.1          select-item: Div 0x32 at (50,329)
+  + n58.1          Div 14x14 at (28,338)
+  + n59.1          select-item-text: Text "Soda" 34x20 at (58,335)
+  + n60.1          Icon chevron-down 16x16 at (771,253)
+  ~ n36.1          Div moved (+0,-95)
+  ~ n37.1          button: Div #ffffff moved (+0,-95)
+  ~ n38.1          Text "Back" moved (+0,-95)
+  ~ n39.1          Div moved (-16,-95), resized 53x32 -> 69x32, repainted
+  ~ n40.1          button: Div #171717cc moved (-16,-95), resized 53x32 -> 69x32, repainted
+  ~ n41.1          Text "Submit" moved (-16,-95), resized 31x20 -> 47x20, repainted
+  - n45.2          field-group: Div was 768x162 at (32,212)
+  - n44.2          field: Div was 768x67 at (32,212)
+  - n43.2          field-label: Div was 768x19 at (32,212)
+  - n42.2          Text "Password" was 66x19 at (32,212)
+  - n46.1          input: Input "••••••" was 768x36 at (32,243)
+  - n47.1          field: Div was 768x67 at (32,307)
+  - n48.1          field-label: Div was 768x19 at (32,307)
+  - n49.1          Text "Confirm Password" was 123x19 at (32,307)
+  - n50.1          input: Input "••••••" was 768x36 at (32,338)  calls 217  misses 82  measures 16  placed 21  jobs 0  text shaped 6
+  visits   resolved 67  walked 25 (repainted 0)  placed 67  rebuilt 1
+  paint    chunks 24  recorded 35 (layout 7, paint 9)  moved 0  visited 52  gpu signed 24 (whole)  encoded 15  uploaded 4.7 KB  damage 692580 px in 7 rects  layers 0 (kept 0)  folded 1
+  holds    52 nodes  28 shaped  glyphs 219 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 24 (5.6 KB)  signals 161  computed 58  effects 32  subscriptions 285  heap 27.8 MB live, this frame 2253 allocations 19.7 MB (2253 on this thread, 19.7 MB)
+
+── 07-submit-without-a-drink
+frame 9: click (766,311) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, pressed, pressed, signal#139, form field errors, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#85899346220, signal#339, signal#343, signal#347, signal#352, signal#357, hovered]  read [focus, focus-visible, signal#142, signal#84, signal#133, stepper step, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#85899346220, signal#4294967560, signal#4294967556, signal#4294967555, signal#4294967584, signal#335, signal#339, signal#4294967543, signal#343, signal#347, signal#4294967553, signal#352, signal#357, focus visible, focus visible, focus visible, focus visible, focus visible, focus visible, scroll offset]  effects run 7
+  renders  15 [app ← form field errors, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, String>> ← signal#85899346220, select_value ← signal#85899346220, select_content ← signal#339, select_group ← signal#343, … 1 more]  bindings 29
+  time     build 0.31ms  layout 0.24ms  paint 4.11ms  vsync 0.00ms
+  layout   54 nodes, 15 changed: 2 added, 0 removed, 6 moved, 5 resized, 8 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x239 -> 896x271, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x239 -> 768x271, repainted
+  ~ n4.1           Div resized 768x239 -> 768x271, repainted
+  ~ n35.4          field-group: Div resized 768x67 -> 768x99, repainted
+  ~ n34.4          field: Div resized 768x67 -> 768x99, repainted
+  ~ n32.2          Text "Drink" repainted
+  ~ n31.2          select-trigger: Div repainted
+  + n50.2          field-error: Div 768x20 at (32,291)
+  + n49.2          Text "Required" 768x20 at (32,291)
+  ~ n36.1          Div moved (+0,+32)
+  ~ n37.1          button: Div #ffffff moved (+0,+32)
+  ~ n38.1          Text "Back" moved (+0,+32)
+  ~ n39.1          Div moved (+0,+32)
+  ~ n40.1          button: Div #171717cc moved (+0,+32), repainted
+  ~ n41.1          Text "Submit" moved (+0,+32)  calls 88  misses 22  measures 1  placed 8  jobs 0  text shaped 3
+  visits   resolved 63  walked 62 (repainted 0)  placed 63  rebuilt 1
+  paint    chunks 25  recorded 15 (layout 5, paint 8)  moved 0  visited 54  gpu signed 25 (whole)  encoded 7  uploaded 1.0 KB  damage 519276 px in 1 rects  layers 0 (kept 0)  folded 1
+  holds    54 nodes  24 shaped  glyphs 226 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (5.9 KB)  signals 161  computed 58  effects 32  subscriptions 307  heap 27.8 MB live, this frame 1217 allocations 19.3 MB (1217 on this thread, 19.3 MB)
+
+── 08-drinks-open
+frame 10: mouse down -> 0/1/0/0/k3/0/1 select-trigger: Div
+  signals  wrote [pointer, hovered, focus, pressed, signal#4294967554, signal#4294967560, scroll layout, scroll offset, signal#4294967547, focused, focus within, focused, focus within, scroll layout, focus, signal#4294967553, focused, focus within, scroll layout, pressed, signal#4294967554, hovered]  read [focus, focus-visible, signal#4294967560, signal#85899346220, signal#84, signal#4294967556, signal#4294967555, signal#4294967584, signal#339, signal#4294967547, signal#4294967543, scroll offset, signal#347, signal#4294967553, signal#352, signal#357]  effects run 3
+  renders  5 [String>> ← signal#4294967560, select_content ← signal#4294967560, select_item ← signal#4294967553 ×3]  bindings 1
+  time     build 0.00ms  layout 0.00ms  paint 4.09ms  vsync 0.00ms
+  layout   54 nodes, 25 changed: 12 added, 12 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n40.1          button: Div #171717 repainted
+  + n59.2          select-content: Div #ffffff 768x106 at (32,283)
+  + n58.2          select-viewport: Div 766x104 at (33,284)
+  + n57.2          select-group: Div 758x96 at (37,288)
+  + n56.2          select-item: Div #f5f5f5 758x32 at (37,288)
+  + n55.2          Div 14x14 at (773,297)
+  + n54.2          select-item-text: Text "Coffee" 44x20 at (45,294)
+  + n53.2          select-item: Div 758x32 at (37,320)
+  + n52.2          Div 14x14 at (773,329)
+  + n51.2          select-item-text: Text "Tea" 24x20 at (45,326)
+  + n27.3          select-item: Div 758x32 at (37,352)
+  + n28.3          Div 14x14 at (773,361)
+  + n29.3          select-item-text: Text "Soda" 34x20 at (45,358)
+  - n29.2          select-content: Div #ffffff was 2x2 at (45,260)
+  - n28.2          select-viewport: Div was 8x8 at (46,261)
+  - n27.2          select-group: Div was 0x96 at (50,265)
+  - n51.1          select-item: Div was 0x32 at (50,265)
+  - n52.1          Div was 14x14 at (28,274)
+  - n53.1          select-item-text: Text "Coffee" was 44x20 at (58,271)
+  - n54.1          select-item: Div was 0x32 at (50,297)
+  - n55.1          Div was 14x14 at (28,306)
+  - n56.1          select-item-text: Text "Tea" was 24x20 at (58,303)
+  - n57.1          select-item: Div was 0x32 at (50,329)
+  - n58.1          Div was 14x14 at (28,338)
+  - n59.1          select-item-text: Text "Soda" was 34x20 at (58,335)  calls 167  misses 56  measures 9  placed 20  jobs 0  text shaped 2
+  visits   resolved 40  walked 56 (repainted 0)  placed 74  rebuilt 1
+  paint    chunks 30  recorded 13 (layout 0, paint 1)  moved 0  visited 54  gpu signed 30 (whole)  encoded 6  uploaded 1.2 KB  damage 442741 px in 2 rects  layers 0 (kept 0)  folded 1
+  holds    54 nodes  26 shaped  glyphs 234 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 30 (6.7 KB)  signals 161  computed 58  effects 32  subscriptions 309  heap 27.8 MB live, this frame 748 allocations 18.9 MB (748 on this thread, 18.9 MB)
+
+── 09-tea-chosen
+frame 11: click (57,336) -> 0/1/0/0/k3/0/1/1/1/0/1 select-item: Div #f5f5f5
+  signals  wrote [pointer, focus, signal#4294967553, signal#84, signal#133, signal#140, form field errors, signal#4294967551, signal#4294967560, focus, signal#4294967553, focused, focus within, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#85899346220, signal#339, signal#343, signal#347, signal#352, signal#357, scroll layout, signal#4294967547]  read [focus, focus-visible, signal#347, signal#85899346220, signal#84, signal#4294967553, signal#4294967556, signal#352, signal#357, scroll offset, signal#133, signal#142, signal#4294967560, stepper step, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#4294967555, signal#4294967584, signal#339, signal#4294967543, signal#343, focus visible, focus visible, focus visible, focus visible, focus visible]  effects run 12
+  renders  18 [select_item ← signal#4294967553 ×3, app ← signal#84, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, String>> ← signal#84, select_value ← signal#84, select_content ← signal#4294967560, … 2 more]  bindings 27
+  time     build 0.20ms  layout 0.21ms  paint 3.28ms  vsync 0.00ms
+  layout   53 nodes, 41 changed: 13 added, 14 removed, 6 moved, 6 resized, 8 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x271 -> 896x239, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x271 -> 768x239, repainted
+  ~ n4.1           Div resized 768x271 -> 768x239, repainted
+  ~ n35.4          field-group: Div resized 768x99 -> 768x67, repainted
+  ~ n34.4          field: Div resized 768x99 -> 768x67, repainted
+  ~ n32.2          Text "Drink" repainted
+  ~ n31.2          select-trigger: Div repainted
+  ~ n30.2          select-value: Text "Tea" resized 90x20 -> 24x20, repainted
+  + n29.4          select-content: Div #ffffff 2x2 at (45,260)
+  + n28.4          select-viewport: Div 8x8 at (46,261)
+  + n27.4          select-group: Div 0x96 at (50,265)
+  + n51.3          select-item: Div 0x32 at (50,265)
+  + n52.3          Div 14x14 at (28,274)
+  + n53.3          select-item-text: Text "Coffee" 44x20 at (58,271)
+  + n54.3          select-item: Div 0x32 at (50,297)
+  + n55.3          Div 14x14 at (28,306)
+  + n56.3          Icon check 16x16 at (27,305)
+  + n57.3          select-item-text: Text "Tea" 24x20 at (58,303)
+  + n58.3          select-item: Div 0x32 at (50,329)
+  + n59.3          Div 14x14 at (28,338)
+  + n48.2          select-item-text: Text "Soda" 34x20 at (58,335)
+  ~ n36.1          Div moved (+0,-32)
+  ~ n37.1          button: Div #ffffff moved (+0,-32)
+  ~ n38.1          Text "Back" moved (+0,-32)
+  ~ n39.1          Div moved (+0,-32)
+  ~ n40.1          button: Div #171717 moved (+0,-32)
+  ~ n41.1          Text "Submit" moved (+0,-32)
+  - n50.2          field-error: Div was 768x20 at (32,291)
+  - n49.2          Text "Required" was 768x20 at (32,291)
+  - n59.2          select-content: Div #ffffff was 768x106 at (32,283)
+  - n58.2          select-viewport: Div was 766x104 at (33,284)
+  - n57.2          select-group: Div was 758x96 at (37,288)
+  - n56.2          select-item: Div was 758x32 at (37,288)
+  - n55.2          Div was 14x14 at (773,297)
+  - n54.2          select-item-text: Text "Coffee" was 44x20 at (45,294)
+  - n53.2          select-item: Div #f5f5f5 was 758x32 at (37,320)
+  - n52.2          Div was 14x14 at (773,329)
+  - n51.2          select-item-text: Text "Tea" was 24x20 at (45,326)
+  - n27.3          select-item: Div was 758x32 at (37,352)
+  - n28.3          Div was 14x14 at (773,361)
+  - n29.3          select-item-text: Text "Soda" was 34x20 at (45,358)  calls 122  misses 50  measures 11  placed 15  jobs 0  text shaped 1
+  visits   resolved 79  walked 25 (repainted 0)  placed 79  rebuilt 1
+  paint    chunks 24  recorded 27 (layout 6, paint 8)  moved 0  visited 53  gpu signed 24 (whole)  encoded 7  uploaded 1.1 KB  damage 625241 px in 2 rects  layers 0 (kept 0)  folded 1
+  holds    53 nodes  23 shaped  glyphs 234 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 30 (6.4 KB)  signals 161  computed 58  effects 32  subscriptions 305  heap 27.8 MB live, this frame 1374 allocations 19.4 MB (1374 on this thread, 19.4 MB)
+
+── 10-submitted
+frame 12: click (766,311) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, focus, pressed, pressed, signal#212, focused, focus within, focused, focus within, signal#291]  read [focus, focus-visible, signal#142, signal#84, signal#133, signal#212, signal#291, signal#215, hovered, focus within, pressed, toast swiping]  effects run 3
+  renders  1 [toaster ← signal#212]  bindings 3
+  time     build 0.05ms  layout 0.30ms  paint 5.25ms  vsync 0.00ms
+  layout   63 nodes, 11 changed: 10 added, 0 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n40.1          button: Div #171717cc repainted
+  + n49.3          toaster-viewport: Div 960x640 at (0,0)
+  + n50.3          toaster: Div 356x223 at (580,393)
+  + n47.2          toast-announcer: Div 0x0 at (580,616)
+  + n46.2          Div 0x0 at (580,616)
+  + n42.3          toast: Div #ffffff 356x223 at (580,393)
+  + n43.3          toast-content: Div 320x189 at (597,410)
+  + n44.3          toast-title: Text "You submitted the follow…" 320x20 at (597,410)
+  + n45.3          toast-description: Div 320x167 at (597,432)
+  + n61.1          Div #0a0a0a 320x159 at (597,440)
+  + n62.1          Text "{\n  \"fullName\": \"Ada Lov…" 288x127 at (613,456)  calls 91  misses 43  measures 4  placed 7  jobs 0  text shaped 10
+  visits   resolved 17  walked 36 (repainted 0)  placed 19  rebuilt 1
+  paint    chunks 28  recorded 11 (layout 0, paint 1)  moved 0  visited 63  gpu signed 28 (whole)  encoded 5  uploaded 5.8 KB  damage 417153 px in 3 rects  layers 0 (kept 0)  folded 1
+  holds    63 nodes  31 shaped  glyphs 330 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 28 (10.9 KB)  signals 167  computed 58  effects 32  subscriptions 314  heap 28.1 MB live, this frame 2326 allocations 19.4 MB (2326 on this thread, 19.4 MB)
+

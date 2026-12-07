@@ -1,0 +1,69 @@
+frame 4: key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input ""; key Character("d") -> edit 0/1/0/0/k1/1/1 input: Input "a"; key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input "ad"; key Character("@") -> edit 0/1/0/0/k1/1/1 input: Input "ada"; key Character("e") -> edit 0/1/0/0/k1/1/1 input: Input "ada@"; key Character("x") -> edit 0/1/0/0/k1/1/1 input: Input "ada@e"; key Character("a") -> edit 0/1/0/0/k1/1/1 input: Input "ada@ex"; key Character("m") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exa"; key Character("p") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exam"; key Character("l") -> edit 0/1/0/0/k1/1/1 input: Input "ada@examp"; key Character("e") -> edit 0/1/0/0/k1/1/1 input: Input "ada@exampl"; key Character(".") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example"; key Character("c") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example."; key Character("o") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example.c"; key Character("m") -> edit 0/1/0/0/k1/1/1 input: Input "ada@example.co"
+  signals  wrote [modality, pointer, hovered, hovered, focus, pressed, signal#101, focused, focus visible, focus within, focused, focus visible, focus within, pressed, modality, signal#101, signal#104, signal#111, form field errors, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, signal#102, signal#101, signal#111, form field errors, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, disabled, signal#102, signal#101, signal#111, signal#204, signal#102, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#102]  read [signal#101, focus, focus-visible, signal#85, focus visible, signal#86, signal#102, signal#104, signal#113, signal#204, stepper step, signal#97, signal#88, form field errors, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#203, focus visible, focus visible, focus visible, focus visible, focus visible]  effects run 89
+  renders  134 [app ← signal#101, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, input ← signal#203, app ← signal#101, stepper ← signal#160, stepper_item ← signal#160, … 122 more]  bindings 465
+  time     build 0.12ms  layout 0.07ms  paint 4.31ms  vsync 0.00ms
+  layout   42 nodes, 17 changed: 0 added, 2 removed, 6 moved, 5 resized, 9 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x366 -> 896x334, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x366 -> 768x334, repainted
+  ~ n4.1           Div resized 768x366 -> 768x334, repainted
+  ~ n15.1          button: Div #ffffff repainted
+  ~ n27.1          field-group: Div resized 768x194 -> 768x162, repainted
+  ~ n31.1          input: Input "Ada Lovelace" repainted
+  ~ n32.1          field: Div resized 768x99 -> 768x67, repainted
+  ~ n34.1          Text "Email" repainted
+  ~ n35.1          input: Input "ada@example.com" repainted
+  ~ n36.1          Div moved (+0,-32)
+  ~ n37.1          button: Div #ffffff moved (+0,-32)
+  ~ n38.1          Text "Back" moved (+0,-32)
+  ~ n39.1          Div moved (+0,-32)
+  ~ n40.1          button: Div #171717 moved (+0,-32)
+  ~ n41.1          Text "Next" moved (+0,-32)
+  - n44.1          field-error: Div was 768x20 at (32,386)
+  - n45.1          Text "Invalid email" was 768x20 at (32,386)  calls 137  misses 52  measures 31  placed 8  jobs 0  text shaped 16
+  visits   resolved 762  walked 220 (repainted 0)  placed 764  rebuilt 1
+  paint    chunks 26  recorded 16 (layout 5, paint 11)  moved 1  visited 42  gpu signed 26 (whole)  encoded 11  uploaded 3.0 KB  damage 691558 px in 4 rects  layers 1 (kept 0)  folded 0
+  holds    42 nodes  51 shaped  glyphs 137 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 2 (9.5 MB)  chunks 26 (6.9 KB)  signals 150  computed 58  effects 30  subscriptions 290  heap 27.5 MB live, this frame 1205 allocations 19.2 MB (1205 on this thread, 19.2 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x334 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x334 at (32,88)
+      0/1/0/0      Div 768x334 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #f5f5f5 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon circle 16x16 at (149,98)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #171717
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #f5f5f5 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #ffffff 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon dot 16x16 at (408,98)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #ffffff 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon dot 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #0a0a0a
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k1   field-group: Div 768x162 at (32,212)
+          0/1/0/0/k1/0 field: Div 768x67 at (32,212)
+            0/1/0/0/k1/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k1/0/0/0 Text "Full Name" 66x19 at (32,212)  14px w500 #0a0a0a
+            0/1/0/0/k1/0/1 input: Input "Ada Lovelace" 768x36 at (32,243)
+          0/1/0/0/k1/1 field: Div 768x67 at (32,307)
+            0/1/0/0/k1/1/0 field-label: Div 768x19 at (32,307)
+              0/1/0/0/k1/1/0/0 Text "Email" 36x19 at (32,307)  14px w500 #0a0a0a
+            0/1/0/0/k1/1/1 input: Input "ada@example.com" 768x36 at (32,338)
+        0/1/0/0/2    Div 768x32 at (32,390)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,390)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,396)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 53x32 at (747,390)
+            0/1/0/0/2/1/0 button: Div #171717 53x32 at (747,390)
+              0/1/0/0/2/1/0/0 Text "Next" 31x20 at (758,396)  14px w500 #fafafa

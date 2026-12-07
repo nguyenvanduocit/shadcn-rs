@@ -1,0 +1,77 @@
+frame 2: click (773,406) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, focus, pressed, pressed, signal#94, form field errors, signal#110, form field errors, focused, focus within, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#203, hovered]  read [focus, focus-visible, signal#97, signal#88, signal#113, signal#104, stepper step, form field errors, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#195, signal#203, focus visible, focus visible, focus visible, focus visible, signal#85, focus visible, signal#101, focus visible, focus visible, signal#86, signal#102]  effects run 3
+  renders  10 [app ← form field errors, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, input ← signal#195, input ← signal#203]  bindings 36
+  time     build 0.39ms  layout 0.32ms  paint 4.37ms  vsync 0.00ms
+  layout   46 nodes, 21 changed: 4 added, 0 removed, 10 moved, 6 resized, 11 repainted, 0 reordered (largest shift 64px)
+  ~ n2.1           Div resized 896x334 -> 896x398, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x334 -> 768x398, repainted
+  ~ n4.1           Div resized 768x334 -> 768x398, repainted
+  ~ n27.1          field-group: Div resized 768x162 -> 768x226, repainted
+  ~ n28.1          field: Div resized 768x67 -> 768x99, repainted
+  ~ n30.1          Text "Full Name" repainted
+  ~ n31.1          input: Input "" repainted
+  + n42.1          field-error: Div 768x20 at (32,291)
+  + n43.1          Text "Required" 768x20 at (32,291)
+  ~ n32.1          field: Div moved (+0,+32), resized 768x67 -> 768x99, repainted
+  ~ n33.1          field-label: Div moved (+0,+32)
+  ~ n34.1          Text "Email" moved (+0,+32), repainted
+  ~ n35.1          input: Input "" moved (+0,+32), repainted
+  + n44.1          field-error: Div 768x20 at (32,418)
+  + n45.1          Text "Required" 768x20 at (32,418)
+  ~ n36.1          Div moved (+0,+64)
+  ~ n37.1          button: Div #ffffff moved (+0,+64)
+  ~ n38.1          Text "Back" moved (+0,+64)
+  ~ n39.1          Div moved (+0,+64)
+  ~ n40.1          button: Div #171717cc moved (+0,+64), repainted
+  ~ n41.1          Text "Next" moved (+0,+64)  calls 123  misses 30  measures 2  placed 10  jobs 0  text shaped 9
+  visits   resolved 56  walked 26 (repainted 0)  placed 56  rebuilt 1
+  paint    chunks 28  recorded 23 (layout 6, paint 13)  moved 0  visited 46  gpu signed 28 (whole)  encoded 12  uploaded 2.6 KB  damage 922628 px in 1 rects  layers 1 (kept 0)  folded 0
+  holds    46 nodes  22 shaped  glyphs 104 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 3 (9.6 MB)  chunks 28 (6.4 KB)  signals 150  computed 58  effects 30  subscriptions 248  heap 27.3 MB live, this frame 1401 allocations 19.4 MB (1401 on this thread, 19.4 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x398 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x398 at (32,88)
+      0/1/0/0      Div 768x398 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #f5f5f5 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon circle 16x16 at (149,98)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #171717
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #f5f5f5 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #ffffff 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon dot 16x16 at (408,98)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #ffffff 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon dot 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #0a0a0a
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k1   field-group: Div 768x226 at (32,212)
+          0/1/0/0/k1/0 field: Div 768x99 at (32,212)
+            0/1/0/0/k1/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k1/0/0/0 Text "Full Name" 66x19 at (32,212)  14px w500 #e7000b
+            0/1/0/0/k1/0/1 input: Input "" 768x36 at (32,243)
+            0/1/0/0/k1/0/2 field-error: Div 768x20 at (32,291)
+              0/1/0/0/k1/0/2/0 Text "Required" 768x20 at (32,291)  14px w400 #e7000b
+          0/1/0/0/k1/1 field: Div 768x99 at (32,339)
+            0/1/0/0/k1/1/0 field-label: Div 768x19 at (32,339)
+              0/1/0/0/k1/1/0/0 Text "Email" 36x19 at (32,339)  14px w500 #e7000b
+            0/1/0/0/k1/1/1 input: Input "" 768x36 at (32,370)
+            0/1/0/0/k1/1/2 field-error: Div 768x20 at (32,418)
+              0/1/0/0/k1/1/2/0 Text "Required" 768x20 at (32,418)  14px w400 #e7000b
+        0/1/0/0/2    Div 768x32 at (32,454)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,454)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,460)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 53x32 at (747,454)
+            0/1/0/0/2/1/0 button: Div #171717cc 53x32 at (747,454)
+              0/1/0/0/2/1/0/0 Text "Next" 31x20 at (758,460)  14px w500 #fafafa

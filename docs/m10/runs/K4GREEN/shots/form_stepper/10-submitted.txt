@@ -1,0 +1,84 @@
+frame 12: click (766,311) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, focus, pressed, pressed, signal#212, focused, focus within, focused, focus within, signal#291]  read [focus, focus-visible, signal#142, signal#84, signal#133, signal#212, signal#291, signal#215, hovered, focus within, pressed, toast swiping]  effects run 3
+  renders  1 [toaster ← signal#212]  bindings 3
+  time     build 0.05ms  layout 0.30ms  paint 5.25ms  vsync 0.00ms
+  layout   63 nodes, 11 changed: 10 added, 0 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n40.1          button: Div #171717cc repainted
+  + n49.3          toaster-viewport: Div 960x640 at (0,0)
+  + n50.3          toaster: Div 356x223 at (580,393)
+  + n47.2          toast-announcer: Div 0x0 at (580,616)
+  + n46.2          Div 0x0 at (580,616)
+  + n42.3          toast: Div #ffffff 356x223 at (580,393)
+  + n43.3          toast-content: Div 320x189 at (597,410)
+  + n44.3          toast-title: Text "You submitted the follow…" 320x20 at (597,410)
+  + n45.3          toast-description: Div 320x167 at (597,432)
+  + n61.1          Div #0a0a0a 320x159 at (597,440)
+  + n62.1          Text "{\n  \"fullName\": \"Ada Lov…" 288x127 at (613,456)  calls 91  misses 43  measures 4  placed 7  jobs 0  text shaped 10
+  visits   resolved 17  walked 36 (repainted 0)  placed 19  rebuilt 1
+  paint    chunks 28  recorded 11 (layout 0, paint 1)  moved 0  visited 63  gpu signed 28 (whole)  encoded 5  uploaded 5.8 KB  damage 417153 px in 3 rects  layers 0 (kept 0)  folded 1
+  holds    63 nodes  31 shaped  glyphs 330 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 28 (10.9 KB)  signals 167  computed 58  effects 32  subscriptions 314  heap 28.1 MB live, this frame 2326 allocations 19.4 MB (2326 on this thread, 19.4 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x239 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x239 at (32,88)
+      0/1/0/0      Div 768x239 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #171717 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon check 20x20 at (147,96)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #0a0a0a
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #171717 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #171717 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon check 20x20 at (406,96)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #171717 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon circle 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #171717
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k3   field-group: Div 768x67 at (32,212)
+          0/1/0/0/k3/0 field: Div 768x67 at (32,212)
+            0/1/0/0/k3/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k3/0/0/0 Text "Drink" 35x19 at (32,212)  14px w500 #0a0a0a
+            0/1/0/0/k3/0/1 select-trigger: Div 768x36 at (32,243)
+              0/1/0/0/k3/0/1/k14217500298450774687 select-value: Text "Tea" 24x20 at (45,251)  14px w400 #0a0a0a
+              0/1/0/0/k3/0/1/1 select-content: Div #ffffff 2x2 at (45,260)
+                0/1/0/0/k3/0/1/1/1 select-viewport: Div 8x8 at (46,261)
+                  0/1/0/0/k3/0/1/1/1/0 select-group: Div 0x96 at (50,265)
+                    0/1/0/0/k3/0/1/1/1/0/0 select-item: Div 0x32 at (50,265)
+                      0/1/0/0/k3/0/1/1/1/0/0/0 Div 14x14 at (28,274)
+                      0/1/0/0/k3/0/1/1/1/0/0/1 select-item-text: Text "Coffee" 44x20 at (58,271)  14px w400 #0a0a0a
+                    0/1/0/0/k3/0/1/1/1/0/1 select-item: Div 0x32 at (50,297)
+                      0/1/0/0/k3/0/1/1/1/0/1/0 Div 14x14 at (28,306)
+                        0/1/0/0/k3/0/1/1/1/0/1/0/0 Icon check 16x16 at (27,305)
+                      0/1/0/0/k3/0/1/1/1/0/1/1 select-item-text: Text "Tea" 24x20 at (58,303)  14px w400 #0a0a0a
+                    0/1/0/0/k3/0/1/1/1/0/2 select-item: Div 0x32 at (50,329)
+                      0/1/0/0/k3/0/1/1/1/0/2/0 Div 14x14 at (28,338)
+                      0/1/0/0/k3/0/1/1/1/0/2/1 select-item-text: Text "Soda" 34x20 at (58,335)  14px w400 #0a0a0a
+              0/1/0/0/k3/0/1/2 Icon chevron-down 16x16 at (771,253)
+        0/1/0/0/2    Div 768x32 at (32,295)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,295)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,301)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 69x32 at (731,295)
+            0/1/0/0/2/1/0 button: Div #171717cc 69x32 at (731,295)
+              0/1/0/0/2/1/0/0 Text "Submit" 47x20 at (742,301)  14px w500 #fafafa
+1            toaster-viewport: Div 960x640 at (0,0) layer 1
+  1/0          toaster: Div 356x223 at (580,393) layer 1
+    1/0/0        toast-announcer: Div 0x0 at (580,616) layer 1
+      1/0/0/k4222124650659840 Div 0x0 at (580,616) layer 1
+    1/0/k983040  toast: Div #ffffff 356x223 at (580,393) layer 1
+      1/0/k983040/1 toast-content: Div 320x189 at (597,410) layer 1
+        1/0/k983040/1/0 toast-title: Text "You submitted the follow…" 320x20 at (597,410)  13px w500 #0a0a0a layer 1
+        1/0/k983040/1/1 toast-description: Div 320x167 at (597,432) layer 1
+          1/0/k983040/1/1/0 Div #0a0a0a 320x159 at (597,440) layer 1
+            1/0/k983040/1/1/0/0 Text "{\n  \"fullName\": \"Ada Lov…" 288x127 at (613,456)  13px w400 #ffffff layer 1

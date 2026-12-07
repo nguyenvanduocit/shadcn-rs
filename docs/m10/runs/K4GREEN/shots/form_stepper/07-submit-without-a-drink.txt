@@ -1,0 +1,79 @@
+frame 9: click (766,311) -> 0/1/0/0/2/1/0 button: Div #171717cc
+  signals  wrote [pointer, hovered, pressed, pressed, signal#139, form field errors, signal#160, signal#171, signal#175, signal#179, signal#183, signal#187, signal#191, signal#85899346220, signal#339, signal#343, signal#347, signal#352, signal#357, hovered]  read [focus, focus-visible, signal#142, signal#84, signal#133, stepper step, form field errors, signal#160, stepper triggers laid out, stepper names, signal#171, stepper linear, signal#175, signal#179, signal#183, signal#187, signal#191, signal#85899346220, signal#4294967560, signal#4294967556, signal#4294967555, signal#4294967584, signal#335, signal#339, signal#4294967543, signal#343, signal#347, signal#4294967553, signal#352, signal#357, focus visible, focus visible, focus visible, focus visible, focus visible, focus visible, scroll offset]  effects run 7
+  renders  15 [app ← form field errors, stepper ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, stepper_item ← signal#160, Button> ← signal#160, String>> ← signal#85899346220, select_value ← signal#85899346220, select_content ← signal#339, select_group ← signal#343, … 1 more]  bindings 29
+  time     build 0.31ms  layout 0.24ms  paint 4.11ms  vsync 0.00ms
+  layout   54 nodes, 15 changed: 2 added, 0 removed, 6 moved, 5 resized, 8 repainted, 0 reordered (largest shift 32px)
+  ~ n2.1           Div resized 896x239 -> 896x271, repainted
+  ~ n3.1           StepperForm.vue: Div resized 768x239 -> 768x271, repainted
+  ~ n4.1           Div resized 768x239 -> 768x271, repainted
+  ~ n35.4          field-group: Div resized 768x67 -> 768x99, repainted
+  ~ n34.4          field: Div resized 768x67 -> 768x99, repainted
+  ~ n32.2          Text "Drink" repainted
+  ~ n31.2          select-trigger: Div repainted
+  + n50.2          field-error: Div 768x20 at (32,291)
+  + n49.2          Text "Required" 768x20 at (32,291)
+  ~ n36.1          Div moved (+0,+32)
+  ~ n37.1          button: Div #ffffff moved (+0,+32)
+  ~ n38.1          Text "Back" moved (+0,+32)
+  ~ n39.1          Div moved (+0,+32)
+  ~ n40.1          button: Div #171717cc moved (+0,+32), repainted
+  ~ n41.1          Text "Submit" moved (+0,+32)  calls 88  misses 22  measures 1  placed 8  jobs 0  text shaped 3
+  visits   resolved 63  walked 62 (repainted 0)  placed 63  rebuilt 1
+  paint    chunks 25  recorded 15 (layout 5, paint 8)  moved 0  visited 54  gpu signed 25 (whole)  encoded 7  uploaded 1.0 KB  damage 519276 px in 1 rects  layers 0 (kept 0)  folded 1
+  holds    54 nodes  24 shaped  glyphs 226 (4.2 MB)  icons 4 (1.0 MB)  images 0 (0 B)  paths 4 (976.0 KB)  layers 0 (9.4 MB)  chunks 25 (5.9 KB)  signals 161  computed 58  effects 32  subscriptions 307  heap 27.8 MB live, this frame 1217 allocations 19.3 MB (1217 on this thread, 19.3 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Form (stepper)" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x271 at (32,88)
+    0/1/0        StepperForm.vue: Div 768x271 at (32,88)
+      0/1/0/0      Div 768x271 at (32,88)
+        0/1/0/0/0    stepper: Div 768x108 at (32,88)
+          0/1/0/0/0/0  stepper-item: Div 251x108 at (32,88)
+            0/1/0/0/0/0/0 stepper-separator: Div #171717 221x2 at (177,108)
+            0/1/0/0/0/0/1 button: Div #171717 36x36 at (139,88)
+              0/1/0/0/0/0/1/0 Icon check 20x20 at (147,96)
+            0/1/0/0/0/0/2 Div 192x44 at (61,152)
+              0/1/0/0/0/0/2/0 stepper-title: Text "Your details" 91x24 at (112,152)  16px w600 #0a0a0a
+              0/1/0/0/0/0/2/1 stepper-description: Text "Provide your name and em…" 192x20 at (61,176)  14px w400 #737373
+          0/1/0/0/0/1  stepper-item: Div 251x108 at (291,88)
+            0/1/0/0/0/1/0 stepper-separator: Div #171717 221x2 at (436,108)
+            0/1/0/0/0/1/1 button: Div #171717 36x36 at (398,88)
+              0/1/0/0/0/1/1/0 Icon check 20x20 at (406,96)
+            0/1/0/0/0/1/2 Div 131x44 at (350,152)
+              0/1/0/0/0/1/2/0 stepper-title: Text "Your password" 115x24 at (359,152)  16px w600 #0a0a0a
+              0/1/0/0/0/1/2/1 stepper-description: Text "Choose a password" 131x20 at (350,176)  14px w400 #737373
+          0/1/0/0/0/2  stepper-item: Div 251x108 at (549,88)
+            0/1/0/0/0/2/0 button: Div #171717 36x36 at (657,88)
+              0/1/0/0/0/2/0/0 Icon circle 16x16 at (667,98)
+            0/1/0/0/0/2/1 Div 146x44 at (602,152)
+              0/1/0/0/0/2/1/0 stepper-title: Text "Your Favorite Drink" 146x24 at (602,152)  16px w600 #171717
+              0/1/0/0/0/2/1/1 stepper-description: Text "Choose a drink" 100x20 at (625,176)  14px w400 #737373
+          0/1/0/0/0/3  Div 0x0 at (32,88)
+        0/1/0/0/k3   field-group: Div 768x99 at (32,212)
+          0/1/0/0/k3/0 field: Div 768x99 at (32,212)
+            0/1/0/0/k3/0/0 field-label: Div 768x19 at (32,212)
+              0/1/0/0/k3/0/0/0 Text "Drink" 35x19 at (32,212)  14px w500 #e7000b
+            0/1/0/0/k3/0/1 select-trigger: Div 768x36 at (32,243)
+              0/1/0/0/k3/0/1/k14217500298450774687 select-value: Text "Select a drink" 90x20 at (45,251)  14px w400 #737373
+              0/1/0/0/k3/0/1/1 select-content: Div #ffffff 2x2 at (45,260)
+                0/1/0/0/k3/0/1/1/1 select-viewport: Div 8x8 at (46,261)
+                  0/1/0/0/k3/0/1/1/1/0 select-group: Div 0x96 at (50,265)
+                    0/1/0/0/k3/0/1/1/1/0/0 select-item: Div 0x32 at (50,265)
+                      0/1/0/0/k3/0/1/1/1/0/0/0 Div 14x14 at (28,274)
+                      0/1/0/0/k3/0/1/1/1/0/0/1 select-item-text: Text "Coffee" 44x20 at (58,271)  14px w400 #0a0a0a
+                    0/1/0/0/k3/0/1/1/1/0/1 select-item: Div 0x32 at (50,297)
+                      0/1/0/0/k3/0/1/1/1/0/1/0 Div 14x14 at (28,306)
+                      0/1/0/0/k3/0/1/1/1/0/1/1 select-item-text: Text "Tea" 24x20 at (58,303)  14px w400 #0a0a0a
+                    0/1/0/0/k3/0/1/1/1/0/2 select-item: Div 0x32 at (50,329)
+                      0/1/0/0/k3/0/1/1/1/0/2/0 Div 14x14 at (28,338)
+                      0/1/0/0/k3/0/1/1/1/0/2/1 select-item-text: Text "Soda" 34x20 at (58,335)  14px w400 #0a0a0a
+              0/1/0/0/k3/0/1/2 Icon chevron-down 16x16 at (771,253)
+            0/1/0/0/k3/0/2 field-error: Div 768x20 at (32,291)
+              0/1/0/0/k3/0/2/0 Text "Required" 768x20 at (32,291)  14px w400 #e7000b
+        0/1/0/0/2    Div 768x32 at (32,327)
+          0/1/0/0/2/0  button: Div #ffffff 55x32 at (32,327)
+            0/1/0/0/2/0/0 Text "Back" 33x20 at (43,333)  14px w500 #0a0a0a
+          0/1/0/0/2/1  Div 69x32 at (731,327)
+            0/1/0/0/2/1/0 button: Div #171717cc 69x32 at (731,327)
+              0/1/0/0/2/1/0/0 Text "Submit" 47x20 at (742,333)  14px w500 #fafafa

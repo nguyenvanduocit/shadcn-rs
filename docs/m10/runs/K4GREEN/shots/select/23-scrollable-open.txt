@@ -1,0 +1,399 @@
+frame 31: mouse down -> 0/1/2/0 select-trigger: Div
+  signals  wrote [modality, pointer, hovered, focus, focus-visible, pressed, signal#235, signal#222, scroll layout, scroll offset, signal#236, focused, focus visible, focus within, focused, focus within, scroll layout, signal#236, focus, signal#228, focused, focus within, scroll layout, pressed, signal#235, hovered]  read [focus, signal#222, focus-visible, signal#220, signal#219, signal#226, signal#227, signal#234, signal#253, signal#236, signal#240, scroll offset, scroll offset, scroll offset, scroll offset, signal#265, signal#228, signal#270, signal#275, signal#280, signal#285, signal#290, signal#303, signal#308, signal#313, signal#318, signal#323, signal#328, signal#341, signal#346, signal#351, signal#356, signal#361, signal#366, signal#379, signal#384, signal#389, signal#394, signal#399, signal#412, signal#417, signal#422, signal#427]  effects run 9
+  renders  30 [String>> ← signal#222, select_content ← signal#222, select_content ← signal#236, select_item ← signal#228 ×27]  bindings 2
+  time     build 0.00ms  layout 0.02ms  paint 8.73ms  vsync 0.00ms
+  layout   190 nodes, 199 changed: 100 added, 98 removed, 0 moved, 0 resized, 1 repainted, 0 reordered
+  ~ n28.1          select-trigger: Div repainted
+  + n151.2         select-content: Div #ffffff 330x384 at (32,248)
+  + n150.2         select-viewport: Div 328x358 at (33,249)
+  + n149.2         select-group: Div 320x220 at (37,253)
+  + n148.2         select-label: Div 320x28 at (37,253)
+  + n147.2         Text "North America" 304x16 at (45,259)
+  + n146.2         select-item: Div #f5f5f5 320x32 at (37,281)
+  + n145.2         Div 14x14 at (335,290)
+  + n144.2         select-item-text: Text "Eastern Standard Time (E…" 191x20 at (45,287)
+  + n143.2         select-item: Div 320x32 at (37,313)
+  + n142.2         Div 14x14 at (335,322)
+  + n141.2         select-item-text: Text "Central Standard Time (C…" 191x20 at (45,319)
+  + n140.2         select-item: Div 320x32 at (37,345)
+  + n139.2         Div 14x14 at (335,354)
+  + n138.2         select-item-text: Text "Mountain Standard Time (…" 207x20 at (45,351)
+  + n137.2         select-item: Div 320x32 at (37,377)
+  + n136.2         Div 14x14 at (335,386)
+  + n135.2         select-item-text: Text "Pacific Standard Time (P…" 186x20 at (45,383)
+  + n134.2         select-item: Div 320x32 at (37,409)
+  + n133.2         Div 14x14 at (335,418)
+  + n132.2         select-item-text: Text "Alaska Standard Time (AK…" 195x20 at (45,415)
+  + n131.2         select-item: Div 320x32 at (37,441)
+  + n130.2         Div 14x14 at (335,450)
+  + n129.2         select-item-text: Text "Hawaii Standard Time (HS…" 187x20 at (45,447)
+  + n128.2         select-group: Div 320x220 at (37,473)
+  + n127.2         select-label: Div 320x28 at (37,473)
+  + n126.2         Text "Europe & Africa" 304x16 at (45,479)
+  + n125.2         select-item: Div 320x32 at (37,501)
+  + n124.2         Div 14x14 at (335,510)
+  + n123.2         select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (45,507)
+  + n122.2         select-item: Div 320x32 at (37,533)
+  + n121.2         Div 14x14 at (335,542)
+  + n120.2         select-item-text: Text "Central European Time (C…" 193x20 at (45,539)
+  + n119.2         select-item: Div 320x32 at (37,565)
+  + n118.2         Div 14x14 at (335,574)
+  + n117.2         select-item-text: Text "Eastern European Time (E…" 194x20 at (45,571)
+  + n116.2         select-item: Div 320x32 at (37,597)
+  + n115.2         Div 14x14 at (335,606)
+  + n114.2         select-item-text: Text "Western European Summer …" 272x20 at (45,603)
+  + n113.2         select-item: Div 320x32 at (37,629)
+  + n112.2         Div 14x14 at (335,638)
+  + n111.2         select-item-text: Text "Central Africa Time (CAT…" 170x20 at (45,635)
+  + n110.2         select-item: Div 320x32 at (37,661)
+  + n109.2         Div 14x14 at (335,670)
+  + n108.2         select-item-text: Text "East Africa Time (EAT)" 149x20 at (45,667)
+  + n107.2         select-group: Div 320x220 at (37,693)
+  + n106.2         select-label: Div 320x28 at (37,693)
+  + n105.2         Text "Asia" 304x16 at (45,699)
+  + n104.2         select-item: Div 320x32 at (37,721)
+  + n103.2         Div 14x14 at (335,730)
+  + n102.2         select-item-text: Text "Moscow Time (MSK)" 138x20 at (45,727)
+  + n101.2         select-item: Div 320x32 at (37,753)
+  + n100.2         Div 14x14 at (335,762)
+  + n99.2          select-item-text: Text "India Standard Time (IST…" 168x20 at (45,759)
+  + n98.2          select-item: Div 320x32 at (37,785)
+  + n97.2          Div 14x14 at (335,794)
+  + n96.2          select-item-text: Text "China Standard Time (CST…" 181x20 at (45,791)
+  + n95.2          select-item: Div 320x32 at (37,817)
+  + n94.2          Div 14x14 at (335,826)
+  + n93.2          select-item-text: Text "Japan Standard Time (JST…" 181x20 at (45,823)
+  + n92.2          select-item: Div 320x32 at (37,849)
+  + n91.2          Div 14x14 at (335,858)
+  + n90.2          select-item-text: Text "Korea Standard Time (KST…" 180x20 at (45,855)
+  + n89.2          select-item: Div 320x32 at (37,881)
+  + n88.2          Div 14x14 at (335,890)
+  + n87.2          select-item-text: Text "Indonesia Central Standa…" 266x20 at (45,887)
+  + n86.2          select-group: Div 320x188 at (37,913)
+  + n85.2          select-label: Div 320x28 at (37,913)
+  + n84.2          Text "Australia & Pacific" 304x16 at (45,919)
+  + n83.2          select-item: Div 320x32 at (37,941)
+  + n82.2          Div 14x14 at (335,950)
+  + n81.2          select-item-text: Text "Australian Western Stand…" 280x20 at (45,947)
+  + n80.2          select-item: Div 320x32 at (37,973)
+  + n79.2          Div 14x14 at (335,982)
+  + n78.2          select-item-text: Text "Australian Central Stand…" 270x20 at (45,979)
+  + n77.2          select-item: Div 320x32 at (37,1005)
+  + n76.2          Div 14x14 at (335,1014)
+  + n75.2          select-item-text: Text "Australian Eastern Stand…" 271x20 at (45,1011)
+  + n74.2          select-item: Div 320x32 at (37,1037)
+  + n73.2          Div 14x14 at (335,1046)
+  + n72.2          select-item-text: Text "New Zealand Standard Tim…" 239x20 at (45,1043)
+  + n71.2          select-item: Div 320x32 at (37,1069)
+  + n70.2          Div 14x14 at (335,1078)
+  + n69.2          select-item-text: Text "Fiji Time (FJT)" 94x20 at (45,1075)
+  + n68.2          select-group: Div 320x156 at (37,1101)
+  + n67.2          select-label: Div 320x28 at (37,1101)
+  + n66.2          Text "South America" 304x16 at (45,1107)
+  + n65.2          select-item: Div 320x32 at (37,1129)
+  + n64.2          Div 14x14 at (335,1138)
+  + n63.2          select-item-text: Text "Argentina Time (ART)" 142x20 at (45,1135)
+  + n62.2          select-item: Div 320x32 at (37,1161)
+  + n61.2          Div 14x14 at (335,1170)
+  + n60.2          select-item-text: Text "Bolivia Time (BOT)" 123x20 at (45,1167)
+  + n59.2          select-item: Div 320x32 at (37,1193)
+  + n58.2          Div 14x14 at (335,1202)
+  + n57.2          select-item-text: Text "Brasilia Time (BRT)" 126x20 at (45,1199)
+  + n56.2          select-item: Div 320x32 at (37,1225)
+  + n55.2          Div 14x14 at (335,1234)
+  + n54.2          select-item-text: Text "Chile Standard Time (CLT…" 174x20 at (45,1231)
+  + n188.1         select-scroll-button: Div 328x24 at (33,607)
+  + n189.1         Icon chevron-down 16x16 at (189,611)
+  - n54.1          select-content: Div #ffffff was 2x2 at (45,225)
+  - n55.1          select-viewport: Div was 8x8 at (46,226)
+  - n56.1          select-group: Div was 0x220 at (50,230)
+  - n57.1          select-label: Div was 16x28 at (50,230)
+  - n58.1          Text "North America" was 0x16 at (58,236)
+  - n59.1          select-item: Div was 0x32 at (50,258)
+  - n60.1          Div was 14x14 at (28,267)
+  - n61.1          select-item-text: Text "Eastern Standard Time (E…" was 191x20 at (58,264)
+  - n62.1          select-item: Div was 0x32 at (50,290)
+  - n63.1          Div was 14x14 at (28,299)
+  - n64.1          select-item-text: Text "Central Standard Time (C…" was 191x20 at (58,296)
+  - n65.1          select-item: Div was 0x32 at (50,322)
+  - n66.1          Div was 14x14 at (28,331)
+  - n67.1          select-item-text: Text "Mountain Standard Time (…" was 207x20 at (58,328)
+  - n68.1          select-item: Div was 0x32 at (50,354)
+  - n69.1          Div was 14x14 at (28,363)
+  - n70.1          select-item-text: Text "Pacific Standard Time (P…" was 186x20 at (58,360)
+  - n71.1          select-item: Div was 0x32 at (50,386)
+  - n72.1          Div was 14x14 at (28,395)
+  - n73.1          select-item-text: Text "Alaska Standard Time (AK…" was 195x20 at (58,392)
+  - n74.1          select-item: Div was 0x32 at (50,418)
+  - n75.1          Div was 14x14 at (28,427)
+  - n76.1          select-item-text: Text "Hawaii Standard Time (HS…" was 187x20 at (58,424)
+  - n77.1          select-group: Div was 0x220 at (50,450)
+  - n78.1          select-label: Div was 16x28 at (50,450)
+  - n79.1          Text "Europe & Africa" was 0x16 at (58,456)
+  - n80.1          select-item: Div was 0x32 at (50,478)
+  - n81.1          Div was 14x14 at (28,487)
+  - n82.1          select-item-text: Text "Greenwich Mean Time (GMT…" was 195x20 at (58,484)
+  - n83.1          select-item: Div was 0x32 at (50,510)
+  - n84.1          Div was 14x14 at (28,519)
+  - n85.1          select-item-text: Text "Central European Time (C…" was 193x20 at (58,516)
+  - n86.1          select-item: Div was 0x32 at (50,542)
+  - n87.1          Div was 14x14 at (28,551)
+  - n88.1          select-item-text: Text "Eastern European Time (E…" was 194x20 at (58,548)
+  - n89.1          select-item: Div was 0x32 at (50,574)
+  - n90.1          Div was 14x14 at (28,583)
+  - n91.1          select-item-text: Text "Western European Summer …" was 272x20 at (58,580)
+  - n92.1          select-item: Div was 0x32 at (50,606)
+  - n93.1          Div was 14x14 at (28,615)
+  - n94.1          select-item-text: Text "Central Africa Time (CAT…" was 170x20 at (58,612)
+  - n95.1          select-item: Div was 0x32 at (50,638)
+  - n96.1          Div was 14x14 at (28,647)
+  - n97.1          select-item-text: Text "East Africa Time (EAT)" was 149x20 at (58,644)
+  - n98.1          select-group: Div was 0x220 at (50,670)
+  - n99.1          select-label: Div was 16x28 at (50,670)
+  - n100.1         Text "Asia" was 0x16 at (58,676)
+  - n101.1         select-item: Div was 0x32 at (50,698)
+  - n102.1         Div was 14x14 at (28,707)
+  - n103.1         select-item-text: Text "Moscow Time (MSK)" was 138x20 at (58,704)
+  - n104.1         select-item: Div was 0x32 at (50,730)
+  - n105.1         Div was 14x14 at (28,739)
+  - n106.1         select-item-text: Text "India Standard Time (IST…" was 168x20 at (58,736)
+  - n107.1         select-item: Div was 0x32 at (50,762)
+  - n108.1         Div was 14x14 at (28,771)
+  - n109.1         select-item-text: Text "China Standard Time (CST…" was 181x20 at (58,768)
+  - n110.1         select-item: Div was 0x32 at (50,794)
+  - n111.1         Div was 14x14 at (28,803)
+  - n112.1         select-item-text: Text "Japan Standard Time (JST…" was 181x20 at (58,800)
+  - n113.1         select-item: Div was 0x32 at (50,826)
+  - n114.1         Div was 14x14 at (28,835)
+  - n115.1         select-item-text: Text "Korea Standard Time (KST…" was 180x20 at (58,832)
+  - n116.1         select-item: Div was 0x32 at (50,858)
+  - n117.1         Div was 14x14 at (28,867)
+  - n118.1         select-item-text: Text "Indonesia Central Standa…" was 266x20 at (58,864)
+  - n119.1         select-group: Div was 0x188 at (50,890)
+  - n120.1         select-label: Div was 16x28 at (50,890)
+  - n121.1         Text "Australia & Pacific" was 0x16 at (58,896)
+  - n122.1         select-item: Div was 0x32 at (50,918)
+  - n123.1         Div was 14x14 at (28,927)
+  - n124.1         select-item-text: Text "Australian Western Stand…" was 280x20 at (58,924)
+  - n125.1         select-item: Div was 0x32 at (50,950)
+  - n126.1         Div was 14x14 at (28,959)
+  - n127.1         select-item-text: Text "Australian Central Stand…" was 270x20 at (58,956)
+  - n128.1         select-item: Div was 0x32 at (50,982)
+  - n129.1         Div was 14x14 at (28,991)
+  - n130.1         select-item-text: Text "Australian Eastern Stand…" was 271x20 at (58,988)
+  - n131.1         select-item: Div was 0x32 at (50,1014)
+  - n132.1         Div was 14x14 at (28,1023)
+  - n133.1         select-item-text: Text "New Zealand Standard Tim…" was 239x20 at (58,1020)
+  - n134.1         select-item: Div was 0x32 at (50,1046)
+  - n135.1         Div was 14x14 at (28,1055)
+  - n136.1         select-item-text: Text "Fiji Time (FJT)" was 94x20 at (58,1052)
+  - n137.1         select-group: Div was 0x156 at (50,1078)
+  - n138.1         select-label: Div was 16x28 at (50,1078)
+  - n139.1         Text "South America" was 0x16 at (58,1084)
+  - n140.1         select-item: Div was 0x32 at (50,1106)
+  - n141.1         Div was 14x14 at (28,1115)
+  - n142.1         select-item-text: Text "Argentina Time (ART)" was 142x20 at (58,1112)
+  - n143.1         select-item: Div was 0x32 at (50,1138)
+  - n144.1         Div was 14x14 at (28,1147)
+  - n145.1         select-item-text: Text "Bolivia Time (BOT)" was 123x20 at (58,1144)
+  - n146.1         select-item: Div was 0x32 at (50,1170)
+  - n147.1         Div was 14x14 at (28,1179)
+  - n148.1         select-item-text: Text "Brasilia Time (BRT)" was 126x20 at (58,1176)
+  - n149.1         select-item: Div was 0x32 at (50,1202)
+  - n150.1         Div was 14x14 at (28,1211)
+  - n151.1         select-item-text: Text "Chile Standard Time (CLT…" was 174x20 at (58,1208)  calls 558  misses 290  measures 91  placed 52  jobs 0  text shaped 33
+  visits   resolved 206  walked 125 (repainted 0)  placed 296  rebuilt 2
+  paint    chunks 51  recorded 101 (layout 0, paint 1)  moved 0  visited 190  gpu signed 51 (whole)  encoded 36  uploaded 31.4 KB  damage 608239 px in 3 rects  layers 0 (kept 0)  folded 4
+  holds    190 nodes  54 shaped  glyphs 299 (4.2 MB)  icons 2 (1.0 MB)  images 0 (0 B)  paths 2 (976.0 KB)  layers 0 (9.4 MB)  chunks 51 (30.4 KB)  signals 189  computed 54  effects 64  subscriptions 759  heap 31.3 MB live, this frame 2321 allocations 19.6 MB (2321 on this thread, 19.6 MB)
+
+layout tree
+0            Div #ffffff 960x640 at (0,0)
+  0/0          Text "Select" 896x32 at (32,32)  24px w600 #0a0a0a
+  0/1          Div 896x288 at (32,88)
+    0/1/0        SelectDemo.vue: Div 768x36 at (32,88)
+      0/1/0/0      select-trigger: Div 180x36 at (32,88)
+        0/1/0/0/k14217500298450774687 select-value: Text "Pineapple" 65x20 at (45,96)  14px w400 #0a0a0a
+        0/1/0/0/1    select-content: Div #ffffff 2x2 at (45,105)
+          0/1/0/0/1/1  select-viewport: Div 8x8 at (46,106)
+            0/1/0/0/1/1/0 select-group: Div 0x188 at (50,110)
+              0/1/0/0/1/1/0/0 select-label: Div 16x28 at (50,110)
+                0/1/0/0/1/1/0/0/0 Text "Fruits" 0x16 at (58,116)  12px w400 #737373
+              0/1/0/0/1/1/0/1 select-item: Div 0x32 at (50,138)
+                0/1/0/0/1/1/0/1/0 Div 14x14 at (28,147)
+                0/1/0/0/1/1/0/1/1 select-item-text: Text "Apple" 38x20 at (58,144)  14px w400 #0a0a0a
+              0/1/0/0/1/1/0/2 select-item: Div 0x32 at (50,170)
+                0/1/0/0/1/1/0/2/0 Div 14x14 at (28,179)
+                0/1/0/0/1/1/0/2/1 select-item-text: Text "Banana" 49x20 at (58,176)  14px w400 #0a0a0a
+              0/1/0/0/1/1/0/3 select-item: Div 0x32 at (50,202)
+                0/1/0/0/1/1/0/3/0 Div 14x14 at (28,211)
+                0/1/0/0/1/1/0/3/1 select-item-text: Text "Blueberry" 65x20 at (58,208)  14px w400 #0a0a0a
+              0/1/0/0/1/1/0/4 select-item: Div 0x32 at (50,234)
+                0/1/0/0/1/1/0/4/0 Div 14x14 at (28,243)
+                0/1/0/0/1/1/0/4/1 select-item-text: Text "Grapes" 48x20 at (58,240)  14px w400 #0a0a0a
+              0/1/0/0/1/1/0/5 select-item: Div 0x32 at (50,266)
+                0/1/0/0/1/1/0/5/0 Div 14x14 at (28,275)
+                  0/1/0/0/1/1/0/5/0/0 Icon check 16x16 at (27,274)
+                0/1/0/0/1/1/0/5/1 select-item-text: Text "Pineapple" 65x20 at (58,272)  14px w400 #0a0a0a
+        0/1/0/0/2    Icon chevron-down 16x16 at (183,98)
+    0/1/1        SelectMultipleDemo.vue: Div 768x36 at (32,148)
+      0/1/1/0      select-trigger: Div 180x36 at (32,148)
+        0/1/1/0/k14217500298450774687 select-value: Text "Apple, Grapes" 94x20 at (45,156)  14px w400 #0a0a0a
+        0/1/1/0/1    select-content: Div #ffffff 2x2 at (45,165)
+          0/1/1/0/1/1  select-viewport: Div 8x8 at (46,166)
+            0/1/1/0/1/1/0 select-group: Div 0x188 at (50,170)
+              0/1/1/0/1/1/0/0 select-label: Div 16x28 at (50,170)
+                0/1/1/0/1/1/0/0/0 Text "Fruits" 0x16 at (58,176)  12px w400 #737373
+              0/1/1/0/1/1/0/1 select-item: Div 0x32 at (50,198)
+                0/1/1/0/1/1/0/1/0 Div 14x14 at (28,207)
+                  0/1/1/0/1/1/0/1/0/0 Icon check 16x16 at (27,206)
+                0/1/1/0/1/1/0/1/1 select-item-text: Text "Apple" 38x20 at (58,204)  14px w400 #0a0a0a
+              0/1/1/0/1/1/0/2 select-item: Div 0x32 at (50,230)
+                0/1/1/0/1/1/0/2/0 Div 14x14 at (28,239)
+                0/1/1/0/1/1/0/2/1 select-item-text: Text "Banana" 49x20 at (58,236)  14px w400 #0a0a0a
+              0/1/1/0/1/1/0/3 select-item: Div 0x32 at (50,262)
+                0/1/1/0/1/1/0/3/0 Div 14x14 at (28,271)
+                0/1/1/0/1/1/0/3/1 select-item-text: Text "Blueberry" 65x20 at (58,268)  14px w400 #0a0a0a
+              0/1/1/0/1/1/0/4 select-item: Div 0x32 at (50,294)
+                0/1/1/0/1/1/0/4/0 Div 14x14 at (28,303)
+                  0/1/1/0/1/1/0/4/0/0 Icon check 16x16 at (27,302)
+                0/1/1/0/1/1/0/4/1 select-item-text: Text "Grapes" 48x20 at (58,300)  14px w400 #0a0a0a
+              0/1/1/0/1/1/0/5 select-item: Div 0x32 at (50,326)
+                0/1/1/0/1/1/0/5/0 Div 14x14 at (28,335)
+                0/1/1/0/1/1/0/5/1 select-item-text: Text "Pineapple" 65x20 at (58,332)  14px w400 #0a0a0a
+        0/1/1/0/2    Icon chevron-down 16x16 at (183,158)
+    0/1/2        SelectScrollable.vue: Div 768x36 at (32,208)
+      0/1/2/0      select-trigger: Div 280x36 at (32,208)
+        0/1/2/0/k14217500298450774687 select-value: Text "Select a timezone" 118x20 at (45,216)  14px w400 #737373
+        0/1/2/0/2    Icon chevron-down 16x16 at (283,218)
+    0/1/3        section: Div 896x64 at (32,268)
+      0/1/3/0      Text "Small, groups, separator…" 896x20 at (32,268)  14px w500 #737373
+      0/1/3/1      Div 896x32 at (32,300)
+        0/1/3/1/0    select-trigger: Div 280x32 at (32,300)
+          0/1/3/1/0/k14217500298450774687 select-value: Text "Greenwich Mean Time (GMT…" 195x20 at (45,306)  14px w400 #0a0a0a
+          0/1/3/1/0/1  select-content: Div #ffffff 2x2 at (45,315)
+            0/1/3/1/0/1/1 select-viewport: Div 8x8 at (46,316)
+              0/1/3/1/0/1/1/0 select-group: Div 0x124 at (50,320)
+                0/1/3/1/0/1/1/0/0 select-label: Div 16x28 at (50,320)
+                  0/1/3/1/0/1/1/0/0/0 Text "North America" 0x16 at (58,326)  12px w400 #737373
+                0/1/3/1/0/1/1/0/1 select-item: Div 0x32 at (50,348)
+                  0/1/3/1/0/1/1/0/1/0 Div 14x14 at (28,357)
+                  0/1/3/1/0/1/1/0/1/1 select-item-text: Text "Eastern Standard Time (E…" 191x20 at (58,354)  14px w400 #0a0a0a
+                0/1/3/1/0/1/1/0/2 select-item: Div 0x32 at (50,380)
+                  0/1/3/1/0/1/1/0/2/0 Div 14x14 at (28,389)
+                  0/1/3/1/0/1/1/0/2/1 select-item-text: Text "Central Standard Time (C…" 191x20 at (58,386)  14px w400 #0a0a0a
+                0/1/3/1/0/1/1/0/3 select-item: Div 0x32 at (50,412)
+                  0/1/3/1/0/1/1/0/3/0 Div 14x14 at (28,421)
+                  0/1/3/1/0/1/1/0/3/1 select-item-text: Text "Pacific Standard Time (P…" 186x20 at (58,418)  14px w400 #0a0a0a
+              0/1/3/1/0/1/1/1 select-separator: Div #e5e5e5 8x1 at (46,448)
+              0/1/3/1/0/1/1/2 select-group: Div 0x92 at (50,453)
+                0/1/3/1/0/1/1/2/0 select-label: Div 16x28 at (50,453)
+                  0/1/3/1/0/1/1/2/0/0 Text "Europe & Africa" 0x16 at (58,459)  12px w400 #737373
+                0/1/3/1/0/1/1/2/1 select-item: Div 0x32 at (50,481)
+                  0/1/3/1/0/1/1/2/1/0 Div 14x14 at (28,490)
+                    0/1/3/1/0/1/1/2/1/0/0 Icon check 16x16 at (27,489)
+                  0/1/3/1/0/1/1/2/1/1 select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (58,487)  14px w400 #0a0a0a
+                0/1/3/1/0/1/1/2/2 select-item: Div 0x32 at (50,513)
+                  0/1/3/1/0/1/1/2/2/0 Div 14x14 at (28,522)
+                  0/1/3/1/0/1/1/2/2/1 select-item-text: Text "Central European Time (C…" 193x20 at (58,519)  14px w400 #0a0a0a
+          0/1/3/1/0/2  Icon chevron-down 16x16 at (283,308)
+    0/1/4        Text "Fruit: pineapple. Timezo…" 896x20 at (32,356)  14px w400 #737373
+1            select-content: Div #ffffff 330x384 at (32,248) layer 1
+  1/1          select-viewport: Div 328x358 at (33,249) layer 1
+    1/1/0        select-group: Div 320x220 at (37,253) layer 1
+      1/1/0/0      select-label: Div 320x28 at (37,253) layer 1
+        1/1/0/0/0    Text "North America" 304x16 at (45,259)  12px w400 #737373 layer 1
+      1/1/0/1      select-item: Div #f5f5f5 320x32 at (37,281) layer 1
+        1/1/0/1/0    Div 14x14 at (335,290) layer 1
+        1/1/0/1/1    select-item-text: Text "Eastern Standard Time (E…" 191x20 at (45,287)  14px w400 #171717 layer 1
+      1/1/0/2      select-item: Div 320x32 at (37,313) layer 1
+        1/1/0/2/0    Div 14x14 at (335,322) layer 1
+        1/1/0/2/1    select-item-text: Text "Central Standard Time (C…" 191x20 at (45,319)  14px w400 #0a0a0a layer 1
+      1/1/0/3      select-item: Div 320x32 at (37,345) layer 1
+        1/1/0/3/0    Div 14x14 at (335,354) layer 1
+        1/1/0/3/1    select-item-text: Text "Mountain Standard Time (…" 207x20 at (45,351)  14px w400 #0a0a0a layer 1
+      1/1/0/4      select-item: Div 320x32 at (37,377) layer 1
+        1/1/0/4/0    Div 14x14 at (335,386) layer 1
+        1/1/0/4/1    select-item-text: Text "Pacific Standard Time (P…" 186x20 at (45,383)  14px w400 #0a0a0a layer 1
+      1/1/0/5      select-item: Div 320x32 at (37,409) layer 1
+        1/1/0/5/0    Div 14x14 at (335,418) layer 1
+        1/1/0/5/1    select-item-text: Text "Alaska Standard Time (AK…" 195x20 at (45,415)  14px w400 #0a0a0a layer 1
+      1/1/0/6      select-item: Div 320x32 at (37,441) layer 1
+        1/1/0/6/0    Div 14x14 at (335,450) layer 1
+        1/1/0/6/1    select-item-text: Text "Hawaii Standard Time (HS…" 187x20 at (45,447)  14px w400 #0a0a0a layer 1
+    1/1/1        select-group: Div 320x220 at (37,473) layer 1
+      1/1/1/0      select-label: Div 320x28 at (37,473) layer 1
+        1/1/1/0/0    Text "Europe & Africa" 304x16 at (45,479)  12px w400 #737373 layer 1
+      1/1/1/1      select-item: Div 320x32 at (37,501) layer 1
+        1/1/1/1/0    Div 14x14 at (335,510) layer 1
+        1/1/1/1/1    select-item-text: Text "Greenwich Mean Time (GMT…" 195x20 at (45,507)  14px w400 #0a0a0a layer 1
+      1/1/1/2      select-item: Div 320x32 at (37,533) layer 1
+        1/1/1/2/0    Div 14x14 at (335,542) layer 1
+        1/1/1/2/1    select-item-text: Text "Central European Time (C…" 193x20 at (45,539)  14px w400 #0a0a0a layer 1
+      1/1/1/3      select-item: Div 320x32 at (37,565) layer 1
+        1/1/1/3/0    Div 14x14 at (335,574) layer 1
+        1/1/1/3/1    select-item-text: Text "Eastern European Time (E…" 194x20 at (45,571)  14px w400 #0a0a0a layer 1
+      1/1/1/4      select-item: Div 320x32 at (37,597) layer 1
+        1/1/1/4/0    Div 14x14 at (335,606) layer 1
+        1/1/1/4/1    select-item-text: Text "Western European Summer …" 272x20 at (45,603)  14px w400 #0a0a0a layer 1
+      1/1/1/5      select-item: Div 320x32 at (37,629) layer 1
+        1/1/1/5/0    Div 14x14 at (335,638) layer 1
+        1/1/1/5/1    select-item-text: Text "Central Africa Time (CAT…" 170x20 at (45,635)  14px w400 #0a0a0a layer 1
+      1/1/1/6      select-item: Div 320x32 at (37,661) layer 1
+        1/1/1/6/0    Div 14x14 at (335,670) layer 1
+        1/1/1/6/1    select-item-text: Text "East Africa Time (EAT)" 149x20 at (45,667)  14px w400 #0a0a0a layer 1
+    1/1/2        select-group: Div 320x220 at (37,693) layer 1
+      1/1/2/0      select-label: Div 320x28 at (37,693) layer 1
+        1/1/2/0/0    Text "Asia" 304x16 at (45,699)  12px w400 #737373 layer 1
+      1/1/2/1      select-item: Div 320x32 at (37,721) layer 1
+        1/1/2/1/0    Div 14x14 at (335,730) layer 1
+        1/1/2/1/1    select-item-text: Text "Moscow Time (MSK)" 138x20 at (45,727)  14px w400 #0a0a0a layer 1
+      1/1/2/2      select-item: Div 320x32 at (37,753) layer 1
+        1/1/2/2/0    Div 14x14 at (335,762) layer 1
+        1/1/2/2/1    select-item-text: Text "India Standard Time (IST…" 168x20 at (45,759)  14px w400 #0a0a0a layer 1
+      1/1/2/3      select-item: Div 320x32 at (37,785) layer 1
+        1/1/2/3/0    Div 14x14 at (335,794) layer 1
+        1/1/2/3/1    select-item-text: Text "China Standard Time (CST…" 181x20 at (45,791)  14px w400 #0a0a0a layer 1
+      1/1/2/4      select-item: Div 320x32 at (37,817) layer 1
+        1/1/2/4/0    Div 14x14 at (335,826) layer 1
+        1/1/2/4/1    select-item-text: Text "Japan Standard Time (JST…" 181x20 at (45,823)  14px w400 #0a0a0a layer 1
+      1/1/2/5      select-item: Div 320x32 at (37,849) layer 1
+        1/1/2/5/0    Div 14x14 at (335,858) layer 1
+        1/1/2/5/1    select-item-text: Text "Korea Standard Time (KST…" 180x20 at (45,855)  14px w400 #0a0a0a layer 1
+      1/1/2/6      select-item: Div 320x32 at (37,881) layer 1
+        1/1/2/6/0    Div 14x14 at (335,890) layer 1
+        1/1/2/6/1    select-item-text: Text "Indonesia Central Standa…" 266x20 at (45,887)  14px w400 #0a0a0a layer 1
+    1/1/3        select-group: Div 320x188 at (37,913) layer 1
+      1/1/3/0      select-label: Div 320x28 at (37,913) layer 1
+        1/1/3/0/0    Text "Australia & Pacific" 304x16 at (45,919)  12px w400 #737373 layer 1
+      1/1/3/1      select-item: Div 320x32 at (37,941) layer 1
+        1/1/3/1/0    Div 14x14 at (335,950) layer 1
+        1/1/3/1/1    select-item-text: Text "Australian Western Stand…" 280x20 at (45,947)  14px w400 #0a0a0a layer 1
+      1/1/3/2      select-item: Div 320x32 at (37,973) layer 1
+        1/1/3/2/0    Div 14x14 at (335,982) layer 1
+        1/1/3/2/1    select-item-text: Text "Australian Central Stand…" 270x20 at (45,979)  14px w400 #0a0a0a layer 1
+      1/1/3/3      select-item: Div 320x32 at (37,1005) layer 1
+        1/1/3/3/0    Div 14x14 at (335,1014) layer 1
+        1/1/3/3/1    select-item-text: Text "Australian Eastern Stand…" 271x20 at (45,1011)  14px w400 #0a0a0a layer 1
+      1/1/3/4      select-item: Div 320x32 at (37,1037) layer 1
+        1/1/3/4/0    Div 14x14 at (335,1046) layer 1
+        1/1/3/4/1    select-item-text: Text "New Zealand Standard Tim…" 239x20 at (45,1043)  14px w400 #0a0a0a layer 1
+      1/1/3/5      select-item: Div 320x32 at (37,1069) layer 1
+        1/1/3/5/0    Div 14x14 at (335,1078) layer 1
+        1/1/3/5/1    select-item-text: Text "Fiji Time (FJT)" 94x20 at (45,1075)  14px w400 #0a0a0a layer 1
+    1/1/4        select-group: Div 320x156 at (37,1101) layer 1
+      1/1/4/0      select-label: Div 320x28 at (37,1101) layer 1
+        1/1/4/0/0    Text "South America" 304x16 at (45,1107)  12px w400 #737373 layer 1
+      1/1/4/1      select-item: Div 320x32 at (37,1129) layer 1
+        1/1/4/1/0    Div 14x14 at (335,1138) layer 1
+        1/1/4/1/1    select-item-text: Text "Argentina Time (ART)" 142x20 at (45,1135)  14px w400 #0a0a0a layer 1
+      1/1/4/2      select-item: Div 320x32 at (37,1161) layer 1
+        1/1/4/2/0    Div 14x14 at (335,1170) layer 1
+        1/1/4/2/1    select-item-text: Text "Bolivia Time (BOT)" 123x20 at (45,1167)  14px w400 #0a0a0a layer 1
+      1/1/4/3      select-item: Div 320x32 at (37,1193) layer 1
+        1/1/4/3/0    Div 14x14 at (335,1202) layer 1
+        1/1/4/3/1    select-item-text: Text "Brasilia Time (BRT)" 126x20 at (45,1199)  14px w400 #0a0a0a layer 1
+      1/1/4/4      select-item: Div 320x32 at (37,1225) layer 1
+        1/1/4/4/0    Div 14x14 at (335,1234) layer 1
+        1/1/4/4/1    select-item-text: Text "Chile Standard Time (CLT…" 174x20 at (45,1231)  14px w400 #0a0a0a layer 1
+  1/2          select-scroll-button: Div 328x24 at (33,607) layer 1
+    1/2/0        Icon chevron-down 16x16 at (189,611) layer 1

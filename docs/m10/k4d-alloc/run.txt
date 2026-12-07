@@ -1,0 +1,4 @@
+instructions counted: the whole process
+FAIL badge                  steady p50 0.00ms p95 0.01ms best round 0.00ms 0.07M instr (build 0.00ms layout 0.00ms paint 0.00ms)  script p95 73.62ms over 1  1 allocations 96 B/frame  holds 33 nodes, images 15.6 MB, heap 276.6 MB  walk 0/0 (the first warmed heap +96 B), again: images +0 B, heap +259.2 MB
+
+bench over 1 pages: steady p95 median 0.01ms, worst 0.01ms (badge); 1 FAIL (budget 16.00ms p95, growth past 256.0 KB after a second walk); walks rest on at most 24 targets in view each

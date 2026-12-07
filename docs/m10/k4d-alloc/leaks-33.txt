@@ -1,0 +1,11 @@
+leaks(31499) MallocStackLogging: could not tag MSL-related memory as no_footprint, so those pages will be included in process footprint - No such file or directory (2)
+leaks(31499) MallocStackLogging: stack logging compaction turned off; size of log files on disk can increase rapidly
+leaks(31499) MallocStackLogging: stack logs being written to /private/tmp/stack-logs.31499.103040000.hWCPEF.index
+leaks(31499) MallocStackLogging: recording malloc and VM allocation stacks to disk using standard recorder
+leaks(31499) MallocStackLogging: process 31377 no longer exists, stack logs deleted from /tmp/stack-logs.31377.104734000.x3nFIE.index
+instructions counted: the whole process
+PASS badge                  steady p50 0.01ms p95 0.02ms best round 0.00ms 0.07M instr (build 0.00ms layout 0.00ms paint 0.00ms)  script p95 61.12ms over 1  8 allocations 1.2 KB/frame  holds 33 nodes, images 15.6 MB, heap 17.5 MB  walk 0/0 (the first warmed heap +2.9 KB), again: images +0 B, heap +94.3 KB
+
+bench over 1 pages: steady p95 median 0.02ms, worst 0.02ms (badge); 0 FAIL (budget 16.00ms p95, growth past 256.0 KB after a second walk); walks rest on at most 24 targets in view each
+Output graph successfully written to 'badge-33.memgraph' [4.46 MB]
+leaks(31499) MallocStackLogging: stack logs deleted from /private/tmp/stack-logs.31499.103040000.hWCPEF.index
