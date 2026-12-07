@@ -17,7 +17,7 @@ use crate::color::Color;
 use crate::component::Root;
 use crate::compositor::{Compose, Headless, MainFrame, Presented, Shown};
 use crate::convert::u32_to_f32;
-use crate::devtools::{self, Attached};
+use crate::devtools::Attached;
 use crate::edit::Preedit;
 use crate::element::{Element, IntoElement};
 use crate::events::{ImeEvent, Key, KeyEvent, Modifiers, NamedKey};
@@ -52,7 +52,7 @@ pub struct DebugTools {
     /// either way).
     pub hud: bool,
     /// Listen for devtools commands on a local socket
-    /// ([`devtools::socket_path`]), so `gui::devtools::request` (the docs'
+    /// ([`crate::devtools::socket_path`]), so `gui::devtools::request` (the docs'
     /// `--attach`) inspects and drives the running app. Setting
     /// `GUI_DEVTOOLS=1` (or a socket path) in the environment does the same.
     pub attach: bool,
@@ -2198,9 +2198,9 @@ fn attach() -> Option<Attached> {
     {
         let attached = Attached::default();
         let inbox = std::rc::Rc::clone(&attached.inbox);
-        let to_ui = crate::mailbox::mailbox(move |req: devtools::Request| inbox.borrow_mut().push_back(req));
-        let path = devtools::socket_path();
-        match devtools::listen(&path, to_ui) {
+        let to_ui = crate::mailbox::mailbox(move |req: crate::devtools::Request| inbox.borrow_mut().push_back(req));
+        let path = crate::devtools::socket_path();
+        match crate::devtools::listen(&path, to_ui) {
             Ok(()) => {
                 eprintln!("devtools: listening on {}", path.display());
                 Some(attached)

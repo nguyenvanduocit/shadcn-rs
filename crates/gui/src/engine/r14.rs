@@ -205,7 +205,11 @@ fn runaway_disposal_quarantines_the_result() {
     .unwrap_err();
     let said = fault_of(&p);
     assert!(said.contains("a check faulted (Runaway of AGAIN"), "{said}");
-    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [], "the result was never dropped");
+    assert_eq!(
+        rx.try_iter().collect::<Vec<bool>>(),
+        Vec::<bool>::new(),
+        "the result was never dropped"
+    );
     assert_eq!(AGAIN.with_borrow(|s| s.len()), 0, "the live slab is whole");
 }
 

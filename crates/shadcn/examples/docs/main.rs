@@ -501,6 +501,7 @@ fn attach(args: &[String]) -> Result<bool, String> {
 }
 
 /// A word quoted when it holds a space, so a command rebuilt from the shell's words splits back the same.
+#[cfg(unix)]
 fn quote(word: &str) -> String {
     if word.contains(char::is_whitespace) || word.is_empty() {
         format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
