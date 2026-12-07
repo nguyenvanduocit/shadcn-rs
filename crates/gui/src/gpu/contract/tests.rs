@@ -39,7 +39,7 @@ fn modules() -> Vec<Module> {
             source: READ_WGSL.into(),
             dual_source: false,
             groups: vec![READ_BACK],
-            structs: |label, r| assert_layout!(r, label, "Step", Step, [dir, sigma, _pad, size, _pad2]),
+            structs: |label, r| assert_layout!(r, label, "Step", Step, [dir, sigma, mode, size, _pad2, valid]),
         },
         Module {
             label: "path passes".into(),

@@ -483,7 +483,9 @@ gui_api! {
         pub opacity: f32,
         /// Filter operations applied to the group's output.
         pub filters: crate::style::Filters,
-        /// A gradient whose alpha scales the group's, before filters (window,
+        /// A compositor curve can blur this layer even if its current sigma is zero.
+        pub blur_motion: bool,
+        /// A gradient whose alpha scales the filtered group's alpha (window,
         /// logical).
         pub mask: Option<Gradient>,
         /// The transform node its subtree paints under: its own when it moves
@@ -491,7 +493,8 @@ gui_api! {
         pub transform: u32,
         /// That node is its own scale or turn.
         pub transformed: bool,
-        /// The physical window pixels its subtree may paint, as untransformed.
+        /// The physical bounds of the untransformed source layer. The GPU
+        /// outsets its filtered output separately from the retained source.
         pub region: Option<PixelRect>,
         /// The clip its output lies in (Chrome's output clip): the clip of
         /// the node it groups, 0 for none. A layer drawn for it holds its
@@ -514,6 +517,7 @@ impl Default for EffectNode {
             parent: 0,
             opacity: 1.0,
             filters: crate::style::Filters::new(),
+            blur_motion: false,
             mask: None,
             transform: 0,
             transformed: false,

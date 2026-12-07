@@ -21,3 +21,43 @@ Programmatic scrolling of a mounted scroller should reach the requested target a
 - GUI's fling evaluates displacement at an absolute presentation time, accounts for exact offset deltas by generation, and carries the curve and its last sample through renderer recovery. A replacement renderer waits for its first scene before it can resume the curve. See `crates/gui/src/compositor/scroll.rs:255-310,486-555,945-976` at the parent revision.
 
 Use a two-axis cubic that starts with the current velocity and ends with zero velocity. An independent oracle can evaluate the equivalent cubic Bézier, sample the presented offset, and check that input or a clamp prevents later motion. Any UI commit required solely by an intermediate sample, or a discontinuity at a retarget away from an edge, would invalidate the implementation.
+
+## §3c. Foreground blur (D244)
+
+Blur spreads a group's painting beyond its box, including during a glyph crossfade. The GPU owns the
+retained source, filtered output bounds and damage. The compositor samples sigma at presentation time.
+A tick should reuse the source raster even when sigma crosses a downsampling threshold or reaches zero.
+
+- Chromium accumulates filter bounds in order. Both forward damage and reverse input bounds for Gaussian
+  blur grow by three standard deviations, mapped through the transform and rounded out. Chromium
+  documents the reverse-bounds failure in crbug.com/1385154. See
+  `references/chromium/cc/paint/filter_operations.cc:63-86` and
+  `references/chromium/cc/paint/filter_operation.cc:333-360`.
+- Vello includes a zero-radius Gaussian regression and exercises both axes separately. See
+  `references/vello/vello_tests/tests/filter.rs:243-255,1150-1158`.
+
+Use the existing separable GPU passes over transparent surroundings for foreground blur. Keep the
+input raster independent of the changing output bounds. A separable impulse response and an
+incremental-versus-whole capture catch missing halos, stale old pixels and the wrong edge mode.
+
+The foreground blur limit is 128 physical pixels of sigma. Five halvings bring it within the
+shared pass's four-texel sigma budget. Grow the output by three effective sigmas per blur, round
+out to whole pixels, and apply the layer's transform and output clip to the result. Enclosing
+layers include their children's filtered output in their source bounds. The device texture limit
+bounds the scratch region for oversized layers.
+
+Non-finite transform and filter parameters use their identity values at style and animation
+setters. Scale, opacity and brightness use one. Rotation, translation and the grayscale and blur
+amounts use zero. An origin written as a mixed length uses zero for each non-finite term. A
+negative blur also uses zero. The renderer applies the same blur rule when consuming a scene.
+
+Opacity folding tests the output of each blurred subtree, including its nested outsets, as one
+bound. A change to a descendant's halo also invalidates a fading ancestor's overlap decision.
+The window clear colour stays independent of the root's filter. A static zero blur adds no layer
+or pass, and an active blur curve can keep its source at zero. Colour filters run in the same
+declared order at every sigma. The composite evaluates colours after the last effective blur
+so colour-only layers keep their sampling and precision. At sigma of at most 0.05 physical pixels
+all off-centre Gaussian weights round to zero in f32, so no Gaussian pass runs.
+Backdrop blur and saturation use zero and one
+for non-finite inputs. Pose and keyframe construction and playback use the same identity rule
+for public-field input.

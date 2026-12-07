@@ -224,7 +224,7 @@ fn mask(node: &FrameNode) -> Option<LinearGradient> {
 /// Whether `node` and its children paint aside first, to be masked,
 /// filtered, scaled or turned as one.
 pub(crate) fn grouped(node: &FrameNode) -> bool {
-    !node.look.effects.filters.is_empty()
+    node.look.effects.filters.has_operations()
         || mask(node).is_some()
         || !node.look.transform.is_identity()
         || node.look.opacity < 1.0

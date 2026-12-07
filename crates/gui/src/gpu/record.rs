@@ -56,7 +56,8 @@ pub(crate) const PAIR_MASK: u32 = 0xffff;
 
 /// A solid record has radii (a text-through one: a background; a layer: a mask).
 pub(crate) const F_RADII: u32 = 1 << 8;
-/// A solid record has an inner rectangle cut out (a text-through one: a gradient).
+/// A solid record has an inner rectangle cut out (text-through: a gradient;
+/// layer: sample within the foreground filter's valid scratch texels).
 pub(crate) const F_INNER: u32 = 1 << 9;
 /// A solid record's corners curve as CSS's `superellipse(k)`, `k` its last word.
 pub(crate) const F_CURVE: u32 = 1 << 10;
@@ -351,35 +352,51 @@ impl TextThrough {
     }
 }
 
-/// A layer composited: the quad it covers in the window, its region, the
-/// inverse of its transform, two filters, its mask.
+/// A Gaussian runs in the read pass. Colour operations use the same
+/// representation in that pass and in the layer composite.
+pub(super) fn color_filter(filter: crate::style::Filter) -> Option<[f32; 2]> {
+    use crate::style::Filter;
+    match filter {
+        Filter::Brightness(k) => Some([1.0, k]),
+        Filter::Grayscale(a) => Some([2.0, a]),
+        Filter::Blur(_) => None,
+    }
+}
+
+/// A layer composited: its quad, source region, inverse transform, mask
+/// and ordered colour operations after the last blur.
 #[derive(Clone, Debug)]
-pub(crate) struct Layer {
+pub(crate) struct Layer<'a> {
     pub slot: u32,
     pub opacity: f32,
     pub quad: [f32; 4],
     pub region: [f32; 4],
     pub inverse: [f32; 6],
-    pub filters: [f32; 4],
+    pub colors: &'a [crate::style::Filter],
+    pub filtered_texture: bool,
     pub mask: Option<([f32; 4], Stops)>,
 }
 
-impl Layer {
+impl Layer<'_> {
     pub(crate) fn push(&self, out: &mut Vec<u32>) {
         let n = self
             .mask
             .as_ref()
             .map_or(0, |m| u32::try_from(m.1.len().min(255)).unwrap_or(0));
-        let flags = self.mask.as_ref().map_or(0, |_| F_RADII) | (n << ARG_HIGH_SHIFT);
+        let flags = self.mask.as_ref().map_or(0, |_| F_RADII)
+            | if self.filtered_texture { F_INNER } else { 0 }
+            | (n << ARG_HIGH_SHIFT);
         let [c0, c1] = color([0.0, 0.0, 0.0, self.opacity.clamp(0.0, 1.0)]);
         out.extend([KIND_LAYER | flags, self.slot, c0, c1]);
         out.extend(f(self.quad));
         out.extend(f(self.region));
         out.extend(self.inverse.map(f32::to_bits));
-        out.extend(f(self.filters));
+        let colors = || self.colors.iter().copied().filter_map(color_filter);
+        out.push(u32::try_from(colors().count()).unwrap_or(u32::MAX));
         let (line, stops) = self.mask.clone().unwrap_or(([0.0; 4], Vec::new()));
         out.extend(f(line));
         push_stops(out, stops.get(..255).unwrap_or(&stops));
+        out.extend(colors().flat_map(|pair| pair.map(f32::to_bits)));
     }
 }
 

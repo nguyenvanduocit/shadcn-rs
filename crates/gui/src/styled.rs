@@ -16,7 +16,7 @@ use crate::shape::{Backdrop, EdgeBar, InsetLayer, OverlayBorder, Shape};
 use crate::style::{
     Align, BackgroundClip, BackgroundImage, Calc, ContentStyle, Corners, Cursor, Direction, Display, Edges, Filters,
     Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight, MaskImage, Origin, Overflow,
-    Position, Ring, Shadows, Style, TextAlign, TextCase, Tracks, WrapStyle,
+    Position, Ring, Shadows, Style, TextAlign, TextCase, Tracks, WrapStyle, finite_or,
 };
 use crate::value::{Bindings, Field, Fields, IntoValue, Preset, PresetStyle, set};
 
@@ -225,7 +225,10 @@ macro_rules! properties {
         /// A border over the content and children, blended ([`OverlayBorder`]).
         overlay_border: Option<OverlayBorder> [OverlayBorder] => |s, v| s.decoration.overlay = v;
         /// What lies behind, blurred and saturated inside the shape ([`Backdrop`]).
-        backdrop: Option<Backdrop> [Backdrop] => |s, v| s.decoration.backdrop = v;
+        /// Non-finite blur and saturation use zero and one respectively.
+        backdrop: Option<Backdrop> [Backdrop] => |s, v| s.decoration.backdrop = v.map(|b| {
+            b.blur(crate::style::blur_sigma(b.blur)).saturate(finite_or(b.saturate, 1.0))
+        });
 
         // ── effects ──
         /// Box shadows: one [`crate::style::Shadow`], an array of them, or
@@ -237,25 +240,26 @@ macro_rules! properties {
         /// a larger target than it paints (a slider thumb's `after:-inset-2`).
         hit_slop: Edges<f32> [HitSlop] => |s, v| s.hit_slop = v;
         /// Multiplies the alpha of everything this node and its children paint.
-        opacity: f32 [Opacity] => |s, v| s.opacity = v;
+        opacity: f32 [Opacity] => |s, v| s.opacity = finite_or(v, 1.0);
         /// Turn the node's painting `degrees` clockwise about its origin.
-        rotate: f32 [Rotate] => |s, v| s.transform.rotate = v;
+        rotate: f32 [Rotate] => |s, v| s.transform.rotate = finite_or(v, 0.0);
         /// Scale the node's painting about its origin (`1.0` as laid out).
-        scale: f32 [Scale] => |s, v| s.transform.scale = v;
+        scale: f32 [Scale] => |s, v| s.transform.scale = finite_or(v, 1.0);
         /// Scale the painting along its local X axis about the origin.
-        scale_x: f32 [ScaleX] => |s, v| s.transform.scale_x = v;
+        scale_x: f32 [ScaleX] => |s, v| s.transform.scale_x = finite_or(v, 1.0);
         /// Scale the painting along its local Y axis about the origin.
-        scale_y: f32 [ScaleY] => |s, v| s.transform.scale_y = v;
+        scale_y: f32 [ScaleY] => |s, v| s.transform.scale_y = finite_or(v, 1.0);
         /// Move the node: a fraction of its own width plus pixels.
-        translate_x: Calc [TranslateX] => |s, v| s.transform.translate[0] = v;
-        translate_y: Calc [TranslateY] => |s, v| s.transform.translate[1] = v;
+        translate_x: Calc [TranslateX] => |s, v| s.transform.translate[0] = v.finite();
+        translate_y: Calc [TranslateY] => |s, v| s.transform.translate[1] = v.finite();
         /// The point it scales and turns about.
-        origin: Origin [Origin] => |s, v| s.transform.origin = v;
+        origin: Origin [Origin] => |s, v| s.transform.origin = v.finite();
         /// `mask-image` over this node and its children: a gradient, or a
         /// scroll container's [`crate::style::ScrollFade`]; `None` masks nothing.
         mask: Option<MaskImage> [Mask] => |s, v| s.effects.mask = v;
         /// CSS `filter`s over the node's painting, children included, in order.
-        filters: Filters [Filters] => |s, v| s.effects.filters = v;
+        /// Non-finite parameters use the filter's identity value.
+        filters: Filters [Filters] => |s, v| s.effects.filters = v.normalized();
         /// The pointer's cursor over it; `None` shows its parent's.
         cursor: Option<Cursor> [Cursor] => |s, v| s.cursor = v;
 
@@ -269,10 +273,10 @@ macro_rules! properties {
         /// The transitions' and animations' timing.
         ease: Easing [Easing] => |s, v| motion(s).easing = Some(v);
         /// What plays from the frame the node first has it; `None` plays nothing.
-        animation: Option<Animation> [Animation] => |s, v| motion(s).animation = v.map(std::rc::Rc::new);
+        animation: Option<Animation> [Animation] => |s, v| motion(s).animation = v.map(|a| std::rc::Rc::new(a.normalized()));
         /// What plays when the node leaves the tree, which keeps it painted,
         /// inert, until it ends.
-        exit_animation: Option<Animation> [ExitAnimation] => |s, v| motion(s).exit = v.map(std::rc::Rc::new);
+        exit_animation: Option<Animation> [ExitAnimation] => |s, v| motion(s).exit = v.map(|a| std::rc::Rc::new(a.normalized()));
 
         // ── content (ADR-0022's `ContentStyle`, provided to the subtree) ──
         /// Everything it provides to the text and icons of its subtree at

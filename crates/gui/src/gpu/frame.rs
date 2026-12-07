@@ -367,6 +367,7 @@ pub(super) struct CachedLayer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fx {
     layered: bool,
+    has_blur: bool,
     /// The opacity of it and of the effects above it up to the first with
     /// a layer, multiplied into what it holds.
     fold: f32,
@@ -380,6 +381,7 @@ impl Default for Fx {
     fn default() -> Self {
         Self {
             layered: false,
+            has_blur: false,
             fold: 1.0,
             skip: false,
             folded: false,
@@ -422,7 +424,11 @@ enum EntryAt {
 
 struct LayerPlan {
     entries: Vec<Entry>,
+    children: Vec<u32>,
+    /// The source bounds before including nested layers' filter outsets.
+    base: PixelRect,
     region: PixelRect,
+    blur: u32,
     /// Its map into the layer it composites into (or the canvas).
     m: Option<[f32; 6]>,
     content: u64,
@@ -613,7 +619,22 @@ struct PassPlan {
 struct Built {
     ops: foldhash::HashMap<usize, std::ops::Range<usize>>,
     flat: Vec<Op>,
-    composites: foldhash::HashMap<u32, Option<Op>>,
+    composites: foldhash::HashMap<u32, Option<Composite>>,
+}
+
+#[derive(Clone)]
+struct Composite {
+    read: Option<u32>,
+    draw: Op,
+}
+
+impl Composite {
+    fn push(self, ops: &mut Vec<Op>) {
+        if let Some(read) = self.read {
+            ops.push(Op::Read(read));
+        }
+        push_op(ops, self.draw);
+    }
 }
 
 impl Built {
@@ -722,6 +743,27 @@ fn clamp_rect(r: PixelRect, within: PixelRect) -> PixelRect {
     }
 }
 
+/// Give the filter its transparent halo within the texture limit.
+fn outset_pixels(region: PixelRect, by: u32, max: u32) -> PixelRect {
+    let x = by.min(max.saturating_sub(region.width) / 2);
+    let y = by.min(max.saturating_sub(region.height) / 2);
+    PixelRect {
+        x: region.x.saturating_sub(i32::try_from(x).unwrap_or(i32::MAX)),
+        y: region.y.saturating_sub(i32::try_from(y).unwrap_or(i32::MAX)),
+        width: region.width.saturating_add(x.saturating_mul(2)),
+        height: region.height.saturating_add(y.saturating_mul(2)),
+    }
+}
+
+fn pixel_bounds(r: Rect) -> PixelRect {
+    PixelRect {
+        x: r.x0,
+        y: r.y0,
+        width: r.x1.abs_diff(r.x0),
+        height: r.y1.abs_diff(r.y0),
+    }
+}
+
 /// What of the canvas to draw: `rects` merged; all of `screen` for a
 /// canvas made anew, or one drawn whole (`whole`) when anything changed.
 fn whole_or(mut rects: Vec<Rect>, screen: Rect, whole: bool, fresh: bool) -> Vec<Rect> {
@@ -794,7 +836,8 @@ impl GpuRenderer {
     fn effect_fx(&mut self, scene: &Scene, id: u32, list: &[usize], chains: &[Vec<u32>]) -> Option<Fx> {
         let node = scene.properties.effect(id)?;
         let skip = node.opacity <= 0.0 || node.region.is_none();
-        let mut layered = !node.filters.is_empty() || node.mask.is_some();
+        let has_blur = node.blur_motion || node.filters.has_blur();
+        let mut layered = node.blur_motion || node.filters.has_operations() || node.mask.is_some();
         if node.transformed && !layered {
             layered = !list.iter().all(|i| {
                 scene
@@ -811,6 +854,7 @@ impl GpuRenderer {
         }
         Some(Fx {
             layered,
+            has_blur,
             fold: 1.0,
             skip,
             folded,
@@ -855,12 +899,9 @@ impl GpuRenderer {
                 .and_then(|n| compose(props, n.transform, 0))
                 .and_then(path::invert)
                 .and_then(|m| Rect::covering(mapped(rect_of(viewport), m)))
-                .map_or(viewport, |r| PixelRect {
-                    x: r.x0,
-                    y: r.y0,
-                    width: r.x1.abs_diff(r.x0),
-                    height: r.y1.abs_diff(r.y0),
-                });
+                .map_or(viewport, pixel_bounds);
+            let margin = node.map_or(0, |n| super::read::blur_input_margin(&n.filters));
+            let visible = outset_pixels(visible, margin, max);
             clamp_rect(region, visible)
         };
         let region = if region.width > max || region.height > max {
@@ -943,6 +984,18 @@ impl GpuRenderer {
                 .copied()
                 .unwrap_or_default()
         };
+        // Only branches with a blur can expand an ancestor's layer. Index
+        // them once by effect, independent of how many chunks each holds.
+        let mut blur_branches = foldhash::HashSet::default();
+        for (id, f) in (0_u32..).zip(&fx) {
+            if f.has_blur {
+                for (parent, _) in props.effect_chain(id, 0) {
+                    if !blur_branches.insert(parent) {
+                        break;
+                    }
+                }
+            }
+        }
         // Routes and entries.
         let mut routes = Vec::with_capacity(scene.chunks.len());
         let mut place = Vec::with_capacity(scene.chunks.len());
@@ -962,6 +1015,9 @@ impl GpuRenderer {
                     let at = match layers.get_mut(&outer) {
                         Some(o) if outer != 0 => {
                             o.entries.push(Entry::Layer(l));
+                            if blur_branches.contains(&l) {
+                                o.children.push(l);
+                            }
                             EntryAt::Layer(outer)
                         }
                         _ => {
@@ -973,7 +1029,12 @@ impl GpuRenderer {
                         l,
                         LayerPlan {
                             entries: Vec::new(),
+                            children: Vec::new(),
+                            base: region,
                             region,
+                            blur: props
+                                .effect(l)
+                                .map_or(0, |n| super::read::blur_outset(&n.filters, scene.scale)),
                             m,
                             content: 0,
                             outer,
@@ -1210,6 +1271,17 @@ impl GpuRenderer {
             if plan.seen_fx.mark(e) {
                 effects.push(e);
             }
+            // A descendant can change the bounds that a fading ancestor
+            // used to decide whether it could fold its opacity.
+            if let Some(n) = props.effect(e)
+                && (n.filters.has_blur() || plan.fx.get(usize::try_from(e).ok()?).is_some_and(|f| f.has_blur))
+            {
+                for (id, node) in props.effect_chain(n.parent, 0) {
+                    if node.opacity < 1.0 && plan.seen_fx.mark(id) {
+                        effects.push(id);
+                    }
+                }
+            }
         }
         for &i in &dirty {
             for &e in plan.chains.get(i).into_iter().flatten() {
@@ -1239,7 +1311,7 @@ impl GpuRenderer {
             let (fold, skip) = folded_by(props, &plan.fx, e);
             next.fold = fold;
             next.skip = skip;
-            if next.layered != was.layered || next.skip != was.skip {
+            if next.layered != was.layered || next.skip != was.skip || next.has_blur != was.has_blur {
                 // Entries come and go: only a whole plan places them.
                 return None;
             }
@@ -1350,10 +1422,11 @@ impl GpuRenderer {
             // read its map to the canvas, which moved. What clips them in
             // its space moves with it; what clips it where it is
             // composited clips the composite ([`Self::stop`]).
-            if lp.region != region || lp.keys.made_own().is_some_and(|o| o != own) || lp.keys.moved_with(to_canvas) {
+            if lp.base != region || lp.keys.made_own().is_some_and(|o| o != own) || lp.keys.moved_with(to_canvas) {
                 stale.push(l);
             }
-            lp.region = region;
+            lp.base = region;
+            lp.blur = super::read::blur_outset(&node.filters, s);
             lp.m = m;
             // Another output clip: its walks end elsewhere (drawn again),
             // its composite is clipped by another, and that one's changes
@@ -1499,18 +1572,45 @@ impl GpuRenderer {
         self.shown.insert(next.key, (next.mark(), new));
     }
 
-    /// Whether the primitives under effect `e` (chunks `list`) overlap,
-    /// each moved by its offset: kept while they are what they were.
+    /// Whether the output under effect `e` overlaps. A blurred subtree
+    /// contributes a single bound that includes its nested blur outsets.
     fn overlapping(&mut self, scene: &Scene, e: u32, list: &[usize], chains: &[Vec<u32>]) -> bool {
         let props = &scene.properties;
         let s = scene.scale;
         let mut h = DefaultHasher::new();
-        for i in list {
-            let Some(c) = scene.chunks.get(*i) else { continue };
+        let limit = self.device.limits().max_texture_dimension_2d;
+        let below = |i: usize| chains.get(i).into_iter().flatten().copied().take_while(|id| *id != e);
+        let halo = |i| {
+            let mut bound: Option<(u32, Rect)> = None;
+            for id in below(i) {
+                let Some(n) = props.effect(id) else { continue };
+                // A turned or scaled descendant may land anywhere.
+                if n.transformed {
+                    return Err(());
+                }
+                let spread = super::read::blur_outset(&n.filters, s);
+                if spread > 0
+                    && let Some(raw) = n.region.and_then(|r| Rect::covering(rect_of(r)))
+                {
+                    let source = bound.map_or(raw, |(_, child)| raw.union(&child));
+                    if let Some(out) = Rect::covering(rect_of(outset_pixels(pixel_bounds(source), spread, limit))) {
+                        bound = Some((id, out));
+                    }
+                }
+            }
+            Ok(bound)
+        };
+        for &i in list {
+            let Some(c) = scene.chunks.get(i) else { continue };
             c.id.hash(&mut h);
             self.kept.get(&c.id).map(|k| k.epoch).hash(&mut h);
             let o = offset_of(props, c.state.transform, s);
             hash_f(&mut h, &[o.0, o.1]);
+            match halo(i) {
+                Ok(Some((id, r))) => (id, r.x0, r.y0, r.x1, r.y1).hash(&mut h),
+                Ok(None) => {}
+                Err(()) => return true,
+            }
         }
         let key = h.finish();
         if let Some((k, v)) = self.overlaps.get(&e)
@@ -1519,26 +1619,20 @@ impl GpuRenderer {
             return *v;
         }
         let mut answer = false;
-        // What is turned or scaled inside it may land anywhere: as if it overlapped.
-        'nested: for i in list {
-            for id in chains.get(*i).into_iter().flatten() {
-                if *id == e {
-                    break;
-                }
-                if props.effect(*id).is_some_and(|n| n.transformed) {
-                    answer = true;
-                    break 'nested;
-                }
-            }
-        }
-        if !answer {
+        {
             let mut rects: Vec<[f32; 4]> = Vec::new();
-            for i in list {
-                let Some(c) = scene.chunks.get(*i) else { continue };
+            let mut halos: foldhash::HashMap<u32, Rect> = foldhash::HashMap::default();
+            for &i in list {
+                if let Ok(Some((id, r))) = halo(i) {
+                    halos.entry(id).and_modify(|a| *a = a.union(&r)).or_insert(r);
+                    continue;
+                }
+                let Some(c) = scene.chunks.get(i) else { continue };
                 let Some(k) = self.kept.get(&c.id) else { continue };
                 let (ox, oy) = offset_of(props, c.state.transform, s);
                 rects.extend(k.rects.iter().map(|r| [r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy]));
             }
+            rects.extend(halos.into_values().map(|r| rect_of(pixel_bounds(r))));
             rects.sort_by(|a, b| a[0].total_cmp(&b[0]));
             // Touching is not overlapping: a hundredth of a pixel is allowed.
             const EPS: f32 = 0.01;
@@ -1571,8 +1665,26 @@ impl GpuRenderer {
         };
         // Taken out while the layers it holds are signed, and put back.
         let entries = std::mem::take(&mut lp.entries);
+        let children = std::mem::take(&mut lp.children);
         let mut keys = std::mem::take(&mut lp.keys);
-        let (region, o) = (lp.region, lp.clip);
+        let (base, o) = (lp.base, lp.clip);
+        let mut region = base;
+        if depth < 64 {
+            let max = self.device.limits().max_texture_dimension_2d;
+            for &child in &children {
+                self.layer_content(scene, plan, child, depth.saturating_add(1));
+                if let Some(lp) = plan.layers.get(&child)
+                    && (lp.blur != 0 || lp.region != lp.base)
+                    && let Some(child) = self.layer_quad(plan, child)
+                    && let Some(child) = Rect::covering(child)
+                    && let Some(current) = Rect::covering(rect_of(region))
+                {
+                    // An enclosing layer must have texels for its child's
+                    // filtered output, even outside its unfiltered bounds.
+                    region = clamp_rect(pixel_bounds(current.union(&child)), outset_pixels(base, max, max));
+                }
+            }
+        }
         let props = &scene.properties;
         // The layer's space, which its texture holds whatever moves, scales
         // or turns it. Its chains end at its output clip: what lies within
@@ -1620,6 +1732,8 @@ impl GpuRenderer {
         if let Some(lp) = plan.layers.get_mut(&l) {
             lp.content = sig;
             lp.entries = entries;
+            lp.children = children;
+            lp.region = region;
             lp.keys = keys;
         }
         sig
@@ -1683,10 +1797,14 @@ impl GpuRenderer {
         Rect::covering(r)
     }
 
+    fn layer_output(&self, lp: &LayerPlan) -> PixelRect {
+        outset_pixels(lp.region, lp.blur, self.device.limits().max_texture_dimension_2d)
+    }
+
     /// The pixels layer `l`'s composite covers in its target.
     fn layer_quad(&self, plan: &Plan, l: u32) -> Option<[f32; 4]> {
         let lp = plan.layers.get(&l)?;
-        let r = rect_of(lp.region);
+        let r = rect_of(self.layer_output(lp));
         let q = lp.m.map_or(r, |m| mapped(r, m));
         Some([q[0] - 1.0, q[1] - 1.0, q[2] + 1.0, q[3] + 1.0])
     }
@@ -1727,6 +1845,7 @@ impl GpuRenderer {
                 match f {
                     Filter::Brightness(k) => hash_f(&mut h, &[1.0, *k]),
                     Filter::Grayscale(a) => hash_f(&mut h, &[2.0, *a]),
+                    Filter::Blur(sigma) => hash_f(&mut h, &[3.0, crate::style::blur_sigma(*sigma)]),
                 }
             }
             if let Some(g) = &n.mask {
@@ -2312,7 +2431,11 @@ impl GpuRenderer {
                 built.flat.extend_from_slice(into);
                 built.ops.insert(i, at..built.flat.len());
             }
-            Entry::Layer(l) => into.extend(self.layer_op(scene, plan, l, built, passes, text)),
+            Entry::Layer(l) => {
+                if let Some(composite) = self.layer_op(scene, plan, l, built, passes, text) {
+                    composite.push(into);
+                }
+            }
         }
     }
 
@@ -2326,7 +2449,7 @@ impl GpuRenderer {
         built: &mut Built,
         passes: &mut Vec<PassPlan>,
         text: &mut Glyphs,
-    ) -> Option<Op> {
+    ) -> Option<Composite> {
         if let Some(op) = built.composites.get(&l) {
             return op.clone();
         }
@@ -2354,8 +2477,8 @@ impl GpuRenderer {
                 match e {
                     Entry::Chunk(i) => self.chunk_ops(scene, plan, i, visible, text, &mut ops),
                     Entry::Layer(c) => {
-                        if let Some(op) = self.layer_op(scene, plan, c, &mut inner, passes, text) {
-                            push_op(&mut ops, op);
+                        if let Some(composite) = self.layer_op(scene, plan, c, &mut inner, passes, text) {
+                            composite.push(&mut ops);
                         }
                     }
                 }
@@ -2443,21 +2566,22 @@ impl GpuRenderer {
     }
 
     /// The draw compositing layer `l` into its target.
-    fn composite_op(&mut self, scene: &Scene, plan: &Plan, l: u32) -> Option<Op> {
+    fn composite_op(&mut self, scene: &Scene, plan: &Plan, l: u32) -> Option<Composite> {
         let lp = plan.layers.get(&l)?;
         let node = scene.properties.effect(l)?;
         let s = scene.scale;
-        let region = pixel_rect(lp.region);
+        let output = self.layer_output(lp);
+        let region = pixel_rect(output);
         let fwd = lp.m.unwrap_or(IDENTITY);
         let inverse = path::invert(fwd).unwrap_or([0.0; 6]);
         let q = self.layer_quad(plan, l)?;
-        let mut filters = [0.0; 4];
-        for (slot, f) in filters.as_chunks_mut::<2>().0.iter_mut().zip(&node.filters) {
-            *slot = match f {
-                Filter::Brightness(k) => [1.0, *k],
-                Filter::Grayscale(a) => [2.0, *a],
-            };
-        }
+        let (input_filters, colors) = super::read::split_filters(&node.filters, s);
+        let (read, extra) = if !input_filters.is_empty() {
+            let (k, extra) = self.foreground_read(l, lp.region, output, input_filters, s)?;
+            (Some(k), extra)
+        } else {
+            (None, Extra::Layer(l))
+        };
         // Its output clip clips it here, in its target, after its filters
         // and resampling (Chrome's output clip); its content's clips below
         // that one clipped its content inside it.
@@ -2469,14 +2593,18 @@ impl GpuRenderer {
             quad: [q[0], q[1], q[2] - q[0], q[3] - q[1]],
             region,
             inverse,
-            filters,
+            colors,
+            filtered_texture: read.is_some(),
             mask: node.mask.as_ref().map(|g| line_and_stops(g, s)),
         }
         .push(&mut words);
         let at = self.transient_record(&words)?;
-        Some(Op::Quads {
-            extra: Extra::Layer(l),
-            instances: at..at.saturating_add(1),
+        Some(Composite {
+            read,
+            draw: Op::Quads {
+                extra,
+                instances: at..at.saturating_add(1),
+            },
         })
     }
 
@@ -3137,9 +3265,7 @@ impl GpuRenderer {
                         // read is copied and blurred, and it goes on over
                         // what it drew.
                         super::foreign(|| drop(rp.take()));
-                        if let Some(source) = source {
-                            self.encode_read(&mut encoder, source, *k, pass.origin, pass.size, *scissor);
-                        }
+                        self.encode_read(&mut encoder, source, *k, pass.origin, pass.size, *scissor);
                         part = part.saturating_add(1);
                         let mut again = begin(&mut encoder, wgpu::LoadOp::Load, part);
                         super::foreign(|| {

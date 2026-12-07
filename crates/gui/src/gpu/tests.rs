@@ -1259,6 +1259,503 @@ fn a_backdrop_blurs_what_lies_below_inside_its_box() {
     }
 }
 
+fn foreground_blur_scene(sigma: f32) -> (Scene, u32, u32) {
+    use crate::style::Filter;
+    let mut scene = Scene::new((128, 96), 1.0, Some(Color::WHITE));
+    let transform = scene.add_transform((0.0, 0.0), None);
+    let effect = scene.add_effect(EffectNode {
+        transform,
+        region: Some(PixelRect {
+            x: 40,
+            y: 24,
+            width: 32,
+            height: 48,
+        }),
+        filters: [Filter::Blur(sigma)].into(),
+        ..EffectNode::default()
+    });
+    scene.push_under(
+        State {
+            transform,
+            effect,
+            ..State::default()
+        },
+        vec![Item::Rect {
+            bounds: rect(40.0, 24.0, 32.0, 48.0),
+            color: Color::BLACK,
+        }],
+    );
+    (scene, transform, effect)
+}
+
+#[test]
+fn foreground_blur_spreads_three_sigma_and_zero_is_identity() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (blurred, _, _) = foreground_blur_scene(4.0);
+    let p = gpu.capture(&blurred, None, &mut text).expect("blurred box");
+    // Independent discrete Gaussian over an opaque half-plane. At this
+    // height the other edges are beyond the twelve-tap radius.
+    let weights = (-12..=12).map(|dx| (-i32_to_f32(dx).powi(2) / 32.0).exp());
+    let total: f32 = weights.clone().sum();
+    for x in [28_u32, 31, 35, 39, 40, 44, 52] {
+        let alpha: f32 = (-12..=12)
+            .zip(weights.clone())
+            .filter(|(dx, _)| i32::try_from(x).unwrap_or_default() + dx >= 40)
+            .map(|(_, w)| w / total)
+            .sum();
+        let expected = crate::convert::unit_to_u8(1.0 - alpha);
+        assert!(
+            at(&p, x, 48)[0].abs_diff(expected) <= 1,
+            "blur at x={x}: expected {expected}"
+        );
+    }
+    assert_eq!(at(&p, 27, 48), [255; 4]);
+    let (mut scaled, _, _) = foreground_blur_scene(2.0);
+    scaled.scale = 2.0;
+    scaled.chunks[0].display = solid(rect(20.0, 12.0, 16.0, 24.0), Color::BLACK);
+    let scaled = gpu.capture(&scaled, None, &mut text).expect("blur at 2x");
+    assert!(scaled.data() == p.data(), "logical sigma is multiplied by device scale");
+    let (zero, _, _) = foreground_blur_scene(0.0);
+    let without = Scene {
+        chunks: zero
+            .chunks
+            .iter()
+            .cloned()
+            .map(|mut c| {
+                c.state.effect = 0;
+                c
+            })
+            .collect(),
+        ..zero.clone()
+    };
+    let a = gpu.capture(&zero, None, &mut text).expect("zero radius");
+    let b = gpu.capture(&without, None, &mut text).expect("unfiltered");
+    assert_eq!(a.data(), b.data());
+    let (tiny, _, _) = foreground_blur_scene(f32::MIN_POSITIVE);
+    let tiny = gpu.capture(&tiny, None, &mut text).expect("arbitrarily small radius");
+    assert!(
+        tiny.data() == b.data(),
+        "unrepresentably small Gaussian weights are an identity"
+    );
+}
+
+#[test]
+fn foreground_blur_seeded_moves_and_sigma_changes_match_whole_damage() {
+    use crate::style::Filter;
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (mut scene, t, e) = foreground_blur_scene(4.0);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    let mut rng = crate::testing::Rng::new(274);
+    for n in 0..24 {
+        let x = if n < 3 || n % 2 == 0 {
+            28.0
+        } else {
+            (rng.unit() * 8.0).round()
+        };
+        let sigma = match n {
+            0 => 4.0,
+            1 => 3.05,
+            2 => 3.30,
+            _ => rng.unit() * 7.0,
+        };
+        scene.properties.transforms[usize::try_from(t).unwrap_or_default()].offset = (x, 0.0);
+        let effect = &mut scene.properties.effects[usize::try_from(e).unwrap_or_default()];
+        effect.filters = [Filter::Blur(sigma)].into();
+        effect.region.as_mut().expect("source region").x = 40 + crate::convert::f32_to_i32(x);
+        gpu.render(
+            &scene,
+            &Changed {
+                transforms: vec![t],
+                effects: vec![e],
+                ..Changed::default()
+            },
+            &mut text,
+        );
+        let d = gpu.drawn();
+        assert_eq!(d.layers, 0, "the source raster is retained on step {n}");
+        if n == 0 {
+            assert!(d.damage >= 72 * 66, "old and new halos are damaged: {d}");
+        }
+        if n == 2 {
+            assert!(d.damage > 0, "sigma changes damage even with the same bounds");
+        }
+        gpu.end_frame();
+        canvas_is_whole(&mut gpu, &scene, &mut text);
+    }
+}
+
+#[test]
+fn foreground_blur_clamps_huge_sigma_to_the_pass_budget() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let shot = |gpu: &mut GpuRenderer, text: &mut Glyphs, sigma| {
+        gpu.capture(&foreground_blur_scene(sigma).0, None, text)
+            .expect("blur capture")
+    };
+    let huge = shot(&mut gpu, &mut text, f32::MAX);
+    let max = shot(&mut gpu, &mut text, 128.0);
+    let zero = shot(&mut gpu, &mut text, 0.0);
+    assert_eq!(huge.data(), max.data());
+    assert_ne!(at(&max, 56, 48), at(&zero, 56, 48));
+}
+
+fn blur_with_opacity_sibling(sigma: f32) -> (Scene, u32, u32) {
+    let (mut scene, _, blur) = foreground_blur_scene(sigma);
+    let parent = scene.add_effect(EffectNode {
+        opacity: 0.5,
+        region: whole_region(96),
+        ..EffectNode::default()
+    });
+    scene.properties.effects[usize::try_from(blur).unwrap_or_default()].parent = parent;
+    scene.push_under(
+        State {
+            effect: parent,
+            ..State::default()
+        },
+        vec![Item::Rect {
+            bounds: rect(32.0, 24.0, 7.0, 48.0),
+            color: Color::BLACK,
+        }],
+    );
+    (scene, blur, parent)
+}
+
+#[test]
+fn foreground_blur_opacity_folds_only_when_filtered_bounds_do_not_overlap() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (mut scene, _, parent) = blur_with_opacity_sibling(4.0);
+    let actual = gpu.capture(&scene, None, &mut text).expect("automatic group");
+    scene.properties.effects[usize::try_from(parent).unwrap_or_default()].filters =
+        [crate::style::Filter::Brightness(1.0)].into();
+    let grouped = gpu.capture(&scene, None, &mut text).expect("forced group");
+    let expected = at(&grouped, 38, 48)[0];
+    assert!(expected.abs_diff(128) <= 1, "opaque sibling at half opacity");
+    assert_eq!(at(&actual, 38, 48)[0], expected, "opacity applies to the union");
+}
+
+#[test]
+fn foreground_blur_zero_keeps_the_rounded_window_roots_clear_color() {
+    use crate::prelude::*;
+    let root = |blur: bool| {
+        let mut s = crate::Scenario::measuring(
+            move || {
+                crate::div()
+                    .size(64.0)
+                    .radius(16.0)
+                    .background(Color::BLACK)
+                    .when(blur, |d| d.filters(Filter::Blur(0.0)))
+            },
+            64,
+            64,
+            1.0,
+        )
+        .expect("scenario");
+        s.settle().expect("mount");
+        s.shot(false).expect("window")
+    };
+    let plain = root(false);
+    let zero = root(true);
+    assert_eq!(at(&zero, 0, 0), at(&plain, 0, 0));
+    assert!(zero.data() == plain.data(), "zero blur is pixel-identical");
+}
+
+fn blur_with_color_chain(sigma: f32) -> Scene {
+    use crate::style::Filter;
+    let (mut scene, _, blur) = foreground_blur_scene(sigma);
+    scene.properties.effects[usize::try_from(blur).unwrap_or_default()].filters = [
+        Filter::Brightness(1.0),
+        Filter::Grayscale(1.0),
+        Filter::Blur(sigma),
+        Filter::Brightness(0.0),
+    ]
+    .into();
+    scene.chunks[0].display = solid(rect(40.0, 24.0, 32.0, 48.0), Color::WHITE);
+    scene
+}
+
+#[test]
+fn foreground_blur_zero_and_near_zero_run_all_color_filters() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    for sigma in [0.0, 0.001, 0.2] {
+        let p = gpu
+            .capture(&blur_with_color_chain(sigma), None, &mut text)
+            .expect("color chain");
+        assert_eq!(at(&p, 56, 48), [0, 0, 0, 255], "sigma {sigma}");
+    }
+}
+
+#[test]
+fn foreground_blur_seeded_opacity_and_zero_crossings_match_whole() {
+    use crate::style::Filter;
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let mut rng = crate::testing::Rng::new(653);
+    let (mut scene, blur, parent) = blur_with_opacity_sibling(0.0);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    for step in 0..16 {
+        let sigma = if step % 2 == 0 { 2.0 + rng.unit() * 3.0 } else { 0.001 };
+        scene.properties.effects[usize::try_from(blur).unwrap_or_default()].filters = [Filter::Blur(sigma)].into();
+        gpu.render(
+            &scene,
+            &Changed {
+                effects: vec![blur],
+                ..Changed::default()
+            },
+            &mut text,
+        );
+        gpu.end_frame();
+        let retained = gpu.read_canvas().expect("retained frame");
+        let mut forced = scene.clone();
+        forced.properties.effects[usize::try_from(parent).unwrap_or_default()].filters =
+            [Filter::Brightness(1.0)].into();
+        let whole = gpu.capture(&forced, None, &mut text).expect("forced group");
+        assert_eq!(at(&retained, 38, 48), at(&whole, 38, 48), "opacity at step {step}");
+        canvas_is_whole(&mut gpu, &scene, &mut text);
+    }
+    let mut scene = blur_with_color_chain(0.0);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    for step in 0..16 {
+        let sigma = match step % 3 {
+            0 => 0.0,
+            1 => 0.001 + rng.unit() * 0.01,
+            _ => 0.2 + rng.unit() * 0.01,
+        };
+        scene.properties.effects[1].filters.set_blur(sigma);
+        gpu.render(
+            &scene,
+            &Changed {
+                effects: vec![1],
+                ..Changed::default()
+            },
+            &mut text,
+        );
+        gpu.end_frame();
+        assert_eq!(at(&gpu.read_canvas().expect("retained chain"), 56, 48), [0, 0, 0, 255]);
+        canvas_is_whole(&mut gpu, &scene, &mut text);
+    }
+}
+
+#[test]
+fn foreground_blur_normalizes_invalid_backdrop() {
+    use crate::prelude::*;
+    let bad = crate::Backdrop {
+        blur: f32::NAN,
+        saturate: f32::INFINITY,
+    };
+    let mut s = crate::Scenario::measuring(move || crate::div().size(64.0).backdrop(move || bad), 64, 64, 1.0)
+        .expect("scenario");
+    s.settle().expect("mount");
+    assert_eq!(
+        s.last().nodes[0].look.decoration.backdrop,
+        Some(crate::Backdrop::new(0.0))
+    );
+}
+
+#[test]
+fn foreground_blur_normalizes_raw_keyframes_without_styled_animation() {
+    use crate::motion::{Animation, Easing, Keyframe, MotionStyle, Pose};
+    use crate::prelude::*;
+    use std::rc::Rc;
+    let raw = Pose {
+        blur: Some(f32::NAN),
+        scale: Some(f32::NAN),
+        ..Pose::default()
+    };
+    let identity = Pose::default().blur(Some(0.0)).scale(Some(1.0));
+    assert_eq!(Pose::default().scale(Some(f32::NAN)).blur(Some(f32::NAN)), identity);
+    assert_eq!(Keyframe::new(f32::NAN, raw), Keyframe::new(0.0, identity));
+    let keyframe = Keyframe {
+        at: f32::NAN,
+        pose: raw,
+    };
+    let animation = Animation::new(vec![keyframe], 1.0, Easing::Linear);
+    assert_eq!(animation.keyframes, vec![Keyframe::new(0.0, identity)]);
+    assert_eq!(
+        animation.keyframes(vec![keyframe]).keyframes,
+        vec![Keyframe::new(0.0, identity)]
+    );
+
+    let mut s = crate::Scenario::measuring(
+        move || {
+            let mut animation = Animation::new(Vec::new(), 0.2, Easing::Linear);
+            animation.keyframes.push(keyframe);
+            let mut d = crate::div().size(32.0).background(Color::BLACK);
+            d.style_mut().motion = Some(Rc::new(MotionStyle::default().animation(Some(Rc::new(animation)))));
+            d
+        },
+        64,
+        64,
+        1.0,
+    )
+    .expect("scenario");
+    s.play_motion();
+    s.settle().expect("play raw declaration");
+    assert!(s.last().nodes[0].look.transform.is_identity());
+    assert_eq!(at(&s.shot(false).expect("raw declaration frame"), 8, 8), [0, 0, 0, 255]);
+}
+
+#[test]
+fn foreground_blur_is_transformed_then_cut_by_the_output_clip() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (mut scene, t, e) = foreground_blur_scene(4.0);
+    scene.properties.transforms[usize::try_from(t).unwrap_or_default()].matrix = Some(GroupTransform {
+        origin: (56.0, 48.0),
+        scale: (1.5, 1.0),
+        rotate: 90.0,
+    });
+    let clip = scene.add_clip(
+        Clip {
+            bounds: rect(0.0, 0.0, 53.0, 96.0),
+            radius: Corners::default(),
+            curve: 1.0,
+        },
+        0,
+    );
+    let effect = &mut scene.properties.effects[usize::try_from(e).unwrap_or_default()];
+    effect.transformed = true;
+    effect.clip = clip;
+    if let Some(chunk) = scene.chunks.first_mut() {
+        chunk.state.clip = clip;
+    }
+    let p = gpu.capture(&scene, None, &mut text).expect("clipped blurred box");
+    assert!(at(&p, 52, 18)[0] < 254, "the transformed halo reaches above the edge");
+    assert_eq!(at(&p, 53, 18), [255; 4], "the clip cuts the halo");
+    assert_eq!(at(&p, 53, 48), [255; 4], "the clip cuts the opaque centre");
+}
+
+#[test]
+fn foreground_blur_nested_halo_survives_its_parent_layer_and_disposal() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (mut scene, _, blur) = foreground_blur_scene(4.0);
+    let parent = scene.add_effect(filtered(EffectNode {
+        region: scene.properties.effect(blur).expect("blur effect").region,
+        ..EffectNode::default()
+    }));
+    scene.properties.effects[usize::try_from(blur).unwrap_or_default()].parent = parent;
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    let p = gpu.read_canvas().expect("nested blur");
+    assert!(at(&p, 35, 48)[0] < 254, "the parent layer includes its child's halo");
+    canvas_is_whole(&mut gpu, &scene, &mut text);
+    scene.chunks.clear();
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    assert_eq!(at(&gpu.read_canvas().expect("removed"), 35, 48), [255; 4]);
+    canvas_is_whole(&mut gpu, &scene, &mut text);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[expect(clippy::print_stdout, reason = "deterministic work counts")]
+fn foreground_blur_pose_keeps_its_source_and_needs_no_ui_tick() {
+    use crate::motion::{Animation, Easing, Keyframe, Pose};
+    use crate::prelude::*;
+    let mut s = crate::Scenario::measuring(
+        || {
+            crate::div().size(96.0).background(Color::WHITE).child(
+                crate::div()
+                    .position(crate::Position::Absolute)
+                    .left(32.0)
+                    .top(32.0)
+                    .size(32.0)
+                    .background(Color::BLACK)
+                    .animation(Animation::new(
+                        vec![
+                            Keyframe::new(0.0, Pose::default().blur(Some(0.0)).opacity(Some(0.5))),
+                            Keyframe::new(1.0, Pose::default().blur(Some(12.0)).opacity(Some(1.0))),
+                        ],
+                        0.2,
+                        Easing::Linear,
+                    )),
+            )
+        },
+        96,
+        96,
+        1.0,
+    )
+    .expect("scenario");
+    s.play_motion();
+    s.settle().expect("mount");
+    s.take_reports();
+    let before = crate::component::stats();
+    let mut check = crate::testing::MotionCheck::new("filter", "blur", 274);
+    for tick in [20_000_000, 70_000_000, 150_000_000, 180_000_000] {
+        s.check_motion_tick(&mut check, tick).expect("declared blur");
+    }
+    let reports = s.take_reports();
+    let after = crate::component::stats();
+    let setups = after.setups - before.setups;
+    let unmounts = after.unmounts - before.unmounts;
+    let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
+    let layers: usize = reports.iter().map(|r| r.drawn.layers).sum();
+    let kept: usize = reports.iter().map(|r| r.drawn.layers_kept).sum();
+    println!(
+        "FOREGROUND_BLUR-MEASURE playback: setups {setups} unmounts {unmounts} bindings {bindings} layers {layers} kept {kept}"
+    );
+    assert_eq!((setups, unmounts, bindings, layers), (0, 0, 0, 0));
+    assert_eq!(kept, 4, "each blur sample composites the retained source");
+    assert!(
+        reports
+            .iter()
+            .all(|r| r.layout.ran == Default::default() && r.paint.recorded == 0)
+    );
+}
+
+#[test]
+fn foreground_blur_normalizes_non_finite_style_and_pose_values() {
+    use crate::motion::{Animation, Easing, Keyframe, Pose};
+    use crate::prelude::*;
+    use crate::style::Filter;
+    let size = crate::Signal::new(32.0_f32);
+    let scale_x = crate::Signal::new(2.0_f32);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::div()
+                .width(move || size.get())
+                .height(32.0)
+                .background(Color::BLACK)
+                .rotate(f32::INFINITY)
+                .scale(f32::NAN)
+                .scale_x(3.0)
+                .scale_x(move || scale_x.get())
+                .scale_y(f32::NEG_INFINITY)
+                .filters(Filter::Blur(f32::NAN))
+                .animation(Animation::new(
+                    vec![
+                        Keyframe::new(0.0, Pose::default().scale(Some(f32::NAN)).blur(Some(f32::INFINITY))),
+                        Keyframe::new(
+                            1.0,
+                            Pose::default().rotate(Some(f32::NEG_INFINITY)).blur(Some(f32::NAN)),
+                        ),
+                    ],
+                    0.2,
+                    Easing::Linear,
+                ))
+        },
+        64,
+        64,
+        1.0,
+    )
+    .expect("scenario");
+    s.play_motion();
+    s.settle().expect("mount");
+    assert!(!s.last().nodes[0].look.transform.is_identity());
+    size.set(33.0);
+    scale_x.set(f32::NAN);
+    s.frame("layout with non-finite input").expect("cold-equivalent frame");
+    assert!(s.last().nodes[0].look.transform.is_identity());
+    assert_eq!(at(&s.shot(false).expect("frame pixels"), 8, 8), [0, 0, 0, 255]);
+}
+
 /// Compare retained frames with whole captures and the analytic blend
 /// of the two stripe colours, including frames after removal.
 #[test]

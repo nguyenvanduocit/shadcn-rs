@@ -26,26 +26,71 @@
 
 use super::contract::{STEP, Step};
 use super::damage::Rect;
-use super::record::{self, READ_BACKDROP, READ_DARKEN, READ_LIGHTEN};
+use super::record::{self, READ_BACKDROP, READ_DARKEN, READ_LIGHTEN, color_filter};
 use super::{Extra, GpuRenderer, Op, Texture, phys, push_op, radii, rgba};
-use crate::scene::Item;
+use crate::scene::{Item, PixelRect};
 use crate::shape::Blend;
+use crate::style::{Filter, Filters, blur_sigma};
 
 /// The largest sigma (texels) a blur pass runs at: past it, the read is
 /// halved first (Skia's `kMaxSigma` is 4 as well).
 pub(super) const MOST_SIGMA: f32 = 4.0;
 /// The most halvings: a 32× smaller copy.
 const MOST_LEVELS: u32 = 5;
+/// Five halvings bring this sigma down to the pass's four-texel budget.
+const MAX_FOREGROUND_SIGMA: f32 = 128.0;
+
+fn physical_sigma(sigma: f32, scale: f32) -> f32 {
+    let sigma = (blur_sigma(sigma) * scale).min(MAX_FOREGROUND_SIGMA);
+    // At this sigma every off-centre tap is at most exp(-200), which
+    // rounds to zero even in subnormal f32. Skip an identity convolution.
+    if sigma <= 0.05 { 0.0 } else { sigma }
+}
+
+/// Colour operations following the last effective blur can run at
+/// composite sampling, avoiding a scratch round trip for colour-only
+/// layers. Both slices retain the declaration order.
+pub(super) fn split_filters(filters: &[Filter], scale: f32) -> (&[Filter], &[Filter]) {
+    let split = filters
+        .iter()
+        .rposition(|f| matches!(*f, Filter::Blur(sigma) if physical_sigma(sigma, scale) > 0.0));
+    filters.split_at(split.map_or(0, |i| i.saturating_add(1)))
+}
+
+/// Each filter's outward-rounded bounds are the next filter's input.
+pub(super) fn blur_outset(filters: &Filters, scale: f32) -> u32 {
+    filters.iter().fold(0_u32, |spread, f| match *f {
+        Filter::Blur(sigma) => {
+            spread.saturating_add(crate::convert::f32_to_u32((3.0 * physical_sigma(sigma, scale)).ceil()))
+        }
+        _ => spread,
+    })
+}
+
+/// Oversized sources keep offscreen inputs that can contribute to any
+/// sample of their blur, including while sigma changes on the compositor.
+pub(super) fn blur_input_margin(filters: &Filters) -> u32 {
+    let count = filters.iter().filter(|f| matches!(f, Filter::Blur(_))).count();
+    let max_outset = crate::convert::f32_to_u32(3.0 * MAX_FOREGROUND_SIGMA);
+    u32::try_from(count).unwrap_or(u32::MAX).saturating_mul(max_outset)
+}
+
+struct Foreground {
+    layer: u32,
+    input: PixelRect,
+    filters: Filters,
+    scale: f32,
+}
 
 /// One read of a frame: the target's pixels `rect` covers (window,
 /// physical), and the blur they get.
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Read {
     pub rect: Rect,
     /// The blur's sigma at the scaled-down copy, 0 for none.
     pub sigma: f32,
     /// How many times the copy is halved before it is blurred.
     pub levels: u32,
+    foreground: Option<Foreground>,
 }
 
 impl Read {
@@ -70,10 +115,82 @@ impl Read {
         (w.max(1), h.max(1))
     }
 
-    /// Its passes: the halvings, then the two blur passes if it blurs.
-    fn steps(&self) -> u32 {
-        self.levels.saturating_add(if self.sigma > 0.0 { 2 } else { 0 })
+    /// The steps of one Gaussian, shared by backdrop and foreground work.
+    fn gaussian(&self, levels: u32, sigma: f32, mut emit: impl FnMut([f32; 2], f32, (u32, u32), (u32, u32))) {
+        for level in 0..levels {
+            emit(
+                [0.0, 0.0],
+                0.0,
+                self.size_at(level),
+                self.size_at(level.saturating_add(1)),
+            );
+        }
+        if sigma > 0.0 {
+            let size = self.size_at(levels);
+            emit([1.0, 0.0], sigma, size, size);
+            emit([0.0, 1.0], sigma, size, size);
+        }
     }
+
+    fn passes(&self, mut emit: impl FnMut(Step, (u32, u32))) {
+        let Some(fg) = &self.foreground else {
+            self.gaussian(self.levels, self.sigma, |dir, sigma, size, out| {
+                emit(
+                    Step {
+                        dir,
+                        sigma,
+                        size: float_size(size),
+                        ..Step::default()
+                    },
+                    out,
+                );
+            });
+            return;
+        };
+        let full = self.size();
+        let x = crate::convert::i32_to_f32(fg.input.x.saturating_sub(self.rect.x0));
+        let y = crate::convert::i32_to_f32(fg.input.y.saturating_sub(self.rect.y0));
+        let [w, h] = float_size((fg.input.width, fg.input.height));
+        // The copy fills only the source rectangle. The first step reads
+        // transparent pixels everywhere else, even in recycled scratch.
+        let mut valid = [x, y, x + w, y + h];
+        let mut write = |mode, dir, sigma, size, out| {
+            emit(
+                Step {
+                    mode,
+                    dir,
+                    sigma,
+                    size: float_size(size),
+                    valid,
+                    ..Step::default()
+                },
+                out,
+            );
+            let [w, h] = float_size(out);
+            valid = [0.0, 0.0, w, h];
+        };
+        for f in &fg.filters {
+            match *f {
+                Filter::Blur(sigma) => {
+                    let (n, sigma) = levels(physical_sigma(sigma, fg.scale));
+                    self.gaussian(n, sigma, |dir, sigma, size, out| write(1, dir, sigma, size, out));
+                    if n > 0 {
+                        let factor = crate::convert::u32_to_f32(1_u32 << n);
+                        write(3, [factor, 0.0], 0.0, self.size_at(n), full);
+                    }
+                }
+                color => {
+                    if let Some(pair) = color_filter(color) {
+                        write(2, pair, 0.0, full, full);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn float_size((w, h): (u32, u32)) -> [f32; 2] {
+    [crate::convert::u32_to_f32(w), crate::convert::u32_to_f32(h)]
 }
 
 /// How a Gaussian of `sigma` (physical) is run: the halvings first, and
@@ -81,8 +198,10 @@ impl Read {
 /// whose variance (`w²/12`, `w` its full-size width) is part of the blur,
 /// so the passes run only what it leaves.
 pub(super) fn levels(sigma: f32) -> (u32, f32) {
-    if sigma <= 0.0 {
-        return (0, 0.0);
+    if sigma <= MOST_SIGMA {
+        // Without downsampling there's no variance to subtract. Squaring
+        // a very small positive sigma here would lose the pass entirely.
+        return (0, sigma.max(0.0));
     }
     let mut n = 0;
     let mut added = 0.0_f32;
@@ -104,8 +223,9 @@ pub(super) struct Reads {
     /// The buffer generation the groups were made with.
     made: u64,
     steps: super::Scratch,
-    /// Where each read's passes start among the frame's.
-    first: Vec<u32>,
+    /// Each read's range of passes and the dimensions they write.
+    ranges: Vec<std::ops::Range<usize>>,
+    sizes: Vec<(u32, u32)>,
     words: Vec<u8>,
 }
 
@@ -116,7 +236,8 @@ impl Reads {
             groups: [None, None],
             made: u64::MAX,
             steps: super::Scratch::new(device, "gui reads", wgpu::BufferUsages::UNIFORM, 256 * 4),
-            first: Vec::new(),
+            ranges: Vec::new(),
+            sizes: Vec::new(),
             words: Vec::new(),
         }
     }
@@ -203,6 +324,7 @@ impl GpuRenderer {
             rect: area,
             sigma,
             levels: n,
+            foreground: None,
         };
         let (vw, vh) = read.size_at(n);
         let mut words = Vec::with_capacity(27);
@@ -224,15 +346,44 @@ impl GpuRenderer {
             return;
         };
         let k = u32::try_from(self.fr.reads.len()).unwrap_or(u32::MAX);
+        let result = read.result();
         self.fr.reads.push(read);
         ops.push(Op::Read(k));
         push_op(
             ops,
             Op::Quads {
-                extra: Extra::Read(read.result()),
+                extra: Extra::Read(result),
                 instances: at..at.saturating_add(1),
             },
         );
+    }
+
+    /// Read the retained input of a foreground filter into the shared blur
+    /// scratch. Its composite in the parent samples the final scratch.
+    pub(super) fn foreground_read(
+        &mut self,
+        layer: u32,
+        input: PixelRect,
+        output: PixelRect,
+        filters: &[Filter],
+        scale: f32,
+    ) -> Option<(u32, Extra)> {
+        let read = Read {
+            rect: Rect::covering(super::frame::rect_of(output))?,
+            sigma: 0.0,
+            levels: 0,
+            foreground: Some(Foreground {
+                layer,
+                input,
+                filters: filters.iter().copied().collect(),
+                scale,
+            }),
+        };
+        let mut result = 0;
+        read.passes(|_, _| result ^= 1);
+        let k = u32::try_from(self.fr.reads.len()).ok()?;
+        self.fr.reads.push(read);
+        Some((k, Extra::Read(result)))
     }
 
     /// The scratch textures large enough for this frame's reads, and every
@@ -244,43 +395,30 @@ impl GpuRenderer {
         }
         let stride = usize::try_from(self.uniform_stride).unwrap_or(256);
         let r = &mut self.reads;
-        r.first.clear();
+        r.ranges.clear();
+        r.sizes.clear();
         r.words.clear();
         let (mut w, mut h) = (1_u32, 1_u32);
-        let mut n = 0_u32;
         for read in reads {
             let (rw, rh) = read.size();
             (w, h) = (w.max(rw), h.max(rh));
-            r.first.push(n);
-            let mut step = |dir: [f32; 2], sigma: f32, size: (u32, u32)| {
+            let first = r.sizes.len();
+            read.passes(|values, out| {
+                r.sizes.push(out);
                 let at = r.words.len();
                 r.words.resize(at.saturating_add(stride), 0);
-                let values = Step {
-                    dir,
-                    sigma,
-                    size: [crate::convert::u32_to_f32(size.0), crate::convert::u32_to_f32(size.1)],
-                    ..Step::default()
-                };
                 for (d, v) in r.words.iter_mut().skip(at).zip(bytemuck::bytes_of(&values)) {
                     *d = *v;
                 }
-            };
-            for level in 0..read.levels {
-                // Halving the copy at `level`: it reads that size.
-                step([0.0, 0.0], 0.0, read.size_at(level));
-            }
-            if read.sigma > 0.0 {
-                let at = read.size_at(read.levels);
-                step([1.0, 0.0], read.sigma, at);
-                step([0.0, 1.0], read.sigma, at);
-            }
-            n = n.saturating_add(read.steps());
+            });
+            r.ranges.push(first..r.sizes.len());
         }
         let bytes = r.steps.update(&self.device, &self.queue, &r.words);
         // Grown to the largest read, rounded so a size that moves a little
         // keeps its textures.
         let round = |v: u32| v.div_ceil(256).saturating_mul(256).max(256);
-        let size = (round(w), round(h));
+        let max = self.device.limits().max_texture_dimension_2d;
+        let size = (round(w).min(max), round(h).min(max));
         for k in 0..2 {
             let fits = r
                 .textures
@@ -342,15 +480,27 @@ impl GpuRenderer {
     pub(super) fn encode_read(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        source: &wgpu::Texture,
+        source: Option<&wgpu::Texture>,
         k: u32,
         origin: (i32, i32),
         size: (u32, u32),
         scissor: Option<Rect>,
     ) {
-        let Some(read) = usize::try_from(k).ok().and_then(|k| self.fr.reads.get(k)).copied() else {
+        let Ok(k) = usize::try_from(k) else { return };
+        let Some(read) = self.fr.reads.get(k) else {
             return;
         };
+        let (source, origin, size, scissor) = if let Some(fg) = &read.foreground {
+            (
+                self.layers.get(&fg.layer).map(|layer| &layer.texture.texture),
+                (fg.input.x, fg.input.y),
+                (fg.input.width, fg.input.height),
+                None,
+            )
+        } else {
+            (source, origin, size, scissor)
+        };
+        let Some(source) = source else { return };
         let target = Rect {
             x0: 0,
             y0: 0,
@@ -407,19 +557,18 @@ impl GpuRenderer {
                 depth_or_array_layers: 1,
             },
         );
-        let first_step = self.reads.first.get(usize::try_from(k).unwrap_or(usize::MAX)).copied();
-        let Some(first_step) = first_step else { return };
+        let Some(steps) = self.reads.ranges.get(k) else { return };
         let stride = self.uniform_stride;
         // Each pass reads one scratch texture and writes the other.
         let mut at = 0_u8;
-        let mut pass = |step: u32, out: (u32, u32), at: u8| {
+        let mut pass = |step: usize, out: (u32, u32), at: u8| {
             let (Some(group), Some(dst)) = (
                 self.reads.groups.get(usize::from(at)).and_then(Option::as_ref),
                 self.reads.texture(at ^ 1),
             ) else {
                 return;
             };
-            let offset = u32::try_from(u64::from(step).saturating_mul(stride)).unwrap_or(0);
+            let offset = u32::try_from(u64::try_from(step).unwrap_or(0).saturating_mul(stride)).unwrap_or(0);
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gui read pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -446,16 +595,11 @@ impl GpuRenderer {
             rp.set_bind_group(0, group, &[offset]);
             rp.draw(0..3, 0..1);
         };
-        let mut step = first_step;
-        for level in 0..read.levels {
-            pass(step, read.size_at(level.saturating_add(1)), at);
-            at ^= 1;
-            step = step.saturating_add(1);
-        }
-        if read.sigma > 0.0 {
-            let out = read.size_at(read.levels);
-            pass(step, out, at);
-            pass(step.saturating_add(1), out, at ^ 1);
+        for step in steps.clone() {
+            if let Some(&out) = self.reads.sizes.get(step) {
+                pass(step, out, at);
+                at ^= 1;
+            }
         }
     }
 
@@ -550,11 +694,14 @@ mod tests {
             },
             sigma,
             levels,
+            foreground: None,
         };
         assert_eq!(r(0, 0.0).result(), 0);
         assert_eq!(r(0, 2.0).result(), 0);
         assert_eq!(r(3, 2.0).result(), 1);
         assert_eq!(r(1, 2.0).size_at(1), (51, 25));
-        assert_eq!(r(3, 2.0).steps(), 5);
+        let mut steps = 0;
+        r(3, 2.0).passes(|_, _| steps += 1);
+        assert_eq!(steps, 5);
     }
 }

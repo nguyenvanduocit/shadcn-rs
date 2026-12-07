@@ -248,6 +248,9 @@ pub enum Extent {
 pub struct Pose {
     /// Opacity to reach at this keyframe.
     pub opacity: Option<f32>,
+    /// Gaussian standard deviation in logical pixels. Replaces the first
+    /// blur in the filter list, or adds one if the node has none.
+    pub blur: Option<f32>,
     /// Horizontal displacement in pixels or relative to the node's width.
     pub translate_x: Option<Calc>,
     /// Vertical displacement in pixels or relative to the node's height.
@@ -264,25 +267,73 @@ pub struct Pose {
     pub background_x: Option<f32>,
 }
 
+macro_rules! pose_setters {
+    ($($(#[$doc:meta])* $field:ident: $ty:ty),+ $(,)?) => {
+        $(
+            $(#[$doc])*
+            #[must_use]
+            pub const fn $field(mut self, value: $ty) -> Self {
+                self.$field = value;
+                self.normalized()
+            }
+        )+
+    };
+}
+
 impl Pose {
-    gui_api!(
+    pose_setters!(
         /// Set [`opacity`](Self::opacity).
-        opacity: Option<f32> => [const],
+        opacity: Option<f32>,
+        /// Set [`blur`](Self::blur). Non-finite and negative values use zero.
+        blur: Option<f32>,
         /// Set [`translate_x`](Self::translate_x).
-        translate_x: Option<Calc> => [const],
+        translate_x: Option<Calc>,
         /// Set [`translate_y`](Self::translate_y).
-        translate_y: Option<Calc> => [const],
+        translate_y: Option<Calc>,
         /// Set [`toward_anchor`](Self::toward_anchor).
-        toward_anchor: Option<f32> => [const],
+        toward_anchor: Option<f32>,
         /// Set [`scale`](Self::scale).
-        scale: Option<f32> => [const],
+        scale: Option<f32>,
         /// Set [`rotate`](Self::rotate).
-        rotate: Option<f32> => [const],
+        rotate: Option<f32>,
         /// Set [`height`](Self::height).
-        height: Option<Extent> => [const],
+        height: Option<Extent>,
         /// Set [`background_x`](Self::background_x).
-        background_x: Option<f32> => [const],
+        background_x: Option<f32>,
     );
+
+    const fn normalized(mut self) -> Self {
+        use crate::style::{blur_sigma, finite_or};
+        const fn finite(value: Option<f32>, identity: f32) -> Option<f32> {
+            match value {
+                Some(v) => Some(finite_or(v, identity)),
+                None => None,
+            }
+        }
+        const fn distance(value: Option<Calc>) -> Option<Calc> {
+            match value {
+                Some(v) => Some(v.finite()),
+                None => None,
+            }
+        }
+        self.opacity = finite(self.opacity, 1.0);
+        self.scale = finite(self.scale, 1.0);
+        self.rotate = finite(self.rotate, 0.0);
+        self.toward_anchor = finite(self.toward_anchor, 0.0);
+        self.background_x = finite(self.background_x, 0.0);
+        self.translate_x = distance(self.translate_x);
+        self.translate_y = distance(self.translate_y);
+        self.blur = match self.blur {
+            Some(v) => Some(blur_sigma(v)),
+            None => None,
+        };
+        if let Some(Extent::Px(px)) = self.height
+            && !px.is_finite()
+        {
+            self.height = None;
+        }
+        self
+    }
 }
 
 /// Where an [`Animation::enter`] slides in from, or an
@@ -311,18 +362,27 @@ pub struct Keyframe {
 }
 
 impl Keyframe {
-    /// Place a pose at a fraction of the animation duration.
+    /// Place a pose at a fraction of the animation duration. A non-finite
+    /// fraction uses zero, and non-finite pose inputs use their identity.
     #[must_use]
     pub const fn new(at: f32, pose: Pose) -> Self {
-        Self { at, pose }
+        Self {
+            at: crate::style::finite_or(at, 0.0),
+            pose: pose.normalized(),
+        }
     }
 
-    gui_api!(
-        /// Set [`at`](Self::at).
-        at: f32 => [const],
-        /// Set [`pose`](Self::pose).
-        pose: Pose => [const],
-    );
+    /// Set [`at`](Self::at), using zero for a non-finite value.
+    #[must_use]
+    pub const fn at(self, value: f32) -> Self {
+        Self::new(value, self.pose)
+    }
+
+    /// Set [`pose`](Self::pose), using identity values for non-finite inputs.
+    #[must_use]
+    pub const fn pose(self, value: Pose) -> Self {
+        Self::new(self.at, value)
+    }
 }
 
 /// A keyframe animation (`@keyframes` with its `animation` timing).
@@ -350,8 +410,6 @@ pub struct Animation {
 
 impl Animation {
     gui_api!(
-        /// Set [`keyframes`](Self::keyframes).
-        keyframes: Vec<Keyframe> => [],
         /// Set [`duration`](Self::duration).
         duration: f32 => [const],
         /// Set [`easing`](Self::easing).
@@ -383,6 +441,25 @@ impl Animation {
             themed: false,
             after_mount: false,
         }
+        .normalized()
+    }
+
+    /// Set [`keyframes`](Self::keyframes), normalizing each keyframe's inputs.
+    #[must_use]
+    pub fn keyframes(mut self, value: Vec<Keyframe>) -> Self {
+        self.keyframes = value;
+        self.normalized()
+    }
+
+    pub(crate) fn normalized(mut self) -> Self {
+        for k in &mut self.keyframes {
+            *k = Keyframe::new(k.at, k.pose);
+        }
+        self
+    }
+
+    fn blurs(&self) -> bool {
+        self.keyframes.iter().any(|k| k.pose.blur.is_some())
     }
 
     /// Run forever (`infinite`).
@@ -1238,6 +1315,14 @@ impl Motion {
         state.wanted_natural = false;
         let playing = match &m.animation {
             Some(a) => {
+                // Public fields can replace a keyframe after construction.
+                // Normalize that input before comparing or recording a run.
+                let normalized = a
+                    .keyframes
+                    .iter()
+                    .any(|k| *k != Keyframe::new(k.at, k.pose))
+                    .then(|| Rc::new((**a).clone().normalized()));
+                let a = normalized.as_ref().unwrap_or(a);
                 if state
                     .playing
                     .as_ref()
@@ -1307,6 +1392,14 @@ impl Motion {
         if let Some(p) = &playing {
             let set_height = animate(state, style, &m, p, hold, now, &mut busy);
             state.measure = natural_height && !set_height;
+            if p.animation.blurs() && own.blur.is_none() {
+                // Keep the layer during a delay, at zero, and when the
+                // fill ends. A change of sigma cannot change its route.
+                own.blur = Some(0.0);
+                if style.effects.filters.blur().is_none() {
+                    style.effects.filters.set_blur(0.0);
+                }
+            }
         }
 
         // ADR-0015: a node whose opacity and transform alone move is moved by
@@ -1588,10 +1681,11 @@ crate::engine::engine_local! {
     [Fork] static TEST_PROGRESS: std::cell::Cell<Option<Option<f32>>> = const { std::cell::Cell::new(None) };
 }
 
-/// The values the compositor moves: opacity and the transform's parts.
+/// The values the compositor moves: opacity, blur and the transform's parts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Own {
     opacity: f32,
+    blur: Option<f32>,
     translate: [Calc; 2],
     toward_anchor: f32,
     scale: f32,
@@ -1613,9 +1707,10 @@ impl Own {
     }
 
     fn of(style: &Style) -> Self {
-        let t = &style.transform;
+        let t = style.transform;
         Self {
             opacity: style.opacity,
+            blur: style.effects.filters.blur().map(crate::style::blur_sigma),
             translate: t.translate,
             toward_anchor: t.toward_anchor,
             scale: t.scale,
@@ -1626,6 +1721,9 @@ impl Own {
 
     fn set(&self, style: &mut Style) {
         style.opacity = self.opacity;
+        if let Some(sigma) = self.blur {
+            style.effects.filters.set_blur(sigma);
+        }
         let t = &mut style.transform;
         t.translate = self.translate;
         t.toward_anchor = self.toward_anchor;
@@ -1638,6 +1736,9 @@ impl Own {
     fn keyframed(&mut self, frames: &[Keyframe], progress: f32, easing: Easing) {
         if let Some(v) = keyframed(frames, |k| k.opacity, self.opacity, progress, easing) {
             self.opacity = v;
+        }
+        if let Some(v) = keyframed(frames, |k| k.blur, self.blur.unwrap_or(0.0), progress, easing) {
+            self.blur = Some(crate::style::blur_sigma(v));
         }
         if let Some(v) = keyframed(frames, |k| k.translate_x, self.translate[0], progress, easing) {
             self.translate[0] = v;
@@ -1707,17 +1808,23 @@ mod referee;
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
 pub(crate) use referee::declared;
 
-/// A node's opacity and transform at a moment.
+/// A node's opacity, blur and transform at a moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Moment {
     /// Opacity sampled at the requested animation time.
     pub opacity: f32,
+    /// Blur sampled at the same time as the opacity, when the node has blur.
+    pub blur: Option<f32>,
     /// Transform sampled at the same time as the opacity.
     pub transform: crate::style::Transform,
 }
 
 impl Curves {
+    pub(crate) fn blurs(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.animation.blurs())
+    }
+
     pub(crate) fn track_end(&self) -> Option<u64> {
         [
             self.translate_x.as_ref().map(Run::end),
@@ -1774,6 +1881,7 @@ impl Curves {
         let o = self.own;
         let mut v = Own {
             opacity: run(self.opacity.as_ref(), o.opacity, now),
+            blur: o.blur,
             translate: [
                 run(self.translate_x.as_ref(), o.translate[0], now),
                 run(self.translate_y.as_ref(), o.translate[1], now),
@@ -1793,6 +1901,7 @@ impl Curves {
         }
         Moment {
             opacity: v.opacity,
+            blur: v.blur,
             transform: v.transform(transform),
         }
     }

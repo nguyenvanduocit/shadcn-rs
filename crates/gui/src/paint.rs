@@ -2238,7 +2238,9 @@ impl Painter {
         let effect = if effects::grouped(node) || node.moving.is_some() {
             let id = self.effects.id(key(node.id, Role::Effect), now);
             let opacity = if node.look.invisible { 0.0 } else { node.look.opacity };
-            let subtree = matrix.is_some() || node.look.opacity < 1.0;
+            let blur_motion = node.moving.as_ref().is_some_and(|m| m.curves.blurs());
+            let subtree =
+                matrix.is_some() || node.look.opacity < 1.0 || blur_motion || node.look.effects.filters.has_blur();
             if let Some(r) = self.region.get_mut(i) {
                 *r = subtree;
             }
@@ -2254,6 +2256,7 @@ impl Painter {
                     parent: up.effect,
                     opacity,
                     filters: node.look.effects.filters.clone(),
+                    blur_motion,
                     mask: effects::mask_gradient(node),
                     transform,
                     transformed: matrix.is_some(),

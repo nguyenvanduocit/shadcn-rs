@@ -561,15 +561,7 @@ pub(crate) fn table_reads() -> u64 {
     TABLE_READS.with(std::cell::Cell::get)
 }
 
-/// A moving node's transform entry and opacity at `at` (nanoseconds on the
-/// frame clock), as layout and paint place it (the same code, so a
-/// compositor frame at the UI frame's own time draws what the UI recorded).
-#[must_use]
-pub(crate) fn moving_at(m: &MovingNode, at: u64, scale: f32) -> (TransformNode, f32, crate::style::Painted) {
-    let moment = m.moving.curves.at(at, m.moving.transform);
-    place_moment(m, moment, scale)
-}
-
+/// A sampled moving node's transform entry and opacity, placed as in the UI.
 fn place_moment(
     m: &MovingNode,
     moment: crate::motion::Moment,

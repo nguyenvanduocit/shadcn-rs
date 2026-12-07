@@ -570,6 +570,14 @@ impl Convert<Calc> for f32 {
 }
 
 impl Calc {
+    pub(crate) const fn finite(self) -> Self {
+        Self {
+            fraction: finite_or(self.fraction, 0.0),
+            px: finite_or(self.px, 0.0),
+            ch: finite_or(self.ch, 0.0),
+        }
+    }
+
     /// Construct a length relative to the property's percentage basis.
     #[must_use]
     pub const fn fraction(fraction: f32) -> Self {
@@ -820,6 +828,61 @@ pub enum Filter {
     Brightness(f32),
     /// `grayscale(amount)`: towards the luminance, Filter Effects' matrix.
     Grayscale(f32),
+    /// Gaussian standard deviation in logical pixels. Non-finite values
+    /// and negative values use zero. Rendering caps sigma at 128 physical
+    /// pixels, the limit of the five-halving Gaussian pass budget.
+    Blur(f32),
+}
+
+/// Non-finite paint values use the property's identity value.
+pub(crate) const fn finite_or(value: f32, identity: f32) -> f32 {
+    if value.is_finite() { value } else { identity }
+}
+
+pub(crate) const fn blur_sigma(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 { value } else { 0.0 }
+}
+
+impl Filters {
+    pub(crate) fn has_operations(&self) -> bool {
+        self.iter()
+            .any(|f| !matches!(*f, Filter::Blur(sigma) if blur_sigma(sigma) == 0.0))
+    }
+
+    pub(crate) fn has_blur(&self) -> bool {
+        self.iter()
+            .any(|f| matches!(*f, Filter::Blur(sigma) if blur_sigma(sigma) > 0.0))
+    }
+
+    pub(crate) fn normalized(mut self) -> Self {
+        for filter in self.iter_mut() {
+            *filter = match *filter {
+                Filter::Brightness(k) => Filter::Brightness(finite_or(k, 1.0)),
+                Filter::Grayscale(a) => Filter::Grayscale(finite_or(a, 0.0)),
+                Filter::Blur(sigma) => Filter::Blur(blur_sigma(sigma)),
+            };
+        }
+        self
+    }
+
+    pub(crate) fn blur(&self) -> Option<f32> {
+        self.iter().find_map(|f| match *f {
+            Filter::Blur(sigma) => Some(sigma),
+            _ => None,
+        })
+    }
+
+    /// Pose blur replaces the first blur in the filter list, or appends one.
+    pub(crate) fn set_blur(&mut self, sigma: f32) {
+        let blur = Filter::Blur(blur_sigma(sigma));
+        if let Some(i) = self.iter().position(|f| matches!(f, Filter::Blur(_))) {
+            if let Some(f) = self.get_mut(i) {
+                *f = blur;
+            }
+        } else {
+            self.push(blur);
+        }
+    }
 }
 
 impl Convert<Option<MaskImage>> for LinearGradient {
@@ -853,9 +916,14 @@ impl Effects {
         background_image: Option<BackgroundImage> => [],
         /// Set [`mask`](Self::mask).
         mask: Option<MaskImage> => [],
-        /// Set [`filters`](Self::filters).
-        filters: Filters => [],
     );
+
+    /// Set [`filters`](Self::filters), using identity values for non-finite inputs.
+    #[must_use]
+    pub fn filters(mut self, value: Filters) -> Self {
+        self.filters = value.normalized();
+        self
+    }
 }
 
 /// The generic family a [`FontFamily`] ends in, as CSS names them; what
@@ -1735,6 +1803,13 @@ impl Origin {
     pub const CENTER: Self = Self::At([Calc::fraction(0.5), Calc::fraction(0.5)]);
     /// `origin-top`.
     pub const TOP: Self = Self::At([Calc::fraction(0.5), Calc::fraction(0.0)]);
+
+    pub(crate) const fn finite(self) -> Self {
+        match self {
+            Self::At([x, y]) => Self::At([x.finite(), y.finite()]),
+            Self::Anchor => Self::Anchor,
+        }
+    }
 }
 
 /// CSS's individual transforms: where a node's painting moves, how much it
@@ -1762,6 +1837,18 @@ pub struct Transform {
 }
 
 impl Transform {
+    const fn finite(self) -> Self {
+        Self {
+            translate: [self.translate[0].finite(), self.translate[1].finite()],
+            toward_anchor: finite_or(self.toward_anchor, 0.0),
+            scale: finite_or(self.scale, 1.0),
+            scale_x: finite_or(self.scale_x, 1.0),
+            scale_y: finite_or(self.scale_y, 1.0),
+            rotate: finite_or(self.rotate, 0.0),
+            origin: self.origin.finite(),
+        }
+    }
+
     gui_api!(
         /// Set [`translate`](Self::translate).
         translate: [Calc; 2] => [const],
@@ -1799,10 +1886,10 @@ impl Transform {
     #[must_use]
     pub(crate) fn offset(&self, size: (f32, f32), placed: Option<Placement>) -> (f32, f32) {
         let (mut x, mut y) = (
-            self.translate[0].resolve(size.0, 0.0),
-            self.translate[1].resolve(size.1, 0.0),
+            finite_or(self.translate[0].finite().resolve(size.0, 0.0), 0.0),
+            finite_or(self.translate[1].finite().resolve(size.1, 0.0), 0.0),
         );
-        let d = self.toward_anchor;
+        let d = finite_or(self.toward_anchor, 0.0);
         match placed.map(|p| p.side) {
             Some(Side::Bottom) => y -= d,
             Some(Side::Top) => y += d,
@@ -1816,17 +1903,17 @@ impl Transform {
     /// The scale and turn to paint a node of `bounds` with.
     #[must_use]
     pub(crate) fn painted(&self, bounds: crate::geometry::Bounds, placed: Option<Placement>) -> Painted {
-        let origin = match (self.origin, placed) {
+        let origin = match (self.origin.finite(), placed) {
             (Origin::At([x, y]), _) => (x.resolve(bounds.width, 0.0), y.resolve(bounds.height, 0.0)),
             (Origin::Anchor, Some(p)) => p.facing(bounds.width, bounds.height),
             (Origin::Anchor, None) => (bounds.width * 0.5, bounds.height * 0.5),
         };
         Painted {
-            scale: self.scale,
-            scale_x: self.scale_x,
-            scale_y: self.scale_y,
-            rotate: self.rotate,
-            origin,
+            scale: finite_or(self.scale, 1.0),
+            scale_x: finite_or(self.scale_x, 1.0),
+            scale_y: finite_or(self.scale_y, 1.0),
+            rotate: finite_or(self.rotate, 0.0),
+            origin: (finite_or(origin.0, 0.0), finite_or(origin.1, 0.0)),
         }
     }
 }
@@ -1856,7 +1943,10 @@ impl Painted {
     }
 
     pub(crate) fn scales(&self) -> (f32, f32) {
-        (self.scale * self.scale_x, self.scale * self.scale_y)
+        (
+            finite_or(self.scale * self.scale_x, 1.0),
+            finite_or(self.scale * self.scale_y, 1.0),
+        )
     }
 }
 
@@ -2050,10 +2140,6 @@ impl Style {
         shadows: Shadows => [],
         /// Set [`decoration`](Self::decoration).
         decoration: crate::shape::Decoration => [],
-        /// Set [`transform`](Self::transform).
-        transform: Transform => [const],
-        /// Set [`effects`](Self::effects).
-        effects: Effects => [],
         /// Set the motion configuration, or clear it to disable motion.
         motion: Option<Rc<MotionStyle>> => [],
         /// Set [`stroke_width`](Self::stroke_width).
@@ -2065,6 +2151,23 @@ impl Style {
         /// Set [`content`](Self::content).
         content: ContentStyle => [],
     );
+
+    /// Set [`transform`](Self::transform), using identity values for non-finite inputs.
+    #[must_use]
+    pub const fn transform(mut self, value: Transform) -> Self {
+        self.transform = value.finite();
+        self
+    }
+
+    /// Set [`effects`](Self::effects), using identity values for non-finite filter inputs.
+    #[must_use]
+    pub fn effects(mut self, value: Effects) -> Self {
+        self.effects = Effects {
+            filters: value.filters.normalized(),
+            ..value
+        };
+        self
+    }
 }
 
 impl Default for Style {

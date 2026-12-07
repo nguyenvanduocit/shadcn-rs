@@ -157,6 +157,10 @@ pub(super) fn ui(s: &super::NodeState, style: &mut super::Style, now: u64, hold:
     }
     let p = play.as_ref();
     style.opacity = property(style.opacity, run(&s.opacity), p, now, |k| k.opacity);
+    if p.is_some_and(|p| p.animation.blurs()) {
+        let base = style.effects.filters.blur().unwrap_or(0.0);
+        style.effects.filters.set_blur(property(base, None, p, now, |k| k.blur));
+    }
     let t = &mut style.transform;
     t.translate[0] = property(t.translate[0], run(&s.translate_x), p, now, |k| k.translate_x);
     t.translate[1] = property(t.translate[1], run(&s.translate_y), p, now, |k| k.translate_y);
@@ -235,6 +239,10 @@ pub(crate) fn declared(c: &Curves, transform: Transform, now: u64) -> Moment {
     let p = c.playing.as_ref();
     Moment {
         opacity: property(c.own.opacity, c.opacity.as_ref(), p, now, |v| v.opacity),
+        blur: c
+            .own
+            .blur
+            .map(|base| crate::style::blur_sigma(property(base, None, p, now, |v| v.blur))),
         transform: Transform {
             translate: [
                 property(c.own.translate[0], c.translate_x.as_ref(), p, now, |v| v.translate_x),

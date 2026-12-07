@@ -10,7 +10,7 @@
 //! nothing and names nothing changed. [`whole`] composes every entry, as a
 //! first frame does and as the cold check compares with.
 
-use super::{Compositor, NodeKey, ShownScroll, moving_at};
+use super::{Compositor, NodeKey, ShownScroll, place_moment};
 use crate::scene::{GroupTransform, Marks, Properties, Scene, TransformNode};
 
 /// The trees' links a frame follows to reach a subtree: each transform's
@@ -77,8 +77,8 @@ pub(super) struct Sources {
     /// A thumb's transform and its offset at the top plus how far it is
     /// along, by its transform: looked up once each (Opus r11 I1).
     thumbs: foldhash::HashMap<u32, (f32, f32)>,
-    /// A moving effect's opacity (the last moving node naming it wins).
-    opacity: foldhash::HashMap<u32, f32>,
+    /// A moving effect's opacity and optional blur.
+    effects: foldhash::HashMap<u32, (f32, Option<f32>)>,
     pub(super) moved: Vec<(NodeKey, (f32, f32))>,
     pub(super) turned: Vec<(NodeKey, crate::style::Painted)>,
 }
@@ -90,7 +90,7 @@ impl Sources {
         self.set.clear();
         self.phase.clear();
         self.thumbs.clear();
-        self.opacity.clear();
+        self.effects.clear();
         self.moved.clear();
         self.turned.clear();
     }
@@ -150,7 +150,8 @@ impl Compositor {
         let n = props.transforms.len();
         for m in scene.compositing.moving.iter() {
             src.endpoint_phases(m, at);
-            let (entry, opacity, painted) = moving_at(m, at, scene.scale);
+            let moment = m.moving.curves.at(at, m.moving.transform);
+            let (entry, opacity, painted) = place_moment(m, moment, scene.scale);
             if let Some(t) = m.transform
                 && usize::try_from(t).is_ok_and(|i| i < n)
             {
@@ -166,7 +167,7 @@ impl Compositor {
             if let Some(e) = m.effect
                 && usize::try_from(e).is_ok_and(|i| i < props.effects.len())
             {
-                src.opacity.insert(e, opacity);
+                src.effects.insert(e, (opacity, moment.blur));
             }
         }
         let ss = &mut self.scroll_shown;
@@ -275,7 +276,7 @@ impl Compositor {
                 // Shown only while it is: at rest it stays as committed (hidden).
                 let shown = self.scrolls.thumb_opacity(s, at);
                 if shown > 0.0 && usize::try_from(t.effect).is_ok_and(|e| e < props.effects.len()) {
-                    src.opacity.insert(t.effect, shown);
+                    src.effects.insert(t.effect, (shown, None));
                 }
             }
         }
@@ -382,9 +383,12 @@ fn displaced_effect(e: &mut crate::scene::EffectNode, d: (f32, f32), k: f32) {
 pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
     let mut props = scene.properties.clone();
     let k = scene.scale;
-    for (&e, &o) in &src.opacity {
+    for (&e, &(opacity, blur)) in &src.effects {
         if let Some(effect) = usize::try_from(e).ok().and_then(|i| props.effects.get_mut(i)) {
-            effect.opacity = o;
+            effect.opacity = opacity;
+            if let Some(sigma) = blur {
+                effect.filters.set_blur(sigma);
+            }
         }
     }
     let total = totals(&props, &src.own);
@@ -422,7 +426,7 @@ pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
         let moment = crate::motion::declared(&m.moving.curves, m.moving.transform, at);
         let (entry, opacity, _) = super::place_moment(m, moment, scene.scale);
         if let Some(id) = m.effect {
-            sources.opacity.insert(id, opacity);
+            sources.effects.insert(id, (opacity, moment.blur));
         }
         if let Some(id) = m.transform {
             let base = scene.properties.transform(id).offset;
@@ -632,7 +636,7 @@ impl Compositor {
             .transforms
             .extend(src.own.keys().chain(src.set.keys()).chain(src.thumbs.keys()).copied());
         moved.effects.clear();
-        moved.effects.extend(src.opacity.keys().copied());
+        moved.effects.extend(src.effects.keys().copied());
         if self.cold_check {
             let cold = whole(&self.scene, &src);
             assert!(
@@ -816,7 +820,7 @@ impl Compositor {
                 clips.push(c);
             }
         }
-        for &e in src.opacity.keys().chain(&self.moved.effects).chain(&pending.effects) {
+        for &e in src.effects.keys().chain(&self.moved.effects).chain(&pending.effects) {
             if w.effects.mark(e) {
                 effects.push(e);
             }
@@ -838,13 +842,17 @@ impl Compositor {
                 changed.clips.push(c);
             }
         }
+        w.stack.clear();
         for &e in &effects {
             let Some(base) = usize::try_from(e).ok().and_then(|i| committed.effects.get(i)) else {
                 continue;
             };
             let mut next = base.clone();
-            if let Some(o) = src.opacity.get(&e) {
-                next.opacity = *o;
+            if let Some(&(opacity, blur)) = src.effects.get(&e) {
+                next.opacity = opacity;
+                if let Some(sigma) = blur {
+                    next.filters.set_blur(sigma);
+                }
             }
             if e != 0 {
                 displaced_effect(&mut next, src.placed(base.transform, total(base.transform, w)), k);
@@ -853,17 +861,26 @@ impl Compositor {
                 continue;
             };
             if *slot != next {
+                let fold_changed = slot.opacity != next.opacity
+                    || slot.parent != next.parent
+                    || slot.region.is_some() != next.region.is_some();
                 *slot = next;
                 delta.effects.push(e);
-                // Its opacity is folded into every effect under it.
-                w.stack.clear();
-                w.stack.push(e);
-                while let Some(u) = w.stack.pop() {
-                    if w.changed_e.mark(u) {
-                        changed.effects.push(u);
-                        w.stack.extend_from_slice(get(&links.effect_children, u));
-                    }
+                if fold_changed {
+                    // Its opacity and visibility fold into every effect under it.
+                    w.stack.push(e);
                 }
+            }
+        }
+        while let Some(e) = w.stack.pop() {
+            if w.changed_e.mark(e) {
+                changed.effects.push(e);
+                w.stack.extend_from_slice(get(&links.effect_children, e));
+            }
+        }
+        for &e in &delta.effects {
+            if w.changed_e.mark(e) {
+                changed.effects.push(e);
             }
         }
         todo.clear();

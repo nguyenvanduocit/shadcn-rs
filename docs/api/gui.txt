@@ -8873,6 +8873,7 @@ pub const fn gui::motion::MotionStyle::duration(self, core::option::Option<f32>)
 pub const fn gui::motion::MotionStyle::easing(self, core::option::Option<gui::motion::Easing>) -> Self
 pub const fn gui::motion::MotionStyle::transition(self, gui::motion::Properties) -> Self
 pub const fn gui::motion::Pose::background_x(self, core::option::Option<f32>) -> Self
+pub const fn gui::motion::Pose::blur(self, core::option::Option<f32>) -> Self
 pub const fn gui::motion::Pose::height(self, core::option::Option<gui::motion::Extent>) -> Self
 pub const fn gui::motion::Pose::opacity(self, core::option::Option<f32>) -> Self
 pub const fn gui::motion::Pose::rotate(self, core::option::Option<f32>) -> Self
@@ -10099,6 +10100,7 @@ pub fn gui::app::ScenarioError::from(core::io::error::Error) -> Self
 pub fn gui::app::cold_check_asked() -> bool
 pub fn gui::app::offscreen<C>(impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions, (u32, u32), f32, core::time::Duration) -> core::result::Result<gui::window::Offscreen, alloc::string::String> where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::app::run<C>(&str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions) -> never where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
+pub fn gui::app::run_until_closed<C>(&str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions) -> core::result::Result<(), alloc::string::String> where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::app::snapshot(impl gui::element::IntoElement, &std::path::Path, u32, u32, f32) -> core::result::Result<(), gui::app::ScenarioError>
 pub fn gui::batch<R>(impl core::ops::function::FnOnce() -> R) -> R
 pub fn gui::canvas::Camera::clone(&self) -> gui::canvas::Camera
@@ -16674,6 +16676,7 @@ pub gui::Figure::path: gui::figure::Path
 pub gui::Figure::style: gui::figure::PathStyle
 pub gui::FillRule::EvenOdd
 pub gui::FillRule::NonZero
+pub gui::Filter::Blur(f32)
 pub gui::Filter::Brightness(f32)
 pub gui::Filter::Grayscale(f32)
 pub gui::Flex::basis: gui::style::Length
@@ -18016,6 +18019,7 @@ pub gui::motion::Extent::Natural
 pub gui::motion::Extent::Px(f32)
 pub gui::motion::Keyframe::at: f32
 pub gui::motion::Keyframe::pose: gui::motion::Pose
+pub gui::motion::Moment::blur: core::option::Option<f32>
 pub gui::motion::Moment::opacity: f32
 pub gui::motion::Moment::transform: gui::style::Transform
 pub gui::motion::MotionStyle::animation: core::option::Option<alloc::rc::Rc<gui::motion::Animation>>
@@ -18026,6 +18030,7 @@ pub gui::motion::MotionStyle::exit: core::option::Option<alloc::rc::Rc<gui::moti
 pub gui::motion::MotionStyle::report: core::option::Option<gui::motion::StageReport>
 pub gui::motion::MotionStyle::transition: gui::motion::Properties
 pub gui::motion::Pose::background_x: core::option::Option<f32>
+pub gui::motion::Pose::blur: core::option::Option<f32>
 pub gui::motion::Pose::height: core::option::Option<gui::motion::Extent>
 pub gui::motion::Pose::opacity: core::option::Option<f32>
 pub gui::motion::Pose::rotate: core::option::Option<f32>
@@ -18129,6 +18134,7 @@ pub gui::prelude::Edges::bottom: T
 pub gui::prelude::Edges::left: T
 pub gui::prelude::Edges::right: T
 pub gui::prelude::Edges::top: T
+pub gui::prelude::Filter::Blur(f32)
 pub gui::prelude::Filter::Brightness(f32)
 pub gui::prelude::Filter::Grayscale(f32)
 pub gui::prelude::Flex::basis: gui::style::Length
@@ -18487,6 +18493,7 @@ pub gui::style::Edges::top: T
 pub gui::style::Effects::background_image: core::option::Option<gui::style::BackgroundImage>
 pub gui::style::Effects::filters: gui::style::Filters
 pub gui::style::Effects::mask: core::option::Option<gui::style::MaskImage>
+pub gui::style::Filter::Blur(f32)
 pub gui::style::Filter::Brightness(f32)
 pub gui::style::Filter::Grayscale(f32)
 pub gui::style::Flex::basis: gui::style::Length
@@ -20249,6 +20256,7 @@ shape variant gui::style::Display::Block exhaustive plain
 shape variant gui::style::Display::Flex exhaustive plain
 shape variant gui::style::Display::Grid exhaustive plain
 shape variant gui::style::Display::None exhaustive plain
+shape variant gui::style::Filter::Blur exhaustive tuple 0:public
 shape variant gui::style::Filter::Brightness exhaustive tuple 0:public
 shape variant gui::style::Filter::Grayscale exhaustive tuple 0:public
 shape variant gui::style::FlexDirection::Column exhaustive plain

@@ -343,20 +343,6 @@ fn saturated(px: vec4<f32>, k: f32) -> vec4<f32> {
     return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(px.a)), px.a);
 }
 
-fn filtered(px: vec4<f32>, kind: f32, amount: f32) -> vec4<f32> {
-    // On premultiplied channels, clamped to alpha, as the CPU renderer filters.
-    var rgb = px.rgb;
-    if (kind == 1.0) {
-        rgb = rgb * amount;
-    } else if (kind == 2.0) {
-        let lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-        rgb = rgb + (vec3<f32>(lum) - rgb) * amount;
-    } else {
-        return px;
-    }
-    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(px.a)), px.a);
-}
-
 // A primitive's premultiplied colour, and what of each channel of the
 // target it covers (its alpha, but per stripe for subpixel text).
 struct Shaded {
@@ -456,22 +442,29 @@ fn shade(input: Varying) -> Shaded {
             out = textureSampleLevel(extra, linear_sampler, uv, 0.0) * shape_cov(p, w4(at + 4u), w4(at + 8u), k);
         }
         case KIND_LAYER: {
-            // The group's region, the inverse of its transform, two
-            // filters, and its mask's line and stops.
+            // The group's region, inverse transform, mask and trailing
+            // colour operations in declaration order.
             let a = w4(at + 8u);
             let m = w4(at + 12u);
             let t = vec2<f32>(wf(at + 16u), wf(at + 17u));
             let q = vec2<f32>(m.x * window.x + m.z * window.y + t.x, m.y * window.x + m.w * window.y + t.y);
             let inside = rrect_cov(q, a, vec4<f32>(0.0));
             let size = vec2<f32>(textureDimensions(extra));
-            var px = textureSampleLevel(extra, linear_sampler, (q - a.xy) / size, 0.0) * inside;
-            if ((head & F_RADII) != 0u) {
-                let count = (head >> ARG_HIGH_SHIFT) & ARG_MASK;
-                px = px * record_gradient(at + 26u, count, q, w4(at + 22u)).a;
+            var texel = q - a.xy;
+            if ((head & F_INNER) != 0u) {
+                texel = clamp(texel, vec2<f32>(0.5), a.zw - 0.5);
             }
-            let filters = w4(at + 18u);
-            px = filtered(px, filters.x, filters.y);
-            px = filtered(px, filters.z, filters.w);
+            var px = textureSampleLevel(extra, linear_sampler, texel / size, 0.0) * inside;
+            let stops = (head >> ARG_HIGH_SHIFT) & ARG_MASK;
+            if ((head & F_RADII) != 0u) {
+                px = px * record_gradient(at + 23u, stops, q, w4(at + 19u)).a;
+            }
+            let colors = records[at + 18u];
+            let first_color = at + 23u + 3u * stops;
+            for (var i = 0u; i < colors; i += 1u) {
+                let color_at = first_color + 2u * i;
+                px = filtered(px, wf(color_at), wf(color_at + 1u));
+            }
             out = px * color.a;
         }
         case KIND_TEXT_THROUGH: {

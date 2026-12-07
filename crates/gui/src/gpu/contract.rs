@@ -265,9 +265,10 @@ pub(crate) struct PassParams {
 pub(crate) struct Step {
     pub dir: [f32; 2],
     pub sigma: f32,
-    pub _pad: f32,
+    pub mode: u32,
     pub size: [f32; 2],
     pub _pad2: [f32; 2],
+    pub valid: [f32; 4],
 }
 
 pub(super) const GLOBALS: u64 = bytes_of::<Globals>();
@@ -398,7 +399,7 @@ fn assemble(consts: &[&[Const]], parts: &[&str], entries: &[(&str, &str, &str)],
 pub(super) const COMMON_WGSL: &str = include_str!("common.wgsl");
 const STOPS_WGSL: &str = include_str!("stops.wgsl");
 pub(super) const BLIT_WGSL: &str = include_str!("blit.wgsl");
-pub(super) const READ_WGSL: &str = include_str!("read.wgsl");
+pub(super) const READ_WGSL: &str = concat!(include_str!("filter.wgsl"), include_str!("read.wgsl"));
 
 /// `common.wgsl` with the constants it reads, for a module outside the main
 /// pass that includes it (the chunk runtime's).
@@ -419,7 +420,7 @@ pub(super) fn passes() -> String {
 pub(super) fn quads(dual_source: bool) -> String {
     assemble(
         &[COMMON, RECORDS],
-        &[COMMON_WGSL, include_str!("shaders.wgsl")],
+        &[COMMON_WGSL, include_str!("filter.wgsl"), include_str!("shaders.wgsl")],
         &[("fs_main", "Varying", "shade")],
         dual_source,
     )
