@@ -200,32 +200,38 @@ fn dispatch<R>(work: impl FnOnce() -> R) -> Option<R> {
 /// runs (the outer one's put back after, untouched), so the caller can
 /// hand it on ([`turn_own`]).
 fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<ToldPanic>) {
+    // The turn's body is compiled once, behind one dynamic call: generic over
+    // `work`, it was compiled again for every handler (a crate of 300k lines
+    // held 240k symbols of its copies). `out` stays `None` when `work` panics.
+    let mut work = Some(work);
+    let mut out = None;
+    let first = dispatch_erased(&mut || {
+        if let Some(work) = work.take() {
+            out = Some(work());
+        }
+    });
+    (out, first)
+}
+
+/// [`dispatch_own`] for any work: whether it panicked is in what it wrote.
+fn dispatch_erased(work: &mut dyn FnMut()) -> Option<ToldPanic> {
     if dispatching() {
         let outer = TELLING.with(|t| t.borrow_mut().replace(None));
-        let out = match catch_unwind(AssertUnwindSafe(work)) {
-            Ok(out) => Some(out),
-            Err(p) => {
-                raise(p);
-                None
-            }
-        };
-        let own = TELLING
+        if let Err(p) = catch_unwind(AssertUnwindSafe(&mut *work)) {
+            raise(p);
+        }
+        return TELLING
             .with(|t| std::mem::replace(&mut *t.borrow_mut(), outer))
             .flatten();
-        return (out, own);
     }
     if crate::field::enabled() {
         crate::field::clear_panic();
     }
     TELLING.with(|t| *t.borrow_mut() = Some(None));
     THIS_TURN.with(|t| t.set(Some(crate::engine::unique_id(&TURNS))));
-    let out = match catch_unwind(AssertUnwindSafe(work)) {
-        Ok(out) => Some(out),
-        Err(p) => {
-            raise(p);
-            None
-        }
-    };
+    if let Err(p) = catch_unwind(AssertUnwindSafe(work)) {
+        raise(p);
+    }
     // What a panic left queued runs inside the dispatch, its panics kept
     // by the same arbiter: the web's microtask checkpoint.
     if let Err(p) = catch_unwind(crate::reactive::flush_unbatched) {
@@ -236,7 +242,7 @@ fn dispatch_own<R>(work: impl FnOnce() -> R) -> (Option<R>, Option<ToldPanic>) {
     if let Some(field) = first.as_mut().and_then(|p| p.field.take()) {
         crate::field::panic(field);
     }
-    (out, first)
+    first
 }
 
 /// What a panic said, for a caller's report (its payload kept).

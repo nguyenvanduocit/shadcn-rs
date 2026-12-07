@@ -52,9 +52,17 @@ macro_rules! props {
             #[must_use]
             #[track_caller]
             fn $name<M>(mut self, value: impl IntoValue<$ty, M>) -> Self {
+                // A fn item, not a closure: a closure here would take this
+                // method's generics (the element, the value's type), so the
+                // binding code it is given to (`Bindings::fixed`, the captured
+                // value) would be compiled again for every call site: 340k of
+                // chatcn's 2.5M symbols were those copies.
+                fn write($s: &mut Style, $v: $ty) {
+                    $body;
+                }
                 let (style, bindings) = self.style_and_bindings();
                 const FIELDS: Fields = Fields::of(&[$(Field::$field),+]);
-                set(style, bindings, FIELDS, value, |$s: &mut Style, $v: $ty| $body);
+                set(style, bindings, FIELDS, value, write);
                 self
             }
         )*
@@ -69,8 +77,12 @@ macro_rules! preset_props {
             #[must_use]
             #[track_caller]
             pub fn $name<M>(mut self, value: impl IntoValue<$ty, M>) -> Self {
+                // A fn item, not a closure, for the reason `props!` gives.
+                fn write($s: &mut Style, $v: $ty) {
+                    $body;
+                }
                 const FIELDS: Fields = Fields::of(&[$(Field::$field),+]);
-                self.capture(FIELDS, value, |$s: &mut Style, $v: $ty| $body);
+                self.capture(FIELDS, value, write);
                 self
             }
         )*
