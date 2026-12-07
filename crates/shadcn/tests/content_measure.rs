@@ -282,6 +282,204 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
 }
 
 #[test]
+fn signed_chart_bar_paints_and_hits_below_zero() -> Result<(), ScenarioError> {
+    use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let mut scene = Scenario::measuring(
+        || {
+            chart_xy(
+                ChartXy::new(
+                    ChartMark::Bar {
+                        group_padding: 0.2,
+                        bar_padding: 0.0,
+                    },
+                    vec![ChartSeries::new("Series".into(), gui::Color::hex(0xff0000))],
+                    vec![
+                        ChartRow::new(0.0, "A".into(), "A".into(), vec![10.0]),
+                        ChartRow::new(1.0, "B".into(), "B".into(), vec![-10.0]),
+                    ],
+                )
+                .crosshair(Some(ChartCrosshair::default())),
+            )
+            .width(200.0)
+            .height(100.0)
+            .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )?;
+    scene.settle()?;
+    let ink = Some([255, 0, 0, 255]);
+    let picture = scene.shot(false)?;
+    assert_eq!(picture.pixel(150, 75), ink, "B paints below zero");
+    assert_ne!(picture.pixel(150, 25), ink, "B has no ink above zero");
+    assert_eq!(picture.pixel(50, 25), ink, "A paints above zero");
+    assert_ne!(picture.pixel(50, 75), ink, "A has no ink below zero");
+    assert!(
+        (49..=50).any(|y| picture.pixel(100, y) != picture.pixel(100, 25)),
+        "zero line between the bars"
+    );
+    let has_tooltip = |s: &Scenario| s.last().nodes.iter().any(|n| n.name == Some("chart-tooltip"));
+    scene.hover(150.0, 25.0);
+    scene.settle()?;
+    assert!(!has_tooltip(&scene), "the empty part of B does not hit");
+    scene.hover(150.0, 75.0);
+    scene.settle()?;
+    assert!(has_tooltip(&scene));
+    assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+        gui::layout::Content::Text { content, .. } if content.as_ref() == "-10")));
+    Ok(())
+}
+
+#[test]
+fn signed_chart_lines_and_areas_cross_zero() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    for mark in [ChartMark::Line, ChartMark::Area] {
+        let mut scene = Scenario::measuring(
+            move || {
+                chart_xy(ChartXy::new(
+                    mark,
+                    vec![ChartSeries::new("Series".into(), gui::Color::hex(0xff0000))],
+                    vec![
+                        ChartRow::new(0.0, "A".into(), "A".into(), vec![10.0]),
+                        ChartRow::new(1.0, "B".into(), "B".into(), vec![-10.0]),
+                    ],
+                ))
+                .width(200.0)
+                .height(100.0)
+                .into_element()
+            },
+            200,
+            100,
+            1.0,
+        )?;
+        scene.settle()?;
+        let picture = scene.shot(false)?;
+        let red = |x, y| picture.pixel(x, y).is_some_and(|[r, g, b, _]| r > g && r > b);
+        assert!((17..24).any(|y| red(50, y)), "{mark:?} above zero");
+        assert!((77..84).any(|y| red(150, y)), "{mark:?} below zero");
+        assert_eq!(red(150, 65), mark == ChartMark::Area, "{mark:?} negative fill");
+    }
+    Ok(())
+}
+
+#[test]
+fn signed_chart_stacked_area_splits_at_its_zero_crossing() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let mut scene = Scenario::measuring(
+        || {
+            chart_xy(ChartXy::new(
+                ChartMark::Area,
+                vec![
+                    ChartSeries::new("Lower".into(), gui::Color::hex(0xff0000)),
+                    ChartSeries::new("Upper".into(), gui::Color::hex(0x0000ff)),
+                ],
+                vec![
+                    ChartRow::new(0.0, "A".into(), "A".into(), vec![10.0, 5.0]),
+                    ChartRow::new(1.0, "B".into(), "B".into(), vec![10.0, -5.0]),
+                ],
+            ))
+            .height(100.0)
+            .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )?;
+    scene.settle()?;
+    let picture = scene.shot(false)?;
+    let pixels = (picture.pixel(142, 64), picture.pixel(142, 80));
+    assert!(
+        matches!(pixels, (Some([255, g1, b1, _]), Some([r2, g2, 255, _])) if g1 == b1 && g1 < 255 && r2 == g2 && r2 < 255),
+        "at 75% of the segment, the first area remains red and the second fills below zero: {pixels:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn signed_chart_stacked_area_hover_uses_the_original_row() -> Result<(), ScenarioError> {
+    use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let mut scene = Scenario::measuring(
+        || {
+            chart_xy(
+                ChartXy::new(
+                    ChartMark::Area,
+                    vec![
+                        ChartSeries::new("Positive".into(), gui::Color::hex(0xff0000)),
+                        ChartSeries::new("Crossing".into(), gui::Color::hex(0x0000ff)),
+                    ],
+                    vec![
+                        ChartRow::new(0.0, "A".into(), "A".into(), vec![10.0, 5.0]),
+                        ChartRow::new(1.0, "B".into(), "B".into(), vec![10.0, -5.0]),
+                    ],
+                )
+                .crosshair(Some(ChartCrosshair::default())),
+            )
+            .height(100.0)
+            .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )?;
+    scene.settle()?;
+    scene.hover(120.0, 79.0);
+    scene.settle()?;
+    assert!(scene.last().nodes.iter().any(|n| n.name == Some("chart-tooltip")));
+    let labels: Vec<_> = scene
+        .last()
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.content {
+            gui::layout::Content::Text { content, .. } => Some(content.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["B", "Positive", "10", "Crossing", "-5"]);
+    Ok(())
+}
+
+#[test]
+fn chart_nonfinite_values_leave_a_line_gap_and_stay_out_of_hover() -> Result<(), ScenarioError> {
+    use shadcn::{ChartCrosshair, ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let mut scene = Scenario::measuring(
+        || {
+            chart_xy(
+                ChartXy::new(
+                    ChartMark::Line,
+                    vec![ChartSeries::new("Series".into(), gui::Color::hex(0xff0000))],
+                    [10.0, 5.0, f32::NEG_INFINITY, 15.0, 5.0]
+                        .into_iter()
+                        .zip(["A", "B", "Gap", "D", "E"])
+                        .zip([0.0, 1.0, 2.0, 3.0, 4.0])
+                        .map(|((value, label), x)| ChartRow::new(x, label.into(), label.into(), vec![value]))
+                        .collect(),
+                )
+                .crosshair(Some(ChartCrosshair::default())),
+            )
+            .height(100.0)
+            .into_element()
+        },
+        200,
+        100,
+        1.0,
+    )?;
+    scene.settle()?;
+    let picture = scene.shot(false)?;
+    let red_at = |x| (0..100).any(|y| picture.pixel(x, y).is_some_and(|[r, g, b, _]| r > g && r > b));
+    assert!(
+        red_at(37) && !red_at(100) && red_at(163),
+        "finite runs paint on either side of the gap"
+    );
+    scene.hover(100.0, 50.0);
+    scene.settle()?;
+    assert!(scene.last().nodes.iter().any(|n| n.name == Some("chart-tooltip")));
+    assert!(!scene.last().nodes.iter().any(|n| matches!(&n.content,
+        gui::layout::Content::Text { content, .. } if matches!(content.as_ref(), "Gap" | "-inf"))));
+    Ok(())
+}
+
+#[test]
 fn resting_pointer_tracks_chart_resize() -> Result<(), ScenarioError> {
     resting_chart_pointer(true)
 }

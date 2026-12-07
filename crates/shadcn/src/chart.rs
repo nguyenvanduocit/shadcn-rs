@@ -78,7 +78,7 @@ impl ChartRow {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ChartMark {
-    /// Areas stacked in config order, the first at the bottom, each edged by a line.
+    /// Areas stacked in config order away from zero on each side, each edged by a line.
     Area,
     /// Bars grouped side by side in equal category bands, in row order.
     Bar {
@@ -321,9 +321,19 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                 move || props.with(|c| c.shape()),
                 move |&shape| {
                     once::component(move || {
-                        let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
                         let data: Vec<Series> = (0..shape.series).map(|_| series()).collect();
-                        let fill = data.clone();
+                        let hover_rows = (shape.crosshair && shape.kind != MarkKind::Bar).then(series);
+                        let floors: Vec<Series> = if shape.kind == MarkKind::Area {
+                            (1..shape.series).map(|_| series()).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let sides: Vec<_> = if floors.is_empty() {
+                            Vec::new()
+                        } else {
+                            data.iter().map(|_| [AreaBand::new(), AreaBand::new()]).collect()
+                        };
+                        let fill = (data.clone(), floors.clone(), sides.clone());
                         // The rows into the series, now and whenever they change.
                         let rows = move || props.with(|c| (c.mark, c.rows.clone()));
                         let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
@@ -335,14 +345,25 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                                     _ => data_x(row.x),
                                 })
                                 .collect();
-                            for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
-                                s.set(&xs, &values);
+                            load_series(*mark, rows, &xs, &fill.0, &fill.1, &fill.2);
+                            if let Some(hover_rows) = hover_rows {
+                                let ys: Vec<_> = rows
+                                    .iter()
+                                    .map(|row| {
+                                        if row.values.iter().take(shape.series).any(|v| v.is_finite()) {
+                                            0.0
+                                        } else {
+                                            f64::NAN
+                                        }
+                                    })
+                                    .collect();
+                                hover_rows.set(&xs, &ys);
                             }
                         };
                         // Seed the mounted series once; the watch delivers every subsequent change of mark or rows.
                         load(&gui::untracked(rows));
                         let _rows = watch(rows, move |new, _| load(new));
-                        xy(shape, geometry, props, &data, active)
+                        xy(shape, geometry, props, &data, &floors, &sides, hover_rows)
                     })
                 },
             );
@@ -356,26 +377,162 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
         }))
 }
 
-/// Each series' value per row, stacked for areas (each the sum of those
-/// before it and its own).
-fn stacked(mark: ChartMark, rows: &[ChartRow], n: usize) -> Vec<Vec<f64>> {
-    let mut below = vec![0.0_f32; rows.len()];
-    (0..n)
-        .map(|s| {
-            rows.iter()
-                .zip(below.iter_mut())
-                .map(|(row, b)| {
-                    let v = row.values.get(s).copied().unwrap_or(0.0).max(0.0);
-                    if mark == ChartMark::Area {
-                        *b += v;
-                        f64::from(*b)
-                    } else {
-                        f64::from(v)
-                    }
-                })
-                .collect()
-        })
-        .collect()
+/// Each mark's floor and value at a row. Areas accumulate separately on each side of zero.
+fn row_marks(mark: ChartMark, row: &ChartRow, n: usize) -> impl Iterator<Item = (f32, f32)> + '_ {
+    let (mut negative, mut positive) = (0.0, 0.0);
+    (0..n).map(move |j| {
+        let value = sample(row, j);
+        if mark == ChartMark::Area {
+            let sum = if value < 0.0 { &mut negative } else { &mut positive };
+            stack(sum, value)
+        } else {
+            (0.0, value)
+        }
+    })
+}
+
+fn sample(row: &ChartRow, j: usize) -> f32 {
+    let value = row.values.get(j).copied().unwrap_or(0.0);
+    if value.is_finite() { value } else { f32::NAN }
+}
+
+fn stack(sum: &mut f32, value: f32) -> (f32, f32) {
+    let floor = *sum;
+    let top = floor + value;
+    if top.is_finite() {
+        *sum = top;
+    }
+    (floor, top)
+}
+
+#[derive(Clone, Copy)]
+struct AreaBand {
+    top: Series,
+    floor: Series,
+}
+
+impl AreaBand {
+    fn new() -> Self {
+        Self {
+            top: series(),
+            floor: series(),
+        }
+    }
+
+    fn set(self, xs: &[i64], samples: &BandSamples) {
+        self.top.set(xs, &samples.tops);
+        self.floor.set(xs, &samples.floors);
+    }
+}
+
+#[derive(Default)]
+struct BandSamples {
+    tops: Vec<f64>,
+    floors: Vec<f64>,
+}
+
+impl BandSamples {
+    fn push(&mut self, (floor, top): (f32, f32)) {
+        self.tops.push(f64::from(top));
+        self.floors.push(f64::from(floor));
+    }
+}
+
+fn load_series(
+    mark: ChartMark,
+    rows: &[ChartRow],
+    xs: &[i64],
+    data: &[Series],
+    floors: &[Series],
+    sides: &[[AreaBand; 2]],
+) {
+    let split = !sides.is_empty()
+        && rows
+            .iter()
+            .any(|row| row.values.iter().take(data.len()).any(|v| v.is_finite() && *v < 0.0));
+    if split {
+        let mut bands: Vec<_> = sides
+            .iter()
+            .map(|_| [BandSamples::default(), BandSamples::default()])
+            .collect();
+        let mut knots = Vec::new();
+        split_area_samples(rows, &mut knots, &mut bands);
+        for (sides, bands) in sides.iter().zip(bands) {
+            for (side, samples) in sides.iter().zip(bands) {
+                side.set(&knots, &samples);
+            }
+        }
+        for series in data.iter().chain(floors) {
+            series.set(&[], &[]);
+        }
+        return;
+    }
+    for side in sides.iter().flatten() {
+        side.top.set(&[], &[]);
+        side.floor.set(&[], &[]);
+    }
+    let mut values: Vec<_> = data.iter().map(|_| Vec::with_capacity(rows.len())).collect();
+    let mut bases: Vec<_> = floors.iter().map(|_| Vec::with_capacity(rows.len())).collect();
+    for row in rows {
+        for (j, (samples, (floor, value))) in values.iter_mut().zip(row_marks(mark, row, data.len())).enumerate() {
+            samples.push(f64::from(value));
+            if let Some(samples) = j.checked_sub(1).and_then(|i| bases.get_mut(i)) {
+                samples.push(f64::from(floor));
+            }
+        }
+    }
+    for (series, samples) in data.iter().zip(values).chain(floors.iter().zip(bases)) {
+        series.set(xs, &samples);
+    }
+}
+
+/// The knot where the thickness of one series crosses zero within a row interval.
+fn crossing(a: f32, b: f32) -> Option<f64> {
+    ((a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0)).then(|| f64::from(a) / (f64::from(a) - f64::from(b)))
+}
+
+#[expect(
+    clippy::as_conversions,
+    reason = "interpolated finite f32 samples stay within f32 range"
+)]
+fn interpolate(a: f32, b: f32, t: f64) -> f32 {
+    (f64::from(a) * (1.0 - t) + f64::from(b) * t) as f32
+}
+
+/// Interpolate the individual thicknesses before stacking. Every crossing is a
+/// knot for the bands above it too, so their floors follow the stacks' bends.
+fn split_area_samples(rows: &[ChartRow], xs: &mut Vec<i64>, bands: &mut [[BandSamples; 2]]) {
+    let n = bands.len();
+    let mut times = Vec::new();
+    let mut emit = |x, value: &dyn Fn(usize) -> f32| {
+        xs.push(data_x(x));
+        let (mut positive, mut negative) = (0.0, 0.0);
+        for (j, [above, below]) in bands.iter_mut().enumerate() {
+            let value = value(j);
+            above.push(stack(&mut positive, if value >= 0.0 { value } else { f32::NAN }));
+            below.push(stack(&mut negative, if value <= 0.0 { value } else { f32::NAN }));
+        }
+    };
+    for (j, row) in rows.iter().enumerate() {
+        emit(row.x, &|series| sample(row, series));
+        let Some(next) = rows.get(j.saturating_add(1)) else {
+            break;
+        };
+        times.clear();
+        times.extend((0..n).filter_map(|series| crossing(sample(row, series), sample(next, series))));
+        times.sort_unstable_by(f64::total_cmp);
+        times.dedup();
+        for &t in &times {
+            emit(interpolate(row.x, next.x, t), &|series| {
+                let (a, b) = (sample(row, series), sample(next, series));
+                if crossing(a, b) == Some(t) {
+                    0.0
+                } else {
+                    interpolate(a, b, t)
+                }
+            });
+        }
+    }
 }
 
 /// A row's x in the plot's units.
@@ -409,34 +566,91 @@ fn xy(
     g: Computed<Geometry>,
     chart: Computed<Rc<ChartXy>>,
     data: &[Series],
-    active: Signal<Option<usize>>,
+    floors: &[Series],
+    sides: &[[AreaBand; 2]],
+    hover_rows: Option<Series>,
 ) -> Div {
     let t = crate::theme::use_theme();
-    let marks = shape.marks(data, active, g);
+    let active: Signal<Option<usize>> = Signal::labeled("chart active", None);
+    let set_hover = move |hit: Option<gui::chunk::plot::Hover>| {
+        active.set(hit.and_then(|hit| usize::try_from(hit.index).ok()));
+    };
+    let mut marks = shape.marks(data, floors, sides, g);
+    if shape.crosshair && shape.kind == MarkKind::Bar {
+        // The same painted rectangle that admits the hover carries its original row index.
+        marks = marks.on_hover(set_hover);
+    }
+    // This plot indexes original categories by x. Its only mark has no stroke
+    // or fill, and the painted lines and areas never participate in its hit test.
+    let hover_plot = hover_rows.map(|rows| {
+        plot()
+            .x_with(move || g.with(Geometry::x_range))
+            .y(0.0, 1.0)
+            .mark(line(rows).color(Color::TRANSPARENT).width(0.0))
+            .on_hover(set_hover)
+    });
     let left = Computed::new(move || g.with(|g| g.left));
-    let base = Computed::new(move || g.with(|g| g.base));
+    let bottom = Computed::new(move || g.with(|g| g.bottom));
     let width = Computed::new(move || g.with(|g| g.slot.0));
     let height = Computed::new(move || g.with(|g| g.slot.1));
     let plot_height = Computed::new(move || g.with(|g| g.height));
-    let grid = grid_lines(g, t, shape.kind);
+    let grid_values = Computed::new(move || g.with(Geometry::grid_values));
+    let grid = grid_lines(g, grid_values, t, shape.kind);
+    let zero = Computed::new(move || {
+        g.with(|g| (g.min < 0.0 && !grid_values.with(|values| values.contains(&0.0))).then(|| g.y(0.0) - 0.5))
+    });
+    let zero_line = div()
+        .position(Position::Absolute)
+        .left(move || left.get())
+        .right(0.0)
+        .top(move || zero.get().unwrap_or(0.0))
+        .height(1.0)
+        .display(move || {
+            if zero.get().is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            }
+        })
+        .background(move || t.color(crate::theme::ColorRole::Border))
+        .pass_through_all(true);
     let ticks = tick_labels(g, chart, t).when(shape.kind == MarkKind::Bar, |d| d.line_height(TICK_LINE_HEIGHT));
     let hovered = move || {
         let i = active.get()?;
-        chart.with(|c| Some((i, c.config.len().min(c.rows.get(i)?.values.len()), c.crosshair?)))
+        chart.with(|c| {
+            let indices = c
+                .rows
+                .get(i)?
+                .values
+                .iter()
+                .take(c.config.len())
+                .enumerate()
+                .filter_map(|(j, value)| value.is_finite().then_some(j))
+                .collect::<Vec<_>>();
+            (!indices.is_empty()).then_some((i, indices, c.crosshair?))
+        })
     };
     let dots = dynamic_view(hovered, move |hit| {
-        hit.map(|(i, _, _)| {
+        hit.as_ref().map(|(i, indices, _)| {
+            let i = *i;
             let ys = Computed::new(move || g.with(|g| g.dot_positions(i)));
             div()
                 .position(Position::Absolute)
                 .left(move || g.with(|g| g.xs.get(i).copied().unwrap_or(0.0) - DOT))
                 .top(0.0)
                 .pass_through_all(true)
-                .children((0..shape.series).map(|series| {
+                .children(indices.iter().copied().map(|series| {
                     div()
                         .position(Position::Absolute)
                         .left(0.0)
-                        .top(move || ys.with(|ys| ys.get(series).copied().unwrap_or(0.0) - DOT))
+                        .top(move || ys.with(|ys| ys.get(series).and_then(|y| *y).unwrap_or(0.0) - DOT))
+                        .display(move || {
+                            if ys.with(|ys| ys.get(series).is_some_and(Option::is_some)) {
+                                Display::Flex
+                            } else {
+                                Display::None
+                            }
+                        })
                         .size(2.0 * DOT)
                         .radius(DOT)
                         .background(move || {
@@ -446,8 +660,17 @@ fn xy(
         })
     });
     let tooltip = dynamic_view(hovered, move |hit| {
-        hit.map(|(i, series, crosshair)| category(g, chart, i, series, crosshair))
+        hit.as_ref()
+            .map(|(i, series, crosshair)| category(g, chart, *i, series, *crosshair))
     });
+    let place_plot = move |drawn: gui::Drawn| {
+        drawn
+            .position(Position::Absolute)
+            .left(move || left.get())
+            .top(move || bottom.get() - plot_height.get())
+            .width(move || (width.get() - left.get()).max(0.0))
+            .height(move || plot_height.get())
+    };
     div()
         .position(Position::Absolute)
         .left(0.0)
@@ -455,31 +678,20 @@ fn xy(
         .width(move || width.get())
         .height(move || height.get())
         .child(grid)
+        .child(zero_line)
         .when(shape.kind != MarkKind::Bar, |d| d.child(dots))
-        .child(
-            marks
-                .build()
-                .named("chart-plot")
-                .position(Position::Absolute)
-                .left(move || left.get())
-                .top(move || base.get() - plot_height.get())
-                .width(move || (width.get() - left.get()).max(0.0))
-                .height(move || plot_height.get()),
-        )
+        .child(place_plot(marks.build().named("chart-plot")))
+        .children(hover_plot.map(|p| place_plot(p.build())))
         .child(ticks)
         .child(tooltip)
 }
 
-/// Grid rules share one colour and are equally spaced from zero to the last
-/// visible d3 tick. Layout places the rules when their count changes.
-fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle, kind: MarkKind) -> Div {
+/// Grid rules share one colour and are equally spaced between the first and last ticks.
+fn grid_lines(g: Computed<Geometry>, values: Computed<Vec<f32>>, theme: crate::ThemeHandle, kind: MarkKind) -> Div {
     use gui::style::{Calc, LinearGradient, Stop, StopColor};
-    let values = Computed::new(move || g.with(Geometry::grid_values));
     let left = Computed::new(move || g.with(|g| g.left));
-    let top = Computed::new(move || {
-        g.with(|g| values.with(|v| v.last().map_or(g.base, |&v| g.base - g.height * (v / g.max))))
-    });
-    let bottom = Computed::new(move || g.with(|g| g.slot.1 - g.base));
+    let top = Computed::new(move || g.with(|g| values.with(|v| v.last().map_or(g.bottom, |&v| g.y(v)))));
+    let bottom = Computed::new(move || g.with(|g| g.slot.1 - values.with(|v| v.first().map_or(g.bottom, |&v| g.y(v)))));
     let lines = each(
         move || values.with(|values| values.iter().map(|v| v.to_bits()).collect()),
         |bits| *bits,
@@ -606,14 +818,14 @@ fn category(
     g: Computed<Geometry>,
     chart: Computed<Rc<ChartXy>>,
     i: usize,
-    series: usize,
+    series: &[usize],
     crosshair: ChartCrosshair,
 ) -> Div {
     let bounds = Computed::new(move || g.with(|g| g.column(i).unwrap_or_default()));
     let title = (!crosshair.hide_label).then(|| {
         gui::text_bound(move || chart.with(|c| c.rows.get(i).map_or_else(String::new, |row| row.label.clone())))
     });
-    let items = (0..series).map(|j| {
+    let items = series.iter().copied().map(|j| {
         let label =
             gui::text_bound(move || chart.with(|c| c.config.get(j).map_or_else(String::new, |s| s.label.clone())));
         let value = gui::text_bound(move || {
@@ -621,6 +833,7 @@ fn category(
                 c.rows
                     .get(i)
                     .and_then(|row| row.values.get(j))
+                    .filter(|v| v.is_finite())
                     .map_or_else(String::new, |v| chart_value(*v))
             })
         });
@@ -634,7 +847,7 @@ fn category(
         .left(move || bounds.with(|b| px(b.0)))
         .top(0.0)
         .width(move || bounds.with(|b| (b.1 - b.0).max(0.0)))
-        .height(move || g.with(|g| g.base))
+        .height(move || g.with(|g| g.bottom))
         .child(deferred(
             Positioning::Anchored {
                 side: Side::Right,
@@ -855,12 +1068,14 @@ struct Geometry {
     chart: Rc<ChartXy>,
     /// Where the plot starts, right of the y axis.
     left: f32,
-    /// The y of value 0.
-    base: f32,
+    /// The y of the plot's lower edge.
+    bottom: f32,
     /// The y of the top of the tick label line box.
     tick_top: f32,
-    /// From the plot's top to `base`.
+    /// From the plot's top to `bottom`.
     height: f32,
+    /// The smallest value the y axis reaches.
+    min: f32,
     /// The largest value the y axis reaches.
     max: f32,
     /// Width of one category band. Zero for areas and lines.
@@ -881,23 +1096,25 @@ impl Geometry {
             Some(margin) => (margin + X_AXIS - TICK_TOP, margin),
             None => (0.0, 0.0),
         };
-        let base = slot.1 - axis_height;
+        let bottom = slot.1 - axis_height;
         // The crosshair's bleed: room for its dot past the axes' margins.
         let dot = if !bars && chart.crosshair.is_some() { DOT } else { 0.0 };
-        let height = (base - dot).max(0.0);
+        let height = (bottom - dot).max(0.0);
         let width = (slot.0 - left).max(0.0);
-        let max = chart
+        let (min, max) = chart
             .rows
             .iter()
-            .map(|row| match chart.mark {
-                ChartMark::Area => row.values.iter().map(|v| v.max(0.0)).sum(),
-                ChartMark::Bar { .. } | ChartMark::Line => row.values.iter().copied().fold(0.0, f32::max),
-            })
-            .fold(0.0, f32::max);
-        let (max, band, xs) = if bars {
+            .flat_map(|row| row_marks(chart.mark, row, row.values.len()))
+            .filter(|(_, value)| value.is_finite())
+            .fold((0.0_f32, 0.0_f32), |(min, max), (_, value)| {
+                (min.min(value), max.max(value))
+            });
+        let (min, max, band, xs) = if bars {
             let band = width / count(chart.rows.len().max(1));
             let xs = (0..chart.rows.len()).map(|i| left + (count(i) + 0.5) * band).collect();
-            (bar_domain(max), band, xs)
+            let min = if min < 0.0 { -bar_domain(-min) } else { 0.0 };
+            let max = if max > 0.0 || min == 0.0 { bar_domain(max) } else { 0.0 };
+            (min, max, band, xs)
         } else {
             // Leave room for the ticks and dots at the ends of the continuous range.
             let (from, to) = (left + EDGE.max(dot - left), left + width - EDGE.max(dot));
@@ -914,23 +1131,36 @@ impl Geometry {
                     }
                 })
                 .collect();
-            (if max > 0.0 { max } else { 1.0 }, 0.0, xs)
+            let max = if max > 0.0 || min < 0.0 { max } else { 1.0 };
+            (min, max, 0.0, xs)
         };
         Self {
             chart,
             slot,
             left,
-            base,
-            tick_top: base + tick_offset,
+            bottom,
+            tick_top: bottom + tick_offset,
             height,
+            min,
             max,
             band,
             xs,
         }
     }
 
+    #[expect(clippy::as_conversions, reason = "the signed domain fraction fits in f32")]
     fn y(&self, value: f32) -> f32 {
-        self.base - (value.max(0.0) / self.max) * self.height
+        let fraction = if self.min == 0.0 {
+            value / self.max
+        } else {
+            let (min, max) = self.y_range();
+            ((f64::from(value) - min) / (max - min)) as f32
+        };
+        self.bottom - fraction * self.height
+    }
+
+    fn y_range(&self) -> (f64, f64) {
+        (f64::from(self.min), f64::from(self.max))
     }
 
     /// Hit bounds for a single category, halfway to its neighbours.
@@ -951,13 +1181,16 @@ impl Geometry {
             return Vec::new();
         }
         if matches!(self.chart.mark, ChartMark::Bar { .. }) {
-            return [0.0, 0.25, 0.5, 0.75, 1.0].map(|fraction| fraction * self.max).to_vec();
+            return [0.0, 0.25, 0.5, 0.75, 1.0]
+                .map(|fraction| (1.0 - fraction) * self.min + fraction * self.max)
+                .to_vec();
         }
         let ticks = self
             .chart
             .y_ticks
             .unwrap_or_else(|| (self.height.powf(0.85) / 25.0).max(1.0));
-        let raw = self.max / (2.0 * ticks);
+        let divisor = 2.0 * ticks;
+        let raw = self.max / divisor - self.min / divisor;
         let power = 10_f32.powf(raw.log10().floor());
         let error = raw / power;
         let factor = if error >= 50_f32.sqrt() {
@@ -970,14 +1203,23 @@ impl Geometry {
             1.0
         };
         let step = power * factor;
-        std::iter::successors(Some(0.0_f32), |v| Some(v + step))
-            .take_while(|v| *v <= self.max * 1.000_001)
-            .collect()
+        let ascending = || {
+            std::iter::successors(Some(0.0_f32), |v| {
+                let next = v + step;
+                (next.is_finite() && next > *v).then_some(next)
+            })
+        };
+        let mut values: Vec<_> = ascending()
+            .skip(1)
+            .take_while(|v| -*v >= self.min * 1.000_001)
+            .map(|v| -v)
+            .collect();
+        values.reverse();
+        values.extend(ascending().take_while(|v| *v <= self.max * 1.000_001));
+        values
     }
 
-    /// The plot of the series: its view the rows' x as [`Self::xs`] places
-    /// them (`left` its left edge) and y from 0 at `base` to `max`, its
-    /// marks the chart's, the hovered row into `active`.
+    /// The plot's x domain, aligned with the row positions in [`Self::xs`].
     fn x_range(&self) -> (i64, i64) {
         let chart = &self.chart;
         if matches!(chart.mark, ChartMark::Bar { .. }) {
@@ -1027,25 +1269,12 @@ impl Geometry {
     }
 
     /// Heights of the crosshair dots at row `i`, stacked in series order for an area chart.
-    fn dot_positions(&self, i: usize) -> Vec<f32> {
+    fn dot_positions(&self, i: usize) -> Vec<Option<f32>> {
         let Some(row) = self.chart.rows.get(i) else {
             return Vec::new();
         };
-        let mut below = 0.0;
-        self.chart
-            .config
-            .iter()
-            .enumerate()
-            .map(|(j, _)| {
-                let value = row.values.get(j).copied().unwrap_or(0.0).max(0.0);
-                let y = if self.chart.mark == ChartMark::Area {
-                    below += value;
-                    below
-                } else {
-                    value
-                };
-                self.y(y)
-            })
+        row_marks(self.chart.mark, row, self.chart.config.len())
+            .map(|(_, value)| value.is_finite().then(|| self.y(value)))
             .collect()
     }
 }
@@ -1066,12 +1295,13 @@ impl PlotShape {
     fn marks(
         self,
         data: &[Series],
-        active: Signal<Option<usize>>,
+        floors: &[Series],
+        sides: &[[AreaBand; 2]],
         geometry: Computed<Geometry>,
     ) -> gui::chunk::plot::Plot {
         let mut p = plot()
             .x_with(move || geometry.with(Geometry::x_range))
-            .y_with(move || geometry.with(|g| (0.0, f64::from(g.max))))
+            .y_with(move || geometry.with(Geometry::y_range))
             .base(0.0);
         for (j, s) in data.iter().enumerate() {
             let ink =
@@ -1083,7 +1313,7 @@ impl PlotShape {
                         .natural()
                         .color(move || color().opacity(0.4))
                         .stroke(color, 1.0);
-                    match j.checked_sub(1).and_then(|b| data.get(b)) {
+                    match j.checked_sub(1).and_then(|b| floors.get(b)) {
                         Some(below) => a.on(*below),
                         None => a,
                     }
@@ -1096,8 +1326,17 @@ impl PlotShape {
                     .color(color),
             });
         }
-        if self.crosshair {
-            p = p.on_hover(move |h| active.set(h.and_then(|h| usize::try_from(h.index).ok())));
+        for (j, sides) in sides.iter().enumerate() {
+            let ink =
+                Computed::new(move || geometry.with(|g| g.chart.config.get(j).map_or(Color::TRANSPARENT, |s| s.color)));
+            for side in sides {
+                p = p.mark(
+                    area(side.top)
+                        .on(side.floor)
+                        .color(move || ink.get().opacity(0.4))
+                        .stroke(move || ink.get(), 1.0),
+                );
+            }
         }
         p
     }
@@ -1160,8 +1399,38 @@ mod tests {
         assert_eq!(geometry.bar(0), (-40.0, 38.0));
         assert_eq!(geometry.bar(1), (2.0, 38.0));
         assert_eq!(geometry.grid_values(), [0.0, 80.0, 160.0, 240.0, 320.0]);
-        assert_eq!(geometry.base, 120.0);
+        assert_eq!(geometry.y(0.0), 120.0);
         assert_eq!(geometry.y(80.0), 90.0);
+    }
+
+    #[test]
+    fn signed_bars_round_both_ends_and_place_zero_in_the_domain() {
+        let mark = ChartMark::Bar {
+            group_padding: 0.0,
+            bar_padding: 0.0,
+        };
+        let negative = ChartRow::new(0.0, "A".into(), "A".into(), vec![-9.0]);
+        let positive = ChartRow::new(1.0, "B".into(), "B".into(), vec![17.0]);
+        let geometry = |rows| {
+            let chart = ChartXy::new(mark, vec![ChartSeries::new("Series".into(), Color::BLACK)], rows);
+            Geometry::new(Rc::new(chart.horizontal_grid(true)), (200.0, 100.0))
+        };
+        let mixed = geometry(vec![negative.clone(), positive]);
+        assert_eq!(mixed.y_range(), (-12.0, 20.0));
+        assert_eq!(mixed.grid_values(), [-12.0, -4.0, 4.0, 12.0, 20.0]);
+        assert_eq!(mixed.y(0.0), 62.5);
+        let negative = geometry(vec![negative]);
+        assert_eq!(negative.y_range(), (-12.0, 0.0));
+        assert_eq!(negative.y(0.0), 0.0);
+    }
+
+    #[test]
+    fn signed_area_stacks_accumulate_on_each_side_of_zero() {
+        let row = ChartRow::new(0.0, "A".into(), "A".into(), vec![7.0, -5.0, 4.0, -3.0]);
+        assert_eq!(
+            row_marks(ChartMark::Area, &row, row.values.len()).collect::<Vec<_>>(),
+            [(0.0, 7.0), (0.0, -5.0), (7.0, 11.0), (-5.0, -8.0)]
+        );
     }
 
     #[test]
@@ -1173,12 +1442,12 @@ mod tests {
         );
         let x_only = Geometry::new(Rc::new(chart.clone().x_tick_margin(Some(10.0))), (160.0, 80.0));
         assert_eq!(x_only.left, 0.0);
-        assert_eq!(x_only.base, 55.0);
+        assert_eq!(x_only.y(0.0), 55.0);
         assert_eq!(x_only.chart.tick_slots().len(), 1);
         assert!(x_only.grid_values().is_empty());
         let y_only = Geometry::new(Rc::new(chart.y_axis(true).horizontal_grid(true)), (160.0, 80.0));
         assert_eq!(y_only.left, Y_AXIS);
-        assert_eq!(y_only.base, 80.0);
+        assert_eq!(y_only.y(0.0), 80.0);
         assert!(y_only.chart.tick_slots().is_empty());
         assert!(!y_only.grid_values().is_empty());
     }
