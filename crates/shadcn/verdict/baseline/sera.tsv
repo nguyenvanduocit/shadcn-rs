@@ -72,11 +72,11 @@ carousel	CarouselPlugin.vue	100.0
 carousel	CarouselSize.vue	100.0
 carousel	CarouselSpacing.vue	100.0
 carousel	CarouselOrientation.vue	100.0
-chart	ChartDemo.vue	0.0
-chart	ChartBarDemo.vue	0.0
-chart	ChartBarDemoAxis.vue	47.4
-chart	ChartBarDemoLegend.vue	64.3
-chart	ChartBarDemoTooltip.vue	67.9
+chart	ChartDemo.vue	93.4
+chart	ChartBarDemo.vue	99.9
+chart	ChartBarDemoAxis.vue	99.9
+chart	ChartBarDemoLegend.vue	99.9
+chart	ChartBarDemoTooltip.vue	99.9
 chat	ChatDemo.vue	98.5
 chat	CheckpointDemo.vue	100.0
 chat	SourcesDemo.vue	100.0

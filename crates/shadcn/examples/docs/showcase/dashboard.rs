@@ -100,8 +100,8 @@ fn revenue() -> Div {
     let chart = move || {
         ChartXy::new(
             ChartMark::Bar {
-                group_padding: 0.0,
-                bar_padding: 0.15,
+                group_padding: 0.2,
+                bar_padding: 4.0,
             },
             config(),
             rows.clone(),
@@ -109,7 +109,6 @@ fn revenue() -> Div {
         .x_tick_margin(Some(12.0))
         .y_axis(true)
         .horizontal_grid(true)
-        .y_ticks(Some(4.0))
         .crosshair(Some(
             ChartCrosshair::default()
                 .indicator(ChartIndicator::Dot)

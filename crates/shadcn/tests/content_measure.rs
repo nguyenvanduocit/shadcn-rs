@@ -470,7 +470,14 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
                 .map(|(label, color)| ChartSeries::new(label.into(), color))
                 .to_vec(),
             (0..count.get())
-                .map(|i| ChartRow::new(f32::from(i), i.to_string(), format!("Group {i}"), vec![1.0, 1.0]))
+                .map(|i| {
+                    ChartRow::new(
+                        f32::from(i).powi(3),
+                        i.to_string(),
+                        format!("Group {i}"),
+                        vec![1.0, 1.0],
+                    )
+                })
                 .collect(),
         )
         .y_ticks(None)
@@ -516,7 +523,7 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
             edges(&picture),
             edges(&reference)
         );
-        let group = w / (n + 1);
+        let group = w / n;
         let left = w - group * 3 / 4;
         let right = w - group / 4;
         assert_eq!(picture.pixel(left.into(), 50), Some([255, 0, 0, 255]));
@@ -534,6 +541,61 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
     scene.settle()?;
     assert_eq!(plot(&scene), Some(original));
     assert_eq!(scene.shot(false)?.pixel(240, 50), Some([0, 0, 255, 255]));
+    Ok(())
+}
+
+#[test]
+fn bar_tick_margin_keeps_the_label_inside_the_chart() -> Result<(), ScenarioError> {
+    use shadcn::{ChartMark, ChartRow, ChartSeries, ChartXy, chart_xy};
+    let margin = Signal::new(40_u16);
+    let mut scene = Scenario::measuring(
+        move || {
+            chart_xy(move || {
+                ChartXy::new(
+                    ChartMark::Bar {
+                        group_padding: 0.2,
+                        bar_padding: 4.0,
+                    },
+                    vec![ChartSeries::new("Series".into(), gui::Color::BLACK)],
+                    vec![ChartRow::new(0.0, "Jan".into(), "January".into(), vec![1.0])],
+                )
+                .x_tick_margin(Some(f32::from(margin.get())))
+            })
+            .width(200.0)
+            .height(100.0)
+        },
+        200,
+        100,
+        1.0,
+    )?;
+    for px in [40_u16, 10, 0] {
+        scene.act("set the category tick margin", || margin.set(px));
+        scene.settle()?;
+        let bounds = |name| {
+            scene
+                .last()
+                .nodes
+                .iter()
+                .find(|n| n.name == Some(name))
+                .expect("named chart node")
+                .bounds(gui::inspect::OUTSIDE)
+        };
+        let chart = bounds("chart-xy");
+        let tick = bounds("chart-tick");
+        let plot = bounds("chart-plot");
+        assert_eq!((chart.width, chart.height), (200.0, 100.0));
+        assert!(
+            tick.y < chart.bottom(),
+            "category label starts below chart with margin {px}: tick top {}, chart bottom {}",
+            tick.y,
+            chart.bottom(),
+        );
+        assert!(tick.bottom() <= chart.bottom());
+        assert!((tick.y - plot.bottom() - f32::from(px) - 2.5).abs() <= 0.01);
+        if px <= 10 {
+            assert_eq!(chart.bottom() - plot.bottom(), 30.0);
+        }
+    }
     Ok(())
 }
 

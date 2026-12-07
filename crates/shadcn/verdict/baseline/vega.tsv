@@ -71,11 +71,11 @@ carousel	CarouselPlugin.vue	100.0
 carousel	CarouselSize.vue	100.0
 carousel	CarouselSpacing.vue	100.0
 carousel	CarouselOrientation.vue	100.0
-chart	ChartDemo.vue	0.0
-chart	ChartBarDemo.vue	0.0
-chart	ChartBarDemoAxis.vue	47.3
-chart	ChartBarDemoLegend.vue	64.2
-chart	ChartBarDemoTooltip.vue	68.0
+chart	ChartDemo.vue	99.8
+chart	ChartBarDemo.vue	99.9
+chart	ChartBarDemoAxis.vue	99.9
+chart	ChartBarDemoLegend.vue	99.9
+chart	ChartBarDemoTooltip.vue	99.9
 chat	ChatDemo.vue	99.0
 chat	CheckpointDemo.vue	100.0
 chat	SourcesDemo.vue	100.0
@@ -370,7 +370,7 @@ trace	TraceOpenDemo.vue	100.0
 trace	TraceCollapsibleDemo.vue	100.0
 trace	TraceStatusDemo.vue	100.0
 trace	TraceDescriptionDemo.vue	100.0
-trace	TraceStaticDemo.vue	98.4
+trace	TraceStaticDemo.vue	100.0
 trace	TraceGroupDemo.vue	100.0
 trace	TraceCommitDemo.vue	87.8
 trace	TraceDemo.vue	99.3

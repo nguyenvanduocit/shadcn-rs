@@ -143,8 +143,8 @@ pub fn render() -> Render {
     let area_chart = xy(ChartMark::Area, &mobile_desktop, &stacked, ChartIndicator::Dot, false);
     let bar_chart = xy(
         ChartMark::Bar {
-            group_padding: 0.0,
-            bar_padding: 0.15,
+            group_padding: 0.2,
+            bar_padding: 4.0,
         },
         &desktop_mobile,
         &grouped,
@@ -265,6 +265,8 @@ fn interactive_bar_chart() -> gui::Div {
     use shadcn::theme::ColorRole::{Border, Muted, MutedForeground};
     let mobile_active = gui::Signal::new(false);
     let theme = shadcn::use_theme();
+    let design = shadcn::use_design();
+    let title_style = move || theme.text(design.card().title);
     let selectors = gui::row(|lay| {
         for (mobile, label) in [(false, "Desktop"), (true, "Mobile")] {
             let sum: u32 = APRIL
@@ -278,6 +280,7 @@ fn interactive_bar_chart() -> gui::Div {
                     .radius(0.0)
                     .padding_y(24.0)
                     .padding_x(32.0)
+                    .border(0.0)
                     .border_left(1.0)
                     .border_color(move || theme.color(Border))
                     .background(move || {
@@ -290,6 +293,8 @@ fn interactive_bar_chart() -> gui::Div {
                             lay.hug(
                                 text(label)
                                     .text_size(12.0)
+                                    .line_height(16.0)
+                                    .font_weight(400)
                                     .text_color(move || theme.color(MutedForeground)),
                             );
                             lay.hug(
@@ -319,7 +324,12 @@ fn interactive_bar_chart() -> gui::Div {
                     .border_color(move || theme.color(Border))
                     .child(
                         gui::column(|lay| {
-                            lay.hug(text("Bar Chart - Interactive").font_weight(600));
+                            lay.hug(
+                                text("Bar Chart - Interactive")
+                                    .text_size(move || title_style().size)
+                                    .font_weight(move || title_style().weight)
+                                    .line_height(move || LineHeight::Px(title_style().line_height)),
+                            );
                             lay.hug(
                                 text("Showing total visitors for the last 3 months")
                                     .text_size(14.0)
@@ -350,7 +360,12 @@ fn interactive_bar_chart() -> gui::Div {
                                         let day = i.saturating_add(1);
                                         ChartRow::new(
                                             f32::from(i),
-                                            format!("Apr {day}"),
+                                            // The reference keeps the last tick and every third tick before it.
+                                            if day.is_multiple_of(3) {
+                                                format!("Apr {day}")
+                                            } else {
+                                                String::new()
+                                            },
                                             format!("Apr {day}, 2024"),
                                             vec![f32::from(if mobile { phone } else { desktop })],
                                         )
@@ -371,10 +386,12 @@ fn interactive_bar_chart() -> gui::Div {
                         );
                     })
                     .width(pct(100.0))
-                    .height(250.0),
+                    .height(250.0)
+                    .padding_x(12.0),
                 )
             })
     })
+    .width(pct(100.0))
 }
 
 /// The gallery plots judged against their mapped examples.
@@ -384,19 +401,18 @@ fn demos() -> gui::Div {
         series("Desktop", gui::Color::hex(0x25_63_eb)),
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
     ];
-    // `bar-padding="0.1" group-padding="0"`, with or without the axes and the crosshair.
+    // Recharts' default 10% clearance on each side of the band and 4px between bars.
     let full = |axes: bool, crosshair: bool| {
         ChartXy::new(
             ChartMark::Bar {
-                group_padding: 0.0,
-                bar_padding: 0.1,
+                group_padding: 0.2,
+                bar_padding: 4.0,
             },
             fixed.to_vec(),
             months.clone(),
         )
         .x_tick_margin(axes.then_some(10.0))
         .horizontal_grid(axes)
-        .y_ticks(None)
         .crosshair(crosshair.then(ChartCrosshair::default))
     };
     let plain = full(false, false);
@@ -405,40 +421,35 @@ fn demos() -> gui::Div {
     // The legend's `pt-3` and 16px line come out of the container's height.
     let legend = full(true, true);
     // Recharts' Cartesian charts reserve a five-pixel margin on each side.
-    let plot = |chart| {
-        chart_container(|lay| {
-            lay.fill(1.0, chart_xy(chart));
-        })
-        .aspect_ratio(16.0 / 9.0)
-        .padding(5.0)
+    let plot = |chart, legend| {
+        // Size the frame first so the plot and legend share a single aspect-ratio box.
+        div()
+            .width(pct(100.0))
+            .aspect_ratio(16.0 / 9.0)
+            .position(Position::Relative)
+            .child(
+                chart_container(|lay| {
+                    lay.fill(1.0, chart_xy(chart));
+                    if let Some(config) = legend {
+                        lay.hug(chart_legend_content(config));
+                    }
+                })
+                .position(Position::Absolute)
+                .padding(5.0)
+                .left(0.0)
+                .top(0.0)
+                .height(pct(100.0)),
+            )
     };
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(32.0)
         .child(demo("ChartDemo.vue", interactive_bar_chart()))
-        .child(demo("ChartBarDemo.vue", plot(plain)))
-        .child(demo("ChartBarDemoAxis.vue", plot(axes)))
-        .child(demo(
-            "ChartBarDemoLegend.vue",
-            // The plot and legend share one aspect-ratio box. The plot takes its remaining height.
-            div()
-                .width(pct(100.0))
-                .aspect_ratio(16.0 / 9.0)
-                .position(Position::Relative)
-                .child(
-                    chart_container(|lay| {
-                        lay.fill(1.0, chart_xy(legend));
-                        lay.hug(chart_legend_content(&fixed));
-                    })
-                    .position(Position::Absolute)
-                    .padding(5.0)
-                    .left(0.0)
-                    .top(0.0)
-                    .height(pct(100.0)),
-                ),
-        ))
-        .child(demo("ChartBarDemoTooltip.vue", plot(tooltip)))
+        .child(demo("ChartBarDemo.vue", plot(plain, None)))
+        .child(demo("ChartBarDemoAxis.vue", plot(axes, None)))
+        .child(demo("ChartBarDemoLegend.vue", plot(legend, Some(&fixed))))
+        .child(demo("ChartBarDemoTooltip.vue", plot(tooltip, None)))
 }
 
 /// The centre of the `n`th (from 0) node the debug tools name `name`, moved

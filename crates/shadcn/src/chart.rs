@@ -1,7 +1,7 @@
 //! Chart (`ui/chart`): the container, tooltip and legend shadcn wraps around
 //! its charting library, and the marks that library draws (area, bar, line,
-//! pie and donut), laid out as unovis lays out shadcn-vue's: grid lines,
-//! x-axis ticks and a hover tooltip per category. An x-y chart's marks are
+//! pie and donut), with grid lines, x-axis ticks and a hover tooltip per
+//! category. An x-y chart's marks are
 //! a `gui` plot (GPU data chunks, ADR-0018): its series live on the GPU,
 //! hovering finds the row under the pointer from them, and a change of
 //! data records the plot alone. Charts carry a text equivalent
@@ -48,8 +48,7 @@ impl ChartSeries {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ChartRow {
-    /// Its place on the x axis, a continuous scale as unovis' over a date:
-    /// days since the first row, or the row's index to space rows evenly.
+    /// Its place on the continuous x axis for areas and lines. Bars use row order.
     pub x: f32,
     /// Under the x axis ("Jan").
     pub tick: String,
@@ -81,13 +80,11 @@ impl ChartRow {
 pub enum ChartMark {
     /// Areas stacked in config order, the first at the bottom, each edged by a line.
     Area,
-    /// Bars grouped side by side at each row's x (`VisGroupedBar`): the share
-    /// of each group's slot left empty (`group-padding`), and the d3 band
-    /// padding between and around a group's bars (`bar-padding`).
+    /// Bars grouped side by side in equal category bands, in row order.
     Bar {
-        /// Fraction of the row's horizontal slot reserved between groups.
+        /// Total fraction of each band left empty at its two edges.
         group_padding: f32,
-        /// Band padding between and around bars within a group.
+        /// Gap in logical pixels between adjacent bars in a group.
         bar_padding: f32,
     },
     /// One line per series.
@@ -151,8 +148,9 @@ pub struct ChartXy {
     pub y_axis: bool,
     /// Draw horizontal grid lines across the plot.
     pub horizontal_grid: bool,
-    /// The y axis' `num-ticks`; `None` takes unovis' default for the plot's
-    /// height. The grid draws twice as many lines.
+    /// For area and line charts, the y axis' `num-ticks`. `None` derives it
+    /// from the plot height. The grid draws twice as many lines.
+    /// Bar charts use five evenly spaced ticks on their rounded domain.
     pub y_ticks: Option<f32>,
     /// What hovering a row shows; `None` for a chart that only draws.
     pub crosshair: Option<ChartCrosshair>,
@@ -266,6 +264,11 @@ impl ChartTooltipItem {
 /// The x axis under the plot, as tall as unovis measures it: a 6px tick, 8px
 /// padding and the 12px label's box.
 const X_AXIS: f32 = 27.0;
+/// Minimum height of a visible category axis, matching Recharts' default.
+const MIN_CATEGORY_AXIS: f32 = 30.0;
+/// Offset from the category tick's margin to the top of the native line box.
+const CATEGORY_TICK: f32 = 2.5;
+const TICK_LINE_HEIGHT: f32 = 16.0;
 /// Where the tick labels' 16px line starts under the plot, so its middle sits
 /// where unovis centres the label: tick, padding and half the font (20px).
 const TICK_TOP: f32 = 12.0;
@@ -286,7 +289,7 @@ pub fn chart_container(items: impl FnOnce(&mut gui::Lay<gui::layout::lay::kind::
         .named("chart")
         .width(pct(100.0))
         .text_size(12.0)
-        .line_height(16.0)
+        .line_height(TICK_LINE_HEIGHT)
 }
 
 /// Units of data x a day of [`ChartRow::x`]: the plot's x is whole units,
@@ -324,7 +327,14 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                         // The rows into the series, now and whenever they change.
                         let rows = move || props.with(|c| (c.mark, c.rows.clone()));
                         let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
-                            let xs: Vec<i64> = rows.iter().map(|r| data_x(r.x)).collect();
+                            let xs: Vec<i64> = rows
+                                .iter()
+                                .enumerate()
+                                .map(|(i, row)| match mark {
+                                    ChartMark::Bar { .. } => band_edge(i).saturating_add(1),
+                                    _ => data_x(row.x),
+                                })
+                                .collect();
                             for (s, values) in fill.iter().zip(stacked(*mark, rows, fill.len())) {
                                 s.set(&xs, &values);
                             }
@@ -377,6 +387,11 @@ fn data_x(x: f32) -> i64 {
     (f64::from(x) * f64::from(X_UNIT)).round() as i64
 }
 
+/// Two plot units per band, with the series sample halfway between its edges.
+fn band_edge(index: usize) -> i64 {
+    i64::try_from(index).unwrap_or(i64::MAX).saturating_mul(2)
+}
+
 /// Pixels as whole data units at `per` pixels a unit.
 #[expect(
     clippy::as_conversions,
@@ -403,8 +418,8 @@ fn xy(
     let width = Computed::new(move || g.with(|g| g.slot.0));
     let height = Computed::new(move || g.with(|g| g.slot.1));
     let plot_height = Computed::new(move || g.with(|g| g.height));
-    let grid = grid_lines(g, t);
-    let ticks = tick_labels(g, chart, t);
+    let grid = grid_lines(g, t, shape.kind);
+    let ticks = tick_labels(g, chart, t).when(shape.kind == MarkKind::Bar, |d| d.line_height(TICK_LINE_HEIGHT));
     let hovered = move || {
         let i = active.get()?;
         chart.with(|c| Some((i, c.config.len().min(c.rows.get(i)?.values.len()), c.crosshair?)))
@@ -457,7 +472,7 @@ fn xy(
 
 /// Grid rules share one colour and are equally spaced from zero to the last
 /// visible d3 tick. Layout places the rules when their count changes.
-fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle) -> Div {
+fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle, kind: MarkKind) -> Div {
     use gui::style::{Calc, LinearGradient, Stop, StopColor};
     let values = Computed::new(move || g.with(Geometry::grid_values));
     let left = Computed::new(move || g.with(|g| g.left));
@@ -494,12 +509,19 @@ fn grid_lines(g: Computed<Geometry>, theme: crate::ThemeHandle) -> Div {
         .display(Display::Flex)
         .flex_direction(FlexDirection::ColumnReverse)
         .justify_content(Justify::Between)
-        .text_color(move || theme.color(crate::theme::ColorRole::Border))
+        .text_color(move || {
+            let border = theme.color(crate::theme::ColorRole::Border);
+            if kind == MarkKind::Bar {
+                border.opacity(0.5)
+            } else {
+                border
+            }
+        })
         .child(lines)
 }
 
-/// A label sits at a point on the continuous axis. Each space between
-/// labels receives a share of the row in proportion to its data interval.
+/// Labels sit at category centers for bars, or at the continuous x values
+/// for areas and lines. Interval weights position them between the endpoints.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum TickSlot {
     Label(usize, String),
@@ -512,7 +534,11 @@ impl ChartXy {
             return Vec::new();
         }
         let intervals = self.rows.iter().zip(self.rows.iter().skip(1));
-        let largest = intervals.clone().map(|(a, b)| b.x - a.x).fold(0.0, f32::max);
+        let weight = |previous: &ChartRow, row: &ChartRow| match self.mark {
+            ChartMark::Bar { .. } => 1.0,
+            _ => row.x - previous.x,
+        };
+        let largest = intervals.clone().map(|(a, b)| weight(a, b)).fold(0.0, f32::max);
         // Ordinary intervals keep the same slot when a longer interval arrives.
         // Rescale only when the largest weight would exceed Lay's supported range.
         let scale = (largest / gui::layout::engine::typed::MAX_WEIGHT).max(1.0);
@@ -521,7 +547,7 @@ impl ChartXy {
             slots.push(TickSlot::Label(0, first.tick.clone()));
         }
         for (index, (previous, row)) in intervals.enumerate() {
-            slots.push(TickSlot::Interval(index, ((row.x - previous.x) / scale).to_bits()));
+            slots.push(TickSlot::Interval(index, (weight(previous, row) / scale).to_bits()));
             slots.push(TickSlot::Label(index.saturating_add(1), row.tick.clone()));
         }
         slots
@@ -539,7 +565,7 @@ fn tick_labels(g: Computed<Geometry>, chart: Computed<Rc<ChartXy>>, theme: crate
     let left = Computed::new(move || ends.with(|e| e.0));
     let right = Computed::new(move || ends.with(|e| e.1));
     let reversed = Computed::new(move || ends.with(|e| e.2));
-    let top = Computed::new(move || g.with(|g| g.base + g.chart.x_tick_margin.unwrap_or_default()));
+    let top = Computed::new(move || g.with(|g| g.tick_top));
     gui::row(|axis| {
         axis.each(
             move || {
@@ -822,8 +848,7 @@ pub fn chart_value(v: f32) -> String {
     grouped
 }
 
-/// An x-y chart's geometry as unovis' `VisXYContainer` lays it out: where
-/// each row and value lands. Rows are in x order.
+/// Where each row and value lands. Bars follow Recharts' category bands.
 #[derive(PartialEq)]
 struct Geometry {
     slot: (f32, f32),
@@ -832,14 +857,14 @@ struct Geometry {
     left: f32,
     /// The y of value 0.
     base: f32,
+    /// The y of the top of the tick label line box.
+    tick_top: f32,
     /// From the plot's top to `base`.
     height: f32,
-    /// Pixels per unit of value.
-    unit: f32,
     /// The largest value the y axis reaches.
     max: f32,
-    /// A bar group's width (`_getGroupWidth`); 0 for areas and lines.
-    group: f32,
+    /// Width of one category band. Zero for areas and lines.
+    band: f32,
     /// The x of each row.
     xs: Vec<f32>,
 }
@@ -847,10 +872,18 @@ struct Geometry {
 impl Geometry {
     fn new(chart: Rc<ChartXy>, slot: (f32, f32)) -> Self {
         let left = if chart.y_axis { Y_AXIS } else { 0.0 };
-        let base = slot.1 - chart.x_tick_margin.map_or(0.0, |margin| margin + X_AXIS - TICK_TOP);
         let bars = matches!(chart.mark, ChartMark::Bar { .. });
+        let (axis_height, tick_offset) = match chart.x_tick_margin {
+            Some(margin) if bars => {
+                let offset = margin + CATEGORY_TICK;
+                ((offset + TICK_LINE_HEIGHT).max(MIN_CATEGORY_AXIS), offset)
+            }
+            Some(margin) => (margin + X_AXIS - TICK_TOP, margin),
+            None => (0.0, 0.0),
+        };
+        let base = slot.1 - axis_height;
         // The crosshair's bleed: room for its dot past the axes' margins.
-        let dot = if chart.crosshair.is_some() { DOT } else { 0.0 };
+        let dot = if !bars && chart.crosshair.is_some() { DOT } else { 0.0 };
         let height = (base - dot).max(0.0);
         let width = (slot.0 - left).max(0.0);
         let max = chart
@@ -861,46 +894,43 @@ impl Geometry {
                 ChartMark::Bar { .. } | ChartMark::Line => row.values.iter().copied().fold(0.0, f32::max),
             })
             .fold(0.0, f32::max);
-        let max = if max > 0.0 { max } else { 1.0 };
-        let group = match chart.mark {
-            // A continuous x scale keeps room for one group more than it has rows.
-            ChartMark::Bar { group_padding, .. } if chart.rows.len() >= 2 => {
-                (1.0 - group_padding) * width / (count(chart.rows.len()) + 1.0)
-            }
-            ChartMark::Bar { .. } => width,
-            ChartMark::Area | ChartMark::Line => 0.0,
+        let (max, band, xs) = if bars {
+            let band = width / count(chart.rows.len().max(1));
+            let xs = (0..chart.rows.len()).map(|i| left + (count(i) + 0.5) * band).collect();
+            (bar_domain(max), band, xs)
+        } else {
+            // Leave room for the ticks and dots at the ends of the continuous range.
+            let (from, to) = (left + EDGE.max(dot - left), left + width - EDGE.max(dot));
+            let first = chart.rows.first().map_or(0.0, |r| r.x);
+            let span = chart.rows.last().map_or(0.0, |r| r.x) - first;
+            let xs = chart
+                .rows
+                .iter()
+                .map(|row| {
+                    if span > 0.0 {
+                        from + (row.x - first) / span * (to - from)
+                    } else {
+                        left + width / 2.0
+                    }
+                })
+                .collect();
+            (if max > 0.0 { max } else { 1.0 }, 0.0, xs)
         };
-        // The scale's range, inset so the outer groups (or points' ticks) and dots fit.
-        let inset = if bars { group / 2.0 } else { EDGE };
-        let (from, to) = (left + inset.max(dot - left), left + width - inset.max(dot));
-        let first = chart.rows.first().map_or(0.0, |r| r.x);
-        let span = chart.rows.last().map_or(0.0, |r| r.x) - first;
-        let xs: Vec<f32> = chart
-            .rows
-            .iter()
-            .map(|row| {
-                if span > 0.0 {
-                    from + (row.x - first) / span * (to - from)
-                } else {
-                    left + width / 2.0
-                }
-            })
-            .collect();
         Self {
             chart,
             slot,
             left,
             base,
+            tick_top: base + tick_offset,
             height,
-            unit: height / max,
             max,
-            group,
+            band,
             xs,
         }
     }
 
     fn y(&self, value: f32) -> f32 {
-        self.base - value.max(0.0) * self.unit
+        self.base - (value.max(0.0) / self.max) * self.height
     }
 
     /// Hit bounds for a single category, halfway to its neighbours.
@@ -914,11 +944,14 @@ impl Geometry {
         Some((left, right))
     }
 
-    /// The data value of each grid line: d3's ticks from 0 to the top value, twice the
-    /// y axis' `num-ticks` (unovis' default: `height^0.85 / 25`, at least 1).
+    /// Bars use Recharts' five ticks over the rounded domain. Continuous
+    /// charts use d3's ticks, twice the y axis' `num-ticks`.
     fn grid_values(&self) -> Vec<f32> {
         if !self.chart.horizontal_grid {
             return Vec::new();
+        }
+        if matches!(self.chart.mark, ChartMark::Bar { .. }) {
+            return [0.0, 0.25, 0.5, 0.75, 1.0].map(|fraction| fraction * self.max).to_vec();
         }
         let ticks = self
             .chart
@@ -947,6 +980,9 @@ impl Geometry {
     /// marks the chart's, the hovered row into `active`.
     fn x_range(&self) -> (i64, i64) {
         let chart = &self.chart;
+        if matches!(chart.mark, ChartMark::Bar { .. }) {
+            return (0, band_edge(chart.rows.len().max(1)));
+        }
         let width = (self.slot.0 - self.left).max(0.0);
         let first = chart.rows.first().map_or(0, |r| data_x(r.x));
         let last = chart.rows.last().map_or(0, |r| data_x(r.x));
@@ -966,20 +1002,28 @@ impl Geometry {
         (x0, x1)
     }
 
-    /// Bar `j` of a group: its left edge from the group's x and its width,
-    /// on a d3 band scale whose inner and outer padding are both `padding`.
+    /// Bar `j` of a group: its left edge relative to the band center and its width.
     fn bar(&self, j: usize) -> (f32, f32) {
         let ChartMark::Bar {
-            bar_padding: padding, ..
+            group_padding,
+            bar_padding,
         } = self.chart.mark
         else {
             return (0.0, 0.0);
         };
-        let n = count(self.chart.config.len());
-        let step = self.group / (n - padding + 2.0 * padding).max(1.0);
-        let width = step * (1.0 - padding);
-        let start = (self.group - step * (n - padding)) / 2.0 - self.group / 2.0;
-        (start + count(j) * step, width)
+        let n = count(self.chart.config.len().max(1));
+        let group = self.band * (1.0 - group_padding.clamp(0.0, 1.0));
+        let gap = bar_padding.max(0.0);
+        let gaps = gap * (n - 1.0);
+        // Recharts drops the gaps when the band is too narrow and truncates widths over one pixel.
+        let (available, gap) = if gaps < group {
+            (group - gaps, gap)
+        } else {
+            (group, 0.0)
+        };
+        let width = available / n;
+        let width = if width > 1.0 { width.floor() } else { width };
+        (-group / 2.0 + count(j) * (width + gap), width)
     }
 
     /// Heights of the crosshair dots at row `i`, stacked in series order for an area chart.
@@ -1004,6 +1048,18 @@ impl Geometry {
             })
             .collect()
     }
+}
+
+/// Recharts' adaptive tick step for a domain starting at zero, with four intervals.
+#[expect(clippy::as_conversions, reason = "the rounded finite domain is capped at f32::MAX")]
+fn bar_domain(max: f32) -> f32 {
+    if max <= 0.0 {
+        return 4.0;
+    }
+    let rough = f64::from(max.min(f32::MAX)) / 4.0;
+    let magnitude = rough.log10().floor();
+    let quantum = 10_f64.powf(magnitude) * if magnitude == 0.0 { 1.0 } else { 0.5 };
+    ((rough / quantum).ceil() * quantum * 4.0).min(f64::from(f32::MAX)) as f32
 }
 
 impl PlotShape {
@@ -1082,6 +1138,31 @@ fn arc(mut shape: PathBuilder, c: f32, r: f32, from: f32, to: f32) -> PathBuilde
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_use_category_bands_and_a_rounded_y_domain() {
+        let chart = ChartXy::new(
+            ChartMark::Bar {
+                group_padding: 0.2,
+                bar_padding: 4.0,
+            },
+            vec![ChartSeries::new("Desktop".into(), Color::BLACK); 2],
+            [(90.0, 186.0), (5.0, 305.0), (5.0, 237.0)]
+                .map(|(x, value)| ChartRow::new(x, "Month".into(), "Month".into(), vec![value]))
+                .to_vec(),
+        )
+        .horizontal_grid(true)
+        .x_tick_margin(Some(10.0))
+        .crosshair(Some(ChartCrosshair::default()));
+        let geometry = Geometry::new(Rc::new(chart), (300.0, 150.0));
+        assert_eq!(geometry.xs, [50.0, 150.0, 250.0]);
+        assert_eq!(geometry.column(1), Some((100.0, 200.0)));
+        assert_eq!(geometry.bar(0), (-40.0, 38.0));
+        assert_eq!(geometry.bar(1), (2.0, 38.0));
+        assert_eq!(geometry.grid_values(), [0.0, 80.0, 160.0, 240.0, 320.0]);
+        assert_eq!(geometry.base, 120.0);
+        assert_eq!(geometry.y(80.0), 90.0);
+    }
 
     #[test]
     fn axis_clearance_and_grid_are_independent() {
