@@ -50,9 +50,10 @@ pub const LINE_SCROLL: f32 = 40.0;
 /// window's input state when the node is built or patched.
 ///
 /// Read where no reader runs, a flag is the value it holds now. Read before
-/// its node is built (an effect made before the tree), a handle reads off,
-/// and the reader runs again once the handle is bound; a render reading
-/// one so does not (it would make a new handle and read it again).
+/// its node is built (an effect made before the tree, a control node's
+/// source run before its node is laid out), a handle reads off, and the
+/// reader runs again once the handle is bound; a body running once reads
+/// it untracked, and nothing runs again.
 ///
 /// It names one node: given to two, it holds the flags of whichever was
 /// built last. A handle whose node has gone (or was given another handle)
@@ -146,15 +147,13 @@ crate::engine::engine_local! {
     /// The flags each handle is bound to.
     [Fork(log)] static BOUND: std::cell::RefCell<crate::engine::ForkMap<u64, NodeFlags>> =
         std::cell::RefCell::default();
-    /// Handles read before they were bound, outside a render, each with
-    /// when it was first read (the oldest goes past [`EARLY`]).
-    [Fork(log)] static EARLY_READ: std::cell::RefCell<crate::engine::ForkMap<u64, u64>> =
+    /// Which node each tracked handle names. Its signal is made on the
+    /// first tracked read and swept once its last reader leaves.
+    [Fork(log)] static WAITERS: std::cell::RefCell<crate::engine::ForkMap<u64, Signal<()>>> =
         std::cell::RefCell::default();
-    /// The clock dating [`EARLY_READ`]'s reads.
-    [Fork] static READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// What the early readers subscribed to: bumped when one of them is
-    /// bound.
-    [Fork] static BIND: std::cell::Cell<Option<Signal<u64>>> = const { std::cell::Cell::new(None) };
+    /// How many waiters there may be before the next sweep: twice those
+    /// the last one kept, at least [`SWEEP_FROM`].
+    [Fork] static SWEEP_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(SWEEP_FROM) };
     /// The drag handler running now claimed its pointer's press
     /// ([`claim_press`]); read and cleared around each drag event.
     [Fork] static CLAIMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -210,8 +209,49 @@ fn acts_by(m: Modality) {
     crate::engine::commit_here(|c| focus::set_modality(m, c));
 }
 
-/// How many handles read before they were bound are remembered.
-const EARLY: usize = 64;
+/// The fewest waiters a sweep waits for ([`WAITERS`]).
+const SWEEP_FROM: usize = 16;
+
+/// Drop the waiters nothing reads and dispose of them. Never in a
+/// check: the waiters are the live world's. The next sweep waits for
+/// twice those kept, so a sweep costs O(1) a waiter made.
+fn sweep_waiters() {
+    if crate::reactive::is_cold() {
+        return;
+    }
+    let mut unread: Vec<(u64, Signal<()>)> = WAITERS.with_borrow(|w| {
+        w.iter()
+            .filter(|(_, s)| !crate::reactive::is_read(**s))
+            .map(|(k, s)| (*k, *s))
+            .collect()
+    });
+    // Disposed in handle order, not the map's: the arena's free list, and
+    // the ids made after, stay the same on every run (ADR-0034, S6).
+    unread.sort_unstable_by_key(|(k, _)| *k);
+    let kept = WAITERS.with_borrow_mut(|w| {
+        for (k, _) in &unread {
+            w.remove(k);
+        }
+        w.len()
+    });
+    let gone = unread.into_iter().map(|(_, s)| s);
+    SWEEP_AT.set(kept.saturating_mul(2).max(SWEEP_FROM));
+    for s in gone {
+        s.dispose_quietly();
+    }
+}
+
+/// Waiters held now (tests: what readers that went leave behind).
+#[cfg(test)]
+pub(crate) fn waiters_held() -> usize {
+    WAITERS.with_borrow(|w| w.len())
+}
+
+/// Sweep now (tests).
+#[cfg(test)]
+pub(crate) fn sweep_now() {
+    sweep_waiters();
+}
 
 /// What a pointer or keyboard event is to the nodes it reaches, which
 /// decides how a node that cannot be used stops it (ADR-0025 §2, the
@@ -383,16 +423,13 @@ impl Interaction {
         BOUND.with_borrow(|b| b.contains_key(&self.0))
     }
 
-    /// The flags it is bound to; unbound, `None`, and a reader outside a
-    /// render subscribed to its binding.
+    /// Subscribe a tracked reader to changes of binding, including a move
+    /// directly between nodes. The caller also reads the current node's flag.
     fn flags(self) -> Option<NodeFlags> {
-        let (flags, bind) = self.lookup();
-        if let Some(bind) = bind
-            && bind.is_alive()
-        {
-            let _subscribe = bind.get();
+        if crate::reactive::tracking() {
+            self.binding_signal().get();
         }
-        flags
+        BOUND.with_borrow(|b| b.get(&self.0).cloned())
     }
 
     /// `flag` as it is now, untracked (a source's mount, woken through
@@ -412,35 +449,27 @@ impl Interaction {
         self.0
     }
 
-    /// The flags it is bound to, and, unbound and read outside a render,
-    /// what is written when it is bound (it is recorded as read early).
-    fn lookup(self) -> (Option<NodeFlags>, Option<Signal<u64>>) {
-        if let Some(f) = BOUND.with_borrow(|b| b.get(&self.0).cloned()) {
-            return (Some(f), None);
+    fn binding_signal(self) -> Signal<()> {
+        if let Some(w) = WAITERS.with_borrow(|w| w.get(&self.0).copied().filter(|s| s.is_alive())) {
+            return w;
         }
-        if crate::reactive::phase() == crate::reactive::Phase::Render {
-            return (None, None);
+        if WAITERS.with_borrow(|w| w.len()) >= SWEEP_AT.get() {
+            sweep_waiters();
         }
-        EARLY_READ.with_borrow_mut(|early| {
-            if !early.contains_key(&self.0) {
-                // A handle read early and never bound (its node never came)
-                // goes once others are.
-                if early.len() >= EARLY
-                    && let Some(oldest) = early.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k)
-                {
-                    early.remove(&oldest);
-                }
-                let at = READS.get().wrapping_add(1);
-                READS.set(at);
-                early.insert(self.0, at);
-            }
-        });
-        let bind = BIND.get().unwrap_or_else(|| {
-            let made = crate::reactive::detached(|| Signal::new(0_u64));
-            BIND.set(Some(made));
-            made
-        });
-        (None, Some(bind))
+        let made = crate::reactive::detached(|| Signal::new(()));
+        WAITERS.with_borrow_mut(|w| w.insert(self.0, made));
+        made
+    }
+
+    /// The binding map already names the new node (or none) when readers run.
+    fn binding_changed(self) {
+        let waiter = WAITERS.try_with(|cell| cell.with(|w| w.get(&self.0).copied()));
+        if let Ok(Some(w)) = waiter
+            && w.is_alive()
+        {
+            w.trigger();
+        }
+        wake_sources(self, crate::value::source::EVERY);
     }
 
     /// The pointer is over the node or one of its descendants, and the node
@@ -532,17 +561,7 @@ impl NodeInteraction {
                     was.bound.set(None);
                 }
             });
-            let bumped = EARLY_READ
-                .with_borrow_mut(|early| early.remove(&handle.0))
-                .map(|_| BIND.get());
-            // Who read it before it was bound reads it again (a closure,
-            // through the signal); its sources read the node it names now.
-            if let Some(Some(bind)) = bumped
-                && bind.is_alive()
-            {
-                bind.update(|n| *n = n.wrapping_add(1));
-            }
-            wake_sources(handle, crate::value::source::EVERY);
+            handle.binding_changed();
         }
         flags
     }
@@ -587,8 +606,7 @@ impl NodeInteraction {
             if !crate::value::source::cold() {
                 flags.bound.set(None);
             }
-            // Its sources read every flag off now.
-            wake_sources(handle, crate::value::source::EVERY);
+            handle.binding_changed();
         }
     }
 }
@@ -4602,6 +4620,10 @@ const AUTOSCROLL_PER_PX: f32 = 12.0;
 fn clock_now() -> std::time::Duration {
     std::time::Duration::try_from_secs_f32(crate::clock::current_seconds().max(0.0)).unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "interact_early_tests.rs"]
+mod early_tests;
 
 #[cfg(test)]
 mod tests {

@@ -49,6 +49,38 @@ fn node(i: usize, h: FocusHandle, runs: &Runs) -> crate::Div {
         .child(text(NAMES[i]))
 }
 
+/// The text of node `i`'s hint, shown while its ring shows.
+const HINTS: [&str; 12] = ["h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9", "h10", "h11"];
+
+/// [`node`], roved: ArrowDown and ArrowUp move focus to the next and
+/// previous handle, and a `show` reading the node's own
+/// `Interaction::focus_visible()` holds its hint (issue 384: such a
+/// source, read before the node was bound, never woke).
+fn roved(i: usize, handles: &Rc<Vec<FocusHandle>>, look: crate::Interaction, runs: &Runs) -> crate::Div {
+    let hs = Rc::clone(handles);
+    node(i, handles[i], runs)
+        .interaction(look)
+        .on_key_down(move |k| {
+            let next = match k.key {
+                crate::events::Key::Named(NamedKey::ArrowDown) => i.checked_add(1),
+                crate::events::Key::Named(NamedKey::ArrowUp) => i.checked_sub(1),
+                _ => return false,
+            };
+            if let Some(h) = next.and_then(|n| hs.get(n)) {
+                h.focus();
+            }
+            true
+        })
+        .child(show(move || look.focus_visible(), move || text(HINTS[i])))
+}
+
+/// Which nodes show their hint.
+fn hinted(s: &Scenario, n: usize) -> Vec<bool> {
+    (0..n)
+        .map(|i| crate::inspect::find_text(&s.last().nodes, HINTS[i]).is_some())
+        .collect()
+}
+
 /// What each node's frame shows: `Some(on)` mounted, `None` not.
 fn shown(s: &Scenario, n: usize) -> Vec<Option<bool>> {
     (0..n)
@@ -75,18 +107,19 @@ fn page(n: usize, cold: bool) -> Page {
     let handles: Vec<FocusHandle> = (0..n).map(|_| FocusHandle::new()).collect();
     let mounted: Vec<Signal<bool>> = (0..n).map(|_| Signal::new(true)).collect();
     let runs: Runs = Rc::new(RefCell::new(vec![0; n]));
-    let (h, m, r) = (handles.clone(), mounted.clone(), Rc::clone(&runs));
+    let looks: Vec<crate::Interaction> = (0..n).map(|_| crate::Interaction::new()).collect();
+    let (h, m, r) = (Rc::new(handles.clone()), mounted.clone(), Rc::clone(&runs));
     let mut s = Scenario::measuring(
         move || {
             let mut root = div();
             for i in 0..n {
-                let (hi, mi, ri) = (h[i], m[i], Rc::clone(&r));
-                root = root.child(show(move || mi.get(), move || node(i, hi, &ri)));
+                let (hs, mi, ri, look) = (Rc::clone(&h), m[i], Rc::clone(&r), looks[i]);
+                root = root.child(show(move || mi.get(), move || roved(i, &hs, look, &ri)));
             }
             root.into_element()
         },
         240,
-        240,
+        400,
         1.0,
     )
     .unwrap_or_else(|e| panic!("scenario: {e}"));
@@ -109,15 +142,18 @@ enum Move {
     Click(usize),
     Toggle(usize),
     Clear,
+    /// ArrowDown (`true`) or ArrowUp: the focused node roves (issue 384).
+    Arrow(bool),
 }
 
 fn generate(rng: &mut Rng, n: usize) -> Move {
-    match rng.below(6) {
+    match rng.below(7) {
         0 => Move::Focus(rng.index(n)),
         1 => Move::Blur,
         2 => Move::Tab(rng.chance(0.5)),
         3 => Move::Click(rng.index(n)),
         4 => Move::Toggle(rng.index(n)),
+        5 => Move::Arrow(rng.chance(0.5)),
         _ => Move::Clear,
     }
 }
@@ -148,6 +184,10 @@ fn apply(p: &mut Page, m: Move) {
             s.act("toggle", move || m.update(|on| *on = !*on));
         }
         Move::Clear => s.act("clear", || set_focus(None, false)),
+        Move::Arrow(down) => s.press(
+            if down { NamedKey::ArrowDown } else { NamedKey::ArrowUp },
+            Modifiers::default(),
+        ),
     }
 }
 
@@ -171,9 +211,18 @@ fn generated(seed: u64, cold: bool) -> Option<String> {
             return Some(format!("seed {seed} step {step} {m:?}: cold check: {e}"));
         }
         let focus = p.s.read(focused_now);
+        let visible = p.s.read(super::focus_visible);
         let now = shown(&p.s, n);
+        let hints = hinted(&p.s, n);
         let runs_now = p.runs.borrow().clone();
         for i in 0..n {
+            let ring = now[i].is_some() && visible && focus == Some(p.handles[i].id());
+            if hints[i] != ring {
+                return Some(format!(
+                    "seed {seed} step {step} {m:?}: node {i} hint shown {}, its ring {ring}",
+                    hints[i]
+                ));
+            }
             let want = Some(focus == Some(p.handles[i].id()));
             if now[i].is_some() && now[i] != want {
                 return Some(format!(
@@ -510,4 +559,77 @@ fn a_return_through_closing_scopes_reruns_two_readers() {
     let ran: Vec<u32> = after.iter().zip(&before).map(|(a, b)| a.saturating_sub(*b)).collect();
     assert_eq!(ran[0], 1, "the trigger's reader ran once: {ran:?}");
     assert!(ran[3..].iter().all(|&n| n == 0), "no other node's reader ran: {ran:?}");
+}
+
+/// Issue 384 (class 1, a read invalidates its phase; class 9, the cold
+/// rebuild): a `show` whose condition reads its row's
+/// `Interaction::focus_visible()`, in a list roved by ArrowDown after a
+/// click. The click focuses row 0 without its ring; ArrowDown moves focus
+/// to row 1 by keyboard, which shows the hint under row 1 only. Every
+/// frame matches its cold rebuild (the referee's "key true is in the
+/// source and not mounted" was the report).
+#[test]
+fn a_show_reading_focus_visible_follows_a_click_then_arrow_down() {
+    const ROWS: usize = 3;
+    let handles: Vec<FocusHandle> = (0..ROWS).map(|_| FocusHandle::new()).collect();
+    let looks: Vec<crate::Interaction> = (0..ROWS).map(|_| crate::Interaction::new()).collect();
+    let h = handles.clone();
+    let mut s = Scenario::measuring(
+        move || {
+            let mut list = div();
+            for i in 0..ROWS {
+                let (hs, look) = (h.clone(), looks[i]);
+                list = list.child(
+                    div()
+                        .named(NAMES[i])
+                        .width(60.0)
+                        .height(20.0)
+                        .track_focus(h[i])
+                        .interaction(look)
+                        .on_key_down(move |k| {
+                            if k.key != crate::events::Key::Named(NamedKey::ArrowDown) {
+                                return false;
+                            }
+                            if let Some(next) = hs.get(i.saturating_add(1)) {
+                                next.focus();
+                            }
+                            true
+                        })
+                        .child(text(NAMES[i]))
+                        .child(show(
+                            move || look.focus_visible(),
+                            move || text(NAMES[i.saturating_add(6)]),
+                        )),
+                );
+            }
+            list.into_element()
+        },
+        240,
+        240,
+        1.0,
+    )
+    .unwrap_or_else(|e| panic!("scenario: {e}"));
+    s.check_cold(true);
+    s.settle().unwrap_or_else(|e| panic!("{e}"));
+    let (x, y) = s.locate(NAMES[0]).unwrap_or_else(|e| panic!("{e}"));
+    s.click(x, y);
+    s.settle().unwrap_or_else(|e| panic!("after the click: {e}"));
+    assert_eq!(s.read(focused_now), Some(handles[0].id()));
+    let hints = |s: &Scenario| -> Vec<bool> {
+        (0..ROWS)
+            .map(|i| crate::inspect::find_text(&s.last().nodes, NAMES[i + 6]).is_some())
+            .collect()
+    };
+    assert_eq!(hints(&s), [false; ROWS], "a click shows no ring");
+    s.press(NamedKey::ArrowDown, Modifiers::default());
+    s.settle().unwrap_or_else(|e| panic!("after ArrowDown: {e}"));
+    assert_eq!(s.read(focused_now), Some(handles[1].id()));
+    assert_eq!(
+        hints(&s),
+        [false, true, false],
+        "the keyboard's focus shows row 1's hint"
+    );
+    s.press(NamedKey::ArrowDown, Modifiers::default());
+    s.settle().unwrap_or_else(|e| panic!("after the second ArrowDown: {e}"));
+    assert_eq!(hints(&s), [false, false, true]);
 }

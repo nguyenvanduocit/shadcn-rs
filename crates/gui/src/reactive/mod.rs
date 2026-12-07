@@ -44,6 +44,17 @@ pub(crate) fn phase() -> Phase {
     runtime::with(|rt| rt.phase)
 }
 
+/// Whether a reader runs now that a tracked read would subscribe.
+pub(crate) fn tracking() -> bool {
+    runtime::with(|rt| rt.active_sub != runtime::NONE)
+}
+
+/// Whether anything reads `signal` now (a sweep's test: a waiter nothing
+/// reads goes).
+pub(crate) fn is_read<T: 'static>(signal: Signal<T>) -> bool {
+    signal.is_alive() && runtime::with(|rt| rt.sub_count(signal.key().0) > 0)
+}
+
 pub(crate) fn field_phase() -> Phase {
     runtime::try_with(|rt| rt.phase).unwrap_or_default()
 }
