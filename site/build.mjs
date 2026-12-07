@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Marked, Renderer } from "marked";
 import { createHighlighter } from "shiki";
+import { APPS, CATEGORIES } from "./apps.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -194,6 +195,7 @@ const NAV = [
   { label: "Docs", href: "/docs" },
   { label: "Components", href: "/docs/components" },
   { label: "Theming", href: "/docs/theming" },
+  { label: "Apps", href: "/apps" },
 ];
 
 /** Every docs page in reading order, for previous / next. */
@@ -209,6 +211,8 @@ const ORDER = [
 const ICON = {
   logo: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>`,
   github: `<svg viewBox="0 0 438.549 438.549"><path fill="currentColor" d="${readFileSync(join(here, "github-path.txt"), "utf8").trim()}"/></svg>`,
+  globe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`,
+  star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg>`,
   mode: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M12 3l0 18"/><path d="M12 9l4.65 -4.65"/><path d="M12 14.3l7.37 -7.37"/><path d="M12 19.6l8.85 -8.85"/></svg>`,
   terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19h8"/><path d="m4 17 6-6-6-6"/></svg>`,
   copy: `<svg class="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
@@ -359,7 +363,7 @@ ${palette()}
 /** The command menu ⌘K opens: every page, grouped as the sidebar groups them. */
 function palette() {
   const groups = [
-    ["Sections", SECTIONS.map((s) => [s.name, s.href])],
+    ["Sections", [...SECTIONS.map((s) => [s.name, s.href]), ["App Stories", "/apps"]]],
     ["Getting Started", guides.map((p) => [p.title, componentHref(p)])],
     ["Components", components.map((p) => [p.title, componentHref(p)])],
     ["Decisions", adrs.map((a) => [a.title, `/docs/decisions/${a.number}`])],
@@ -394,6 +398,127 @@ cpSync(join(here, "public"), dist, { recursive: true });
   const landing = readFileSync(join(here, "public/index.html"), "utf8");
   const replaced = landing.replace(/<header class="site-header">[\s\S]*?<\/header>/, header("/")).replace("</body>", `${palette()}\n</body>`);
   writeFileSync(join(dist, "index.html"), replaced);
+}
+
+// App Stories: the apps built with shadcn-rs (apps.mjs), as gpui-kit.com/apps lists GPUI Kit's.
+{
+  const ids = new Set();
+  for (const app of APPS) {
+    const missing = ["id", "name", "author", "description", "category", "platforms", "published"].filter((k) => !app[k]?.length);
+    if (missing.length) throw new Error(`apps.mjs: ${app.id ?? app.name ?? "an app"} has no ${missing.join(", ")}`);
+    if (ids.has(app.id)) throw new Error(`apps.mjs: two apps are "${app.id}"`);
+    ids.add(app.id);
+    if (!CATEGORIES.includes(app.category)) throw new Error(`apps.mjs: ${app.id}'s category "${app.category}" is not one of CATEGORIES`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(app.published)) throw new Error(`apps.mjs: ${app.id}'s published "${app.published}" is not YYYY-MM-DD`);
+    for (const shot of Object.values(app.shot ?? {}))
+      if (!existsSync(join(here, "public", shot))) throw new Error(`apps.mjs: ${app.id}'s shot ${shot} is not in site/public`);
+  }
+  const repoOf = (url) => url?.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)/)?.[1];
+  const PLATFORM = { macOS: "macOS", Windows: "Windows", Linux: "Linux" };
+  const card = (app, big) => {
+    const shot = app.shot
+      ? `<img class="${app.shot.dark ? "only-light" : ""}" src="${app.shot.light}" alt="${escape(app.name)}" loading="lazy">${
+          app.shot.dark ? `<img class="only-dark" src="${app.shot.dark}" alt="${escape(app.name)}" loading="lazy">` : ""
+        }`
+      : `<span class="app-initial" aria-hidden="true">${escape(app.name[0])}</span>`;
+    const badges = [app.status, app.license].filter(Boolean).map((b) => `<span class="badge badge-outline">${escape(b)}</span>`).join("");
+    const repo = repoOf(app.source);
+    const links = [
+      app.website && `<a class="btn btn-ghost btn-icon btn-xs" href="${escape(app.website)}" target="_blank" rel="noreferrer" title="Website">${ICON.globe}</a>`,
+      app.source && `<a class="btn btn-ghost btn-icon btn-xs" href="${escape(app.source)}" target="_blank" rel="noreferrer" title="Source">${ICON.github}</a>`,
+    ]
+      .filter(Boolean)
+      .join("");
+    const searchable = [app.name, app.author, app.description, app.category, ...app.platforms].join(" ").toLowerCase();
+    return `<article class="app-card${big ? " app-card-lg" : ""}" data-category="${escape(app.category)}" data-published="${app.published}" data-search="${escape(searchable)}"${repo ? ` data-repo="${repo}"` : ""}>
+      <a class="app-shot" href="${escape(app.website ?? app.source ?? "#")}" target="_blank" rel="noreferrer">${shot}</a>
+      <div class="app-body">
+        <div class="app-head"><h3>${escape(app.name)}</h3>${badges}</div>
+        <div class="app-author">by ${escape(app.author)}</div>
+        <p class="app-description">${escape(app.description)}</p>
+      </div>
+      <div class="app-foot">
+        <span class="app-meta">${app.platforms.map((p) => PLATFORM[p] ?? escape(p)).join(" · ")} · ${app.published.replaceAll("-", "/")}</span>
+        <span class="app-links">${repo ? `<span class="app-stars" hidden>${ICON.star}<span></span></span>` : ""}${links}</span>
+      </div>
+    </article>`;
+  };
+  const newest = [...APPS].sort((a, b) => b.published.localeCompare(a.published));
+  const featured = newest.filter((a) => a.featured);
+  const count = (c) => APPS.filter((a) => a.category === c).length;
+  const chips = [["All", APPS.length], ...CATEGORIES.map((c) => [c, count(c)]).filter(([, n]) => n)]
+    .map(([c, n], i) => `<button class="chip"${i === 0 ? " data-active" : ""} data-filter="${c === "All" ? "" : escape(c)}">${escape(c)} <span>${n}</span></button>`)
+    .join("");
+  const platforms = [...new Set(APPS.flatMap((a) => a.platforms))];
+  const submit = `${REPO}/edit/master/site/apps.mjs`;
+  const description = "Real apps, shipped with shadcn-rs: native desktop apps painted on the GPU, from developer tools to AI chat.";
+  write(
+    "/apps",
+    `${head("App Stories", description)}
+<body>
+<div data-slot="layout" class="layout">
+  ${header("/apps")}
+  <main>
+    <section class="page-header">
+      <div class="container-wrapper">
+        <div class="container header-stack">
+          <h1>App Stories</h1>
+          <p class="description">Real apps, shipped with shadcn-rs. Native desktop apps built from shadcn/ui components in Rust,
+            painted on the GPU into a window of their own, without a browser.</p>
+          <div class="app-stats">
+            <span><strong>${APPS.length}</strong> apps</span><span class="separator"></span>
+            <span>${platforms.join(" · ")}</span><span class="separator"></span>
+            <span>Open source and commercial</span>
+          </div>
+          <div class="page-actions">
+            <a class="btn btn-primary btn-sm btn-31" href="${submit}" target="_blank" rel="noreferrer">Submit your app ${ICON.right}</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    ${
+      featured.length
+        ? `<section class="container-wrapper apps-section">
+      <div class="container">
+        <div class="apps-heading"><h2>Featured <span>${featured.length}</span></h2><p>Picked by the maintainers.</p></div>
+        <div class="apps-grid apps-grid-lg">${featured.map((a) => card(a, true)).join("")}</div>
+      </div>
+    </section>`
+        : ""
+    }
+    <section class="container-wrapper apps-section" id="all-apps">
+      <div class="container">
+        <div class="apps-heading apps-toolbar">
+          <h2>All apps <span>${APPS.length}</span></h2>
+          <div class="apps-controls">
+            <label class="apps-search">${ICON.search}<input type="search" placeholder="Search apps..." autocomplete="off" spellcheck="false"></label>
+            <select class="apps-sort" aria-label="Sort"><option value="newest">Newest published</option><option value="stars">GitHub stars</option><option value="name">Name</option></select>
+          </div>
+        </div>
+        <div class="chips">${chips}</div>
+        <p class="apps-count">${APPS.length} app${APPS.length === 1 ? "" : "s"} found</p>
+        <div class="apps-grid">${newest.map((a) => card(a, false)).join("")}</div>
+        <p class="apps-empty" hidden>No app matches. <button class="link" data-clear>Clear filters</button></p>
+      </div>
+    </section>
+    <section class="container-wrapper apps-cta">
+      <div class="container">
+        <div class="cta-card">
+          <h2>Built something with shadcn-rs?</h2>
+          <p>Add one entry to <code>site/apps.mjs</code>, with a screenshot in <code>site/public/apps/</code>, and open a pull request.
+            Every merged app is listed here; the maintainers pick the featured ones.</p>
+          <a class="btn btn-primary btn-sm btn-31" href="${submit}" target="_blank" rel="noreferrer">Submit your app ${ICON.right}</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  ${FOOTER}
+</div>
+${palette()}
+<script src="/main.js" defer></script>
+</body>
+</html>`,
+  );
 }
 
 const grade = (j, mode) =>
@@ -608,7 +733,7 @@ div()
         `<tr><td><a href="${componentHref(page)}#${slug(demo.title)}">${escape(page.title)}</a></td><td><code>${escape(demo.file)}</code></td><td>${grade(demo.light, "")}</td><td>${grade(demo.dark, "")}</td></tr>`,
     )
     .join("");
-  const intro = markdown(section("crates/shadcn/README.md", "Judging it against shadcn-vue"), "crates/shadcn/README.md").html;
+  const intro = markdown(section("crates/shadcn/README.md", "Judging the gallery against shadcn"), "crates/shadcn/README.md").html;
   write(
     "/docs/fidelity",
     docsPage({

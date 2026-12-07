@@ -113,3 +113,64 @@ $("#mobile-menu")?.addEventListener("click", () => {
   }
   document.body.classList.toggle("menu-open");
 });
+
+// App Stories: each card's GitHub stars, and the catalogue's search, category chips and sort.
+{
+  const cards = $$(".app-card[data-repo]");
+  const repos = [...new Set(cards.map((c) => c.dataset.repo))];
+  for (const repo of repos) {
+    fetch(`https://ungh.cc/repos/${repo}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const count = data?.repo?.stars;
+        if (!count) return;
+        for (const card of cards.filter((c) => c.dataset.repo === repo)) {
+          card.dataset.stars = count;
+          const stars = $(".app-stars", card);
+          stars.hidden = false;
+          $("span", stars).textContent = count >= 1000 ? `${(count / 1000).toFixed(1)}k` : count.toLocaleString();
+        }
+      })
+      .catch(() => {});
+  }
+
+  const all = $("#all-apps");
+  if (all) {
+    const grid = $(".apps-grid", all);
+    const items = $$(".app-card", grid);
+    const chips = $$(".chip", all);
+    const search = $(".apps-search input", all);
+    const sort = $(".apps-sort", all);
+    let category = "";
+    const order = {
+      newest: (a, b) => b.dataset.published.localeCompare(a.dataset.published),
+      stars: (a, b) => (+b.dataset.stars || 0) - (+a.dataset.stars || 0),
+      name: (a, b) => $("h3", a).textContent.localeCompare($("h3", b).textContent),
+    };
+    const update = () => {
+      const q = search.value.trim().toLowerCase();
+      let shown = 0;
+      for (const item of items) {
+        item.hidden = (category && item.dataset.category !== category) || (q && !item.dataset.search.includes(q));
+        if (!item.hidden) shown++;
+      }
+      grid.append(...[...items].sort(order[sort.value]));
+      $(".apps-count", all).textContent = `${shown} app${shown === 1 ? "" : "s"} found`;
+      $(".apps-empty", all).hidden = shown > 0;
+    };
+    for (const chip of chips)
+      chip.addEventListener("click", () => {
+        category = chip.dataset.filter;
+        for (const c of chips) c.toggleAttribute("data-active", c === chip);
+        update();
+      });
+    $("[data-clear]", all)?.addEventListener("click", () => {
+      search.value = "";
+      category = "";
+      for (const c of chips) c.toggleAttribute("data-active", c.dataset.filter === "");
+      update();
+    });
+    search.addEventListener("input", update);
+    sort.addEventListener("change", update);
+  }
+}
