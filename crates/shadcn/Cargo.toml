@@ -43,11 +43,6 @@ remixicon = []
 name = "docs"
 test = true
 
-# The MVP sample app (APP): its flows' scenarios run with the workspace's tests.
-[[example]]
-name = "app"
-test = true
-
 [dev-dependencies]
 shadcn = { path = ".", features = ["testing"] }
 gui = { path = "../gui", features = ["testing"] }

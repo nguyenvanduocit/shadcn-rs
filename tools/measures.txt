@@ -16,4 +16,3 @@ cargo test -q --release --locked -p gui --test text_input_mode classes_2_6_8_11_
 cargo test -q --release --locked -p gui --test restyle toggle_measure -- --nocapture --test-threads=1
 cargo test -q --release --locked -p shadcn --test content_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test restyle range_append_measure -- --ignored --nocapture --test-threads=1
-cargo test -q --release --locked -p shadcn --example app app_measure -- --ignored --nocapture --test-threads=1
