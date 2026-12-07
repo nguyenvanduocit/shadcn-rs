@@ -1,3 +1,4 @@
+#[non_exhaustive] pub enum gui::observe::InputKind
 #[non_exhaustive] pub enum gui::scene::Item
 #[non_exhaustive] pub struct gui::Animation
 #[non_exhaustive] pub struct gui::Announce
@@ -115,6 +116,7 @@
 #[non_exhaustive] pub struct gui::motion::MotionStyle
 #[non_exhaustive] pub struct gui::motion::Pose
 #[non_exhaustive] pub struct gui::motion::StageReport(pub alloc::rc::Rc<dyn core::ops::function::Fn(gui::motion::Stage)>, pub core::option::Option<gui::component::Owner>)
+#[non_exhaustive] pub struct gui::observe::InputSeen
 #[non_exhaustive] pub struct gui::placement::Placement
 #[non_exhaustive] pub struct gui::prelude::Animation
 #[non_exhaustive] pub struct gui::prelude::Backdrop
@@ -452,6 +454,8 @@ impl core::clone::Clone for gui::access::NodeRef
 impl core::clone::Clone for gui::access::RowFault
 impl core::clone::Clone for gui::app::DebugTools
 impl core::clone::Clone for gui::app::DebugTools
+impl core::clone::Clone for gui::app::FrameObserver
+impl core::clone::Clone for gui::app::FrameObserver
 impl core::clone::Clone for gui::app::RunOptions
 impl core::clone::Clone for gui::app::RunOptions
 impl core::clone::Clone for gui::canvas::Camera
@@ -741,6 +745,9 @@ impl core::clone::Clone for gui::motion::Slide
 impl core::clone::Clone for gui::motion::Stage
 impl core::clone::Clone for gui::motion::Stage
 impl core::clone::Clone for gui::motion::StageReport
+impl core::clone::Clone for gui::observe::InputKind
+impl core::clone::Clone for gui::observe::InputObserver
+impl core::clone::Clone for gui::observe::InputSeen
 impl core::clone::Clone for gui::place::Place
 impl core::clone::Clone for gui::place::Place
 impl core::clone::Clone for gui::placement::Placement
@@ -1113,6 +1120,7 @@ impl core::clone::TrivialClone for gui::motion::Slide
 impl core::clone::TrivialClone for gui::motion::Slide
 impl core::clone::TrivialClone for gui::motion::Stage
 impl core::clone::TrivialClone for gui::motion::Stage
+impl core::clone::TrivialClone for gui::observe::InputKind
 impl core::clone::TrivialClone for gui::place::Place
 impl core::clone::TrivialClone for gui::place::Place
 impl core::clone::TrivialClone for gui::placement::Placement
@@ -1265,6 +1273,8 @@ impl core::cmp::Eq for gui::access::NodeRef
 impl core::cmp::Eq for gui::access::RowFault
 impl core::cmp::Eq for gui::app::DebugTools
 impl core::cmp::Eq for gui::app::DebugTools
+impl core::cmp::Eq for gui::app::FrameObserver
+impl core::cmp::Eq for gui::app::FrameObserver
 impl core::cmp::Eq for gui::app::RunOptions
 impl core::cmp::Eq for gui::app::RunOptions
 impl core::cmp::Eq for gui::canvas::ObjectId
@@ -1417,6 +1427,8 @@ impl core::cmp::Eq for gui::motion::Properties
 impl core::cmp::Eq for gui::motion::Properties
 impl core::cmp::Eq for gui::motion::Stage
 impl core::cmp::Eq for gui::motion::Stage
+impl core::cmp::Eq for gui::observe::InputKind
+impl core::cmp::Eq for gui::observe::InputObserver
 impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::priority::Applied
@@ -1520,6 +1532,8 @@ impl core::cmp::PartialEq for gui::access::NodeRef
 impl core::cmp::PartialEq for gui::access::RowFault
 impl core::cmp::PartialEq for gui::app::DebugTools
 impl core::cmp::PartialEq for gui::app::DebugTools
+impl core::cmp::PartialEq for gui::app::FrameObserver
+impl core::cmp::PartialEq for gui::app::FrameObserver
 impl core::cmp::PartialEq for gui::app::RunOptions
 impl core::cmp::PartialEq for gui::app::RunOptions
 impl core::cmp::PartialEq for gui::canvas::Camera
@@ -1780,6 +1794,9 @@ impl core::cmp::PartialEq for gui::motion::Slide
 impl core::cmp::PartialEq for gui::motion::Stage
 impl core::cmp::PartialEq for gui::motion::Stage
 impl core::cmp::PartialEq for gui::motion::StageReport
+impl core::cmp::PartialEq for gui::observe::InputKind
+impl core::cmp::PartialEq for gui::observe::InputObserver
+impl core::cmp::PartialEq for gui::observe::InputSeen
 impl core::cmp::PartialEq for gui::place::Place
 impl core::cmp::PartialEq for gui::place::Place
 impl core::cmp::PartialEq for gui::placement::Placement
@@ -2222,6 +2239,8 @@ impl core::fmt::Debug for gui::access::NodeRef
 impl core::fmt::Debug for gui::access::RowFault
 impl core::fmt::Debug for gui::app::DebugTools
 impl core::fmt::Debug for gui::app::DebugTools
+impl core::fmt::Debug for gui::app::FrameObserver
+impl core::fmt::Debug for gui::app::FrameObserver
 impl core::fmt::Debug for gui::app::Queued
 impl core::fmt::Debug for gui::app::RunOptions
 impl core::fmt::Debug for gui::app::RunOptions
@@ -2509,6 +2528,9 @@ impl core::fmt::Debug for gui::motion::Slide
 impl core::fmt::Debug for gui::motion::Stage
 impl core::fmt::Debug for gui::motion::Stage
 impl core::fmt::Debug for gui::motion::StageReport
+impl core::fmt::Debug for gui::observe::InputKind
+impl core::fmt::Debug for gui::observe::InputObserver
+impl core::fmt::Debug for gui::observe::InputSeen
 impl core::fmt::Debug for gui::place::Place
 impl core::fmt::Debug for gui::place::Place
 impl core::fmt::Debug for gui::placement::Placement
@@ -2996,6 +3018,7 @@ impl core::marker::Copy for gui::motion::Slide
 impl core::marker::Copy for gui::motion::Slide
 impl core::marker::Copy for gui::motion::Stage
 impl core::marker::Copy for gui::motion::Stage
+impl core::marker::Copy for gui::observe::InputKind
 impl core::marker::Copy for gui::place::Place
 impl core::marker::Copy for gui::place::Place
 impl core::marker::Copy for gui::placement::Placement
@@ -3150,6 +3173,8 @@ impl core::marker::Freeze for gui::access::NodeRef
 impl core::marker::Freeze for gui::access::RowFault
 impl core::marker::Freeze for gui::app::DebugTools
 impl core::marker::Freeze for gui::app::DebugTools
+impl core::marker::Freeze for gui::app::FrameObserver
+impl core::marker::Freeze for gui::app::FrameObserver
 impl core::marker::Freeze for gui::app::Queued
 impl core::marker::Freeze for gui::app::RunOptions
 impl core::marker::Freeze for gui::app::RunOptions
@@ -3473,6 +3498,9 @@ impl core::marker::Freeze for gui::motion::Slide
 impl core::marker::Freeze for gui::motion::Stage
 impl core::marker::Freeze for gui::motion::Stage
 impl core::marker::Freeze for gui::motion::StageReport
+impl core::marker::Freeze for gui::observe::InputKind
+impl core::marker::Freeze for gui::observe::InputObserver
+impl core::marker::Freeze for gui::observe::InputSeen
 impl core::marker::Freeze for gui::paint::Painter
 impl core::marker::Freeze for gui::place::Place
 impl core::marker::Freeze for gui::place::Place
@@ -3668,6 +3696,8 @@ impl core::marker::Send for gui::access::NodeRef
 impl core::marker::Send for gui::access::RowFault
 impl core::marker::Send for gui::app::DebugTools
 impl core::marker::Send for gui::app::DebugTools
+impl core::marker::Send for gui::app::FrameObserver
+impl core::marker::Send for gui::app::FrameObserver
 impl core::marker::Send for gui::app::Queued
 impl core::marker::Send for gui::app::RunOptions
 impl core::marker::Send for gui::app::RunOptions
@@ -3948,6 +3978,9 @@ impl core::marker::Send for gui::motion::Slide
 impl core::marker::Send for gui::motion::Slide
 impl core::marker::Send for gui::motion::Stage
 impl core::marker::Send for gui::motion::Stage
+impl core::marker::Send for gui::observe::InputKind
+impl core::marker::Send for gui::observe::InputObserver
+impl core::marker::Send for gui::observe::InputSeen
 impl core::marker::Send for gui::place::Place
 impl core::marker::Send for gui::place::Place
 impl core::marker::Send for gui::placement::Placement
@@ -4376,6 +4409,8 @@ impl core::marker::StructuralPartialEq for gui::motion::Slide
 impl core::marker::StructuralPartialEq for gui::motion::Slide
 impl core::marker::StructuralPartialEq for gui::motion::Stage
 impl core::marker::StructuralPartialEq for gui::motion::Stage
+impl core::marker::StructuralPartialEq for gui::observe::InputKind
+impl core::marker::StructuralPartialEq for gui::observe::InputSeen
 impl core::marker::StructuralPartialEq for gui::place::Place
 impl core::marker::StructuralPartialEq for gui::place::Place
 impl core::marker::StructuralPartialEq for gui::placement::Placement
@@ -4556,6 +4591,8 @@ impl core::marker::Sync for gui::access::NodeRef
 impl core::marker::Sync for gui::access::RowFault
 impl core::marker::Sync for gui::app::DebugTools
 impl core::marker::Sync for gui::app::DebugTools
+impl core::marker::Sync for gui::app::FrameObserver
+impl core::marker::Sync for gui::app::FrameObserver
 impl core::marker::Sync for gui::app::Queued
 impl core::marker::Sync for gui::app::RunOptions
 impl core::marker::Sync for gui::app::RunOptions
@@ -4834,6 +4871,9 @@ impl core::marker::Sync for gui::motion::Slide
 impl core::marker::Sync for gui::motion::Slide
 impl core::marker::Sync for gui::motion::Stage
 impl core::marker::Sync for gui::motion::Stage
+impl core::marker::Sync for gui::observe::InputKind
+impl core::marker::Sync for gui::observe::InputObserver
+impl core::marker::Sync for gui::observe::InputSeen
 impl core::marker::Sync for gui::place::Place
 impl core::marker::Sync for gui::place::Place
 impl core::marker::Sync for gui::placement::Placement
@@ -5025,6 +5065,8 @@ impl core::marker::Unpin for gui::access::NodeRef
 impl core::marker::Unpin for gui::access::RowFault
 impl core::marker::Unpin for gui::app::DebugTools
 impl core::marker::Unpin for gui::app::DebugTools
+impl core::marker::Unpin for gui::app::FrameObserver
+impl core::marker::Unpin for gui::app::FrameObserver
 impl core::marker::Unpin for gui::app::Pipeline
 impl core::marker::Unpin for gui::app::Queued
 impl core::marker::Unpin for gui::app::RunOptions
@@ -5361,6 +5403,9 @@ impl core::marker::Unpin for gui::motion::Slide
 impl core::marker::Unpin for gui::motion::Stage
 impl core::marker::Unpin for gui::motion::Stage
 impl core::marker::Unpin for gui::motion::StageReport
+impl core::marker::Unpin for gui::observe::InputKind
+impl core::marker::Unpin for gui::observe::InputObserver
+impl core::marker::Unpin for gui::observe::InputSeen
 impl core::marker::Unpin for gui::paint::Painter
 impl core::marker::Unpin for gui::place::Place
 impl core::marker::Unpin for gui::place::Place
@@ -5563,6 +5608,8 @@ impl core::marker::UnsafeUnpin for gui::access::NodeRef
 impl core::marker::UnsafeUnpin for gui::access::RowFault
 impl core::marker::UnsafeUnpin for gui::app::DebugTools
 impl core::marker::UnsafeUnpin for gui::app::DebugTools
+impl core::marker::UnsafeUnpin for gui::app::FrameObserver
+impl core::marker::UnsafeUnpin for gui::app::FrameObserver
 impl core::marker::UnsafeUnpin for gui::app::Pipeline
 impl core::marker::UnsafeUnpin for gui::app::Queued
 impl core::marker::UnsafeUnpin for gui::app::RunOptions
@@ -5899,6 +5946,9 @@ impl core::marker::UnsafeUnpin for gui::motion::Slide
 impl core::marker::UnsafeUnpin for gui::motion::Stage
 impl core::marker::UnsafeUnpin for gui::motion::Stage
 impl core::marker::UnsafeUnpin for gui::motion::StageReport
+impl core::marker::UnsafeUnpin for gui::observe::InputKind
+impl core::marker::UnsafeUnpin for gui::observe::InputObserver
+impl core::marker::UnsafeUnpin for gui::observe::InputSeen
 impl core::marker::UnsafeUnpin for gui::paint::Painter
 impl core::marker::UnsafeUnpin for gui::place::Place
 impl core::marker::UnsafeUnpin for gui::place::Place
@@ -6104,6 +6154,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::access::NodeRef
 impl core::panic::unwind_safe::RefUnwindSafe for gui::access::RowFault
 impl core::panic::unwind_safe::RefUnwindSafe for gui::app::DebugTools
 impl core::panic::unwind_safe::RefUnwindSafe for gui::app::DebugTools
+impl core::panic::unwind_safe::RefUnwindSafe for gui::app::FrameObserver
+impl core::panic::unwind_safe::RefUnwindSafe for gui::app::FrameObserver
 impl core::panic::unwind_safe::RefUnwindSafe for gui::app::RunOptions
 impl core::panic::unwind_safe::RefUnwindSafe for gui::app::RunOptions
 impl core::panic::unwind_safe::RefUnwindSafe for gui::canvas::Camera
@@ -6394,6 +6446,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::motion::Slide
 impl core::panic::unwind_safe::RefUnwindSafe for gui::motion::Slide
 impl core::panic::unwind_safe::RefUnwindSafe for gui::motion::Stage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::motion::Stage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputKind
+impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputObserver
+impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputSeen
 impl core::panic::unwind_safe::RefUnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::RefUnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::RefUnwindSafe for gui::placement::Placement
@@ -6583,6 +6638,8 @@ impl core::panic::unwind_safe::UnwindSafe for gui::access::NodeRef
 impl core::panic::unwind_safe::UnwindSafe for gui::access::RowFault
 impl core::panic::unwind_safe::UnwindSafe for gui::app::DebugTools
 impl core::panic::unwind_safe::UnwindSafe for gui::app::DebugTools
+impl core::panic::unwind_safe::UnwindSafe for gui::app::FrameObserver
+impl core::panic::unwind_safe::UnwindSafe for gui::app::FrameObserver
 impl core::panic::unwind_safe::UnwindSafe for gui::app::RunOptions
 impl core::panic::unwind_safe::UnwindSafe for gui::app::RunOptions
 impl core::panic::unwind_safe::UnwindSafe for gui::canvas::Camera
@@ -6875,6 +6932,9 @@ impl core::panic::unwind_safe::UnwindSafe for gui::motion::Slide
 impl core::panic::unwind_safe::UnwindSafe for gui::motion::Slide
 impl core::panic::unwind_safe::UnwindSafe for gui::motion::Stage
 impl core::panic::unwind_safe::UnwindSafe for gui::motion::Stage
+impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputKind
+impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputObserver
+impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputSeen
 impl core::panic::unwind_safe::UnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::UnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::UnwindSafe for gui::placement::Placement
@@ -7063,6 +7123,8 @@ impl gui::access::NodeRef
 impl gui::access::NodeRef
 impl gui::app::DebugTools
 impl gui::app::DebugTools
+impl gui::app::FrameObserver
+impl gui::app::FrameObserver
 impl gui::app::Pipeline
 impl gui::app::Pipeline
 impl gui::app::RunOptions
@@ -7452,6 +7514,7 @@ impl gui::motion::Pose
 impl gui::motion::Properties
 impl gui::motion::Properties
 impl gui::motion::Properties
+impl gui::observe::InputObserver
 impl gui::paint::Painter
 impl gui::place::Place
 impl gui::place::Place
@@ -9826,6 +9889,16 @@ pub fn gui::app::DebugTools::eq(&self, &gui::app::DebugTools) -> bool
 pub fn gui::app::DebugTools::eq(&self, &gui::app::DebugTools) -> bool
 pub fn gui::app::DebugTools::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::app::DebugTools::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::app::FrameObserver::clone(&self) -> gui::app::FrameObserver
+pub fn gui::app::FrameObserver::clone(&self) -> gui::app::FrameObserver
+pub fn gui::app::FrameObserver::eq(&self, &Self) -> bool
+pub fn gui::app::FrameObserver::eq(&self, &Self) -> bool
+pub fn gui::app::FrameObserver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::app::FrameObserver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::app::FrameObserver::new(impl core::ops::function::Fn(&gui::inspect::FrameReport) + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn gui::app::FrameObserver::new(impl core::ops::function::Fn(&gui::inspect::FrameReport) + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn gui::app::FrameObserver::tell(&self, &gui::inspect::FrameReport) -> bool
+pub fn gui::app::FrameObserver::tell(&self, &gui::inspect::FrameReport) -> bool
 pub fn gui::app::Pipeline::access_reset(&mut self)
 pub fn gui::app::Pipeline::access_stats(&self) -> gui::access::AccessStats
 pub fn gui::app::Pipeline::access_tree(&mut self, f32, &str) -> accesskit::TreeUpdate
@@ -9859,6 +9932,10 @@ pub fn gui::app::RunOptions::field(self, core::option::Option<gui::field::FieldC
 pub fn gui::app::RunOptions::field(self, core::option::Option<gui::field::FieldConfig>) -> Self
 pub fn gui::app::RunOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::app::RunOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::app::RunOptions::on_frame(self, core::option::Option<gui::app::FrameObserver>) -> Self
+pub fn gui::app::RunOptions::on_frame(self, core::option::Option<gui::app::FrameObserver>) -> Self
+pub fn gui::app::RunOptions::on_input(self, core::option::Option<gui::observe::InputObserver>) -> Self
+pub fn gui::app::RunOptions::on_input(self, core::option::Option<gui::observe::InputObserver>) -> Self
 pub fn gui::app::Scenario::act(&mut self, impl core::convert::Into<alloc::string::String>, impl core::ops::function::FnOnce())
 pub fn gui::app::Scenario::act(&mut self, impl core::convert::Into<alloc::string::String>, impl core::ops::function::FnOnce())
 pub fn gui::app::Scenario::at(&mut self, impl gui::clock::Moment)
@@ -14025,6 +14102,17 @@ pub fn gui::motion::Stage::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::motion::StageReport::clone(&self) -> gui::motion::StageReport
 pub fn gui::motion::StageReport::eq(&self, &Self) -> bool
 pub fn gui::motion::StageReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::observe::InputKind::assert_fields_are_eq(&self)
+pub fn gui::observe::InputKind::clone(&self) -> gui::observe::InputKind
+pub fn gui::observe::InputKind::eq(&self, &gui::observe::InputKind) -> bool
+pub fn gui::observe::InputKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::observe::InputObserver::clone(&self) -> gui::observe::InputObserver
+pub fn gui::observe::InputObserver::eq(&self, &Self) -> bool
+pub fn gui::observe::InputObserver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::observe::InputObserver::new(impl core::ops::function::Fn(gui::observe::InputSeen) + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn gui::observe::InputSeen::clone(&self) -> gui::observe::InputSeen
+pub fn gui::observe::InputSeen::eq(&self, &gui::observe::InputSeen) -> bool
+pub fn gui::observe::InputSeen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::offscreen<C>(impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions, (u32, u32), f32, core::time::Duration) -> core::result::Result<gui::window::Offscreen, alloc::string::String> where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::on_cleanup(impl core::ops::function::FnOnce() + 'static)
 pub fn gui::on_mounted(impl core::ops::function::FnOnce() + 'static)
@@ -16670,6 +16758,8 @@ pub gui::RingCorners::Outline
 pub gui::RingCorners::Spread
 pub gui::RunOptions::debug: gui::app::DebugTools
 pub gui::RunOptions::field: core::option::Option<gui::field::FieldConfig>
+pub gui::RunOptions::on_frame: core::option::Option<gui::app::FrameObserver>
+pub gui::RunOptions::on_input: core::option::Option<gui::observe::InputObserver>
 pub gui::RunOptions::reduced_motion: bool
 pub gui::ScenarioError::Gpu(alloc::string::String)
 pub gui::ScenarioError::Io(core::io::error::Error)
@@ -16870,6 +16960,8 @@ pub gui::app::DebugTools::log: bool
 pub gui::app::DebugTools::overlay: bool
 pub gui::app::RunOptions::debug: gui::app::DebugTools
 pub gui::app::RunOptions::field: core::option::Option<gui::field::FieldConfig>
+pub gui::app::RunOptions::on_frame: core::option::Option<gui::app::FrameObserver>
+pub gui::app::RunOptions::on_input: core::option::Option<gui::observe::InputObserver>
 pub gui::app::RunOptions::reduced_motion: bool
 pub gui::app::ScenarioError::Gpu(alloc::string::String)
 pub gui::app::ScenarioError::Io(core::io::error::Error)
@@ -17750,6 +17842,23 @@ pub gui::motion::Stage::Entered
 pub gui::motion::Stage::Entering
 pub gui::motion::Stage::Exited
 pub gui::motion::Stage::Exiting
+pub gui::observe::InputKind::Click
+pub gui::observe::InputKind::Drag
+pub gui::observe::InputKind::Hover
+pub gui::observe::InputKind::Key
+pub gui::observe::InputKind::Scroll
+pub gui::observe::InputKind::SecondaryClick
+pub gui::observe::InputKind::Text
+pub gui::observe::InputSeen::at: core::option::Option<(f32, f32)>
+pub gui::observe::InputSeen::key: core::option::Option<alloc::string::String>
+pub gui::observe::InputSeen::kind: gui::observe::InputKind
+pub gui::observe::InputSeen::label: core::option::Option<alloc::string::String>
+pub gui::observe::InputSeen::path: alloc::vec::Vec<&'static str>
+pub gui::observe::InputSeen::secure: bool
+pub gui::observe::InputSeen::to: core::option::Option<(f32, f32)>
+pub gui::observe::InputSeen::to_label: core::option::Option<alloc::string::String>
+pub gui::observe::InputSeen::to_path: alloc::vec::Vec<&'static str>
+pub gui::observe::InputSeen::took: core::option::Option<core::time::Duration>
 pub gui::placement::Placement::align: gui::element::SideAlign
 pub gui::placement::Placement::anchor: gui::geometry::Bounds
 pub gui::placement::Placement::available: (f32, f32)
@@ -18637,6 +18746,7 @@ pub mod gui::list::virtual_list
 pub mod gui::mailbox
 pub mod gui::members
 pub mod gui::motion
+pub mod gui::observe
 pub mod gui::once
 pub mod gui::overlay
 pub mod gui::paint
@@ -18676,6 +18786,7 @@ pub struct gui::Edges<T>
 pub struct gui::Effect
 pub struct gui::Flex
 pub struct gui::FocusHandle
+pub struct gui::FrameObserver(_)
 pub struct gui::GridSpan
 pub struct gui::Holder<T: 'static>
 pub struct gui::ImageSource(_)
@@ -18717,6 +18828,7 @@ pub struct gui::UseModel<T: 'static>
 pub struct gui::access::Accessibility
 pub struct gui::access::Announcement(_)
 pub struct gui::access::NodeRef(_)
+pub struct gui::app::FrameObserver(_)
 pub struct gui::app::Pipeline
 pub struct gui::app::Queued
 pub struct gui::app::Scenario
@@ -18879,6 +18991,7 @@ pub struct gui::members::Members<T>(_)
 pub struct gui::motion::Curves
 pub struct gui::motion::Motion
 pub struct gui::motion::Properties(_)
+pub struct gui::observe::InputObserver(_)
 pub struct gui::once::UseModel<T: 'static>
 pub struct gui::paint::Painter
 pub struct gui::place::Place
@@ -19033,7 +19146,7 @@ pub type gui::element::WheelHandler = alloc::rc::Rc<dyn core::ops::function::Fn(
 pub type gui::engine::AppHandle<T>::Target = T
 pub type gui::engine::LogMut<'_, L>::Target = L
 pub type gui::engine::Slot::Inner: 'static
-pub type gui::heap::Counting = smelt_perf::alloc::Counting<std::alloc::System>
+pub type gui::heap::Counting<A> = smelt_perf::alloc::Counting<A>
 pub type gui::holder::Iter<'a, T>::Item = &'a T
 pub type gui::layer::DismissHandler = alloc::rc::Rc<dyn core::ops::function::Fn(&gui::layer::DismissReason) -> gui::layer::Dismiss>
 pub type gui::layout::Lay<C> = gui::layout::engine::Lay<C, gui::layout::lay::Entry>
@@ -19125,6 +19238,7 @@ shape enum gui::motion::Easing exhaustive
 shape enum gui::motion::Extent exhaustive
 shape enum gui::motion::Slide exhaustive
 shape enum gui::motion::Stage exhaustive
+shape enum gui::observe::InputKind non_exhaustive
 shape enum gui::priority::ThreadType exhaustive
 shape enum gui::reactive::Change exhaustive
 shape enum gui::reactive::Changes exhaustive
@@ -19177,6 +19291,7 @@ shape struct gui::access::Announcement opaque private_fields
 shape struct gui::access::NodeRef opaque private_fields
 shape struct gui::access::RowFault non_exhaustive
 shape struct gui::app::DebugTools non_exhaustive
+shape struct gui::app::FrameObserver opaque private_fields
 shape struct gui::app::Pipeline opaque private_fields
 shape struct gui::app::Queued opaque private_fields
 shape struct gui::app::RunOptions non_exhaustive
@@ -19388,6 +19503,8 @@ shape struct gui::motion::MotionStyle non_exhaustive
 shape struct gui::motion::Pose non_exhaustive
 shape struct gui::motion::Properties opaque private_fields
 shape struct gui::motion::StageReport non_exhaustive
+shape struct gui::observe::InputObserver opaque private_fields
+shape struct gui::observe::InputSeen non_exhaustive
 shape struct gui::paint::Painter opaque private_fields
 shape struct gui::place::Place opaque private_fields
 shape struct gui::placement::Placement non_exhaustive
@@ -19841,6 +19958,13 @@ shape variant gui::motion::Stage::Entered exhaustive plain
 shape variant gui::motion::Stage::Entering exhaustive plain
 shape variant gui::motion::Stage::Exited exhaustive plain
 shape variant gui::motion::Stage::Exiting exhaustive plain
+shape variant gui::observe::InputKind::Click exhaustive plain
+shape variant gui::observe::InputKind::Drag exhaustive plain
+shape variant gui::observe::InputKind::Hover exhaustive plain
+shape variant gui::observe::InputKind::Key exhaustive plain
+shape variant gui::observe::InputKind::Scroll exhaustive plain
+shape variant gui::observe::InputKind::SecondaryClick exhaustive plain
+shape variant gui::observe::InputKind::Text exhaustive plain
 shape variant gui::priority::ThreadType::Platform exhaustive plain
 shape variant gui::priority::ThreadType::Render exhaustive plain
 shape variant gui::priority::ThreadType::Ui exhaustive plain

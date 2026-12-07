@@ -1798,6 +1798,44 @@ fn merge(scene: Option<Scene>, over: Option<&Scene>) -> Option<Scene> {
     }
 }
 
+/// Watches a live window: [`RunOptions::on_frame`] is called on the UI thread with the report of each frame it
+/// draws. It gets the report only, no way into the engine, and must return at once: hand the numbers to a thread of
+/// your own. One that panics is not called again.
+#[derive(Clone)]
+pub struct FrameObserver(Arc<dyn Fn(&FrameReport) + Send + Sync>);
+
+impl FrameObserver {
+    /// Watch with `observe`.
+    #[must_use]
+    pub fn new(observe: impl Fn(&FrameReport) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(observe))
+    }
+
+    /// Tell it of `report`, as the window does; `false` when it panicked. One observer calls another through this.
+    pub fn tell(&self, report: &FrameReport) -> bool {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.0)(report))).is_ok()
+    }
+}
+
+/// A panic inside it is caught where it is called, so [`RunOptions`] stays unwind safe.
+impl std::panic::UnwindSafe for FrameObserver {}
+impl std::panic::RefUnwindSafe for FrameObserver {}
+
+impl fmt::Debug for FrameObserver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FrameObserver")
+    }
+}
+
+/// Equal when they are clones of one observer.
+impl PartialEq for FrameObserver {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for FrameObserver {}
+
 /// How the app runs in its window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1809,10 +1847,18 @@ pub struct RunOptions {
     pub reduced_motion: bool,
     /// Local field recording, with user content redacted by default.
     pub field: Option<crate::field::FieldConfig>,
+    /// Told of each frame a window draws ([`FrameObserver`]).
+    pub on_frame: Option<FrameObserver>,
+    /// Told of what the user does ([`crate::observe::InputObserver`]).
+    pub on_input: Option<crate::observe::InputObserver>,
 }
 
 impl RunOptions {
     gui_api!(
+        /// Set [`on_input`](Self::on_input).
+        on_input: Option<crate::observe::InputObserver> => [],
+        /// Set [`on_frame`](Self::on_frame).
+        on_frame: Option<FrameObserver> => [],
         /// Set [`debug`](Self::debug).
         debug: DebugTools => [const],
         /// Set [`reduced_motion`](Self::reduced_motion).
@@ -1836,6 +1882,10 @@ struct Live {
     actions: Actions,
     /// The last frame's report, written over by the next.
     report: FrameReport,
+    /// Told of each frame drawn, until it panics.
+    on_frame: Option<FrameObserver>,
+    /// The app's input observer.
+    watch: crate::observe::Watch,
 }
 
 /// How many frames the HUD's percentile looks back over.
@@ -1979,10 +2029,12 @@ impl WindowHandler for Live {
         scale: f32,
         title: Option<&str>,
     ) -> Option<accesskit::TreeUpdate> {
+        let mut drawn = false;
         let update = self
             .pipeline
             .turn(|pipeline| {
                 pipeline.draw_frame(target, begin, size, scale, &mut self.report);
+                drawn = true;
                 crate::field::stage_frame(&self.report);
                 title.map(|title| {
                     let update = pipeline.access_update_in(scale, title);
@@ -1992,6 +2044,10 @@ impl WindowHandler for Live {
             })
             .flatten();
         let report = &self.report;
+        // Outside the turn: the app's observer never runs inside the engine.
+        if drawn && self.on_frame.as_ref().is_some_and(|observer| !observer.tell(report)) {
+            self.on_frame = None;
+        }
         self.history.push(report);
         if self.log && report.changed() {
             eprintln!("{report}\n");
@@ -2013,7 +2069,11 @@ impl WindowHandler for Live {
     }
 
     fn take_scroll(&mut self, pulled: crate::compositor::Pulled) -> bool {
-        self.pipeline.take_pulled(&pulled)
+        let follows = self.pipeline.take_pulled(&pulled);
+        if follows {
+            self.watch.scrolled();
+        }
+        follows
     }
 
     // Each entry from the platform's loop is a turn of the window
@@ -2048,6 +2108,15 @@ impl WindowHandler for Live {
             return true;
         }
         let hover = matches!(input, Input::PointerMoved { .. });
+        // Before the dispatch: what the input landed on, not what it made of it.
+        if self.watch.on() {
+            let watch = &mut self.watch;
+            let seen = self
+                .pipeline
+                .turn(|p| watch.read(p.frame(), &input))
+                .unwrap_or_default();
+            self.watch.tell_all(seen);
+        }
         let out = self.pipeline.input_shown(input, presented);
         if self.log
             && let Some(what) = &out.handled_by
@@ -2231,6 +2300,8 @@ where
         chrome,
         actions,
         report: FrameReport::default(),
+        on_frame: options.on_frame,
+        watch: crate::observe::Watch::new(options.on_input),
     })
 }
 
@@ -3341,6 +3412,57 @@ mod tests {
         assert!(p.next_speech_delta().is_some());
         let quiet = p.idle();
         assert!(!quiet.redraw && !quiet.animating && quiet.next_timer.is_none());
+    }
+
+    /// Observers are opt-in: off, a steady frame does not reach them; on, they are told of each frame and add no
+    /// allocation to it (TELEMETRY, D234).
+    #[test]
+    fn frame_and_input_observers_add_no_allocation_to_a_steady_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const FRAMES: usize = 400;
+        // The UI thread's allocations over `FRAMES` steady frames of a window made with `options`, after a warm-up.
+        let measure = |options: RunOptions| {
+            let mut handler = live(|| || crate::div().into_element(), options);
+            window::measure_live_frames(handler.as_mut(), FRAMES);
+            crate::heap::allocations(|| window::measure_live_frames(handler.as_mut(), FRAMES)).1
+        };
+        // The thread's first window pays once for what its engine state keeps (the cold check's most of all).
+        measure(RunOptions::default());
+        let off = measure(RunOptions::default());
+        let told = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&told);
+        let on = RunOptions::default()
+            .on_frame(Some(FrameObserver::new(move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+            })))
+            .on_input(Some(crate::observe::InputObserver::new(|_| {})));
+        let with_observers = measure(on);
+        assert!(told.load(Ordering::Relaxed) >= 2 * FRAMES, "each frame is told");
+        assert_eq!(with_observers, off, "observers add no allocation to a steady frame");
+        // The count catches one allocation a frame: an observer that makes one.
+        let allocating = RunOptions::default().on_frame(Some(FrameObserver::new(|report| {
+            std::hint::black_box(vec![report.bindings]);
+        })));
+        let broken = measure(allocating);
+        println!(
+            "UI-thread allocations over {FRAMES} steady frames: off {off}, on {with_observers}, allocating {broken}"
+        );
+        assert!(broken >= off + u64::try_from(FRAMES).expect("a count"));
+    }
+
+    /// An observer that panics is dropped, and the window draws on.
+    #[test]
+    fn a_frame_observer_that_panics_is_not_told_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let told = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&told);
+        let options = RunOptions::default().on_frame(Some(FrameObserver::new(move |_| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            panic!("an observer's bug");
+        })));
+        let mut handler = live(|| || crate::div().into_element(), options);
+        window::measure_live_frames(handler.as_mut(), 8);
+        assert_eq!(told.load(Ordering::Relaxed), 1);
     }
     use super::*;
     use crate::element::{div, text};

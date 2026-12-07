@@ -1,0 +1,389 @@
+//! What a user does in a live window, for an app's own observer ([`crate::RunOptions::on_input`]): each click, drag,
+//! hover, scroll and key with the component it landed on. Nothing is collected unless the app sets an observer.
+//!
+//! A password field's keys and committed text are reported without their content. Everything else is reported as it
+//! is.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::element::InputType;
+use crate::events::{ImeEvent, Key, TouchPhase};
+use crate::geometry::NodeId;
+use crate::layer::PointerButton;
+use crate::layout::{Content, Frame};
+use crate::window::Input;
+
+/// The least time between two reported scrolls.
+const SCROLL_EVERY: Duration = Duration::from_millis(500);
+/// A pointer resting this long on one thing hovers it.
+const HOVER: Duration = Duration::from_millis(500);
+/// A press that moves farther than this (logical pixels) drags.
+const DRAG: f32 = 4.0;
+/// The most characters of a label.
+const LABEL: usize = 120;
+
+/// What happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InputKind {
+    /// The primary button or a finger went down and came up where it was.
+    Click,
+    /// It came up elsewhere: [`InputSeen::to`] says where.
+    Drag,
+    /// The pointer rested on something for [`InputSeen::took`], told once it leaves, presses or leaves the window.
+    Hover,
+    /// Another button went down.
+    SecondaryClick,
+    /// A scroll (at most two a second are reported).
+    Scroll,
+    /// A key went down.
+    Key,
+    /// An input method committed text.
+    Text,
+}
+
+/// One input, with what it landed on as the screen was when it came.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct InputSeen {
+    /// What happened.
+    pub kind: InputKind,
+    /// Where a click or hover landed, or a drag started, in logical window pixels.
+    pub at: Option<(f32, f32)>,
+    /// Where a drag ended.
+    pub to: Option<(f32, f32)>,
+    /// The named components a drag ended on, outermost first.
+    pub to_path: Vec<&'static str>,
+    /// The text of what a drag ended on.
+    pub to_label: Option<String>,
+    /// How long a hover or a drag lasted.
+    pub took: Option<Duration>,
+    /// The named components it landed on (or that hold the focus), outermost first.
+    pub path: Vec<&'static str>,
+    /// The text of what it landed on, shortened.
+    pub label: Option<String>,
+    /// The key's name, the committed text or the button; `None` for a password field's keys and text.
+    pub key: Option<String>,
+    /// It was typed into a password field, so its content is left out.
+    pub secure: bool,
+}
+
+/// Told, on the UI thread, of what a user does in a window. It gets copies, no way into the engine, and must return at
+/// once. One that panics is not called again.
+#[derive(Clone)]
+pub struct InputObserver(Arc<dyn Fn(InputSeen) + Send + Sync>);
+
+impl InputObserver {
+    /// Watch inputs with `observe`.
+    #[must_use]
+    pub fn new(observe: impl Fn(InputSeen) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(observe))
+    }
+
+    fn tell(&self, seen: InputSeen) -> bool {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.0)(seen))).is_ok()
+    }
+}
+
+/// A panic inside it is caught where it is called, so [`crate::RunOptions`] stays unwind safe.
+impl std::panic::UnwindSafe for InputObserver {}
+impl std::panic::RefUnwindSafe for InputObserver {}
+
+impl std::fmt::Debug for InputObserver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InputObserver")
+    }
+}
+
+/// Equal when they are clones of one observer.
+impl PartialEq for InputObserver {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for InputObserver {}
+
+/// What the pointer rests on.
+struct Resting {
+    node: NodeId,
+    since: Instant,
+    seen: InputSeen,
+}
+
+/// A button or finger that is down.
+struct Press {
+    /// The finger, `None` for the mouse.
+    finger: Option<u64>,
+    since: Instant,
+    /// Where it is now.
+    at: (f32, f32),
+    dragged: bool,
+    /// The click it is, unless it drags.
+    seen: InputSeen,
+}
+
+/// A window's observer and the gestures under way.
+pub(crate) struct Watch {
+    observer: Option<InputObserver>,
+    scrolled: Option<Instant>,
+    resting: Option<Resting>,
+    press: Option<Press>,
+}
+
+impl Watch {
+    pub(crate) fn new(observer: Option<InputObserver>) -> Self {
+        Self {
+            observer,
+            scrolled: None,
+            resting: None,
+            press: None,
+        }
+    }
+
+    /// Whether there is anyone to tell.
+    pub(crate) fn on(&self) -> bool {
+        self.observer.is_some()
+    }
+
+    fn tell(&mut self, seen: InputSeen) {
+        // The devtools' wheel and the compositor's scrolls share one rate.
+        if seen.kind == InputKind::Scroll {
+            let now = Instant::now();
+            if self
+                .scrolled
+                .is_some_and(|at| now.saturating_duration_since(at) < SCROLL_EVERY)
+            {
+                return;
+            }
+            self.scrolled = Some(now);
+        }
+        if self.observer.as_ref().is_some_and(|o| !o.tell(seen)) {
+            self.observer = None;
+        }
+    }
+
+    /// Tell what [`Self::read`] returned, outside the turn it read in.
+    pub(crate) fn tell_all(&mut self, seen: Vec<InputSeen>) {
+        for seen in seen {
+            self.tell(seen);
+        }
+    }
+
+    /// The compositor scrolled.
+    pub(crate) fn scrolled(&mut self) {
+        if self.on() {
+            self.tell(InputSeen::new(InputKind::Scroll));
+        }
+    }
+
+    /// What `input` says the user did, against the frame on screen. Called in a turn of its window, whose focus it
+    /// reads.
+    pub(crate) fn read(&mut self, frame: &Frame, input: &Input) -> Vec<InputSeen> {
+        let now = Instant::now();
+        let mut told = Vec::new();
+        match input {
+            Input::PointerMoved { x, y } => self.moved(frame, None, (*x, *y), now, &mut told),
+            Input::PointerLeft => self.left(now, &mut told),
+            Input::Blur => {
+                self.left(now, &mut told);
+                told.extend(self.press.take().map(|p| p.seen));
+            }
+            Input::MouseDown { x, y } => self.pressed(frame, None, (*x, *y), now, &mut told),
+            Input::MouseUp { x, y } => self.released(frame, None, (*x, *y), now, &mut told),
+            Input::Touch(touch) => {
+                let (finger, at) = (Some(touch.id), (touch.x, touch.y));
+                match touch.phase {
+                    TouchPhase::Started => self.pressed(frame, finger, at, now, &mut told),
+                    TouchPhase::Moved => self.moved(frame, finger, at, now, &mut told),
+                    TouchPhase::Ended => self.released(frame, finger, at, now, &mut told),
+                    TouchPhase::Cancelled => told.extend(self.press.take_if(|p| p.finger == finger).map(|p| p.seen)),
+                }
+            }
+            Input::ButtonDown { x, y, button } => {
+                let name = match button {
+                    PointerButton::Primary => "primary",
+                    PointerButton::Secondary => "secondary",
+                    PointerButton::Middle => "middle",
+                    _ => "other",
+                };
+                self.left(now, &mut told);
+                let mut seen = landed(frame, InputKind::SecondaryClick, (*x, *y));
+                seen.key = Some(name.to_owned());
+                told.push(seen);
+            }
+            Input::Wheel { .. } => told.push(InputSeen::new(InputKind::Scroll)),
+            Input::Key(key) | Input::KeyRepeat(key) => told.push(typed(
+                frame,
+                InputKind::Key,
+                match &key.key {
+                    Key::Named(named) => format!("{named:?}"),
+                    _ => key.text.clone().unwrap_or_else(|| format!("{:?}", key.key)),
+                },
+            )),
+            Input::Ime(ImeEvent::Commit(text)) => told.push(typed(frame, InputKind::Text, text.clone())),
+            _ => {}
+        }
+        told
+    }
+
+    /// The hover under way ends; it is one when it lasted.
+    fn left(&mut self, now: Instant, told: &mut Vec<InputSeen>) {
+        if let Some(resting) = self.resting.take() {
+            let took = now.saturating_duration_since(resting.since);
+            let names_something = !resting.seen.path.is_empty() || resting.seen.label.is_some();
+            if took >= HOVER && names_something {
+                let mut seen = resting.seen;
+                seen.took = Some(took);
+                told.push(seen);
+            }
+        }
+    }
+
+    fn moved(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Instant, told: &mut Vec<InputSeen>) {
+        if let Some(press) = &mut self.press {
+            if press.finger == finger {
+                press.at = at;
+                press.dragged |= press.seen.at.is_some_and(|(x, y)| (at.0 - x).hypot(at.1 - y) > DRAG);
+            }
+            return;
+        }
+        if finger.is_some() {
+            return;
+        }
+        let hit = crate::interact::hit_presented(frame, None, at.0, at.1);
+        let node = hit.and_then(|i| frame.nodes.get(i)).map(|n| n.id);
+        if self.resting.as_ref().map(|r| r.node) == node {
+            return;
+        }
+        self.left(now, told);
+        self.resting = node.map(|node| Resting {
+            node,
+            since: now,
+            seen: landed(frame, InputKind::Hover, at),
+        });
+    }
+
+    fn pressed(&mut self, frame: &Frame, finger: Option<u64>, at: (f32, f32), now: Instant, told: &mut Vec<InputSeen>) {
+        self.left(now, told);
+        // A second finger leaves the first to its own release.
+        if self.press.is_some() {
+            return;
+        }
+        self.press = Some(Press {
+            finger,
+            since: now,
+            at,
+            dragged: false,
+            seen: landed(frame, InputKind::Click, at),
+        });
+    }
+
+    fn released(
+        &mut self,
+        frame: &Frame,
+        finger: Option<u64>,
+        at: (f32, f32),
+        now: Instant,
+        told: &mut Vec<InputSeen>,
+    ) {
+        self.moved(frame, finger, at, now, told);
+        let Some(press) = self.press.take_if(|p| p.finger == finger) else {
+            return;
+        };
+        let mut seen = press.seen;
+        if press.dragged {
+            let end = landed(frame, InputKind::Drag, at);
+            seen.kind = InputKind::Drag;
+            seen.to = Some(at);
+            seen.to_path = end.path;
+            seen.to_label = end.label;
+            seen.took = Some(now.saturating_duration_since(press.since));
+        }
+        told.push(seen);
+    }
+}
+
+impl InputSeen {
+    fn new(kind: InputKind) -> Self {
+        Self {
+            kind,
+            at: None,
+            to: None,
+            to_path: Vec::new(),
+            to_label: None,
+            took: None,
+            path: Vec::new(),
+            label: None,
+            key: None,
+            secure: false,
+        }
+    }
+}
+
+fn shorten(text: &str) -> String {
+    text.chars().take(LABEL).collect()
+}
+
+fn secure(frame: &Frame, i: usize) -> bool {
+    frame
+        .nodes
+        .get(i)
+        .is_some_and(|n| matches!(&n.content, Content::Input { mode, .. } if mode.input_type == InputType::Password))
+}
+
+/// The named components holding node `i`, outermost first.
+fn path(frame: &Frame, i: usize) -> Vec<&'static str> {
+    let mut path: Vec<_> = frame
+        .ancestors(i)
+        .filter_map(|a| frame.nodes.get(a).and_then(|n| n.name))
+        .collect();
+    path.reverse();
+    path
+}
+
+/// The first text of node `i` or below it: its accessible label, else what it reads.
+fn label(frame: &Frame, i: usize) -> Option<String> {
+    (i..frame.nodes.len())
+        .take_while(|&j| j == i || frame.is_below(j, i))
+        .find_map(|j| {
+            if let Some(label) = frame.behaviour(j).and_then(|b| b.semantics.label.as_deref()) {
+                return Some(shorten(label));
+            }
+            match &frame.nodes.get(j)?.content {
+                Content::Text { content, .. } => Some(shorten(content)),
+                // A password field's shown text is bullets already.
+                Content::Input { edit, placeholder, .. } => {
+                    Some(shorten(if edit.text.is_empty() { placeholder } else { &edit.text }))
+                }
+                _ => None,
+            }
+        })
+        .filter(|label| !label.is_empty())
+}
+
+/// A `kind` of pointer input at `at`, with what is there.
+fn landed(frame: &Frame, kind: InputKind, at: (f32, f32)) -> InputSeen {
+    let hit = crate::interact::hit_presented(frame, None, at.0, at.1);
+    InputSeen {
+        at: Some(at),
+        path: hit.map(|i| path(frame, i)).unwrap_or_default(),
+        label: hit.and_then(|i| label(frame, i)),
+        ..InputSeen::new(kind)
+    }
+}
+
+/// Keys or committed text, with what holds the focus.
+fn typed(frame: &Frame, kind: InputKind, content: String) -> InputSeen {
+    let focused = crate::focus::focused().and_then(|id| {
+        (0..frame.nodes.len()).find(|&i| frame.behaviour(i).and_then(|b| b.focus).is_some_and(|h| h.id() == id))
+    });
+    let secure = focused.is_some_and(|i| secure(frame, i));
+    InputSeen {
+        path: focused.map(|i| path(frame, i)).unwrap_or_default(),
+        key: (!secure).then_some(content),
+        secure,
+        ..InputSeen::new(kind)
+    }
+}

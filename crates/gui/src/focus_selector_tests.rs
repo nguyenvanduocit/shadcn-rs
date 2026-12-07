@@ -368,7 +368,7 @@ fn a_check_reading_and_moving_focus_leaves_live_focus_as_it_was() {
 fn a_check_that_first_reads_focus_on_its_thread_ends_whole() {
     let out = std::thread::spawn(|| {
         let first = crate::engine::in_cold_frame(|| (focused_now(), FocusHandle::new().is_focused()));
-        let second = crate::engine::in_cold_frame(|| focused_now());
+        let second = crate::engine::in_cold_frame(focused_now);
         (first, second, focused_now())
     })
     .join();

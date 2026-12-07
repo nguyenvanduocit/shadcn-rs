@@ -87,6 +87,8 @@ pub(crate) use runtime::is_cold;
 pub(crate) use runtime::making_shared;
 pub use scope::Scope;
 pub use selector::Selector;
+#[cfg(test)]
+pub(crate) use selector::broken_set;
 pub use signal::Signal;
 pub use trace::{
     Graph, ReactiveTrace, SignalRef, SignalValue, cleanups, graph, held_bytes, probes, start_trace, stop_trace,

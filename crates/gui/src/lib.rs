@@ -87,6 +87,7 @@ pub mod list;
 pub mod mailbox;
 pub mod members;
 pub mod motion;
+pub mod observe;
 pub mod overlay;
 pub mod paint;
 pub mod place;
@@ -145,7 +146,7 @@ pub mod value;
 pub mod window;
 
 pub use access::NodeRef;
-pub use app::{DebugTools, RunOptions, Scenario, ScenarioError, offscreen, run, snapshot};
+pub use app::{DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, snapshot};
 pub use color::Color;
 pub use component::{
     Bind, Callback, ComponentElement, Derive, Model, Owner, Root, Shared, UseModel, after_layout, component,

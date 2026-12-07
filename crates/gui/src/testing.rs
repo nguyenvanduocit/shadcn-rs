@@ -1017,7 +1017,7 @@ mod tests {
                 assert_eq!(deepest, 1);
             }
             let mut a = tree.clone();
-            let mut b = tree.clone();
+            let mut b = tree;
             let (mut ra, mut rb) = (Rng::new(11), Rng::new(11));
             for _ in 0..50 {
                 assert_eq!(a.mutate(&mut ra), b.mutate(&mut rb));

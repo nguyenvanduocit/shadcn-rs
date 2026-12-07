@@ -79,6 +79,8 @@ const ALLOWED: &[(&str, &str)] = &[
     ("gui:mailbox.rs: type Drain", "the engine's drain; the user's handler inside it is Stored"),
     ("gui:mailbox.rs: type Wake", "the engine's wake across threads: rings the window, runs no user code"),
     ("gui:app.rs: Closing.root", "the engine's own: its root's closer (`Root::closer`), run once in close_window inside the window's own turn as the pipeline ends (ADR-0035, an Ends routed to the world that made it)"),
+    ("gui:app.rs: FrameObserver.0", "the app's frame observer: Send + Sync, given the report only, called by the live window after the frame's turn has ended; it holds no window and the engine never runs it later"),
+    ("gui:observe.rs: InputObserver.0", "the app's input observer: Send + Sync, given copies only, called by the live window outside the engine's own work; it holds no window and the engine never runs it later"),
     ("gui:engine/release.rs: type Job","the release queue: engine bookkeeping, drained as a window closes or a frame ends"),
     ("gui:gpu/mod.rs: type LostWaker", "the device-lost wake: rings the window, runs no user code"),
     ("gui:compositor/thread.rs: RenderThread.to_ui", "the render thread's channel to the UI thread"),
