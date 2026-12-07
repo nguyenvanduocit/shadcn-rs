@@ -175,7 +175,7 @@ impl Scratch {
     pub(crate) fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, data: &[u8]) {
         self.ensure(device, u64::try_from(data.len()).unwrap_or(u64::MAX));
         if !data.is_empty() {
-            queue.write_buffer(&self.buffer, 0, data);
+            super::foreign(|| queue.write_buffer(&self.buffer, 0, data));
         }
     }
 
@@ -187,7 +187,7 @@ impl Scratch {
             return 0;
         }
         if !data.is_empty() {
-            queue.write_buffer(&self.buffer, 0, data);
+            super::foreign(|| queue.write_buffer(&self.buffer, 0, data));
         }
         data.clone_into(&mut self.shown);
         u64::try_from(data.len()).unwrap_or(u64::MAX)

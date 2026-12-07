@@ -443,6 +443,9 @@ pub(crate) struct Paths {
     belt: wgpu::util::StagingBelt,
     /// What `end_frame` lets go, kept so a frame allocates nothing for it.
     gone: Vec<(u32, Range, Range, Range, Range)>,
+    /// What a frame's binning is laid out in, kept so a frame that bins as
+    /// much allocates nothing for it (ENGINE-COMMIT).
+    lists: PathLists,
     freed: Vec<Range>,
     slots: u32,
     free_slots: Vec<u32>,
@@ -527,6 +530,7 @@ impl Paths {
             jobs_whole: true,
             staged: Staged::default(),
             gone: Vec::new(),
+            lists: PathLists::default(),
             freed: Vec::new(),
             belt: wgpu::util::StagingBelt::new(device.clone(), 4 << 20),
             slots: 0,
@@ -898,17 +902,21 @@ impl Paths {
         if std::mem::take(&mut self.jobs_whole) {
             self.staged.push(Dest::Jobs, 0, &self.job_words);
         } else {
-            let mut slots: Vec<u32> = self
-                .dirty
-                .iter()
-                .filter_map(|k| self.cache.get(k).map(|j| j.slot))
-                .collect();
-            stage_slots(&mut self.staged, Dest::Jobs, &mut slots, &self.job_words, JOB);
+            let slots = &mut self.lists.slots;
+            slots.clear();
+            slots.extend(self.dirty.iter().filter_map(|k| self.cache.get(k).map(|j| j.slot)));
+            stage_slots(&mut self.staged, Dest::Jobs, slots, &self.job_words, JOB);
         }
         let mut bytes = self.staged.bytes();
-        let mut items: Vec<u32> = Vec::new();
-        let mut line_ranges: Vec<u32> = Vec::new();
-        let mut row_ranges: Vec<u32> = Vec::new();
+        let PathLists {
+            work: items,
+            line_ranges,
+            row_ranges,
+            ..
+        } = &mut self.lists;
+        items.clear();
+        line_ranges.clear();
+        row_ranges.clear();
         let (mut lines, mut rows) = (0_u32, 0_u32);
         for key in &self.dirty {
             let Some(job) = self.cache.get(key) else { continue };
@@ -950,10 +958,10 @@ impl Paths {
         let n_line_ranges = u32::try_from(line_ranges.len() / 2).unwrap_or(0);
         let row_at = line_at.saturating_add(u32::try_from(line_ranges.len()).unwrap_or(0));
         let n_row_ranges = u32::try_from(row_ranges.len() / 2).unwrap_or(0);
-        let mut work = items;
-        work.extend(line_ranges);
-        work.extend(row_ranges);
-        self.work.write(device, queue, &words_bytes(&work));
+        let work = items;
+        work.extend_from_slice(line_ranges);
+        work.extend_from_slice(row_ranges);
+        self.work.write(device, queue, bytemuck::cast_slice(work));
         bytes = bytes.saturating_add(u64::try_from(work.len()).unwrap_or(0).saturating_mul(4));
         let points = n_items.saturating_mul(4);
         self.scratch.ensure(
@@ -1003,11 +1011,13 @@ impl Paths {
             if offset.saturating_add(size.get()) > buffer.size() {
                 continue;
             }
-            self.belt
-                .write_buffer(encoder, buffer, *offset, size)
-                .copy_from_slice(bytemuck::cast_slice(words));
+            super::foreign(|| {
+                self.belt
+                    .write_buffer(encoder, buffer, *offset, size)
+                    .copy_from_slice(bytemuck::cast_slice(words));
+            });
         }
-        self.belt.finish_and_recall_on_submit(encoder);
+        super::foreign(|| self.belt.finish_and_recall_on_submit(encoder));
         // Keep the allocation for the next frame.
         let mut staged = staged;
         staged.words.clear();
@@ -1027,47 +1037,57 @@ impl Paths {
         let Some(p) = self.pending.take() else { return };
         // Each job's ranges cleared, neighbours merged into one clear: the
         // jobs binned in a frame were mostly given ranges side by side.
-        let (mut lines, mut tiles, mut state) = (Vec::new(), Vec::new(), Vec::new());
+        let PathLists {
+            lines, tiles, state, ..
+        } = &mut self.lists;
+        lines.clear();
+        tiles.clear();
+        state.clear();
         for key in self.dirty.drain(..).take(p.clears) {
             let Some(job) = self.cache.get(&key) else { continue };
             lines.push((job.lines.start, job.lines.len));
             tiles.push((job.tiles.start, job.tiles.len));
             state.push((job.slot, 1));
         }
-        for (arena, ranges) in [(&self.lines, lines), (&self.tiles, tiles)] {
-            for (start, len) in merged(ranges) {
+        for (arena, ranges) in [(&self.lines, &mut *lines), (&self.tiles, &mut *tiles)] {
+            merge(ranges);
+            for &(start, len) in ranges.iter() {
                 let r = Range { start, len };
-                encoder.clear_buffer(&arena.buffer, arena.offset(r.start), Some(arena.size(r)));
+                super::foreign(|| encoder.clear_buffer(&arena.buffer, arena.offset(r.start), Some(arena.size(r))));
             }
         }
-        for (start, len) in merged(state) {
-            encoder.clear_buffer(&self.state.buffer, u64::from(start) * 4, Some(u64::from(len) * 4));
+        merge(state);
+        for &(start, len) in state.iter() {
+            super::foreign(|| encoder.clear_buffer(&self.state.buffer, u64::from(start) * 4, Some(u64::from(len) * 4)));
         }
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("gui paths"),
-            timestamp_writes: stamp.map(|(set, at)| wgpu::ComputePassTimestampWrites {
-                query_set: set,
-                beginning_of_pass_write_index: Some(at),
-                end_of_pass_write_index: Some(at.saturating_add(1)),
-            }),
+        // Recorded into wgpu's pass alone.
+        super::foreign(|| {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("gui paths"),
+                timestamp_writes: stamp.map(|(set, at)| wgpu::ComputePassTimestampWrites {
+                    query_set: set,
+                    beginning_of_pass_write_index: Some(at),
+                    end_of_pass_write_index: Some(at.saturating_add(1)),
+                }),
+            });
+            pass.set_bind_group(0, bind, &[]);
+            let groups = |n: u32| n.div_ceil(64).max(1);
+            for (pipeline, n) in [
+                (&pipelines.transform, p.points),
+                (&pipelines.flatten, p.items),
+                (&pipelines.joins, p.items),
+                (&pipelines.count, p.lines),
+                (&pipelines.scan, p.rows),
+                (&pipelines.write, p.lines),
+                (&pipelines.compact, p.rows),
+            ] {
+                if n == 0 {
+                    continue;
+                }
+                pass.set_pipeline(pipeline);
+                dispatch(&mut pass, groups(n));
+            }
         });
-        pass.set_bind_group(0, bind, &[]);
-        let groups = |n: u32| n.div_ceil(64).max(1);
-        for (pipeline, n) in [
-            (&pipelines.transform, p.points),
-            (&pipelines.flatten, p.items),
-            (&pipelines.joins, p.items),
-            (&pipelines.count, p.lines),
-            (&pipelines.scan, p.rows),
-            (&pipelines.write, p.lines),
-            (&pipelines.compact, p.rows),
-        ] {
-            if n == 0 {
-                continue;
-            }
-            pass.set_pipeline(pipeline);
-            dispatch(&mut pass, groups(n));
-        }
     }
 
     /// The frame is drawn: forget jobs and curves the last [`KEEP`] frames
@@ -1161,38 +1181,70 @@ impl Staged {
 /// Stage the records of `slots` (each `n` words of `all`), runs of
 /// neighbouring slots as one write.
 fn stage_slots(staged: &mut Staged, dest: Dest, slots: &mut Vec<u32>, all: &[u32], n: usize) {
-    let mut runs = std::mem::take(slots);
-    runs.sort_unstable();
-    runs.dedup();
-    let pairs: Vec<(u32, u32)> = runs.iter().map(|s| (*s, 1)).collect();
-    for (start, len) in merged(pairs) {
+    slots.sort_unstable();
+    slots.dedup();
+    // Runs of neighbouring slots, walked in place (no list of them made).
+    let mut stage = |start: u32, len: u32| {
         let from = usize::try_from(start).unwrap_or(usize::MAX).saturating_mul(n);
         let to = from.saturating_add(usize::try_from(len).unwrap_or(0).saturating_mul(n));
         if let Some(words) = all.get(from..to) {
             let at = u64::try_from(from).unwrap_or(0).saturating_mul(4);
             staged.push(dest, at, words);
         }
+    };
+    let mut run: Option<(u32, u32)> = None;
+    for &slot in slots.iter() {
+        run = match run {
+            Some((start, len)) if start.saturating_add(len) == slot => Some((start, len.saturating_add(1))),
+            Some((start, len)) => {
+                stage(start, len);
+                Some((slot, 1))
+            }
+            None => Some((slot, 1)),
+        };
     }
-    runs.clear();
-    *slots = runs;
+    if let Some((start, len)) = run {
+        stage(start, len);
+    }
+    slots.clear();
 }
 
-/// Ranges (start, length) sorted and joined where they touch or overlap.
-fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+/// Ranges (start, length) sorted and joined where they touch or overlap,
+/// in place.
+fn merge(ranges: &mut Vec<(u32, u32)>) {
     ranges.retain(|r| r.1 > 0);
     ranges.sort_unstable();
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
-    for (start, len) in ranges {
+    let mut kept = 0_usize;
+    for k in 0..ranges.len() {
+        let Some((start, len)) = ranges.get(k).copied() else {
+            break;
+        };
         let end = start.saturating_add(len);
-        if let Some(last) = out.last_mut()
+        if let Some(last) = kept.checked_sub(1).and_then(|l| ranges.get_mut(l))
             && start <= last.0.saturating_add(last.1)
         {
             last.1 = end.max(last.0.saturating_add(last.1)).saturating_sub(last.0);
             continue;
         }
-        out.push((start, len));
+        if let Some(slot) = ranges.get_mut(kept) {
+            *slot = (start, len);
+        }
+        kept = kept.saturating_add(1);
     }
-    out
+    ranges.truncate(kept);
+}
+
+/// What [`Paths::upload`] and [`Paths::encode`] lay a frame's binning out
+/// in, emptied before each use.
+#[derive(Default)]
+struct PathLists {
+    slots: Vec<u32>,
+    work: Vec<u32>,
+    line_ranges: Vec<u32>,
+    row_ranges: Vec<u32>,
+    lines: Vec<(u32, u32)>,
+    tiles: Vec<(u32, u32)>,
+    state: Vec<(u32, u32)>,
 }
 
 /// A large dispatch is split along y: at most 65535 groups per dimension.
@@ -1243,10 +1295,6 @@ pub(crate) fn join_word(j: Join) -> u32 {
 fn words_at<const N: usize>(words: &mut [u32], slot: u32) -> Option<&mut [u32; N]> {
     let at = usize::try_from(slot).ok()?.checked_mul(N)?;
     words.get_mut(at..)?.first_chunk_mut::<N>()
-}
-
-pub(crate) fn words_bytes(words: &[u32]) -> Vec<u8> {
-    words.iter().flat_map(|w| w.to_ne_bytes()).collect()
 }
 
 /// The paint of `g`, its stops put in `stops` (two vec4s each).

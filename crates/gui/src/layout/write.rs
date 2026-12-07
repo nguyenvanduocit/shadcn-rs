@@ -310,7 +310,10 @@ impl LayoutTree {
         let mut frame = std::mem::take(&mut self.frame);
         frame.viewport = viewport;
         frame.scale = state.scale;
-        let mut todo: std::collections::VecDeque<LayerTodo> = std::collections::VecDeque::new();
+        // The queue the last pass emptied, for its memory: what a pass that
+        // stopped part-way left in it is no layer of this one.
+        let mut todo = std::mem::take(&mut self.layer_todo);
+        todo.clear();
         let inherit = Inherit::root();
         // The window root's place is its own segment, derived each pass
         // (D046, rule 2): a key changed is another root.
@@ -652,6 +655,8 @@ impl LayoutTree {
                 .collect();
         }
         self.layer_ids_now = std::mem::replace(&mut self.layer_ids, placed);
+        todo.clear();
+        self.layer_todo = todo;
         self.resolve_row_roles(&mut frame);
         frame.changes.trim(frame.nodes.len());
         // What is shown now, before anything after layout (a list's

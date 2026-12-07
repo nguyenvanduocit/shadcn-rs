@@ -158,45 +158,57 @@ impl Words {
             self.buffer = make(device, self.label, self.capacity());
             self.generation = self.generation.saturating_add(1);
             self.dirty.clear();
-            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.data));
+            super::foreign(|| queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.data)));
             return self.bytes();
         }
         if self.dirty.is_empty() {
             return 0;
         }
-        let mut spans = std::mem::take(&mut self.dirty);
-        spans.sort_by_key(|s| s.start);
-        let mut merged: Vec<Span> = Vec::new();
-        for s in spans.into_iter().filter(|s| s.len > 0) {
-            match merged.last_mut() {
+        // Merged where they lie, in the list kept for the next frame's.
+        let merged = &mut self.dirty;
+        merged.retain(|s| s.len > 0);
+        merged.sort_by_key(|s| s.start);
+        let mut kept = 0_usize;
+        for k in 0..merged.len() {
+            let Some(s) = merged.get(k).copied() else { break };
+            match kept.checked_sub(1).and_then(|last| merged.get_mut(last)) {
                 Some(last) if s.start <= last.end().saturating_add(JOIN) => {
                     let end = last.end().max(s.end());
                     last.len = end.saturating_sub(last.start);
                 }
-                _ => merged.push(s),
+                _ => {
+                    if let Some(slot) = merged.get_mut(kept) {
+                        *slot = s;
+                    }
+                    kept = kept.saturating_add(1);
+                }
             }
         }
+        merged.truncate(kept);
         let dirty: u64 = merged.iter().map(|s| u64::from(s.len)).sum();
         // Past about 15% of what is in use, one write of the whole.
         if dirty.saturating_mul(100) > self.used.max(1).saturating_mul(15) && merged.len() > 1 {
             let end = merged.iter().map(Span::end).max().unwrap_or(0);
             let start = merged.iter().map(|s| s.start).min().unwrap_or(0);
-            merged = vec![Span {
+            merged.clear();
+            merged.push(Span {
                 start,
                 len: end.saturating_sub(start),
-            }];
+            });
         }
         let mut bytes = 0_u64;
-        for s in merged {
+        for s in merged.drain(..) {
             let (Ok(a), Ok(b)) = (usize::try_from(s.start), usize::try_from(s.end())) else {
                 continue;
             };
             let Some(words) = self.data.get(a..b) else { continue };
-            queue.write_buffer(
-                &self.buffer,
-                u64::from(s.start).saturating_mul(4),
-                bytemuck::cast_slice(words),
-            );
+            super::foreign(|| {
+                queue.write_buffer(
+                    &self.buffer,
+                    u64::from(s.start).saturating_mul(4),
+                    bytemuck::cast_slice(words),
+                );
+            });
             bytes = bytes.saturating_add(u64::from(s.len).saturating_mul(4));
         }
         bytes
@@ -265,11 +277,13 @@ impl Table {
                 return;
             };
             if let Some(words) = shown.get(a..b) {
-                queue.write_buffer(
-                    &self.buffer,
-                    u64::from(s.start).saturating_mul(4),
-                    bytemuck::cast_slice(words),
-                );
+                super::foreign(|| {
+                    queue.write_buffer(
+                        &self.buffer,
+                        u64::from(s.start).saturating_mul(4),
+                        bytemuck::cast_slice(words),
+                    );
+                });
                 bytes = bytes.saturating_add(u64::from(s.len).saturating_mul(4));
             }
         };
@@ -309,8 +323,8 @@ impl Table {
                 self.buffer = make(device, self.label, words_cap);
                 self.generation = self.generation.saturating_add(1);
             }
-            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(words));
-            self.shown = words.to_vec();
+            super::foreign(|| queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(words)));
+            words.clone_into(&mut self.shown);
             return need;
         }
         let mut bytes = 0_u64;
@@ -335,11 +349,13 @@ impl Table {
                 i = i.saturating_add(1);
             }
             if let (Some(src), Some(dst)) = (words.get(start..end), self.shown.get_mut(start..end)) {
-                queue.write_buffer(
-                    &self.buffer,
-                    u64::try_from(start).unwrap_or(0).saturating_mul(4),
-                    bytemuck::cast_slice(src),
-                );
+                super::foreign(|| {
+                    queue.write_buffer(
+                        &self.buffer,
+                        u64::try_from(start).unwrap_or(0).saturating_mul(4),
+                        bytemuck::cast_slice(src),
+                    );
+                });
                 dst.copy_from_slice(src);
                 bytes = bytes.saturating_add(u64::try_from(src.len()).unwrap_or(0).saturating_mul(4));
             }

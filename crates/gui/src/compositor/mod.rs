@@ -545,16 +545,21 @@ pub(crate) struct TableIndex {
 }
 
 impl TableIndex {
-    /// The index of `scrollers` and `hits`.
+    /// The index of `scrollers` and `hits`, each map made at the size it
+    /// ends at, so a table of any length is indexed in one allocation a map
+    /// (issue 249), not one per doubling.
     pub(crate) fn of(scrollers: &[ScrollNode], hits: &[Hit]) -> Self {
-        Self {
-            by_instance: scrollers
+        let mut by_instance = foldhash::HashMap::with_capacity_and_hasher(scrollers.len(), Default::default());
+        by_instance.extend(
+            scrollers
                 .iter()
                 .enumerate()
-                .filter_map(|(i, s)| Some((s.instance, u32::try_from(i).ok()?)))
-                .collect(),
-            reached: hits.iter().filter(|h| !h.below_modal).map(|h| h.target).collect(),
-        }
+                .filter_map(|(i, s)| Some((s.instance, u32::try_from(i).ok()?))),
+        );
+        let reaching = hits.iter().filter(|h| !h.below_modal);
+        let mut reached = foldhash::HashSet::with_capacity_and_hasher(reaching.clone().count(), Default::default());
+        reached.extend(reaching.map(|h| h.target));
+        Self { by_instance, reached }
     }
 }
 

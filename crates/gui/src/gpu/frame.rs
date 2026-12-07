@@ -41,6 +41,31 @@ use crate::style::{Corners, Filter};
 use crate::text::gamma::MaskGamma;
 use crate::text::{GlyphKey, Glyphs};
 
+/// Inputs to a local path, in physical pixels before the draw transform.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ShapeKey {
+    Rounded([u32; 8]),
+    Band([u32; 8], [u32; 8]),
+    Superellipse([u32; 8], [u32; 8], u32),
+}
+
+fn contour_key(b: Bounds, r: Corners) -> [u32; 8] {
+    [
+        b.x,
+        b.y,
+        b.width,
+        b.height,
+        r.top_left,
+        r.top_right,
+        r.bottom_right,
+        r.bottom_left,
+    ]
+    .map(f32::to_bits)
+}
+
+/// A box's path is kept while drawn in the last this many frames.
+pub(super) const SHAPE_FRAMES: u64 = 8;
+
 /// Layers are kept while used in the last this many frames…
 const LAYER_FRAMES: u64 = 120;
 /// …and while all of them take at most this many bytes.
@@ -582,11 +607,90 @@ struct PassPlan {
     parts: Vec<(Option<Rect>, Vec<Op>)>,
 }
 
-/// What a frame's passes reuse: each chunk's draws, each layer's composite.
+/// What a frame's passes reuse: each chunk's draws (a range of `flat`),
+/// each layer's composite. Emptied as a frame begins, kept for its room.
 #[derive(Default)]
 struct Built {
-    ops: foldhash::HashMap<usize, Vec<Op>>,
+    ops: foldhash::HashMap<usize, std::ops::Range<usize>>,
+    flat: Vec<Op>,
     composites: foldhash::HashMap<u32, Option<Op>>,
+}
+
+impl Built {
+    fn clear(&mut self) {
+        self.ops.clear();
+        self.flat.clear();
+        self.composites.clear();
+    }
+}
+
+/// The most op and part lists [`FrameWork`] keeps for the next frame: what
+/// a burst of passes made past it is let go.
+const SPARE_LISTS: usize = 64;
+
+/// What a frame is planned, passed and uploaded in, kept across frames for
+/// its room (ENGINE-COMMIT; GPUI's frames swapped and cleared,
+/// `references/zed/crates/gpui/src/scene.rs:68-80`): a steady frame,
+/// moving or not, allocates nothing of its own. Each buffer is by place
+/// within one frame only and emptied before it is filled, so nothing of
+/// the frame before is read.
+#[derive(Default)]
+pub(super) struct FrameWork {
+    /// [`GpuRenderer::replan`]'s lists.
+    effects: Vec<u32>,
+    clip_stale: Vec<u32>,
+    stale: Vec<u32>,
+    moved: Vec<u32>,
+    layer_ids: Vec<u32>,
+    roots: Vec<usize>,
+    rekey: Vec<usize>,
+    /// A frame's damage, given back once it is drawn.
+    rects: Vec<Rect>,
+    /// The passes drawn last, emptied, and the part and op lists they held.
+    passes: Vec<PassPlan>,
+    parts: Vec<Vec<(Option<Rect>, Vec<Op>)>>,
+    ops: Vec<Vec<Op>>,
+    built: Built,
+    /// One entry's draws, as they are put into a part.
+    entry: Vec<Op>,
+    /// A transient record's words.
+    words: Vec<u32>,
+    /// The globals being laid out, and a table's floats as bytes.
+    globals: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+impl FrameWork {
+    /// An empty op list, one a frame before held if any.
+    fn ops(&mut self) -> Vec<Op> {
+        self.ops.pop().unwrap_or_default()
+    }
+
+    /// An empty part list, one a frame before held if any.
+    fn parts(&mut self) -> Vec<(Option<Rect>, Vec<Op>)> {
+        self.parts.pop().unwrap_or_default()
+    }
+
+    /// `passes`, drawn, back into the lists the next frame takes.
+    fn recycle(&mut self, passes: &mut Vec<PassPlan>) {
+        for mut pass in passes.drain(..) {
+            for (_, mut ops) in pass.parts.drain(..) {
+                if self.ops.len() < SPARE_LISTS {
+                    ops.clear();
+                    self.ops.push(ops);
+                }
+            }
+            if self.parts.len() < SPARE_LISTS {
+                self.parts.push(pass.parts);
+            }
+        }
+    }
+}
+
+/// `floats` as bytes, into `out`.
+fn floats_into(floats: &[f32], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend(floats.iter().flat_map(|f| f.to_ne_bytes()));
 }
 
 pub(super) fn pixel_rect(r: PixelRect) -> [f32; 4] {
@@ -620,12 +724,15 @@ fn clamp_rect(r: PixelRect, within: PixelRect) -> PixelRect {
 
 /// What of the canvas to draw: `rects` merged; all of `screen` for a
 /// canvas made anew, or one drawn whole (`whole`) when anything changed.
-fn whole_or(rects: Vec<Rect>, screen: Rect, whole: bool, fresh: bool) -> Vec<Rect> {
+fn whole_or(mut rects: Vec<Rect>, screen: Rect, whole: bool, fresh: bool) -> Vec<Rect> {
     if fresh || (whole && rects.iter().any(|r| !r.intersect(&screen).is_empty())) {
-        return vec![screen];
+        rects.clear();
+        rects.push(screen);
+        return rects;
     }
     if whole {
-        return Vec::new();
+        rects.clear();
+        return rects;
     }
     group(rects, screen)
 }
@@ -1010,10 +1117,6 @@ impl GpuRenderer {
     /// written. The damage, or `None` when the change reaches what only a
     /// whole plan decides (an effect gaining or losing a layer, a chunk
     /// under another state).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "chunks, effects, routes, layers, entries, in order"
-    )]
     fn replan(
         &mut self,
         scene: &Scene,
@@ -1021,6 +1124,36 @@ impl GpuRenderer {
         changed: &Changed,
         clips: &super::clips::Update,
     ) -> Option<Vec<Rect>> {
+        let mut work = std::mem::take(&mut self.work);
+        let out = self.replan_in(scene, plan, changed, clips, &mut work);
+        self.work = work;
+        out
+    }
+
+    /// [`Self::replan`], its lists in `w`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "chunks, effects, routes, layers and the canvas, in order"
+    )]
+    fn replan_in(
+        &mut self,
+        scene: &Scene,
+        plan: &mut Plan,
+        changed: &Changed,
+        clips: &super::clips::Update,
+        w: &mut FrameWork,
+    ) -> Option<Vec<Rect>> {
+        let FrameWork {
+            effects,
+            clip_stale,
+            stale,
+            moved,
+            layer_ids,
+            roots,
+            rekey,
+            rects: spare_rects,
+            ..
+        } = w;
         let props = &scene.properties;
         let s = scene.scale;
         let n = scene.chunks.len();
@@ -1072,7 +1205,7 @@ impl GpuRenderer {
         }
         // The effects reached: what changed, and what holds a chunk reached.
         plan.seen_fx.begin(plan.fx.len());
-        let mut effects: Vec<u32> = Vec::new();
+        effects.clear();
         for &e in &changed.effects {
             if plan.seen_fx.mark(e) {
                 effects.push(e);
@@ -1088,7 +1221,7 @@ impl GpuRenderer {
         // Parents first, so a fold reads its parent's of this frame.
         let depth = |e: u32| props.effect_chain(e, 0).count();
         effects.sort_by_key(|e| depth(*e));
-        for &e in &effects {
+        for &e in effects.iter() {
             let Ok(i) = usize::try_from(e) else { continue };
             if e == 0 {
                 continue;
@@ -1150,7 +1283,7 @@ impl GpuRenderer {
         // A layer is drawn again when a clip its keys read changed what
         // they read of it ([`ClipKeys::forget`]): its shape, or where the
         // canvas has it for a key made through the canvas.
-        let mut clip_stale: Vec<u32> = Vec::new();
+        clip_stale.clear();
         let changes = (clips.moved.iter().map(|&c| (c, false))).chain(clips.reshaped.iter().map(|&c| (c, true)));
         for (c, reshaped) in changes {
             for &l in plan.clip_readers.get(&c).into_iter().flatten() {
@@ -1193,11 +1326,12 @@ impl GpuRenderer {
         // changed (composited again), their content where what they hold
         // or their region did (drawn again).
         let viewport = plan.viewport;
-        let mut stale: Vec<u32> = Vec::new();
-        let mut moved: Vec<u32> = Vec::new();
+        stale.clear();
+        moved.clear();
         let mut republish = false;
-        let ids: Vec<u32> = plan.layers.keys().copied().collect();
-        for l in ids {
+        layer_ids.clear();
+        layer_ids.extend(plan.layers.keys().copied());
+        for &l in layer_ids.iter() {
             let Some(node) = props.effect(l) else { continue };
             let touched = plan.seen_fx.has(l) || plan.seen_t.has(node.transform);
             if !touched {
@@ -1233,8 +1367,8 @@ impl GpuRenderer {
             }
             moved.push(l);
         }
-        stale.extend(clip_stale);
-        let mut roots: Vec<usize> = Vec::new();
+        stale.extend_from_slice(clip_stale);
+        roots.clear();
         for &i in &dirty {
             match plan.place.get(i) {
                 Some(EntryAt::Root(k)) => roots.push(*k),
@@ -1244,7 +1378,7 @@ impl GpuRenderer {
             }
         }
         // A layer that changed changes the one it composites into.
-        moved.extend_from_slice(&stale);
+        moved.extend_from_slice(stale);
         let mut k = 0;
         while let Some(&l) = moved.get(k) {
             k = k.saturating_add(1);
@@ -1263,19 +1397,19 @@ impl GpuRenderer {
         // (moved to another branch, say), or have another output clip:
         // its contract is checked again.
         if cfg!(debug_assertions) || self.cold_plan {
-            for &l in &stale {
+            for &l in stale.iter() {
                 check_output_clip(scene, plan, l);
             }
         }
-        for l in &stale {
+        for l in stale.iter() {
             if let Some(lp) = plan.layers.get_mut(l) {
                 lp.content = 0;
             }
         }
-        for &l in &stale {
+        for &l in stale.iter() {
             self.layer_content(scene, plan, l, 0);
         }
-        for &l in &moved {
+        for &l in moved.iter() {
             if let Some(EntryAt::Root(k)) = plan.layers.get(&l).map(|lp| lp.place) {
                 roots.push(k);
             }
@@ -1285,14 +1419,16 @@ impl GpuRenderer {
         // The canvas's entries signed again, and those under a clip that
         // changed keyed again (its revision, its rectangle cut anew): their
         // damage, with the clips' own.
-        let mut rects = clips.damage.clone();
-        let mut rekey: Vec<usize> = Vec::new();
+        let mut rects = std::mem::take(spare_rects);
+        rects.clear();
+        rects.extend_from_slice(&clips.damage);
+        rekey.clear();
         for c in &clips.moved {
             rekey.extend(plan.by_clip.get(c).into_iter().flatten());
         }
         rekey.sort_unstable();
         rekey.dedup();
-        for k in rekey {
+        for &k in rekey.iter() {
             if roots.binary_search(&k).is_ok() {
                 continue;
             }
@@ -1312,7 +1448,7 @@ impl GpuRenderer {
             let next = Shown { rev, rect, ..*slot };
             self.reshow(slot, next, &mut rects);
         }
-        for k in roots {
+        for &k in roots.iter() {
             let next = self.root_entry(scene, plan, k);
             let Some(slot) = plan.shown.get_mut(k) else { continue };
             self.reshow(slot, next, &mut rects);
@@ -1701,7 +1837,10 @@ impl GpuRenderer {
         }
         let (plan, rects) = match (planned, rects) {
             (Some(plan), Some(rects)) => (plan, rects),
-            _ => {
+            (_, unused) => {
+                if let Some(r) = unused {
+                    self.work.rects = r;
+                }
                 self.prepare(scene, text, false);
                 let plan = self.plan(scene, viewport);
                 self.drawn.signed = scene.chunks.len();
@@ -1730,20 +1869,25 @@ impl GpuRenderer {
                 .collect();
             self.with_reads(scene, &root, rects)
         };
-        let mut passes = self.mask_passes();
+        // Into last frame's passes, emptied when they were drawn.
+        let mut passes = std::mem::take(&mut self.work.passes);
+        passes.clear();
+        passes.extend(self.mask_passes());
         if !rects.is_empty() {
             self.drawn.damage = rects.iter().map(|r| u64::try_from(r.area()).unwrap_or(0)).sum();
             self.drawn.damage_rects = rects.len();
             let visible = rect_of(viewport);
-            let mut built = Built::default();
-            let mut parts = Vec::with_capacity(rects.len());
+            let mut built = std::mem::take(&mut self.work.built);
+            built.clear();
+            let mut entry = std::mem::take(&mut self.work.entry);
+            let mut parts = self.work.parts();
             let background = if whole {
                 None
             } else {
                 Some(self.background_op(scene.background.unwrap_or(Color::WHITE), (w, h)))
             };
             for r in &rects {
-                let mut ops = Vec::new();
+                let mut ops = self.work.ops();
                 // What the last chunk painting all of `r` opaque hides is
                 // not drawn: an app's root background hides the canvas
                 // background and all under it, a pass over the damage
@@ -1761,7 +1905,7 @@ impl GpuRenderer {
                     if hidden.is_some_and(|h| k < h) || !rect.is_some_and(|q| !q.intersect(r).is_empty()) {
                         continue;
                     }
-                    let mut entry = self.entry_ops(scene, &plan, *e, visible, &mut built, &mut passes, text);
+                    self.entry_ops(scene, &plan, *e, visible, &mut built, &mut passes, text, &mut entry);
                     // The hiding rectangle, its chunk's first quad, written
                     // over the part rather than blended.
                     if hidden == Some(k)
@@ -1778,12 +1922,14 @@ impl GpuRenderer {
                         }
                         push_op(&mut ops, Op::Fill(first));
                     }
-                    for op in entry {
+                    for op in entry.drain(..) {
                         push_op(&mut ops, op);
                     }
                 }
                 parts.push(((!whole).then_some(*r), ops));
             }
+            self.work.built = built;
+            self.work.entry = entry;
             passes.push(PassPlan {
                 target: PassTarget::Canvas,
                 to_canvas: IDENTITY,
@@ -1810,10 +1956,15 @@ impl GpuRenderer {
             passes.push(self.blit_pass());
         }
         self.planned = Some(plan);
-        if passes.is_empty() && self.masks.is_empty() {
-            return;
+        // The damage's list goes back for the next frame's.
+        self.work.rects = rects;
+        if !(passes.is_empty() && self.masks.is_empty()) {
+            self.submit(&passes, None);
         }
-        self.submit(&passes, None);
+        let mut work = std::mem::take(&mut self.work);
+        work.recycle(&mut passes);
+        work.passes = passes;
+        self.work = work;
     }
 
     /// The incremental plan `plan` against one made whole from `scene`
@@ -2052,10 +2203,13 @@ impl GpuRenderer {
             };
             let visible = rect_of(viewport);
             built.ops.clear();
+            built.flat.clear();
             let mut passes = self.mask_passes();
             let mut ops = Vec::new();
+            let mut entry = Vec::new();
             for e in plan.root.clone() {
-                for op in self.entry_ops(scene, &plan, e, visible, &mut built, &mut passes, text) {
+                self.entry_ops(scene, &plan, e, visible, &mut built, &mut passes, text, &mut entry);
+                for op in entry.drain(..) {
                     push_op(&mut ops, op);
                 }
             }
@@ -2132,8 +2286,8 @@ impl GpuRenderer {
             .collect()
     }
 
-    /// The draws of canvas or layer entry `e`, where `visible` shows; a
-    /// layer's passes go to `passes` first.
+    /// The draws of canvas or layer entry `e`, where `visible` shows, into
+    /// `into` (emptied first); a layer's passes go to `passes` first.
     #[expect(clippy::too_many_arguments, reason = "an entry and what its draws are built with")]
     fn entry_ops(
         &mut self,
@@ -2144,18 +2298,21 @@ impl GpuRenderer {
         built: &mut Built,
         passes: &mut Vec<PassPlan>,
         text: &mut Glyphs,
-    ) -> Vec<Op> {
+        into: &mut Vec<Op>,
+    ) {
+        into.clear();
         match e {
             Entry::Chunk(i) => {
-                if let Some(ops) = built.ops.get(&i) {
-                    return ops.clone();
+                if let Some(ops) = built.ops.get(&i).and_then(|r| built.flat.get(r.clone())) {
+                    into.extend_from_slice(ops);
+                    return;
                 }
-                let mut ops = Vec::new();
-                self.chunk_ops(scene, plan, i, visible, text, &mut ops);
-                built.ops.insert(i, ops.clone());
-                ops
+                self.chunk_ops(scene, plan, i, visible, text, into);
+                let at = built.flat.len();
+                built.flat.extend_from_slice(into);
+                built.ops.insert(i, at..built.flat.len());
             }
-            Entry::Layer(l) => self.layer_op(scene, plan, l, built, passes, text).into_iter().collect(),
+            Entry::Layer(l) => into.extend(self.layer_op(scene, plan, l, built, passes, text)),
         }
     }
 
@@ -2176,7 +2333,7 @@ impl GpuRenderer {
         // Not drawn twice in a frame, whatever happens below.
         built.composites.insert(l, None);
         let lp = plan.layers.get(&l)?;
-        let (content, region, entries) = (lp.content, lp.region, lp.entries.clone());
+        let (content, region, entries) = (lp.content, lp.region, &lp.entries);
         let size = round_layer((region.width, region.height));
         let frame = self.frame;
         let kept = self
@@ -2189,11 +2346,11 @@ impl GpuRenderer {
             self.drawn.layers_kept = self.drawn.layers_kept.saturating_add(1);
         } else {
             let visible = rect_of(region);
-            let mut ops = Vec::new();
+            let mut ops = self.work.ops();
             // Each entry once, its draws straight into the layer's (a layer
             // of thousands of chunks redrawn makes no list for each).
             let mut inner = Built::default();
-            for e in entries {
+            for &e in entries {
                 match e {
                     Entry::Chunk(i) => self.chunk_ops(scene, plan, i, visible, text, &mut ops),
                     Entry::Layer(c) => {
@@ -2226,7 +2383,11 @@ impl GpuRenderer {
                 origin: (region.x, region.y),
                 size,
                 clear: Some(wgpu::Color::TRANSPARENT),
-                parts: vec![(None, ops)],
+                parts: {
+                    let mut parts = self.work.parts();
+                    parts.push((None, ops));
+                    parts
+                },
             });
             self.drawn.layers = self.drawn.layers.saturating_add(1);
         }
@@ -2257,7 +2418,8 @@ impl GpuRenderer {
 
     /// The canvas's background over `size`.
     fn background_op(&mut self, color: Color, size: (u32, u32)) -> Op {
-        let mut words = Vec::new();
+        let mut words = std::mem::take(&mut self.work.words);
+        words.clear();
         record::Solid {
             slot: 0,
             color: rgba(color),
@@ -2273,6 +2435,7 @@ impl GpuRenderer {
         }
         .push(&mut words);
         let at = self.transient_record(&words).unwrap_or(0);
+        self.work.words = words;
         Op::Quads {
             extra: Extra::None,
             instances: at..at.saturating_add(1),
@@ -2414,6 +2577,15 @@ impl GpuRenderer {
         }
     }
 
+    /// The path `key` stands for (a box's, [`Self::matrix_ops`]): the one
+    /// made last for it while it is kept ([`SHAPE_FRAMES`]), else `build`'s.
+    fn shape_path(&mut self, key: ShapeKey, build: impl FnOnce() -> Path) -> Path {
+        let frame = self.frame;
+        let kept = self.shape_paths.entry(key).or_insert_with(|| (build(), frame));
+        kept.1 = frame;
+        kept.0.clone()
+    }
+
     /// The path-and-curve clip entry of clip `id`'s walk, for target
     /// `target` (a layer's effect, 0 for the canvas): the clip tree's
     /// entry mapped from the target's space rather than the canvas's, its
@@ -2504,13 +2676,21 @@ impl GpuRenderer {
             bottom_right: r.bottom_right * s,
             bottom_left: r.bottom_left * s,
         };
+        // A box as a path, the one made for the same box lately (a box
+        // under a turn that moves is drawn so every frame).
+        let rounded = |me: &mut Self, b: Bounds, r: Corners| {
+            let b = phys_bounds(b);
+            let r = scaled(r);
+            let key = ShapeKey::Rounded(contour_key(b, r));
+            me.shape_path(key, || Path::rounded_rect(b, r).build())
+        };
         match item {
             Item::Rect { bounds, color } => {
-                let path = Path::rounded_rect(phys_bounds(*bounds), Corners::default()).build();
+                let path = rounded(self, *bounds, Corners::default());
                 self.push_path(ops, &path, &fill(*color), g, visible, device, local, alpha);
             }
             Item::RoundedRect { bounds, radius, color } => {
-                let path = Path::rounded_rect(phys_bounds(*bounds), scaled(*radius)).build();
+                let path = rounded(self, *bounds, *radius);
                 self.push_path(ops, &path, &fill(*color), g, visible, device, local, alpha);
             }
             Item::Band {
@@ -2520,13 +2700,10 @@ impl GpuRenderer {
                 inner_radius,
                 color,
             } => {
-                let path = Path::band(
-                    phys_bounds(*outer),
-                    scaled(*outer_radius),
-                    phys_bounds(*inner),
-                    scaled(*inner_radius),
-                )
-                .build();
+                let (o, ro) = (phys_bounds(*outer), scaled(*outer_radius));
+                let (i, ri) = (phys_bounds(*inner), scaled(*inner_radius));
+                let key = ShapeKey::Band(contour_key(o, ro), contour_key(i, ri));
+                let path = self.shape_path(key, || Path::band(o, ro, i, ri).build());
                 self.push_path(ops, &path, &fill(*color), g, visible, device, local, alpha);
             }
             Item::Superellipse {
@@ -2537,14 +2714,10 @@ impl GpuRenderer {
                 k,
                 color,
             } => {
-                let path = Path::superellipse_band(
-                    phys_bounds(*outer),
-                    scaled(*outer_radius),
-                    phys_bounds(*inner),
-                    scaled(*inner_radius),
-                    *k,
-                )
-                .build();
+                let (o, ro) = (phys_bounds(*outer), scaled(*outer_radius));
+                let (i, ri) = (phys_bounds(*inner), scaled(*inner_radius));
+                let key = ShapeKey::Superellipse(contour_key(o, ro), contour_key(i, ri), k.to_bits());
+                let path = self.shape_path(key, || Path::superellipse_band(o, ro, i, ri, *k).build());
                 self.push_path(ops, &path, &fill(*color), g, visible, device, local, alpha);
             }
             Item::Gradient {
@@ -2552,7 +2725,7 @@ impl GpuRenderer {
                 radius,
                 gradient,
             } => {
-                let path = Path::rounded_rect(phys_bounds(*bounds), scaled(*radius)).build();
+                let path = rounded(self, *bounds, *radius);
                 // The gradient's line in the path's (physical) space.
                 let paint = match gradient {
                     Gradient::Linear { start, end, stops } => Gradient::Linear {
@@ -2696,7 +2869,7 @@ impl GpuRenderer {
                 total = total.saturating_sub(l.texture.bytes());
             }
         }
-        for slot in std::mem::take(&mut self.transient_slots) {
+        for slot in self.transient_slots.drain(..) {
             self.slots.give(slot);
         }
     }
@@ -2709,27 +2882,32 @@ impl GpuRenderer {
         bytes = bytes
             .saturating_add(self.records.upload(device, queue))
             .saturating_add(self.index.upload(device, queue));
-        let pclips = super::floats_to_bytes(&self.fr.pclips);
-        bytes = bytes.saturating_add(self.pclips.update(device, queue, &pclips));
+        // Each table's bytes into one buffer kept across frames.
+        let mut floats = std::mem::take(&mut self.work.bytes);
+        floats_into(&self.fr.pclips, &mut floats);
+        bytes = bytes.saturating_add(self.pclips.update(device, queue, &floats));
         let stops: &[f32] = if self.fr.stops.is_empty() {
             &[0.0; 8]
         } else {
             &self.fr.stops
         };
-        bytes = bytes.saturating_add(self.stops.update(device, queue, &super::floats_to_bytes(stops)));
+        floats_into(stops, &mut floats);
+        bytes = bytes.saturating_add(self.stops.update(device, queue, &floats));
         let slugs: &[f32] = if self.fr.slugs.is_empty() {
             &[0.0; 4]
         } else {
             &self.fr.slugs
         };
-        bytes = bytes.saturating_add(
-            self.slug_instances
-                .update(device, queue, &super::floats_to_bytes(slugs)),
-        );
+        floats_into(slugs, &mut floats);
+        bytes = bytes.saturating_add(self.slug_instances.update(device, queue, &floats));
+        self.work.bytes = floats;
         let stride = usize::try_from(self.uniform_stride).unwrap_or(256);
-        let mut globals = Vec::new();
+        let mut globals = std::mem::take(&mut self.work.globals);
+        globals.clear();
         let mut block = |size: (u32, u32), origin: (i32, i32), to_canvas: [f32; 6], stop: u32| {
-            let mut b = vec![0_u8; stride];
+            let at = globals.len();
+            globals.resize(at.saturating_add(stride), 0);
+            let b = globals.get_mut(at..).unwrap_or_default();
             let [a, b_, c, d, e, f] = to_canvas;
             let block = super::contract::Globals {
                 size: [crate::convert::u32_to_f32(size.0), crate::convert::u32_to_f32(size.1)],
@@ -2746,7 +2924,6 @@ impl GpuRenderer {
             for (d, v) in b.iter_mut().zip(bytemuck::bytes_of(&block)) {
                 *d = *v;
             }
-            globals.extend(b);
         };
         for pass in passes {
             block(pass.size, pass.origin, pass.to_canvas, pass.stop);
@@ -2757,8 +2934,10 @@ impl GpuRenderer {
         if globals != self.globals_shown {
             self.globals.write(device, queue, &globals);
             bytes = bytes.saturating_add(u64::try_from(globals.len()).unwrap_or(0));
-            self.globals_shown = globals;
+            // What was shown is the buffer the next frame lays out into.
+            std::mem::swap(&mut self.globals_shown, &mut globals);
         }
+        self.work.globals = globals;
         bytes = bytes.saturating_add(self.paths.upload(&self.device, &self.queue));
         bytes = bytes.saturating_add(self.prepare_reads());
         self.refresh_bind_groups();
@@ -2770,8 +2949,10 @@ impl GpuRenderer {
         } else {
             None
         };
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("gui frame"),
+        let mut encoder = super::foreign(|| {
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gui frame"),
+            })
         });
         self.paths.flush(&mut encoder);
         if let Some(c) = &self.bind_groups.compute
@@ -2821,7 +3002,7 @@ impl GpuRenderer {
         } else {
             &self.pipelines.slug_banded
         };
-        let external_view = external.map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
+        let external_view = external.map(|t| super::foreign(|| t.create_view(&wgpu::TextureViewDescriptor::default())));
         for (i, pass) in passes.iter().enumerate() {
             let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
             let target = match pass.target {
@@ -2858,28 +3039,30 @@ impl GpuRenderer {
                 .filter(|o| matches!(o, Op::Read(_)))
                 .count();
             let begin = |encoder: &mut wgpu::CommandEncoder, load: wgpu::LoadOp<wgpu::Color>, part: usize| {
-                encoder
-                    .begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("gui pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: target,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        timestamp_writes: stamps.filter(|_| part == 0 || part == reads).map(|(set, at)| {
-                            wgpu::RenderPassTimestampWrites {
-                                query_set: set,
-                                beginning_of_pass_write_index: (part == 0).then_some(at),
-                                end_of_pass_write_index: (part == reads).then(|| at.saturating_add(1)),
-                            }
-                        }),
-                        ..Default::default()
-                    })
-                    .forget_lifetime()
+                super::foreign(|| {
+                    encoder
+                        .begin_render_pass(&wgpu::RenderPassDescriptor {
+                            label: Some("gui pass"),
+                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                view: target,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })],
+                            timestamp_writes: stamps.filter(|_| part == 0 || part == reads).map(|(set, at)| {
+                                wgpu::RenderPassTimestampWrites {
+                                    query_set: set,
+                                    beginning_of_pass_write_index: (part == 0).then_some(at),
+                                    end_of_pass_write_index: (part == reads).then(|| at.saturating_add(1)),
+                                }
+                            }),
+                            ..Default::default()
+                        })
+                        .forget_lifetime()
+                })
             };
             let mut part = 0_usize;
             let mut rp = Some(begin(&mut encoder, load, part));
@@ -2888,11 +3071,14 @@ impl GpuRenderer {
                     // Pixel for pixel, the canvas's size at most: the
                     // rest of a larger surface is the pass's clear.
                     let (sw, sh) = self.window.as_ref().map_or(c.size, |w| w.size());
-                    rp.set_scissor_rect(0, 0, c.size.0.min(sw), c.size.1.min(sh));
-                    rp.set_pipeline(&self.pipelines.blit);
-                    rp.set_bind_group(0, &c.blit, &[]);
-                    rp.draw(0..3, 0..1);
+                    super::foreign(|| {
+                        rp.set_scissor_rect(0, 0, c.size.0.min(sw), c.size.1.min(sh));
+                        rp.set_pipeline(&self.pipelines.blit);
+                        rp.set_bind_group(0, &c.blit, &[]);
+                        rp.draw(0..3, 0..1);
+                    });
                 }
+                super::foreign(|| drop(rp.take()));
                 continue;
             }
             // An overlay over a surface not the canvas's size (a resize the
@@ -2911,8 +3097,10 @@ impl GpuRenderer {
                     crate::convert::u32_to_f32(pass.size.0),
                     crate::convert::u32_to_f32(pass.size.1),
                 );
-                rp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
-                rp.set_scissor_rect(0, 0, drawn.0, drawn.1);
+                super::foreign(|| {
+                    rp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                    rp.set_scissor_rect(0, 0, drawn.0, drawn.1);
+                });
             }
             let offset = pass_offset(i);
             for (scissor, ops) in &pass.parts {
@@ -2937,7 +3125,7 @@ impl GpuRenderer {
                     }
                     clipped = Some((x, y, sw, sh));
                     if let Some(rp) = rp.as_mut() {
-                        rp.set_scissor_rect(x, y, sw, sh);
+                        super::foreign(|| rp.set_scissor_rect(x, y, sw, sh));
                     }
                 }
                 // Which pipeline is bound: switched only when the next draw needs another.
@@ -2948,32 +3136,41 @@ impl GpuRenderer {
                         // The pass ends (its draws are what is below), the
                         // read is copied and blurred, and it goes on over
                         // what it drew.
-                        drop(rp.take());
+                        super::foreign(|| drop(rp.take()));
                         if let Some(source) = source {
                             self.encode_read(&mut encoder, source, *k, pass.origin, pass.size, *scissor);
                         }
                         part = part.saturating_add(1);
                         let mut again = begin(&mut encoder, wgpu::LoadOp::Load, part);
-                        if fitted {
-                            let (w, h) = (
-                                crate::convert::u32_to_f32(pass.size.0),
-                                crate::convert::u32_to_f32(pass.size.1),
-                            );
-                            again.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
-                            again.set_scissor_rect(0, 0, drawn.0, drawn.1);
-                        }
-                        if let Some((x, y, w, h)) = clipped {
-                            again.set_scissor_rect(x, y, w, h);
-                        }
+                        super::foreign(|| {
+                            if fitted {
+                                let (w, h) = (
+                                    crate::convert::u32_to_f32(pass.size.0),
+                                    crate::convert::u32_to_f32(pass.size.1),
+                                );
+                                again.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                                again.set_scissor_rect(0, 0, drawn.0, drawn.1);
+                            }
+                            if let Some((x, y, w, h)) = clipped {
+                                again.set_scissor_rect(x, y, w, h);
+                            }
+                        });
                         rp = Some(again);
                         bound = None;
                         extra_bound = None;
                         continue;
                     }
                     let Some(rp) = rp.as_mut() else { continue };
-                    match d {
+                    if let Op::Data(d) = d {
+                        self.data.replay(rp, *d, offset);
+                        bound = None;
+                        extra_bound = None;
+                        continue;
+                    }
+                    // Lookups and draws into wgpu's pass alone.
+                    super::foreign(|| match d {
                         Op::Quads { extra, instances } => {
-                            let Some(g) = &self.bind_groups.quad else { continue };
+                            let Some(g) = &self.bind_groups.quad else { return };
                             if bound != Some(0) {
                                 rp.set_pipeline(&self.pipelines.quad);
                                 rp.set_bind_group(0, &g.group, &[offset]);
@@ -3002,7 +3199,7 @@ impl GpuRenderer {
                             rp.draw(0..4, instances.clone());
                         }
                         Op::Path(instances) => {
-                            let Some(g) = &self.bind_groups.path else { continue };
+                            let Some(g) = &self.bind_groups.path else { return };
                             if bound != Some(1) {
                                 rp.set_pipeline(&self.pipelines.path);
                                 rp.set_bind_group(0, &g.group, &[offset]);
@@ -3011,7 +3208,7 @@ impl GpuRenderer {
                             rp.draw(0..4, instances.clone());
                         }
                         Op::Slug(instances) => {
-                            let Some(g) = &self.bind_groups.slug else { continue };
+                            let Some(g) = &self.bind_groups.slug else { return };
                             if bound != Some(2) {
                                 rp.set_pipeline(slug);
                                 rp.set_bind_group(0, &g.group, &[offset]);
@@ -3020,7 +3217,7 @@ impl GpuRenderer {
                             rp.draw(0..4, instances.clone());
                         }
                         Op::Fill(instance) => {
-                            let Some(g) = &self.bind_groups.quad else { continue };
+                            let Some(g) = &self.bind_groups.quad else { return };
                             rp.set_pipeline(&self.pipelines.fill);
                             rp.set_bind_group(0, &g.group, &[offset]);
                             rp.set_bind_group(1, &self.blank.bind, &[]);
@@ -3028,19 +3225,16 @@ impl GpuRenderer {
                             bound = None;
                             extra_bound = None;
                         }
-                        Op::Data(d) => {
-                            self.data.replay(rp, *d, offset);
-                            bound = None;
-                            extra_bound = None;
-                        }
-                        Op::Read(_) => {}
-                    }
+                        Op::Data(_) | Op::Read(_) => {}
+                    });
                 }
             }
+            // The pass ends where wgpu records it.
+            super::foreign(|| drop(rp.take()));
         }
         self.data.finish(&mut encoder);
         let uploads = self.data.store.take_uploads();
-        self.queue.submit(uploads.into_iter().chain([encoder.finish()]));
+        super::foreign(|| self.queue.submit(uploads.into_iter().chain([encoder.finish()])));
         self.data.after_submit(&self.queue);
         if passes.iter().any(|p| matches!(p.target, PassTarget::Blit))
             && let Some(w) = self.window.as_mut()
@@ -3078,14 +3272,17 @@ impl GpuRenderer {
         let p = &self.paths;
         let mut made = 0_u64;
         let fresh =
-            |slot: &mut Option<super::Cached>, key: Vec<u64>, make: &dyn Fn() -> wgpu::BindGroup, made: &mut u64| {
+            |slot: &mut Option<super::Cached>, key: &[u64], make: &dyn Fn() -> wgpu::BindGroup, made: &mut u64| {
                 if slot.as_ref().is_some_and(|c| c.key == key) {
                     return;
                 }
                 *made = made.saturating_add(1);
-                *slot = Some(super::Cached { key, group: make() });
+                *slot = Some(super::Cached {
+                    key: key.to_vec(),
+                    group: make(),
+                });
             };
-        let quad_key = vec![
+        let quad_key = [
             self.globals.generation,
             self.records.generation,
             self.index.generation,
@@ -3095,7 +3292,7 @@ impl GpuRenderer {
         ];
         fresh(
             &mut self.bind_groups.quad,
-            quad_key,
+            &quad_key,
             &|| {
                 self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("gui quads"),
@@ -3126,7 +3323,7 @@ impl GpuRenderer {
             },
             &mut made,
         );
-        let path_key = vec![
+        let path_key = [
             self.globals.generation,
             p.jobs.generation,
             p.draws.generation,
@@ -3138,7 +3335,7 @@ impl GpuRenderer {
         ];
         fresh(
             &mut self.bind_groups.path,
-            path_key,
+            &path_key,
             &|| {
                 self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("gui paths"),
@@ -3157,7 +3354,7 @@ impl GpuRenderer {
             },
             &mut made,
         );
-        let compute_key = vec![
+        let compute_key = [
             p.params.generation,
             p.curves.generation,
             p.work.generation,
@@ -3171,7 +3368,7 @@ impl GpuRenderer {
         ];
         fresh(
             &mut self.bind_groups.compute,
-            compute_key,
+            &compute_key,
             &|| {
                 self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("gui path passes"),
@@ -3192,7 +3389,7 @@ impl GpuRenderer {
             },
             &mut made,
         );
-        let slug_key = vec![
+        let slug_key = [
             self.globals.generation,
             self.slug_instances.generation,
             self.slugs.blobs.generation,
@@ -3200,7 +3397,7 @@ impl GpuRenderer {
         ];
         fresh(
             &mut self.bind_groups.slug,
-            slug_key,
+            &slug_key,
             &|| {
                 self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("gui curve text"),

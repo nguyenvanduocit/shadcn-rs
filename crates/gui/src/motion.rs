@@ -1767,7 +1767,9 @@ impl Curves {
 
 /// The value a property takes at `progress` of keyframes `frames`, each
 /// segment eased by `easing`; ends no keyframe sets take `own`. `None` when
-/// no keyframe sets it.
+/// no keyframe sets it. Walked in place, never collected: the compositor
+/// evaluates it for every moving node at every frame (ENGINE-COMMIT, a
+/// steady animated frame allocates nothing).
 fn keyframed<T: Mix>(
     frames: &[Keyframe],
     get: impl Fn(&Pose) -> Option<T>,
@@ -1775,20 +1777,28 @@ fn keyframed<T: Mix>(
     progress: f32,
     easing: Easing,
 ) -> Option<T> {
-    let mut points: Vec<(f32, T)> = frames.iter().filter_map(|k| get(&k.pose).map(|v| (k.at, v))).collect();
-    let (first, last) = (points.first()?.0, points.last()?.0);
-    if first > 0.0 {
-        points.insert(0, (0.0, own.clone()));
+    let set = || frames.iter().filter_map(|k| get(&k.pose).map(|v| (k.at, v)));
+    let (first, last) = (set().next()?, set().last()?);
+    let points = (first.0 > 0.0)
+        .then(|| (0.0, own.clone()))
+        .into_iter()
+        .chain(set())
+        .chain((last.0 < 1.0).then_some((1.0, own)));
+    // The first segment whose end `progress` reaches, else the last one.
+    let mut before: Option<(f32, T)> = None;
+    let mut segment = None;
+    for b in points {
+        if let Some(a) = before.take() {
+            let reached = progress <= b.0;
+            segment = Some((a, b.clone()));
+            if reached {
+                break;
+            }
+        }
+        before = Some(b);
     }
-    if last < 1.0 {
-        points.push((1.0, own));
-    }
-    let segment = points
-        .windows(2)
-        .find(|w| matches!(w, [_, b] if progress <= b.0))
-        .or_else(|| points.windows(2).last())?;
-    let [(from_at, from), (to_at, to)] = segment else {
-        return points.first().map(|(_, v)| v.clone());
+    let Some(((from_at, from), (to_at, to))) = segment else {
+        return Some(first.1);
     };
     let span = to_at - from_at;
     let local = if span > 0.0 {
@@ -1796,7 +1806,7 @@ fn keyframed<T: Mix>(
     } else {
         1.0
     };
-    Some(from.mix(to, easing.at(local)))
+    Some(from.mix(&to, easing.at(local)))
 }
 
 /// Whether `root` has a node at `path`.

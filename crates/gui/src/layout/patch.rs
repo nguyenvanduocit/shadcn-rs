@@ -560,9 +560,30 @@ impl LayoutTree {
                 .and_then(|e| e.layers.get(k))
                 .is_none_or(|h| h.placement != Positioning::InFlow)
             {
-                Self::declare(pass, declarer, k, d, path.child(kid.seg(i)), mine);
+                let at = self.layer_path(declarer, k, path, kid.seg(i));
+                Self::declare(pass, declarer, k, d, at, mine);
             }
         }
+    }
+
+    /// The path of the `held`-th layer of slot `declarer`, under `path` at
+    /// `seg`: the one it was last declared at while that is the same, else
+    /// made and kept for the next pass.
+    fn layer_path(&mut self, declarer: u32, held: usize, path: &NodePath, seg: PathSeg) -> NodePath {
+        let Some(h) = self.extra_mut(declarer).and_then(|e| e.layers.get_mut(held)) else {
+            return path.child(seg);
+        };
+        if let Some(kept) = h.path.as_ref()
+            && kept
+                .0
+                .split_last()
+                .is_some_and(|(last, up)| *last == seg && *up == *path.0)
+        {
+            return kept.clone();
+        }
+        let made = path.child(seg);
+        h.path = Some(made.clone());
+        made
     }
 
     fn patch_unplaced_layers(&mut self, pass: &mut Pass<'_>, declarer: u32, kids: &[Element], mine: &Inherit) {
@@ -688,6 +709,7 @@ impl LayoutTree {
                         node,
                         unbuilt: None,
                         memo: None,
+                        path: None,
                         opened: 0,
                     }
                 }

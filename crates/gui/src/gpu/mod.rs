@@ -86,6 +86,42 @@ const MAX_LCD_PPEM: f32 = 48.0;
 const MAX_ATLAS_PPEM: f32 = 128.0;
 use self::contract::GLOBALS;
 
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    /// What calls into wgpu allocated on this thread (tests): a frame's
+    /// commit allocates what wgpu does to encode and submit it, which the
+    /// renderer cannot keep, apart from what the renderer itself does,
+    /// which a steady frame keeps at none (ENGINE-COMMIT).
+    [Shared("a test's count of allocations made inside wgpu, read as a difference; no frame reads it")]
+    static FOREIGN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `f`, a call into wgpu and nothing of the renderer's: what it allocates
+/// is wgpu's, counted apart in tests ([`wgpu_allocations`]).
+#[inline]
+pub(crate) fn foreign<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(any(test, feature = "testing"))]
+    {
+        let (out, made) = crate::heap::measure(f);
+        if let Some(made) = made {
+            FOREIGN.with(|n| n.set(n.get().saturating_add(made.allocations)));
+        }
+        out
+    }
+    #[cfg(not(any(test, feature = "testing")))]
+    f()
+}
+
+/// The allocations calls into wgpu made on this thread so far (tests,
+/// with the counting allocator): a frame's commit, less what these grew by
+/// over it, is what the renderer and the compositor allocated themselves.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+#[must_use]
+pub fn wgpu_allocations() -> u64 {
+    FOREIGN.with(std::cell::Cell::get)
+}
+
 /// How to make a renderer again on a new device, off the thread that
 /// draws ([`GpuRenderer::remake`]).
 pub(crate) struct Remake {
@@ -714,6 +750,11 @@ pub struct GpuRenderer {
     globals: Scratch,
     /// The globals as last written.
     globals_shown: Vec<u8>,
+    /// What a frame is planned, passed and uploaded in, kept for its room.
+    work: frame::FrameWork,
+    /// Boxes drawn as paths (under a turn), by their geometry, and the
+    /// frame each was last drawn in.
+    shape_paths: foldhash::HashMap<frame::ShapeKey, (Path, u64)>,
     /// Bytes between two passes' globals (the adapter's uniform alignment).
     uniform_stride: u64,
     /// Data chunks (ADR-0018): their kinds, GPU state and data.
@@ -1324,6 +1365,8 @@ impl GpuRenderer {
             slug_instances: Scratch::new(&device, "gui curve glyphs", storage_usage, 1 << 12),
             globals: Scratch::new(&device, "gui globals", wgpu::BufferUsages::UNIFORM, 256 * 16),
             globals_shown: Vec::new(),
+            work: frame::FrameWork::default(),
+            shape_paths: foldhash::HashMap::default(),
             uniform_stride: u64::from(limits.min_uniform_buffer_offset_alignment).max(GLOBALS),
             data: crate::chunk::runtime::Runtime::new(
                 &device,
@@ -1787,7 +1830,7 @@ impl GpuRenderer {
     pub fn draw_and_wait(&mut self, scene: &Scene, changed: &Changed, text: &mut Glyphs) {
         self.render(scene, changed, text);
         let asked = std::time::Instant::now();
-        drop(self.device.poll(wgpu::PollType::wait_indefinitely()));
+        drop(foreign(|| self.device.poll(wgpu::PollType::wait_indefinitely())));
         self.drawn.gpu_wait = asked.elapsed();
     }
 
@@ -1865,6 +1908,9 @@ impl Renderer for GpuRenderer {
         }
         self.images.end_frame();
         self.paths.end_frame();
+        let frame = self.frame;
+        self.shape_paths
+            .retain(|_, (_, used)| frame.saturating_sub(*used) < frame::SHAPE_FRAMES);
         self.slugs.end_frame();
         self.end_kept();
         self.end_layers();
@@ -2035,10 +2081,6 @@ fn texture(
 /// What names an image on the GPU: the address of its pixels.
 fn image_key(source: &ImageSource) -> usize {
     Arc::as_ptr(&source.0).addr()
-}
-
-fn floats_to_bytes(floats: &[f32]) -> Vec<u8> {
-    floats.iter().flat_map(|f| f.to_ne_bytes()).collect()
 }
 
 /// Whether glyph `key` is drawn as curves: above the atlas's largest size,

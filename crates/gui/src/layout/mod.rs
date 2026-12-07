@@ -654,6 +654,10 @@ struct HeldLayer {
     /// The unbuilt content last inspected for offstage exit roots.
     unbuilt: Option<Element>,
     memo: Option<LayerMemo>,
+    /// Where its root goes, as the last pass declared it (its declarer's
+    /// path and its segment): handed on again while those stay, so a pass
+    /// that declares it allocates no path (issue 188).
+    path: Option<NodePath>,
     /// When it opened, as [`LayoutTree::opened`] counts: layers paint in
     /// opening order (ADR-0024). Zero: not opened yet.
     opened: u64,
@@ -841,6 +845,10 @@ pub struct LayoutTree {
     /// list this pass fills, kept so it allocates nothing.
     layer_ids: Vec<NodeId>,
     layer_ids_now: Vec<NodeId>,
+    /// The layers a pass has found declared and not laid out yet, kept
+    /// between passes for its memory alone (issue 188): empty outside a
+    /// pass, and emptied as one starts.
+    layer_todo: std::collections::VecDeque<LayerTodo>,
     /// The lists a node's children move into as one is hidden or shown
     /// ([`LayoutTree::rehome`]), swapped with the node's: kept so moving
     /// allocates nothing once they have grown.
@@ -1070,6 +1078,7 @@ impl LayoutTree {
             relocation_from: None,
             layer_ids: Vec::new(),
             layer_ids_now: Vec::new(),
+            layer_todo: std::collections::VecDeque::new(),
             spare_homes: (Vec::new(), Vec::new()),
             joining: Vec::new(),
             measured_due: crate::engine::WorldRefCell::new("a layout tree's measure hooks due", Vec::new()),

@@ -179,8 +179,10 @@ impl Timing {
         for set in &mut self.sets {
             if set.state == State::Waiting && set.done.load(Ordering::Acquire) {
                 let n = set.queries;
-                encoder.resolve_query_set(&set.query, 0..n, &set.resolve, 0);
-                encoder.copy_buffer_to_buffer(&set.resolve, 0, &set.read, 0, u64::from(n).saturating_mul(8));
+                crate::gpu::foreign(|| {
+                    encoder.resolve_query_set(&set.query, 0..n, &set.resolve, 0);
+                    encoder.copy_buffer_to_buffer(&set.resolve, 0, &set.read, 0, u64::from(n).saturating_mul(8));
+                });
                 set.state = State::Resolving;
             }
         }
@@ -202,19 +204,21 @@ impl Timing {
                 State::Written => {
                     set.done.store(false, Ordering::Release);
                     let done = Arc::clone(&set.done);
-                    queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+                    crate::gpu::foreign(|| queue.on_submitted_work_done(move || done.store(true, Ordering::Release)));
                     set.state = State::Waiting;
                 }
                 State::Resolving => {
                     let mapped = Arc::clone(&set.mapped);
-                    set.read.slice(0..u64::from(set.queries).saturating_mul(8)).map_async(
-                        wgpu::MapMode::Read,
-                        move |r| {
-                            if r.is_ok() {
-                                mapped.store(true, Ordering::Release);
-                            }
-                        },
-                    );
+                    crate::gpu::foreign(|| {
+                        set.read.slice(0..u64::from(set.queries).saturating_mul(8)).map_async(
+                            wgpu::MapMode::Read,
+                            move |r| {
+                                if r.is_ok() {
+                                    mapped.store(true, Ordering::Release);
+                                }
+                            },
+                        );
+                    });
                     set.state = State::Mapping;
                 }
                 State::Free | State::Waiting | State::Mapping => {}
@@ -231,7 +235,7 @@ impl Timing {
         {
             return;
         }
-        device.poll(wgpu::PollType::Poll).ok();
+        crate::gpu::foreign(|| device.poll(wgpu::PollType::Poll).ok());
         let period = f64::from(self.period);
         let time = |ticks: u64| {
             let ns = crate::convert::u64_to_f64(ticks) * period;
@@ -242,13 +246,12 @@ impl Timing {
                 continue;
             }
             let bytes = u64::from(set.queries).saturating_mul(8);
-            let measured = set
-                .read
-                .slice(0..bytes)
-                .get_mapped_range()
-                .ok()
-                .map(|view| sum(bytemuck::cast_slice(&view), &set.tags));
-            set.read.unmap();
+            let view = crate::gpu::foreign(|| set.read.slice(0..bytes).get_mapped_range().ok());
+            let measured = view.as_ref().map(|view| sum(bytemuck::cast_slice(view), &set.tags));
+            crate::gpu::foreign(|| {
+                drop(view);
+                set.read.unmap();
+            });
             set.mapped.store(false, Ordering::Release);
             set.state = State::Free;
             set.queries = 0;

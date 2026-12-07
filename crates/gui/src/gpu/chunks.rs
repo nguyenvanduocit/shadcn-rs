@@ -785,10 +785,11 @@ impl GpuRenderer {
                 self.index.release(i);
             }
         }
-        for r in std::mem::take(&mut self.transient) {
+        // Emptied in place: the next frame's go into the same lists.
+        for r in self.transient.drain(..) {
             self.records.release(r);
         }
-        for i in std::mem::take(&mut self.transient_index) {
+        for i in self.transient_index.drain(..) {
             self.index.release(i);
         }
         if any {

@@ -198,6 +198,34 @@ pub struct Painter {
     recording: Vec<Item>,
     recording_peak: usize,
     recording_wide: u32,
+    /// Scratch kept across whole records (issue 249), as GPUI keeps last
+    /// frame's buffers: the chunk list and property trees of the scene the
+    /// last whole record replaced, emptied, which the next whole record
+    /// fills; and the compositor's tables as [`Self::tables`] makes them,
+    /// compared with those kept. Each is by place within one record only,
+    /// emptied before it is filled.
+    spare_chunks: Vec<Chunk>,
+    spare_props: Option<Properties>,
+    tables_work: TablesWork,
+}
+
+/// What [`Painter::tables`] makes the tables in, kept for its room.
+#[derive(Default)]
+struct TablesWork {
+    scrollers: Vec<ScrollNode>,
+    hits: Vec<Hit>,
+    moving: Vec<MovingNode>,
+    /// Per frame node: the scroll container it is in, whether a wheel
+    /// handler is on it or an ancestor below that container, and the
+    /// component instance whose output it is.
+    scroller_of: Vec<Option<u32>>,
+    wheel_below: Vec<bool>,
+    instance_of: Vec<Option<crate::reactive::OwnerId>>,
+    /// The moving nodes whose two resting grids differ, by frame node, in
+    /// frame order (so a search finds one), with their place in `moving`.
+    grids: Vec<(usize, (usize, GridChange))>,
+    /// The drawings hit-tested, in frame order, then by key.
+    drawings: Vec<(NodeKey, crate::compositor::ShownDrawing)>,
 }
 
 /// How many empty displays are kept to record into at least: what a burst
@@ -584,10 +612,12 @@ fn key(id: NodeId, role: Role) -> u64 {
     h.finish()
 }
 
-/// Where each node's subtree ends in the frame (one past its last node).
-fn subtree_ends(frame: &Frame) -> Vec<usize> {
+/// Where each node's subtree ends in the frame (one past its last node),
+/// written into `ends`.
+fn subtree_ends(frame: &Frame, ends: &mut Vec<usize>) {
     let n = frame.nodes.len();
-    let mut ends: Vec<usize> = (1..=n).collect();
+    ends.clear();
+    ends.extend(1..=n);
     for i in (0..n).rev() {
         let end = ends.get(i).copied().unwrap_or(i);
         if let Some(p) = frame.nodes.get(i).and_then(|node| node.parent)
@@ -596,7 +626,6 @@ fn subtree_ends(frame: &Frame) -> Vec<usize> {
             *e = (*e).max(end);
         }
     }
-    ends
 }
 
 /// Whether the look paints the same, its opacity, transform, mask and
@@ -1207,9 +1236,32 @@ impl Painter {
         commit: &mut Commit,
     ) {
         let now = self.frame;
-        let mut scene = Scene::new(size, scale, Some(background));
-        let mut props = Properties::default();
-        self.ends = subtree_ends(frame);
+        // Into the buffers of the scene the last whole record replaced.
+        let mut chunks = std::mem::take(&mut self.spare_chunks);
+        chunks.clear();
+        let mut scene = Scene {
+            size,
+            scale,
+            background: Some(background),
+            properties: Properties {
+                transforms: Vec::new(),
+                clips: Vec::new(),
+                effects: Vec::new(),
+            },
+            chunks,
+            compositing: self.compositing.clone(),
+        };
+        let mut props = self.spare_props.take().map_or_else(Properties::default, |mut p| {
+            // As `Properties::default`: the roots alone.
+            p.transforms.clear();
+            p.transforms.push(TransformNode::default());
+            p.clips.clear();
+            p.clips.push(ClipNode::default());
+            p.effects.clear();
+            p.effects.push(EffectNode::default());
+            p
+        });
+        subtree_ends(frame, &mut self.ends);
         let n = frame.nodes.len();
         self.placed.clear();
         self.chunk_of.clear();
@@ -1311,8 +1363,8 @@ impl Painter {
             scale,
             true,
         );
-        let (scrollers, hits, moving) = self.tables(frame, text, scale, generation);
-        self.keep_compositing(scrollers, hits, moving);
+        self.tables(frame, text, scale, generation);
+        self.keep_compositing();
         scene.compositing = self.compositing.clone();
         // What left the frame lets go of its text and ids, and its display
         // is kept to record into.
@@ -1341,7 +1393,14 @@ impl Painter {
         scene.properties = props;
         self.schedule_blink();
         commit.between(&self.scene, &scene);
-        self.scene = scene;
+        let Scene {
+            mut chunks, properties, ..
+        } = std::mem::replace(&mut self.scene, scene);
+        // Emptied now: a display it held goes back to the pool as soon as
+        // the renderer lets go of it.
+        chunks.clear();
+        self.spare_chunks = chunks;
+        self.spare_props = Some(properties);
     }
 
     /// Record in place what `log` says changed since the last record: each
@@ -1431,8 +1490,8 @@ impl Painter {
                 commit.properties.written(props, (t, c, e));
                 let before = self.compositing.clone();
                 if compositing {
-                    let (scrollers, hits, moving) = self.tables(frame, text, scale, generation);
-                    self.keep_compositing(scrollers, hits, moving);
+                    self.tables(frame, text, scale, generation);
+                    self.keep_compositing();
                     self.scene.compositing = self.compositing.clone();
                 } else {
                     for &i in &self.work {
@@ -1707,28 +1766,38 @@ impl Painter {
 
     /// The compositor's tables of the whole frame: scroll containers (with
     /// their thumbs), the boxes it hit-tests, the nodes it moves.
-    fn tables(
-        &mut self,
-        frame: &Frame,
-        text: &mut TextSystem,
-        scale: f32,
-        generation: u64,
-    ) -> (Vec<ScrollNode>, Vec<Hit>, Vec<MovingNode>) {
-        let mut scrollers: Vec<ScrollNode> = Vec::new();
-        let mut hits: Vec<Hit> = Vec::new();
-        let mut moving: Vec<MovingNode> = Vec::new();
-        let mut grids = std::collections::BTreeMap::new();
-        let mut drawings = std::collections::BTreeMap::new();
-        let was = std::mem::take(&mut self.scroll_instances);
+    /// Made into [`Self::tables_work`], which [`Self::keep_compositing`]
+    /// keeps.
+    fn tables(&mut self, frame: &Frame, text: &mut TextSystem, scale: f32, generation: u64) {
+        // Last record's buffers, emptied: nothing of its tables is read.
+        let mut work = std::mem::take(&mut self.tables_work);
+        let TablesWork {
+            scrollers,
+            hits,
+            moving,
+            scroller_of,
+            wheel_below,
+            instance_of,
+            grids,
+            drawings,
+        } = &mut work;
+        scrollers.clear();
+        hits.clear();
+        moving.clear();
+        grids.clear();
+        drawings.clear();
         // The scroll container each node is in, itself when it is one.
-        let mut scroller_of: Vec<Option<u32>> = Vec::with_capacity(frame.nodes.len());
+        scroller_of.clear();
         // Whether a wheel handler is on the node or on an ancestor below
         // its scroll container (the container itself excluded).
-        let mut wheel_below: Vec<bool> = Vec::with_capacity(frame.nodes.len());
+        wheel_below.clear();
         // The component instance whose output each node is in (the nearest
         // marked root above it, itself included): the node's identity, with
         // its path, which a wheel the UI is handed names.
-        let mut instance_of: Vec<Option<crate::reactive::OwnerId>> = Vec::with_capacity(frame.nodes.len());
+        instance_of.clear();
+        let mut was = std::mem::take(&mut self.scroll_instances);
+        std::mem::swap(&mut self.scroll_instances, &mut self.scroll_spare);
+        self.scroll_instances.clear();
         self.hit_rect.clear();
         self.cursor_of.clear();
         std::mem::swap(&mut self.shown_text, &mut self.shown_text_was);
@@ -1741,6 +1810,16 @@ impl Painter {
         self.modal_regions.clear();
         self.modal_regions
             .extend(stack.entries.iter().filter(|e| e.spec.is_modal()).map(|e| e.node));
+        // One entry a node each: sized once for the frame, not doubled up
+        // to it (the shown text's buffer is the other of a pair that swaps,
+        // and may come back smaller than the nodes).
+        let n = frame.nodes.len();
+        self.cursor_of.reserve(n);
+        self.hit_rect.reserve(n);
+        self.shown_text.reserve(n);
+        instance_of.reserve(n);
+        wheel_below.reserve(n);
+        scroller_of.reserve(n);
         for (i, node) in frame.nodes.iter().enumerate() {
             if i == floor && floor > 0 {
                 hits.push(Hit {
@@ -1815,7 +1894,7 @@ impl Painter {
             scroller_of.push(within);
             let takes = frame.takes_pointer(i);
             if takes && let Some(entry) = shown_drawing(node) {
-                drawings.insert(NodeKey::of(node.id), entry);
+                drawings.push((NodeKey::of(node.id), entry));
             }
             self.hit_rect.push(takes.then(|| hit_box(node)));
             // The text its box shows input: the one the last tables had,
@@ -1853,7 +1932,7 @@ impl Painter {
             }
             if let Some(m) = &node.moving {
                 if let Some(grid) = GridChange::of(node, scale) {
-                    grids.insert(i, (moving.len(), grid));
+                    grids.push((i, (moving.len(), grid)));
                 }
                 moving.push(MovingNode {
                     key: NodeKey::of(node.id),
@@ -1868,11 +1947,24 @@ impl Painter {
                 });
             }
         }
-        if *self.compositing.drawings != drawings {
-            self.compositing.drawings = Arc::new(drawings);
+        // By key, one each: the last of a key wins, as an insert does (a
+        // stable sort of the list reversed puts it first).
+        drawings.reverse();
+        drawings.sort_by_key(|(k, _)| *k);
+        drawings.dedup_by_key(|(k, _)| *k);
+        let kept = &self.compositing.drawings;
+        if kept.len() != drawings.len()
+            || !kept
+                .iter()
+                .zip(drawings.iter())
+                .all(|((a, x), (b, y))| a == b && x == y)
+        {
+            self.compositing.drawings = Arc::new(drawings.iter().cloned().collect());
         }
-        self.record_endpoints(frame, &grids, &mut moving, text, scale, generation);
-        (scrollers, hits, moving)
+        was.clear();
+        self.scroll_spare = was;
+        self.record_endpoints(frame, grids, moving, text, scale, generation);
+        self.tables_work = work;
     }
 
     // Only subtrees with incompatible grids need an extra recording. Nested
@@ -1881,14 +1973,14 @@ impl Painter {
     fn record_endpoints(
         &mut self,
         frame: &Frame,
-        grids: &std::collections::BTreeMap<usize, (usize, GridChange)>,
+        grids: &[(usize, (usize, GridChange))],
         moving: &mut [MovingNode],
         text: &mut TextSystem,
         scale: f32,
         generation: u64,
     ) {
         let mut visited = 0;
-        for (&root, &(owner, _)) in grids {
+        for &(root, (owner, _)) in grids {
             let end = self.ends.get(root).copied().unwrap_or(root);
             for i in visited.max(root)..end {
                 let Some(node) = frame.nodes.get(i) else { continue };
@@ -1896,7 +1988,9 @@ impl Painter {
                 let mut deadlines = Vec::new();
                 let mut fixed_snap = true;
                 for a in frame.ancestors(i) {
-                    if let Some((_, grid)) = grids.get(&a) {
+                    if let Ok(k) = grids.binary_search_by_key(&a, |(i, _)| *i)
+                        && let Some((_, (_, grid))) = grids.get(k)
+                    {
                         deadlines.push(*grid);
                     } else if let Some(n) = frame.nodes.get(a) {
                         fixed_snap &= recording_snaps(n);
@@ -1974,27 +2068,30 @@ impl Painter {
     /// their index ([`crate::compositor::TableIndex`]) made again only
     /// when what it indexes changed: a scroller's place or a hit's reach,
     /// not an offset (at the cost of the comparison already made).
-    fn keep_compositing(&mut self, scrollers: Vec<ScrollNode>, hits: Vec<Hit>, moving: Vec<MovingNode>) {
+    fn keep_compositing(&mut self) {
         let c = &mut self.compositing;
+        let work = &mut self.tables_work;
+        let (scrollers, hits) = (&work.scrollers, &work.hits);
         let mut reindex = false;
-        if *c.scrollers != *scrollers {
+        if *c.scrollers != **scrollers {
             reindex |= !c
                 .scrollers
                 .iter()
                 .map(|s| s.instance)
                 .eq(scrollers.iter().map(|s| s.instance));
-            c.scrollers = std::sync::Arc::from(scrollers);
+            c.scrollers = std::sync::Arc::from(scrollers.as_slice());
         }
-        if *c.hits != *hits {
+        if *c.hits != **hits {
             let reach = |h: &Hit| (h.target, h.below_modal);
             reindex |= !c.hits.iter().map(reach).eq(hits.iter().map(reach));
-            c.hits = std::sync::Arc::from(hits);
+            c.hits = std::sync::Arc::from(hits.as_slice());
         }
         if reindex {
             c.index = std::sync::Arc::new(crate::compositor::TableIndex::of(&c.scrollers, &c.hits));
         }
-        if *c.moving != *moving {
-            c.moving = std::sync::Arc::from(moving);
+        // Moved, not copied: a moving node holds its endpoints' lists.
+        if *c.moving != *work.moving {
+            c.moving = std::sync::Arc::from(std::mem::take(&mut work.moving));
         }
         let same = |a: &(u32, Arc<ShownText>), b: &(u32, Arc<ShownText>)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1);
         if c.texts.len() != self.texts.len() || !c.texts.iter().zip(&self.texts).all(|(a, b)| same(a, b)) {

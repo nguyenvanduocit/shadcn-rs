@@ -172,11 +172,13 @@ impl Belt {
             if f.state.load(Ordering::Acquire) == COPIED {
                 f.state.store(MAPPING, Ordering::Release);
                 let state = Arc::clone(&f.state);
-                f.buffer
-                    .slice(0..padded(f.size))
-                    .map_async(wgpu::MapMode::Read, move |r| {
-                        state.store(if r.is_ok() { MAPPED } else { FAILED }, Ordering::Release);
-                    });
+                crate::gpu::foreign(|| {
+                    f.buffer
+                        .slice(0..padded(f.size))
+                        .map_async(wgpu::MapMode::Read, move |r| {
+                            state.store(if r.is_ok() { MAPPED } else { FAILED }, Ordering::Release);
+                        });
+                });
             }
         }
     }
@@ -196,7 +198,7 @@ impl Belt {
         } else {
             wgpu::PollType::Poll
         };
-        device.poll(poll).ok();
+        crate::gpu::foreign(|| device.poll(poll).ok());
         let mut i = 0;
         while let Some(f) = self.flights.get(i) {
             match f.state.load(Ordering::Acquire) {

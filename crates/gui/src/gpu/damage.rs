@@ -62,34 +62,38 @@ impl Rect {
 
 /// `damage` inside `bounds`, merged: sorted by distance from the origin, a
 /// rectangle joins the one before while the union wastes at most [`WASTE`]
-/// pixels; more than [`MOST`] become one.
-pub(crate) fn group(damage: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
-    let mut rects: Vec<Rect> = damage
-        .into_iter()
-        .map(|r| r.intersect(&bounds))
-        .filter(|r| !r.is_empty())
-        .collect();
+/// pixels; more than [`MOST`] become one. Merged in the list it is given,
+/// which it returns (a frame's damage allocates nothing once it has room).
+pub(crate) fn group(mut rects: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
+    for r in &mut rects {
+        *r = r.intersect(&bounds);
+    }
+    rects.retain(|r| !r.is_empty());
     let centre = |r: &Rect| {
         let x = i64::from(r.x0).saturating_add(i64::from(r.x1));
         let y = i64::from(r.y0).saturating_add(i64::from(r.y1));
         x.saturating_mul(x).saturating_add(y.saturating_mul(y))
     };
     rects.sort_by_key(centre);
-    let mut out: Vec<Rect> = Vec::new();
-    for r in rects {
-        match out.last_mut() {
-            Some(last) => {
-                let u = last.union(&r);
-                let waste = u.area().saturating_sub(last.area()).saturating_sub(r.area());
-                if waste <= WASTE {
-                    *last = u;
-                } else {
-                    out.push(r);
-                }
+    // The first `kept` are the merged ones so far.
+    let mut kept = 0_usize;
+    for k in 0..rects.len() {
+        let Some(r) = rects.get(k).copied() else { break };
+        if let Some(last) = kept.checked_sub(1).and_then(|l| rects.get_mut(l)) {
+            let u = last.union(&r);
+            let waste = u.area().saturating_sub(last.area()).saturating_sub(r.area());
+            if waste <= WASTE {
+                *last = u;
+                continue;
             }
-            None => out.push(r),
         }
+        if let Some(slot) = rects.get_mut(kept) {
+            *slot = r;
+        }
+        kept = kept.saturating_add(1);
     }
+    rects.truncate(kept);
+    let out = &mut rects;
     // A merge may now overlap a rectangle merged earlier.
     let mut merged = true;
     while merged {
@@ -110,12 +114,13 @@ pub(crate) fn group(damage: Vec<Rect>, bounds: Rect) -> Vec<Rect> {
             }
         }
     }
-    if out.len() > MOST
-        && let Some(u) = out.iter().copied().reduce(|a, b| a.union(&b))
+    if rects.len() > MOST
+        && let Some(u) = rects.iter().copied().reduce(|a, b| a.union(&b))
     {
-        return vec![u];
+        rects.clear();
+        rects.push(u);
     }
-    out
+    rects
 }
 
 #[cfg(test)]

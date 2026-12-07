@@ -102,6 +102,50 @@ fn bound_tab_target_adds_no_steady_frame_allocations() {
     });
 }
 
+/// Issue 188 (ENGINE-COMMIT): a steady frame with a mounted deferred
+/// surface allocates nothing on the UI thread. The layout pass keeps its
+/// queue of layers to lay out across passes rather than making one per
+/// pass, and a later pass starts it empty: the layer is laid out once a
+/// pass, no stale entry from the pass before (the cold pass checks that
+/// layout against a cold one).
+#[test]
+fn a_steady_frame_with_a_deferred_surface_allocates_nothing() {
+    gui::testing::both_passes(|pass| {
+        let name = gui::NodeRef::new();
+        let open = Signal::new(true);
+        let mut s = Scenario::measuring(
+            move || {
+                let layer = gui::component::show(
+                    move || open.get(),
+                    move || gui::deferred(gui::Positioning::Fill, div().child(text("in a layer"))).tab_after(name),
+                );
+                div().child(div().node_ref(name)).child(layer).into_element()
+            },
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        gui::reactive::stop_trace();
+        pass.scenario(&mut s);
+        s.settle().expect("opened");
+        // Closed and opened again: the queue has held a layer before, and
+        // holds it again, once.
+        s.act("close", || open.set(false));
+        s.settle().expect("closed");
+        s.act("open", || open.set(true));
+        s.settle().expect("opened again");
+        assert!(s.locate("in a layer").is_ok(), "the layer shows");
+        s.frame("warm").expect("warm frame");
+        for step in 0..3 {
+            let frame = s.frame(&format!("steady {step}")).expect("steady frame");
+            let bytes = |t: Option<gui::heap::ThreadHeap>| t.expect("counting allocator").allocated;
+            let ui = bytes(frame.footprint.thread).saturating_sub(bytes(frame.footprint.committed));
+            pass.measured(|| assert_eq!(ui, 0, "steady frame {step} allocated {ui} UI-thread bytes"));
+        }
+    });
+}
+
 #[expect(clippy::unwrap_used, reason = "a scenario that cannot run is a failed test")]
 fn hover(pass: gui::testing::Pass) {
     let open = Signal::new(true);
