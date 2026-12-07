@@ -290,7 +290,7 @@ fn stop_rig(fail: bool) -> (gui::Scenario, Log<Vec<String>>) {
             StopAllProps::new(agents())
                 .variant(StopAllVariant::Bar)
                 .on_stop(move |ids, reply| {
-                    h.borrow_mut().push(ids.clone());
+                    h.borrow_mut().push(ids);
                     if fail {
                         reply.failed("The host did not answer.");
                     } else {
@@ -388,7 +388,6 @@ fn access_scope_revoke_strikes_through_and_a_failure_keeps_the_grant() {
     let fail = Rc::new(std::cell::Cell::new(true));
     let f = fail.clone();
     let mut s = mount(move || {
-        let f = f.clone();
         access_scope(AccessScopeProps::new(grants()).on_revoke(move |_, reply| {
             if f.get() {
                 reply.failed("Mail did not answer.");
@@ -468,7 +467,6 @@ fn refusal_alternative_runs_once_shows_the_check_and_a_failure_can_be_retried() 
     let fail = Rc::new(std::cell::Cell::new(true));
     let (h, f) = (heard.clone(), fail.clone());
     let mut s = mount(move || {
-        let (h, f) = (h.clone(), f.clone());
         refusal_message(RefusalMessageProps::new("I can't look that up.").alternative(Some(
             RefusalAlternative::new("Draft a public reply").on_select(move |reply| {
                 h.borrow_mut().push(());
@@ -511,7 +509,6 @@ fn content_gate_keeps_covered_content_inert_until_view() {
     let clicks: Log<()> = Rc::default();
     let c2 = clicks.clone();
     let mut s = mount(move || {
-        let c2 = c2.clone();
         content_gate(ContentGateProps::new("A spoiler")).child(
             gui::div()
                 .named("behind")
