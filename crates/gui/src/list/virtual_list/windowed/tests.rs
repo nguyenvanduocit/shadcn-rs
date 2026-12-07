@@ -317,6 +317,17 @@ fn aligned_list(
     reduced: bool,
     settled_hooks: impl Into<Option<u32>>,
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
+    aligned_list_at(rows, row, height, reduced, settled_hooks, 138.0)
+}
+
+fn aligned_list_at(
+    rows: u64,
+    row: u64,
+    height: impl Fn(u64) -> f32 + Copy + 'static,
+    reduced: bool,
+    settled_hooks: impl Into<Option<u32>>,
+    middle: f32,
+) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
     let state = ListState::new(24.0);
     state.fit_rows(Some(600.0));
     state.hide_scrollbar(true);
@@ -328,7 +339,7 @@ fn aligned_list(
             div().child(
                 div()
                     .position(Position::Absolute)
-                    .top(126.0)
+                    .top(middle - 12.0)
                     .left(60.0)
                     .width(100.0)
                     .height(24.0)
@@ -390,7 +401,13 @@ fn aligned_list(
         open.set(true);
     });
     s.frame("open frame 0").unwrap();
-    assert_aligned(&s, part);
+    let y = part_centre(&s, part);
+    assert!(
+        (y - middle).abs() <= 0.5,
+        "part centre at {y}, trigger at {middle}; viewport y {}, local scroll {}",
+        s.read(|| state.scroll().unwrap().layout().unwrap().bounds.y),
+        s.read(|| state.scroll().unwrap().offset().1)
+    );
     let stats = since(before);
     let reports = s.take_reports();
     let setups: usize = reports.iter().map(|r| r.setups.len()).sum();
@@ -423,6 +440,99 @@ fn list_anchor_short_run_before_deep_row_aligns_on_open_frame_zero() {
         _ => 48.0,
     };
     aligned_list(1_000_000, row, height, false, None);
+}
+
+#[test]
+fn list_anchor_forty_short_rows_then_tall_rows_align_on_frame_zero() {
+    let row = 9_000;
+    aligned_list(
+        10_000,
+        row,
+        |k| {
+            if (8_960..9_000).contains(&k) {
+                2.0
+            } else if k == 9_000 {
+                24.0
+            } else {
+                48.0
+            }
+        },
+        false,
+        None,
+    );
+}
+
+#[test]
+fn list_anchor_real_short_prefix_uses_the_measured_start() {
+    let (s, state, _, part) = aligned_list(10_000, 3, |k| if k < 3 { 2.0 } else { 24.0 }, false, None);
+    assert_aligned(&s, part);
+    assert_eq!(state.scroll().unwrap().offset().1, 0.0);
+    let root = s.last().layers.last().unwrap().root;
+    assert_eq!(s.last().nodes[root].bounds(OUTSIDE).y, 114.0);
+}
+
+#[test]
+#[ignore = "681: D255 zero-height cap is pending"]
+fn list_anchor_zero_height_runs_align_on_frame_zero() {
+    for above in [true, false] {
+        let (s, _, _, part) = aligned_list(
+            10_000,
+            5_000,
+            move |k| {
+                if (above && k < 5_000) || (!above && k > 5_000) {
+                    0.0
+                } else {
+                    24.0
+                }
+            },
+            false,
+            None,
+        );
+        assert_aligned(&s, part);
+    }
+}
+
+#[test]
+fn list_anchor_tall_row_beyond_the_short_run_aligns_on_frame_zero() {
+    let (s, _, _, part) = aligned_list(
+        10_000,
+        9_000,
+        |k| match k {
+            8_940 => 10_000.0,
+            8_941..9_000 => 2.0,
+            9_000 => 24.0,
+            _ => 48.0,
+        },
+        false,
+        None,
+    );
+    assert_aligned(&s, part);
+}
+
+#[test]
+#[ignore = "681: D255 retains the D254 offset path, which loses pixels after a very tall row"]
+fn list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre() {
+    aligned_list_at(
+        10_000,
+        9_000,
+        |k| {
+            if k == 8_999 { 33_554_432.0 } else { 24.0 }
+        },
+        false,
+        None,
+        139.0,
+    );
+}
+
+#[test]
+fn list_anchor_tall_row_offset_has_no_representable_position_within_tolerance() {
+    // D255 classifies this preceding row as Enough and uses the 10 px margin.
+    // The selected row's centre is 12 px in and the viewport has 6 px padding.
+    let required = 33_554_432.0_f64 + 12.0 + 6.0 - (139.0 - 10.0);
+    let rounded = crate::convert::f64_to_f32(required);
+    for candidate in [rounded.next_down(), rounded, rounded.next_up()] {
+        assert!((f64::from(candidate) - required).abs() > 0.5);
+    }
 }
 
 #[test]
@@ -487,9 +597,10 @@ fn list_anchor_seeded_opens_with_mixed_heights() {
         let rows = 256;
         for row in [rng.below(4), 4 + rng.below(rows - 8), rows - 1 - rng.below(4)] {
             let short_run = 4 + rng.below(12);
+            let short_height = [0.0, 1.0, 2.0][usize::try_from(rng.below(3)).unwrap()];
             let height = move |k: u64| {
                 if (row.saturating_sub(short_run)..row).contains(&k) {
-                    2.0
+                    short_height
                 } else if k == row || (k + seed).is_multiple_of(3) {
                     24.0
                 } else {

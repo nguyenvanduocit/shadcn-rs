@@ -374,3 +374,49 @@ fn list_anchor_over_geometry_uses_logical_room_at_both_ends() {
         (10.0, 128.0, Some(280.0))
     );
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "681: the D254 result still exposes the unsaturated owned scroll distance"]
+fn list_anchor_enough_room_has_saturated_output() {
+    let viewport = Bounds {
+        width: 300.0,
+        height: 300.0,
+        ..Bounds::default()
+    };
+    let trigger = Bounds {
+        x: 60.0,
+        y: 126.0,
+        width: 100.0,
+        height: 24.0,
+    };
+    let part = Bounds {
+        x: 4.0,
+        y: 64.0,
+        width: 80.0,
+        height: 16.0,
+    };
+    let place = |above, below| {
+        over(
+            trigger,
+            trigger,
+            part,
+            (140.0, 284.0),
+            viewport,
+            crate::Direction::Ltr,
+            48.0,
+            Some(crate::scroll::Room {
+                above,
+                below,
+                exact: true,
+            }),
+        )
+    };
+    let saturated = place(128.0, 152.0);
+    let mut rng = crate::testing::Rng::new(681);
+    for _ in 0..16 {
+        let x = crate::convert::u64_to_f64(rng.below(1_000_000_001));
+        assert_eq!(place(128.0 + x, 152.0), saturated);
+        assert_eq!(place(128.0, 152.0 + x), saturated);
+    }
+}

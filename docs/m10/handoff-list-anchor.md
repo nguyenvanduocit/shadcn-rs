@@ -436,3 +436,43 @@ snapshot finding is filed with SELECT-WINDOW.
 The scoped check completed with exit 1 for that mismatch. Overlay motion,
 doctests, workspace compilation, formatting, GUI Clippy, and scoreboard
 ratchets completed without errors.
+
+## r3 engineering report
+
+**D255 is blocked at the retained D254 coordinate write.** The counted scan
+can bound how many rows it measures. It does not bound the local coordinate
+of a visible row after one very tall preceding row.
+
+- The counterexample opens row 9000 in a 10,000-row list. Row 8999 is
+  33,554,432 px tall and the other rows are 24 px. The tall row fits in
+  the extent tree's `u32` at 1/64 px resolution. It alone supplies
+  `Enough` on the upper side. The trigger is at y=139 in a 300 px window,
+  so the keep-the-part-whole edge clamp does not apply.
+- Frame 0 shows the part at y=136, with the viewport at y=10 and local scroll
+  at 33,555,212 px, plain and cold. The required local offset is 33,555,209
+  px. `ListState::align` and `ScrollHandle::keep_at` use an `f32` local
+  offset. The adjacent representable offsets are 33,555,208 and 33,555,212
+  px. Even the nearest gives 1 px of error. Additional scan passes leave
+  this precision limit in place. A separate test checks representability
+  with the tall row as the entire local prefix, where the error is still
+  greater than 0.5 px.
+- ADR-0026 specifies placement with an `f64` offset inside tall rows.
+  The coordinate prerequisite is filed with P12 as issue 697. D255 needs
+  that precision guarantee or an explicit bound on the supported local
+  extent for this alignment path.
+
+The engine frame-0 reviewer repro still reports y=−67 at 1M rows. The
+zero-height repro and the complete `over()` saturation property also
+fail on D254, and the red tests remain ignored by default. The 40-short-row
+transition, real short prefix, and tall row past the scan point are covered
+by frame-0 tests. The seeded openings select rows near both ends and deep,
+with 0, 1 and 2 px runs among taller rows. All 15 active filtered tests
+pass plain and cold. Running the four ignored cases explicitly reproduced
+all four failures in both modes.
+
+The reserved-pass implementation, wrapping-width and broken-owner tests,
+and D255 rows-built and pass counts at 10k and 1M are pending the coordinate
+decision.
+
+Scoped `tools/check.sh` passed, including the public API snapshots,
+workspace compilation, GUI Clippy, and scoreboard ratchets.
