@@ -94,7 +94,7 @@ pub(crate) trait AttrRun {
 
 struct Run<T> {
     def: Rc<Def<T>>,
-    tracked: Tracked<Def<T>, T>,
+    tracked: Tracked<dyn Fn() -> T, T>,
 }
 
 impl<T: Clone + PartialEq + 'static> AttrRun for Run<T> {
@@ -114,8 +114,8 @@ impl<T: Clone + PartialEq + 'static> AttrRun for Run<T> {
     }
 
     fn refresh(&mut self) -> bool {
-        let def = &self.def;
-        self.tracked.refresh(def, || (def.read)())
+        let read = &self.def.read;
+        self.tracked.refresh(read, || read())
     }
 
     fn write(&self, attrs: &mut Attrs) {

@@ -37,6 +37,9 @@ use crate::style::Style;
 
 pub mod source;
 
+#[cfg(test)]
+pub(crate) mod rebind_panic_tests;
+
 use source::{Closure, Read, Via};
 pub use source::{Group, Grouped, Mapped, Toggle};
 
@@ -931,11 +934,11 @@ pub(crate) trait Bound: Any {
 pub(crate) trait Mounted {
     /// Whether it is a mount of `def`.
     fn is(&self, def: &Rc<dyn Bound>) -> bool;
-    /// Mount `def` here in place of its own definition, when it is of the
-    /// same read and write (the same setter given the same closure again,
-    /// by an element built anew): what it last gave stays, to be compared
-    /// with what `def` gives, and a source's registration stays while it
-    /// reads the same source. False when `def` is of another type.
+    /// Mount `def` here in place of its own definition when the read and
+    /// write types match. Clear the previous definition's value so that
+    /// `def` writes nothing until it first gives a value. A source keeps
+    /// its registration while it reads the same source. False when `def`
+    /// is of another type.
     fn rebind(&mut self, def: &Rc<dyn Bound>) -> bool;
     /// Whether it runs under a tracker of its own (a closure, or the one
     /// mount of a signal), which says when it must run again. Another
@@ -1030,6 +1033,7 @@ where
         let any: Rc<dyn Any> = Rc::<dyn Bound>::clone(def);
         match any.downcast::<BoundWrite<R, W>>() {
             Ok(def) => {
+                self.last = None;
                 self.def = def;
                 true
             }

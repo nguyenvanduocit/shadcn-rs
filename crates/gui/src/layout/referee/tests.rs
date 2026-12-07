@@ -557,6 +557,7 @@ fn generate(seed: u64, steps: usize) {
     generate_with(seed, steps, crate::layout::Faults::default());
     tracked_edits(seed, steps, false);
     policy_edits(seed, steps, false);
+    crate::value::rebind_panic_tests::rebind_edits(seed, steps);
 }
 
 fn policy_edits(seed: u64, steps: usize, broken: bool) {

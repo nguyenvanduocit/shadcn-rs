@@ -48,19 +48,18 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
     }
 
     /// What it gives: run again when what it read changed or the closure
-    /// or its input is another. A run that panics in a turn (user code,
-    /// ADR-0015, the turn rule) is to the arbiter, and changes nothing:
-    /// it gives what it last gave (`None` before it ever gave: its node
-    /// shows nothing of it), and runs again when what it read before the
-    /// panic changes.
+    /// or its input is another. A panic in a turn goes to the arbiter
+    /// (ADR-0015). The mount gives the current closure's last value,
+    /// or `None` before its first success, and runs again when what the
+    /// closure read before the panic changes.
     fn get_over(&mut self, f: &Rc<K>, input: &E, run: impl FnOnce() -> T) -> Option<T> {
         self.update_over(f, input, run, |_, _| false);
         self.value.clone()
     }
 
     /// Run it again as [`Self::get_over`] says, keeping what it gives in
-    /// place, copied nowhere; whether it ran and gave what `same` tells
-    /// apart from what it gave before (a first run that gives, always).
+    /// place, copied nowhere; whether it gave a new value according to
+    /// `same`, gave its first value, or cleared a replaced closure's value.
     fn update_over(
         &mut self,
         f: &Rc<K>,
@@ -89,9 +88,12 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
         // Its run, from here on, is this one: a panic below leaves it
         // waiting on what it read before it panicked (its tracker keeps
         // those reads), not on its node's next resolve.
+        let mut cleared = false;
         match &mut self.ran {
             Some((g, e)) => {
                 if !Rc::ptr_eq(g, f) {
+                    cleared = self.value.take().is_some();
+                    self.held = false;
                     *g = Rc::clone(f);
                 }
                 if e != input {
@@ -110,7 +112,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
             Err(failed) => {
                 crate::component::contain_binding(failed);
                 self.held = true;
-                false
+                cleared
             }
         }
     }
@@ -516,15 +518,13 @@ impl BoundRun {
     /// A mount of another type is made anew; one of the same keeps its
     /// cell, so a node built again allocates nothing for it.
     fn bind(&mut self, def: &Rc<dyn Bound>) -> bool {
-        if let Some(m) = &mut self.mounted {
-            if m.is(def) {
-                return false;
-            }
-            if m.rebind(def) {
-                return true;
-            }
+        if self.mounted.as_ref().is_some_and(|m| m.is(def)) {
+            return false;
         }
-        self.mounted = Some(Rc::clone(def).mount());
+        self.held = false;
+        if !self.mounted.as_mut().is_some_and(|m| m.rebind(def)) {
+            self.mounted = Some(Rc::clone(def).mount());
+        }
         true
     }
 
@@ -535,10 +535,10 @@ impl BoundRun {
     /// mount behind.
     ///
     /// A closure that panics in a turn (user code, ADR-0015, the turn
-    /// rule) is to the arbiter and changes nothing: the mount keeps what it
-    /// last gave (the node's style as it was), and runs again when what it
-    /// read before the panic changes. Outside a turn the panic goes on,
-    /// the mount left out.
+    /// rule) goes to the arbiter. The mount keeps what the current closure
+    /// last gave and writes nothing if it has never given a value. It runs
+    /// again when what it read before the panic changes. Outside a turn
+    /// the panic goes on, the mount left out.
     fn eval(&mut self, mark: &crate::reactive::Mark) -> bool {
         let Some(mut m) = self.mounted.take() else {
             return false;
