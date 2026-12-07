@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 + 9 + 8 = 336 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 + 9 + 8 + 10 = 346 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -29,6 +29,7 @@ thinking-indicator counted once).
 | CHATCN-B18 | Evals (27) | done (3 rounds, EM +1 D233; votes and spans keyed by what they judge, zero limit is unknown, structured JSON paths, unique imported ids, Myers diff with a stated line fallback, unscored tokens left out; decisions take one answer per state, actions hold only while the app's callback runs) | see git log |
 | CHATCN-B21 | App builder (9) | done (2 rounds; scroll-space drag, windowed layer rows and thumbnails, fields follow after Tab or click away, ages from an owned tick, hidden row buttons out of the tab order, keyed timeline for the cold referee) | 9ca81d21 |
 | CHATCN-B22 | Writing (8) | done (2 rounds; OnePress take/run guards, windowed deck, focus kept while translating, decisions keyed to the change, unknown counts unknown) | cbed3c56 |
+| CHATCN-B23 | Safety (10) | done (holds never approve on tap or early release, undo deadline pauses, decisions keyed to the exact value, secrets out of the a11y tree; blur/dotted underline/named spans filed) | 35b86c3d |
 
 CHATCN-UNWORKAROUND done (1 round, D223): the GUI-SHOW-DEDUP workarounds are gone from agents, code, research and
 workspace; four were kept with reasons, and the `Latest` sweep (about 55 files) and the runs/repo_map leftovers are filed.
