@@ -3,7 +3,8 @@
 # its front end sets the backend, store and scheduler for the wrapper, so it has to be the command.
 
 # A chatcn test binary links about 4 GB of objects and Apple ld holds over 4 GB of memory for it. The gate lets
-# one big link run per 5 GiB of memory (eight at once swapped a 16 GiB machine for 28 minutes); small links skip
-# it. Keep ld's deduplication: without it a chatcn test binary passes 2 GB and cannot load (dyld shared region).
+# one big link run per 8 GiB of memory past an 8 GiB reserve, one on a 16 GiB machine (eight at once swapped it
+# for 28 minutes); small links skip it. Keep ld's deduplication: without it a chatcn test binary passes 2 GB and
+# cannot load (dyld shared region).
 [target.aarch64-apple-darwin]
 linker = "tools/link-gate.py"
