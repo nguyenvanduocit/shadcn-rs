@@ -14228,6 +14228,7 @@ pub fn gui::reactive::watch<T: core::cmp::PartialEq + 'static>(impl core::ops::f
 pub fn gui::reactive::write_probe(u64, &str) -> core::result::Result<(), alloc::string::String>
 pub fn gui::row(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Row>)) -> gui::element::Div
 pub fn gui::run<C>(&str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions) -> never where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
+pub fn gui::run_until_closed<C>(&str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions) -> core::result::Result<(), alloc::string::String> where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::scene::ChunkId::assert_fields_are_eq(&self)
 pub fn gui::scene::ChunkId::clone(&self) -> gui::scene::ChunkId
 pub fn gui::scene::ChunkId::cmp(&self, &gui::scene::ChunkId) -> core::cmp::Ordering
@@ -15988,6 +15989,7 @@ pub fn gui::window::decoration::WindowAction::fmt(&self, &mut core::fmt::Formatt
 pub fn gui::window::decoration::decorate<E: gui::element::IntoElement>(gui::Signal<gui::window::decoration::Chrome>, gui::window::decoration::Actions, impl core::ops::function::FnOnce() -> E + core::clone::Clone + 'static) -> impl core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::window::decoration::edge_at(&gui::window::decoration::Chrome, (f32, f32), f32, f32) -> core::option::Option<gui::window::decoration::Edge>
 pub fn gui::window::run(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> never
+pub fn gui::window::run_until_closed(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> core::result::Result<(), alloc::string::String>
 pub fn i128::inert() -> bool
 pub fn i128::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn i16::inert() -> bool
