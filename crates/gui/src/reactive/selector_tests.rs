@@ -591,7 +591,7 @@ fn a_reader_of_a_flag_and_a_signal_runs_for_each() {
 fn a_release_its_flags_cannot_reach_is_a_named_fault() {
     let s = Selector::<u32>::new();
     let _e = Effect::new(move || {
-        let _ = s.is(&1);
+        let _read: bool = s.is(&1);
     });
     let table = s.table;
     let said = caught(|| table.update(|_| s.dispose_quietly())).expect_err("a skipped release is reported");

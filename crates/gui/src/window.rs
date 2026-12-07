@@ -3462,8 +3462,11 @@ mod tests {
         /// for a vblank this long after that idle. Timed from the idle,
         /// not from the test's start, so how late the loop starts cannot
         /// skip the frame before it (issue 577).
-        enter: Option<(std::time::Duration, Box<dyn FnOnce(std::time::Instant)>)>,
+        enter: Option<(std::time::Duration, Enter)>,
     }
+
+    /// What the first idle calls with the vblank it asks for.
+    type Enter = Box<dyn FnOnce(std::time::Instant)>;
 
     impl super::WindowHandler for Idles {
         fn frame(&mut self, _: &mut dyn super::Compose, _: super::MainFrame, _: (u32, u32), _: f32) {}
@@ -3509,7 +3512,8 @@ mod tests {
                 self.log.push(at);
             }
             if let Some((after, enter)) = self.enter.take() {
-                enter(std::time::Instant::now() + after);
+                let now = std::time::Instant::now();
+                enter(now.checked_add(after).unwrap_or(now));
                 // Only the wake it asks for: what shows is read next idle.
                 next = target.shown_and_next().1;
             }
