@@ -14,6 +14,8 @@ mod agents;
 mod app_builder;
 mod chat_layouts;
 mod code;
+mod commerce;
+mod commerce_more;
 mod composer;
 mod computer_use;
 mod content;

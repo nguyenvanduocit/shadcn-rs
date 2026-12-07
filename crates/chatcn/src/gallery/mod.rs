@@ -13,6 +13,7 @@ pub mod agents;
 pub mod app_builder;
 pub mod chat_layouts;
 pub mod code;
+pub mod commerce;
 pub mod composer;
 pub mod computer_use;
 pub mod content;
@@ -153,6 +154,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Safety",
         pages: safety::PAGES,
+    },
+    Category {
+        title: "Commerce",
+        pages: commerce::PAGES,
     },
 ];
 
