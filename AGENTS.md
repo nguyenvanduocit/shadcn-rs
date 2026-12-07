@@ -198,7 +198,9 @@ Use the [ADR index](docs/adr/README.md) for decisions and the
 [milestone plan](docs/plan-2026-11-21.md) for sequencing, status, and acceptance
 criteria. Check code and tests before relying on a proposed or partly implemented
 contract. Update the plan and ADR status when the milestone's checks demonstrate
-its goals. See the [architecture research](docs/research-2026-11-21.md) for design rationale.
+its goals. See the [architecture research](docs/research-2026-11-21.md) for design rationale, and
+[engineering](docs/engineering.md) for the catalogue of engineering problems (problem, why it is hard, our
+approach, status, source); update its entry when a task changes an ADR's status.
 
 ## Verification
 
