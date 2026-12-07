@@ -6,8 +6,8 @@ This is an engine-lane task with a cap of 3 rounds. It covers issues 676, 680 an
 ## Canonical design
 
 The canonical design is **D253** with docs/m10/design-2026-12-07-select-window.md for the Select contract. For issue
-681, the canonical design is the "681 placement design" section below, which the architect writes before the engineer
-starts on 681.
+681, the canonical design is the "681 placement design" section below (D254), as amended by the "681 bounded
+alignment" section (D255), which replaces its room, clamp decision and sequence.
 
 ## Issues
 
@@ -41,6 +41,12 @@ starts on 681.
 
 Architect, 2026-12-08, **D254**. This section supersedes the item-aligned sentences of D253 §1: Select no longer
 places the list a second time with `offset_of`.
+
+**Partly superseded by D255 ("681 bounded alignment", below).** The one-writer rule, the anchor write, the deferred
+owner hooks, the API and the failure cases for estimated heights, the viewport, reduced motion and the cold check
+still stand. These parts are replaced and no longer apply: the `Room.exact` meaning, sequence steps 2 to 5 (room read
+from the estimate-built window, "at most one correction" on a later frame, the `Pending`/`Widened` widening), the
+failure case "Row near the ends", and the revisit condition about the centred window.
 
 **Rule.** There is one writer. When a scroll handle has a virtual owner (`ListState`), only that owner moves its
 offset. `Positioning::Over` keeps the Radix geometry (`SelectItemAlignedPosition.vue:132-185`: the item's middle on
@@ -124,6 +130,186 @@ and 1M), with no unmount in the opening frame and one layout pass.
 **Revisit if** the centred window fails to cover the alignment move, for example when prefetch is set below a
 viewport. In that case `scroll_to_row_centred` widens the margin for the open, and we measure it. Also revisit if
 a second Over consumer needs a non-list owner.
+
+## 681 bounded alignment
+
+Architect, 2026-12-08, **D255**. This supersedes the correction step of D254: the room, the clamp decision and the
+sequence. It does not change the one-writer rule or the anchor write.
+
+**Why D254 failed.** D254 read the room from the window built by the height estimate. It then allowed one
+correction on a later pass, which was a later presented frame. The r2 repro (1M rows, k = 9 000, 150 rows of 2 px
+above k, 24 px row k, 48 px elsewhere) presents y = −67 on frame 0 and y = 138 only on frame 2. The r2 claim that
+"no bounded correction exists" is correct for D254's question: what is the exact content above row k. That question
+does need the whole prefix. The clamp never asks it.
+
+**The product rule.** The first presented frame of an open shows the selected part's middle on the trigger's middle
+within 0.5 px. The only exception is reka's own edge clamp (`placement::over` "keep the part whole"), where the
+trigger sits closer to the window edge than the part's half height plus chrome. In that case the expected y is
+`over`'s `part_y`, not the trigger middle.
+
+**The hypothesis holds, with two corrections.** I checked it against `placement::over`
+(`crates/gui/src/placement.rs:265-325`) and reka (`SelectItemAlignedPosition.vue:132-185`).
+- `over` branches on `top < margin`, where `top = middle − above`. That is the comparison `above > need_up`. In
+  the branch where `above` is used exactly (`part_y = above`, layer top `= middle − above`), `above ≤ need_up`
+  holds. In the other branch, `above` feeds only `scroll`, which an owned list does not write (`align` uses
+  `part_y`). The layer height uses `below` only through `min(full − scroll, limit − y)`, so `below` is needed only
+  up to one window height. The output of `over` is therefore a function of `min(above, need_up)` and
+  `min(below, need_down)`, with "≥ need" marked as a flag.
+- More importantly, the rows the scan builds are exactly the rows the frame paints above and below k. In the
+  overflow branch, rows from the viewport top to k are visible. In the short branch, every row above k is visible.
+  So the scan costs no rows beyond the frame's own paint. The window has to build those rows anyway, and today it
+  sizes them by the estimate, which is the bug.
+- **Correction 1: rows of zero height.** The extent tree allows rows of 0 px (r2), so "viewport / min row height"
+  has no bound. The scan therefore counts each row as `max(h, 1 px)` against its budget. It stops when the counted
+  sum reaches `need`, even if the real sum is still short. That case is resolved as "short at the measured sum",
+  which still aligns (see the rule).
+- **Correction 2: the rounds must not be frames.** Building and measuring more rows is a build pass followed by a
+  layout pass. D254 let that happen on the next frame (`extend_alignment_window` → `bump()`,
+  `virtual_list.rs:2876-2893`). D255 runs those passes inside the opening frame, before paint, under a fixed cap.
+
+**Fallback considered: keep the layer unpresented until it settles.** Rejected as the mechanism.
+- Hiding across frames does not bound anything by itself. With D254's exact question, the wait is O(n) (r2).
+- It adds one or two frames, 16 to 33 ms at 60 Hz, to the open's input-to-photon latency. That is the first
+  target in AGENTS.md.
+- With D255's question the hide is never needed. The cap resolution is aligned by construction, so no frame
+  exists that would have to be hidden.
+
+D255 keeps one piece of the fallback: the opening frame presents only after alignment is `Placed`. That holds by
+construction, because the rounds are passes of the same frame.
+
+**Terms.** All values are in layer pixels, in `f64` where they span the list.
+- `middle`: the trigger middle. `margin`: `viewport.y + OVER_MARGIN`. `limit`: `viewport.bottom() − OVER_MARGIN`.
+- `c_top`, `c_bot`: the layer chrome outside the list content (border, viewport padding, fixed chrome). These are
+  measured in measure 1 and must not depend on the outcome of the decision (see "Scroll buttons").
+- `p`: the part's middle inside row k (in-row y plus half the part height). `h_k`: row k's height.
+- `need_up = middle − margin − c_top − p`, floored at 0. `need_down = limit − middle − c_bot − (h_k − p)`, floored
+  at 0. Each is at most one window height.
+
+**The rule.**
+- **Scan up.** Starting from row k−1 and moving toward row 0, keep two sums over built and measured rows: the real
+  sum `S_up = Σ h` and the counted sum `C_up = Σ max(h, 1 px)`. Stop at the first row where one of these holds:
+  - `S_up ≥ need_up`: the result is `Enough`.
+  - Row 0 has been added: the result is `End`, and `S_up` is the exact content above.
+  - `C_up ≥ need_up` with `S_up < need_up`: the result is `Capped`.
+- **Scan down.** The same, from k+1 toward n−1, against `need_down`.
+- **Room.** `Room { above, below, up: Reach, down: Reach }`, where `Reach = Enough | End | Capped`. It replaces
+  `exact: bool`. For `Enough` the value is any number ≥ need, and `over` must give the same output for all of
+  them. For `End` and `Capped` the value is the measured sum.
+- **Capped resolves as End at the measured sum.**
+  - The layer edge sits at `middle − (c_top + S_up + p)`. That is inside the window because `S_up < need_up`.
+  - The topmost scanned row is the first visible row, and the part is on the trigger.
+  - Rows above it stay reachable by scrolling. The scroll position is relative to the anchor, so the list clamps
+    only at row 0, never at a row that is not built.
+  - The only difference from reka is a shorter layer, and it occurs only when the list holds more than about a
+    viewport's worth of rows under 1 px. That is outside the visual reference: no shadcn demo has such rows.
+- **The decision is made on built and measured rows only.** Estimates and the extent tree never feed `over`.
+  They still feed the thumb and the prefetch margin, as before.
+
+**Sequence within the opening frame.**
+1. Open, before the first build: Select calls `list.scroll_to_row_centred(k)` (D254, unchanged). The first window
+   is built around k from the estimate, with the prefetch margin.
+2. **Pass 1, measure 1** (`place_layer`, natural size). This fixes the layer width `W = max(natural, min_width)`
+   (`over`'s `min_width` depends only on the trigger and the part's x). It also measures `c_top`, `c_bot`, `p` and
+   `h_k`, and computes `need_up` and `need_down`. The owner hook `fill(part, need_up, need_down, W)` scans the
+   built rows at width W.
+3. **If a side has no result yet,** the owner extends the window on that side and asks for another pass of this
+   frame, not the next one. The extension per round:
+   - Round 1 adds `ceil(d / h_min)` rows, where `d = need − S` and `h_min` is the smallest `max(h, 1 px)` measured
+     so far on that side.
+   - Round 2 adds `ceil(need − C)` rows. Every row counts at least 1 px, so round 2 always reaches a result on
+     both sides.
+   Both sides extend in the same pass. The rows are mounted by the normal window build, keyed and retained. Rows
+   built in round 1 beyond the result stay as prefetch, and none is unmounted in the opening frame.
+4. **Decide.** `placement::over(…, Room)` gives the origin, the cut height and `part_y`.
+5. **Measure 2** at `(W, cut)`. Rows hug the main axis, so a row's height depends only on W, and every scanned
+   height is a cache hit. `align(part, part_y)` writes `Anchor { row k, offset }` and the window-local offset in
+   one `Move::Jump` (D254).
+6. **`laid_out`.** The window covers the visible rows by construction: they are the scanned rows. Nothing rebases
+   and nothing moves to the next frame. Owner hooks run after `place_layer`, as in D254.
+7. **Paint and present** once. Frame 0 is aligned.
+
+**The bound and the cap.**
+- **Passes.** The opening frame runs at most 3 layout passes for the alignment: pass 1 and two extension rounds.
+  These passes are reserved for an owned `Over` layer. They do not use the generic pass budget, so that budget
+  cannot run out mid-alignment (r2).
+  - A 4th request for the same open is a fault named `over-alignment-rounds`. It is unreachable by the round-2
+    argument, so reaching it means an engine bug.
+  - Round 2 is the hard cap, not a heuristic.
+- **Rows.** Rows built for the alignment beyond the open window, per side, are at most `ceil(need)`, which is at
+  most one window height in pixels. That is O(viewport), independent of n.
+  - The typical count is `need / h_actual`. In the r2 repro, `need_up` is about 110 px over 2 px rows, which is
+    about 55 rows, decided in round 1 (two passes).
+  - The worst case is rows under 1 px: about 1 000 rows for a 1 000 px window.
+- **Width.** If a row's height changes between the scan and measure 2 (it should not: rows hug the main axis),
+  the owner re-runs the decision once on the measure-2 heights. That re-run stays within the pass cap, because no
+  new rows are needed. It is a debug assertion with a test, not a loop.
+- **Performance.** This is the open frame only. The steady frame does no work, so it is not a hot path for the
+  steady state. The performance-dx-lead owns the open-frame budget. The worst case of round 2 with about 1 000
+  sub-pixel rows needs a timing at RELEASE (D114), recorded with the workload.
+
+**Scroll buttons.** The shadcn Select scroll buttons currently take flow space
+(`crates/shadcn/src/select.rs:573-580`), and their visibility follows the scroll position. That makes `c_top`
+depend on the outcome: overflow means scrolled, which shows the up button, which moves the list down. reka hides
+the same loop with a single reposition when a button first mounts (`SelectItemAlignedPosition.vue:211-217`,
+`shouldRepositionRef`). D255 decides:
+- The scroll buttons overlay the viewport edges (`Lay` overlay slot), so the chrome is fixed for the open.
+- The edge clamp ("keep the part whole") treats the viewport as inset by the buttons the outcome shows. That
+  affects only `part_y` near the edges, never the branch.
+- SELECT-WINDOW implements this in shadcn and records it in `better.tsv`: the value is kept, the in-flow CSS
+  mechanics are dropped, and the content no longer jumps by a button height on the first scroll.
+
+**Failure cases (each is a red test before the code; run plain and with `GUI_COLD_CHECK=1`).**
+- **The r2 repro.** 1M rows, k = 9 000, 150 rows of 2 px above k, 24 px row k, 48 px elsewhere. The test asserts
+  the part middle is at 138 ± 0.5 on the first presented frame (frame index 0, not after `settle`), one presented
+  frame, at most 3 layout passes, and no unmount.
+  Test: `list_anchor_short_run_before_deep_row_aligns_on_open_frame_zero`, un-ignored.
+- **Short run that ends before need.** 40 rows of 2 px directly above k, then 48 px rows. The scan crosses from
+  short to tall rows in round 1 or 2, and the result is `Enough` with an exact frame-0 alignment.
+- **Real short prefix.** k = 3 with 2 px rows above it. The result is `End`, the layer top is at
+  `middle − (c_top + 6 + p)`, and the list is at row 0 with no scroll.
+- **Zero-height rows.** 5 000 rows of 0 px above k (and, separately, below k). The result is `Capped` after at
+  most `ceil(need_up)` counted rows. The layer is shortened, the part is on the trigger at frame 0, scrolling up
+  reveals the rows, and no fault is raised.
+- **Tall row just past the scan.** A 10 000 px row at k − 60, beyond the point where `S_up ≥ need_up` is reached.
+  The result is `Enough` before reaching it, and frame 0 is aligned. This is the r2 "one tall row at any unvisited
+  index" case: it does not matter because it lies above the viewport.
+- **Both ends.** k = 0, 1, n−2, n−1 with mixed heights (2, 24 and 48 px). The first and last item padding are
+  included, as in reka.
+- **Width changes heights.** Rows with wrapping text, and `min_width` from a wide trigger that widens the layer.
+  The scan uses the heights at W, and measure 2 agrees with it (the assertion from "The bound and the cap" holds).
+- **Output depends only on the saturated room.** A property test on `placement::over`: for random rooms marked
+  `Enough`, the output is the same for `above = need_up` and for `above = need_up + x` with x in [0, 1e9]. The same
+  holds for `below`.
+- **Cap is a fault, not a loop.** A broken owner that never reports a result raises `over-alignment-rounds` on the
+  4th request. The frame still presents with the last placement.
+- **Seeded generator.** The list-window generator gains an "open at random k" step. Heights come from a seeded mix
+  of 0, 1, 2, 24, 48 and 400 px runs, with k near both ends and deep. The referee is a cold rebuild that computes
+  the expected `part_y` by summing heights directly from the data (no extent tree), saturated at need. It judges
+  frame 0.
+- **Broken variants the referee must catch.**
+  - Deciding from the extent-tree room instead of the scan. This reproduces r2.
+  - Moving round 1 to the next frame.
+  - Treating `Capped` as `Enough`. This leaves a blank band above the first built row.
+
+**Measure.** Opening at k costs the setups and bindings of the rows visible at k plus the prefetch margin. With
+equal heights that matches opening at row 0 (slice_measure, n = 10 000 and 1M). The opening frame has no unmount
+and presents once. The pass count of the opening frame (≤ 3) is added to the `LIST-ANCHOR-MEASURE` line.
+
+**Who owns what (changes against D254).**
+- `scroll.rs`: `Room` gains `Reach` and drops `exact`. `ScrollOwner` gains `fill(part, need_up, need_down,
+  width) -> Option<Room>`, where `None` means "extend, pass again".
+- `layout/layers.rs`: the Over branch runs measure 1, `fill`, the reserved in-frame passes and the cap fault.
+- `list/virtual_list.rs`: the scan, the per-round extension, and the removal of `Alignment::Pending/Widened`
+  widening and its `bump()`.
+- `placement.rs`: `over` takes `Room` with `Reach`. The property test lives here.
+- `shadcn/src/select.rs`: the scroll buttons become overlays (SELECT-WINDOW).
+
+**Revisit if:**
+- the open-frame timing at RELEASE puts round 2 over the performance-dx-lead's open budget, in which case round 2
+  moves the extension off the main thread's pass and is measured;
+- rows that read the viewport height (fill on the main axis) become legal in virtual lists, which would break the
+  "height depends only on W" step;
+- a non-list owner needs `Over`.
 
 ## Process
 
