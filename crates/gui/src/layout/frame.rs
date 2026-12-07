@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use crate::color::Color;
 use crate::edit::TextField;
-use crate::element::{Handler, Handlers, InputMode, Semantics};
-use crate::events::ClickEvent;
+use crate::element::{Handlers, InputMode, Semantics};
 use crate::focus::FocusHandle;
 use crate::geometry::{Bounds, NodeId, NodePath, PathSeg};
 use crate::icon::Icon;
@@ -172,6 +171,8 @@ impl PartialEq for Moving {
 /// is layout's to write and read only through a `Sight`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameNode {
+    pub(crate) span: Option<FrameSpan>,
+    pub(crate) acting_text: bool,
     /// Who it is across frames (ADR-0026, "Node identity").
     pub id: NodeId,
     /// Its last step in the tree: its key, or its place among its
@@ -318,6 +319,8 @@ impl FrameNode {
     /// chunk's state), unmoved, with no content and no parent.
     pub(crate) fn in_space(&self, look: Look) -> Self {
         Self {
+            span: self.span.clone(),
+            acting_text: self.acting_text,
             id: self.id,
             seg: self.seg,
             name: self.name,
@@ -339,6 +342,13 @@ impl FrameNode {
             scroll: None,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FrameSpan {
+    pub(crate) range: std::ops::Range<usize>,
+    /// Line boxes relative to the union's top-left corner.
+    pub(crate) fragments: std::sync::Arc<[Bounds]>,
 }
 
 /// What a node does, kept beside [`FrameNode`] because closures cannot be compared.
@@ -375,28 +385,13 @@ pub struct Behaviour {
     pub(crate) tab_reversed: bool,
 }
 
-/// A span of a text node that takes clicks or sets the cursor.
+/// A text range with its own cursor.
 #[derive(Clone)]
 pub(crate) struct SpanTarget {
-    /// Which of its paragraph's spans it is.
-    pub(crate) index: usize,
-    /// Its key ([`crate::element::Span::key`]), if it has one.
-    pub(crate) key: Option<crate::element::ElementKey>,
     pub(crate) range: std::ops::Range<usize>,
-    pub(crate) click: Option<Handler<ClickEvent>>,
-    pub(crate) cursor: Option<Cursor>,
+    pub(crate) cursor: Cursor,
     /// Where its text lies in the window, one box per line it takes.
     pub(crate) boxes: Vec<Bounds>,
-}
-
-impl SpanTarget {
-    /// What it is across builds: its key, or its place.
-    pub(crate) fn id(&self) -> crate::compositor::SpanId {
-        match self.key {
-            Some(k) => crate::compositor::SpanId::Keyed(k),
-            None => crate::compositor::SpanId::At(u32::try_from(self.index).unwrap_or(u32::MAX)),
-        }
-    }
 }
 
 impl Behaviour {
@@ -404,11 +399,6 @@ impl Behaviour {
     /// not when it is disabled or unavailable ([`crate::Div::unavailable`]).
     pub(crate) fn takes_clicks(&self) -> bool {
         !self.disabled && !self.semantics.unavailable
-    }
-
-    /// The span at window point `(x, y)`.
-    pub(crate) fn span_at(&self, x: f32, y: f32) -> Option<&SpanTarget> {
-        self.spans.iter().find(|s| s.boxes.iter().any(|b| b.contains(x, y)))
     }
 }
 
@@ -678,15 +668,20 @@ impl Frame {
     /// lies: the box of its first line.
     #[must_use]
     pub fn span_bounds(&self, text: &str) -> Option<Bounds> {
-        self.nodes.iter().zip(&self.behaviour).find_map(|(node, b)| {
-            let Content::Text { content, .. } = &node.content else {
-                return None;
-            };
-            b.spans
-                .iter()
-                .find(|s| content.get(s.range.clone()) == Some(text))
-                .and_then(|s| s.boxes.first().copied())
+        self.nodes.iter().enumerate().find_map(|(i, n)| {
+            let span = n.span.as_ref()?;
+            (self.shown(i) && self.span_text(i) == Some(text))
+                .then(|| span.fragments.first().map(|b| b.translated(n.bounds.x, n.bounds.y)))
+                .flatten()
         })
+    }
+
+    pub(crate) fn span_text(&self, i: usize) -> Option<&str> {
+        let n = self.nodes.get(i)?;
+        let Content::Text { content, .. } = &self.nodes.get(n.parent?)?.content else {
+            return None;
+        };
+        content.get(n.span.as_ref()?.range.clone())
     }
 
     /// The node and its ancestors within its layer, innermost first.

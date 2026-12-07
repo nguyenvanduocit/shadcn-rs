@@ -1560,6 +1560,7 @@ impl Pipeline {
                     (
                         inspect::diff(&live.nodes, &cold.nodes),
                         live.nodes.len() == cold.nodes.len(),
+                        live.nodes.iter().zip(&cold.nodes).position(|(a, b)| a.span != b.span),
                         tree.layer_policy_mismatch(&cold),
                         frame.wrote(),
                         scene,
@@ -1594,12 +1595,15 @@ impl Pipeline {
         if let Some(p) = released {
             crate::engine::go_on(p);
         }
-        let (d, same, policy, wrote, scene) = built;
+        let (d, same, span, policy, wrote, scene) = built;
         if !wrote.is_empty() {
             return CheckReport::Mismatch(Mismatch::Wrote(wrote.join(", ")));
         }
         if pose_at.is_none() && !(d.is_empty() && same) {
             return CheckReport::Mismatch(Mismatch::Layout(d.to_string()));
+        }
+        if let Some(index) = span.filter(|_| pose_at.is_none()) {
+            return CheckReport::Mismatch(Mismatch::Layout(format!("span fragments differ at node {index}")));
         }
         if let Some(id) = policy.filter(|_| pose_at.is_none()) {
             return CheckReport::Mismatch(Mismatch::Layout(format!("layer policy differs at {id:?}")));
@@ -3408,9 +3412,9 @@ impl Scenario {
     /// line of a link span showing it.
     pub fn locate(&self, text: &str) -> Result<(f32, f32), ScenarioError> {
         let frame = self.pipeline.frame();
-        inspect::find_text(&frame.nodes, text)
-            .map(|r| r.bounds(inspect::OUTSIDE))
-            .or_else(|| frame.span_bounds(text))
+        frame
+            .span_bounds(text)
+            .or_else(|| inspect::find_text(&frame.nodes, text).map(|r| r.bounds(inspect::OUTSIDE)))
             .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
             .ok_or_else(|| ScenarioError::TextNotFound(text.to_owned()))
     }
@@ -3697,6 +3701,472 @@ mod tests {
     use crate::prelude::*;
     use crate::scene::Item;
     use crate::styled::Styled;
+    use crate::{Role, Signal};
+
+    #[test]
+    fn gui_span_keyboard_activation_reports_a_panic_and_keeps_dispatching() -> Result<(), ScenarioError> {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = calls.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                text("Go to ")
+                    .span(crate::span("link").on_click(move |_| {
+                        seen.set(seen.get() + 1);
+                        assert_ne!(seen.get(), 1, "span handler panic");
+                    }))
+                    .into_element()
+            },
+            200,
+            100,
+            1.0,
+        )?;
+        s.settle()?;
+        s.press(NamedKey::Tab, Modifiers::default());
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            s.press(NamedKey::Enter, Modifiers::default());
+        }));
+        assert!(panic.is_err());
+        s.press(NamedKey::Enter, Modifiers::default());
+        assert_eq!(calls.get(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_keyed_focus_survives_rewrap_and_reorder_then_clears_on_removal() -> Result<(), ScenarioError> {
+        let step = crate::reactive::Signal::new(0);
+        let accent = Signal::new(Color::BLACK);
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = clicks.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let seen = seen.clone();
+                crate::text_spans(move || {
+                    let seen = seen.clone();
+                    let link = crate::span("the first link has words that wrap")
+                        .key(1)
+                        .on_click(move |_| {
+                            seen.set(seen.get() + 1);
+                        });
+                    let other = crate::span("other link").key(2).on_click(|_| {});
+                    match step.get() {
+                        0 => vec![link, crate::span(" "), other],
+                        1 => vec![other, crate::span(" "), link],
+                        _ => vec![other],
+                    }
+                })
+                .text_color(move || accent.get())
+                .into_element()
+            },
+            300,
+            150,
+            1.0,
+        )?;
+        s.settle()?;
+        s.press(NamedKey::Tab, Modifiers::default());
+        s.resize(110, 150)?;
+        s.act("reorder", || step.set(1));
+        s.settle()?;
+        let new_color = Color::hex(0x0003_66d6);
+        s.act("change the paragraph colour", || accent.set(new_color));
+        let repaint = s.frame("focused link repaints")?;
+        assert_eq!(repaint.layout.misses, 0);
+        let link = s
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.seg == crate::geometry::PathSeg::SpanKey(1));
+        assert_eq!(link.and_then(|n| n.look.ring.map(|r| r.color)), Some(new_color));
+        s.press(NamedKey::Enter, Modifiers::default());
+        assert_eq!(clicks.get(), 1);
+        s.act("remove", || step.set(2));
+        s.settle()?;
+        s.press(NamedKey::Enter, Modifiers::default());
+        assert_eq!(clicks.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_rewrap_moves_hover_and_allows_the_hover_handler_to_replace_the_paragraph() -> Result<(), ScenarioError>
+    {
+        let removed = Signal::new(false);
+        let remove_on_enter = Signal::new(false);
+        let visits = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = visits.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let seen = seen.clone();
+                crate::text_spans(move || {
+                    if removed.get() {
+                        return vec![crate::span("replacement")];
+                    }
+                    let seen = seen.clone();
+                    vec![
+                        crate::span("prefix words before "),
+                        crate::span("acting span over several words").key(2).acts(|a| {
+                            a.on_hover(move |hot| {
+                                seen.borrow_mut().push(hot);
+                                if hot && remove_on_enter.get() {
+                                    removed.set(true);
+                                }
+                            })
+                        }),
+                    ]
+                })
+            },
+            450,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        let (x, y) = s.locate("acting span over several words")?;
+        s.hover(x, y);
+        assert_eq!(&*visits.borrow(), &[true]);
+        s.resize(140, 200)?;
+        s.settle()?;
+        assert_eq!(&*visits.borrow(), &[true, false]);
+        s.act("remove on the next hover", || remove_on_enter.set(true));
+        let (x, y) = s.locate("acting span over several words")?;
+        s.hover(x, y);
+        s.settle()?;
+        assert!(s.locate("acting span over several words").is_err());
+        assert!(s.locate("replacement").is_ok());
+        assert_eq!(&*visits.borrow(), &[true, false, true]);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_fragment_hit_and_popup_anchor_share_the_wrapped_geometry() -> Result<(), ScenarioError> {
+        let clicked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = clicked.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                text("before words ")
+                    .width(137.0)
+                    .span(crate::span("link wraps onto many lines here").acts(|a| {
+                        a.on_click(move |_| count.set(count.get() + 1)).child(crate::deferred(
+                            crate::Positioning::Anchored {
+                                side: crate::Side::Bottom,
+                                align: crate::SideAlign::Start,
+                                offset: 0.0,
+                                match_width: false,
+                                fit_height: false,
+                            },
+                            div().size(12.0),
+                        ))
+                    }))
+                    .span(" after")
+            },
+            220,
+            230,
+            1.0,
+        )?;
+        s.settle()?;
+        let (i, span) = s
+            .last()
+            .nodes
+            .iter()
+            .enumerate()
+            .find(|(_, n)| n.span.is_some())
+            .expect("the acting span");
+        let fragments = &span.span.as_ref().expect("fragments").fragments;
+        assert!(fragments.len() > 1);
+        let bounds = span.bounds(crate::inspect::OUTSIDE);
+        assert!(
+            s.last()
+                .layers
+                .iter()
+                .any(|layer| layer.owner == Some(i) && layer.anchor == Some(bounds))
+        );
+        let gap = fragments
+            .iter()
+            .find_map(|f| {
+                let y = f.y + f.height / 2.0;
+                [0.5, bounds.width - 0.5]
+                    .into_iter()
+                    .find(|&x| !fragments.iter().any(|f| f.contains(x, y)))
+                    .map(|x| (x + bounds.x, y + bounds.y))
+            })
+            .expect("a point inside the union between fragment edges");
+        assert_ne!(crate::interact::hit(s.last(), gap.0, gap.1), Some(i));
+        let presented = s.presented();
+        let key = crate::compositor::NodeKey::of(span.id);
+        let hit = |p| crate::clip::hit_in(p, gap, |_| true).map(|h| h.key);
+        assert_ne!(hit(&presented), Some(key));
+        let mut broken = (*presented).clone();
+        broken.texts = broken
+            .texts
+            .iter()
+            .filter(|&(_, text)| !matches!(&**text, crate::compositor::ShownText::Fragments(_)))
+            .cloned()
+            .collect();
+        assert_eq!(hit(&broken), Some(key), "the union-only hit predicate accepts the gap");
+        s.click(gap.0, gap.1);
+        assert_eq!(clicked.get(), 0);
+        s.click_text("link wraps onto many lines here")?;
+        assert_eq!(clicked.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_r2_hover_text_reaches_platform() -> Result<(), ScenarioError> {
+        let mut s = Scenario::measuring(
+            || {
+                text("before ")
+                    .span(crate::span("hover sentence").acts(|a| a.on_hover(|_| {})))
+                    .span(" after")
+            },
+            300,
+            150,
+            1.0,
+        )?;
+        s.settle()?;
+        assert_eq!(platform_paragraph_text(&mut s), "before hover sentence after");
+        Ok(())
+    }
+
+    fn platform_paragraph_text(s: &mut Scenario) -> String {
+        use accesskit_consumer::{NodeRef, Tree, common_filter};
+        fn append(node: NodeRef<'_>, out: &mut String) {
+            let mut children = node.filtered_children(&common_filter).peekable();
+            if children.peek().is_none() {
+                out.extend(node.value().or_else(|| node.label()));
+            }
+            for child in children {
+                append(child, out);
+            }
+        }
+        let update = s.pipeline_mut().access_tree(1.0, "spans");
+        let id = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Paragraph)
+            .expect("paragraph")
+            .0;
+        let tree = Tree::new(update, true);
+        let paragraph = tree
+            .state()
+            .node_by_tree_local_id(id, accesskit::TreeId::ROOT)
+            .expect("paragraph");
+        let mut out = String::new();
+        append(paragraph, &mut out);
+        out
+    }
+
+    #[test]
+    fn gui_span_r2_tab_follows_text_around_an_atomic_inline() -> Result<(), ScenarioError> {
+        let [first, atomic, last] = std::array::from_fn(|_| crate::FocusHandle::new());
+        let mut s = Scenario::measuring(
+            move || {
+                text("")
+                    .span(crate::span("first ").acts(|a| a.track_focus(first)))
+                    .child(div().track_focus(atomic).child(text("atomic")))
+                    .span(crate::span(" last").acts(|a| a.track_focus(last)))
+            },
+            300,
+            150,
+            1.0,
+        )?;
+        s.settle()?;
+        for target in [first, atomic, last] {
+            s.press(NamedKey::Tab, Modifiers::default());
+            s.settle()?;
+            assert!(s.read(|| target.is_focused()), "Tab follows the paragraph's text order");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_r2_seeded_mixed_paragraph_matches_text_order() {
+        use crate::geometry::PathSeg;
+        use crate::testing::{Rng, run_seeded};
+        run_seeded(4, &[], |seed| {
+            let reset = crate::FocusHandle::new();
+            let handles: [crate::FocusHandle; 6] = std::array::from_fn(|_| crate::FocusHandle::new());
+            let order = Signal::new(vec![0_u64, 1, 2, 3, 4, 5]);
+            let word = |id| format!("word {id}. ");
+            let handle = move |id| {
+                *handles
+                    .get(usize::try_from(id).expect("small key"))
+                    .expect("focus handle")
+            };
+            let mut s = Scenario::measuring(
+                move || {
+                    div()
+                        .child(div().track_focus(reset).height(12.0))
+                        .child(crate::component::dynamic_view(
+                            move || order.get(),
+                            move |keys| {
+                                keys.iter()
+                                    .fold(
+                                        text("Before ")
+                                            .span(crate::span("prefix. ").acts(|a| a.key(9).on_hover(|_| {}))),
+                                        |paragraph, &id| match id % 3 {
+                                            0 => paragraph.span(
+                                                crate::span(word(id))
+                                                    .acts(|a| a.key(id).track_focus(handle(id)).on_click(|_| {})),
+                                            ),
+                                            1 => paragraph.span(
+                                                crate::span(word(id))
+                                                    .acts(|a| a.key(id).aria_label("hover").on_hover(|_| {})),
+                                            ),
+                                            _ => paragraph
+                                                .child(div().key(id).track_focus(handle(id)).child(text(word(id)))),
+                                        },
+                                    )
+                                    .span("After")
+                            },
+                        ))
+                },
+                175,
+                260,
+                1.0,
+            )
+            .expect("scenario");
+            let mut rng = Rng::new(seed);
+            let mut keys = order.get();
+            for step in 0..20 {
+                let id = rng.below(6);
+                if let Some(at) = keys.iter().position(|&k| k == id) {
+                    if rng.chance(0.5) {
+                        keys.swap(0, at);
+                    } else {
+                        keys.remove(at);
+                    }
+                } else {
+                    keys.insert(0, id);
+                }
+                s.act("edit mixed inlines", || order.set(keys.clone()));
+                s.settle().expect("paragraph resolves");
+                let expected: String = std::iter::once("Before prefix. ".to_owned())
+                    .chain(keys.iter().copied().map(word))
+                    .chain(std::iter::once("After".to_owned()))
+                    .collect();
+                assert_eq!(platform_paragraph_text(&mut s), expected, "seed {seed}, step {step}");
+                let frame = s.last();
+                let parent = frame
+                    .nodes
+                    .iter()
+                    .position(|n| n.acting_text)
+                    .expect("acting paragraph");
+                let in_paint_order = frame.nodes.iter().filter(|n| n.parent == Some(parent)).map(|n| n.seg);
+                assert!(
+                    in_paint_order.eq(std::iter::once(PathSeg::SpanKey(9)).chain(keys.iter().map(|&id| {
+                        if id % 3 == 2 {
+                            PathSeg::Key(id)
+                        } else {
+                            PathSeg::SpanKey(id)
+                        }
+                    })))
+                );
+                s.act("start before paragraph", || reset.focus());
+                for &id in keys.iter().filter(|&&id| id % 3 != 1) {
+                    s.press(NamedKey::Tab, Modifiers::default());
+                    s.settle().expect("tab");
+                    assert!(s.read(|| handle(id).is_focused()), "seed {seed}, step {step}, key {id}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn gui_span_accessibility_interleaves_runs_and_keeps_link_id_after_rewrap() -> Result<(), ScenarioError> {
+        let mut s = Scenario::measuring(
+            || {
+                text("before ")
+                    .span(
+                        crate::span("named link with words")
+                            .key(7)
+                            .acts(|a| a.aria_label(|| Some("Source 2: title".to_owned())).on_click(|_| {})),
+                    )
+                    .span(" after")
+            },
+            300,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        let full = s.pipeline_mut().access_update(1.0, "spans");
+        let (_, paragraph) = full
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Paragraph)
+            .expect("paragraph");
+        assert!(paragraph.value().is_none());
+        let children: Vec<_> = paragraph
+            .children()
+            .iter()
+            .map(|id| &full.nodes.iter().find(|(found, _)| found == id).expect("child").1)
+            .collect();
+        assert_eq!(children.len(), 3);
+        assert_eq!(children[0].value(), Some("before "));
+        assert_eq!(children[1].label(), Some("Source 2: title"));
+        assert_eq!(children[2].value(), Some(" after"));
+        let link = paragraph.children()[1];
+        s.resize(105, 200)?;
+        s.settle()?;
+        let update = s.pipeline_mut().access_update(1.0, "spans");
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(id, n)| *id == link && n.label() == Some("Source 2: title"))
+        );
+        assert!(!update.nodes.iter().any(|(_, n)| n.value() == Some("before ")));
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_bound_layer_with_unexpanded_component_signals_a_fault() -> Result<(), ScenarioError> {
+        let mut s = Scenario::measuring(
+            || {
+                crate::text_spans(|| {
+                    vec![crate::span("preview").acts(|a| {
+                        a.child(crate::deferred(
+                            crate::Positioning::At { x: 10.0, y: 20.0 },
+                            div().child(crate::component::dynamic_view(|| true, |_| text("popup component"))),
+                        ))
+                    })]
+                })
+            },
+            200,
+            150,
+            1.0,
+        )?;
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()))
+            .expect_err("a component in a bound span layer must never disappear silently");
+        assert!(
+            failure
+                .downcast_ref::<String>()
+                .is_some_and(|why| why.contains("component in a bound span layer"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_static_layer_expands_its_component_and_keeps_atomic_inlines() -> Result<(), ScenarioError> {
+        let mut s = Scenario::measuring(
+            || {
+                text("first ")
+                    .span(crate::span("preview").acts(|a| {
+                        a.key(1).child(crate::deferred(
+                            crate::Positioning::At { x: 10.0, y: 60.0 },
+                            crate::component::dynamic_view(|| true, |_| text("popup component")),
+                        ))
+                    }))
+                    .child(div().key(1).child(text("atomic child")))
+            },
+            230,
+            150,
+            1.0,
+        )?;
+        s.settle()?;
+        let (x, y) = s.locate("popup component")?;
+        assert!(x >= 10.0 && y >= 60.0);
+        assert!(s.locate("atomic child").is_ok());
+        let link = s.last().nodes.iter().find(|n| n.span.is_some()).expect("acting node");
+        assert_eq!(link.seg, crate::geometry::PathSeg::SpanKey(1));
+        Ok(())
+    }
 
     /// A compositor whose frames show later, as the render thread's: the
     /// commit is drawn and presented, but the screen shows `shows` until

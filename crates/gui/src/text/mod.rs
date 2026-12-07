@@ -2024,19 +2024,44 @@ impl TextSystem {
         from: usize,
         to: usize,
     ) -> Vec<Bounds> {
-        let p = p.into();
+        self.selecting(p.into(), t, width)(from..to)
+    }
+
+    /// Find several ranges in one laid-out paragraph.
+    pub(crate) fn selecting<'s>(
+        &'s mut self,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+    ) -> impl Fn(Range<usize>) -> Vec<Bounds> + use<'s> {
         let display = self.cases.get(p, t.case, self.frame);
-        let (p, from, to) = display
-            .as_ref()
-            .map_or((p, from, to), |d| (d.paragraph(), d.display(from), d.display(to)));
+        let p = display.as_ref().map_or(p, |d| d.paragraph());
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
+        let line_height = t.line_height;
+        move |range| {
+            let (from, to) = display.as_ref().map_or((range.start, range.end), |d| {
+                (d.display(range.start), d.display(range.end))
+            });
+            self.selection_boxes(&laid, cut, line_height, from, to)
+        }
+    }
+
+    fn selection_boxes(
+        &self,
+        laid: &[(Piece, f32)],
+        cut: Option<Cut>,
+        line_height: f32,
+        from: usize,
+        to: usize,
+    ) -> Vec<Bounds> {
         let mut boxes = Vec::new();
-        for (pi, (piece, top)) in laid.iter().enumerate() {
-            if cut.is_some_and(|c| pi > c.piece) {
+        let first = laid.partition_point(|(piece, _)| piece.end < from);
+        for (pi, (piece, top)) in laid.iter().enumerate().skip(first) {
+            if cut.is_some_and(|c| pi > c.piece) || to < piece.start {
                 break;
             }
-            if to < piece.start || from > piece.end || (from == to && from != piece.start) {
+            if from == to && from != piece.start {
                 continue;
             }
             let Some(s) = self.shaped.get(&piece.hash) else {
@@ -2055,7 +2080,7 @@ impl TextSystem {
                         x: s.shift,
                         y: *top,
                         width: 1.0,
-                        height: t.line_height,
+                        height: line_height,
                     });
                 }
                 continue;
@@ -2066,7 +2091,7 @@ impl TextSystem {
             );
             for (bb, _) in sel.geometry(&s.layout) {
                 let (y0, y1) = (crate::convert::f64_to_f32(bb.y0), crate::convert::f64_to_f32(bb.y1));
-                let line = s.rows.iter().rposition(|r| r.parley_top <= y0 + 0.01).unwrap_or(0);
+                let line = s.rows.partition_point(|r| r.parley_top <= y0 + 0.01).saturating_sub(1);
                 if cut_line.is_some_and(|c| line >= c) {
                     continue;
                 }

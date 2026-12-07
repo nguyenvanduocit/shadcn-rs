@@ -1947,12 +1947,10 @@ fn a_frame_entering_hits_its_boxes_outside_the_timelines_lock() {
     );
 }
 
-/// Opus r9 P1: a frame that brings another span of the same paragraph
-/// under a resting pointer (its text scrolled within the box) changes
-/// what decides the cursor and hover there, though the box under it is
-/// the same: the UI is woken, and its vblank is when to look again.
+/// A frame that brings another cursor of the same paragraph under a
+/// resting pointer wakes the UI at that frame's vblank.
 #[test]
-fn another_span_of_one_paragraph_under_a_resting_pointer_wakes_the_ui() {
+fn gui_span_cursor_changes_under_a_resting_pointer_wake_the_ui() {
     let on_screen = OnScreen::new();
     let mut let_go = std::collections::VecDeque::new();
     on_screen.point(Some((50.0, 10.0)));
@@ -1966,19 +1964,19 @@ fn another_span_of_one_paragraph_under_a_resting_pointer_wakes_the_ui() {
         let mut p = Presented::boxed(frame, at, Some((7, rect(0.0).union(&rect(100.0)))));
         p.texts = Arc::from(vec![(
             0,
-            Arc::new(ShownText::Spans(Arc::from([(0, first), (1, second)].map(|(k, x)| {
-                ShownSpan {
-                    span: SpanId::At(k),
-                    cursor: None,
-                    rect: rect(x),
-                }
-            })))),
+            Arc::new(ShownText::Cursors(Arc::from(
+                [
+                    (crate::style::Cursor::Pointer, first),
+                    (crate::style::Cursor::Text, second),
+                ]
+                .map(|(cursor, x)| ShownCursor { cursor, rect: rect(x) }),
+            ))),
         )]);
         Arc::new(p)
     };
     on_screen.presented(paragraph(1, 1_000, 0.0, 100.0), &mut let_go);
     let b = on_screen.presented(paragraph(2, 2_000, 100.0, 0.0), &mut let_go);
-    assert!(b, "the second span is under the pointer in B");
+    assert!(b, "the second cursor is under the pointer in B");
     assert_eq!(on_screen.sample(1_500).1, Some(2_000));
 }
 

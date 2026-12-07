@@ -20,7 +20,7 @@
 //! with the hit (`HitTestResult::SetNodeAndPosition`) and asks the node
 //! only for what it does.
 
-use crate::compositor::{Hit, HitTarget, NodeKey, Presented, ShownText, SpanId};
+use crate::compositor::{Hit, HitTarget, NodeKey, Presented, ShownText};
 use crate::geometry::Bounds;
 use crate::layout::{Content, Frame, FrameNode, Scroll};
 use crate::style::{Cursor, ResolvedText};
@@ -330,14 +330,6 @@ pub(super) fn shown_node(
     node_of(frame, target).filter(|&i| i >= floor)
 }
 
-/// A span hit ([`Shown::span_at`]): the frame showed a span there, and
-/// `live` is the span laid out now that it is (by identity), `None` once
-/// gone. (Its cursor is the frame's, read with no span laid out:
-/// [`Shown::cursor_at`].)
-pub(super) struct ShownSpanAt<'f> {
-    pub(super) live: Option<&'f crate::layout::SpanTarget>,
-}
-
 /// A text field as a frame showed it ([`Shown::field`]): what a point is
 /// hit in for a text offset, and where its caret was, read off that
 /// frame (its record, [`ShownText::Field`], and its property trees for
@@ -507,41 +499,6 @@ impl<'a> Shown<'a> {
         }
     }
 
-    /// The span of node `i` that takes the pointer at `p` (where the frame
-    /// laid out has it, [`Self::to_node`]): hit in the spans' text as the
-    /// frame showed it ([`Anchor::text`]), so a span laid out since
-    /// elsewhere is not taken for the one shown there. What was shown is
-    /// that frame's (which span, its cursor), read without the node's
-    /// behaviour; only the handler is the frame laid out's, found by the
-    /// span's identity ([`SpanId`]): a span gone since has none. With the
-    /// frame laid out the one shown, in its own boxes.
-    pub(super) fn span_at(&self, i: usize, p: (f32, f32)) -> Option<ShownSpanAt<'a>> {
-        match self.place(i) {
-            Placing::Shown(a) => {
-                let Some(ShownText::Spans(boxes)) = a.text.map(|t| &**t) else {
-                    return None;
-                };
-                let s = boxes
-                    .iter()
-                    .find(|s| s.rect.contains(p.0 - a.origin.0, p.1 - a.origin.1))?;
-                Some(ShownSpanAt {
-                    live: self.live_span(i, s.span),
-                })
-            }
-            Placing::Laid(_) => self
-                .frame
-                .behaviour(i)?
-                .span_at(p.0, p.1)
-                .map(|t| ShownSpanAt { live: Some(t) }),
-            Placing::Nowhere => None,
-        }
-    }
-
-    /// Span `id` of node `i` as laid out now, if it is still there.
-    fn live_span(&self, i: usize, id: SpanId) -> Option<&'a crate::layout::SpanTarget> {
-        self.frame.behaviour(i)?.spans.iter().find(|t| t.id() == id)
-    }
-
     /// The cursor the screen shows at `p`: the one the frame showed there
     /// ([`crate::compositor::under`]: its box's, or a span's over its
     /// text), a value of that frame as its pixels are, whether or not the
@@ -552,7 +509,7 @@ impl<'a> Shown<'a> {
             Some(s) => crate::compositor::under(s, p),
             None => crate::compositor::under(&painted(self.frame), p),
         };
-        under.filter(|u| !u.2).and_then(|u| u.3).unwrap_or_default()
+        under.filter(|u| !u.1).and_then(|u| u.2).unwrap_or_default()
     }
 
     /// The cursor node `i` shows (a drag's, wherever the pointer is): as

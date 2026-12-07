@@ -102,7 +102,7 @@ impl LayoutTree {
             opened,
         };
         let force = write == Write::All || moved;
-        self.place_node(frame, root, from, force, force, state, motion, text, write);
+        self.place_node(frame, root, from, force, force, state, motion, text, write, None);
     }
 
     /// Place `node`: write its frame node when `again` (or it needs it, or
@@ -120,6 +120,7 @@ impl LayoutTree {
         motion: &mut Motion,
         text: &mut TextSystem,
         write: Write,
+        fragments: Option<Vec<Bounds>>,
     ) {
         let u = node.user;
         let Some(mut ex) = self.take_extra(u) else { return };
@@ -135,6 +136,7 @@ impl LayoutTree {
         let ran_again = ran != ex.ran;
         let recompute = append || again || all || ex.own & need::PLACE != 0 || moved || ran_again;
         let mut kids_changed = false;
+        let mut text_moved = append;
         if recompute {
             self.visits.placed = self.visits.placed.saturating_add(1);
             let index = if append {
@@ -145,8 +147,18 @@ impl LayoutTree {
             let mut tracker = std::mem::take(&mut ex.place);
             let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
             let boxes = std::mem::take(&mut ex.spare_boxes);
+            let span = ex.element.common().and_then(|c| c.span.as_ref()).and_then(|span| {
+                if !again
+                    && !append
+                    && let Some(old) = frame.nodes.get(index)
+                    && let Some(geometry) = old.span.as_ref().filter(|s| s.range == span.range)
+                {
+                    return Some((old.bounds, geometry.clone()));
+                }
+                span_geometry(frame, from.parent?, &span.range, text, fragments)
+            });
             let (fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
-                self.frame_node(&ex, node, from, index, state, boxes, text)
+                self.frame_node(&ex, node, from, index, state, boxes, text, span)
             });
             ex.place = tracker;
             if ex.measures {
@@ -177,13 +189,15 @@ impl LayoutTree {
                     let mut changed = false;
                     // Its spans lie where they did unless its text or
                     // where it lies changed: a colour changing finds none.
-                    let relocate = fresh_behaviour || !lays_text_alike(slot, &fresh);
+                    text_moved = !lays_text_alike(slot, &fresh);
+                    let relocate = fresh_behaviour || text_moved;
                     if *slot == fresh {
                         if let Content::Text { boxes, .. } = fresh.content {
                             ex.spare_boxes = boxes;
                         }
                     } else {
-                        let repainted = slot.look != fresh.look || slot.content != fresh.content;
+                        let repainted =
+                            slot.look != fresh.look || slot.content != fresh.content || slot.span != fresh.span;
                         frame.changes.log.push(Changed {
                             index: u32::try_from(index).unwrap_or(u32::MAX),
                             before: slot.bounds,
@@ -261,16 +275,58 @@ impl LayoutTree {
             origin: from.origin,
             opened: from.opened,
         };
+        let mut parts = Vec::new().into_iter();
+        if (text_moved || all_below || kids_changed)
+            && let Some(parent) = frame.nodes.get(kids.index).filter(|n| n.acting_text)
+            && let Content::Text {
+                content,
+                text: style,
+                runs,
+                boxes,
+            } = &parent.content
+        {
+            let selecting = text.selecting(
+                Paragraph { content, runs, boxes },
+                style,
+                text_width(style, &parent.content_box),
+            );
+            parts = node
+                .children
+                .iter()
+                .filter(|c| c.span_overlay)
+                .map(|c| {
+                    self.extra(c.user)
+                        .and_then(|e| e.element.common()?.span.as_ref())
+                        .filter(|s| !s.range.is_empty())
+                        .map_or_else(Vec::new, |s| selecting(s.range.clone()))
+                })
+                .collect::<Vec<_>>()
+                .into_iter();
+        }
         for c in &mut node.children {
+            let fragments = if c.span_overlay { parts.next() } else { None };
+            let fragments_moved = c.span_overlay && text_moved;
             let go = all_below
                 || kids_changed
+                || fragments_moved
                 || self.extra(c.user).is_some_and(|e| {
                     matches!(write, Write::Prefix(end) if e.frame_end > end || e.frame_end == 0)
                         || (e.own | e.below) & need::PLACE != 0
                         || (ran_again && (c.moved() || c.run() != e.ran))
                 });
             if go {
-                self.place_node(frame, c, from, kids_changed, all_below, state, motion, text, write);
+                self.place_node(
+                    frame,
+                    c,
+                    from,
+                    kids_changed || fragments_moved,
+                    all_below,
+                    state,
+                    motion,
+                    text,
+                    write,
+                    fragments,
+                );
             }
         }
         let end = node
@@ -308,11 +364,14 @@ impl LayoutTree {
         state: &UiState,
         mut boxes: Vec<InlineSlot>,
         text: &mut TextSystem,
+        span: Option<(Bounds, super::frame::FrameSpan)>,
     ) -> (FrameNode, Placed) {
         let l = node.layout();
         let parent = from.parent;
         let opened = from.opened;
-        let hidden = parent.is_some_and(|p| p.hidden) || node.inline_hidden();
+        let hidden = parent.is_some_and(|p| p.hidden)
+            || node.inline_hidden()
+            || span.as_ref().is_some_and(|(_, s)| s.fragments.is_empty());
         let (x, y) = location(parent.and_then(|p| p.rtl_block), ex.style.position, l);
         let (base, above, clip, clip_radius, clip_curve, clipper) = parent
             .map_or((from.origin, (0.0, 0.0), None, Corners::default(), 1.0, None), |p| {
@@ -339,6 +398,9 @@ impl LayoutTree {
             height: l.size.height,
         };
         let offset = (above.0 + moving.0, above.1 + moving.1);
+        let space = span
+            .as_ref()
+            .map_or(space, |(bounds, _)| bounds.translated(-offset.0, -offset.1));
         let bounds = Bounds {
             x: space.x + offset.0,
             y: space.y + offset.1,
@@ -588,6 +650,8 @@ impl LayoutTree {
             seg
         };
         let fresh = FrameNode {
+            span: span.map(|(_, s)| s),
+            acting_text: ex.paragraph_children.is_some(),
             id: ex.id,
             seg,
             name: ex.name,
@@ -615,7 +679,15 @@ impl LayoutTree {
                 border_color: ex.style.border_color,
                 shape: ex.style.shape,
                 shadows: ex.style.shadows.clone(),
-                ring: ex.style.ring,
+                ring: if node.span_overlay
+                    && ex.focus_id.is_some()
+                    && ex.focus_id == state.focused
+                    && state.focus_visible
+                {
+                    Some(crate::style::Ring::outline(2.0, ex.text.color))
+                } else {
+                    ex.style.ring
+                },
                 decoration: ex.style.decoration.clone(),
                 hit_slop: ex.style.hit_slop,
                 opacity: ex.opacity,
@@ -648,6 +720,55 @@ impl LayoutTree {
         };
         (fresh, kids)
     }
+}
+
+fn span_geometry(
+    frame: &Frame,
+    parent: &Placed,
+    range: &std::ops::Range<usize>,
+    text: &mut TextSystem,
+    fragments: Option<Vec<Bounds>>,
+) -> Option<(Bounds, super::frame::FrameSpan)> {
+    let node = frame.nodes.get(parent.index)?;
+    let Content::Text {
+        content,
+        text: style,
+        runs,
+        boxes,
+    } = &node.content
+    else {
+        return None;
+    };
+    let area = node.content_box;
+    let mut fragments = if let Some(fragments) = fragments {
+        fragments
+    } else if range.is_empty() {
+        Vec::new()
+    } else {
+        text.selection(
+            Paragraph { content, runs, boxes },
+            style,
+            text_width(style, &area),
+            range.start,
+            range.end,
+        )
+    };
+    fragments.retain(|b| !b.is_empty());
+    let union = fragments.iter().copied().reduce(|a, b| a.union(&b)).unwrap_or_default();
+    for b in &mut fragments {
+        *b = b.translated(-union.x, -union.y);
+    }
+    let bounds = union.translated(
+        area.x + parent.offset.0 - node.offset.0,
+        area.y + parent.offset.1 - node.offset.1,
+    );
+    Some((
+        bounds,
+        super::frame::FrameSpan {
+            range: range.clone(),
+            fragments: fragments.into(),
+        },
+    ))
 }
 
 impl FrameNode {
@@ -713,9 +834,9 @@ fn locate_spans_at(frame: &mut Frame, i: usize, text: &mut TextSystem) {
     };
     let area = node.content_box;
     let p = Paragraph { content, runs, boxes };
+    let selecting = text.selecting(p, t, text_width(t, &area));
     for span in &mut Rc::make_mut(behaviour).spans {
-        span.boxes = text
-            .selection(p, t, text_width(t, &area), span.range.start, span.range.end)
+        span.boxes = selecting(span.range.clone())
             .into_iter()
             .map(|b| Bounds {
                 x: area.x + b.x,

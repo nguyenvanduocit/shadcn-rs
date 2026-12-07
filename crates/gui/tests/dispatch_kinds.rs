@@ -633,6 +633,8 @@ fn apply(s: &mut Scenario, path: Path, step: Step, cx: &Ctx) {
             );
         }
         Step::Link => {
+            send(s, path, Input::MouseDown { x: 280.0, y: 10.0 });
+            send(s, path, Input::MouseUp { x: 280.0, y: 10.0 });
             let (x, y) = s.locate("link").expect("the link");
             send(s, path, Input::PointerMoved { x, y });
             send(s, path, Input::MouseDown { x, y });
@@ -975,7 +977,6 @@ const fn case(site: Site) -> &'static str {
         Site::Release => "release",
         Site::Touch => "touch",
         Site::Ime => "ime",
-        Site::SpanClick => "span_click",
         Site::Dismiss => "dismiss",
         Site::Reveal => "reveal",
         Site::ScrollLayout => "scroll_layout",

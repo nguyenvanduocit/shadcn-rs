@@ -12,6 +12,75 @@ fn next(s: &mut Scenario, from: FocusHandle, to: FocusHandle) {
 }
 
 #[test]
+fn gui_span_seeded_dispatch_follows_text_order_after_bound_edits() {
+    use gui::testing::{Rng, run_seeded};
+    use std::{cell::Cell, rc::Rc};
+
+    run_seeded(4, &[], |seed| {
+        let reset = FocusHandle::new();
+        let handles: [FocusHandle; 5] = std::array::from_fn(|_| FocusHandle::new());
+        let state = Signal::new(vec![0_usize, 1, 2]);
+        let clicked = Rc::new(Cell::new(None));
+        let seen = clicked.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let seen = seen.clone();
+                div()
+                    .child(div().track_focus(reset).height(10.0))
+                    .child(gui::text_spans(move || {
+                        state
+                            .get()
+                            .into_iter()
+                            .flat_map(|key| {
+                                let seen = seen.clone();
+                                [
+                                    gui::span(format!("span {key} ends on another line")).acts(|a| {
+                                        a.key(u64::try_from(key).expect("small key"))
+                                            .track_focus(*handles.get(key).expect("span handle"))
+                                            .on_click(move |_| seen.set(Some(key)))
+                                    }),
+                                    gui::span(" "),
+                                ]
+                            })
+                            .collect()
+                    }))
+            },
+            145,
+            320,
+            1.0,
+        )
+        .expect("scenario");
+        s.settle().expect("mount");
+        let mut rng = Rng::new(seed);
+        let mut expected = vec![0, 1, 2];
+        for step in 0..24 {
+            let key = usize::try_from(rng.below(5)).expect("small index");
+            match expected.iter().position(|&old| old == key) {
+                Some(i) if rng.chance(0.5) => expected.swap(0, i),
+                Some(i) if expected.len() > 1 => {
+                    expected.remove(i);
+                }
+                Some(_) => {}
+                None => expected.insert(0, key),
+            }
+            s.act("edit spans", || state.set(expected.clone()));
+            s.settle().expect("paragraph resolves");
+            s.act("start at the sentinel", || reset.focus());
+            for &key in &expected {
+                s.press(NamedKey::Tab, Modifiers::default());
+                s.settle().expect("tab");
+                assert!(
+                    s.read(|| handles.get(key).is_some_and(|handle| handle.is_focused())),
+                    "seed {seed} at step {step}: {expected:?}"
+                );
+                s.press(NamedKey::Enter, Modifiers::default());
+                assert_eq!(clicked.take(), Some(key));
+            }
+        }
+    });
+}
+
+#[test]
 fn external_target_last_write_wins_and_failed_read_keeps_last_good_target() {
     let [trigger, gap, owner, panel] = std::array::from_fn(|_| FocusHandle::new());
     let [outside, inside, missing] = std::array::from_fn(|_| NodeRef::new());

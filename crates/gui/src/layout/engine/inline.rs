@@ -85,7 +85,12 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
     let mut overflow = out.scrollable_overflow_rect;
     overflow_union.base = overflow;
-    for (i, c) in children.iter_mut().enumerate() {
+    for (atomic, (i, c)) in children
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, child)| !child.span_overlay)
+        .enumerate()
+    {
         let order = u32::try_from(i).unwrap_or(u32::MAX);
         if c.style.display() == Display::None {
             set_layout(c, Layout::with_order(order));
@@ -97,7 +102,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             compute_node(c, hidden, None, &mut **cx, schedule, stats);
             continue;
         }
-        let (at, shown) = places.get(i).copied().unwrap_or((Point::ZERO, true));
+        let (at, shown) = places.get(atomic).copied().unwrap_or((Point::ZERO, true));
         set_hidden(c, !shown);
         let (margin, c_padding, c_border, c_overflow, c_contain, scrollbar) = {
             let cs = c.style.view();
@@ -110,7 +115,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
                 cs.scrollbar_width(),
             )
         };
-        let (size, scrollable) = laid.get(i).map_or((Size::ZERO, Rect::ZERO), |l| (l.size, l.overflow));
+        let (size, scrollable) = laid
+            .get(atomic)
+            .map_or((Size::ZERO, Rect::ZERO), |l| (l.size, l.overflow));
         let location = Point {
             x: inset.left + at.x + margin.left,
             y: inset.top + at.y + margin.top,
@@ -203,6 +210,7 @@ fn boxes<S: NodeStyle, L: Measure>(
     let calc = S::calc;
     children
         .iter_mut()
+        .filter(|child| !child.span_overlay)
         .map(|c| {
             if c.style.display() == Display::None {
                 return Laid {

@@ -1908,7 +1908,9 @@ impl ListState {
         let k = match seg? {
             crate::geometry::PathSeg::Key(k) | crate::geometry::PathSeg::Component(_, Some(k)) => k,
             crate::geometry::PathSeg::Component(k, None) => k,
-            crate::geometry::PathSeg::Index(_) => return None,
+            crate::geometry::PathSeg::Index(_)
+            | crate::geometry::PathSeg::SpanIndex(_)
+            | crate::geometry::PathSeg::SpanKey(_) => return None,
         };
         // The row the layout found holding it, by its place among the
         // rows built (keys may repeat): when that row has this key.

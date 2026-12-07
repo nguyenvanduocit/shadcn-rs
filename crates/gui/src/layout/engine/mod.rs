@@ -621,6 +621,8 @@ pub struct Node<S: NodeStyle, L> {
     pub leaf: Option<L>,
     /// Children participating in layout, in declared order.
     pub children: Vec<Node<S, L>>,
+    /// A text-range child placed by its paragraph after measuring.
+    pub(crate) span_overlay: bool,
     /// Its retained children that take no space (`display: none`), in
     /// declared order (ADR-0026, "As built (K4e)"): no algorithm reads
     /// them, nor does [`Node::count`]; they keep their identity and state.
@@ -946,6 +948,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             style,
             leaf,
             children: Vec::new(),
+            span_overlay: false,
             offstage: Vec::new(),
             user: 0,
             typed: None,
@@ -2033,7 +2036,8 @@ fn run<S: NodeStyle, L: Measure>(
         view.node.run = next_run();
     }
     let me = NodeId::new(SELF);
-    let mut output = match (view.node.style.display(), view.node.children.is_empty()) {
+    let inlines = view.node.children.iter().any(|child| !child.span_overlay);
+    let mut output = match (view.node.style.display(), !inlines) {
         (Display::None, _) => taffy::compute_hidden_layout(view, me),
         // A typed container: its own algorithm, named by its caller
         // (ADR-0027), and no other.

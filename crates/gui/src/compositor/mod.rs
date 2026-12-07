@@ -174,7 +174,7 @@ gui_api! {
         /// Which node it is: what the UI hands a wheel over it to.
         pub target: HitTarget,
         /// The cursor it shows: its node's, or the nearest ancestor's with one
-        /// (a span's over its text: [`ShownSpan::cursor`]). A value the frame
+        /// (a cursor-only span's over its text: [`ShownCursor::cursor`]). A value the frame
         /// shows, as its pixels are: a cursor changed shows with its frame.
         pub cursor: Option<crate::style::Cursor>,
         /// The target paints drawing content in this frame.
@@ -427,7 +427,9 @@ pub struct ShownDrawing {
 pub enum ShownText {
     /// A paragraph's spans that take the pointer: a box each span's text
     /// took, one per line, from the corner of the paragraph's border box.
-    Spans(Arc<[ShownSpan]>),
+    Cursors(Arc<[ShownCursor]>),
+    /// The line boxes of an acting span, relative to their union.
+    Fragments(Arc<[Bounds]>),
     /// A text field's text: what its offsets are hit in, as painted.
     Field {
         /// Text presented for hit testing, including display substitutions.
@@ -488,26 +490,12 @@ gui_api! {
     internal
     /// A box a span's text took in a frame, as that frame showed it.
     #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct ShownSpan {
-        /// Which span it is ([`SpanId`]): its handler is found by it in the
-        /// frame laid out, as a node is by its key.
-        pub span: SpanId,
+    pub struct ShownCursor {
         /// The cursor it showed over it.
-        pub cursor: Option<crate::style::Cursor>,
+        pub cursor: crate::style::Cursor,
         /// The box, from the corner of the paragraph's border box.
         pub rect: Bounds,
     }
-}
-
-/// What a span of a paragraph is across builds: its key
-/// ([`crate::element::Span::key`]), or with none, its place among the
-/// paragraph's spans.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SpanId {
-    /// Stable identity supplied explicitly by the caller.
-    Keyed(u64),
-    /// Identity supplied by position in the containing sequence.
-    At(u32),
 }
 
 impl Compositing {
@@ -1212,18 +1200,10 @@ impl Timeline {
 
 /// What a resting pointer at `at` is over in `frame`, by the one hit rule
 /// ([`crate::clip::HitView`]): everything hover and the cursor are decided
-/// by there — the box, the span of its text the frame showed under the
-/// point (a span has a cursor and a hover of its own, so a scroll that
-/// brings another span of one paragraph under the pointer changes them),
+/// by there — the box under the point,
 /// whether a modal layer is above it, and the cursor the frame showed
 /// there (a cursor changed alone shows when its frame does).
-pub(crate) type Under = (
-    HitTarget,
-    Option<SpanId>,
-    bool,
-    Option<crate::style::Cursor>,
-    Option<PlotUnder>,
-);
+pub(crate) type Under = (HitTarget, bool, Option<crate::style::Cursor>, Option<PlotUnder>);
 
 /// The inputs to a shown drawing's hit and its mapping back to the screen.
 #[derive(PartialEq)]
@@ -1238,8 +1218,7 @@ pub(crate) struct PlotUnder {
 pub(crate) fn under(frame: &Presented, at: (f32, f32)) -> Option<Under> {
     let view = crate::clip::HitView::of(frame, None);
     let (place, h) = view.hit_place(at, |_| true)?;
-    let span = frame.span_at(place, || view.local(h, at)).map(|s| (s.span, s.cursor));
-    let cursor = span.and_then(|s| s.1).or(h.cursor);
+    let cursor = frame.span_cursor_at(place, || view.local(h, at)).or(h.cursor);
     let plot = frame.drawing_for_hit(h).map(|d| {
         let off = frame.properties.transform(h.transform).offset;
         PlotUnder {
@@ -1253,7 +1232,7 @@ pub(crate) fn under(frame: &Presented, at: (f32, f32)) -> Option<Under> {
                 .reduce(crate::gpu::path::then),
         }
     });
-    Some((h.target, span.map(|s| s.0), h.below_modal, cursor, plot))
+    Some((h.target, h.below_modal, cursor, plot))
 }
 
 impl Presented {
@@ -1269,13 +1248,13 @@ impl Presented {
     /// The span of the box at `place` in its hits whose text this frame
     /// showed under the point `local` gives (from the box's corner), if
     /// the box showed a paragraph's spans.
-    pub(crate) fn span_at(&self, place: u32, local: impl FnOnce() -> Option<(f32, f32)>) -> Option<&ShownSpan> {
+    fn span_cursor_at(&self, place: u32, local: impl FnOnce() -> Option<(f32, f32)>) -> Option<crate::style::Cursor> {
         let at = self.texts.binary_search_by_key(&place, |e| e.0).ok()?;
-        let ShownText::Spans(boxes) = &*self.texts.get(at)?.1 else {
+        let ShownText::Cursors(boxes) = &*self.texts.get(at)?.1 else {
             return None;
         };
         let p = local()?;
-        boxes.iter().find(|s| s.rect.contains(p.0, p.1))
+        boxes.iter().find(|s| s.rect.contains(p.0, p.1)).map(|s| s.cursor)
     }
 }
 

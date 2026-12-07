@@ -214,6 +214,8 @@ impl !core::marker::Send for gui::element::Handlers
 impl !core::marker::Send for gui::element::InputSpec
 impl !core::marker::Send for gui::element::Span
 impl !core::marker::Send for gui::element::Span
+impl !core::marker::Send for gui::element::SpanActs
+impl !core::marker::Send for gui::element::SpanActs
 impl !core::marker::Send for gui::element::TextSpec
 impl !core::marker::Send for gui::engine::SlabId
 impl !core::marker::Send for gui::focus::FocusRoot
@@ -288,6 +290,8 @@ impl !core::marker::Sync for gui::element::Handlers
 impl !core::marker::Sync for gui::element::InputSpec
 impl !core::marker::Sync for gui::element::Span
 impl !core::marker::Sync for gui::element::Span
+impl !core::marker::Sync for gui::element::SpanActs
+impl !core::marker::Sync for gui::element::SpanActs
 impl !core::marker::Sync for gui::element::TextSpec
 impl !core::marker::Sync for gui::engine::SlabId
 impl !core::marker::Sync for gui::focus::FocusRoot
@@ -357,6 +361,8 @@ impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::Handlers
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::InputSpec
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::Span
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::Span
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::SpanActs
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::element::TextSpec
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuRenderer
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::interact::InputState
@@ -415,6 +421,8 @@ impl !core::panic::unwind_safe::UnwindSafe for gui::element::Handlers
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::InputSpec
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::Span
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::Span
+impl !core::panic::unwind_safe::UnwindSafe for gui::element::SpanActs
+impl !core::panic::unwind_safe::UnwindSafe for gui::element::SpanActs
 impl !core::panic::unwind_safe::UnwindSafe for gui::element::TextSpec
 impl !core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuRenderer
 impl !core::panic::unwind_safe::UnwindSafe for gui::interact::InputState
@@ -547,6 +555,8 @@ impl core::clone::Clone for gui::element::SideAlign
 impl core::clone::Clone for gui::element::SideAlign
 impl core::clone::Clone for gui::element::Span
 impl core::clone::Clone for gui::element::Span
+impl core::clone::Clone for gui::element::SpanActs
+impl core::clone::Clone for gui::element::SpanActs
 impl core::clone::Clone for gui::element::TextSpec
 impl core::clone::Clone for gui::element::ValueRange
 impl core::clone::Clone for gui::element::ValueRange
@@ -3282,6 +3292,8 @@ impl core::marker::Freeze for gui::element::SideAlign
 impl core::marker::Freeze for gui::element::SideAlign
 impl core::marker::Freeze for gui::element::Span
 impl core::marker::Freeze for gui::element::Span
+impl core::marker::Freeze for gui::element::SpanActs
+impl core::marker::Freeze for gui::element::SpanActs
 impl core::marker::Freeze for gui::element::TextSpec
 impl core::marker::Freeze for gui::element::ValueRange
 impl core::marker::Freeze for gui::element::ValueRange
@@ -5180,6 +5192,8 @@ impl core::marker::Unpin for gui::element::SideAlign
 impl core::marker::Unpin for gui::element::SideAlign
 impl core::marker::Unpin for gui::element::Span
 impl core::marker::Unpin for gui::element::Span
+impl core::marker::Unpin for gui::element::SpanActs
+impl core::marker::Unpin for gui::element::SpanActs
 impl core::marker::Unpin for gui::element::TextSpec
 impl core::marker::Unpin for gui::element::ValueRange
 impl core::marker::Unpin for gui::element::ValueRange
@@ -5723,6 +5737,8 @@ impl core::marker::UnsafeUnpin for gui::element::SideAlign
 impl core::marker::UnsafeUnpin for gui::element::SideAlign
 impl core::marker::UnsafeUnpin for gui::element::Span
 impl core::marker::UnsafeUnpin for gui::element::Span
+impl core::marker::UnsafeUnpin for gui::element::SpanActs
+impl core::marker::UnsafeUnpin for gui::element::SpanActs
 impl core::marker::UnsafeUnpin for gui::element::TextSpec
 impl core::marker::UnsafeUnpin for gui::element::ValueRange
 impl core::marker::UnsafeUnpin for gui::element::ValueRange
@@ -7278,6 +7294,8 @@ impl gui::element::Semantics
 impl gui::element::Semantics
 impl gui::element::Span
 impl gui::element::Span
+impl gui::element::SpanActs
+impl gui::element::SpanActs
 impl gui::element::ValueRange
 impl gui::element::ValueRange
 impl gui::engine::ForkData for ()
@@ -11702,6 +11720,8 @@ pub fn gui::element::SideAlign::eq(&self, &gui::element::SideAlign) -> bool
 pub fn gui::element::SideAlign::eq(&self, &gui::element::SideAlign) -> bool
 pub fn gui::element::SideAlign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::element::SideAlign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::element::Span::acts(self, impl core::ops::function::FnOnce(gui::element::SpanActs) -> gui::element::SpanActs) -> Self
+pub fn gui::element::Span::acts(self, impl core::ops::function::FnOnce(gui::element::SpanActs) -> gui::element::SpanActs) -> Self
 pub fn gui::element::Span::align_content<M>(self, impl gui::value::IntoValue<gui::style::Justify, M>) -> Self
 pub fn gui::element::Span::align_content<M>(self, impl gui::value::IntoValue<gui::style::Justify, M>) -> Self
 pub fn gui::element::Span::align_content<M>(self, impl gui::value::IntoValue<gui::style::Justify, M>) -> Self
@@ -12347,6 +12367,86 @@ pub fn gui::element::Span::width<M>(self, impl gui::value::IntoValue<gui::style:
 pub fn gui::element::Span::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Span::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Span::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::element::SpanActs::aria_auto_complete<M>(self, impl gui::value::IntoValue<accesskit::AutoComplete, M>) -> Self
+pub fn gui::element::SpanActs::aria_auto_complete<M>(self, impl gui::value::IntoValue<accesskit::AutoComplete, M>) -> Self
+pub fn gui::element::SpanActs::aria_busy<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_busy<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_checked<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
+pub fn gui::element::SpanActs::aria_checked<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
+pub fn gui::element::SpanActs::aria_current<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::AriaCurrent>, M>) -> Self
+pub fn gui::element::SpanActs::aria_current<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::AriaCurrent>, M>) -> Self
+pub fn gui::element::SpanActs::aria_description<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
+pub fn gui::element::SpanActs::aria_description<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
+pub fn gui::element::SpanActs::aria_expanded<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn gui::element::SpanActs::aria_expanded<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn gui::element::SpanActs::aria_has_popup<M>(self, impl gui::value::IntoValue<accesskit::HasPopup, M>) -> Self
+pub fn gui::element::SpanActs::aria_has_popup<M>(self, impl gui::value::IntoValue<accesskit::HasPopup, M>) -> Self
+pub fn gui::element::SpanActs::aria_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_invalid<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_invalid<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_keyshortcuts<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn gui::element::SpanActs::aria_keyshortcuts<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn gui::element::SpanActs::aria_label<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn gui::element::SpanActs::aria_label<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn gui::element::SpanActs::aria_level<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_level<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_live<M>(self, impl gui::value::IntoValue<accesskit::Live, M>) -> Self
+pub fn gui::element::SpanActs::aria_live<M>(self, impl gui::value::IntoValue<accesskit::Live, M>) -> Self
+pub fn gui::element::SpanActs::aria_multiselectable<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_multiselectable<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_orientation<M>(self, impl gui::value::IntoValue<gui::style::Axis, M>) -> Self
+pub fn gui::element::SpanActs::aria_orientation<M>(self, impl gui::value::IntoValue<gui::style::Axis, M>) -> Self
+pub fn gui::element::SpanActs::aria_pos_in_set<M, N>(self, impl gui::value::IntoValue<usize, M>, impl gui::value::IntoValue<usize, N>) -> Self
+pub fn gui::element::SpanActs::aria_pos_in_set<M, N>(self, impl gui::value::IntoValue<usize, M>, impl gui::value::IntoValue<usize, N>) -> Self
+pub fn gui::element::SpanActs::aria_pressed<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
+pub fn gui::element::SpanActs::aria_pressed<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
+pub fn gui::element::SpanActs::aria_readonly<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_readonly<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_required<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_required<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::aria_role_description<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
+pub fn gui::element::SpanActs::aria_role_description<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
+pub fn gui::element::SpanActs::aria_row_count<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_row_count<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_row_index<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_row_index<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
+pub fn gui::element::SpanActs::aria_selected<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn gui::element::SpanActs::aria_selected<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn gui::element::SpanActs::aria_sort<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::SortDirection>, M>) -> Self
+pub fn gui::element::SpanActs::aria_sort<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::SortDirection>, M>) -> Self
+pub fn gui::element::SpanActs::aria_value_range<M>(self, impl gui::value::IntoValue<gui::element::ValueRange, M>) -> Self
+pub fn gui::element::SpanActs::aria_value_range<M>(self, impl gui::value::IntoValue<gui::element::ValueRange, M>) -> Self
+pub fn gui::element::SpanActs::child(self, gui::element::Deferred) -> Self
+pub fn gui::element::SpanActs::child(self, gui::element::Deferred) -> Self
+pub fn gui::element::SpanActs::clone(&self) -> gui::element::SpanActs
+pub fn gui::element::SpanActs::clone(&self) -> gui::element::SpanActs
+pub fn gui::element::SpanActs::controls<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::controls<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::described_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::described_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::focusable(self) -> Self
+pub fn gui::element::SpanActs::focusable(self) -> Self
+pub fn gui::element::SpanActs::key(self, gui::element::ElementKey) -> Self
+pub fn gui::element::SpanActs::key(self, gui::element::ElementKey) -> Self
+pub fn gui::element::SpanActs::labelled_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::labelled_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::SpanActs::node_ref<M>(self, impl gui::value::IntoValue<core::option::Option<gui::access::NodeRef>, M>) -> Self
+pub fn gui::element::SpanActs::node_ref<M>(self, impl gui::value::IntoValue<core::option::Option<gui::access::NodeRef>, M>) -> Self
+pub fn gui::element::SpanActs::on_click(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
+pub fn gui::element::SpanActs::on_click(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
+pub fn gui::element::SpanActs::on_hover(self, impl core::ops::function::Fn(bool) + 'static) -> Self
+pub fn gui::element::SpanActs::on_hover(self, impl core::ops::function::Fn(bool) + 'static) -> Self
+pub fn gui::element::SpanActs::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
+pub fn gui::element::SpanActs::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
+pub fn gui::element::SpanActs::on_pointer_move(self, impl core::ops::function::Fn(&gui::events::PointerEvent) + 'static) -> Self
+pub fn gui::element::SpanActs::on_pointer_move(self, impl core::ops::function::Fn(&gui::events::PointerEvent) + 'static) -> Self
+pub fn gui::element::SpanActs::role<M>(self, impl gui::value::IntoValue<accesskit::Role, M>) -> Self
+pub fn gui::element::SpanActs::role<M>(self, impl gui::value::IntoValue<accesskit::Role, M>) -> Self
+pub fn gui::element::SpanActs::tab_stop<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::tab_stop<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::SpanActs::track_focus(self, gui::focus::FocusHandle) -> Self
+pub fn gui::element::SpanActs::track_focus(self, gui::focus::FocusHandle) -> Self
 pub fn gui::element::Text::into_element(self) -> gui::element::Element
 pub fn gui::element::Text::into_element(self) -> gui::element::Element
 pub fn gui::element::Text::into_element(self) -> gui::element::Element
@@ -17313,7 +17413,6 @@ pub gui::engine::Site::Render
 pub gui::engine::Site::Reveal
 pub gui::engine::Site::ScrollLayout
 pub gui::engine::Site::SecondaryClick
-pub gui::engine::Site::SpanClick
 pub gui::engine::Site::Stage
 pub gui::engine::Site::Timer
 pub gui::engine::Site::Touch
@@ -17443,6 +17542,8 @@ pub gui::geometry::Domain::Synthetic
 pub gui::geometry::PathSeg::Component(gui::element::ElementKey, core::option::Option<gui::element::ElementKey>)
 pub gui::geometry::PathSeg::Index(usize)
 pub gui::geometry::PathSeg::Key(gui::element::ElementKey)
+pub gui::geometry::PathSeg::SpanIndex(usize)
+pub gui::geometry::PathSeg::SpanKey(gui::element::ElementKey)
 pub gui::gesture::Gesture::Done
 pub gui::gesture::Gesture::LongPress
 pub gui::gesture::Gesture::LongPress::x: f32
@@ -18921,6 +19022,7 @@ pub struct gui::Sender<T>
 pub struct gui::Shared<T: ?core::marker::Sized>(_)
 pub struct gui::Signal<T>
 pub struct gui::Span
+pub struct gui::SpanActs
 pub struct gui::Stop
 pub struct gui::SvgIcon
 pub struct gui::Task
@@ -18999,6 +19101,7 @@ pub struct gui::element::Handlers
 pub struct gui::element::InputSpec
 pub struct gui::element::Node<K>
 pub struct gui::element::Span
+pub struct gui::element::SpanActs
 pub struct gui::element::TextSpec
 pub struct gui::engine::AppHandle<T: ?core::marker::Sized + 'static>(_)
 pub struct gui::engine::EngineKey<T: 'static>
@@ -19485,6 +19588,7 @@ shape struct gui::element::Node opaque private_fields
 shape struct gui::element::Relations non_exhaustive
 shape struct gui::element::Semantics non_exhaustive
 shape struct gui::element::Span opaque private_fields
+shape struct gui::element::SpanActs opaque private_fields
 shape struct gui::element::TextSpec opaque private_fields
 shape struct gui::element::ValueRange non_exhaustive
 shape struct gui::engine::AppHandle opaque private_fields
@@ -19791,7 +19895,6 @@ shape variant gui::engine::Site::Render exhaustive plain
 shape variant gui::engine::Site::Reveal exhaustive plain
 shape variant gui::engine::Site::ScrollLayout exhaustive plain
 shape variant gui::engine::Site::SecondaryClick exhaustive plain
-shape variant gui::engine::Site::SpanClick exhaustive plain
 shape variant gui::engine::Site::Stage exhaustive plain
 shape variant gui::engine::Site::Timer exhaustive plain
 shape variant gui::engine::Site::Touch exhaustive plain
@@ -19847,6 +19950,8 @@ shape variant gui::geometry::Domain::Synthetic exhaustive plain
 shape variant gui::geometry::PathSeg::Component exhaustive tuple 0:public 1:public
 shape variant gui::geometry::PathSeg::Index exhaustive tuple 0:public
 shape variant gui::geometry::PathSeg::Key exhaustive tuple 0:public
+shape variant gui::geometry::PathSeg::SpanIndex exhaustive tuple 0:public
+shape variant gui::geometry::PathSeg::SpanKey exhaustive tuple 0:public
 shape variant gui::gesture::Gesture::Done exhaustive plain
 shape variant gui::gesture::Gesture::LongPress exhaustive struct x:public y:public
 shape variant gui::gesture::Gesture::PanStart exhaustive plain

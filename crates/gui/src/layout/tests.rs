@@ -25,6 +25,56 @@ fn find<'a>(f: &'a Frame, name: &str) -> &'a FrameNode {
     f.nodes.iter().find(|n| n.name == Some(name)).expect("node")
 }
 
+#[test]
+fn gui_span_click_creates_a_focusable_link_node() {
+    let f = frame(text("before ").span(span("link").on_click(|_| {})).span(" after"));
+    let link = f
+        .nodes
+        .iter()
+        .enumerate()
+        .find(|(i, n)| {
+            n.parent == Some(0)
+                && f.behaviour(*i)
+                    .is_some_and(|b| b.focus.is_some() && b.semantics.role == Some(accesskit::Role::Link))
+        })
+        .expect("a focusable link child of the paragraph");
+    assert_eq!(f.span_bounds("link"), Some(link.1.bounds));
+}
+
+#[test]
+fn gui_span_unkeyed_identity_follows_the_span_index() {
+    let prefix = crate::Signal::new(false);
+    let root = crate::text_spans(move || {
+        let mut spans = Vec::new();
+        if prefix.get() {
+            spans.push(span("inserted").on_click(|_| {}));
+        }
+        spans.push(span(" original").on_click(|_| {}));
+        spans
+    })
+    .into_element();
+    let mut tree = LayoutTree::new();
+    let (mut motion, mut ts) = (Motion::default(), TextSystem::new());
+    let state = UiState::default();
+    let before = tree.layout(&root, 400.0, 300.0, &state, &mut motion, &mut ts);
+    let old = before
+        .nodes
+        .iter()
+        .find(|n| n.span.is_some())
+        .expect("original span")
+        .id;
+    prefix.set(true);
+    let after = tree.layout(&root, 400.0, 300.0, &state, &mut motion, &mut ts);
+    let inserted = after.index_of(old).expect("index zero kept its identity");
+    assert_eq!(after.span_text(inserted), Some("inserted"));
+    assert!(
+        after
+            .nodes
+            .iter()
+            .any(|n| n.seg == PathSeg::SpanIndex(1) && n.id != old)
+    );
+}
+
 fn changed(index: u32, x: f32, repainted: bool) -> Changed {
     Changed {
         index,
@@ -358,6 +408,8 @@ fn a_rebuild_reports_a_removal_beside_a_keyed_reorder_once_each() {
         .iter()
         .enumerate()
         .map(|(at, &k)| FrameNode {
+            span: None,
+            acting_text: false,
             bounds: painted[at].bounds,
             ..painted[k].clone()
         })
@@ -1735,12 +1787,10 @@ fn each_pass_clears_the_pool_after_its_own_jobs() {
     );
 }
 
-/// Two empty spans at the same byte and a binding that moves the same
-/// cursor from the first to the second: their range and cursor are the
-/// same, and the target is still the second's, told apart by which
-/// span it is.
+/// A cursor-only span adds no node, even when a binding changes which
+/// range sets the cursor.
 #[test]
-fn a_span_target_follows_its_span_not_its_start() {
+fn gui_span_cursor_only_ranges_add_no_nodes() {
     let mut tree = LayoutTree::new();
     let mut ts = TextSystem::new();
     let state = UiState::default();
@@ -1748,23 +1798,24 @@ fn a_span_target_follows_its_span_not_its_start() {
     let el = div()
         .child(
             text("go ")
-                .span(span("").cursor(move || if on.get() { None } else { Some(Cursor::Pointer) }))
-                .span(span("").cursor(move || if on.get() { Some(Cursor::Pointer) } else { None }))
+                .span(span("a").cursor(move || if on.get() { None } else { Some(Cursor::Pointer) }))
+                .span(span("b").cursor(move || if on.get() { Some(Cursor::Pointer) } else { None }))
                 .span("link"),
         )
         .into_element();
-    let targets = |f: &Frame| -> Vec<(usize, std::ops::Range<usize>)> {
+    let targets = |f: &Frame| -> Vec<(usize, usize)> {
+        assert_eq!(f.nodes.len(), 2);
         f.behaviour
             .iter()
             .flat_map(|b| b.spans.iter())
-            .map(|t| (t.index, t.range.clone()))
+            .map(|t| (t.range.start, t.range.end))
             .collect()
     };
     let f = tree.layout(&el, 400.0, 300.0, &state, &mut Motion::default(), &mut ts);
-    assert_eq!(targets(f), [(0, 3..3)], "the first empty span takes the pointer");
+    assert_eq!(targets(f), [(3, 4)], "the first span sets the cursor");
     on.set(true);
     let f = tree.layout(&el, 400.0, 300.0, &state, &mut Motion::default(), &mut ts);
-    assert_eq!(targets(f), [(1, 3..3)], "then the second, at the same byte");
+    assert_eq!(targets(f), [(4, 5)], "then the second");
 }
 
 /// A button its paragraph's clamp hides is neither focusable nor a

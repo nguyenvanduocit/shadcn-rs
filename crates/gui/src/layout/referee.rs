@@ -71,11 +71,13 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
     let c = el.common()?;
     // A static place is the index the element had before a range came
     // beside it: one position, either way.
-    let at = match (c.component_key, c.key, c.place) {
-        (Some(k), key, _) => PathSeg::Component(k, key),
-        (None, Some(k), _) => PathSeg::Key(k),
-        (None, None, Some(p)) => PathSeg::Index(usize::try_from(p).unwrap_or(usize::MAX)),
-        (None, None, None) => PathSeg::Index(index),
+    let at = match (c.span.as_ref(), c.component_key, c.key, c.place) {
+        (Some(_), _, Some(k), _) => PathSeg::SpanKey(k),
+        (Some(span), _, None, _) => PathSeg::SpanIndex(span.index),
+        (None, Some(k), key, _) => PathSeg::Component(k, key),
+        (None, None, Some(k), _) => PathSeg::Key(k),
+        (None, None, None, Some(p)) => PathSeg::Index(usize::try_from(p).unwrap_or(usize::MAX)),
+        (None, None, None, None) => PathSeg::Index(index),
     };
     Some((
         Seg {
@@ -86,6 +88,23 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
         },
         el,
     ))
+}
+
+type BoundSpans = HashMap<Vec<PathSeg>, std::rc::Rc<[crate::element::SpanSpec]>>;
+
+fn declared_children<'a>(
+    el: &'a Element,
+    bound: &'a BoundSpans,
+    path: &[PathSeg],
+) -> impl Iterator<Item = &'a Element> + use<'a> {
+    let spans = match el {
+        Element::Text(t) if t.kind.bound.is_some() => bound.get(path).map_or(&[][..], |s| s.as_ref()),
+        _ => &[],
+    };
+    el.kids()
+        .unwrap_or_default()
+        .iter()
+        .chain(spans.iter().filter_map(|s| s.node.as_ref()))
 }
 
 fn chain_of(parent: u64, seg: &Seg) -> u64 {
@@ -112,6 +131,8 @@ fn shows(el: &Element, content: &Content) -> bool {
 /// The referee's account, kept across frames.
 #[derive(Default)]
 pub(crate) struct Referee {
+    bound_spans: BoundSpans,
+    path: Vec<PathSeg>,
     /// Each chain declared since it was last shown, with the id it had.
     last: HashMap<u64, NodeId>,
     /// Each id ever shown, with the chain it was shown for.
@@ -135,6 +156,7 @@ pub(crate) struct Referee {
 /// One frame's walk: each element's chain, and each frame node's.
 struct Walk<'f> {
     frame: &'f Frame,
+    bound_spans: &'f BoundSpans,
     /// Each node's in-flow children, in order.
     children: Vec<Vec<usize>>,
     /// The roots of the layers each node declares.
@@ -148,8 +170,8 @@ struct Walk<'f> {
 impl Walk<'_> {
     /// Walk `el`'s elements below it, whose chain is `chain`, laid out as
     /// frame node `at` (`None`: not shown).
-    fn below(&mut self, el: &Element, at: Option<usize>, chain: u64, twice: bool) {
-        let Some(kids) = el.kids() else { return };
+    fn below(&mut self, el: &Element, at: Option<usize>, chain: u64, twice: bool, path: &mut Vec<PathSeg>) {
+        let kids: Vec<_> = declared_children(el, self.bound_spans, path).collect();
         let segs: Vec<Option<(Seg, &Element)>> = kids.iter().enumerate().map(|(i, k)| seg_of(k, i)).collect();
         let mut count: HashMap<Seg, u32> = HashMap::new();
         for (s, _) in segs.iter().flatten() {
@@ -203,24 +225,50 @@ impl Walk<'_> {
             {
                 *slot = Some((h, t, *seg));
             }
-            self.below(content, node, h, t);
+            path.push(seg.at);
+            self.below(content, node, h, t, path);
+            path.pop();
         }
     }
 }
 
 /// Every chain `el`'s elements below it declare, its own chain `chain`.
-fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>) {
-    let Some(kids) = el.kids() else { return };
-    for (i, k) in kids.iter().enumerate() {
+fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>, bound: &BoundSpans, path: &mut Vec<PathSeg>) {
+    for (i, k) in declared_children(el, bound, path).enumerate() {
         if let Some((seg, e)) = seg_of(k, i) {
             let h = chain_of(chain, &seg);
             into.insert(h);
-            declared_below(e, h, into);
+            path.push(seg.at);
+            declared_below(e, h, into, bound, path);
+            path.pop();
         }
     }
 }
 
 impl Referee {
+    /// Record the value the text source supplied, before its children are reconciled.
+    pub(super) fn bound_spans(
+        &mut self,
+        path: &crate::geometry::NodePath,
+        spans: Option<&std::rc::Rc<[crate::element::SpanSpec]>>,
+    ) {
+        if let Some(spans) = spans.filter(|spans| spans.iter().any(|s| s.node.is_some())) {
+            if self
+                .bound_spans
+                .get(&*path.0)
+                .is_none_or(|old| !std::rc::Rc::ptr_eq(old, spans))
+            {
+                self.bound_spans.insert(path.0.to_vec(), spans.clone());
+            }
+        } else {
+            self.bound_spans.remove(&*path.0);
+        }
+    }
+
+    pub(super) fn has_bound_spans(&self) -> bool {
+        !self.bound_spans.is_empty()
+    }
+
     /// See the element tree a layout pass lays out from, shown or not (a
     /// pass inside a frame): a chain it does not declare left the element
     /// tree, so no id is owed it any more (A), and declared again it is new
@@ -233,7 +281,9 @@ impl Referee {
         if let Some((seg, el)) = seg_of(root, 0) {
             let h = chain_of(0, &seg);
             declared.insert(h);
-            declared_below(el, h, &mut declared);
+            self.path.push(seg.at);
+            declared_below(el, h, &mut declared, &self.bound_spans, &mut self.path);
+            self.path.pop();
         }
         self.last.retain(|c, _| declared.contains(c));
         self.twice.retain(|c| declared.contains(c));
@@ -257,6 +307,7 @@ impl Referee {
         }
         let mut walk = Walk {
             frame,
+            bound_spans: &self.bound_spans,
             children,
             layers,
             declared: HashMap::new(),
@@ -273,7 +324,9 @@ impl Referee {
             if let Some(slot) = at.and_then(|a| walk.shown.get_mut(a)) {
                 *slot = Some((h, false, seg));
             }
-            walk.below(el, at, h, false);
+            self.path.push(seg.at);
+            walk.below(el, at, h, false, &mut self.path);
+            self.path.pop();
         }
         self.frames = self.frames.saturating_add(1);
         self.unpaired = walk.shown.iter().filter(|s| s.is_none()).count();

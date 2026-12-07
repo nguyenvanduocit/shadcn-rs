@@ -50,6 +50,7 @@ struct M {
     n: u32,
     key: Option<u64>,
     text: bool,
+    spans: Vec<u64>,
     hidden: bool,
     /// Declared in a layer of its own (`deferred`).
     layer: bool,
@@ -76,6 +77,7 @@ impl M {
             n,
             key,
             text,
+            spans: Vec::new(),
             hidden: false,
             layer: false,
             docked: false,
@@ -231,6 +233,17 @@ fn build(
 ) -> Element {
     let mut el = if m.text {
         let mut t = text("t").display(shown(m.hidden));
+        if !m.spans.is_empty() {
+            t = t.width(85.);
+            for &key in &m.spans {
+                let words = format!(" {key} wraps onto a line");
+                t = match key % 3 {
+                    0 => t.span(crate::span(words).key(key).on_click(|_| {})),
+                    1 => t.span(crate::span(words).key(key).acts(|a| a.on_hover(|_| {}))),
+                    _ => t.child(div().key(key).child(text(words))),
+                };
+            }
+        }
         if let Some(r) = m.reference {
             t = t.node_ref(r);
         }
@@ -667,6 +680,7 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
         super::force(true);
         let mut rng = Rng::new(seed);
         let mut controls = Rng::new(seed ^ 0x4b34_6752_4545_4e00);
+        let mut spans = Rng::new(seed ^ 0x5350_414e);
         let scopes: Vec<Scope> = (0..4).map(|_| Scope::new()).collect();
         let mut root = M::leaf(1, None, false);
         let mut next = 1_u32;
@@ -685,6 +699,9 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
             {
                 what = format!("{what}; {more}");
             }
+            if let Some(more) = edit_spans(&mut root, &mut spans) {
+                what = format!("{what}; {more}");
+            }
             log.push(format!("{what} => {}", shape(&root)));
             boom.set(n);
             layout.frame(&root, &scopes, boom, seed, &log, n != 0);
@@ -699,6 +716,32 @@ fn generate_with(seed: u64, steps: usize, faults: crate::layout::Faults) {
     if let Err(p) = run.join() {
         std::panic::resume_unwind(p);
     }
+}
+
+fn edit_spans(root: &mut M, rng: &mut Rng) -> Option<String> {
+    let mut places = Vec::new();
+    root.places(&mut Vec::new(), &mut places);
+    let len = u64::try_from(places.len()).ok()?;
+    let paragraph = root.at(places.get(usize::try_from(rng.below(len)).ok()?)?)?;
+    if !paragraph.text {
+        return None;
+    }
+    let spans = &mut paragraph.spans;
+    let len = u64::try_from(spans.len()).ok()?;
+    let mut new_key = rng.below(10_000);
+    while spans.contains(&new_key) {
+        new_key = new_key.saturating_add(1);
+    }
+    let at = usize::try_from(rng.below(len.saturating_add(1))).ok()?;
+    match rng.below(4) {
+        0 if at < spans.len() => {
+            spans.remove(at);
+        }
+        1 if at < spans.len() => spans.rotate_left(at),
+        2 if let Some(key) = spans.get_mut(at) => *key = new_key,
+        _ => spans.insert(at, new_key),
+    }
+    Some(format!("paragraph {} spans {spans:?}", paragraph.n))
 }
 
 struct GeneratedLayout {

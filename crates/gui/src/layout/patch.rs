@@ -169,7 +169,7 @@ impl LayoutTree {
     /// (the caller puts it in its home and patches it there); `None` for an
     /// element that is no node. A node built is a new node, with a new id.
     fn build(&mut self, el: &Element, path: NodePath, inherit: &Inherit, layer: usize, parent: u32) -> Option<Node> {
-        el.common()?;
+        let common = el.common()?;
         self.structure = true;
         let id = self.new_id(&path, el);
         let ev = Evidence::of(el);
@@ -184,6 +184,7 @@ impl LayoutTree {
         self.by_id.insert(id, (u, Ident { path: path.clone(), ev }));
         self.by_path.insert(path, u);
         let mut node = Node::new(BoxStyle::default(), None);
+        node.span_overlay = common.span.is_some();
         node.user = u;
         Some(node)
     }
@@ -352,12 +353,13 @@ impl LayoutTree {
         }
         let path = ex.path.clone();
         let mine = ex.mine.clone();
+        let paragraph_children = ex.paragraph_children.clone();
         self.put_extra(u, ex);
 
         // What changes below a hidden node changes no frame.
         let structure_before = self.structure;
         let relocation_before = self.relocation_from;
-        let (structure, children) = match el.kids() {
+        let (structure, children) = match paragraph_children.as_deref().or_else(|| el.kids()) {
             Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed, quiet),
             None => {
                 let gone = !node.children.is_empty() || !node.offstage.is_empty();
@@ -415,14 +417,16 @@ impl LayoutTree {
     ) -> impl Iterator<Item = leaf::Object> + 'a {
         let mut next = children
             .iter()
+            .filter(|child| !child.span_overlay)
             .map(|c| self.extra(c.user).and_then(|e| e.path.0.last().copied()))
             .peekable();
         t.kind
             .children
             .iter()
-            .zip(&t.kind.objects)
             .enumerate()
-            .map(move |(i, (kid, &at))| {
+            .filter(|(_, kid)| !kid.common().is_some_and(|common| common.span.is_some()))
+            .zip(&t.kind.objects)
+            .map(move |((i, kid), &at)| {
                 let seg = kid.seg(i);
                 let laid = next.next_if(|s| *s == Some(seg)).is_some();
                 leaf::Object { at, laid }
@@ -448,46 +452,50 @@ impl LayoutTree {
             .fold(0, |b, c| b | self.extra(c.user).map_or(0, |e| e.own & need::RESOLVE));
         let Some(e) = self.extra_mut(node.user) else { return };
         let element = e.element.clone();
+        let paragraph_children = e.paragraph_children.clone();
         let mut index = std::mem::take(&mut e.patch_slots);
         index.dirty.clear();
         index.homes.clear();
         let mixed = !node.offstage.is_empty();
         let direct = e.layers.is_empty()
-            && element.kids().is_some_and(|kids| {
-                if kids.len() != node.children.len().saturating_add(node.offstage.len()) {
-                    return false;
-                }
-                let (mut shown, mut off) = (0_usize, 0_usize);
-                for (declared, kid) in kids.iter().enumerate() {
-                    let (child, home) = if let Some(c) = node.children.get(shown).filter(|c| self.patched_from(c, kid))
-                    {
-                        let home = super::ChildHome::Shown(shown);
-                        shown = shown.saturating_add(1);
-                        (c, home)
-                    } else if let Some(c) = node.offstage.get(off).filter(|c| self.patched_from(c, kid)) {
-                        let home = super::ChildHome::Offstage(off);
-                        off = off.saturating_add(1);
-                        (c, home)
-                    } else {
+            && paragraph_children
+                .as_deref()
+                .or_else(|| element.kids())
+                .is_some_and(|kids| {
+                    if kids.len() != node.children.len().saturating_add(node.offstage.len()) {
                         return false;
-                    };
-                    if mixed {
-                        index.homes.push(home);
                     }
-                    if let Some(ex) = self.extra_mut(child.user) {
-                        ex.parent_index = declared;
-                        let needs = if ex.offstage {
-                            ex.own & need::RESOLVE
-                        } else {
-                            ex.own | ex.below
-                        };
-                        if needs & (need::VISIT | need::RESOLVE) != 0 {
-                            index.dirty.push(declared);
+                    let (mut shown, mut off) = (0_usize, 0_usize);
+                    for (declared, kid) in kids.iter().enumerate() {
+                        let (child, home) =
+                            if let Some(c) = node.children.get(shown).filter(|c| self.patched_from(c, kid)) {
+                                let home = super::ChildHome::Shown(shown);
+                                shown = shown.saturating_add(1);
+                                (c, home)
+                            } else if let Some(c) = node.offstage.get(off).filter(|c| self.patched_from(c, kid)) {
+                                let home = super::ChildHome::Offstage(off);
+                                off = off.saturating_add(1);
+                                (c, home)
+                            } else {
+                                return false;
+                            };
+                        if mixed {
+                            index.homes.push(home);
+                        }
+                        if let Some(ex) = self.extra_mut(child.user) {
+                            ex.parent_index = declared;
+                            let needs = if ex.offstage {
+                                ex.own & need::RESOLVE
+                            } else {
+                                ex.own | ex.below
+                            };
+                            if needs & (need::VISIT | need::RESOLVE) != 0 {
+                                index.dirty.push(declared);
+                            }
                         }
                     }
-                }
-                true
-            });
+                    true
+                });
         if let Some(e) = self.extra_mut(node.user) {
             e.direct_children = direct;
             e.patch_slots = index;
@@ -799,9 +807,10 @@ impl LayoutTree {
         let e = self.extra_mut(node.user)?;
         let mine = e.mine.clone();
         let layer = e.layer;
+        let paragraph_children = e.paragraph_children.clone();
         let mut index = std::mem::take(&mut e.patch_slots);
         index.dirty.sort_unstable();
-        let kids = el.kids()?;
+        let kids = paragraph_children.as_deref().or_else(|| el.kids())?;
         let mut reach = engine::Change::None;
         let mut below = e.below & need::PLACE;
         let mut moved = false;
@@ -860,7 +869,8 @@ impl LayoutTree {
         if !common.joins.is_empty() {
             self.joining.push(node.user);
         }
-        let Some(all) = el.kids() else {
+        let paragraph_children = self.extra(node.user).and_then(|e| e.paragraph_children.clone());
+        let Some(all) = paragraph_children.as_deref().or_else(|| el.kids()) else {
             return Some(engine::Change::None);
         };
         let Some((path, mine, layer)) = self.extra(node.user).map(|e| (e.path.clone(), e.mine.clone(), e.layer)) else {
@@ -1051,6 +1061,8 @@ impl LayoutTree {
         };
         let style_changed = box_changed || typed_changed;
 
+        #[cfg(debug_assertions)]
+        let was_bound = ex.text_binding.is_some();
         let bound_text = match el {
             Element::Text(n) if let Some(f) = &n.kind.bound => {
                 let held = self.held.get(&ex.path).and_then(|h| h.text.clone());
@@ -1077,6 +1089,12 @@ impl LayoutTree {
             (Element::Text(n), None) => n.kind.spans.as_slice(),
             _ => &[],
         };
+        #[cfg(debug_assertions)]
+        if let Some(r) = self.referee.as_deref_mut()
+            && (bound_text.is_some() || was_bound)
+        {
+            r.bound_spans(&ex.path, bound_text.as_ref().and_then(|t| t.spans.as_ref()));
+        }
         // What it holds. A span's bound properties replay here, under
         // the paragraph's own trackers: a signal they read resolves the
         // paragraph, not the instance that built it.
@@ -1133,47 +1151,100 @@ impl LayoutTree {
                 }
             }));
         }
-        // The spans that act on the pointer, each with its cursor (a bound
-        // one as its binding gave it).
-        fn acting<'a>(
-            spans: &'a [crate::element::SpanSpec],
-            bound: &'a [Option<Style>],
-        ) -> impl Iterator<Item = (usize, &'a crate::element::SpanSpec, Option<Cursor>)> + 'a {
-            spans.iter().enumerate().filter_map(|(k, sp)| {
-                let cursor = bound
-                    .get(k)
-                    .and_then(Option::as_ref)
-                    .map_or(sp.style.cursor, |st| st.cursor);
-                (sp.click.is_some() || cursor.is_some()).then_some((k, sp, cursor))
-            })
+        let cursor_of = |k, sp: &crate::element::SpanSpec| {
+            bound_spans
+                .get(k)
+                .and_then(Option::as_ref)
+                .map_or(sp.style.cursor, |st: &Style| st.cursor)
+        };
+        if specs.iter().any(|s| s.node.is_some()) {
+            let spans = || {
+                specs
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, s)| Some((s.node.as_ref()?, cursor_of(k, s))))
+            };
+            let children = || {
+                let mut cursors = spans();
+                el.kids()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(move |kid| {
+                        let cursor = kid.common().and_then(|c| {
+                            c.span.as_ref()?;
+                            Some(cursors.next().map_or(c.style.cursor, |(_, cursor)| cursor))
+                        });
+                        (kid, cursor)
+                    })
+                    .chain(
+                        bound_text
+                            .is_some()
+                            .then(|| spans().map(|(kid, cursor)| (kid, Some(cursor))))
+                            .into_iter()
+                            .flatten(),
+                    )
+            };
+            if ex.paragraph_children.as_ref().is_none_or(|previous| {
+                children().count() != previous.len()
+                    || !children().zip(previous.iter()).all(|((new, cursor), old)| {
+                        let Some(cursor) = cursor else { return new.ptr_eq(old) };
+                        new.common().zip(old.common()).is_some_and(|(new_common, old_common)| {
+                            new_common
+                                .span
+                                .as_ref()
+                                .zip(old_common.span.as_ref())
+                                .is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+                                && old_common.style.cursor == cursor
+                                && new.kids().unwrap_or_default().len() == old.kids().unwrap_or_default().len()
+                                && new
+                                    .kids()
+                                    .unwrap_or_default()
+                                    .iter()
+                                    .zip(old.kids().unwrap_or_default())
+                                    .all(|(a, b)| a.ptr_eq(b))
+                        })
+                    })
+            }) {
+                ex.paragraph_children = Some(
+                    children()
+                        .map(|(kid, cursor)| {
+                            let mut kid = kid.clone();
+                            if let Some(cursor) = cursor
+                                && kid.common().is_some_and(|c| c.style.cursor != cursor)
+                                && let Some(common) = kid.common_mut()
+                            {
+                                common.style.cursor = cursor;
+                            }
+                            kid
+                        })
+                        .collect(),
+                );
+            }
+        } else {
+            ex.paragraph_children = None;
         }
+        let cursors = || {
+            specs.iter().enumerate().filter_map(|(k, sp)| {
+                (sp.node.is_none())
+                    .then(|| Some((&sp.range, cursor_of(k, sp)?)))
+                    .flatten()
+            })
+        };
         // Resolved again from the element it was built from (a binding
         // changed), it acts as it did unless its cursor or a bound span's
-        // changed, or another span acts: the behaviour stands, and nothing
-        // is allocated for it. Spans are told apart by which they are and
-        // all they cover (two may start at the same byte). A bound
-        // attribute that changed makes it anew.
+        // changes: the behaviour stands, and nothing is allocated for it.
         let same = el.ptr_eq(&ex.element)
             && policy.as_ref().map(Rc::as_ptr) == ex.behaviour.handlers.layer.as_ref().map(Rc::as_ptr)
             && !attrs_changed
             && ex.behaviour.cursor == style.cursor
             && ((bound_text.is_none() && bound_spans.is_empty())
-                || acting(specs, &bound_spans)
-                    .map(|(k, sp, cursor)| (k, &sp.range, cursor, sp.key, sp.click.as_ref().map(Rc::as_ptr)))
-                    .eq(ex
-                        .behaviour
-                        .spans
-                        .iter()
-                        .map(|t| (t.index, &t.range, t.cursor, t.key, t.click.as_ref().map(Rc::as_ptr)))));
+                || cursors().eq(ex.behaviour.spans.iter().map(|t| (&t.range, t.cursor))));
         let spans: Vec<SpanTarget> = if same {
             Vec::new()
         } else {
-            acting(specs, &bound_spans)
-                .map(|(k, sp, cursor)| SpanTarget {
-                    index: k,
-                    key: sp.key,
-                    range: sp.range.clone(),
-                    click: sp.click.clone(),
+            cursors()
+                .map(|(range, cursor)| SpanTarget {
+                    range: range.clone(),
                     cursor,
                     boxes: Vec::new(),
                 })

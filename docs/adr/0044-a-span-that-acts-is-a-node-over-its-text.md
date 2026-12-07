@@ -36,7 +36,7 @@ free.
    otherwise. A span with only a style or a cursor gets **no node**, and its cursor stays in the paragraph's
    `SpanTarget`, which keeps only `range`, `cursor` and `boxes`.
 2. **Geometry.**
-   - The node is a child of the paragraph's node. It sits after the atomic inlines, ordered among them by text
+   - The node is a child of the paragraph's node, ordered among its atomic inlines by text
      offset, so Tab and paint order follow the text.
    - The paragraph places it, not `Lay`. Its box is the union of the span's line boxes, and its **fragments**
      are the line boxes themselves, the way Chrome splits an inline box into fragments.

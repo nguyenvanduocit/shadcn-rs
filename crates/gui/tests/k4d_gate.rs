@@ -94,7 +94,6 @@ const fn kind(site: Site) -> &'static str {
         Site::Release => "release",
         Site::Touch => "touch",
         Site::Ime => "ime",
-        Site::SpanClick => "span_click",
         Site::Dismiss => "dismiss",
         Site::Reveal => "reveal",
         Site::ScrollLayout => "scroll_layout",
@@ -440,6 +439,9 @@ fn inputs(s: &mut Scenario) {
     }
     s.key_up(NamedKey::ArrowDown);
     act_on(s, accesskit::Action::ScrollIntoView, "far");
+    // A press on the portal itself reaches its PressFocuses handler.
+    drop(s.send(Input::MouseDown { x: 280.0, y: 10.0 }));
+    drop(s.send(Input::MouseUp { x: 280.0, y: 10.0 }));
     if let Ok((x, y)) = s.locate("link") {
         drop(s.send(Input::PointerMoved { x, y }));
         drop(s.send(Input::MouseDown { x, y }));

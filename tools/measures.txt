@@ -4,6 +4,7 @@
 # Each PORT-<family> adds its own harness here (crates/shadcn/tests/<family>_measure.rs, #[ignore], release).
 cargo test -q --release --locked -p shadcn --test slice_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test overflow_measure -- --ignored --nocapture --test-threads=1
+SHADCN_RS_AGENT=GUI-SPAN cargo test -q --release --locked -p gui --test span_measure gui_span_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p shadcn --test base_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test components content_moved_onto_a_layer_and_back_keeps_its_instances -- --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test relocate flip_preserves_sibling_writes -- --nocapture --test-threads=1

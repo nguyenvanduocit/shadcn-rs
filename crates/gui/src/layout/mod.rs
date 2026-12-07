@@ -256,6 +256,8 @@ struct Extra {
     /// What each span's bindings gave it at the last resolve (`None` for
     /// a span that binds nothing); empty when no span binds.
     span_styles: Vec<Option<Style>>,
+    /// Atomic inlines and acting spans of the resolved paragraph, in text order.
+    paragraph_children: Option<Rc<[Element]>>,
     /// The runs its last resolve made, kept for the buffer
     /// ([`trim_scratch`]).
     runs: Vec<Run>,
@@ -379,6 +381,7 @@ impl Extra {
             takes_decorations: true,
             span_bindings: Vec::new(),
             span_styles: Vec::new(),
+            paragraph_children: None,
             opacity: 1.0,
             invisible: false,
             dormant: false,
@@ -434,12 +437,13 @@ impl Extra {
 
     /// Its frame node shows what of its content only paints (the colour,
     /// underline, line-through): its text, icon or input draws in it, its
-    /// effects read `currentColor`, or its scrollbar thumb is the colour faded.
+    /// effects read `currentColor`, or its focus ring or scrollbar thumb reads the colour.
     fn paints_content(&self) -> bool {
         matches!(
             self.content,
             Pending::Text { .. } | Pending::Icon { .. } | Pending::Input(_)
         ) || self.effects_read_color()
+            || (self.focus_id.is_some() && self.element.common().is_some_and(|c| c.span.is_some()))
             || ((self.style.overflow_x == Overflow::Scroll || self.style.overflow_y == Overflow::Scroll)
                 && !self.style.scrollbar_hidden)
     }
@@ -1445,6 +1449,12 @@ impl LayoutTree {
             layers = std::mem::take(&mut ex.layers);
             if self.by_path.get(&ex.path) == Some(&node.user) {
                 self.by_path.remove(&ex.path);
+                #[cfg(debug_assertions)]
+                if let Some(r) = self.referee.as_deref_mut()
+                    && ex.text_binding.is_some()
+                {
+                    r.bound_spans(&ex.path, None);
+                }
             }
             if let Some(f) = ex.focus_id
                 && self.by_focus.get(&f) == Some(&node.user)

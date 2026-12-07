@@ -361,6 +361,10 @@ pub enum PathSeg {
     Key(ElementKey),
     /// Cross a component identity boundary with its optional root key.
     Component(ElementKey, Option<ElementKey>),
+    /// Select an acting span by its position in the paragraph's span list.
+    SpanIndex(usize),
+    /// Select an acting span by its application-supplied key.
+    SpanKey(ElementKey),
 }
 
 impl PathSeg {
@@ -368,9 +372,9 @@ impl PathSeg {
     #[must_use]
     pub fn element_key(self) -> Option<ElementKey> {
         match self {
-            Self::Key(k) => Some(k),
+            Self::Key(k) | Self::SpanKey(k) => Some(k),
             Self::Component(_, own) => own,
-            Self::Index(_) => None,
+            Self::Index(_) | Self::SpanIndex(_) => None,
         }
     }
 }
@@ -457,6 +461,8 @@ impl fmt::Display for NodePath {
                 PathSeg::Key(k) => write!(f, "k{k}")?,
                 PathSeg::Component(c, None) => write!(f, "c{c}")?,
                 PathSeg::Component(c, Some(k)) => write!(f, "c{c}k{k}")?,
+                PathSeg::SpanIndex(n) => write!(f, "s{n}")?,
+                PathSeg::SpanKey(k) => write!(f, "sk{k}")?,
             }
         }
         Ok(())

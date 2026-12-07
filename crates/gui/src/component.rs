@@ -2556,6 +2556,11 @@ fn output_modifier(parent: Id, c: &Rc<ComponentElement>) -> Option<Fallthrough> 
 
 /// A child's step in a path: its key when it has one, else its position.
 fn child_step(el: &Element, index: usize) -> u64 {
+    if el.common().is_some_and(|common| common.span.is_some()) {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        el.seg(index).hash(&mut hash);
+        return hash.finish();
+    }
     let key = match el {
         Element::Instance(c) => c.key,
         // A layer is its content's place: keyed as its content is.

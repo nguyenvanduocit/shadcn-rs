@@ -317,8 +317,6 @@ sites! {
     Touch,
     /// An input method's preedit or commit.
     Ime,
-    /// A span's click (a link).
-    SpanClick,
     /// A layer's answer to a dismiss.
     Dismiss,
     /// A scroll container's reveal.
@@ -403,7 +401,6 @@ impl Site {
             | Self::Release
             | Self::Touch
             | Self::Ime
-            | Self::SpanClick
             | Self::Dismiss
             | Self::Reveal
             | Self::Callback => HeldAs::Answer,

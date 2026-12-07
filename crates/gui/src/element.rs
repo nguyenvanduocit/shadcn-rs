@@ -231,6 +231,8 @@ impl TabStop {
 /// What every node kind has.
 #[derive(Clone, Default)]
 pub struct Common {
+    /// An acting span, placed by its paragraph.
+    pub(crate) span: Option<Rc<SpanNode>>,
     /// Layout's in-flow projection of a deferred declaration.
     pub(crate) docked: bool,
     /// The row declared at this wrapper, used after component and control ranges have resolved.
@@ -766,8 +768,9 @@ pub struct TextSpec {
     pub(crate) bound: Option<Rc<dyn Fn() -> Vec<Span>>>,
     pub(crate) bound_owner: Option<crate::reactive::OwnerId>,
     pub(crate) spans: Vec<SpanSpec>,
-    /// Elements laid in its lines as atomic inlines ([`Text::child`]), in
-    /// order, child `i` on the [`crate::text::OBJECT`] at byte `objects[i]`.
+    span_count: usize,
+    /// Atomic inlines and static acting spans in text order. The `i`th
+    /// atomic inline stands on the [`crate::text::OBJECT`] at byte `objects[i]`.
     pub(crate) children: Vec<Element>,
     pub(crate) objects: Vec<usize>,
 }
@@ -779,10 +782,7 @@ pub(crate) struct SpanSpec {
     pub(crate) style: Style,
     /// Its bound properties, replayed where its paragraph resolves.
     pub(crate) bindings: crate::value::Bindings,
-    pub(crate) click: Option<Handler<ClickEvent>>,
-    /// What it is across builds ([`Span::key`]): its key, or with none,
-    /// its place among its paragraph's spans.
-    pub(crate) key: Option<ElementKey>,
+    pub(crate) node: Option<Element>,
 }
 
 /// Text inside a paragraph in an inline style of its own, wrapping with the
@@ -800,14 +800,400 @@ pub struct Span {
     content: String,
     style: Style,
     bindings: crate::value::Bindings,
-    listeners: Vec<SpanListener>,
+    acts: Option<Box<SpanActs>>,
     key: Option<ElementKey>,
 }
 
+/// Behaviour and semantics of an acting span. Its paragraph supplies the geometry.
 #[derive(Clone)]
-struct SpanListener {
+pub struct SpanActs {
+    node: Div,
+    listeners: Vec<Rc<dyn Fn(Div) -> Div>>,
+}
+
+impl SpanActs {
+    fn new() -> Self {
+        Self {
+            node: div(),
+            listeners: Vec::new(),
+        }
+    }
+
+    /// Run a click handler. The span is a focusable link unless given another role.
+    #[must_use]
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent) + 'static) -> Self {
+        let f = Rc::new(f);
+        self.listeners.push(Rc::new(move |node| {
+            let f = f.clone();
+            node.on_click(move |e| f(e))
+        }));
+        if self.node.common.attrs.semantics.role.is_none()
+            && !self.node.common.bound_attrs.iter().any(|op| op.name == ROLE)
+        {
+            self.node = self.node.role(Role::Link);
+        }
+        self.node = self.node.focusable();
+        self
+    }
+
+    /// Run when the pointer enters or leaves the span's text.
+    #[must_use]
+    pub fn on_hover(mut self, f: impl Fn(bool) + 'static) -> Self {
+        let f = Rc::new(f);
+        self.listeners.push(Rc::new(move |node| {
+            let f = f.clone();
+            node.on_hover(move |on| f(on))
+        }));
+        self
+    }
+
+    /// Run when the pointer moves over the span's text.
+    #[must_use]
+    pub fn on_pointer_move(mut self, f: impl Fn(&crate::events::PointerEvent) + 'static) -> Self {
+        let f = Rc::new(f);
+        self.listeners.push(Rc::new(move |node| {
+            let f = f.clone();
+            node.on_pointer_move(move |e| f(e))
+        }));
+        self
+    }
+
+    /// Run while the span has focus. Return true to consume the key.
+    #[must_use]
+    pub fn on_key_down(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
+        let f = Rc::new(f);
+        self.listeners.push(Rc::new(move |node| {
+            let f = f.clone();
+            node.on_key_down(move |e| f(e))
+        }));
+        self
+    }
+
+    /// Give the span a stable identity within its paragraph.
+    #[must_use]
+    pub fn key(self, key: ElementKey) -> Self {
+        Self {
+            node: self.node.key(key),
+            ..self
+        }
+    }
+
+    /// Declare a layer anchored to the union of the span's line boxes.
+    #[must_use]
+    pub fn child(self, child: Deferred) -> Self {
+        Self {
+            node: self.node.child(child),
+            ..self
+        }
+    }
+
+    /// Set this node's focusable; see [`Div::focusable`].
+    #[must_use]
+    pub fn focusable(self) -> Self {
+        Self {
+            node: self.node.focusable(),
+            ..self
+        }
+    }
+
+    /// Set this node's track focus; see [`Div::track_focus`].
+    #[must_use]
+    pub fn track_focus(self, handle: FocusHandle) -> Self {
+        Self {
+            node: self.node.track_focus(handle),
+            ..self
+        }
+    }
+
+    /// Set this node's tab stop; see [`Div::tab_stop`].
+    #[must_use]
+    pub fn tab_stop<M>(self, stop: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.tab_stop(stop),
+            ..self
+        }
+    }
+
+    /// Set this node's role; see [`Div::role`].
+    #[must_use]
+    pub fn role<M>(self, role: impl crate::value::IntoValue<Role, M>) -> Self {
+        Self {
+            node: self.node.role(role),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible label; see [`Div::aria_label`].
+    #[must_use]
+    pub fn aria_label<M>(self, label: impl crate::value::IntoValue<Option<String>, M>) -> Self {
+        Self {
+            node: self.node.aria_label(label),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible checked; see [`Div::aria_checked`].
+    #[must_use]
+    pub fn aria_checked<M>(self, checked: impl crate::value::IntoValue<Option<Toggled>, M>) -> Self {
+        Self {
+            node: self.node.aria_checked(checked),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible pressed; see [`Div::aria_pressed`].
+    #[must_use]
+    pub fn aria_pressed<M>(self, pressed: impl crate::value::IntoValue<Option<Toggled>, M>) -> Self {
+        Self {
+            node: self.node.aria_pressed(pressed),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible selected; see [`Div::aria_selected`].
+    #[must_use]
+    pub fn aria_selected<M>(self, selected: impl crate::value::IntoValue<Option<bool>, M>) -> Self {
+        Self {
+            node: self.node.aria_selected(selected),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible expanded; see [`Div::aria_expanded`].
+    #[must_use]
+    pub fn aria_expanded<M>(self, expanded: impl crate::value::IntoValue<Option<bool>, M>) -> Self {
+        Self {
+            node: self.node.aria_expanded(expanded),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible row count; see [`Div::aria_row_count`].
+    #[must_use]
+    pub fn aria_row_count<M>(self, rows: impl crate::value::IntoValue<usize, M>) -> Self {
+        Self {
+            node: self.node.aria_row_count(rows),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible row index; see [`Div::aria_row_index`].
+    #[must_use]
+    pub fn aria_row_index<M>(self, row: impl crate::value::IntoValue<usize, M>) -> Self {
+        Self {
+            node: self.node.aria_row_index(row),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible pos in set; see [`Div::aria_pos_in_set`].
+    #[must_use]
+    pub fn aria_pos_in_set<M, N>(
+        self,
+        position: impl crate::value::IntoValue<usize, M>,
+        size: impl crate::value::IntoValue<usize, N>,
+    ) -> Self {
+        Self {
+            node: self.node.aria_pos_in_set(position, size),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible orientation; see [`Div::aria_orientation`].
+    #[must_use]
+    pub fn aria_orientation<M>(self, orientation: impl crate::value::IntoValue<crate::style::Axis, M>) -> Self {
+        Self {
+            node: self.node.aria_orientation(orientation),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible value range; see [`Div::aria_value_range`].
+    #[must_use]
+    pub fn aria_value_range<M>(self, range: impl crate::value::IntoValue<ValueRange, M>) -> Self {
+        Self {
+            node: self.node.aria_value_range(range),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible level; see [`Div::aria_level`].
+    #[must_use]
+    pub fn aria_level<M>(self, level: impl crate::value::IntoValue<usize, M>) -> Self {
+        Self {
+            node: self.node.aria_level(level),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible current; see [`Div::aria_current`].
+    #[must_use]
+    pub fn aria_current<M>(self, current: impl crate::value::IntoValue<Option<AriaCurrent>, M>) -> Self {
+        Self {
+            node: self.node.aria_current(current),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible busy; see [`Div::aria_busy`].
+    #[must_use]
+    pub fn aria_busy<M>(self, busy: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_busy(busy),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible sort; see [`Div::aria_sort`].
+    #[must_use]
+    pub fn aria_sort<M>(self, sort: impl crate::value::IntoValue<Option<SortDirection>, M>) -> Self {
+        Self {
+            node: self.node.aria_sort(sort),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible keyshortcuts; see [`Div::aria_keyshortcuts`].
+    #[must_use]
+    pub fn aria_keyshortcuts<M>(self, keys: impl crate::value::IntoValue<Option<String>, M>) -> Self {
+        Self {
+            node: self.node.aria_keyshortcuts(keys),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible role description; see [`Div::aria_role_description`].
+    #[must_use]
+    pub fn aria_role_description<M>(self, description: impl crate::value::IntoValue<String, M>) -> Self {
+        Self {
+            node: self.node.aria_role_description(description),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible description; see [`Div::aria_description`].
+    #[must_use]
+    pub fn aria_description<M>(self, description: impl crate::value::IntoValue<String, M>) -> Self {
+        Self {
+            node: self.node.aria_description(description),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible live; see [`Div::aria_live`].
+    #[must_use]
+    pub fn aria_live<M>(self, live: impl crate::value::IntoValue<Live, M>) -> Self {
+        Self {
+            node: self.node.aria_live(live),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible multiselectable; see [`Div::aria_multiselectable`].
+    #[must_use]
+    pub fn aria_multiselectable<M>(self, multiple: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_multiselectable(multiple),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible required; see [`Div::aria_required`].
+    #[must_use]
+    pub fn aria_required<M>(self, required: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_required(required),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible invalid; see [`Div::aria_invalid`].
+    #[must_use]
+    pub fn aria_invalid<M>(self, invalid: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_invalid(invalid),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible readonly; see [`Div::aria_readonly`].
+    #[must_use]
+    pub fn aria_readonly<M>(self, read_only: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_readonly(read_only),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible has popup; see [`Div::aria_has_popup`].
+    #[must_use]
+    pub fn aria_has_popup<M>(self, popup: impl crate::value::IntoValue<HasPopup, M>) -> Self {
+        Self {
+            node: self.node.aria_has_popup(popup),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible auto complete; see [`Div::aria_auto_complete`].
+    #[must_use]
+    pub fn aria_auto_complete<M>(self, complete: impl crate::value::IntoValue<AutoComplete, M>) -> Self {
+        Self {
+            node: self.node.aria_auto_complete(complete),
+            ..self
+        }
+    }
+
+    /// Set this node's accessible hidden; see [`Div::aria_hidden`].
+    #[must_use]
+    pub fn aria_hidden<M>(self, hidden: impl crate::value::IntoValue<bool, M>) -> Self {
+        Self {
+            node: self.node.aria_hidden(hidden),
+            ..self
+        }
+    }
+
+    /// Set this node's node ref; see [`Div::node_ref`].
+    #[must_use]
+    pub fn node_ref<M>(self, node: impl crate::value::IntoValue<Option<crate::access::NodeRef>, M>) -> Self {
+        Self {
+            node: self.node.node_ref(node),
+            ..self
+        }
+    }
+
+    /// Set this node's labelled by; see [`Div::labelled_by`].
+    #[must_use]
+    pub fn labelled_by<M>(self, to: impl crate::value::IntoValue<Targets, M>) -> Self {
+        Self {
+            node: self.node.labelled_by(to),
+            ..self
+        }
+    }
+
+    /// Set this node's described by; see [`Div::described_by`].
+    #[must_use]
+    pub fn described_by<M>(self, to: impl crate::value::IntoValue<Targets, M>) -> Self {
+        Self {
+            node: self.node.described_by(to),
+            ..self
+        }
+    }
+
+    /// Set this node's controls; see [`Div::controls`].
+    #[must_use]
+    pub fn controls<M>(self, to: impl crate::value::IntoValue<Targets, M>) -> Self {
+        Self {
+            node: self.node.controls(to),
+            ..self
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct SpanNode {
+    pub(crate) index: usize,
+    pub(crate) range: Range<usize>,
     owner: Option<crate::reactive::OwnerId>,
-    callback: Handler<ClickEvent>,
 }
 
 /// A bound paragraph commits its string and corresponding byte ranges together.
@@ -831,7 +1217,14 @@ impl BoundText {
         let mut content = String::new();
         let runs = spans
             .into_iter()
-            .map(|span| span.append(&mut content, Some(owner)))
+            .enumerate()
+            .map(|(index, span)| {
+                let spec = span.append(&mut content, owner, index);
+                if let Some(name) = spec.node.as_ref().and_then(unexpanded_component) {
+                    crate::engine::go_on(Box::new(format!("gui: component in a bound span layer: {name}")));
+                }
+                spec
+            })
             .collect();
         Self {
             content: content.into(),
@@ -840,32 +1233,43 @@ impl BoundText {
     }
 }
 
+fn unexpanded_component(element: &Element) -> Option<&'static str> {
+    match element {
+        Element::Instance(_) => element.name(),
+        Element::Deferred(layer) => unexpanded_component(&layer.child),
+        other => other.kids()?.iter().find_map(unexpanded_component),
+    }
+}
+
 impl Span {
     fn plain(&self) -> bool {
-        self.style == Style::default() && self.bindings.is_empty() && self.listeners.is_empty()
+        self.style == Style::default() && self.bindings.is_empty() && self.acts.is_none()
     }
 
-    // A static span keeps each listener's registration scope. A bound paragraph
-    // owns even listeners supplied by spans previously built in another scope.
-    fn append(self, content: &mut String, paragraph: Option<Option<crate::reactive::OwnerId>>) -> SpanSpec {
+    fn append(self, content: &mut String, owner: Option<crate::reactive::OwnerId>, index: usize) -> SpanSpec {
         let start = content.len();
         content.push_str(&self.content);
-        let click = self.listeners.into_iter().fold(None, |before, listener| {
-            let owner = paragraph.unwrap_or(listener.owner);
-            let next = in_owner(
-                Site::SpanClick,
+        let range = start..content.len();
+        let node = self.acts.map(|acts| {
+            let SpanActs { mut node, listeners } = *acts;
+            node.common.span = Some(Rc::new(SpanNode {
+                index,
+                range: range.clone(),
                 owner,
-                move |event| (listener.callback)(event),
-                InFork::Same(()),
-            );
-            Some(then(before, next))
+            }));
+            node.common.key = self.key;
+            node.common.style.cursor = self.style.cursor;
+            node.common.handlers.owner = owner;
+            listeners
+                .iter()
+                .fold(node, |node, install| install(node))
+                .into_element()
         });
         SpanSpec {
-            range: start..content.len(),
+            range,
             style: self.style,
             bindings: self.bindings,
-            click,
-            key: self.key,
+            node,
         }
     }
 }
@@ -881,11 +1285,18 @@ impl Styled for Span {
 impl Span {
     /// Called on a click on the span's text (a link).
     #[must_use]
-    pub fn on_click(mut self, f: impl Fn(&ClickEvent) + 'static) -> Self {
-        self.listeners.push(SpanListener {
-            owner: crate::component::handler_owner(),
-            callback: Rc::new(f),
-        });
+    pub fn on_click(self, f: impl Fn(&ClickEvent) + 'static) -> Self {
+        self.acts(|a| a.on_click(f))
+    }
+
+    /// Attach behaviour to the span's text.
+    #[must_use]
+    pub fn acts(mut self, f: impl FnOnce(SpanActs) -> SpanActs) -> Self {
+        let mut acts = self.acts.take().map_or_else(SpanActs::new, |acts| *acts);
+        acts.node.common.key = self.key;
+        let acts = f(acts);
+        self.key = acts.node.common.key;
+        self.acts = Some(Box::new(acts));
         self
     }
 
@@ -921,7 +1332,7 @@ pub fn span(content: impl Into<String>) -> Span {
         content: content.into(),
         style: Style::default(),
         bindings: crate::value::Bindings::default(),
-        listeners: Vec::new(),
+        acts: None,
         key: None,
     }
 }
@@ -1253,6 +1664,9 @@ impl Element {
         }
         match self.common() {
             Some(Common {
+                span: Some(span), key, ..
+            }) => key.map_or(PathSeg::SpanIndex(span.index), PathSeg::SpanKey),
+            Some(Common {
                 component_key: Some(k),
                 key,
                 ..
@@ -1354,7 +1768,7 @@ impl Element {
     }
 
     /// The elements below this one in the tree: a box's children, or the
-    /// atomic inlines of a paragraph ([`Text::child`]); `None` for every
+    /// atomic inlines and static acting spans of a paragraph; `None` for every
     /// other kind. Whatever walks the element tree walks them alike.
     pub(crate) fn kids(&self) -> Option<&[Self]> {
         match self {
@@ -1396,6 +1810,7 @@ impl Element {
                     bound: n.kind.bound.clone(),
                     bound_owner: n.kind.bound_owner,
                     spans: n.kind.spans.clone(),
+                    span_count: n.kind.span_count,
                     children: kids,
                     objects: n.kind.objects.clone(),
                 },
@@ -2034,7 +2449,11 @@ impl<K> Node<K> {
         f: impl Fn(&E) -> R + 'static,
         fork: InFork<R>,
     ) -> Rc<dyn Fn(&E) -> R> {
-        let owner = crate::component::handler_owner();
+        let owner = self
+            .common
+            .span
+            .as_ref()
+            .map_or_else(crate::component::handler_owner, |span| span.owner);
         self.common.handlers.owner = owner;
         in_owner(site, owner, f, fork)
     }
@@ -2551,10 +2970,14 @@ impl Text {
     pub fn span(mut self, span: impl Into<Span>) -> Self {
         self.check_static_spans();
         let span = span.into();
+        let index = self.kind.span_count;
+        self.kind.span_count = index.saturating_add(1);
         if span.plain() {
             self.kind.content.push_str(&span.content);
         } else {
-            self.kind.spans.push(span.append(&mut self.kind.content, None));
+            let span = span.append(&mut self.kind.content, crate::component::handler_owner(), index);
+            self.kind.children.extend(span.node.iter().cloned());
+            self.kind.spans.push(span);
         }
         self
     }
@@ -2688,6 +3111,7 @@ pub fn text(content: impl Into<String>) -> Text {
             bound: None,
             bound_owner: None,
             spans: Vec::new(),
+            span_count: 0,
             children: Vec::new(),
             objects: Vec::new(),
         },

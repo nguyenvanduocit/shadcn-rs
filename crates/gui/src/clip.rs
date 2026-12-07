@@ -261,6 +261,7 @@ pub fn hit_in(
 /// another's clips.
 pub(crate) struct HitView<'a> {
     pub hits: &'a [crate::compositor::Hit],
+    texts: &'a [(u32, std::sync::Arc<crate::compositor::ShownText>)],
     /// Where each box of `hits` can take the pointer, by space ([`HitIndex`]).
     pub index: std::sync::Arc<HitIndex>,
     pub props: &'a crate::scene::Properties,
@@ -355,6 +356,7 @@ impl<'a> HitView<'a> {
     pub(crate) fn of(presented: &'a crate::compositor::Presented, walks: Option<&'a std::cell::Cell<usize>>) -> Self {
         Self {
             hits: &presented.hits,
+            texts: &presented.texts,
             index: HitIndex::of(&presented.hits),
             props: &presented.properties,
             stages: &presented.stages,
@@ -420,7 +422,7 @@ impl<'a> HitView<'a> {
             for &i in &boxes {
                 if let Some(h) = usize::try_from(i).ok().and_then(|i| hits.get(i))
                     && accept(h)
-                    && self.takes(h, at)
+                    && self.takes(i, h, at)
                 {
                     best = Some(i);
                     break;
@@ -447,7 +449,7 @@ impl<'a> HitView<'a> {
     /// scale of 0 nothing does), and its clip chain keeps at least half of
     /// the device pixel the point lies in, as the screen showed it
     /// ([`Self::keeps`]).
-    fn takes(&self, h: &crate::compositor::Hit, at: (f32, f32)) -> bool {
+    fn takes(&self, place: u32, h: &crate::compositor::Hit, at: (f32, f32)) -> bool {
         let s = if self.scale > 0.0 { self.scale } else { 1.0 };
         let Some((p, _)) = undone(compose(self.props, h.transform, 0), (at.0 * s, at.1 * s), s) else {
             return false;
@@ -455,6 +457,13 @@ impl<'a> HitView<'a> {
         let t = self.props.transform(h.transform);
         let b = h.rect.translated(t.offset.0, t.offset.1);
         if !crate::shape::takes_pointer(&h.shape, b, h.slop, p.0, p.1) {
+            return false;
+        }
+        if let Ok(index) = self.texts.binary_search_by_key(&place, |entry| entry.0)
+            && let Some((_, text)) = self.texts.get(index)
+            && let crate::compositor::ShownText::Fragments(fragments) = &**text
+            && !fragments.iter().any(|fragment| fragment.contains(p.0 - b.x, p.1 - b.y))
+        {
             return false;
         }
         if h.clip == 0 {
@@ -2427,6 +2436,7 @@ mod tests {
         let walks = std::cell::Cell::new(0);
         let view = super::HitView {
             hits: std::slice::from_ref(&hit),
+            texts: &[],
             index: std::sync::Arc::new(super::HitIndex::build(std::slice::from_ref(&hit))),
             props: &props,
             stages: &[],
@@ -2521,6 +2531,7 @@ mod tests {
         };
         let view = super::HitView {
             hits: std::slice::from_ref(&hit),
+            texts: &[],
             index: std::sync::Arc::new(super::HitIndex::build(std::slice::from_ref(&hit))),
             props: &props,
             stages: &stages,
@@ -2781,7 +2792,12 @@ mod tests {
             let view = super::HitView::of(&p, None);
             for _ in 0..4_000 {
                 let at = (next(), next() * 0.75);
-                let walked = p.hits.iter().rposition(|h| view.takes(h, at));
+                let walked = p
+                    .hits
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, h)| view.takes(u32::try_from(i).ok()?, h, at).then_some(i));
                 let found = view.hit(at, |_| true).map(std::ptr::from_ref);
                 assert_eq!(
                     found,

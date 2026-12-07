@@ -363,10 +363,25 @@ struct Kept {
     children: Vec<NodeId>,
     /// A field's text runs.
     runs: Vec<(NodeId, Node)>,
+    inline: Option<InlineChildren>,
     /// Its relations as last told.
     told: Told,
     /// The update that last saw it.
     stamp: u64,
+}
+
+#[derive(PartialEq)]
+struct InlineChildren {
+    order: Vec<NodeId>,
+    runs: Vec<(NodeId, Node)>,
+}
+
+impl Kept {
+    fn run_count(&self) -> usize {
+        self.runs
+            .len()
+            .saturating_add(self.inline.as_ref().map_or(0, |i| i.runs.len()))
+    }
 }
 
 /// The window's node as last sent.
@@ -542,6 +557,36 @@ impl Accessibility {
                 self.walk(frame, &mut emit)
             }
         };
+        let mut nodes = Vec::with_capacity(emit.len());
+        let mut paragraphs = Vec::new();
+        match log {
+            Since::Logged(log) if !full && !window_moved => {
+                for change in log {
+                    let i = usize::try_from(change.index).unwrap_or(usize::MAX);
+                    if let Some(n) = frame.nodes.get(i) {
+                        paragraphs.push(i);
+                        paragraphs.extend(n.parent);
+                        if n.acting_text
+                            && let Some(children) = self.kids.get(i)
+                        {
+                            paragraphs.extend(children.iter().filter_map(|&child| {
+                                let child = usize::try_from(child).ok()?;
+                                frame.nodes.get(child)?.span.as_ref().map(|_| child)
+                            }));
+                        }
+                    }
+                }
+                paragraphs.extend(emit.iter().map(|&(i, _)| i));
+                paragraphs.sort_unstable();
+                paragraphs.dedup();
+            }
+            _ => paragraphs.extend(0..frame.nodes.len()),
+        }
+        for i in paragraphs {
+            if self.inline_children(frame, i, text, &mut nodes) {
+                emit.push((i, Dirty::No));
+            }
+        }
         emit.sort_unstable_by_key(|&(i, _)| i);
         emit.dedup_by(|b, a| {
             if a.0 == b.0 {
@@ -551,7 +596,6 @@ impl Accessibility {
                 false
             }
         });
-        let mut nodes = Vec::with_capacity(emit.len());
         let (mut compared, mut runs_built) = (0_usize, 0_usize);
         for &(i, dirty) in &emit {
             let Some(slot) = self.slots.get(i).copied().flatten() else {
@@ -707,7 +751,7 @@ impl Accessibility {
         if seen != self.kept.len() {
             self.kept.retain(|_, k| k.stamp == stamp);
         }
-        self.runs = self.kept.values().map(|k| k.runs.len()).sum();
+        self.runs = self.kept.values().map(Kept::run_count).sum();
         #[cfg(debug_assertions)]
         for k in self.kept.values() {
             for (rid, _) in &k.runs {
@@ -848,7 +892,7 @@ impl Accessibility {
                 match (old, r.slot) {
                     (Some(o), None) => {
                         if let Some(k) = self.kept.remove(&o.id) {
-                            self.runs = self.runs.saturating_sub(k.runs.len());
+                            self.runs = self.runs.saturating_sub(k.run_count());
                         }
                         match parent {
                             Some(p) => relist.push(p),
@@ -967,6 +1011,7 @@ impl Accessibility {
                         inputs: inputs.into_owned(),
                         children: Vec::new(),
                         runs: Vec::new(),
+                        inline: None,
                         told: Told::default(),
                         stamp,
                     },
@@ -1049,6 +1094,127 @@ impl Accessibility {
         }
     }
 
+    fn inline_children(
+        &mut self,
+        frame: &Frame,
+        i: usize,
+        text: &mut TextSystem,
+        emit: &mut Vec<(NodeId, Node)>,
+    ) -> bool {
+        let Some(slot) = self.slots.get(i).copied().flatten() else {
+            return false;
+        };
+        let Some(kept) = self.kept.get_mut(&slot.id) else {
+            return false;
+        };
+        if let Some(value) = frame.span_text(i).filter(|value| !value.is_empty()) {
+            let id = run_id(slot.id, 0);
+            let mut run = Node::new(Role::Label);
+            run.set_value(crate::text::readable(value).into_owned());
+            run.set_bounds(rect(kept.inputs.bounds));
+            if let Some(lang) = &kept.inputs.lang {
+                run.set_language(&**lang);
+            }
+            let mut order = vec![id];
+            order.extend(&kept.children);
+            return Self::keep_inline(
+                kept,
+                InlineChildren {
+                    order,
+                    runs: vec![(id, run)],
+                },
+                &mut self.runs,
+                emit,
+            );
+        }
+        let Some(n) = frame.nodes.get(i).filter(|n| n.acting_text) else {
+            if let Some(previous) = kept.inline.take() {
+                self.runs = self.runs.saturating_sub(previous.runs.len());
+                return true;
+            }
+            return false;
+        };
+        let Content::Text {
+            content,
+            text: style,
+            runs,
+            boxes,
+        } = &n.content
+        else {
+            return false;
+        };
+        let kids = self.kids.get(i).map(Vec::as_slice).unwrap_or_default();
+        let mut inlines = boxes
+            .iter()
+            .filter(|b| usize::try_from(b.id).is_ok_and(|id| id < kids.len()));
+        let ranges = kids.iter().filter_map(|&child| {
+            let child = usize::try_from(child).ok()?;
+            let n = frame.nodes.get(child)?;
+            let range = n.span.as_ref().map(|s| s.range.clone()).or_else(|| {
+                let at = inlines.next()?.at;
+                Some(at..at.saturating_add(crate::text::OBJECT.len_utf8()))
+            })?;
+            let visible = self.slots.get(child).copied().flatten().map(|s| s.id);
+            if n.span.is_some() && visible.is_none() {
+                return None;
+            }
+            Some((range, id_of(n.id), visible))
+        });
+        let area = n.content_box(SIGHT);
+        let para = crate::text::Paragraph { content, runs, boxes };
+        let width = crate::layout::text_width(style, &area);
+        let selecting = text.selecting(para, style, width);
+        let mut next = InlineChildren {
+            order: Vec::new(),
+            runs: Vec::new(),
+        };
+        let mut start = 0;
+        let plain = |next: &mut InlineChildren, before, start, end| {
+            let Some(value) = content.get(start..end).filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let bounds = selecting(start..end)
+                .into_iter()
+                .filter(|b| !b.is_empty())
+                .reduce(|a, b| a.union(&b))
+                .unwrap_or_default();
+            let id = run_id(before, usize::MAX);
+            let mut run = Node::new(Role::Label);
+            run.set_value(crate::text::readable(value).into_owned());
+            run.set_bounds(rect(local(bounds.translated(area.x, area.y), slot.space)));
+            if let Some(lang) = &kept.inputs.lang {
+                run.set_language(&**lang);
+            }
+            next.order.push(id);
+            next.runs.push((id, run));
+        };
+        for (range, id, visible) in ranges {
+            plain(&mut next, id, start, range.start);
+            next.order.extend(visible);
+            start = start.max(range.end);
+        }
+        plain(&mut next, slot.id, start, content.len());
+        next.runs.sort_unstable_by_key(|(id, _)| id.0);
+        Self::keep_inline(kept, next, &mut self.runs, emit)
+    }
+
+    fn keep_inline(kept: &mut Kept, next: InlineChildren, runs: &mut usize, emit: &mut Vec<(NodeId, Node)>) -> bool {
+        for (id, run) in &next.runs {
+            let before = kept.inline.as_ref().and_then(|old| {
+                let at = old.runs.binary_search_by_key(&id.0, |(id, _)| id.0).ok()?;
+                old.runs.get(at).map(|(_, run)| run)
+            });
+            if before != Some(run) {
+                emit.push((*id, run.clone()));
+            }
+        }
+        let changed = kept.inline.as_ref().is_none_or(|old| old.order != next.order);
+        let previous = kept.inline.as_ref().map_or(0, |old| old.runs.len());
+        *runs = runs.saturating_sub(previous).saturating_add(next.runs.len());
+        kept.inline = Some(next);
+        changed
+    }
+
     /// Whether this holds the tree `other` holds (the debug check that an
     /// update read incrementally equals one read whole); what differs.
     pub(crate) fn differs_from(&self, other: &Self) -> Option<String> {
@@ -1074,7 +1240,7 @@ impl Accessibility {
                     k.children, o.children
                 ));
             }
-            if k.runs != o.runs {
+            if k.runs != o.runs || k.inline != o.inline {
                 return Some(format!("node {id:?}'s text runs"));
             }
         }
@@ -1113,6 +1279,7 @@ fn inputs_of<'f>(
         .or_else(|| implied_role(n, b, s))?;
     let label = match &s.label {
         Some(label) => Some(Cow::Borrowed(label.as_str())),
+        None if n.span.is_some() && s.relations.labelled_by.is_empty() => frame.span_text(i).map(crate::text::readable),
         // AccessKit names a button from the text inside it, but not a tab.
         None if role == Role::Tab => Some(Cow::Owned(text_within(frame, i))),
         None => None,
@@ -1156,7 +1323,7 @@ fn inputs_of<'f>(
     };
     match &n.content {
         // Its atomic inlines are nodes of their own: their places are not read.
-        Content::Text { content, .. } => inputs.value = Some(crate::text::readable(content)),
+        Content::Text { content, .. } if !n.acting_text => inputs.value = Some(crate::text::readable(content)),
         Content::Input {
             edit,
             placeholder,
@@ -1191,13 +1358,16 @@ fn inputs_of<'f>(
 /// The AccessKit node kept as `k`: its inputs, its text selection, its
 /// children and text runs, its relations as told.
 fn build(k: &Kept) -> Node {
-    let mut node = node_of(&k.inputs);
+    let mut node = node_of(&k.inputs, k.inline.is_some());
     if let Some(selection) = k.inputs.selection
         && let Some(sel) = selection_of(&k.runs, selection)
     {
         node.set_text_selection(sel);
     }
-    let mut all = k.children.clone();
+    let mut all = k
+        .inline
+        .as_ref()
+        .map_or_else(|| k.children.clone(), |s| s.order.clone());
     all.extend(k.runs.iter().map(|(rid, _)| *rid));
     node.set_children(all);
     k.told.apply(&mut node);
@@ -1205,11 +1375,11 @@ fn build(k: &Kept) -> Node {
 }
 
 /// The AccessKit node `inputs` describe, children aside.
-fn node_of(inputs: &Inputs<'_>) -> Node {
+fn node_of(inputs: &Inputs<'_>, has_inline_text: bool) -> Node {
     let a = &*inputs.announce;
     // The platform filter flattens generic containers. Give the global ARIA
-    // busy state and keyboard shortcuts a group to expose them on.
-    let role = if inputs.role == Role::GenericContainer && (a.busy || a.key_shortcuts.is_some()) {
+    // busy state, keyboard shortcuts and inline text a group to expose them on.
+    let role = if inputs.role == Role::GenericContainer && (a.busy || a.key_shortcuts.is_some() || has_inline_text) {
         Role::Group
     } else {
         inputs.role
@@ -1532,6 +1702,7 @@ fn text_within(frame: &Frame, i: usize) -> String {
 /// text box an input of its kind, a box that takes clicks a button.
 fn implied_role(n: &FrameNode, b: &Behaviour, s: &Semantics) -> Option<Role> {
     match &n.content {
+        Content::Text { .. } if n.acting_text => Some(Role::Paragraph),
         Content::Text { .. } => Some(Role::Label),
         Content::Input { mode, multiline, .. } => Some(match (mode.input_type, multiline) {
             (InputType::Password, _) => Role::PasswordInput,

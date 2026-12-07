@@ -2639,33 +2639,6 @@ impl InputState {
             return out;
         };
         let pressed_at = p.hit.and_then(|p| p.find(frame));
-        // A link inside a paragraph takes the click before the paragraph's
-        // ancestors: the paragraph's own activation.
-        let shown = self.shown(frame);
-        let ((hx, hy), h_bounds) = shown.event(h, (x, y));
-        let shown_span = (pressed_at == Some(h) && Reach::Activation.target(frame, h, |_| true) == Some(h))
-            .then(|| shown.span_at(h, (hx, hy)))
-            .flatten();
-        // A span the frame showed there and gone since takes the click and
-        // does nothing, as a node gone since clicks nothing.
-        if shown_span.as_ref().is_some_and(|s| s.live.is_none()) {
-            return out;
-        }
-        if let Some(span) = shown_span.and_then(|s| s.live)
-            && let Some(f) = span.click.clone()
-        {
-            f(&ClickEvent {
-                x: hx,
-                y: hy,
-                bounds: h_bounds,
-                modifiers: self.modifiers,
-            });
-            let range = &span.range;
-            return Outcome::by(format!(
-                "click ({hx:.0},{hy:.0}) -> span {range:?} of {}",
-                label(frame, h)
-            ));
-        }
         // Gone since it went down (a node made again at its path is
         // another), it clicks nothing, as Blink forgets the mouse down
         // node once it is removed; a contact's tap lifting on what is left
@@ -5985,18 +5958,19 @@ mod tests {
     /// A's property trees, the frame it was hit in, never by B's
     /// transform (which would put it half as far in, on the other span).
     #[test]
-    fn a_click_routed_in_a_frame_maps_into_the_span_that_frame_showed() {
+    fn gui_span_click_routes_to_the_node_the_frame_showed() {
         let log = Log::default();
         let mut text = TextSystem::new();
         let mut ui = InputState::default();
         let plain = laid_out(&two_spans(&log, 1.0), &ui, &mut text);
         let doubled = laid_out(&two_spans(&log, 2.0), &ui, &mut text);
-        let p = keyed(&plain, 1);
-        let spans = &plain.behaviour(p).expect("the paragraph's behaviour").spans;
-        let b = spans[1].boxes[0];
+        let b = plain.span_bounds("bbbb").expect("the second link's first fragment");
         let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0);
         assert!(
-            spans[0].boxes[0].contains(x / 2.0, y / 2.0),
+            plain
+                .span_bounds("aaaa")
+                .expect("the first link")
+                .contains(x / 2.0, y / 2.0),
             "B's scale would put the point on the first span"
         );
         // The screen showed A as the press came; the UI laid out B since.

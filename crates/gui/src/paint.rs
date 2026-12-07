@@ -928,22 +928,19 @@ fn shown_drawing(node: &FrameNode) -> Option<crate::compositor::ShownDrawing> {
     })
 }
 
-/// The spans of node `i` that take the pointer, each box its text took
-/// with the span's index, from its corner.
+/// Cursor regions of the paragraph, relative to its corner.
 fn span_boxes<'a>(
     frame: &'a Frame,
     i: usize,
     node: &'a FrameNode,
-) -> impl Iterator<Item = crate::compositor::ShownSpan> + 'a {
+) -> impl Iterator<Item = crate::compositor::ShownCursor> + 'a {
     frame
         .behaviour(i)
         .into_iter()
         .flat_map(|b| b.spans.iter())
         .flat_map(move |s| {
-            let (span, cursor) = (s.id(), s.cursor);
-            s.boxes.iter().map(move |b| crate::compositor::ShownSpan {
-                span,
-                cursor,
+            s.boxes.iter().map(move |b| crate::compositor::ShownCursor {
+                cursor: s.cursor,
                 rect: from_corner(node, *b),
             })
         })
@@ -963,6 +960,9 @@ fn scrolls(node: &FrameNode, content: u32) -> Option<u32> {
 /// pointer; `None` for neither. `content`: the content transform paint
 /// placed it with.
 fn shown_text(frame: &Frame, i: usize, node: &FrameNode, content: u32) -> Option<ShownText> {
+    if let Some(span) = &node.span {
+        return Some(ShownText::Fragments(Arc::clone(&span.fragments)));
+    }
     match &node.content {
         Content::Input {
             edit,
@@ -984,7 +984,7 @@ fn shown_text(frame: &Frame, i: usize, node: &FrameNode, content: u32) -> Option
             preedit: *preedit,
         }),
         _ if frame.behaviour(i).is_some_and(|b| !b.spans.is_empty()) => {
-            Some(ShownText::Spans(span_boxes(frame, i, node).collect()))
+            Some(ShownText::Cursors(span_boxes(frame, i, node).collect()))
         }
         _ => None,
     }
@@ -993,6 +993,9 @@ fn shown_text(frame: &Frame, i: usize, node: &FrameNode, content: u32) -> Option
 /// Whether node `i` shows input the text `was` holds (`None`: none), by
 /// comparison alone: a frame that changes no text makes nothing.
 fn shows_text(frame: &Frame, i: usize, node: &FrameNode, content_at: u32, was: Option<&ShownText>) -> bool {
+    if let Some(span) = &node.span {
+        return matches!(was, Some(ShownText::Fragments(boxes)) if **boxes == *span.fragments);
+    }
     match (&node.content, was) {
         (
             Content::Input {
@@ -1028,11 +1031,11 @@ fn shows_text(frame: &Frame, i: usize, node: &FrameNode, content_at: u32, was: O
                 && shown_preedit == preedit
         }
         (Content::Input { .. }, _) => false,
-        (_, Some(ShownText::Spans(boxes))) => {
+        (_, Some(ShownText::Cursors(boxes))) => {
             frame.behaviour(i).is_some_and(|b| !b.spans.is_empty())
                 && span_boxes(frame, i, node).eq(boxes.iter().copied())
         }
-        (_, Some(ShownText::Field { .. })) => false,
+        (_, Some(ShownText::Field { .. } | ShownText::Fragments(_))) => false,
         (_, None) => frame.behaviour(i).is_none_or(|b| b.spans.is_empty()),
     }
 }
@@ -2363,6 +2366,7 @@ impl Painter {
                 && *k == scale
                 && *g == generation
                 && (boxed || was.content == node.content)
+                && was.span == node.span
                 && same_look(&was.look, &node.look);
             let within = match (cull, visible) {
                 (None, _) => true,
@@ -2813,6 +2817,23 @@ fn record_node(node: &FrameNode, target: &mut Target<'_>, text: &mut TextSystem,
 }
 
 fn record_box(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem) {
+    if let Some(span) = &node.span {
+        if let Some(ring) = node.look.ring.filter(|r| r.width > 0.0 && !r.color.is_transparent()) {
+            let origin = node.bounds(SIGHT);
+            let far = ring.offset + ring.width;
+            for b in span.fragments.iter() {
+                let b = target.snapped(b.translated(origin.x, origin.y));
+                band(
+                    target,
+                    (b.outset(far), ring.radii(Corners::default(), far)),
+                    (b.outset(ring.offset), ring.radii(Corners::default(), ring.offset)),
+                    1.0,
+                    ring.color,
+                );
+            }
+        }
+        return;
+    }
     let Look {
         background,
         border,

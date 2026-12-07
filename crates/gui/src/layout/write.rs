@@ -175,12 +175,23 @@ impl LayoutTree {
         // The referee sees every pass's elements, a pass inside a frame too
         // (it judges only the frame): what one pass removed is gone.
         #[cfg(debug_assertions)]
+        let had_bound = self
+            .referee
+            .as_deref()
+            .is_some_and(super::referee::Referee::has_bound_spans);
+        #[cfg(debug_assertions)]
         if let Some(r) = self.referee.as_deref_mut() {
             r.observe(root);
         }
         if let Err(failed) = crate::engine::attempt(|| self.pass(root, width, height, state, motion, text)) {
             self.recover(motion);
             failed.go_on();
+        }
+        #[cfg(debug_assertions)]
+        if let Some(r) = self.referee.as_deref_mut()
+            && (had_bound || r.has_bound_spans())
+        {
+            r.observe(root);
         }
         if !self.exit_nominees.is_empty() {
             self.report_exit_visibility();
