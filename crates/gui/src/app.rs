@@ -17,7 +17,9 @@ use crate::color::Color;
 use crate::component::Root;
 use crate::compositor::{Compose, Headless, MainFrame, Presented, Shown};
 use crate::convert::u32_to_f32;
-use crate::devtools::{self, Attached};
+#[cfg(unix)]
+use crate::devtools;
+use crate::devtools::Attached;
 use crate::edit::Preedit;
 use crate::element::{Element, IntoElement};
 use crate::events::{ImeEvent, Key, KeyEvent, Modifiers, NamedKey};
