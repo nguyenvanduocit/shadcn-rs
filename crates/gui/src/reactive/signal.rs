@@ -270,6 +270,21 @@ impl<T: 'static> Signal<T> {
         self.with_untracked(T::clone)
     }
 
+    /// Its value for a teardown, never subscribing nor faulting: `None` when
+    /// the runtime is gone, the signal is gone, or its value already went (a
+    /// check's stand-in dropped as the check ends, its arena values taken
+    /// first). An owner's end reads what it must release this way, so an
+    /// end that comes after its signals stays quiet.
+    pub(crate) fn get_quietly(&self) -> Option<T>
+    where
+        T: Clone,
+    {
+        let cell = runtime::try_with(|rt| rt.live(self.id).and_then(|n| n.value.clone())).flatten()?;
+        let cell = Rc::downcast::<RefCell<Slot<T>>>(cell).ok()?;
+        let value = cell.try_borrow().ok()?.value.clone();
+        Some(value)
+    }
+
     /// Write `value`; what read the signal runs only if it differs from what
     /// it held (and, at the end of a batch, from what it held before it).
     pub fn set(&self, value: T)

@@ -148,8 +148,10 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
     /// may run as the thread ends (the runtime gone, nothing to do) or
     /// twice (the second does nothing).
     pub(crate) fn dispose_quietly(self) {
-        if runtime::try_with(|_| ()).is_some() && self.table.is_alive() {
-            release(&self.table.get_untracked());
+        // Read quietly: a check's stand-in ends after the check took its
+        // signals' values, and then there is nothing to release.
+        if let Some(table) = self.table.get_quietly() {
+            release(&table);
         }
         self.table.dispose_quietly();
         self.value.dispose_quietly();

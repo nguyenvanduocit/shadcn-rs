@@ -359,6 +359,27 @@ fn a_check_reading_and_moving_focus_leaves_live_focus_as_it_was() {
     drop(root);
 }
 
+/// Class 12 (a check touching live work), found by the motion referee: a
+/// check that is the first to read focus on its thread makes the thread's
+/// own window there, as a stand-in the check drops as it ends. Its focus
+/// selector's signals are already gone by then, so ending it must not read
+/// them: the check ends whole, and later checks on the thread still open.
+#[test]
+fn a_check_that_first_reads_focus_on_its_thread_ends_whole() {
+    let out = std::thread::spawn(|| {
+        let first = crate::engine::in_cold_frame(|| (focused_now(), FocusHandle::new().is_focused()));
+        let second = crate::engine::in_cold_frame(|| focused_now());
+        (first, second, focused_now())
+    })
+    .join();
+    let Ok((first, second, live)) = out else {
+        panic!("a check that first reads focus on its thread faulted");
+    };
+    assert_eq!(first, (None, false), "the stand-in window has nothing focused");
+    assert_eq!(second, None, "checks on the thread still open");
+    assert_eq!(live, None, "the thread's own window, made live, has nothing focused");
+}
+
 /// How many flags `root`'s focus holds.
 fn flags_of(root: &FocusRoot) -> usize {
     root.focused.flags_held()
