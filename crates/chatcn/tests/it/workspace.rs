@@ -1039,9 +1039,12 @@ fn jsx_preview_tags_nested_in_expressions_meet_the_depth_limit() {
         parse_jsx(&deep, false).is_err(),
         "strict: an error, not a stack overflow"
     );
-    let _ = parse_jsx(&deep, true);
+    assert!(
+        parse_jsx(&deep, true).is_err(),
+        "tolerant parsing also enforces the depth limit"
+    );
     let wrapped = format!("function D() {{ return ({deep}); }}");
-    let _ = extract_jsx(&wrapped);
+    assert_eq!(extract_jsx(&wrapped).as_deref(), Some(deep.as_str()));
 }
 
 /// A seeded source: a component whose JSX text, attribute strings and expressions hold the characters a naive scan
@@ -1052,7 +1055,10 @@ fn generated_component(seed: u64) -> (String, String, usize) {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        usize::try_from(x % 1_000).unwrap_or(0) % n.max(1)
+        usize::try_from(x % 1_000)
+            .unwrap_or(0)
+            .checked_rem(n.max(1))
+            .expect("the divisor is at least one")
     };
     const TEXT: [&str; 8] = ["a", " ) ", "(", "'", "\"", "`", "//", ";"];
     const STR: [&str; 7] = ["a", ")", "(", "}", "{", "'", "<b>"];
@@ -1061,9 +1067,11 @@ fn generated_component(seed: u64) -> (String, String, usize) {
     for _ in 0..pieces {
         jsx.push('t');
         for _ in 0..next(6) {
-            jsx.push_str(TEXT[next(TEXT.len())]);
+            jsx.push_str(TEXT.get(next(TEXT.len())).expect("generated text index is in bounds"));
         }
-        let inner: String = (0..next(5)).map(|_| STR[next(STR.len())]).collect();
+        let inner: String = (0..next(5))
+            .map(|_| *STR.get(next(STR.len())).expect("generated string index is in bounds"))
+            .collect();
         match next(4) {
             0 => jsx.push_str(&format!("<b title=\"{}\">x</b>", inner.replace('"', ""))),
             1 => jsx.push_str(&format!("{{\"{}\"}}", inner.replace('"', ""))),

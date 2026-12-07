@@ -1983,7 +1983,7 @@ mod tests {
         let a =
             WorkspaceAgent::new("a", "A", AgentRunState::Running, "l", "b").started_at(Some(Duration::from_secs(10)));
         assert_eq!(a.seconds_at(Duration::from_secs(75)), 65);
-        let done = a.clone().status_done().elapsed(42);
+        let done = a.status_done().elapsed(42);
         assert_eq!(done.seconds_at(Duration::from_secs(75)), 42);
         let line = AgentActivity::new("1", ActivityKind::Edit, "src/a.ts").result(Some("+6 -3".to_owned()));
         assert_eq!(line.words(), "Edited src/a.ts +6 -3");

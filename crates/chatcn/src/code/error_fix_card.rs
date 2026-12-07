@@ -827,7 +827,7 @@ mod tests {
                 (FrameMark::Context, 13)
             ]
         );
-        let fixed = p.clone().phase(ErrorFixPhase::Fixed);
+        let fixed = p.phase(ErrorFixPhase::Fixed);
         assert_eq!(
             marks(&fixed),
             [

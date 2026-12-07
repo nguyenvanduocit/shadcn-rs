@@ -1434,7 +1434,7 @@ mod tests {
         assert_eq!(p.local_time(noon).as_deref(), Some("1:00 PM"));
         assert_eq!(p.offset_words(noon).as_deref(), Some("8 h ahead"));
         assert_eq!(p.initials(), "AN");
-        let india = p.clone().my_time_zone(Some(ScheduleZone::fixed("Asia/Kolkata", 330)));
+        let india = p.my_time_zone(Some(ScheduleZone::fixed("Asia/Kolkata", 330)));
         assert_eq!(india.offset_words(noon).as_deref(), Some("4 h 30 min behind"));
     }
 }

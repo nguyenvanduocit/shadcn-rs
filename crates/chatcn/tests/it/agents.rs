@@ -323,7 +323,6 @@ fn tool_call_deny_note_opens_after_its_props_re_run_to_an_equal_value() {
         once::component(move || {
             let tick = gui::Signal::new(0_u8);
             slot.get_or_init(|| tick);
-            let seen = seen.clone();
             let on_deny = gui::Callback::new(move |_: (String, Option<String>)| seen.set(seen.get() + 1));
             tool_call(move || {
                 let _ = tick.get();

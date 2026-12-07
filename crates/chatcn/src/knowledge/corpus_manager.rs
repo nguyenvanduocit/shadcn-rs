@@ -918,10 +918,7 @@ mod tests {
         let c = CorpusCollection::new("a", "A").indexed_at(Some(Duration::ZERO));
         assert_eq!(c.freshness(Duration::ZERO), Some(1.0));
         assert!(c.freshness(Duration::from_secs(7 * 86_400)) == Some(0.0));
-        let half = c
-            .clone()
-            .stale_after_days(Some(2))
-            .freshness(Duration::from_secs(86_400));
+        let half = c.stale_after_days(Some(2)).freshness(Duration::from_secs(86_400));
         assert!(half.is_some_and(|f| (f - 0.5).abs() < 1e-4));
         assert_eq!(CorpusCollection::new("b", "B").freshness(Duration::ZERO), None);
         assert_eq!(monogram("Rider research"), "RR");
