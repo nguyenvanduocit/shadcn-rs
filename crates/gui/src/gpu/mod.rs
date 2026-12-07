@@ -170,14 +170,16 @@ impl Default for GpuOptions {
 /// A frame texture is presented only when the frame copied the canvas onto
 /// it ([`Window::blitted`]): when its damage was not empty, an overlay came
 /// or went, or the display does not show the canvas ([`Window::stale`]).
-/// One taken for a frame that changed nothing (the render thread takes one
-/// at each frame's start to wait for the vblank) is kept for the next frame
-/// that does: never presented unchanged, and never handed back, which
-/// Vulkan cannot do (wgpu's discard leaves the image acquired).
+/// The render thread can take a texture at the start of a frame for pacing.
+/// Metal releases an unused drawable when that frame ends. Other backends
+/// keep it until a frame changes the pixels, because Vulkan's discard leaves
+/// the swapchain image acquired.
 struct Window {
     surface: Surface,
     config: wgpu::SurfaceConfiguration,
     frame: Option<Frame>,
+    /// Whether an unused drawable may be kept across frames.
+    keep_unused_frame: bool,
     /// The canvas was copied onto this frame's texture.
     blitted: bool,
     /// What the display shows is not the canvas as last presented: the
@@ -401,6 +403,9 @@ impl Window {
     /// Present the frame held, when the canvas was copied onto it.
     fn present(&mut self, queue: &wgpu::Queue) {
         if !self.blitted {
+            if !self.keep_unused_frame {
+                self.frame = None;
+            }
             return;
         }
         let Some(frame) = self.frame.take() else { return };
@@ -796,6 +801,7 @@ impl GpuRenderer {
             surface: Surface::Os { surface, window },
             config,
             frame: None,
+            keep_unused_frame: adapter.get_info().backend != wgpu::Backend::Metal,
             blitted: false,
             stale: true,
             occluded: false,
@@ -828,6 +834,7 @@ impl GpuRenderer {
                 color_space: wgpu::SurfaceColorSpace::Auto,
             },
             frame: None,
+            keep_unused_frame: true,
             blitted: false,
             stale: true,
             occluded: false,
@@ -1401,8 +1408,8 @@ impl GpuRenderer {
     /// Take the window's next frame texture now, waiting for the display
     /// if it has none free (ADR-0015: the render thread's vsync); how long
     /// it waited, or `None` with no window or no texture. It is presented
-    /// at the end of the first frame that changes what the window shows,
-    /// and held until then (`Window`).
+    /// when the frame changes what the window shows. An unused texture may
+    /// be kept for the next frame (`Window`).
     pub fn acquire(&mut self) -> Option<std::time::Duration> {
         let before = self.waited;
         self.window_view()?;

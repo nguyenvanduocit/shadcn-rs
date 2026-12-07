@@ -1709,6 +1709,7 @@ pub(crate) fn play(
                 }
                 h.hold = false;
             }
+            Line::Observed(Observation::Submitted(_) | Observation::PresentPending(_)) => {}
             Line::Observed(Observation::Aborted) => {
                 let h = s.parts().1;
                 if let Some((mut commit, _)) = h.held.take() {
@@ -2056,7 +2057,7 @@ fn a_frame_is_replayed_at_its_display_time() {
     let log = "gui-input-log 2\nplatform other\nwindow 100 100 1\n\
                0 move 50 50\n\
                0 wheel pixels 0 -20 began\n10 wheel pixels 0 -20 changed\n20 wheel pixels 0 0 ended\n\
-               21 obs drawn 1 40\n";
+               21 obs drawn 1 40\n21 obs submitted 1\n";
     let frames = replay_observed(&mut s, &InputLog::parse(log).expect("a log"));
     let replayed = match frames.get(&1) {
         Some(Shown::Frame(p)) => p.scroll.first().map(|s| s.offset.1),

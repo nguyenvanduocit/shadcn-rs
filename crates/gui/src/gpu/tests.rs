@@ -782,6 +782,15 @@ fn a_frame_that_changes_nothing_presents_nothing_though_it_holds_a_texture() {
     let changed = chunks((64, 64), &[(1, State::default(), &b)]);
     assert_eq!(frame(&mut gpu, &changed, &mut text), 3, "damage is presented");
     assert!(!gpu.holds_frame());
+
+    gpu.window.as_mut().expect("a window").keep_unused_frame = false;
+    assert_eq!(frame(&mut gpu, &changed, &mut text), 3, "no damage");
+    assert!(!gpu.holds_frame(), "an unused drawable is released");
+    assert_eq!(frame(&mut gpu, &scene, &mut text), 4, "fresh drawable gets the damage");
+    assert_eq!(
+        gpu.read_shown().expect("the frame shown").pixel(15, 15),
+        Some([0, 0, 0, 255])
+    );
 }
 
 /// A window dragged larger is configured to its new size at once, as

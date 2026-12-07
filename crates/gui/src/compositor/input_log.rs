@@ -336,6 +336,10 @@ pub enum Observation {
     /// motion to; `None` in a log written by hand: when the replay draws
     /// it). Input from its present on is routed in it.
     Drawn(u64, Option<f64>),
+    /// The render thread submitted this frame to the window surface.
+    Submitted(u64),
+    /// The window still needs a surface submission after this draw.
+    PresentPending(u64),
     /// Input went straight to the UI from here (ADR-0033's fallback): what
     /// the compositor scrolled, its gesture settled, was handed on, with
     /// the gesture's latch; the UI scrolls the wheels after it.
@@ -645,6 +649,8 @@ fn observation_line(at: f64, what: Observation) -> String {
         Observation::Aborted => "abort".to_owned(),
         Observation::Drawn(n, None) => format!("drawn {n}"),
         Observation::Drawn(n, Some(p)) => format!("drawn {n} {:.6}", p * 1000.0),
+        Observation::Submitted(n) => format!("submitted {n}"),
+        Observation::PresentPending(n) => format!("present-pending {n}"),
         Observation::Diverted => "diverted".to_owned(),
         Observation::Restored => "restored".to_owned(),
         Observation::Uncommitted => "uncommitted".to_owned(),
@@ -669,6 +675,8 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
         ["abort"] => Observation::Aborted,
         ["drawn", n] => Observation::Drawn(frame(n)?, None),
         ["drawn", n, ms] => Observation::Drawn(frame(n)?, Some(time(ms)?)),
+        ["submitted", n] => Observation::Submitted(frame(n)?),
+        ["present-pending", n] => Observation::PresentPending(frame(n)?),
         ["diverted"] => Observation::Diverted,
         ["restored"] => Observation::Restored,
         ["uncommitted"] => Observation::Uncommitted,
@@ -2079,10 +2087,16 @@ impl Route {
         }
     }
 
-    /// The render thread drew frame `frame` for `present` now.
-    pub(crate) fn drawn(&self, frame: u64, present: Instant) {
+    /// Log the draw and any surface submission or outstanding retry together.
+    pub(crate) fn drawn(&self, frame: u64, present: Instant, submitted: bool, pending: bool) {
         if let Some(r) = &self.recorder {
             r.drawn(frame, present);
+            if submitted {
+                r.observe(Observation::Submitted(frame));
+            }
+            if pending {
+                r.observe(Observation::PresentPending(frame));
+            }
         }
     }
 
@@ -2311,7 +2325,9 @@ mod tests {
                 (0, Observation::Seen(None)),
                 (0, Observation::Grant(Some(0.016_5))),
                 (1, Observation::Drawn(3, Some(0.033))),
+                (1, Observation::Submitted(3)),
                 (1, Observation::Drawn(4, None)),
+                (1, Observation::PresentPending(4)),
                 (1, Observation::Diverted),
                 (1, Observation::Restored),
                 (1, Observation::Uncommitted),

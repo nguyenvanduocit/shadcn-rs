@@ -1772,7 +1772,7 @@ impl RenderThread {
         // The vblank this frame was drawn for is taken when it presented or
         // holds a texture taken for it; drawn to no effect, a later frame
         // may still be drawn for it.
-        if presented_now || acquired {
+        if presented_now || (acquired && self.gpu.holds_frame()) {
             self.timing.reserve(epoch, present);
             self.unpresented = 0;
         } else if surface {
@@ -1805,7 +1805,7 @@ impl RenderThread {
         // r11 2), so a replay draws each there, at that time: the frame
         // input is routed in from its present shows what this one did.
         if let Some(f) = &self.forwarding {
-            f.send(|route| route.drawn(presented.frame, present));
+            f.send(|route| route.drawn(presented.frame, present, presented_now, owed));
         }
         // The UI is woken only for a frame that changes what is under the
         // pointer: with none in the window, or one at rest over what an
