@@ -5,20 +5,20 @@
 use std::fmt;
 
 use gui::list::{ListState, virtual_each};
-use gui::prelude::*;
 use gui::{Computed, Div, Signal};
 
 // The chrome, the timer and the guards every category shares have one home each.
 pub(crate) use crate::agents::parts::Latest;
 pub(crate) use crate::computer_use::parts::announcer;
-pub(crate) use crate::generative_ui::parts::Timer;
 pub(crate) use crate::evals::scores_parts::{OnePress, sr_text};
+pub(crate) use crate::generative_ui::parts::Timer;
 pub(crate) use crate::observability::parts::{col, glyph, row};
 
 /// Where an action sent to the app stands.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum Pending<T> {
     /// Not sent.
+    #[default]
     Idle,
     /// Sent as attempt `n`; waiting for the answer.
     Busy(u64),
@@ -26,12 +26,6 @@ pub(crate) enum Pending<T> {
     Done(T),
     /// Failed: what happened.
     Failed(String),
-}
-
-impl<T> Default for Pending<T> {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 impl<T> Pending<T> {
@@ -118,7 +112,11 @@ pub(crate) fn windowed<T: Clone + PartialEq + Default + 'static>(
         move || u64::try_from(rows.with(Vec::len)).unwrap_or(u64::MAX),
         move |i| {
             rows.with(|r| {
-                let k = usize::try_from(i).ok().and_then(|i| r.get(i)).map(&key).unwrap_or_default();
+                let k = usize::try_from(i)
+                    .ok()
+                    .and_then(|i| r.get(i))
+                    .map(&key)
+                    .unwrap_or_default();
                 gui::key_of(&k)
             })
         },
@@ -149,11 +147,6 @@ pub(crate) fn names(all: &[String], max: usize) -> String {
         }
         [init @ .., last] => format!("{} and {last}", init.join(", ")),
     }
-}
-
-/// A coordinate from a count (exact up to 65,535; larger counts are past any drawn size).
-pub(crate) fn fcount(n: usize) -> f32 {
-    f32::from(u16::try_from(n).unwrap_or(u16::MAX))
 }
 
 #[cfg(test)]

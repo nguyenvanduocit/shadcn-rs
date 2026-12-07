@@ -96,7 +96,7 @@ pub fn split_percent(share: f32) -> Option<(u8, u8)> {
     }
     let model = (share.clamp(0.0, 1.0) * 100.0).round();
     let model = (0_u8..=100).find(|n| f32::from(*n) >= model).unwrap_or(100);
-    Some((model, 100 - model))
+    Some((model, 100_u8.saturating_sub(model)))
 }
 
 /// What an AI label shows.
@@ -197,22 +197,35 @@ pub fn ai_label<M>(props: impl IntoValue<AiLabelProps, M>) -> Element {
                 .child(dynamic_view(
                     move || size.get(),
                     move |s| {
-                        mark(c, kind, match s {
-                            AiSize::Sm => 8.0,
-                            AiSize::Md => 9.0,
-                            AiSize::Lg => 11.0,
-                        })
+                        mark(
+                            c,
+                            kind,
+                            match s {
+                                AiSize::Sm => 8.0,
+                                AiSize::Md => 9.0,
+                                AiSize::Lg => 11.0,
+                            },
+                        )
                     },
                 ))
-                .child(text_bound(move || data.with(AiLabelProps::shown)).aria_hidden(true).nowrap(true))
+                .child(
+                    text_bound(move || data.with(AiLabelProps::shown))
+                        .aria_hidden(true)
+                        .nowrap(true),
+                )
                 .child(show(
-                    move || size.get() == AiSize::Lg && data.with(|p| p.details.as_ref().is_some_and(|d| d.model.is_some())),
                     move || {
-                        text_bound(move || data.with(|p| p.details.as_ref().and_then(|d| d.model.clone())).unwrap_or_default())
-                            .aria_hidden(true)
-                            .nowrap(true)
-                            .font_weight(400)
-                            .text_color(move || c.get().fg_subtle)
+                        size.get() == AiSize::Lg && data.with(|p| p.details.as_ref().is_some_and(|d| d.model.is_some()))
+                    },
+                    move || {
+                        text_bound(move || {
+                            data.with(|p| p.details.as_ref().and_then(|d| d.model.clone()))
+                                .unwrap_or_default()
+                        })
+                        .aria_hidden(true)
+                        .nowrap(true)
+                        .font_weight(400)
+                        .text_color(move || c.get().fg_subtle)
                     },
                 ))
         };
@@ -220,7 +233,9 @@ pub fn ai_label<M>(props: impl IntoValue<AiLabelProps, M>) -> Element {
             move || data.with(|p| p.details.is_some()),
             move |&has| {
                 if !has {
-                    return face().child(sr_text(move || data.with(AiLabelProps::full))).into_element();
+                    return face()
+                        .child(sr_text(move || data.with(AiLabelProps::full)))
+                        .into_element();
                 }
                 let i = Interaction::new();
                 let trigger = face()
@@ -234,8 +249,10 @@ pub fn ai_label<M>(props: impl IntoValue<AiLabelProps, M>) -> Element {
                     .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
                     .transition(Properties::COLORS)
                     .duration_ms(motion::FAST * 1000.0);
-                crate::primitives::popover::popover(trigger, move |p| p.padding(14.0).child(details(c, data).width(260.0)))
-                    .into_element()
+                crate::primitives::popover::popover(trigger, move |p| {
+                    p.padding(14.0).child(details(c, data).width(260.0))
+                })
+                .into_element()
             },
         )
     })
@@ -263,7 +280,11 @@ fn details(c: ChatcnHandle, data: Computed<AiLabelProps>) -> gui::Div {
     };
     col(10.0)
         .named("ai-label-details")
-        .child(text_bound(move || data.with(AiLabelProps::full)).font_weight(600).text_size(13.0))
+        .child(
+            text_bound(move || data.with(AiLabelProps::full))
+                .font_weight(600)
+                .text_size(13.0),
+        )
         .child(show(
             move || split().is_some(),
             move || share_bar(c, move || split().unwrap_or((0, 100)), "ai-label-provenance"),
@@ -294,7 +315,11 @@ fn share_bar(c: ChatcnHandle, split: impl Fn() -> (u8, u8) + Copy + 'static, nam
         })
         .text_size(11.0)
         .text_color(move || c.get().fg_muted)
-        .child(text_bound(move || format!("Model {}%", split().0)).aria_hidden(true).nowrap(true))
+        .child(
+            text_bound(move || format!("Model {}%", split().0))
+                .aria_hidden(true)
+                .nowrap(true),
+        )
         .child(
             div()
                 .aria_hidden(true)
@@ -312,7 +337,11 @@ fn share_bar(c: ChatcnHandle, split: impl Fn() -> (u8, u8) + Copy + 'static, nam
                         .background(move || Some(c.get().fg)),
                 ),
         )
-        .child(text_bound(move || format!("People {}%", split().1)).aria_hidden(true).nowrap(true))
+        .child(
+            text_bound(move || format!("People {}%", split().1))
+                .aria_hidden(true)
+                .nowrap(true),
+        )
 }
 
 /// Who wrote a run of text.
@@ -488,7 +517,9 @@ impl IntoElement for AiAttribution {
                                     }),
                             )
                         });
-                        t.named("ai-attribution-paragraph").text_size(14.0).line_height(1.9)
+                        t.named("ai-attribution-paragraph")
+                            .text_size(14.0)
+                            .line_height(gui::LineHeight::Relative(1.9))
                     },
                 ))
         })

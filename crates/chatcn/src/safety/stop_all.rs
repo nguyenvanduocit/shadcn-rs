@@ -289,7 +289,9 @@ impl Cx {
         self.press.run(move || {
             let r = Reply::start(reply, attempts);
             match latest.now(|p| p.on_stop.clone()) {
-                Some(f) => f.call((ids, r)),
+                Some(f) => {
+                    f.call((ids, r));
+                }
                 None => r.done(StopAllResult::new(ids)),
             }
         });
@@ -299,14 +301,19 @@ impl Cx {
         let n = self.data.with(|p| p.agents.len());
         let sent = self.batch.with(Vec::len);
         match self.view.get() {
-            View::Idle | View::Confirm => {
-                self.data
-                    .with(|p| format!("Stop {} running {}?", n, if n == 1 { &p.labels.agent } else { &p.labels.agents }))
-            }
+            View::Idle | View::Confirm => self.data.with(|p| {
+                format!(
+                    "Stop {} running {}?",
+                    n,
+                    if n == 1 { &p.labels.agent } else { &p.labels.agents }
+                )
+            }),
             View::Stopping => self.data.with(|p| format!("Stopping {}", p.many(sent))),
             View::Receipt => {
                 let done = self.reply.with(|r| match r {
-                    Pending::Done(res) => self.batch.with(|b| b.iter().filter(|a| res.stopped.contains(&a.id)).count()),
+                    Pending::Done(res) => self
+                        .batch
+                        .with(|b| b.iter().filter(|a| res.stopped.contains(&a.id)).count()),
                     _ => 0,
                 });
                 self.data.with(|p| format!("Stopped {done} of {}", p.many(sent)))
@@ -390,7 +397,13 @@ fn trigger(cx: Cx, bar: bool) -> gui::Div {
         .radius(move || c.get().radius.md)
         .border(1.0)
         .border_color(move || c.get().border)
-        .background(move || Some(if i.hovered() && !empty() { c.get().fill_hover } else { c.get().card }))
+        .background(move || {
+            Some(if i.hovered() && !empty() {
+                c.get().fill_hover
+            } else {
+                c.get().card
+            })
+        })
         .text_size(move || if sm() { 12.0 } else { 13.0 })
         .font_weight(500)
         .text_color(move || if empty() { c.get().fg_subtle } else { c.get().fg })
@@ -400,11 +413,23 @@ fn trigger(cx: Cx, bar: bool) -> gui::Div {
         .duration_ms(motion::FAST * 1000.0)
         .child(
             div()
-                .text_color(move || if empty() { c.get().fg_subtle } else { c.get().status.red.fg })
+                .text_color(move || {
+                    if empty() {
+                        c.get().fg_subtle
+                    } else {
+                        c.get().status.red.fg
+                    }
+                })
                 .child(glyph(crate::research::glyphs::circle_stop(), 14.0)),
         )
         .child(text_bound(move || {
-            data.with(|p| if p.agents.is_empty() { p.labels.nothing_running.clone() } else { p.labels.stop_all.clone() })
+            data.with(|p| {
+                if p.agents.is_empty() {
+                    p.labels.nothing_running.clone()
+                } else {
+                    p.labels.stop_all.clone()
+                }
+            })
         }))
         .child(show(
             move || !bar && !empty(),
@@ -495,17 +520,13 @@ fn as_bar(cx: Cx) -> Element {
                             })
                         })),
                 )
-                .child(
-                    trigger(cx, true)
-                        .on_click(move |_| toggle())
-                        .on_key_down(move |e| {
-                            if e.is(NamedKey::Enter) || e.is(NamedKey::Space) {
-                                toggle();
-                                return true;
-                            }
-                            false
-                        }),
-                ),
+                .child(trigger(cx, true).on_click(move |_| toggle()).on_key_down(move |e| {
+                    if e.is(NamedKey::Enter) || e.is(NamedKey::Space) {
+                        toggle();
+                        return true;
+                    }
+                    false
+                })),
         )
         .child(show(
             move || view.get() != View::Idle,
@@ -521,7 +542,9 @@ fn as_bar(cx: Cx) -> Element {
 
 /// The panel: the confirm, the stop in progress, or the receipt.
 fn panel(cx: Cx) -> gui::Div {
-    let Cx { c, data, view, reply, .. } = cx;
+    let Cx {
+        c, data, view, reply, ..
+    } = cx;
     col(10.0)
         .named("stop-all-panel")
         .padding(16.0)
@@ -542,10 +565,7 @@ fn panel(cx: Cx) -> gui::Div {
             },
         ))
         .child(rows(cx))
-        .child(show(
-            move || view.get() == View::Receipt,
-            move || receipt_lines(cx),
-        ))
+        .child(show(move || view.get() == View::Receipt, move || receipt_lines(cx)))
         .child(show(
             move || reply.with(|r| r.error().is_some()),
             move || {
@@ -564,7 +584,12 @@ fn panel(cx: Cx) -> gui::Div {
 /// The agents as rows: live on the confirm, the ones sent while stopping and on the receipt.
 fn rows(cx: Cx) -> gui::Div {
     let Cx {
-        c, data, view, reply, batch, ..
+        c,
+        data,
+        view,
+        reply,
+        batch,
+        ..
     } = cx;
     let list = Computed::new(move || {
         if matches!(view.get(), View::Stopping | View::Receipt) {
@@ -573,80 +598,91 @@ fn rows(cx: Cx) -> gui::Div {
             data.with(|p| p.agents.clone())
         }
     });
-    windowed(32.0, 260.0, list, |a: &RunningAgent| a.id.clone(), move |agent| {
-        let stopped = move || {
-            reply.with(|r| match r {
-                Pending::Done(res) => agent.with(|a| res.stopped.contains(&a.id)),
-                _ => false,
-            })
-        };
-        let state = move || match view.get() {
-            View::Stopping => 1_u8,
-            View::Receipt if stopped() => 2,
-            View::Receipt => 3,
-            _ => 0,
-        };
-        row(10.0)
-            .named("stop-all-row")
-            .role(Role::ListItem)
-            .min_height(32.0)
-            .child(
-                div()
-                    .size(14.0)
-                    .display(Display::Flex)
-                    .align_items(Align::Center)
-                    .justify_content(Justify::Center)
-                    .text_color(move || match state() {
-                        3 => c.get().status.amber.fg,
-                        _ => c.get().fg_muted,
-                    })
-                    .child(dynamic_view(state, |s| match s {
-                        1 => glyph(Icon::LoaderCircle, 13.0).named("stop-all-spinner").into_element(),
-                        2 => glyph(Icon::Check, 13.0)
-                            .named("stop-all-tick")
-                            .animation(motion::swap_in(0.6))
-                            .into_element(),
-                        3 => glyph(Icon::TriangleAlert, 13.0).into_element(),
-                        _ => div().size(8.0).radius(4.0).border(1.0).border_color(gui::Color::CURRENT).into_element(),
-                    })),
-            )
-            .child(
-                text_bound(move || agent.with(|a| a.name.clone()))
-                    .named("stop-all-name")
-                    .width(130.0)
-                    .flex_shrink(0.0)
-                    .truncate(true)
-                    .font_weight(500)
-                    .text_size(13.0)
-                    .line_through(move || state() == 2)
-                    .text_color(move || if state() == 2 { c.get().fg_subtle } else { c.get().fg }),
-            )
-            .child(
-                text_bound(move || agent.with(|a| a.activity.clone()))
-                    .flex_grow(1.0)
-                    .flex_basis(0.0)
-                    .truncate(true)
-                    .text_size(13.0)
-                    .line_through(move || state() == 2)
-                    .text_color(move || c.get().fg_muted),
-            )
-            .child(show(
-                move || state() == 3,
-                move || {
-                    text_bound(move || data.with(|p| p.labels.still_running.clone()))
-                        .named("stop-all-still-running")
-                        .text_size(12.0)
-                        .text_color(move || c.get().status.amber.fg)
-                },
-            ))
-            .child(sr_text(move || {
-                if state() == 2 {
-                    data.with(|p| p.labels.stopped.clone())
-                } else {
-                    String::new()
-                }
-            }))
-    })
+    windowed(
+        32.0,
+        260.0,
+        list,
+        |a: &RunningAgent| a.id.clone(),
+        move |agent| {
+            let stopped = move || {
+                reply.with(|r| match r {
+                    Pending::Done(res) => agent.with(|a| res.stopped.contains(&a.id)),
+                    _ => false,
+                })
+            };
+            let state = move || match view.get() {
+                View::Stopping => 1_u8,
+                View::Receipt if stopped() => 2,
+                View::Receipt => 3,
+                _ => 0,
+            };
+            row(10.0)
+                .named("stop-all-row")
+                .role(Role::ListItem)
+                .min_height(32.0)
+                .child(
+                    div()
+                        .size(14.0)
+                        .display(Display::Flex)
+                        .align_items(Align::Center)
+                        .justify_content(Justify::Center)
+                        .text_color(move || match state() {
+                            3 => c.get().status.amber.fg,
+                            _ => c.get().fg_muted,
+                        })
+                        .child(dynamic_view(state, move |s| match s {
+                            1 => glyph(Icon::LoaderCircle, 13.0).named("stop-all-spinner").into_element(),
+                            2 => glyph(Icon::Check, 13.0)
+                                .named("stop-all-tick")
+                                .animation(motion::swap_in(0.6))
+                                .into_element(),
+                            3 => glyph(Icon::TriangleAlert, 13.0).into_element(),
+                            _ => div()
+                                .size(8.0)
+                                .radius(4.0)
+                                .border(1.0)
+                                .border_color(move || c.get().fg_muted)
+                                .into_element(),
+                        })),
+                )
+                .child(
+                    text_bound(move || agent.with(|a| a.name.clone()))
+                        .named("stop-all-name")
+                        .width(130.0)
+                        .flex_shrink(0.0)
+                        .truncate(true)
+                        .font_weight(500)
+                        .text_size(13.0)
+                        .line_through(move || state() == 2)
+                        .text_color(move || if state() == 2 { c.get().fg_subtle } else { c.get().fg }),
+                )
+                .child(
+                    text_bound(move || agent.with(|a| a.activity.clone()))
+                        .flex_grow(1.0)
+                        .flex_basis(0.0)
+                        .truncate(true)
+                        .text_size(13.0)
+                        .line_through(move || state() == 2)
+                        .text_color(move || c.get().fg_muted),
+                )
+                .child(show(
+                    move || state() == 3,
+                    move || {
+                        text_bound(move || data.with(|p| p.labels.still_running.clone()))
+                            .named("stop-all-still-running")
+                            .text_size(12.0)
+                            .text_color(move || c.get().status.amber.fg)
+                    },
+                ))
+                .child(sr_text(move || {
+                    if state() == 2 {
+                        data.with(|p| p.labels.stopped.clone())
+                    } else {
+                        String::new()
+                    }
+                }))
+        },
+    )
     .role(Role::List)
 }
 
@@ -670,7 +706,9 @@ fn receipt_lines(cx: Cx) -> gui::Div {
                     .named("stop-all-rolled-back")
                     .text_color(move || c.get().fg_muted)
                     .child(glyph(crate::composer::glyphs::undo_2(), 13.0))
-                    .child(sr_text(move || format!("{}:", data.with(|p| p.labels.rolled_back.clone()))))
+                    .child(sr_text(move || {
+                        format!("{}:", data.with(|p| p.labels.rolled_back.clone()))
+                    }))
                     .child(text_bound(move || item.with_item(Clone::clone)))
             },
         ))
@@ -683,7 +721,9 @@ fn receipt_lines(cx: Cx) -> gui::Div {
                     .align_items(Align::Start)
                     .text_color(move || c.get().status.amber.fg)
                     .child(glyph(Icon::TriangleAlert, 13.0).margin_top(2.0))
-                    .child(sr_text(move || format!("{}:", data.with(|p| p.labels.could_not_undo.clone()))))
+                    .child(sr_text(move || {
+                        format!("{}:", data.with(|p| p.labels.could_not_undo.clone()))
+                    }))
                     .child(
                         col(2.0)
                             .flex_grow(1.0)

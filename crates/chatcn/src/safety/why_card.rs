@@ -8,9 +8,11 @@
 //! slides in unless it was opened from the keyboard.
 
 use gui::component::{dynamic_view, each, once, show};
+use gui::motion::{Keyframe, Pose};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Bind, Callback, Computed, Element, HasPopup, Icon, NamedKey, Role, Signal, div, text_bound};
+use shadcn::ShimmerExt;
 
 use super::parts::{Latest, col, glyph, row};
 use crate::theme::{ChatcnHandle, use_chatcn};
@@ -209,7 +211,10 @@ impl WhyCardProps {
     /// How many reasons there are: the instruction, each piece of evidence, the rule.
     #[must_use]
     pub fn reasons(&self) -> usize {
-        usize::from(self.instruction.is_some()) + self.evidence.len() + usize::from(self.rule.is_some())
+        self.evidence
+            .len()
+            .saturating_add(usize::from(self.instruction.is_some()))
+            .saturating_add(usize::from(self.rule.is_some()))
     }
 }
 
@@ -259,13 +264,14 @@ impl IntoElement for WhyCard {
                 move |&variant| {
                     let trigger = trigger(c, data, shown, variant == WhyVariant::Inline);
                     match variant {
-                        WhyVariant::Popover => crate::primitives::popover::popover(
-                            trigger.aria_has_popup(HasPopup::Dialog),
-                            move |p| p.padding(16.0).child(chain(c, data, link).width(380.0)),
-                        )
-                        .open(shown)
-                        .on_open_change(move |v: bool| set(v))
-                        .into_element(),
+                        WhyVariant::Popover => {
+                            crate::primitives::popover::popover(trigger.aria_has_popup(HasPopup::Dialog), move |p| {
+                                p.padding(16.0).child(chain(c, data, link).width(380.0))
+                            })
+                            .open(shown)
+                            .on_open_change(move |v: bool| set(v))
+                            .into_element()
+                        }
                         WhyVariant::Inline => col(8.0)
                             .named("why-card")
                             .child(
@@ -305,13 +311,13 @@ impl IntoElement for WhyCard {
 
 /// The inline panel's way in: 4 px down and a fade over 180 ms; only the fade under reduced motion.
 fn slide_in() -> gui::Animation {
-    let from = gui::Pose::default().opacity(Some(0.0));
+    let from = Pose::default().opacity(Some(0.0));
     let from = if motion::reduced() {
         from
     } else {
-        from.translate_y(Some(-4.0))
+        from.translate_y(Some(gui::Calc::px(-4.0)))
     };
-    gui::Animation::new(vec![gui::Keyframe::new(0.0, from)], motion::POPOVER, motion::EASE_OUT)
+    gui::Animation::new(vec![Keyframe::new(0.0, from)], motion::POPOVER, motion::EASE_OUT)
 }
 
 /// `? Why 4`, with a chevron when inline.
@@ -333,12 +339,20 @@ fn trigger(c: ChatcnHandle, data: Computed<WhyCardProps>, shown: Signal<bool>, i
         .text_size(move || if sm() { 12.0 } else { 13.0 })
         .font_weight(500)
         .cursor(Cursor::Pointer)
-        .text_color(move || if i.hovered() || shown.get() { c.get().fg } else { c.get().fg_muted })
+        .text_color(move || {
+            if i.hovered() || shown.get() {
+                c.get().fg
+            } else {
+                c.get().fg_muted
+            }
+        })
         .background(move || i.hovered().then(|| c.get().fill_hover))
         .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
         .transition(Properties::COLORS)
         .duration_ms(motion::FAST * 1000.0)
-        .child(dynamic_view(sm, |&s| glyph(Icon::CircleHelp, if s { 12.0 } else { 14.0 })))
+        .child(dynamic_view(sm, |&s| {
+            glyph(Icon::CircleHelp, if s { 12.0 } else { 14.0 })
+        }))
         .child(text_bound(move || data.with(|p| p.labels.trigger.clone())))
         .child(show(
             move || data.with(|p| !p.loading && p.reasons() > 0),
@@ -372,7 +386,11 @@ enum Mark {
 
 fn mark(c: ChatcnHandle, m: Mark) -> gui::Div {
     let shape = match m {
-        Mark::Tick => div().width(2.0).height(10.0).radius(1.0).background(move || Some(c.get().fg_muted)),
+        Mark::Tick => div()
+            .width(2.0)
+            .height(10.0)
+            .radius(1.0)
+            .background(move || Some(c.get().fg_muted)),
         Mark::Ring => div()
             .size(8.0)
             .radius(4.0)
@@ -393,27 +411,28 @@ fn mark(c: ChatcnHandle, m: Mark) -> gui::Div {
 }
 
 /// One step: its mark and the rail down to the next, its title and its body.
-fn step(c: ChatcnHandle, name: &'static str, m: Mark, title: impl Fn() -> String + 'static, body: gui::Div) -> gui::Div {
+fn step(
+    c: ChatcnHandle,
+    name: &'static str,
+    m: Mark,
+    title: impl Fn() -> String + 'static,
+    body: gui::Div,
+) -> gui::Div {
     let last = m == Mark::Dot;
     row(14.0)
         .named(name)
         .role(Role::ListItem)
         .align_items(Align::Stretch)
-        .child(
-            col(0.0)
-                .align_items(Align::Center)
-                .child(mark(c, m))
-                .child(show(
-                    move || !last,
-                    move || {
-                        div()
-                            .width(1.0)
-                            .flex_grow(1.0)
-                            .margin_top(4.0)
-                            .background(move || Some(c.get().border))
-                    },
-                )),
-        )
+        .child(col(0.0).align_items(Align::Center).child(mark(c, m)).child(show(
+            move || !last,
+            move || {
+                div()
+                    .width(1.0)
+                    .flex_grow(1.0)
+                    .margin_top(4.0)
+                    .background(move || Some(c.get().border))
+            },
+        )))
         .child(
             col(4.0)
                 .flex_grow(1.0)
@@ -465,7 +484,12 @@ fn steps(c: ChatcnHandle, data: Computed<WhyCardProps>, link: impl Fn(String) + 
                     move || data.with(|p| p.instruction.as_ref().is_some_and(|i| i.source.is_some())),
                     move || {
                         text_bound(move || {
-                            data.with(|p| p.instruction.as_ref().and_then(|i| i.source.clone()).unwrap_or_default())
+                            data.with(|p| {
+                                p.instruction
+                                    .as_ref()
+                                    .and_then(|i| i.source.clone())
+                                    .unwrap_or_default()
+                            })
                         })
                         .text_size(11.0)
                         .text_color(move || c.get().fg_subtle)
@@ -542,7 +566,10 @@ fn steps(c: ChatcnHandle, data: Computed<WhyCardProps>, link: impl Fn(String) + 
                         })
                     },
                     body()
-                        .child(text_bound(move || data.with(|p| p.rule.as_ref().map(|r| r.text.clone())).unwrap_or_default()))
+                        .child(text_bound(move || {
+                            data.with(|p| p.rule.as_ref().map(|r| r.text.clone()))
+                                .unwrap_or_default()
+                        }))
                         .child(show(
                             move || data.with(|p| p.rule.as_ref().is_some_and(|r| r.id.is_some())),
                             move || {
@@ -603,7 +630,10 @@ mod tests {
     fn the_count_is_the_instruction_the_evidence_and_the_rule() {
         let p = WhyCardProps::new("Drafted")
             .instruction(Some(WhyInstruction::new("Check first", None)))
-            .evidence(vec![WhyEvidence::new("Email", None), WhyEvidence::new("Calendar", None)])
+            .evidence(vec![
+                WhyEvidence::new("Email", None),
+                WhyEvidence::new("Calendar", None),
+            ])
             .rule(Some(WhyRule::new("Ask first", None)));
         assert_eq!(p.reasons(), 4);
         assert_eq!(WhyCardProps::new("Archived").reasons(), 0);

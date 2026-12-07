@@ -28,5 +28,6 @@ mod planning;
 mod playground;
 mod research;
 mod runs;
+mod safety;
 mod workspace;
 mod writing;

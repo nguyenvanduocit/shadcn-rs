@@ -178,14 +178,19 @@ struct Cx {
 impl Cx {
     /// Run the alternative: once per alternative, again only after a failure.
     fn pick(self) {
-        if self.state.with_untracked(|s| matches!(s, Pending::Busy(_) | Pending::Done(()))) {
+        if self
+            .state
+            .with_untracked(|s| matches!(s, Pending::Busy(_) | Pending::Done(())))
+        {
             return;
         }
         let (state, attempts, latest) = (self.state, self.attempts, self.latest);
         self.press.run(move || {
             let reply = Reply::start(state, attempts);
             match latest.now(|p| p.alternative.as_ref().and_then(|a| a.on_select.clone())) {
-                Some(f) => f.call(reply),
+                Some(f) => {
+                    f.call(reply);
+                }
                 None => reply.done(()),
             }
         });
@@ -199,9 +204,12 @@ impl Cx {
 
     /// A further option, picked: its own handler, read now.
     fn more(self, label: &str) {
-        let f = self
-            .latest
-            .now(|p| p.more.iter().find(|m| m.label == label).and_then(|m| m.on_select.clone()));
+        let f = self.latest.now(|p| {
+            p.more
+                .iter()
+                .find(|m| m.label == label)
+                .and_then(|m| m.on_select.clone())
+        });
         if let Some(f) = f {
             f.call(Reply::start(self.further, self.attempts));
         }
@@ -272,7 +280,10 @@ fn inline(cx: Cx) -> gui::Div {
                     },
                 )),
         )
-        .child(show(move || data.with(|p| p.alternative.is_some()), move || alternative(cx)))
+        .child(show(
+            move || data.with(|p| p.alternative.is_some()),
+            move || alternative(cx),
+        ))
         .child(show(
             move || state.with(|s| s.error().is_some()),
             move || {
@@ -313,7 +324,12 @@ fn ledger(cx: Cx) -> gui::Div {
     col(6.0)
         .named("refusal-message-ledger")
         .child(line("refusal-message-done", Icon::Check, "Done:", true))
-        .child(line("refusal-message-skipped", glyphs::circle_minus(), "Skipped:", false))
+        .child(line(
+            "refusal-message-skipped",
+            glyphs::circle_minus(),
+            "Skipped:",
+            false,
+        ))
 }
 
 /// The alternative: a full width row with the arrow, a spinner while it runs, a check once done.
@@ -333,7 +349,13 @@ fn alternative(cx: Cx) -> gui::Div {
         .padding_y(10.0)
         .radius(move || c.get().radius.lg)
         .border(1.0)
-        .border_color(move || if i.hovered() { c.get().border_hover } else { c.get().border })
+        .border_color(move || {
+            if i.hovered() {
+                c.get().border_hover
+            } else {
+                c.get().border
+            }
+        })
         .background(move || Some(if i.hovered() { c.get().fill } else { c.get().card }))
         .cursor(move || Some(if done() { Cursor::Default } else { Cursor::Pointer }))
         .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
@@ -375,11 +397,13 @@ fn alternative(cx: Cx) -> gui::Div {
             div()
                 .text_color(move || if done() { c.get().fg } else { c.get().fg_muted })
                 .translate_x(move || {
-                    gui::Calc::px(if i.hovered() && !motion::reduced() && state.with(|s| *s == Pending::Idle) {
-                        2.0
-                    } else {
-                        0.0
-                    })
+                    gui::Calc::px(
+                        if i.hovered() && !motion::reduced() && state.with(|s| *s == Pending::Idle) {
+                            2.0
+                        } else {
+                            0.0
+                        },
+                    )
                 })
                 .transition(Properties::TRANSFORM)
                 .duration_ms(motion::FAST * 1000.0)
@@ -390,7 +414,9 @@ fn alternative(cx: Cx) -> gui::Div {
                         _ => 0,
                     },
                     |s| match s {
-                        1 => glyph(Icon::LoaderCircle, 15.0).named("refusal-message-progress").into_element(),
+                        1 => glyph(Icon::LoaderCircle, 15.0)
+                            .named("refusal-message-progress")
+                            .into_element(),
                         2 => glyph(Icon::Check, 15.0)
                             .named("refusal-message-check")
                             .animation(motion::swap_in(0.6))
@@ -440,7 +466,11 @@ fn compact(cx: Cx) -> gui::Div {
         .flex_wrap(true)
         .text_size(13.0)
         .text_color(move || c.get().fg)
-        .child(div().text_color(move || c.get().fg_muted).child(glyph(crate::research::glyphs::circle_slash(), 14.0)))
+        .child(
+            div()
+                .text_color(move || c.get().fg_muted)
+                .child(glyph(crate::research::glyphs::circle_slash(), 14.0)),
+        )
         .child(text_bound(move || data.with(|p| p.title.clone())).named("refusal-message-title"))
         .child(show(
             move || data.with(|p| p.alternative.is_some()),
@@ -451,7 +481,12 @@ fn compact(cx: Cx) -> gui::Div {
                     .role(Role::Button)
                     .focusable()
                     .interaction(i)
-                    .aria_label(move || Some(data.with(|p| p.alternative.as_ref().map(RefusalAlternative::name)).unwrap_or_default()))
+                    .aria_label(move || {
+                        Some(
+                            data.with(|p| p.alternative.as_ref().map(RefusalAlternative::name))
+                                .unwrap_or_default(),
+                        )
+                    })
                     .cursor(Cursor::Pointer)
                     .font_weight(600)
                     .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
@@ -464,8 +499,11 @@ fn compact(cx: Cx) -> gui::Div {
                         false
                     })
                     .child(
-                        text_bound(move || data.with(|p| p.alternative.as_ref().map(|a| a.label.clone())).unwrap_or_default())
-                            .underline(true),
+                        text_bound(move || {
+                            data.with(|p| p.alternative.as_ref().map(|a| a.label.clone()))
+                                .unwrap_or_default()
+                        })
+                        .underline(true),
                     )
                     .child(dynamic_view(
                         move || state.with(|s| *s == Pending::Done(())),

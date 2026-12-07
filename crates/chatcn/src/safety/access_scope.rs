@@ -201,7 +201,10 @@ fn live(grants: &[Grant], revokes: &[Revoke]) -> Vec<Grant> {
 #[must_use]
 pub fn reach_summary(grants: &[Grant]) -> (String, usize) {
     let all: Vec<String> = grants.iter().map(|g| g.name.clone()).collect();
-    (names(&all, 3), grants.iter().filter(|g| g.level >= Reach::Write).count())
+    (
+        names(&all, 3),
+        grants.iter().filter(|g| g.level >= Reach::Write).count(),
+    )
 }
 
 /// An access scope being built: the list's open state is the caller's (`open`) or its own (`default_open`).
@@ -268,7 +271,9 @@ impl IntoElement for AccessScope {
                             .collect();
                         out.extend(
                             r.iter()
-                                .filter(|x| x.state == Pending::Done(()) && !p.grants.iter().any(|g| g.id == x.grant.id))
+                                .filter(|x| {
+                                    x.state == Pending::Done(()) && !p.grants.iter().any(|g| g.id == x.grant.id)
+                                })
                                 .map(|x| Line {
                                     grant: x.grant.clone(),
                                     revoked: true,
@@ -282,7 +287,9 @@ impl IntoElement for AccessScope {
                 if revokes.with_untracked(|all| all.iter().any(|r| r.grant.id == g.id && r.state.busy())) {
                     return;
                 }
-                let Some(f) = latest.now(|p| p.on_revoke.clone()) else { return };
+                let Some(f) = latest.now(|p| p.on_revoke.clone()) else {
+                    return;
+                };
                 let attempt = attempts.get_untracked().saturating_add(1);
                 attempts.set(attempt);
                 let id = g.id.clone();
@@ -293,14 +300,7 @@ impl IntoElement for AccessScope {
                         state: Pending::Busy(attempt),
                     });
                 });
-                f.call((
-                    id.clone(),
-                    RevokeReply {
-                        revokes,
-                        id,
-                        attempt,
-                    },
-                ));
+                f.call((id.clone(), RevokeReply { revokes, id, attempt }));
             };
             let shown = move || open.get().unwrap_or(false);
             let has_rows = move || lines.with(|l| !l.is_empty());
@@ -342,25 +342,27 @@ impl IntoElement for AccessScope {
                             }
                             false
                         })
-                        .child(div().text_color(move || c.get().fg_muted).child(glyph(glyphs::lock_open(), 14.0)))
+                        .child(
+                            div()
+                                .text_color(move || c.get().fg_muted)
+                                .child(glyph(glyphs::lock_open(), 14.0)),
+                        )
                         .child(line_words(c, data, active))
                         .child(show(
                             move || active.with(|a| reach_summary(a).1 > 0),
                             move || {
-                                text_bound(move || {
-                                    format!("{} can change things", active.with(|a| reach_summary(a).1))
-                                })
-                                .named("access-scope-count")
-                                .aria_hidden(true)
-                                .nowrap(true)
-                                .text_size(11.0)
-                                .text_color(move || {
-                                    if active.with(|a| a.iter().any(|g| g.level == Reach::Act)) {
-                                        c.get().status.amber.fg
-                                    } else {
-                                        c.get().fg_muted
-                                    }
-                                })
+                                text_bound(move || format!("{} can change things", active.with(|a| reach_summary(a).1)))
+                                    .named("access-scope-count")
+                                    .aria_hidden(true)
+                                    .nowrap(true)
+                                    .text_size(11.0)
+                                    .text_color(move || {
+                                        if active.with(|a| a.iter().any(|g| g.level == Reach::Act)) {
+                                            c.get().status.amber.fg
+                                        } else {
+                                            c.get().fg_muted
+                                        }
+                                    })
                             },
                         ))
                         .child(show(has_rows, move || {
@@ -375,9 +377,13 @@ impl IntoElement for AccessScope {
                 .child(show(
                     move || shown() && has_rows(),
                     move || {
-                        windowed(48.0, 320.0, lines, |l: &Line| l.grant.id.clone(), move |line| {
-                            grant_row(c, data, revokes, line, revoke)
-                        })
+                        windowed(
+                            48.0,
+                            320.0,
+                            lines,
+                            |l: &Line| l.grant.id.clone(),
+                            move |line| grant_row(c, data, revokes, line, revoke),
+                        )
                         .named("access-scope-list")
                         .role(Role::List)
                         .border_top(1.0)
@@ -435,18 +441,14 @@ fn line_words(c: ChatcnHandle, data: Computed<AccessScopeProps>, active: Compute
 /// Three ticks rising left to right, `n` of them filled; amber for acting as the person.
 fn reach_mark(c: ChatcnHandle, level: impl Fn() -> Reach + Copy + 'static) -> gui::Div {
     let tick = move |k: u8, h: f32| {
-        div()
-            .width(3.0)
-            .height(h)
-            .radius(1.0)
-            .background(move || {
-                let t = c.get();
-                Some(match level() {
-                    l if l.ticks() < k => t.border_strong,
-                    Reach::Act => t.status.amber.fg,
-                    _ => t.fg_muted,
-                })
+        div().width(3.0).height(h).radius(1.0).background(move || {
+            let t = c.get();
+            Some(match level() {
+                l if l.ticks() < k => t.border_strong,
+                Reach::Act => t.status.amber.fg,
+                _ => t.fg_muted,
             })
+        })
     };
     row(1.5)
         .aria_hidden(true)
@@ -472,7 +474,13 @@ fn grant_row(
         revokes.with(|all| all.iter().find(|r| r.grant.id == id).map(|r| r.state.clone()))
     };
     let busy = move || state().is_some_and(|s| s.busy());
-    let error = move || if revoked() { None } else { state().and_then(|s| s.error()) };
+    let error = move || {
+        if revoked() {
+            None
+        } else {
+            state().and_then(|s| s.error())
+        }
+    };
     col(4.0)
         .named("access-scope-grant")
         .role(Role::ListItem)
@@ -480,14 +488,10 @@ fn grant_row(
         .padding_y(8.0)
         .child(
             row(12.0)
-                .child(
-                    div()
-                        .text_color(move || c.get().fg_muted)
-                        .child(dynamic_view(
-                            move || line.with(|l| l.grant.icon),
-                            |i| glyph(i.unwrap_or(Icon::Globe), 15.0),
-                        )),
-                )
+                .child(div().text_color(move || c.get().fg_muted).child(dynamic_view(
+                    move || line.with(|l| l.grant.icon),
+                    |i| glyph(i.unwrap_or(Icon::Globe), 15.0),
+                )))
                 .child(
                     col(2.0)
                         .flex_grow(1.0)

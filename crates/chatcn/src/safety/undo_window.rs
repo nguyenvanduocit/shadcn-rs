@@ -7,7 +7,7 @@
 //! from exactly what was left. The row is a status region; the seconds are hidden text for readers, the visible
 //! number hidden from them.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use gui::clock;
 use gui::component::{dynamic_view, once::component, show};
@@ -244,26 +244,29 @@ pub fn undo_window<M>(props: impl IntoValue<UndoWindowProps, M>) -> Element {
                     };
                     if ms > 0 {
                         let again = ticks.clone();
-                        ticks.start(next, move || step(again.clone(), deadline, secs));
+                        ticks.start(Duration::from_millis(next), move || step(again.clone(), deadline, secs));
                     }
                 }
                 step(ticks.clone(), deadline, secs);
             }
         };
         let resume = {
-            let (ends, tick) = (ends.clone(), tick.clone());
+            let ends = ends.clone();
             move || {
                 let ms = left.get_untracked();
                 if ms == 0 {
                     expire();
                     return;
                 }
-                let at = clock::wall_time() + std::time::Duration::from_millis(ms);
+                // A window past the clock's range never ends by itself.
+                let Some(at) = clock::wall_time().checked_add(Duration::from_millis(ms)) else {
+                    return;
+                };
                 deadline.set(Some(at));
                 fn arm(ends: Timer, at: SystemTime, expire: impl Fn() + Copy + 'static) {
                     let ms = until(at, clock::wall_time());
                     let again = ends.clone();
-                    ends.start(ms.max(1), move || {
+                    ends.start(Duration::from_millis(ms.max(1)), move || {
                         // Judged by the deadline, not by the timer having fired.
                         if clock::wall_time() >= at {
                             expire();
@@ -277,7 +280,6 @@ pub fn undo_window<M>(props: impl IntoValue<UndoWindowProps, M>) -> Element {
             }
         };
         let pause = {
-            let (ends, ticks) = (ends.clone(), ticks.clone());
             move || {
                 ends.stop();
                 ticks.stop();
@@ -304,7 +306,7 @@ pub fn undo_window<M>(props: impl IntoValue<UndoWindowProps, M>) -> Element {
         };
         // A new duration restarts the window.
         let _duration = {
-            let (pause, resume) = (pause.clone(), resume.clone());
+            let resume = resume.clone();
             gui::watch(
                 move || total.get(),
                 move |&ms, _| {
@@ -406,7 +408,10 @@ pub fn undo_window<M>(props: impl IntoValue<UndoWindowProps, M>) -> Element {
     .into_element()
 }
 
-#[expect(clippy::too_many_arguments, reason = "the row's state, passed whole to the branch that shows it")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row's state, passed whole to the branch that shows it"
+)]
 fn settled(
     c: ChatcnHandle,
     data: Computed<UndoWindowProps>,
@@ -434,7 +439,13 @@ fn settled(
                 .child(lines(
                     c,
                     move || data.with(|p| p.message.clone()),
-                    move || if small.get() { None } else { data.with(|p| p.detail.clone()) },
+                    move || {
+                        if small.get() {
+                            None
+                        } else {
+                            data.with(|p| p.detail.clone())
+                        }
+                    },
                 ))
                 .child(sr_text(readout))
                 .child(
@@ -448,9 +459,13 @@ fn settled(
                             move || paused.get() && !undoing(),
                             move |&p| {
                                 if p {
-                                    glyph(crate::composer::glyphs::pause(), 13.0).named("undo-window-paused").into_element()
+                                    glyph(crate::composer::glyphs::pause(), 13.0)
+                                        .named("undo-window-paused")
+                                        .into_element()
                                 } else {
-                                    text_bound(move || format!("{} s", secs.get())).nowrap(true).into_element()
+                                    text_bound(move || format!("{} s", secs.get()))
+                                        .nowrap(true)
+                                        .into_element()
                                 }
                             },
                         )),
@@ -458,7 +473,9 @@ fn settled(
                 .child(
                     button(ButtonVariant::Outline, ButtonSize::Sm)
                         .disabled(undoing)
-                        .child(text_bound(move || if undoing() { "Undoing" } else { "Undo" }.to_owned()))
+                        .child(text_bound(move || {
+                            if undoing() { "Undoing" } else { "Undo" }.to_owned()
+                        }))
                         .child(show(
                             move || data.with(|p| p.shortcut.is_some()),
                             move || {
@@ -536,12 +553,12 @@ fn settled(
             )
             .into_element(),
         Phase::Failed(e) => {
-            let e = e.clone();
+            let e = Signal::new(e.clone());
             row(10.0)
                 .flex_grow(1.0)
                 .role(Role::Alert)
                 .child(lead(Icon::CircleAlert, |t| t.status.red.fg))
-                .child(lines(c, || "Could not undo".to_owned(), move || Some(e.clone())))
+                .child(lines(c, || "Could not undo".to_owned(), move || Some(e.get())))
                 .child(
                     button(ButtonVariant::Outline, ButtonSize::Sm)
                         .child(text("Try again"))
@@ -563,7 +580,12 @@ fn lines(
     col(2.0)
         .flex_grow(1.0)
         .flex_basis(0.0)
-        .child(text_bound(first).named("undo-window-message").font_weight(600).text_size(14.0))
+        .child(
+            text_bound(first)
+                .named("undo-window-message")
+                .font_weight(600)
+                .text_size(14.0),
+        )
         .child(show(
             move || second().is_some(),
             move || {

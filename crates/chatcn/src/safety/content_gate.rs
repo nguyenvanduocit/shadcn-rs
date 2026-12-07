@@ -156,13 +156,13 @@ impl IntoElement for ContentGate {
                 .child(
                     div()
                         .named("content-gate-content")
-                        .inert(covered)
-                        .aria_hidden(covered)
+                        .inert(move || covered.get())
+                        .aria_hidden(move || covered.get())
                         .scale(move || if covered.get() { 1.08 } else { 1.0 })
                         .transition(Properties::TRANSFORM)
                         .duration_ms(move || if motion::reduced() { 0.0 } else { REVEAL * 1000.0 })
                         .ease(motion::EASE_OUT)
-                        .children(content.clone()),
+                        .children(content),
                 )
                 .child(show(
                     move || covered.get(),
@@ -180,7 +180,11 @@ impl IntoElement for ContentGate {
                             .backdrop(Some(gui::Backdrop::new(18.0)))
                             .background(move || {
                                 let t = c.get();
-                                Some(t.card.opacity(if now.get() == ContentGateState::Hidden { 0.82 } else { 0.55 }))
+                                Some(t.card.opacity(if now.get() == ContentGateState::Hidden {
+                                    0.82
+                                } else {
+                                    0.55
+                                }))
                             })
                             .transition(Properties::BACKGROUND)
                             .duration_ms(motion::FAST * 1000.0)
@@ -242,7 +246,10 @@ impl IntoElement for ContentGate {
 /// The cover's way out: a fade over the reveal's time.
 fn fade_out() -> gui::Animation {
     gui::Animation::new(
-        vec![gui::Keyframe::new(1.0, gui::Pose::default().opacity(Some(0.0)))],
+        vec![gui::motion::Keyframe::new(
+            1.0,
+            gui::motion::Pose::default().opacity(Some(0.0)),
+        )],
         REVEAL,
         motion::EASE_OUT,
     )
@@ -259,7 +266,11 @@ fn choice(
     col(6.0)
         .align_items(Align::Center)
         .text_align(TextAlign::Center)
-        .child(div().text_color(move || c.get().fg_muted).child(glyph(Icon::EyeOff, 15.0)))
+        .child(
+            div()
+                .text_color(move || c.get().fg_muted)
+                .child(glyph(Icon::EyeOff, 15.0)),
+        )
         .child(
             text_bound(move || data.with(|p| p.reason.clone()))
                 .named("content-gate-reason")
@@ -308,7 +319,11 @@ fn kept_hidden(
     col(8.0)
         .align_items(Align::Center)
         .text_align(TextAlign::Center)
-        .child(div().text_color(move || c.get().fg_muted).child(glyph(Icon::EyeOff, 15.0)))
+        .child(
+            div()
+                .text_color(move || c.get().fg_muted)
+                .child(glyph(Icon::EyeOff, 15.0)),
+        )
         .child(
             text_bound(move || data.with(|p| format!("{}: {}", p.labels.hidden, lower_first(&p.reason))))
                 .named("content-gate-hidden")

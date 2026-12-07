@@ -259,9 +259,12 @@ impl IntoElement for RiskBadge {
             dynamic_view(
                 move || data.with(RiskBadgeProps::explains),
                 move |&explains| {
-                    let face = face(c, level, size, glyph_only).aria_label(move || Some(data.with(RiskBadgeProps::word)));
+                    let face =
+                        face(c, level, size, glyph_only).aria_label(move || Some(data.with(RiskBadgeProps::word)));
                     if !explains {
-                        return face.role(move || if glyph_only.get() { Role::Image } else { Role::Group }).into_element();
+                        return face
+                            .role(move || if glyph_only.get() { Role::Image } else { Role::Group })
+                            .into_element();
                     }
                     let i = Interaction::new();
                     let trigger = face
@@ -289,8 +292,20 @@ fn face(c: ChatcnHandle, level: Computed<RiskLevel>, size: Computed<RiskSize>, g
         .named("risk-badge")
         .inline(true)
         .flex_shrink(0.0)
-        .height(move || if glyph_only.get() { size.get().glyph() + 4.0 } else { size.get().height() })
-        .padding_x(move || if glyph_only.get() { 0.0 } else { size.get().height() / 4.0 })
+        .height(move || {
+            if glyph_only.get() {
+                size.get().glyph() + 4.0
+            } else {
+                size.get().height()
+            }
+        })
+        .padding_x(move || {
+            if glyph_only.get() {
+                0.0
+            } else {
+                size.get().height() / 4.0
+            }
+        })
         .radius(move || c.get().radius.sm)
         .border(move || if glyph_only.get() { 0.0 } else { 1.0 })
         .border_color(move || tone().border)
@@ -298,14 +313,10 @@ fn face(c: ChatcnHandle, level: Computed<RiskLevel>, size: Computed<RiskSize>, g
         .text_size(move || size.get().text())
         .font_weight(600)
         .text_color(move || c.get().fg)
-        .child(
-            div()
-                .text_color(move || tone().fg)
-                .child(dynamic_view(
-                    move || (level.get(), size.get()),
-                    |&(l, s)| glyph(l.glyph(), if s == RiskSize::Lg { 15.0 } else { s.glyph() }),
-                )),
-        )
+        .child(div().text_color(move || tone().fg).child(dynamic_view(
+            move || (level.get(), size.get()),
+            |&(l, s)| glyph(l.glyph(), if s == RiskSize::Lg { 15.0 } else { s.glyph() }),
+        )))
         .child(show(
             move || !glyph_only.get(),
             move || text_bound(move || level.get().label()).aria_hidden(true).nowrap(true),
@@ -334,30 +345,27 @@ fn reasons(c: ChatcnHandle, data: Computed<RiskBadgeProps>) -> gui::Div {
 
 /// The factors as chips, with their weight.
 fn factor_chips(c: ChatcnHandle, factors: Computed<Vec<RiskFactor>>) -> gui::Div {
-    row(6.0)
-        .named("risk-factors")
-        .flex_wrap(true)
-        .child(each(
-            move || factors.get(),
-            |f: &RiskFactor| f.label.clone(),
-            move |item| {
-                row(6.0)
-                    .named("risk-factor")
-                    .height(24.0)
-                    .padding_x(8.0)
-                    .radius(move || c.get().radius.sm)
-                    .background(move || c.get().fill)
-                    .text_size(11.0)
-                    .child(text_bound(move || item.with_item(|f| f.label.clone())))
-                    .child(show(
-                        move || item.with_item(|f| f.weight.is_some()),
-                        move || {
-                            text_bound(move || item.with_item(|f| f.weight.map(|w| format!("+{w}")).unwrap_or_default()))
-                                .text_color(move || c.get().fg_subtle)
-                        },
-                    ))
-            },
-        ))
+    row(6.0).named("risk-factors").flex_wrap(true).child(each(
+        move || factors.get(),
+        |f: &RiskFactor| f.label.clone(),
+        move |item| {
+            row(6.0)
+                .named("risk-factor")
+                .height(24.0)
+                .padding_x(8.0)
+                .radius(move || c.get().radius.sm)
+                .background(move || c.get().fill)
+                .text_size(11.0)
+                .child(text_bound(move || item.with_item(|f| f.label.clone())))
+                .child(show(
+                    move || item.with_item(|f| f.weight.is_some()),
+                    move || {
+                        text_bound(move || item.with_item(|f| f.weight.map(|w| format!("+{w}")).unwrap_or_default()))
+                            .text_color(move || c.get().fg_subtle)
+                    },
+                ))
+        },
+    ))
 }
 
 /// What a risk meter shows.
@@ -433,7 +441,13 @@ fn meter(
             .text_align(TextAlign::Center)
             .text_size(11.0)
             .font_weight(move || if level.get() == l { 600 } else { 400 })
-            .text_color(move || if level.get() == l { c.get().fg } else { c.get().fg_subtle })
+            .text_color(move || {
+                if level.get() == l {
+                    c.get().fg
+                } else {
+                    c.get().fg_subtle
+                }
+            })
     };
     col(8.0)
         .named("risk-meter")
@@ -462,8 +476,18 @@ fn meter(
                         .duration_ms(motion::PANEL * 1000.0)
                         .ease(motion::EASE_OUT)
                         .text_color(move || level.get().tone(&c.get()).fg)
-                        .child(div().size(6.0).radius(3.0).background(move || Some(level.get().tone(&c.get()).fg)))
-                        .child(div().width(2.0).height(12.0).background(move || Some(level.get().tone(&c.get()).fg))),
+                        .child(
+                            div()
+                                .size(6.0)
+                                .radius(3.0)
+                                .background(move || Some(level.get().tone(&c.get()).fg)),
+                        )
+                        .child(
+                            div()
+                                .width(2.0)
+                                .height(12.0)
+                                .background(move || Some(level.get().tone(&c.get()).fg)),
+                        ),
                 ),
         )
         .child(
@@ -473,7 +497,10 @@ fn meter(
                 .child(word(RiskLevel::Medium))
                 .child(word(RiskLevel::High)),
         )
-        .child(show(move || factors.with(|f| !f.is_empty()), move || factor_chips(c, factors).aria_hidden(true)))
+        .child(show(
+            move || factors.with(|f| !f.is_empty()),
+            move || factor_chips(c, factors).aria_hidden(true),
+        ))
 }
 
 /// Where a gate stands.
@@ -646,18 +673,21 @@ pub fn risk_gate<M>(props: impl IntoValue<RiskGateProps, M>) -> Element {
                 holding.set(true);
                 by_key.set(key);
                 repeats.set(0);
-                let release = release.clone();
-                hold.start(data.with_untracked(RiskGateProps::hold).max(1), move || {
-                    // A key never seen to repeat was tapped, not held.
-                    let tapped = by_key.get_untracked() && repeats.get_untracked() == 0;
-                    release();
-                    if !tapped {
-                        answer(RiskGateStatus::Approved);
-                    }
-                });
+                let done = release.clone();
+                hold.start(
+                    Duration::from_millis(data.with_untracked(RiskGateProps::hold).max(1)),
+                    move || {
+                        // A key never seen to repeat was tapped, not held.
+                        let tapped = by_key.get_untracked() && repeats.get_untracked() == 0;
+                        done();
+                        if !tapped {
+                            answer(RiskGateStatus::Approved);
+                        }
+                    },
+                );
                 if key {
                     let release = release.clone();
-                    alive.start(KEY_ALIVE_MS, move || release());
+                    alive.start(Duration::from_millis(KEY_ALIVE_MS), move || release());
                 }
             })
         };
@@ -669,7 +699,7 @@ pub fn risk_gate<M>(props: impl IntoValue<RiskGateProps, M>) -> Element {
                 } else if by_key.get_untracked() {
                     repeats.update(|r| *r = r.saturating_add(1));
                     let release = release.clone();
-                    alive.start(KEY_REPEAT_MS, move || release());
+                    alive.start(Duration::from_millis(KEY_REPEAT_MS), move || release());
                 }
             })
         };
@@ -712,7 +742,12 @@ pub fn risk_gate<M>(props: impl IntoValue<RiskGateProps, M>) -> Element {
                             )),
                     ),
             )
-            .child(meter(c, level, at, Computed::new(move || data.with(|p| p.factors.clone()))))
+            .child(meter(
+                c,
+                level,
+                at,
+                Computed::new(move || data.with(|p| p.factors.clone())),
+            ))
             .child(show(
                 move || status.get() == RiskGateStatus::Pending,
                 move || {
@@ -789,10 +824,10 @@ fn hold_button(
         .interaction(i)
         .aria_label(move || Some(data.with(|p| p.labels.hold.clone())))
         .aria_description(move || {
-            Some(format!(
+            format!(
                 "Press and hold for {:.1} seconds, with the pointer or with Enter or Space",
                 Duration::from_millis(ms()).as_secs_f32()
-            ))
+            )
         })
         .position(Position::Relative)
         .display(Display::Flex)
@@ -841,7 +876,13 @@ fn hold_button(
                         DRAIN_MS
                     }
                 })
-                .ease(move || if holding.get() { Easing::Linear } else { motion::EASE_OUT }),
+                .ease(move || {
+                    if holding.get() {
+                        Easing::Linear
+                    } else {
+                        motion::EASE_OUT
+                    }
+                }),
         )
         .child(text_bound(move || data.with(|p| p.labels.hold.clone())).position(Position::Relative))
 }
@@ -864,7 +905,9 @@ mod tests {
         assert_eq!(RiskGateProps::new(RiskLevel::High, "Pay").hold(), HOLD_MS);
         assert_eq!(RiskGateProps::new(RiskLevel::Medium, "Archive").hold(), 0);
         assert_eq!(
-            RiskGateProps::new(RiskLevel::Medium, "Archive").hold_ms(Some(800)).hold(),
+            RiskGateProps::new(RiskLevel::Medium, "Archive")
+                .hold_ms(Some(800))
+                .hold(),
             800
         );
     }

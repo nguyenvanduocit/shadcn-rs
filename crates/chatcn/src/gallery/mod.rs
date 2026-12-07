@@ -27,6 +27,7 @@ pub mod playground;
 pub mod primitives;
 pub mod research;
 pub mod runs;
+pub mod safety;
 pub mod workspace;
 pub mod writing;
 
@@ -148,6 +149,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Writing",
         pages: writing::PAGES,
+    },
+    Category {
+        title: "Safety",
+        pages: safety::PAGES,
     },
 ];
 
