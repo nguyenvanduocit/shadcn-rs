@@ -8703,6 +8703,8 @@ pub const fn gui::edit::Preedit::cursor(self, core::option::Option<(usize, usize
 pub const fn gui::edit::Preedit::cursor(self, core::option::Option<(usize, usize)>) -> Self
 pub const fn gui::element::Announce::auto_complete(self, core::option::Option<accesskit::AutoComplete>) -> Self
 pub const fn gui::element::Announce::auto_complete(self, core::option::Option<accesskit::AutoComplete>) -> Self
+pub const fn gui::element::Announce::busy(self, bool) -> Self
+pub const fn gui::element::Announce::busy(self, bool) -> Self
 pub const fn gui::element::Announce::current(self, core::option::Option<accesskit::AriaCurrent>) -> Self
 pub const fn gui::element::Announce::current(self, core::option::Option<accesskit::AriaCurrent>) -> Self
 pub const fn gui::element::Announce::has_popup(self, core::option::Option<accesskit::HasPopup>) -> Self
@@ -8719,6 +8721,8 @@ pub const fn gui::element::Announce::read_only(self, bool) -> Self
 pub const fn gui::element::Announce::read_only(self, bool) -> Self
 pub const fn gui::element::Announce::required(self, bool) -> Self
 pub const fn gui::element::Announce::required(self, bool) -> Self
+pub const fn gui::element::Announce::sort(self, core::option::Option<accesskit::SortDirection>) -> Self
+pub const fn gui::element::Announce::sort(self, core::option::Option<accesskit::SortDirection>) -> Self
 pub const fn gui::element::InputMode::input_type(self, gui::element::InputType) -> Self
 pub const fn gui::element::InputMode::input_type(self, gui::element::InputType) -> Self
 pub const fn gui::element::InputMode::read_only(self, bool) -> Self
@@ -10941,6 +10945,8 @@ pub fn gui::element::Announce::eq(&self, &gui::element::Announce) -> bool
 pub fn gui::element::Announce::eq(&self, &gui::element::Announce) -> bool
 pub fn gui::element::Announce::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::element::Announce::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::element::Announce::key_shortcuts(self, core::option::Option<alloc::string::String>) -> Self
+pub fn gui::element::Announce::key_shortcuts(self, core::option::Option<alloc::string::String>) -> Self
 pub fn gui::element::Announce::role_description(self, core::option::Option<alloc::string::String>) -> Self
 pub fn gui::element::Announce::role_description(self, core::option::Option<alloc::string::String>) -> Self
 pub fn gui::element::Announce::value(self, core::option::Option<alloc::string::String>) -> Self
@@ -11042,6 +11048,7 @@ pub fn gui::element::Node<K>::animation<M>(self, impl gui::value::IntoValue<core
 pub fn gui::element::Node<K>::animation<M>(self, impl gui::value::IntoValue<core::option::Option<gui::motion::Animation>, M>) -> Self
 pub fn gui::element::Node<K>::animation<M>(self, impl gui::value::IntoValue<core::option::Option<gui::motion::Animation>, M>) -> Self
 pub fn gui::element::Node<K>::aria_auto_complete<M>(self, impl gui::value::IntoValue<accesskit::AutoComplete, M>) -> Self
+pub fn gui::element::Node<K>::aria_busy<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::aria_checked<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
 pub fn gui::element::Node<K>::aria_current<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::AriaCurrent>, M>) -> Self
 pub fn gui::element::Node<K>::aria_description<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
@@ -11049,6 +11056,7 @@ pub fn gui::element::Node<K>::aria_expanded<M>(self, impl gui::value::IntoValue<
 pub fn gui::element::Node<K>::aria_has_popup<M>(self, impl gui::value::IntoValue<accesskit::HasPopup, M>) -> Self
 pub fn gui::element::Node<K>::aria_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<K>::aria_invalid<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::Node<K>::aria_keyshortcuts<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn gui::element::Node<K>::aria_label<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn gui::element::Node<K>::aria_level<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
 pub fn gui::element::Node<K>::aria_live<M>(self, impl gui::value::IntoValue<accesskit::Live, M>) -> Self
@@ -11062,6 +11070,7 @@ pub fn gui::element::Node<K>::aria_role_description<M>(self, impl gui::value::In
 pub fn gui::element::Node<K>::aria_row_count<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
 pub fn gui::element::Node<K>::aria_row_index<M>(self, impl gui::value::IntoValue<usize, M>) -> Self
 pub fn gui::element::Node<K>::aria_selected<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn gui::element::Node<K>::aria_sort<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::SortDirection>, M>) -> Self
 pub fn gui::element::Node<K>::aria_value<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
 pub fn gui::element::Node<K>::aria_value_range<M>(self, impl gui::value::IntoValue<gui::element::ValueRange, M>) -> Self
 pub fn gui::element::Node<K>::aspect_ratio<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
@@ -11286,6 +11295,7 @@ pub fn gui::element::Node<K>::justify_self<M>(self, impl gui::value::IntoValue<g
 pub fn gui::element::Node<K>::key(self, gui::element::ElementKey) -> Self
 pub fn gui::element::Node<K>::label_for(self, gui::access::NodeRef) -> Self
 pub fn gui::element::Node<K>::labelled_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn gui::element::Node<K>::lang<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn gui::element::Node<K>::layer<M>(self, impl gui::value::IntoValue<gui::layer::Layer, M>) -> Self
 pub fn gui::element::Node<K>::left<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Node<K>::left<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
@@ -11649,6 +11659,8 @@ pub fn gui::element::Semantics::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 pub fn gui::element::Semantics::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::element::Semantics::label(self, core::option::Option<alloc::string::String>) -> Self
 pub fn gui::element::Semantics::label(self, core::option::Option<alloc::string::String>) -> Self
+pub fn gui::element::Semantics::lang(self, core::option::Option<alloc::string::String>) -> Self
+pub fn gui::element::Semantics::lang(self, core::option::Option<alloc::string::String>) -> Self
 pub fn gui::element::Semantics::range(self, core::option::Option<gui::element::ValueRange>) -> Self
 pub fn gui::element::Semantics::range(self, core::option::Option<gui::element::ValueRange>) -> Self
 pub fn gui::element::Semantics::relations(self, gui::element::Relations) -> Self
@@ -16376,16 +16388,19 @@ pub gui::Animation::keyframes: alloc::vec::Vec<gui::motion::Keyframe>
 pub gui::Animation::reverse: bool
 pub gui::Animation::themed: bool
 pub gui::Announce::auto_complete: core::option::Option<accesskit::AutoComplete>
+pub gui::Announce::busy: bool
 pub gui::Announce::current: core::option::Option<accesskit::AriaCurrent>
 pub gui::Announce::description: core::option::Option<alloc::string::String>
 pub gui::Announce::has_popup: core::option::Option<accesskit::HasPopup>
 pub gui::Announce::invalid: bool
+pub gui::Announce::key_shortcuts: core::option::Option<alloc::string::String>
 pub gui::Announce::level: core::option::Option<usize>
 pub gui::Announce::live: core::option::Option<accesskit::Live>
 pub gui::Announce::multiselectable: bool
 pub gui::Announce::read_only: bool
 pub gui::Announce::required: bool
 pub gui::Announce::role_description: core::option::Option<alloc::string::String>
+pub gui::Announce::sort: core::option::Option<accesskit::SortDirection>
 pub gui::Announce::value: core::option::Option<alloc::string::String>
 pub gui::AutoFocus::First
 pub gui::AutoFocus::Keep
@@ -16807,6 +16822,7 @@ pub gui::Semantics::checked: core::option::Option<accesskit::Toggled>
 pub gui::Semantics::expanded: core::option::Option<bool>
 pub gui::Semantics::hidden: bool
 pub gui::Semantics::label: core::option::Option<alloc::string::String>
+pub gui::Semantics::lang: core::option::Option<alloc::string::String>
 pub gui::Semantics::node: core::option::Option<gui::access::NodeRef>
 pub gui::Semantics::orientation: core::option::Option<gui::style::Axis>
 pub gui::Semantics::range: core::option::Option<gui::element::ValueRange>
@@ -17129,16 +17145,19 @@ pub gui::edit::TextEdit::caret: usize
 pub gui::edit::TextField::edit: gui::Signal<gui::edit::TextEdit>
 pub gui::edit::TextField::focus: gui::focus::FocusHandle
 pub gui::element::Announce::auto_complete: core::option::Option<accesskit::AutoComplete>
+pub gui::element::Announce::busy: bool
 pub gui::element::Announce::current: core::option::Option<accesskit::AriaCurrent>
 pub gui::element::Announce::description: core::option::Option<alloc::string::String>
 pub gui::element::Announce::has_popup: core::option::Option<accesskit::HasPopup>
 pub gui::element::Announce::invalid: bool
+pub gui::element::Announce::key_shortcuts: core::option::Option<alloc::string::String>
 pub gui::element::Announce::level: core::option::Option<usize>
 pub gui::element::Announce::live: core::option::Option<accesskit::Live>
 pub gui::element::Announce::multiselectable: bool
 pub gui::element::Announce::read_only: bool
 pub gui::element::Announce::required: bool
 pub gui::element::Announce::role_description: core::option::Option<alloc::string::String>
+pub gui::element::Announce::sort: core::option::Option<accesskit::SortDirection>
 pub gui::element::Announce::value: core::option::Option<alloc::string::String>
 pub gui::element::Element::Deferred(alloc::rc::Rc<gui::element::Deferred>)
 pub gui::element::Element::Div(alloc::rc::Rc<gui::element::Div>)
@@ -17180,6 +17199,7 @@ pub gui::element::Semantics::checked: core::option::Option<accesskit::Toggled>
 pub gui::element::Semantics::expanded: core::option::Option<bool>
 pub gui::element::Semantics::hidden: bool
 pub gui::element::Semantics::label: core::option::Option<alloc::string::String>
+pub gui::element::Semantics::lang: core::option::Option<alloc::string::String>
 pub gui::element::Semantics::node: core::option::Option<gui::access::NodeRef>
 pub gui::element::Semantics::orientation: core::option::Option<gui::style::Axis>
 pub gui::element::Semantics::range: core::option::Option<gui::element::ValueRange>
@@ -19199,6 +19219,7 @@ pub use gui::element::AutoComplete
 pub use gui::element::HasPopup
 pub use gui::element::Live
 pub use gui::element::Role
+pub use gui::element::SortDirection
 pub use gui::element::Toggled
 pub use gui::events::Key
 pub use gui::events::NamedKey

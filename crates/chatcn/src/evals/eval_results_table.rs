@@ -4,16 +4,17 @@
 //! order); a row opens in place to show its input, output and expected answer, or what `render_detail` builds. The
 //! rows are windowed, so a run of thousands of cases builds only those in view.
 //!
-//! Sortable headers are buttons whose name says the sort (`gui` has no `aria-sort` yet: filed); rows open with
+//! Sortable headers say the sort with `aria-sort` and hold a button named for their scorer; rows open with
 //! `aria-expanded`; every change has a sign, an arrow and a hidden word.
 
 use std::rc::Rc;
 
 use gui::component::{each, once, show};
+use gui::element::SortDirection;
 use gui::list::{ListRow, ListState, virtual_each};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Callback, Computed, Element, Icon, Role, Signal, Toggled, div, icon, key_of, text, text_bound};
+use gui::{Callback, Computed, Element, Icon, Role, Signal, div, icon, key_of, text, text_bound};
 
 use super::scores_parts::{Change, ScoreDirection, ScoreFormat, change_chip};
 use crate::data::parts::{fl, now};
@@ -362,9 +363,18 @@ fn header(
                 let id3 = col.key();
                 let avg = move || scorer.with(|s| data.with(|p| p.average(&s.id)));
                 let i = Interaction::new();
-                // The header covers the score and change columns.
+                // The header covers the score and change columns, and says the sort (`aria-sort`).
                 div()
                     .role(Role::ColumnHeader)
+                    .aria_sort(move || {
+                        state().map(|desc| {
+                            if desc {
+                                SortDirection::Descending
+                            } else {
+                                SortDirection::Ascending
+                            }
+                        })
+                    })
                     .width(move || grid.get())
                     .flex_shrink(0.0)
                     .child(
@@ -373,21 +383,7 @@ fn header(
                             .interaction(i)
                             .role(Role::Button)
                             .focusable()
-                            .aria_label(move || {
-                                let name = scorer.with(|s| s.label.clone());
-                                Some(match state() {
-                                    Some(true) => format!("{name}, sorted high to low"),
-                                    Some(false) => format!("{name}, sorted low to high"),
-                                    None => format!("Sort by {name}"),
-                                })
-                            })
-                            .aria_pressed(move || {
-                                Some(if state().is_some() {
-                                    Toggled::True
-                                } else {
-                                    Toggled::False
-                                })
-                            })
+                            .aria_label(move || Some(format!("Sort by {}", scorer.with(|s| s.label.clone()))))
                             .display(Display::Flex)
                             .flex_direction(FlexDirection::Column)
                             .align_items(Align::End)

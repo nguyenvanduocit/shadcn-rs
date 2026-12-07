@@ -198,6 +198,8 @@ pub fn timeline_widget<M>(props: impl IntoValue<TimelineWidgetProps, M>) -> Elem
             })
         };
         card_of(c, "timeline-widget", move || data.with(|p| p.plain), 16.0)
+            // Still loading or streaming in (`aria-busy`).
+            .aria_busy(move || data.with(|p| p.loading || p.streaming))
             .gap(12.0)
             .child(show(
                 move || data.with(|p| p.title.is_some()),

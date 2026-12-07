@@ -47,6 +47,7 @@
 
 use std::borrow::Cow;
 use std::hash::{BuildHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use accesskit::{
@@ -311,6 +312,9 @@ struct Inputs<'f> {
     hidden: bool,
     relations: Cow<'f, Relations>,
     announce: Cow<'f, crate::element::Announce>,
+    /// Its effective language from [`Frame::up`] ancestry, told on the
+    /// node and on its text runs.
+    lang: Option<Rc<str>>,
 }
 
 fn owned(c: Option<Cow<'_, str>>) -> Option<Cow<'static, str>> {
@@ -345,6 +349,7 @@ impl Inputs<'_> {
             hidden: self.hidden,
             relations: Cow::Owned(self.relations.into_owned()),
             announce: Cow::Owned(self.announce.into_owned()),
+            lang: self.lang,
         }
     }
 }
@@ -427,6 +432,10 @@ pub struct Accessibility {
     /// Per frame node, its children in the frame, and the nodes without a parent.
     kids: Vec<Vec<u32>>,
     roots: Vec<u32>,
+    /// Deferred layer roots indexed by their declarer in [`Frame::up`].
+    /// The frame rebuild defines these links. The roots depend on their
+    /// declarer's language and remain window children.
+    layer_kids: foldhash::HashMap<usize, Vec<usize>>,
     /// The node each focus handle is on.
     focus: foldhash::HashMap<FocusId, NodeId>,
     /// The nodes that have relations.
@@ -437,6 +446,12 @@ pub struct Accessibility {
     floor: usize,
     /// Text runs kept, over every field.
     runs: usize,
+    /// Effective language per frame node, including nodes filtered out of the
+    /// platform tree. Zero means none; other ids index into `langs`.
+    effective_lang: Vec<u32>,
+    /// The language tags read, each once.
+    langs: Vec<Rc<str>>,
+    lang_ids: foldhash::HashMap<Rc<str>, u32>,
     /// Scratch kept across updates.
     seen: Vec<u64>,
     list: Vec<NodeId>,
@@ -545,7 +560,7 @@ impl Accessibility {
             let dirty = dirty == Dirty::Runs;
             if dirty && let Some(field) = &k.inputs.field {
                 let value = k.inputs.value.as_deref().unwrap_or("");
-                let runs = run_nodes(slot.id, value, field, text);
+                let runs = run_nodes(slot.id, value, field, k.inputs.lang.as_deref(), text);
                 runs_built = runs_built.saturating_add(runs.len());
                 // A run's id is its index ([`run_id`]): each compared with
                 // the one sent at its index alone.
@@ -650,6 +665,8 @@ impl Accessibility {
         self.associations.clear();
         self.focus.clear();
         self.roots.clear();
+        self.layer_kids.clear();
+        self.effective_lang.clear();
         if self.kids.len() < count {
             self.kids.resize_with(count, Vec::new);
         }
@@ -662,10 +679,17 @@ impl Accessibility {
             let at = u32::try_from(i).unwrap_or(u32::MAX);
             match n.parent.and_then(|p| self.kids.get_mut(p)) {
                 Some(k) => k.push(at),
-                None => self.roots.push(at),
+                None => {
+                    self.roots.push(at);
+                    if let Some(declarer) = frame.up(i) {
+                        self.layer_kids.entry(declarer).or_default().push(i);
+                    }
+                }
             }
             self.index_label(frame, i);
-            let r = self.read(frame, i, stamp);
+            let lang = self.read_lang(frame, i);
+            self.effective_lang.push(lang);
+            let r = self.read(frame, i, stamp, lang);
             if let Some(slot) = r.slot {
                 seen = seen.saturating_add(1);
                 if let Some(f) = r.focus {
@@ -799,7 +823,12 @@ impl Accessibility {
                 }
                 visited = visited.saturating_add(1);
                 let old = self.slots.get(j).copied().flatten();
-                let r = self.read(frame, j, stamp);
+                let lang = self.read_lang(frame, j);
+                let lang_changed = self
+                    .effective_lang
+                    .get_mut(j)
+                    .is_some_and(|old| std::mem::replace(old, lang) != lang);
+                let r = self.read(frame, j, stamp, lang);
                 let was = self.focus_at.get(j).copied().flatten();
                 if let (Some(f), Some(o)) = (was, old)
                     && self.focus.get(&f) == Some(&o.id)
@@ -838,8 +867,12 @@ impl Accessibility {
                 if let Some(s) = self.slots.get_mut(j) {
                     *s = r.slot;
                 }
-                // What its children are read under changed: read them too.
-                if old != r.slot
+                // A declarer's language also reaches the layers it opens.
+                if lang_changed && let Some(kids) = self.layer_kids.get(&j) {
+                    stack.extend(kids.iter().rev().copied());
+                }
+                // What its physical children are read under changed.
+                if (old != r.slot || lang_changed)
                     && let Some(kids) = self.kids.get(j)
                 {
                     stack.extend(kids.iter().rev().map(|&k| usize::try_from(k).unwrap_or(usize::MAX)));
@@ -857,7 +890,7 @@ impl Accessibility {
     }
 
     /// Read frame node `i`, its parent read already.
-    fn read(&mut self, frame: &Frame, i: usize, stamp: u64) -> Read {
+    fn read(&mut self, frame: &Frame, i: usize, stamp: u64, lang: u32) -> Read {
         const NONE: Read = Read {
             slot: None,
             dirty: Dirty::No,
@@ -892,6 +925,7 @@ impl Accessibility {
         else {
             return NONE;
         };
+        inputs.lang = self.lang_tag(lang);
         let id = id_of(n.id);
         if !inputs.relations.is_empty() {
             self.relating.insert(id);
@@ -915,7 +949,10 @@ impl Accessibility {
                         Dirty::Node
                     }
                 } else {
-                    let runs = k.inputs.field != inputs.field || k.inputs.value != inputs.value;
+                    // Its runs carry its text and its language.
+                    let runs = k.inputs.field != inputs.field
+                        || k.inputs.value != inputs.value
+                        || k.inputs.lang != inputs.lang;
                     inputs.selection = selection;
                     k.inputs = inputs.into_owned();
                     if runs { Dirty::Runs } else { Dirty::Node }
@@ -948,6 +985,39 @@ impl Accessibility {
             dirty,
             focus: b.focus.map(|h| h.id()),
         }
+    }
+
+    /// The node's language or the effective one from the node above it.
+    fn read_lang(&mut self, frame: &Frame, i: usize) -> u32 {
+        match frame
+            .behaviour(i)
+            .and_then(|b| b.semantics.lang.as_deref())
+            .filter(|tag| !tag.trim().is_empty())
+        {
+            Some(tag) => self.lang_id(tag),
+            None => frame
+                .up(i)
+                .and_then(|p| self.effective_lang.get(p).copied())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The id of the language `tag`, read once per tag.
+    fn lang_id(&mut self, tag: &str) -> u32 {
+        if let Some(&id) = self.lang_ids.get(tag) {
+            return id;
+        }
+        let tag: Rc<str> = Rc::from(tag);
+        self.langs.push(Rc::clone(&tag));
+        let id = u32::try_from(self.langs.len()).unwrap_or(u32::MAX);
+        self.lang_ids.insert(tag, id);
+        id
+    }
+
+    /// The tag of the language `id` names; none for 0.
+    fn lang_tag(&self, id: u32) -> Option<Rc<str>> {
+        let at = usize::try_from(id).ok()?.checked_sub(1)?;
+        self.langs.get(at).cloned()
     }
 
     /// Bring the kept child list of node `i` (if shown) to its shown
@@ -1079,6 +1149,8 @@ fn inputs_of<'f>(
         hidden,
         relations: Cow::Borrowed(&s.relations),
         announce: Cow::Borrowed(&s.announce),
+        // Filled from the effective language in [`Accessibility::read`].
+        lang: None,
     };
     match &n.content {
         // Its atomic inlines are nodes of their own: their places are not read.
@@ -1132,7 +1204,15 @@ fn build(k: &Kept) -> Node {
 
 /// The AccessKit node `inputs` describe, children aside.
 fn node_of(inputs: &Inputs<'_>) -> Node {
-    let mut node = Node::new(inputs.role);
+    let a = &*inputs.announce;
+    // The platform filter flattens generic containers. Give the global ARIA
+    // busy state and keyboard shortcuts a group to expose them on.
+    let role = if inputs.role == Role::GenericContainer && (a.busy || a.key_shortcuts.is_some()) {
+        Role::Group
+    } else {
+        inputs.role
+    };
+    let mut node = Node::new(role);
     if inputs.modal {
         node.set_modal();
     }
@@ -1218,7 +1298,6 @@ fn node_of(inputs: &Inputs<'_>) -> Node {
             node.set_size_of_set(of);
         }
     }
-    let a = &*inputs.announce;
     if let Some(level) = a.level {
         // AccessKit counts levels from 0, ARIA from 1.
         node.set_level(level.saturating_sub(1));
@@ -1256,6 +1335,18 @@ fn node_of(inputs: &Inputs<'_>) -> Node {
     if let Some(complete) = a.auto_complete {
         node.set_auto_complete(complete);
     }
+    if a.busy {
+        node.set_busy();
+    }
+    if let Some(sort) = a.sort {
+        node.set_sort_direction(sort);
+    }
+    if let Some(keys) = &a.key_shortcuts {
+        node.set_keyboard_shortcut(keys.as_str());
+    }
+    if let Some(lang) = &inputs.lang {
+        node.set_language(&**lang);
+    }
     node
 }
 
@@ -1280,8 +1371,15 @@ fn field_runs(value: &str, field: &Field, text: &mut TextSystem) -> Vec<TextRun>
     runs
 }
 
-/// The `TextRun` nodes of the field `parent` showing `value`.
-fn run_nodes(parent: NodeId, value: &str, field: &Field, text: &mut TextSystem) -> Vec<(NodeId, Node)> {
+/// The `TextRun` nodes of the field `parent` showing `value`, in the
+/// language `lang` (an adapter reads it per run).
+fn run_nodes(
+    parent: NodeId,
+    value: &str,
+    field: &Field,
+    lang: Option<&str>,
+    text: &mut TextSystem,
+) -> Vec<(NodeId, Node)> {
     let runs = field_runs(value, field, text);
     // Runs on one visual line are linked on it.
     let lines: Vec<usize> = runs.iter().map(|r| r.line).collect();
@@ -1306,6 +1404,9 @@ fn run_nodes(parent: NodeId, value: &str, field: &Field, text: &mut TextSystem) 
             node.set_character_positions(r.positions);
             node.set_character_widths(r.widths);
             node.set_word_starts(r.word_starts);
+            if let Some(lang) = lang {
+                node.set_language(lang);
+            }
             (run_id(parent, i), node)
         })
         .collect()
@@ -1468,3 +1569,6 @@ mod tests;
 
 #[cfg(test)]
 mod bound;
+
+#[cfg(test)]
+mod set;

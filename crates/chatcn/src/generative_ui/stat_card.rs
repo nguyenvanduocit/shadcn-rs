@@ -357,6 +357,8 @@ pub fn stat_card<M>(props: impl IntoValue<StatCardProps, M>) -> Element {
                 }))
         };
         card_of(c, "stat-card", plain, 16.0)
+            // Still loading or streaming in (`aria-busy`).
+            .aria_busy(move || data.with(|p| p.loading || p.streaming))
             .min_width(0.0)
             .flex_grow(1.0)
             .flex_basis(0.0)

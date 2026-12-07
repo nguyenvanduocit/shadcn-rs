@@ -325,6 +325,7 @@ impl IntoElement for StructuredAnswer {
                 .named("structured-answer")
                 .role(Role::Article)
                 .aria_label(move || heading.get())
+                .aria_busy(move || status.get() == StructuredStatus::Streaming)
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .width(pct(100.0))

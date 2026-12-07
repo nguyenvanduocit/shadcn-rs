@@ -291,13 +291,15 @@ impl IntoElement for TranslateToggle {
                     y: Place2::Start,
                 };
                 let original = original.clone();
+                // Each version is read in its own language's voice.
                 lay.child(
                     top,
                     version(
                         "translate-toggle-original",
                         move || crate::read(&original),
                         move || !showing.get(),
-                    ),
+                    )
+                    .lang(from.code.clone()),
                 );
                 lay.child(
                     top,
@@ -305,7 +307,8 @@ impl IntoElement for TranslateToggle {
                         "translate-toggle-translation",
                         move || words.get(),
                         move || showing.get(),
-                    ),
+                    )
+                    .lang(to.code.clone()),
                 );
             })
             .named("translate-toggle-text")

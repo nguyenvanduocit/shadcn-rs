@@ -311,9 +311,12 @@ impl IntoElement for ErrorGroups {
                 u64::try_from(milliseconds).unwrap_or(u64::MAX)
             }));
             let header = |kind: ErrorGroupSort, words: &'static str| {
+                // The header says how the table is sorted (`aria-sort`, every sort runs newest or most first).
                 div().role(Role::ColumnHeader).width(94.0)
+                    .aria_sort(move || {
+                        (sort.get().unwrap_or_default() == kind).then_some(gui::element::SortDirection::Descending)
+                    })
                     .child(button(ButtonVariant::Ghost, ButtonSize::Sm).child(text(words)).into_div()
-                        .aria_description(move || if sort.get() == Some(kind) { "Sorted descending".to_owned() } else { String::new() })
                         .on_click(move |_| sort.set(kind)))
             };
             panel(c, "error-groups").padding(12.0).gap(6.0)

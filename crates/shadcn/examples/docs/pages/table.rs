@@ -187,6 +187,16 @@ fn payments_view(dt: DataTable) -> Div {
                         .child(icon(Icon::ArrowUpDown)),
                 )
                 .align_items(Align::Start)
+                // The header says the sort (`aria-sort`).
+                .aria_sort(move || {
+                    sorted.get().map(|desc| {
+                        if desc {
+                            gui::element::SortDirection::Descending
+                        } else {
+                            gui::element::SortDirection::Ascending
+                        }
+                    })
+                })
                 .into_element()
             }
             Column::Amount => table_head(div().text_align(TextAlign::Right).child("Amount")).into_element(),

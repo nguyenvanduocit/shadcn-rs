@@ -52,6 +52,13 @@ pub enum SubmitOn {
     Auto,
 }
 
+impl SubmitOn {
+    const fn sends_on_enter(self) -> bool {
+        // Touch is not told apart yet (filed): Auto sends on Enter.
+        !matches!(self, Self::ModEnter)
+    }
+}
+
 /// What is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -808,14 +815,11 @@ fn key(h: &PromptInputHandle, submit_on: SubmitOn, ev: &KeyEvent) -> bool {
         if ev.modifiers.shift || ev.modifiers.alt {
             return false;
         }
-        return match submit_on {
-            SubmitOn::ModEnter => false,
-            // Touch is not told apart yet (filed): Auto sends on Enter.
-            SubmitOn::Enter | SubmitOn::Auto => {
-                h.submit();
-                true
-            }
-        };
+        if submit_on.sends_on_enter() {
+            h.submit();
+            return true;
+        }
+        return false;
     }
     if let Key::Character(ch) = &ev.key
         && primary
@@ -852,9 +856,17 @@ pub fn prompt_input_submit() -> Element {
     let Some(h) = use_prompt_input() else {
         return div().into_element();
     };
+    let shortcut = if h.0.props.submit_on.sends_on_enter() {
+        "Enter"
+    } else if cfg!(target_os = "macos") {
+        "Meta+Enter"
+    } else {
+        "Control+Enter"
+    };
     let (st, empty, send, stop) = (h.clone(), h.clone(), h.clone(), h);
     send_button(
         SendButtonProps::default()
+            .shortcut(shortcut)
             .status(move || st.status())
             .empty(move || empty.is_empty() || empty.disabled())
             .on_send(move || {

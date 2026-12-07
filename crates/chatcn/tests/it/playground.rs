@@ -619,6 +619,15 @@ fn eval_results_filter_failed_includes_errored_and_sort_puts_worst_first() {
     let b_at = order.iter().position(|t| t == "Second question");
     let c_at = order.iter().position(|t| t == "Third question");
     assert!(b_at < c_at, "scored first, the case without a score last");
+    let sorted: Vec<_> = with_role(&mut s, "ColumnHeader")
+        .into_iter()
+        .filter_map(|h| h.sort)
+        .collect();
+    assert_eq!(
+        sorted,
+        ["Ascending"],
+        "the score header says it sorts lowest first, by aria-sort"
+    );
 }
 
 #[test]

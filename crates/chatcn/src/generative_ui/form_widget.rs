@@ -599,6 +599,8 @@ pub fn form_widget<M>(props: impl IntoValue<FormWidgetProps, M>) -> Element {
                 )
         };
         card_of(c, "form-widget", || false, 16.0)
+            // Its fields still streaming in (`aria-busy`).
+            .aria_busy(move || data.with(|p| p.streaming))
             .gap(14.0)
             .child(
                 div()

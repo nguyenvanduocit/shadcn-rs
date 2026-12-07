@@ -205,7 +205,17 @@ pub fn body(rows: u32) -> Element {
     let open = Signal::labeled("customer dialog", false);
     let list = ListState::new(ROW_H);
 
-    let head = table_row(&tracks(), false).children(Column::ALL.map(|c| table_head(sort_button(c, sort, list))));
+    let head = table_row(&tracks(), false).children(Column::ALL.map(|c| {
+        // The header says the sort (`aria-sort`); its button sorts by it.
+        table_head(sort_button(c, sort, list)).aria_sort(move || {
+            let s = sort.get();
+            (s.column == c).then_some(if s.ascending {
+                gui::element::SortDirection::Ascending
+            } else {
+                gui::element::SortDirection::Descending
+            })
+        })
+    }));
     let id_at = move |p: u64| -> Option<u32> { view.with(|v| v.get(usize::try_from(p).ok()?).copied()) };
     let total = rows;
     let rows = {

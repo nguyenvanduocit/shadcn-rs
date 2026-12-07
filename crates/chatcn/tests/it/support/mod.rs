@@ -28,6 +28,12 @@ pub struct Heard {
     pub expanded: Option<bool>,
     /// Hidden from the reader.
     pub hidden: bool,
+    /// `aria-sort`, by name (`"Ascending"`).
+    pub sort: Option<String>,
+    /// `aria-keyshortcuts`.
+    pub keys: Option<String>,
+    /// How many nodes it controls (`aria-controls`) that are shown.
+    pub controls: usize,
 }
 
 /// `view` mounted headless in a 640×480 window under the default shadcn theme and chatcn's ink preset.
@@ -127,6 +133,9 @@ pub fn heard(s: &mut Scenario) -> Vec<Heard> {
             disabled: n.is_disabled(),
             expanded: n.is_expanded(),
             hidden: n.is_hidden(),
+            sort: n.sort_direction().map(|d| format!("{d:?}")),
+            keys: n.keyboard_shortcut().map(str::to_owned),
+            controls: n.controls().len(),
         })
         .collect()
 }

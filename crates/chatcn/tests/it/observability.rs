@@ -68,6 +68,11 @@ fn error_groups_normalize_dynamic_details_and_report_status_changes() {
         )
     });
     assert_eq!(count(&s, "error-groups-group"), 1);
+    let sorted: Vec<_> = with_role(&mut s, "ColumnHeader")
+        .into_iter()
+        .filter_map(|h| h.sort)
+        .collect();
+    assert_eq!(sorted, ["Descending"], "one header says the sort, by aria-sort");
     assert!(label_of(&mut s, "Image", "3 events in the last 24 hours").is_some());
     click(&mut s, "error-groups-disclose");
     click(&mut s, "error-groups-status");

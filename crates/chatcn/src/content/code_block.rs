@@ -239,8 +239,10 @@ impl IntoElement for CodeBlock {
                 }
             };
             let view_props = props;
+            let busy = is_streaming.clone();
             div()
                 .named("chatcn-code-block")
+                .aria_busy(busy)
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .min_width(0.0)

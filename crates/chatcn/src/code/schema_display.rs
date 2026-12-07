@@ -7,7 +7,7 @@
 //!
 //! The fields are one flat keyed list per section, so opening a level adds rows and moves nothing else.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use gui::component::{Row, each, once, show};
 use gui::prelude::*;
@@ -496,6 +496,15 @@ fn section(
         },
     );
     let rows = Computed::new(move || all.with(|f| open.with(|o| visible_fields(f, o))));
+    // Each field's name for relations: a fold controls its own fields (`aria-controls`), told while they show.
+    let refs = Computed::new(move || {
+        all.with(|f| {
+            f.iter()
+                .map(|x| (x.id.clone(), gui::access::NodeRef::new()))
+                .collect::<HashMap<String, gui::access::NodeRef>>()
+        })
+    });
+    let relate = Relate { all, refs };
     div()
         .named(name)
         .aria_label(title)
@@ -520,13 +529,40 @@ fn section(
                 .child(each(
                     move || rows.get(),
                     |f| f.id.clone(),
-                    move |row| field_row(c, open, row),
+                    move |row| field_row(c, open, relate, row),
                 )),
         )
 }
 
-fn field_row(c: ChatcnHandle, open: Signal<BTreeSet<String>>, row: Row<SchemaField, String>) -> Div {
+/// A section's fields and their names for relations.
+#[derive(Clone, Copy)]
+struct Relate {
+    all: Computed<Vec<SchemaField>>,
+    refs: Computed<HashMap<String, gui::access::NodeRef>>,
+}
+
+impl Relate {
+    /// The name of the field `id`.
+    fn of(self, id: &str) -> Option<gui::access::NodeRef> {
+        self.refs.with(|r| r.get(id).copied())
+    }
+
+    /// The names of the fields directly under `id`.
+    fn under(self, id: &str) -> Vec<gui::access::NodeRef> {
+        self.all.with(|f| {
+            self.refs.with(|r| {
+                f.iter()
+                    .filter(|x| x.parent == id)
+                    .filter_map(|x| r.get(&x.id).copied())
+                    .collect()
+            })
+        })
+    }
+}
+
+fn field_row(c: ChatcnHandle, open: Signal<BTreeSet<String>>, relate: Relate, row: Row<SchemaField, String>) -> Div {
     let id = row.key();
+    let (named, folds_over) = (id.clone(), id.clone());
     let f = Computed::new(move || row.with_item(Clone::clone));
     let id2 = id.clone();
     let is_open = Computed::new(move || open.with(|o| o.contains(&id2)));
@@ -545,6 +581,7 @@ fn field_row(c: ChatcnHandle, open: Signal<BTreeSet<String>>, row: Row<SchemaFie
     div()
         .named("schema-field")
         .role(Role::ListItem)
+        .node_ref(move || relate.of(&named))
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
         .gap(2.0)
@@ -563,12 +600,14 @@ fn field_row(c: ChatcnHandle, open: Signal<BTreeSet<String>>, row: Row<SchemaFie
                     show(folds, move || {
                         let toggle = toggle.clone();
                         let t2 = t2.clone();
+                        let folds_over = folds_over.clone();
                         div()
                             .named("schema-field-fold")
                             .role(Role::Button)
                             .interaction(i)
                             .focusable()
                             .aria_expanded(move || Some(is_open.get()))
+                            .controls(move || relate.under(&folds_over))
                             .aria_label(move || Some(f.with(|f| format!("{} fields", f.name))))
                             .display(Display::Flex)
                             .align_items(Align::Center)

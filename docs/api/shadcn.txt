@@ -8658,22 +8658,32 @@ pub fn shadcn::BubbleVariant::eq(&self, &shadcn::BubbleVariant) -> bool
 pub fn shadcn::BubbleVariant::eq(&self, &shadcn::BubbleVariant) -> bool
 pub fn shadcn::BubbleVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn shadcn::BubbleVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn shadcn::Button::aria_busy<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::Button::aria_busy<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::Button::aria_checked<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
 pub fn shadcn::Button::aria_checked<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::Toggled>, M>) -> Self
 pub fn shadcn::Button::aria_expanded<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
 pub fn shadcn::Button::aria_expanded<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
 pub fn shadcn::Button::aria_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::Button::aria_hidden<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn shadcn::Button::aria_keyshortcuts<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn shadcn::Button::aria_keyshortcuts<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn shadcn::Button::aria_label<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn shadcn::Button::aria_label<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn shadcn::Button::aria_pos_in_set<M, N>(self, impl gui::value::IntoValue<usize, M>, impl gui::value::IntoValue<usize, N>) -> Self
 pub fn shadcn::Button::aria_pos_in_set<M, N>(self, impl gui::value::IntoValue<usize, M>, impl gui::value::IntoValue<usize, N>) -> Self
 pub fn shadcn::Button::aria_selected<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
 pub fn shadcn::Button::aria_selected<M>(self, impl gui::value::IntoValue<core::option::Option<bool>, M>) -> Self
+pub fn shadcn::Button::aria_sort<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::SortDirection>, M>) -> Self
+pub fn shadcn::Button::aria_sort<M>(self, impl gui::value::IntoValue<core::option::Option<accesskit::SortDirection>, M>) -> Self
 pub fn shadcn::Button::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::Button::child(self, impl gui::element::IntoElement) -> Self
 pub fn shadcn::Button::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
 pub fn shadcn::Button::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
+pub fn shadcn::Button::controls<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn shadcn::Button::controls<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn shadcn::Button::described_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
+pub fn shadcn::Button::described_by<M>(self, impl gui::value::IntoValue<gui::element::Targets, M>) -> Self
 pub fn shadcn::Button::disabled<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::Button::disabled<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn shadcn::Button::focusable(self) -> Self
@@ -8690,6 +8700,8 @@ pub fn shadcn::Button::into_element(self) -> gui::element::Element
 pub fn shadcn::Button::into_element(self) -> gui::element::Element
 pub fn shadcn::Button::key(self, gui::element::ElementKey) -> Self
 pub fn shadcn::Button::key(self, gui::element::ElementKey) -> Self
+pub fn shadcn::Button::lang<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
+pub fn shadcn::Button::lang<M>(self, impl gui::value::IntoValue<core::option::Option<alloc::string::String>, M>) -> Self
 pub fn shadcn::Button::member<T: core::clone::Clone + 'static>(self, &gui::members::Members<T>, T) -> Self
 pub fn shadcn::Button::member<T: core::clone::Clone + 'static>(self, &gui::members::Members<T>, T) -> Self
 pub fn shadcn::Button::named(self, &'static str) -> Self

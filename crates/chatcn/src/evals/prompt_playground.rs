@@ -947,6 +947,8 @@ fn output(
         .named("prompt-playground-output")
         .role(Role::Region)
         .aria_label("Reply")
+        // Busy while the reply is on its way; the finished reply is announced by its markdown.
+        .aria_busy(move || matches!(status.get(), RunStatus::Waiting | RunStatus::Streaming))
         .min_height(200.0)
         .max_height(440.0)
         .overflow_y(Overflow::Scroll)

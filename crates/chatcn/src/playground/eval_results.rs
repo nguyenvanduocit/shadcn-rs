@@ -18,6 +18,7 @@ use std::rc::Rc;
 
 use gui::component::once::{self, UseModel};
 use gui::component::{Row, dynamic_view, each, show};
+use gui::element::SortDirection;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{
@@ -907,39 +908,42 @@ fn columns(narrow: bool) -> Vec<gui::Track> {
     }
 }
 
-/// A sortable header: a button that says its order.
+/// A sortable column header: it says the order (`aria-sort`) and holds the button that sorts by it.
 fn sort_head(cx: &Cx, label: &'static str, key: EvalSortKey) -> Div {
-    let c = cx.c;
-    let (on, set) = (cx.clone(), cx.clone());
-    let i = Interaction::new();
-    let is_on = move || on.sort.get().is_some_and(|s| s.key == key);
     let order = {
         let cx = cx.clone();
         move || {
             let s = cx.sort.get().unwrap_or_default();
             if s.key != key {
-                return "not sorted".to_owned();
+                return None;
             }
-            let natural = match key {
-                EvalSortKey::Index => "ascending",
-                EvalSortKey::Score => "ascending",
-                EvalSortKey::Latency => "descending",
-            };
-            let other = if natural == "ascending" {
-                "descending"
+            // Index and score run lowest first, latency slowest first.
+            let natural_ascending = key != EvalSortKey::Latency;
+            Some(if natural_ascending != s.reversed {
+                SortDirection::Ascending
             } else {
-                "ascending"
-            };
-            format!("sorted {}", if s.reversed { other } else { natural })
+                SortDirection::Descending
+            })
         }
     };
+    div()
+        .role(Role::ColumnHeader)
+        .aria_sort(order)
+        .child(sort_button(cx, label, key))
+}
+
+/// The button of a [`sort_head`].
+fn sort_button(cx: &Cx, label: &'static str, key: EvalSortKey) -> Div {
+    let c = cx.c;
+    let (on, set) = (cx.clone(), cx.clone());
+    let i = Interaction::new();
+    let is_on = move || on.sort.get().is_some_and(|s| s.key == key);
     div()
         .named("eval-results-sort")
         .interaction(i)
         .role(Role::Button)
         .focusable()
         .aria_label(label)
-        .aria_description(order)
         .display(Display::Flex)
         .align_items(Align::Center)
         .gap(2.0)
@@ -988,24 +992,12 @@ fn table(cx: Cx) -> Element {
         .text_size(12.0)
         .font_weight(500)
         .text_color(move || c.get().fg_subtle)
-        .child(
-            div()
-                .role(Role::ColumnHeader)
-                .child(sort_head(&cx, "Case", EvalSortKey::Index)),
-        )
+        .child(sort_head(&cx, "Case", EvalSortKey::Index))
         .child(cell("Input"))
         .child(cell("Expected").display(move || if n2.narrow() { Display::None } else { Display::Block }))
         .child(cell("Output").display(move || if n3.narrow() { Display::None } else { Display::Block }))
-        .child(
-            div()
-                .role(Role::ColumnHeader)
-                .child(sort_head(&cx, "Score", EvalSortKey::Score)),
-        )
-        .child(
-            div()
-                .role(Role::ColumnHeader)
-                .child(sort_head(&cx, "Latency", EvalSortKey::Latency)),
-        )
+        .child(sort_head(&cx, "Score", EvalSortKey::Score))
+        .child(sort_head(&cx, "Latency", EvalSortKey::Latency))
         .child(cell("Result"));
     // Arrow keys and Home/End move between the cases shown.
     let nav = cx.clone();

@@ -356,6 +356,8 @@ pub fn confirmation_card<M>(props: impl IntoValue<ConfirmationCardProps, M>) -> 
             }
         };
         card_of(c, "confirmation-card", || false, 16.0)
+            // Its details still streaming in (`aria-busy`).
+            .aria_busy(streaming)
             .gap(14.0)
             .width(pct(100.0))
             .max_width(440.0)

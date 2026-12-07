@@ -604,6 +604,7 @@ fn later_send(
             let (st, empty, send, stop) = (h.clone(), h.clone(), h.clone(), h.clone());
             send_button(
                 SendButtonProps::default()
+                    .shortcut("Enter")
                     .labels(names)
                     .status(move || st.status())
                     .empty(move || empty.is_empty() || empty.disabled())

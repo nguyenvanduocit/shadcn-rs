@@ -615,6 +615,7 @@ pub fn ansi_output(props: AnsiOutputProps) -> Element {
             }
         };
         let scroll = ScrollHandle::new();
+        let busy = is_streaming.clone();
         follow(scroll, is_streaming);
         let wrap = props.wrap.clone();
         let max_height = props.max_height.clone();
@@ -626,6 +627,8 @@ pub fn ansi_output(props: AnsiOutputProps) -> Element {
         let failed_border = failed;
         div()
             .named("ansi-output")
+            // Output still coming in while the command runs (`aria-busy`).
+            .aria_busy(busy)
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .border(1.0)

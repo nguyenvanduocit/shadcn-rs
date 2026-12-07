@@ -122,6 +122,8 @@ pub struct SendButtonProps {
     pub size: SendButtonSize,
     /// The accessible names.
     pub labels: SendButtonLabels,
+    /// The composer's shortcut for Send, in ARIA key-shortcut syntax.
+    pub shortcut: Option<String>,
     /// Called on a press while idle and not empty.
     pub on_send: Option<Callback<()>>,
     /// Called on a press while submitted or streaming.
@@ -136,6 +138,7 @@ impl Default for SendButtonProps {
             shape: SendButtonShape::default(),
             size: SendButtonSize::default(),
             labels: SendButtonLabels::default(),
+            shortcut: None,
             on_send: None,
             on_stop: None,
         }
@@ -160,6 +163,13 @@ impl SendButtonProps {
     #[must_use]
     pub fn empty<M>(mut self, empty: impl IntoValue<bool, M>) -> Self {
         self.empty = empty.into_value();
+        self
+    }
+
+    /// Set the composer's shortcut for Send.
+    #[must_use]
+    pub fn shortcut(mut self, shortcut: impl Into<String>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 
@@ -189,13 +199,14 @@ pub fn send_button(props: SendButtonProps) -> Div {
         empty,
         shape,
         labels,
+        shortcut,
         on_send,
         on_stop,
         ..
     } = props;
     let (status_of, empty_of) = (status.clone(), empty.clone());
     let inactive = move || crate::read(&empty_of) && crate::read(&status_of) == SendStatus::Idle;
-    let (paint_inactive, label_status) = (inactive.clone(), status.clone());
+    let (paint_inactive, label_status, key_status) = (inactive.clone(), status.clone(), status.clone());
     let ink_inactive = inactive.clone();
     let press_status = status.clone();
     let press_empty = empty;
@@ -205,6 +216,9 @@ pub fn send_button(props: SendButtonProps) -> Div {
         .focusable()
         .role(Role::Button)
         .aria_label(move || Some(labels.of(crate::read(&label_status))))
+        .when_some(shortcut, |el, shortcut| {
+            el.aria_keyshortcuts(move || (crate::read(&key_status) == SendStatus::Idle).then(|| shortcut.clone()))
+        })
         .unavailable(inactive)
         .size(side)
         .flex_shrink(0.0)

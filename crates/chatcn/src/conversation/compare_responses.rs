@@ -453,6 +453,7 @@ impl IntoElement for CompareResponses {
                             .role(Role::Region)
                             .focusable()
                             .aria_label(nth(&l.response, k))
+                            .aria_busy(streaming)
                             .max_height(max_height)
                             .overflow_y(Overflow::Scroll)
                             .flex_grow(1.0)

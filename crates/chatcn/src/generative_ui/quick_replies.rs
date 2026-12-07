@@ -583,6 +583,8 @@ fn open(k: Replies, first: bool) -> Div {
                         button(ButtonVariant::Default, ButtonSize::Sm)
                             .named("quick-replies-send")
                             .aria_label(move || Some(data.with(|p| p.send_label.clone())))
+                            // Cmd or Ctrl+Enter sends the picks from anywhere in the group.
+                            .aria_keyshortcuts("Meta+Enter Control+Enter")
                             .disabled(move || !k.can_send())
                             .on_click(move |_| k.send_picks(gui::untrack(|| k.other_open.get().then(|| field.text()))))
                             .child(text_bound(move || data.with(|p| p.send_label.clone())))
@@ -677,6 +679,8 @@ fn option(k: Replies, row: Row<QuickReplyOption, String>, first: bool) -> Div {
         .role(Role::Button)
         .aria_label(move || Some(row.with_item(|o| o.label.clone())))
         .aria_description(move || row.with_item(|o| o.description.clone().unwrap_or_default()))
+        // Its digit, shown as a key cap, picks it while focus is in the group.
+        .aria_keyshortcuts(move || shortcut().then(|| row.index().saturating_add(1).to_string()))
         .aria_pressed(move || k.multi().then(|| gui::Toggled::from(pressed())))
         .disabled(move || available() == Availability::Disabled)
         .unavailable(move || available() == Availability::Unavailable)
@@ -749,6 +753,9 @@ fn other_chip(k: Replies) -> Div {
     let d = chip_base(k, "quick-replies-other", i, move || k.other_open.get())
         .role(Role::Button)
         .aria_label(move || Some(data.with(|p| p.other_label.clone())))
+        .aria_keyshortcuts(move || {
+            (data.with(|p| p.shortcuts) && index() < 9).then(|| index().saturating_add(1).to_string())
+        })
         .aria_expanded(move || Some(k.other_open.get()))
         .disabled(move || data.with(|p| p.disabled))
         .on_click(move |_| {

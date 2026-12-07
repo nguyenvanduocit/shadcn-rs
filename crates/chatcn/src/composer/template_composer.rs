@@ -821,6 +821,7 @@ fn sentence_card(
         .child(div().flex_grow(1.0))
         .child(send_button(
             SendButtonProps::default()
+                .shortcut("Enter")
                 .status(move || crate::read(&st))
                 .empty(move || crate::read(&empty_off))
                 .on_send(move || send_now())

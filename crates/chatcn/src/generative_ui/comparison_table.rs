@@ -501,6 +501,8 @@ pub fn comparison_table<M>(props: impl IntoValue<ComparisonTableProps, M>) -> El
         );
         div()
             .named("comparison-table")
+            // Still loading or streaming in (`aria-busy`).
+            .aria_busy(move || data.with(|p| p.loading || p.streaming))
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(10.0)
@@ -631,6 +633,6 @@ mod tests {
         );
         assert_eq!(p.best("price"), vec!["a".to_owned()]);
         assert!(p.best("same").is_empty());
-        assert!(p.clone().mark_best(false).best("price").is_empty());
+        assert!(p.mark_best(false).best("price").is_empty());
     }
 }

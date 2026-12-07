@@ -499,6 +499,10 @@ pub struct Semantics {
     pub relations: Relations,
     /// What else it states that changes nothing but what is read.
     pub announce: Announce,
+    /// The language it and everything under it is in (`lang`): a BCP 47
+    /// tag, passed through as written. An absent or blank tag inherits
+    /// from the node above it. gui tells each node its effective tag.
+    pub lang: Option<String>,
 }
 
 impl Semantics {
@@ -533,6 +537,8 @@ impl Semantics {
         relations: Relations => [],
         /// Set [`announce`](Self::announce).
         announce: Announce => [],
+        /// Set [`lang`](Self::lang).
+        lang: Option<String> => [],
     );
 }
 
@@ -571,6 +577,14 @@ pub struct Announce {
     /// Its value is shown and moved through, not changed (`aria-readonly`):
     /// a read-only date segment, a calendar's grid.
     pub read_only: bool,
+    /// What it holds is still coming (`aria-busy`): a reply streaming in.
+    pub busy: bool,
+    /// How the table or grid is sorted by this column header (`aria-sort`);
+    /// none is ARIA's `none`.
+    pub sort: Option<SortDirection>,
+    /// The keys that operate it (`aria-keyshortcuts`), in ARIA's syntax as
+    /// written: `"Control+Enter"`, alternatives apart by spaces.
+    pub key_shortcuts: Option<String>,
 }
 
 impl Announce {
@@ -599,6 +613,12 @@ impl Announce {
         invalid: bool => [const],
         /// Set [`read_only`](Self::read_only).
         read_only: bool => [const],
+        /// Set [`busy`](Self::busy).
+        busy: bool => [const],
+        /// Set [`sort`](Self::sort).
+        sort: Option<SortDirection> => [const],
+        /// Set [`key_shortcuts`](Self::key_shortcuts).
+        key_shortcuts: Option<String> => [],
     );
 }
 
@@ -692,7 +712,7 @@ impl Relations {
     }
 }
 
-pub use accesskit::{AriaCurrent, AutoComplete, HasPopup, Live, Role, Toggled};
+pub use accesskit::{AriaCurrent, AutoComplete, HasPopup, Live, Role, SortDirection, Toggled};
 
 /// One node kind plus what all kinds share.
 #[derive(Clone)]
@@ -1865,6 +1885,36 @@ impl<K> Node<K> {
     #[must_use]
     pub fn aria_current<M>(self, current: impl crate::value::IntoValue<Option<AriaCurrent>, M>) -> Self {
         self.attr("aria_current", current, |a, v| a.semantics.announce.current = v)
+    }
+
+    /// What it holds is still coming (`aria-busy`): a reply streaming in.
+    #[must_use]
+    pub fn aria_busy<M>(self, busy: impl crate::value::IntoValue<bool, M>) -> Self {
+        self.attr("aria_busy", busy, |a, v| a.semantics.announce.busy = v)
+    }
+
+    /// How the table or grid is sorted by this column header (`aria-sort`);
+    /// `None` is ARIA's `none`, and clears a direction given before.
+    #[must_use]
+    pub fn aria_sort<M>(self, sort: impl crate::value::IntoValue<Option<SortDirection>, M>) -> Self {
+        self.attr("aria_sort", sort, |a, v| a.semantics.announce.sort = v)
+    }
+
+    /// The keys that operate it (`aria-keyshortcuts`), in ARIA's syntax,
+    /// passed through as written: `"Control+Enter"`, alternatives apart by
+    /// spaces (`"Enter Control+Enter"`).
+    #[must_use]
+    pub fn aria_keyshortcuts<M>(self, keys: impl crate::value::IntoValue<Option<String>, M>) -> Self {
+        self.attr("aria_keyshortcuts", keys, |a, v| a.semantics.announce.key_shortcuts = v)
+    }
+
+    /// The language it and everything under it is in (`lang`): a BCP 47
+    /// tag (`"fr"`, `"pt-BR"`), passed through as written. A node with
+    /// `None` or a blank tag inherits the language of the node above it.
+    /// The tag applies to accessibility speech. Text shaping is independent.
+    #[must_use]
+    pub fn lang<M>(self, lang: impl crate::value::IntoValue<Option<String>, M>) -> Self {
+        self.attr("lang", lang, |a, v| a.semantics.lang = v)
     }
 
     /// The text it holds, to a screen reader, when it holds text without

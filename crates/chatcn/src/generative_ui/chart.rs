@@ -687,6 +687,8 @@ impl IntoElement for Chart {
             card_of(c, "chart", plain, 16.0)
                 .role(Role::Figure)
                 .aria_label(move || data.with(|p| p.title.clone()))
+                // Still loading or streaming in (`aria-busy`).
+                .aria_busy(move || data.with(|p| p.loading || p.streaming))
                 .gap(12.0)
                 .min_width(0.0)
                 .child(header)

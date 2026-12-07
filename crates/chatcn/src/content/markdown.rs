@@ -292,6 +292,8 @@ pub fn markdown(props: MarkdownProps) -> Element {
         .open(asking);
         div()
             .named("markdown")
+            // Still arriving while it streams (`aria-busy`); the finished text is announced once.
+            .aria_busy(move || streaming.get())
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
             .gap(12.0)

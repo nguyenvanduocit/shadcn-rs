@@ -449,19 +449,23 @@ fn eval_results_table_sorts_by_a_scorer_from_its_header_by_click_and_key() {
     let mut s = mount_sized(900, 600, || eval_results_table(results()));
     click(&mut s, "eval-results-table-sort");
     assert_eq!(row_inputs(&s), vec!["Third case", "First case", "Second case"]);
-    assert!(
-        with_role(&mut s, "Button")
-            .iter()
-            .any(|h| h.label.as_deref() == Some("Correct, sorted high to low"))
-    );
-    press(&mut s, gui::NamedKey::Enter);
-    assert_eq!(row_inputs(&s), vec!["Second case", "First case", "Third case"]);
-    press(&mut s, gui::NamedKey::Space);
+    let sorts = |s: &mut gui::Scenario| {
+        with_role(s, "ColumnHeader")
+            .into_iter()
+            .filter_map(|h| h.sort)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sorts(&mut s), ["Descending"], "the header says the sort by aria-sort");
     assert!(
         with_role(&mut s, "Button")
             .iter()
             .any(|h| h.label.as_deref() == Some("Sort by Correct"))
     );
+    press(&mut s, gui::NamedKey::Enter);
+    assert_eq!(row_inputs(&s), vec!["Second case", "First case", "Third case"]);
+    assert_eq!(sorts(&mut s), ["Ascending"]);
+    press(&mut s, gui::NamedKey::Space);
+    assert!(sorts(&mut s).is_empty(), "back to the default order: no header sorts");
 }
 
 #[test]

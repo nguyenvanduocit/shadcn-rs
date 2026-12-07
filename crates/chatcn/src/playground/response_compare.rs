@@ -768,6 +768,8 @@ fn column(
                 .role(Role::Region)
                 .focusable()
                 .aria_label(move || Some(a_label()))
+                // Still writing while it streams (`aria-busy`).
+                .aria_busy(streaming)
                 .track_scroll(&scroll)
                 .height(sh.body_height)
                 .overflow_y(Overflow::Scroll)
@@ -778,37 +780,34 @@ fn column(
                     lead2();
                     false
                 })
-                .child(show(
-                    pending,
-                    move || {
-                        // Thinking shows only after 300 ms of waiting, counted from each time this column (a
-                        // row keyed by its id) turns pending: the timer lives in this branch, so it starts on entry
-                        // and ends on leaving.
-                        let late = Signal::new(false);
-                        let _t = clock::after(Duration::from_millis(300), move || {
-                            if late.is_alive() {
-                                late.set(true);
-                            }
-                        });
-                        show(
-                            move || late.get(),
-                            move || {
-                                div()
-                                    .named("response-compare-thinking")
-                                    .display(Display::Flex)
-                                    .flex_direction(FlexDirection::Column)
-                                    .gap(4.0)
-                                    .text_color(move || c.get().fg_muted)
-                                    .child(gui::text("Thinking").shimmer(motion::shimmer()))
-                                    .child(
-                                        gui::text("Waiting for the first token")
-                                            .text_size(12.0)
-                                            .text_color(move || c.get().fg_subtle),
-                                    )
-                            },
-                        )
-                    },
-                ))
+                .child(show(pending, move || {
+                    // Thinking shows only after 300 ms of waiting, counted from each time this column (a
+                    // row keyed by its id) turns pending: the timer lives in this branch, so it starts on entry
+                    // and ends on leaving.
+                    let late = Signal::new(false);
+                    let _t = clock::after(Duration::from_millis(300), move || {
+                        if late.is_alive() {
+                            late.set(true);
+                        }
+                    });
+                    show(
+                        move || late.get(),
+                        move || {
+                            div()
+                                .named("response-compare-thinking")
+                                .display(Display::Flex)
+                                .flex_direction(FlexDirection::Column)
+                                .gap(4.0)
+                                .text_color(move || c.get().fg_muted)
+                                .child(gui::text("Thinking").shimmer(motion::shimmer()))
+                                .child(
+                                    gui::text("Waiting for the first token")
+                                        .text_size(12.0)
+                                        .text_color(move || c.get().fg_subtle),
+                                )
+                        },
+                    )
+                }))
                 .child(show(move || !pending() && !failed(), move || body(row)))
                 .child(show(failed, retry_view)),
         )

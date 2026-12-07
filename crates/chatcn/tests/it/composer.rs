@@ -62,12 +62,20 @@ fn the_button(s: &mut gui::Scenario) -> Heard {
     with_role(s, "Button").into_iter().next().expect("a button")
 }
 
+fn composer_send_button(s: &mut gui::Scenario) -> Heard {
+    with_role(s, "Button")
+        .into_iter()
+        .find(|button| button.label.as_deref() == Some("Send message"))
+        .expect("send button")
+}
+
 #[test]
 fn send_button_is_named_send_and_a_press_sends() {
     let rig = Rig::default();
     let mut s = rig.mount(false);
     let b = the_button(&mut s);
     assert_eq!(b.label.as_deref(), Some("Send message"));
+    assert_eq!(b.keys, None, "the caller has given no shortcut");
     assert!(!b.disabled);
     assert!(has(&s, "send-glyph-arrow"));
     click(&mut s, "send-button");
@@ -104,6 +112,7 @@ fn send_button_while_streaming_is_stop_and_a_press_stops() {
     assert!(has(&s, "send-glyph-spinner"));
     act(&mut s, || rig.status().set(SendStatus::Streaming));
     assert_eq!(the_button(&mut s).label.as_deref(), Some("Stop generating"));
+    assert_eq!(the_button(&mut s).keys, None, "Enter does not stop a run");
     assert!(has(&s, "send-glyph-stop"));
     click(&mut s, "send-button");
     assert_eq!(rig.stops.get(), 1);
@@ -290,11 +299,25 @@ fn prompt_input_in_mod_enter_mode_takes_enter_as_a_new_line() {
     let rig = Composer::default();
     let mut s = rig.mount(|p| p.submit_on(cmp::SubmitOn::ModEnter), None);
     typed(&mut s, "a");
+    let expected = if cfg!(target_os = "macos") {
+        "Meta+Enter"
+    } else {
+        "Control+Enter"
+    };
+    assert_eq!(composer_send_button(&mut s).keys.as_deref(), Some(expected));
     press(&mut s, gui::NamedKey::Enter);
     type_text(&mut s, "b");
     assert!(rig.sent().is_empty());
     key(&mut s, gui::NamedKey::Enter, primary());
     assert_eq!(rig.sent(), ["a\nb"]);
+}
+
+#[test]
+fn voice_first_send_does_not_advertise_enter() {
+    let mut s =
+        mount(|| cmp::voice_first_composer(cmp::VoiceFirstComposerProps::default()).default_value("Feta and spinach"));
+    let send = composer_send_button(&mut s);
+    assert_eq!(send.keys, None);
 }
 
 #[test]

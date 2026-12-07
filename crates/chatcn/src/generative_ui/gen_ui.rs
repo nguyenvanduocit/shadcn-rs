@@ -156,6 +156,8 @@ impl gui::IntoElement for GenUi {
             });
             div()
                 .named("gen-ui")
+                // The spec still streaming in (`aria-busy`).
+                .aria_busy(move || streaming.get())
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .gap(12.0)

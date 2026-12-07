@@ -198,6 +198,18 @@ forward! {
     /// As on [`Div`].
     fn aria_hidden<M>(hidden: impl gui::value::IntoValue<bool, M>);
     /// As on [`Div`].
+    fn aria_busy<M>(busy: impl gui::value::IntoValue<bool, M>);
+    /// As on [`Div`].
+    fn aria_sort<M>(sort: impl gui::value::IntoValue<Option<gui::element::SortDirection>, M>);
+    /// As on [`Div`].
+    fn aria_keyshortcuts<M>(keys: impl gui::value::IntoValue<Option<String>, M>);
+    /// As on [`Div`].
+    fn lang<M>(lang: impl gui::value::IntoValue<Option<String>, M>);
+    /// As on [`Div`].
+    fn controls<M>(to: impl gui::value::IntoValue<gui::element::Targets, M>);
+    /// As on [`Div`].
+    fn described_by<M>(to: impl gui::value::IntoValue<gui::element::Targets, M>);
+    /// As on [`Div`].
     fn pass_through();
     /// As on [`Div`].
     fn on_click(f: impl Fn(&gui::ClickEvent) + 'static);

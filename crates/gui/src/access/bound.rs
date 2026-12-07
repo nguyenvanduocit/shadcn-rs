@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use accesskit::{AriaCurrent, AutoComplete, HasPopup, Live, Node, NodeId, Role, TreeId, TreeUpdate};
+use accesskit::{AriaCurrent, AutoComplete, HasPopup, Live, Node, NodeId, Role, SortDirection, TreeId, TreeUpdate};
 use accesskit_consumer::{NodeRef as Held, Tree, TreeChangeHandler};
 
 use super::NodeRef;
@@ -19,20 +19,20 @@ use crate::element::{Div, Element, ValueRange, div};
 use crate::prelude::*;
 use crate::reactive::Signal;
 
-fn update(s: &mut Scenario) -> TreeUpdate {
+pub(super) fn update(s: &mut Scenario) -> TreeUpdate {
     s.settle().unwrap();
     s.pipeline_mut().access_update(1.0, "page")
 }
 
-fn full(s: &mut Scenario) -> TreeUpdate {
+pub(super) fn full(s: &mut Scenario) -> TreeUpdate {
     s.pipeline_mut().access_tree(1.0, "page")
 }
 
-fn by_id(u: &TreeUpdate) -> HashMap<NodeId, Node> {
+pub(super) fn by_id(u: &TreeUpdate) -> HashMap<NodeId, Node> {
     u.nodes.iter().cloned().collect()
 }
 
-struct Quiet;
+pub(super) struct Quiet;
 
 impl TreeChangeHandler for Quiet {
     fn node_added(&mut self, _: &Held<'_>) {}
@@ -42,7 +42,7 @@ impl TreeChangeHandler for Quiet {
 }
 
 /// Every node a screen reader holds, as AccessKit's consumer keeps it.
-fn held(tree: &Tree) -> HashMap<NodeId, Node> {
+pub(super) fn held(tree: &Tree) -> HashMap<NodeId, Node> {
     let state = tree.state();
     let mut out = HashMap::new();
     let mut stack = vec![NodeId(0)];
@@ -54,7 +54,7 @@ fn held(tree: &Tree) -> HashMap<NodeId, Node> {
     out
 }
 
-fn since(before: StructureStats) -> StructureStats {
+pub(super) fn since(before: StructureStats) -> StructureStats {
     let now = structure_stats();
     StructureStats {
         commits: now.commits.saturating_sub(before.commits),
@@ -297,6 +297,20 @@ fn every_attribute(p: Signal<u32>, bound: bool, refs: (NodeRef, NodeRef)) -> Ele
     });
     let d = set!(d, aria_level, |a: &At| a.n(1));
     let d = set!(d, aria_current, |a: &At| a.pick(AriaCurrent::Page, AriaCurrent::Step));
+    let d = set!(d, aria_busy, |a: &At| a.p & 1 == 1);
+    let d = set!(d, aria_sort, |a: &At| match a.p {
+        0 => None,
+        1 => Some(SortDirection::Ascending),
+        2 => Some(SortDirection::Descending),
+        _ => Some(SortDirection::Other),
+    });
+    let d = set!(d, aria_keyshortcuts, |a: &At| (a.p != 2)
+        .then(|| format!("Control+{}", a.p)));
+    let d = set!(d, lang, |a: &At| match a.p {
+        1 => None,
+        2 => Some("de".to_owned()),
+        _ => Some(format!("x-{}", a.p)),
+    });
     let d = set!(d, aria_value, |a: &At| a.p.to_string());
     let d = set!(d, aria_role_description, |a: &At| format!("dial {}", a.p));
     let d = set!(d, aria_description, |a: &At| format!("about {}", a.p));
@@ -956,6 +970,10 @@ const SETTERS: &[&str] = &[
     "aria_value_range",
     "aria_level",
     "aria_current",
+    "aria_busy",
+    "aria_sort",
+    "aria_keyshortcuts",
+    "lang",
     "aria_value",
     "aria_role_description",
     "aria_description",
@@ -999,6 +1017,10 @@ fn every_attribute_setter_takes_a_closure() {
         .aria_value_range(ValueRange::default)
         .aria_level(|| 1_usize)
         .aria_current(|| AriaCurrent::Page)
+        .aria_busy(|| true)
+        .aria_sort(|| Some(SortDirection::Ascending))
+        .aria_keyshortcuts(|| Some("Enter".to_owned()))
+        .lang(|| Some("fr".to_owned()))
         .aria_value(|| "v".to_owned())
         .aria_role_description(|| "r".to_owned())
         .aria_description(|| "d".to_owned())

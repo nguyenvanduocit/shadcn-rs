@@ -848,6 +848,10 @@ fn footer(cx: Cx) -> Div {
             button(ButtonVariant::Default, ButtonSize::Sm)
                 .named("prompt-template-run")
                 .disabled(move || crate::read(&r1.me.disabled) || crate::read(&r2.me.running))
+                .aria_busy({
+                    let r = r3.clone();
+                    move || crate::read(&r.me.running)
+                })
                 .child(
                     show(
                         {

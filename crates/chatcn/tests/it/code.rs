@@ -1135,8 +1135,10 @@ fn preview_toolbar_is_one_tab_stop_with_arrows_between_toggle_buttons() {
     let (mut s, tool) = toolbar_rig();
     let tools = with_role(&mut s, "Button");
     assert!(
-        tools.iter().any(|h| h.label.as_deref() == Some("Select element (S)")),
-        "{tools:?}"
+        tools
+            .iter()
+            .any(|h| h.label.as_deref() == Some("Select element") && h.keys.as_deref() == Some("S")),
+        "its key is its aria-keyshortcuts, not its name: {tools:?}"
     );
     click(&mut s, "preview-tool");
     assert_eq!(tool.get_untracked(), Some(PreviewTool::Select));
@@ -1375,6 +1377,11 @@ fn schema_display_marks_the_method_by_name_and_folds_nested_fields() {
             .any(|h| h.label.as_deref() == Some("address fields") && h.expanded == Some(false)),
         "{folds:?}"
     );
+    // A fold controls the fields under it while they show: customer's open fields, none for folded address.
+    let customer = folds.iter().find(|h| h.label.as_deref() == Some("customer fields"));
+    assert!(customer.is_some_and(|h| h.controls == 2), "{folds:?}");
+    let address = folds.iter().find(|h| h.label.as_deref() == Some("address fields"));
+    assert!(address.is_some_and(|h| h.controls == 0), "{folds:?}");
     let address = s
         .last()
         .nodes
