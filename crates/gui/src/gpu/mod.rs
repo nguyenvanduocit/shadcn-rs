@@ -1367,7 +1367,11 @@ impl GpuRenderer {
             globals_shown: Vec::new(),
             work: frame::FrameWork::default(),
             shape_paths: foldhash::HashMap::default(),
-            uniform_stride: u64::from(limits.min_uniform_buffer_offset_alignment).max(GLOBALS),
+            // A dynamic offset must be a multiple of the alignment, so the
+            // stride is the block rounded up to it, not the larger of the two.
+            uniform_stride: GLOBALS
+                .checked_next_multiple_of(u64::from(limits.min_uniform_buffer_offset_alignment.max(1)))
+                .unwrap_or(256),
             data: crate::chunk::runtime::Runtime::new(
                 &device,
                 &queue,

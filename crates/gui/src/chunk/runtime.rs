@@ -30,6 +30,28 @@ use crate::color::Color;
 const SLOT_FRAMES: u64 = 240;
 /// Bytes of one chunk's uniform block (`ChunkItem` in `chunk.wgsl`).
 const ITEM_BYTES: usize = 96;
+
+/// Bytes between uniform blocks: one block rounded up to the device's
+/// `min_uniform_buffer_offset_alignment`, so every dynamic offset is a
+/// multiple of it (a 64-byte alignment takes 128, not 96).
+fn uniform_stride(alignment: u32) -> usize {
+    let align = usize::try_from(alignment.max(1)).unwrap_or(256);
+    ITEM_BYTES.checked_next_multiple_of(align).unwrap_or(256)
+}
+
+#[cfg(test)]
+#[test]
+fn uniform_stride_is_a_multiple_of_the_alignment() {
+    for alignment in [1, 16, 32, 64, 128, 256] {
+        let stride = uniform_stride(alignment);
+        assert!(stride >= ITEM_BYTES, "alignment {alignment}: stride {stride}");
+        assert_eq!(
+            stride % usize::try_from(alignment).unwrap_or(1),
+            0,
+            "alignment {alignment}: stride {stride}"
+        );
+    }
+}
 /// The format coverage is drawn in: areas add in red, lines take the greatest in alpha.
 const COVERAGE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -854,7 +876,7 @@ impl Runtime {
             uniform_buf: None,
             cov_globals: Vec::new(),
             cov_globals_buf: None,
-            stride: usize::try_from(uniform_alignment).unwrap_or(256).max(ITEM_BYTES),
+            stride: uniform_stride(uniform_alignment),
             groups: foldhash::HashMap::default(),
             main_group: None,
             cov_group: None,
