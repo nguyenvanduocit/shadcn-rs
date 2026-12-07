@@ -300,7 +300,9 @@ fn a_check_that_panics_releases_what_it_left_as_it_ends() {
     let p = catch_unwind(std::panic::AssertUnwindSafe(|| s.check_now())).unwrap_err();
     let diagnostic = fault_of(&p);
     let (context, cause) = diagnostic.rsplit_once(": ").expect("the bound source names its site");
-    assert!(context.starts_with("gui: text_spans in `app` at ") && context.contains("engine/r14.rs:"));
+    // The site is a file path: `\` between its parts on Windows.
+    let site = context.replace('\\', "/");
+    assert!(site.starts_with("gui: text_spans in `app` at ") && site.contains("engine/r14.rs:"));
     assert_eq!(cause, "the check fails");
     assert!(ran.get(), "released as the check ended");
     assert_eq!(super::releases_pending(), 0);
