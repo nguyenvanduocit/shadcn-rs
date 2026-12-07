@@ -277,6 +277,8 @@ const fn why(r: &DismissReason) -> &'static str {
 
 #[test]
 fn a_mounted_dialog_tracks_its_modal_policy() {
+    use gui::window::Input;
+
     let modal = Signal::new(false);
     let open = Signal::new(true);
     let hits = Signal::new(0_u32);
@@ -322,10 +324,24 @@ fn a_mounted_dialog_tracks_its_modal_policy() {
             s.act("reopen", || open.set(true));
             s.settle().expect("settled");
         }
-        let at = s.locate("Page action").expect("page button");
-        click(&mut s, at);
+        let (x, y) = s.locate("Page action").expect("page button");
+        s.hover(x, y);
+        s.send(Input::MouseDown { x, y });
+        s.settle().expect("dialog dismissal presented before release");
         assert!(!open.get_untracked(), "outside press dismisses, modal={enabled}");
+        assert!(
+            s.last().nodes.iter().all(|node| node.id != id),
+            "dialog is gone from the frame before release"
+        );
+        assert_eq!(hits.get_untracked(), 0, "press alone never clicks");
+        s.send(Input::MouseUp { x, y });
+        s.settle().expect("release settled");
         assert_eq!(hits.get_untracked(), u32::from(!enabled));
+        if enabled {
+            click(&mut s, (x, y));
+            assert_eq!(hits.get_untracked(), 1, "the next click reaches the page");
+            s.act("reset click count", || hits.set(0));
+        }
         s.act("reopen for Escape", || open.set(true));
         s.settle().expect("settled");
         plain(&mut s, NamedKey::Escape);
