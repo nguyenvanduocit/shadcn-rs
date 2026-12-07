@@ -251,11 +251,17 @@ pub(crate) struct Over {
     /// How far its content scrolls so the part stays over the anchor when
     /// the room above runs out.
     pub scroll: f32,
+    /// The part's centre from the placed layer's top edge.
+    pub part_y: f32,
 }
 
 /// Place a layer of `size` over `anchor` so `part` (its box from the
 /// layer's top-left corner) lies on `anchor_part`, as reka's
 /// `SelectItemAlignedPosition` does.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "two anchor boxes, one part and the placement constraints"
+)]
 pub(crate) fn over(
     anchor: Bounds,
     anchor_part: Bounds,
@@ -264,6 +270,7 @@ pub(crate) fn over(
     viewport: Bounds,
     direction: crate::Direction,
     min_height: f32,
+    room: Option<crate::scroll::Room>,
 ) -> Over {
     // Left to right the left edges line up and the layer reaches the
     // anchor's right edge; right to left, mirrored (`SelectItemAlignedPosition.vue:68-95`).
@@ -279,23 +286,91 @@ pub(crate) fn over(
     let x = left
         .min(viewport.right() - OVER_MARGIN - width)
         .max(viewport.x + OVER_MARGIN);
-    let top = anchor.y + anchor.height / 2.0 - (part.y + part.height / 2.0);
-    let limit = viewport.bottom() - OVER_MARGIN;
-    let mut y = top.max(viewport.y + OVER_MARGIN);
-    let scroll = y - top;
-    if scroll <= 0.0 {
+    let half = f64::from(part.height) / 2.0;
+    let (above, full) = room.map_or_else(
+        || (f64::from(part.y) + half, f64::from(size.1)),
+        |r| (r.above, r.above + r.below),
+    );
+    let middle = f64::from(anchor.y + anchor.height / 2.0);
+    let top = middle - above;
+    let limit = f64::from(viewport.bottom() - OVER_MARGIN);
+    let margin = f64::from(viewport.y + OVER_MARGIN);
+    let mut y = top.max(margin);
+    let part_y = if top < margin {
+        if room.is_some() {
+            // When the trigger is too close to an edge, keep the part whole.
+            (middle - y).min(limit - y - half).max(half)
+        } else {
+            middle - y
+        }
+    } else {
+        above
+    };
+    if top >= margin {
         // Pinned to the bottom edge (`:144-164`): the least height and the
         // part shown whole are made up above.
-        let short = (min_height.min(size.1) - (limit - y)).max(y + part.bottom() - limit);
+        let short = (f64::from(min_height.min(size.1)) - (limit - y)).max(y + above + half - limit);
         if short > 0.0 {
-            y = (y - short).max(viewport.y + OVER_MARGIN);
+            y = (y - short).max(margin);
         }
     }
-    let height = (size.1 - scroll).min(limit - y);
+    let scroll = (above - part_y).max(0.0);
+    let height = (full - scroll).min(limit - y);
     Over {
-        origin: (x, y),
+        origin: (x, crate::convert::f64_to_f32(y)),
         min_width,
-        height: (height < size.1).then_some(height.max(0.0)),
-        scroll,
+        height: (height < f64::from(size.1)).then(|| crate::convert::f64_to_f32(height.max(0.0))),
+        scroll: crate::convert::f64_to_f32(scroll),
+        part_y: crate::convert::f64_to_f32(part_y),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn list_anchor_over_geometry_uses_logical_room_at_both_ends() {
+    let trigger = Bounds {
+        x: 60.0,
+        y: 126.0,
+        width: 100.0,
+        height: 24.0,
+    };
+    let part = Bounds {
+        x: 4.0,
+        y: 64.0,
+        width: 80.0,
+        height: 16.0,
+    };
+    let viewport = Bounds {
+        width: 300.0,
+        height: 300.0,
+        ..Bounds::default()
+    };
+    let place = |above, below| {
+        over(
+            trigger,
+            trigger,
+            part,
+            (140.0, 284.0),
+            viewport,
+            crate::Direction::Ltr,
+            48.0,
+            Some(crate::scroll::Room {
+                above,
+                below,
+                exact: true,
+            }),
+        )
+    };
+    let first = place(18.0, 20_000_000.0);
+    assert_eq!(
+        (first.origin.1, first.part_y, first.scroll, first.height),
+        (120.0, 18.0, 0.0, Some(170.0))
+    );
+    let last = place(20_000_000.0, 18.0);
+    assert_eq!((last.origin.1, last.part_y, last.height), (10.0, 128.0, Some(146.0)));
+    let middle = place(10_000_000.0, 10_000_000.0);
+    assert_eq!(
+        (middle.origin.1, middle.part_y, middle.height),
+        (10.0, 128.0, Some(280.0))
+    );
 }

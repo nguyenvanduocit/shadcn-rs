@@ -22,6 +22,510 @@ use crate::window::Input;
 
 const MILLIONS: u64 = 10_000_000;
 
+#[test]
+fn list_anchor_splice_above_viewport_during_scroll() {
+    let mut measured = None;
+    for count in [10_000, 1_000_000] {
+        let state = ListState::new(24.0);
+        let inserted = Signal::new(false);
+        let mut s = scenario(move || {
+            virtual_each(
+                &state,
+                move || count + u64::from(inserted.get()),
+                move |i| match (inserted.get(), i) {
+                    (true, 490) => count,
+                    (true, 491..) => i - 1,
+                    _ => i,
+                },
+                move |r| {
+                    div()
+                        .height(if r.key() == count { 48.0 } else { 24.0 })
+                        .child(crate::text(format!("row {}", r.key())))
+                },
+            )
+            .height(400.0)
+            .into_element()
+        });
+        s.act("scroll to row 500", || state.scroll_to_row(500));
+        s.settle().unwrap();
+        let before = structure_stats();
+        s.take_reports();
+        s.act("insert an unmeasured row above the viewport while scrolling", || {
+            assert!(
+                state
+                    .scroll()
+                    .unwrap()
+                    .wheel((0, crate::compositor::motion::units(12.0)))
+            );
+            state.splice(490, 0, 1);
+            inserted.set(true);
+        });
+        s.settle().unwrap();
+        assert_eq!(state.anchor().row, 501);
+        assert_eq!(state.anchor().key, Some(500));
+        assert_eq!(
+            shown_rows(&s).into_iter().find(|&(key, _)| key == 500),
+            Some((500, -12.0))
+        );
+        let stats = since(before);
+        let reports = s.take_reports();
+        let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
+        let setups: usize = reports.iter().map(|r| r.setups.len()).sum();
+        eprintln!(
+            "LIST-ANCHOR-MEASURE splice rows={count}: setups={setups} mounts={} unmounts={} bindings={bindings}",
+            stats.mounts, stats.unmounts
+        );
+        let counts = (setups, stats.mounts, stats.unmounts, bindings);
+        if let Some(smaller) = measured.replace(counts) {
+            assert_eq!(counts, smaller, "splice work follows the size of the window");
+        }
+        assert!(bindings < 500, "the splice only binds the retained window");
+        s.act("delete the measured row above the viewport", || {
+            state.splice(490, 1, 0);
+            inserted.set(false);
+        });
+        s.settle().unwrap();
+        assert_eq!(state.anchor().row, 500);
+        assert_eq!(
+            shown_rows(&s).into_iter().find(|&(key, _)| key == 500),
+            Some((500, -12.0))
+        );
+    }
+}
+
+#[test]
+fn list_anchor_removing_the_anchor_keeps_the_next_row_in_place() {
+    let state = ListState::new(24.0);
+    let removed = Signal::new(false);
+    let mut s = scenario(move || {
+        virtual_each(
+            &state,
+            move || 1_000 - u64::from(removed.get()),
+            move |i| i + u64::from(i >= 500 && removed.get()),
+            |r| div().height(24.0).child(crate::text(format!("row {}", r.key()))),
+        )
+        .height(400.0)
+        .into_element()
+    });
+    s.act("scroll partway into the anchor", || {
+        state.scroll_to(Anchor {
+            row: 500,
+            offset: 12.0,
+            ..Anchor::default()
+        });
+    });
+    s.settle().unwrap();
+    let next = |s: &Scenario| shown_rows(s).into_iter().find(|&(key, _)| key == 501);
+    assert_eq!(next(&s), Some((501, 12.0)));
+    s.act("remove the anchor", || {
+        removed.set(true);
+        state.splice(500, 1, 0);
+    });
+    s.settle().unwrap();
+    assert_eq!(next(&s), Some((501, 12.0)));
+}
+
+#[test]
+fn list_anchor_reader_scroll_cancels_unused_alignment() {
+    use crate::scroll::ScrollOwner;
+
+    let state = ListState::new(24.0);
+    let mut s = scenario(move || {
+        virtual_each(&state, || 1_000, std::convert::identity, |_| div().height(24.0))
+            .height(400.0)
+            .into_element()
+    });
+    for (row, wheel, delta) in [(400, true, 12.0), (400, false, 12.0), (0, true, -12.0)] {
+        s.act("centre without an Over layer", || state.scroll_to_row_centred(row));
+        s.settle().unwrap();
+        assert!(state.needs_alignment());
+        s.act("reader scrolls", || {
+            let scroll = state.scroll().unwrap();
+            let delta = (0, crate::compositor::motion::units(delta));
+            if wheel {
+                assert_eq!(scroll.wheel(delta), row != 0);
+            } else {
+                assert!(scroll.add(delta));
+            }
+        });
+        s.settle().unwrap();
+        assert!(!state.needs_alignment(), "row {row}, wheel {wheel}");
+    }
+}
+
+struct GroupedRows<F>(F);
+
+impl<F: Fn() -> u64> ListRows for GroupedRows<F> {
+    fn row_count(&self) -> u64 {
+        self.0().saturating_add(1)
+    }
+
+    fn item_count(&self) -> usize {
+        usize::try_from(self.0()).unwrap()
+    }
+
+    fn item_position(&self, index: usize) -> Option<usize> {
+        (index != 0).then_some(index)
+    }
+}
+
+/// Read the actual AccessKit options, keyed by their label, including rows
+/// outside the clip. The cold scene below supplies ranks directly from data.
+fn option_positions(s: &mut Scenario) -> Vec<(String, Option<usize>, Option<usize>)> {
+    options_in(s.pipeline_mut().access_tree(1.0, "page"))
+}
+
+fn options_in(tree: accesskit::TreeUpdate) -> Vec<(String, Option<usize>, Option<usize>)> {
+    tree.nodes
+        .into_iter()
+        .filter(|(_, n)| n.role() == AccessRole::ListBoxOption)
+        .map(|(_, n)| (n.label().unwrap().to_owned(), n.position_in_set(), n.size_of_set()))
+        .collect()
+}
+
+#[test]
+fn list_anchor_dormant_options_wake_with_full_set_positions() {
+    for count in [10_000, 1_000_000] {
+        let open = Signal::new(false);
+        let state = ListState::new(24.0);
+        let mut s = scenario(move || {
+            virtual_each_in(
+                &state,
+                GroupedRows(move || count),
+                std::convert::identity,
+                |r| {
+                    div()
+                        .height(24.0)
+                        .role(if r.key() == 0 {
+                            Role::Heading
+                        } else {
+                            Role::ListBoxOption
+                        })
+                        .aria_label(format!("row {}", r.key()))
+                },
+                |v| v.role(Role::ListBox).dormant(move || !open.get()),
+            )
+            .height(400.0)
+            .into_element()
+        });
+        let before = structure_stats();
+        s.take_reports();
+        s.act("wake the existing list", || open.set(true));
+        s.settle().unwrap();
+        let options = option_positions(&mut s);
+        assert!(options.contains(&("row 1".to_owned(), Some(1), usize::try_from(count).ok())));
+        let sizes = since(before);
+        let reports = s.take_reports();
+        let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
+        let setups: usize = reports.iter().map(|r| r.setups.len()).sum();
+        eprintln!(
+            "LIST-ANCHOR-MEASURE wake rows={count}: setups={setups} mounts={} unmounts={} bindings={bindings}",
+            sizes.mounts, sizes.unmounts
+        );
+        assert_eq!((setups, sizes.mounts, sizes.unmounts, bindings), (0, 0, 0, 1));
+    }
+}
+
+#[test]
+fn list_anchor_seeded_splice_and_wake() {
+    crate::testing::run_seeded(3, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let rows = Signal::new((0..160_u64).collect::<Vec<_>>());
+        let open = Signal::new(true);
+        let list = ListState::new(24.0);
+        let mut s = scenario(move || {
+            virtual_each_in(
+                &list,
+                GroupedRows(move || rows.with(|r| u64::try_from(r.len() - 1).unwrap())),
+                move |i| rows.with(|r| r[usize::try_from(i).unwrap()]),
+                |r| {
+                    let key = r.key();
+                    div()
+                        .height(if key >= 160 { 48.0 } else { 24.0 })
+                        .role(if key == 0 { Role::Heading } else { Role::ListBoxOption })
+                        .aria_label(format!("row {key}"))
+                        .child(crate::text(format!("row {key}")))
+                },
+                |v| v.role(Role::ListBox).dormant(move || !open.get()),
+            )
+            .height(400.0)
+            .into_element()
+        });
+        s.act("find the anchor", || list.scroll_to_row(90));
+        s.settle().unwrap();
+        let top = |s: &Scenario| shown_rows(s).into_iter().find(|&(key, _)| key == 90).unwrap().1;
+        for step in 0..8_u64 {
+            let at = usize::try_from(76 + rng.below(10)).unwrap();
+            let insert = step % 2 == 0;
+            let dy = if insert { 6.0 } else { -6.0 };
+            let expected = top(&s) - dy;
+            s.act(format!("seed {seed}, step {step}: scroll and splice"), || {
+                assert!(list.scroll().unwrap().wheel((0, crate::compositor::motion::units(dy))));
+                list.splice(u64::try_from(at).unwrap(), u64::from(!insert), u64::from(insert));
+                rows.update(|rows| {
+                    if insert {
+                        rows.insert(at, 160 + step);
+                    } else {
+                        rows.remove(at);
+                    }
+                });
+            });
+            s.settle().unwrap();
+            assert_eq!(top(&s), expected, "seed {seed}, step {step}");
+            if rng.below(2) == 0 {
+                s.act("sleep", || open.set(false));
+                s.settle().unwrap();
+                assert!(option_positions(&mut s).is_empty());
+                s.act("wake", || open.set(true));
+                s.settle().unwrap();
+            }
+            let cold = rows.with_untracked(|keys| {
+                let size = keys.len() - 1;
+                div()
+                    .role(Role::ListBox)
+                    .children(keys.iter().skip(1).enumerate().map(|(index, key)| {
+                        div()
+                            .role(Role::ListBoxOption)
+                            .aria_label(format!("row {key}"))
+                            .aria_pos_in_set(index + 1, size)
+                    }))
+            });
+            let mut fonts = crate::text::TextSystem::new();
+            let frame = crate::layout::layout(
+                &cold.into_element(),
+                300.0,
+                400.0,
+                &crate::layout::UiState::default(),
+                &mut crate::motion::Motion::default(),
+                &mut fonts,
+            );
+            let oracle = options_in(crate::access::tree(&frame, None, 1.0, "cold", &mut fonts));
+            let options = option_positions(&mut s);
+            assert!(!options.is_empty());
+            assert!(
+                options.iter().all(|option| oracle.contains(option)),
+                "seed {seed}, step {step}: {options:?}"
+            );
+        }
+    });
+}
+
+fn aligned_list(
+    rows: u64,
+    row: u64,
+    height: impl Fn(u64) -> f32 + Copy + 'static,
+    reduced: bool,
+    settled_hooks: impl Into<Option<u32>>,
+) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
+    let state = ListState::new(24.0);
+    state.fit_rows(Some(600.0));
+    state.hide_scrollbar(true);
+    let open = Signal::new(false);
+    let part = crate::NodeRef::new();
+    let value = crate::NodeRef::new();
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(
+                div()
+                    .position(Position::Absolute)
+                    .top(126.0)
+                    .left(60.0)
+                    .width(100.0)
+                    .height(24.0)
+                    .node_ref(value)
+                    .child(crate::text("trigger"))
+                    .child(crate::component::show(
+                        move || open.get(),
+                        move || {
+                            crate::deferred(
+                                crate::Positioning::Over {
+                                    part,
+                                    anchor_part: value,
+                                    direction: crate::Direction::Ltr,
+                                    min_height: 48.0,
+                                },
+                                virtual_each_in(
+                                    &state,
+                                    move || rows,
+                                    std::convert::identity,
+                                    move |r| {
+                                        div()
+                                            .height(height(r.key()))
+                                            .justify_content(crate::Justify::Center)
+                                            .display(Display::Flex)
+                                            .flex_direction(FlexDirection::Column)
+                                            .child(
+                                                div()
+                                                    .height(16.0)
+                                                    .named("selected-part")
+                                                    .node_ref((r.key() == row).then_some(part)),
+                                            )
+                                    },
+                                    |viewport| viewport.padding(6.0),
+                                )
+                                .width(140.0),
+                            )
+                        },
+                    )),
+            )
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.pipeline_mut().motion().set_reduced(reduced);
+    s.frame("closed").unwrap();
+    let before = structure_stats();
+    s.take_reports();
+    let hooks = Rc::new(Cell::new(0_u32));
+    let observed = Rc::clone(&hooks);
+    s.act("centre before building the layer", || {
+        state.on_layout(move |_| {
+            observed.set(observed.get().saturating_add(1));
+            false
+        });
+        state.set_active(Some(row));
+        state.scroll_to_row_centred(row);
+        open.set(true);
+    });
+    s.frame("open frame 0").unwrap();
+    assert_aligned(&s, part);
+    let stats = since(before);
+    let reports = s.take_reports();
+    let setups: usize = reports.iter().map(|r| r.setups.len()).sum();
+    let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
+    eprintln!(
+        "LIST-ANCHOR-MEASURE open rows={rows} row={row}: setups={setups} mounts={} unmounts={} bindings={bindings} settled_hooks={}",
+        stats.mounts,
+        stats.unmounts,
+        hooks.get()
+    );
+    if let Some(settled_hooks) = settled_hooks.into() {
+        assert_eq!(stats.unmounts, 0, "the opening window should cover alignment");
+        assert_eq!(hooks.get(), settled_hooks);
+    }
+    assert!(
+        reports.iter().all(|r| r.late.is_empty()),
+        "{:?}",
+        reports.iter().flat_map(|r| &r.late).collect::<Vec<_>>()
+    );
+    (s, state, open, part)
+}
+
+#[test]
+#[ignore = "681: opening-frame repro awaiting a bounded exact-clamp rule"]
+fn list_anchor_short_run_before_deep_row_aligns_on_open_frame_zero() {
+    let row = 9_000;
+    let height = move |k| match k {
+        k if k == row => 24.0,
+        k if (row - 150..row).contains(&k) => 2.0,
+        _ => 48.0,
+    };
+    aligned_list(1_000_000, row, height, false, None);
+}
+
+#[test]
+fn list_anchor_over_aligns_a_deep_row_with_measured_heights() {
+    let (mut s, state, open, part) = aligned_list(10_000, 9_000, |_| 48.0, false, 1);
+    assert_aligned(&s, part);
+    let first = state.scroll().unwrap().offset();
+    s.hover(75.0, 138.0);
+    assert!(s.wheel(24.0));
+    s.settle().unwrap();
+    assert!((part_centre(&s, part) - 114.0).abs() <= 0.5);
+    s.act("close", || open.set(false));
+    s.settle().unwrap();
+    s.act("reopen", || {
+        state.scroll_to_row_centred(9_000);
+        open.set(true);
+    });
+    s.settle().unwrap();
+    assert_aligned(&s, part);
+
+    let (reduced, state, _, part) = aligned_list(10_000, 9_000, |_| 48.0, true, 1);
+    assert_aligned(&reduced, part);
+    assert_eq!(state.scroll().unwrap().offset(), first);
+}
+
+fn assert_aligned(s: &Scenario, part: crate::NodeRef) {
+    let y = part_centre(s, part);
+    assert!((y - 138.0).abs() <= 0.5, "part centre at {y}");
+}
+
+fn part_centre(s: &Scenario, part: crate::NodeRef) -> f32 {
+    let selected = s.last().nodes[s.last().ref_index(part).unwrap()].bounds(OUTSIDE);
+    selected.y + selected.height / 2.0
+}
+
+#[test]
+fn list_anchor_over_places_first_and_last_rows_in_a_short_viewport() {
+    for (count, row) in [
+        (10_000, 0),
+        (10_000, 1),
+        (10_000, 9_000),
+        (10_000, 9_998),
+        (10_000, 9_999),
+        (1_000_000, 0),
+        (1_000_000, 500_000),
+        (1_000_000, 999_999),
+    ] {
+        let (s, state, _, part) = aligned_list(count, row, |_| 24.0, false, 1);
+        assert_aligned(&s, part);
+        let y = state.scroll().unwrap().offset().1;
+        assert!(y < 2_000.0, "a million-row list still scrolls locally: {y}");
+        if row < 2 {
+            assert_eq!(y, 0.0);
+        }
+    }
+}
+
+#[test]
+fn list_anchor_seeded_opens_with_mixed_heights() {
+    crate::testing::run_seeded(3, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let rows = 256;
+        for row in [rng.below(4), 4 + rng.below(rows - 8), rows - 1 - rng.below(4)] {
+            let short_run = 4 + rng.below(12);
+            let height = move |k: u64| {
+                if (row.saturating_sub(short_run)..row).contains(&k) {
+                    2.0
+                } else if k == row || (k + seed).is_multiple_of(3) {
+                    24.0
+                } else {
+                    48.0
+                }
+            };
+            let (s, _, _, part) = aligned_list(rows, row, height, false, 1);
+            assert_aligned(&s, part);
+        }
+    });
+}
+
+#[test]
+fn list_anchor_checks_short_rows_before_clamping() {
+    let (s, state, _, part) = aligned_list(600, 55, |k| if k == 55 { 24.0 } else { 2.0 }, false, 2);
+    assert_aligned(&s, part);
+    assert_eq!(state.scroll().unwrap().offset().1, 0.0);
+}
+
+#[test]
+fn list_anchor_pixel_requests_cannot_write_an_owned_offset() {
+    let (mut s, state, _, part) = aligned_list(10_000, 9_000, |_| 48.0, false, 1);
+    let scroll = state.scroll().unwrap();
+    let offset = scroll.offset();
+    let generation = scroll.generation();
+    s.act("another writer tries the owned handle", || {
+        scroll.scroll_to((0.0, 1.0));
+        scroll.glide_to((0.0, 1.0));
+        scroll.reset();
+    });
+    s.settle().unwrap();
+    assert_eq!(scroll.offset(), offset);
+    assert_eq!(scroll.generation(), generation);
+    assert_aligned(&s, part);
+}
+
 fn since(before: StructureStats) -> StructureStats {
     let now = structure_stats();
     StructureStats {

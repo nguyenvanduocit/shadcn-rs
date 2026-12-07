@@ -1,14 +1,44 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use taffy::AvailableSpace;
 
 use crate::element::{ElementKey, Positioning};
 use crate::geometry::{Bounds, NodeId, PathSeg};
 use crate::placement::{EDGE_MARGIN, fitted_height, over, placed, position};
-use crate::scroll::ScrollHandle;
+use crate::scroll::{PartAt, ScrollHandle, ScrollOwner};
 use crate::text::TextSystem;
 
 use super::{BoxStyle, Frame, LayerTodo, LayoutTree, Len, Node, set_style};
+
+pub(super) enum LayerScroll {
+    Owned {
+        owner: Rc<dyn ScrollOwner>,
+        part: PartAt,
+        y: f32,
+        exact: bool,
+    },
+    Pixels(ScrollHandle, f32),
+}
+
+impl LayerScroll {
+    /// Both measures are complete. Adopt the offset before the scroll
+    /// container is placed and its normal after-layout hooks run.
+    pub(super) fn apply(self) {
+        crate::reactive::untracked(|| match self {
+            Self::Owned { owner, part, y, exact } => {
+                if exact || !owner.extend_alignment_window(part) {
+                    owner.align(part, y);
+                }
+            }
+            Self::Pixels(handle, offset) => {
+                if handle.layout().is_none() {
+                    handle.scroll_to((0.0, offset));
+                }
+            }
+        });
+    }
+}
 
 impl LayoutTree {
     /// The declared layer that opened first: one held from an earlier
@@ -75,7 +105,7 @@ impl LayoutTree {
         alignment: (Option<Bounds>, Option<crate::NodeRef>),
         viewport: Bounds,
         text: &mut TextSystem,
-    ) -> ((f32, f32), Option<crate::placement::Placement>) {
+    ) -> ((f32, f32), Option<crate::placement::Placement>, Option<LayerScroll>) {
         let (width, height) = (viewport.width, viewport.height);
         let mut base = self
             .extra(node.user)
@@ -116,6 +146,7 @@ impl LayoutTree {
             s.min_size.width = Len::Px(a.width);
             size = lay(self, node, s);
         }
+        let mut scroll_on_open = None;
         let origin = match (placement, anchor) {
             (
                 Positioning::Over {
@@ -127,20 +158,44 @@ impl LayoutTree {
                 let part_bounds = layer_part.and_then(|r| self.bounds_by_ref(node, r, (0.0, 0.0)));
                 let anchor_part = part_at.unwrap_or(a);
                 let part = part_bounds.unwrap_or_default();
-                let o = over(a, anchor_part, part, size, viewport, direction, min_height);
+                let scroll = self.first_scroll(node);
+                let owner = scroll.and_then(|h| h.owner());
+                let room = owner.as_ref().and_then(|owner| {
+                    let (handle, part, scroller) = self.scroll_part(node, layer_part?, (0.0, 0.0))?;
+                    if Some(handle) != scroll {
+                        return None;
+                    }
+                    let mut room = owner.room(part)?;
+                    room.above += f64::from(scroller.y + part.content_start);
+                    room.below += f64::from((size.1 - scroller.y - part.content_start - part.viewport).max(0.0));
+                    Some(room)
+                });
+                let o = over(a, anchor_part, part, size, viewport, direction, min_height, room);
                 let mut s = base;
                 s.min_size.width = Len::Px(o.min_width.max(size.0));
                 if let Some(h) = o.height {
                     s.max_size.height = Len::Px(h);
                 }
                 lay(self, node, s);
-                // Scrolled once, as it opens: the reader scrolls it after that
-                // (by the window's layout: a detached one writes nothing).
-                if !self.detached
-                    && let Some(handle) = self.first_scroll(node)
-                    && handle.layout().is_none()
-                {
-                    handle.scroll_to((0.0, o.scroll));
+                let awake = self.extra(node.user).is_some_and(|e| !e.dormant && !e.invisible);
+                if !self.detached {
+                    if let Some(owner) = owner {
+                        if awake
+                            && let (Some(room), Some(target)) = (room, layer_part)
+                            && owner.needs_alignment()
+                            && let Some((handle, part, scroller)) = self.scroll_part(node, target, (0.0, 0.0))
+                            && Some(handle) == scroll
+                        {
+                            scroll_on_open = Some(LayerScroll::Owned {
+                                owner,
+                                part,
+                                y: o.part_y - scroller.y,
+                                exact: room.exact,
+                            });
+                        }
+                    } else if let Some(handle) = scroll {
+                        scroll_on_open = Some(LayerScroll::Pixels(handle, o.scroll));
+                    }
                 }
                 o.origin
             }
@@ -157,7 +212,7 @@ impl LayoutTree {
             }
         };
         let size = (node.layout().size.width, node.layout().size.height);
-        (origin, placed(placement, anchor, size, viewport))
+        (origin, placed(placement, anchor, size, viewport), scroll_on_open)
     }
 
     /// The first scroll handle in `node`'s subtree, in tree order.
@@ -166,6 +221,51 @@ impl LayoutTree {
             return Some(h);
         }
         node.children.iter().find_map(|c| self.first_scroll(c))
+    }
+
+    /// The part's measured position inside its direct scrolling child.
+    fn scroll_part(
+        &self,
+        node: &Node,
+        target: crate::NodeRef,
+        at: (f32, f32),
+    ) -> Option<(ScrollHandle, PartAt, Bounds)> {
+        let layout = node.layout();
+        if let Some(handle) = self.extra(node.user).and_then(|e| e.behaviour.scroll) {
+            let content_start = layout.border.top + layout.padding.top;
+            let viewport = (layout.size.height - content_start - layout.border.bottom - layout.padding.bottom).max(0.0);
+            let built_end = node
+                .children
+                .iter()
+                .filter(|c| c.style.position != taffy::Position::Absolute)
+                .map(|c| c.layout().location.y + c.layout().size.height)
+                .fold(content_start, f32::max);
+            let (child, row_top, in_row) = node.children.iter().enumerate().find_map(|(i, child)| {
+                let b = self.bounds_by_ref(child, target, (0.0, 0.0))?;
+                Some((i, child.layout().location.y, b.y + b.height / 2.0))
+            })?;
+            return Some((
+                handle,
+                PartAt {
+                    child,
+                    in_row,
+                    row_top,
+                    built_end,
+                    content_start,
+                    viewport,
+                },
+                Bounds {
+                    x: at.0,
+                    y: at.1,
+                    width: layout.size.width,
+                    height: layout.size.height,
+                },
+            ));
+        }
+        node.children.iter().find_map(|child| {
+            let loc = child.layout().location;
+            self.scroll_part(child, target, (at.0 + loc.x, at.1 + loc.y))
+        })
     }
 
     /// The referenced box relative to the layer's origin, before placement.

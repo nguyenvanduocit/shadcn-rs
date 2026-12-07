@@ -289,21 +289,20 @@ impl LayoutTree {
             }
         };
         let was_role = ex.behaviour.semantics.role;
-        let was_hidden = ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible;
+        let was_hidden = ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant;
         let was_index = ex.behaviour.semantics.row_index;
         let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
             self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
         });
         ex.resolve = tracker;
+        let visibility_changed = offstage != r.hidden
+            || was_hidden != (ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant);
         if common.virtual_row.is_some()
-            && (!ex.element.ptr_eq(el) || was_index != ex.behaviour.semantics.row_index || offstage != r.hidden)
+            && (!ex.element.ptr_eq(el) || was_index != ex.behaviour.semantics.row_index || visibility_changed)
         {
             self.row_nominees.insert(u);
         }
-        if was_role != ex.behaviour.semantics.role
-            || was_hidden != (ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible)
-            || offstage != r.hidden
-        {
+        if was_role != ex.behaviour.semantics.role || visibility_changed {
             let mut up = ex.parent;
             while let Some(parent) = self.extra(up) {
                 if parent.element.common().is_some_and(|c| c.virtual_row.is_some()) {

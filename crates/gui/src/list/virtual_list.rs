@@ -58,7 +58,7 @@ use crate::engine::{ForkSlab, SlabId};
 use crate::events::{DragEvent, DragPhase};
 use crate::prelude::*;
 use crate::reactive::{Signal, detached};
-use crate::scroll::{Move, ScrollHandle, ScrollLayout};
+use crate::scroll::{Move, PartAt, Room, ScrollHandle, ScrollLayout, ScrollOwner};
 use crate::style::{BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 
 mod pins;
@@ -134,6 +134,8 @@ struct Request {
     /// viewport's, whatever height the row is measured at; `None`: the
     /// anchor's own offset from its top.
     bottom: Option<f32>,
+    /// Centre at the measured row and viewport heights.
+    centred: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -343,6 +345,7 @@ struct State {
     request: Option<Request>,
     /// The revision the next request takes.
     requests: u64,
+    alignment: Option<Alignment>,
     window: Window,
     /// The keys of the window's rows and the rows pinned, as the last
     /// render built them: a check's copy shares them ([`Built::set`]).
@@ -366,6 +369,8 @@ struct State {
     fit: Option<f32>,
     /// Its height when sized by its rows, as last laid out; `None` before.
     height: Signal<Option<f32>>,
+    /// The height the first layout used, before measurement set `height`.
+    initial_fit: f32,
     /// The thumb is not drawn (`scrollbar-width: none`): read as the list
     /// renders, so a scroller that hides it as it scrolls itself (an
     /// effect on its own state) builds the list again.
@@ -412,6 +417,12 @@ struct State {
     /// at: the pins check compares only a plan as new as the inputs
     /// ([`ListState::check_pins`]).
     planned_at: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Alignment {
+    Pending,
+    Widened,
 }
 
 /// The row holding focus now, found among the rows built while they are
@@ -521,6 +532,7 @@ impl crate::engine::Parts for State {
             anchor,
             request,
             requests,
+            alignment,
             window,
             built,
             viewport,
@@ -533,6 +545,7 @@ impl crate::engine::Parts for State {
             end_space,
             fit,
             height,
+            initial_fit,
             no_scrollbar,
             grab,
             thumb,
@@ -568,6 +581,7 @@ impl crate::engine::Parts for State {
             anchor,
             request,
             requests,
+            alignment,
             window,
             viewport,
             top,
@@ -579,6 +593,7 @@ impl crate::engine::Parts for State {
             end_space,
             fit,
             height,
+            initial_fit,
             no_scrollbar,
             grab,
             thumb,
@@ -617,6 +632,7 @@ impl crate::engine::ForkClone for State {
             anchor,
             request,
             requests,
+            alignment,
             window,
             built,
             viewport,
@@ -629,6 +645,7 @@ impl crate::engine::ForkClone for State {
             end_space,
             fit,
             height,
+            initial_fit,
             no_scrollbar,
             grab,
             thumb,
@@ -656,6 +673,7 @@ impl crate::engine::ForkClone for State {
             anchor: *anchor,
             request: *request,
             requests: *requests,
+            alignment: *alignment,
             window: *window,
             built: Rc::clone(built),
             viewport: *viewport,
@@ -668,6 +686,7 @@ impl crate::engine::ForkClone for State {
             end_space: *end_space,
             fit: *fit,
             height: *height,
+            initial_fit: *initial_fit,
             no_scrollbar: *no_scrollbar,
             grab: *grab,
             thumb: *thumb,
@@ -971,7 +990,11 @@ fn reshaped(s: &mut State) {
 fn ask(s: &mut State, bottom: Option<f32>) {
     let rev = s.requests.wrapping_add(1);
     s.requests = rev;
-    s.request = Some(Request { rev, bottom });
+    s.request = Some(Request {
+        rev,
+        bottom,
+        centred: false,
+    });
 }
 
 /// The viewport's height as last laid out (a first guess before that).
@@ -1002,6 +1025,7 @@ fn absorb(s: &mut State, added: f32) {
     if added == 0.0 {
         return;
     }
+    s.alignment = None;
     if let Some(r) = &mut s.request {
         match &mut r.bottom {
             Some(b) => *b += added,
@@ -1047,6 +1071,10 @@ fn top_units_at(s: &State, ext: &ExtentTree, a: Anchor) -> u64 {
             let height = crate::convert::u64_to_f64(u64::from(ext.height(row).unwrap_or(0)));
             height - crate::convert::u64_to_f64(vp) + signed_units(f64::from(above))
         }
+        None if s.request.is_some_and(|r| r.centred) => {
+            let height = f64::from(ext.height(row).unwrap_or_else(|| ext.estimate()));
+            (height - crate::convert::u64_to_f64(vp)) / 2.0 + signed_units(f64::from(a.offset))
+        }
         None => signed_units(f64::from(a.offset)),
     };
     let top = (base + offset).max(0.0);
@@ -1066,11 +1094,15 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     let rows_end = ext.extent();
     let top = top_units_at(s, ext, anchor);
     let over = u64::from(units(s.prefetch.unwrap_or(vp_px)));
+    let open_margin = match s.alignment {
+        Some(Alignment::Pending) => over.max(vp).saturating_add(u64::from(ext.estimate())),
+        Some(Alignment::Widened) => over.max(vp).saturating_add(vp),
+        None => over,
+    };
     let up = u64::from(units((-reach).max(0.0)));
     let down = u64::from(units(reach.max(0.0)));
-    let span = |above: u64, below: u64| {
-        let first = ext.row_at(top.saturating_sub(above)).0;
-        let end = top.saturating_add(vp).saturating_add(below);
+    let range = |start: u64, end: u64| {
+        let first = ext.row_at(start).0;
         let last = if end >= rows_end {
             len
         } else {
@@ -1078,12 +1110,39 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
         };
         (first, last)
     };
+    let span = |above: u64, below: u64| range(top.saturating_sub(above), top.saturating_add(vp).saturating_add(below));
     let (need_first, need_last) = span((over / 2).saturating_add(up), (over / 2).saturating_add(down));
     let w = s.window;
-    let (first, last) = if w.first < w.last && w.last <= len && w.first <= need_first && w.last >= need_last {
-        (w.first, w.last)
+    let need_open_window = s.alignment.is_some() && s.planned.as_ref().is_none_or(|(_, p)| p.rev != s.requests);
+    let (first, last) =
+        if !need_open_window && w.first < w.last && w.last <= len && w.first <= need_first && w.last >= need_last {
+            (w.first, w.last)
+        } else if s.alignment.is_some() {
+            // Keep the same opening budget at the ends by using the spare
+            // margin on the side that still has rows.
+            let size = open_margin
+                .saturating_mul(2)
+                .saturating_add(vp)
+                .saturating_add(up)
+                .saturating_add(down);
+            let start = top
+                .saturating_sub(open_margin.saturating_add(up))
+                .min(rows_end.saturating_sub(size));
+            range(start, start.saturating_add(size))
+        } else {
+            span(open_margin.saturating_add(up), open_margin.saturating_add(down))
+        };
+    let (first, last) = if s.alignment == Some(Alignment::Widened) {
+        (
+            if top <= vp.saturating_mul(2) { 0 } else { first },
+            if rows_end.saturating_sub(top) <= vp.saturating_mul(2) {
+                len
+            } else {
+                last
+            },
+        )
     } else {
-        span(over.saturating_add(up), over.saturating_add(down))
+        (first, last)
     };
     let origin = ext.offset_of(first);
     Window {
@@ -1187,9 +1246,9 @@ type Thumb = (f32, f32);
 /// ([`ListState::laid_out`]): read in one step, applied outside it.
 struct Settled {
     /// The thumb's signal and where it goes.
-    thumb: (Signal<Option<Thumb>>, Option<Thumb>),
+    thumb: Option<(Signal<Option<Thumb>>, Option<Thumb>)>,
     /// A list sized by its rows: its height's signal and that height.
-    fit: Option<(Signal<Option<f32>>, f32)>,
+    fit: Option<(Signal<Option<f32>>, f32, f32)>,
     at_end: bool,
     wants_end: bool,
     /// The window that shows the viewport.
@@ -1246,6 +1305,7 @@ impl ListState {
             anchor: Anchor::default(),
             request: None,
             requests: 0,
+            alignment: None,
             window: Window::default(),
             built: Rc::default(),
             viewport: (0.0, 0.0),
@@ -1258,6 +1318,7 @@ impl ListState {
             end_space: 0.0,
             fit: None,
             height: detached(|| Signal::labeled("virtual list height", None)),
+            initial_fit: 0.0,
             no_scrollbar: detached(|| Signal::labeled("virtual list no scrollbar", false)),
             grab: 0.0,
             thumb: detached(|| Signal::labeled("virtual list thumb", None)),
@@ -1275,6 +1336,7 @@ impl ListState {
             planned_at: 0,
         };
         let me = Self(crate::engine::allocate(&LISTS, state));
+        scroll.set_owner(me);
         scroll.on_layout_built(move |l, built| me.laid_out(scroll, l, built));
         scroll.on_built(move |built| me.take(built).unwrap_or(false));
         scroll.on_reveal(move |k| me.reveal(k));
@@ -2023,6 +2085,25 @@ impl ListState {
         });
     }
 
+    /// Centre a row in the viewport, building room around it for an
+    /// item-aligned layer to place a part of the row over its trigger.
+    pub fn scroll_to_row_centred(&self, row: u64) {
+        self.write(|s| {
+            s.pinned = false;
+            s.to_end = false;
+            s.anchor = Anchor {
+                row,
+                ..Anchor::default()
+            };
+            s.alignment = Some(Alignment::Pending);
+            ask(s, None);
+            if let Some(request) = &mut s.request {
+                request.centred = true;
+            }
+        });
+        self.moved(Move::Jump);
+    }
+
     /// Scroll to `anchor`: the viewport shows it exactly once the rows
     /// around it are measured (within the extent: the start and the end
     /// clamp it).
@@ -2050,6 +2131,7 @@ impl ListState {
     /// anchor and go out in the same commit.
     fn jump_to(&self, anchor: Anchor, above: Option<f32>) {
         self.write(|s| {
+            s.alignment = None;
             s.pinned = false;
             s.to_end = false;
             ask(s, above);
@@ -2088,6 +2170,7 @@ impl ListState {
     pub fn scroll_to_end(&self) {
         self.write(|s| {
             s.request = None;
+            s.alignment = None;
             s.pinned = true;
             s.to_end = true;
         });
@@ -2102,6 +2185,7 @@ impl ListState {
             let top = crate::convert::f64_to_u64(fraction.clamp(0.0, 1.0) * crate::convert::u64_to_f64(room));
             let (row, into) = s.extents.row_at(top);
             s.request = None;
+            s.alignment = None;
             s.pinned = fraction >= 1.0 && s.follow;
             s.to_end = fraction >= 1.0;
             s.anchor = Anchor {
@@ -2114,25 +2198,58 @@ impl ListState {
     }
 
     /// Rows `at..at + removed` were replaced by `inserted` new ones (not
-    /// yet measured); the anchor keeps its row.
+    /// yet measured); the anchor keeps its row. If it was removed, the
+    /// next surviving row keeps its position in the viewport.
     pub fn splice(&self, at: u64, removed: u64, inserted: u64) {
         // The row holding focus now, found while the rows built are known
         // by place, and where the splice puts it.
         let focus = self.focus_now().map(|row| spliced_row(row, at, removed, inserted));
         self.write(|s| {
+            let end = at.saturating_add(removed);
+            let removed_anchor = (at..end).contains(&s.anchor.row);
+            let successor = (removed_anchor && end < s.extents.len()).then(|| {
+                let top = top_units_at(s, &s.extents, s.anchor);
+                let start = s.extents.offset_of(end);
+                let offset = pixels(top.saturating_sub(start)) - pixels(start.saturating_sub(top));
+                let key = end
+                    .checked_sub(s.window.first)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .and_then(|i| s.built.keys.get(i).copied());
+                Anchor {
+                    row: at.saturating_add(inserted),
+                    key,
+                    offset: crate::convert::f64_to_f32(offset),
+                }
+            });
             s.extents.splice(at, removed, inserted);
             reshaped(s);
             let a = &mut s.anchor;
-            if a.row >= at.saturating_add(removed) {
+            let follows_splice = a.row >= end;
+            if let Some(successor) = successor {
+                *a = successor;
+                // The removed row's pending alignment no longer has a target.
+                s.alignment = None;
+                if !wants_end(s) {
+                    ask(s, None);
+                }
+            } else if follows_splice {
                 a.row = a.row.saturating_sub(removed).saturating_add(inserted);
-            } else if a.row >= at {
-                a.row = at;
-                a.offset = 0.0;
+            } else if removed_anchor {
+                *a = Anchor {
+                    row: at,
+                    ..Anchor::default()
+                };
+                s.alignment = None;
             }
             let pinned_after = s.built.pins.iter().any(|&(r, _)| r >= at);
             if s.window.last > at || pinned_after {
                 // The rows built moved: the window is decided anew.
                 forget_built(s, focus);
+                if follows_splice && s.request.is_none() && !wants_end(s) {
+                    // Keep the mapped row through the layout that measures
+                    // the new window. Its estimated prefix can still move.
+                    ask(s, None);
+                }
             } else {
                 // The focused row follows its row, wherever it is.
                 s.pins.set_focus_row(focus.0);
@@ -2365,10 +2482,10 @@ impl ListState {
             let at_end = l.max.1 - l.offset.1 <= 0.5 && w.last >= s.extents.len();
             let wants_end = wants_end(s);
             let settled = Settled {
-                thumb: (s.thumb, thumb_geometry(s, l.offset.1, height)),
+                thumb: (!s.no_scrollbar.get_untracked()).then(|| (s.thumb, thumb_geometry(s, l.offset.1, height))),
                 fit: s.fit.map(|max| {
                     let rows = crate::convert::f64_to_f32(pixels(total(s, &s.extents))).min(max);
-                    (s.height, rows)
+                    (s.height, rows, s.initial_fit)
                 }),
                 at_end,
                 wants_end,
@@ -2385,8 +2502,16 @@ impl ListState {
         }) else {
             return false;
         };
-        let thumb_moved = set_changed(settled.thumb.0, settled.thumb.1);
-        let fitted = settled.fit.is_some_and(|(signal, h)| set_changed(signal, Some(h)));
+        let thumb_moved = settled
+            .thumb
+            .is_some_and(|(signal, geometry)| set_changed(signal, geometry));
+        let fitted = settled.fit.is_some_and(|(signal, h, initial)| {
+            if signal.get_untracked().unwrap_or(initial) == h {
+                return false;
+            }
+            signal.set(Some(h));
+            true
+        });
         let (at_end, wants_end, next) = (settled.at_end, settled.wants_end, settled.next);
         let placed = if wants_end {
             at_end
@@ -2410,6 +2535,12 @@ impl ListState {
             .write(|s| {
                 s.window = next;
                 if s.request.map(|r| r.rev) == asked.map(|r| r.rev) {
+                    if asked.is_some_and(|r| r.centred) {
+                        let row = s.anchor.row.min(s.extents.len().saturating_sub(1));
+                        let row_height = pixels(u64::from(s.extents.height(row).unwrap_or(0)));
+                        s.anchor.row = row;
+                        s.anchor.offset += crate::convert::f64_to_f32((row_height - f64::from(height)) / 2.0);
+                    }
                     s.request = None;
                 }
                 let f = s.hook.clone()?;
@@ -2579,6 +2710,8 @@ impl ListState {
                 ask(s, None);
             });
             self.place(p.window, Move::Rebase);
+        } else if current && self.read(|s| s.request.is_some_and(|r| r.centred)) == Some(true) {
+            self.place(p.window, Move::Rebase);
         }
         self.write(|s| {
             s.window = p.window;
@@ -2595,6 +2728,8 @@ impl ListState {
         let shown_for = std::time::Duration::from_millis(THUMB_SHOWN_MS);
         let deadline = crate::clock::current_time().saturating_add(shown_for);
         let Some((shown, out)) = self.write(|s| {
+            // A wheel against an edge takes over even if it added no pixels.
+            s.alignment = None;
             s.hide_at = deadline;
             (s.thumb_shown, std::mem::replace(&mut s.hiding, true))
         }) else {
@@ -2652,6 +2787,111 @@ impl ListState {
                 }
             }
         }
+    }
+}
+
+fn planned_part(s: &State, part: PartAt) -> Option<(&Plan, KeyedRow)> {
+    let plan = s.planned.as_ref()?.1.as_ref();
+    let row = match part.child.checked_sub(plan.pins_before) {
+        None => plan.pins.get(part.child).copied(),
+        Some(i) if i < plan.keys.len() => Some((
+            plan.window.first.saturating_add(u64::try_from(i).ok()?),
+            *plan.keys.get(i)?,
+        )),
+        Some(i) => plan
+            .pins
+            .get(plan.pins_before.saturating_add(i.saturating_sub(plan.keys.len())))
+            .copied(),
+    }?;
+    Some((plan, row))
+}
+
+impl ScrollOwner for ListState {
+    fn room(&self, part: PartAt) -> Option<Room> {
+        self.peek(|s| {
+            let (plan, (row, _)) = planned_part(s, part)?;
+            let resized = (s.extents.len() != plan.rows).then(|| {
+                let mut ext = s.extents.clone();
+                resize(&mut ext, plan.rows);
+                ext
+            });
+            let ext = resized.as_ref().unwrap_or(&s.extents);
+            let w = plan.window;
+            let (above, below, exact) = if (w.first..w.last).contains(&row) {
+                let mid = part.row_top + part.in_row;
+                let built_above = mid - part.content_start;
+                let built_below = part.built_end - mid;
+                let above = pixels(ext.offset_of(w.first)) + f64::from(built_above);
+                let below = pixels(ext.extent().saturating_sub(ext.offset_of(w.last)))
+                    + f64::from(built_below)
+                    + if w.last < plan.rows {
+                        f64::from(s.end_space)
+                    } else {
+                        0.0
+                    };
+                // A clamp can only use estimates when a measured side is
+                // too short and we have yet to reach its data edge.
+                let exact = (w.first == 0 || built_above >= part.viewport)
+                    && (w.last == plan.rows || built_below >= part.viewport);
+                (above, below, exact)
+            } else {
+                let above = pixels(ext.offset_of(row)) + f64::from(part.in_row);
+                (above, pixels(total(s, ext)) - above, false)
+            };
+            Some(Room { above, below, exact })
+        })
+        .flatten()
+    }
+
+    fn align(&self, part: PartAt, y: f32) {
+        let Some((scroll, local)) = self
+            .poke(|s| {
+                let (plan, (row, key)) = planned_part(s, part)?;
+                if s.alignment.is_none()
+                    || plan.rev != s.requests
+                    || row != s.anchor.row.min(plan.rows.saturating_sub(1))
+                {
+                    return None;
+                }
+                let max = (part.built_end - part.content_start - part.viewport).max(0.0);
+                let local = (part.row_top + part.in_row - y).clamp(0.0, max);
+                s.anchor = Anchor {
+                    row,
+                    key: Some(key),
+                    offset: local - (part.row_top - part.content_start),
+                };
+                s.alignment = None;
+                ask(s, None);
+                Some((s.scroll, local))
+            })
+            .flatten()
+        else {
+            return;
+        };
+        scroll.keep_at((0.0, local), Move::Jump);
+    }
+
+    fn needs_alignment(&self) -> bool {
+        self.peek(|s| s.alignment.is_some()).unwrap_or(false)
+    }
+
+    fn extend_alignment_window(&self, part: PartAt) -> bool {
+        let widened = self.poke(|s| {
+            if s.alignment != Some(Alignment::Pending) {
+                return false;
+            }
+            s.alignment = Some(Alignment::Widened);
+            s.viewport.1 = part.viewport;
+            s.requests = s.requests.wrapping_add(1);
+            if let Some(r) = &mut s.request {
+                r.rev = s.requests;
+            }
+            true
+        }) == Some(true);
+        if widened {
+            self.bump();
+        }
+        widened
     }
 }
 

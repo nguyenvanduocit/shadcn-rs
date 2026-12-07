@@ -359,6 +359,7 @@ pub fn virtual_each_in<E: IntoElement>(
                 })
                 .unwrap_or(0.0)
                 .min(max);
+            LISTS.with_borrow(|lists| lists.write(s.0, |st| st.initial_fit = rows_h));
             list.flex(Flex::NONE)
                 .height(move || s.peek(|st| st.height).and_then(|h| h.get()).unwrap_or(rows_h))
         }

@@ -543,7 +543,14 @@ impl LayoutTree {
                 });
                 let (origin, opened) = match reuse {
                     Some(m) => (m.origin, m.placed),
-                    None => self.place_layer(node, placement, anchor, (part_at, layer_part), viewport, text),
+                    None => {
+                        let (origin, opened, scroll) =
+                            self.place_layer(node, placement, anchor, (part_at, layer_part), viewport, text);
+                        if let Some(scroll) = scroll {
+                            scroll.apply();
+                        }
+                        (origin, opened)
+                    }
                 };
                 // A layer that is new, or at another place in the order, or
                 // whose nodes came or went, is written anew from its start on.

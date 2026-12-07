@@ -62,6 +62,34 @@ type Reveal = Rc<dyn Fn(ElementKey) -> bool>;
 type Take = Rc<dyn Fn(&Built) -> bool>;
 type Wheeled = Rc<dyn Fn()>;
 
+/// A referenced part measured inside a direct child of the scroll container.
+#[derive(Clone, Copy)]
+pub(crate) struct PartAt {
+    pub child: usize,
+    pub in_row: f32,
+    pub row_top: f32,
+    pub built_end: f32,
+    pub content_start: f32,
+    pub viewport: f32,
+}
+
+/// Logical room from the part's centre to the two content edges.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    pub above: f64,
+    pub below: f64,
+    /// Any side short enough to clamp is backed by measured geometry.
+    pub exact: bool,
+}
+
+/// Interprets a virtual scroller's local coordinates for layer placement.
+pub(crate) trait ScrollOwner {
+    fn room(&self, part: PartAt) -> Option<Room>;
+    fn align(&self, part: PartAt, y: f32);
+    fn needs_alignment(&self) -> bool;
+    fn extend_alignment_window(&self, part: PartAt) -> bool;
+}
+
 /// The two kinds of UI write to a scroll offset (ADR-0032). Every write
 /// is an assignment in program order: the last one made wins, and none is
 /// refused. The writer says which it makes: where a write comes from (a
@@ -129,6 +157,7 @@ struct State {
     /// the last tells the compositor to stop what it moves by itself there
     /// (ADR-0032, I4). A count, compared only with itself.
     generation: u64,
+    owner: Option<Rc<dyn ScrollOwner>>,
     hook: Option<Hook>,
     /// Takes in what the render built the children from, after each layout
     /// pass that laid them out ([`ScrollHandle::on_built`]).
@@ -175,6 +204,7 @@ impl crate::engine::Parts for State {
             wheels,
             added,
             generation,
+            owner,
             hook,
             take,
             reveal,
@@ -182,6 +212,7 @@ impl crate::engine::Parts for State {
             reach,
         } = self;
         laid.parts(out);
+        owner.parts(out);
         hook.parts(out);
         take.parts(out);
         reveal.parts(out);
@@ -212,6 +243,7 @@ impl crate::engine::ForkClone for State {
             wheels,
             added,
             generation,
+            owner,
             hook,
             take,
             reveal,
@@ -231,6 +263,7 @@ impl crate::engine::ForkClone for State {
             wheels: *wheels,
             added: *added,
             generation: *generation,
+            owner: owner.as_ref().map(Rc::clone),
             hook: hook.as_ref().map(Rc::clone),
             take: take.as_ref().map(Rc::clone),
             reveal: reveal.as_ref().map(Rc::clone),
@@ -287,6 +320,7 @@ impl ScrollHandle {
             wheels: 0,
             added: (0, 0),
             generation: 0,
+            owner: None,
             hook: None,
             take: None,
             reveal: None,
@@ -337,6 +371,9 @@ impl ScrollHandle {
     #[track_caller]
     pub fn reset(&self) {
         self.used();
+        if self.reject_owned_write("ScrollHandle::reset") {
+            return;
+        }
         let signals = self.write(|s| {
             Self::jumped(s);
             s.pos = (0, 0);
@@ -389,7 +426,7 @@ impl ScrollHandle {
     /// and a program asking for a place gets that place. Late requests
     /// after the scroller unmounts or its window closes are ignored.
     pub fn scroll_to(&self, offset: (f32, f32)) {
-        if self.accepts_scroll_write() {
+        if self.accepts_scroll_write() && !self.reject_owned_write("ScrollHandle::scroll_to") {
             self.put(offset, Move::Jump);
         }
     }
@@ -400,7 +437,7 @@ impl ScrollHandle {
     /// the target and reduced motion uses [`Self::scroll_to`].
     /// Before the first layout the request jumps. Late requests are ignored.
     pub fn glide_to(&self, offset: (f32, f32)) {
-        if !self.accepts_scroll_write() {
+        if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::glide_to") {
             return;
         }
         let mounted = self.read(|s| s.laid.as_ref().map(|l| (s.window, l.id))).flatten();
@@ -428,6 +465,24 @@ impl ScrollHandle {
         self.read(|s| (s.attachment != Attachment::Unmounted).then_some(s.window))
             .flatten()
             .is_some_and(crate::focus::accepts_scroll_writes)
+    }
+
+    pub(crate) fn set_owner(&self, owner: impl ScrollOwner + 'static) {
+        let previous = self.write(|s| s.owner.replace(Rc::new(owner)));
+        drop(previous);
+    }
+
+    pub(crate) fn owner(&self) -> Option<Rc<dyn ScrollOwner>> {
+        self.read(|s| s.owner.clone()).flatten()
+    }
+
+    fn reject_owned_write(&self, writer: &'static str) -> bool {
+        if self.read(|s| s.owner.is_some()) != Some(true) {
+            return false;
+        }
+        eprintln!("gui: {writer} tried to write a scroll offset owned by a virtual list");
+        crate::field::fault("scroll-owner-write", writer, "scroll");
+        true
     }
 
     /// The frame stopped carrying this handle at `key`. A handle can
