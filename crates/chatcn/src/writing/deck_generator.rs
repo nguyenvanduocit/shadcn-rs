@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use gui::component::{dynamic_view, each, once, show};
+use gui::list::{ListRow, ListState, virtual_each};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{
@@ -22,7 +23,7 @@ use gui::{
 };
 use shadcn::{ButtonSize, ButtonVariant, ShimmerExt, button};
 
-use super::parts::{Latest, col, glyph, plural, row};
+use super::parts::{Latest, Win, at, col, glyph, plural, row, rows};
 use crate::evals::scores_parts::OnePress;
 use crate::motion;
 use crate::theme::{ChatcnHandle, use_chatcn};
@@ -861,6 +862,8 @@ struct Cx {
     selected: once::UseModel<Option<String>>,
     /// Whether the last pick came from a key, so focus follows it.
     by_key: Signal<bool>,
+    /// The outline's window.
+    outline_list: ListState,
 }
 
 impl Cx {
@@ -922,13 +925,17 @@ fn outline(cx: Cx) -> gui::Div {
         .padding(8.0)
         .border_right(1.0)
         .border_color(move || c.get().border)
-        .child(each(
-            move || data.with(|p| p.outline.clone()),
-            |o: &DeckOutlineItem| o.id.clone(),
-            move |r| {
+        // Windowed: a long outline mounts the lines near the viewport.
+        .child(virtual_each(
+            &cx.outline_list,
+            move || rows(data.with(|p| p.outline.len())),
+            move |n| data.with(|p| p.outline.get(at(n)).map_or(n, |o| gui::key_of(&o.id))),
+            move |lr: ListRow| {
+                let r = Win::new(move || data.with(|p| p.outline.get(at(lr.index())).cloned().unwrap_or_default()));
                 let i = Interaction::new();
-                let id = r.key();
+                let id = r.item_untracked().id;
                 let id2 = id.clone();
+                let go_id = id.clone();
                 let slot = Computed::new(move || data.with(|p| slot_of(p, &id)));
                 let on = Computed::new(move || current.with(|cur| cur.as_deref() == Some(id2.as_str())));
                 row(10.0)
@@ -960,7 +967,7 @@ fn outline(cx: Cx) -> gui::Div {
                         _ => c.get().fg_muted,
                     })
                     .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-                    .on_click(move |_| cx.go(r.key(), false))
+                    .on_click(move |_| cx.go(go_id.clone(), false))
                     .child(show(
                         move || slot.get() == Slot::Drafting,
                         move || {
@@ -983,7 +990,7 @@ fn outline(cx: Cx) -> gui::Div {
                                 shadcn::spinner().size(12.0).aria_hidden(true).into_element()
                             }
                             Slot::Failed => glyph(gui::Icon::CircleAlert, 12.0).into_element(),
-                            _ => text_bound(move || r.index().saturating_add(1).to_string())
+                            _ => text_bound(move || lr.index().saturating_add(1).to_string())
                                 .aria_hidden(true)
                                 .width(16.0)
                                 .font_family(move || c.mono())
@@ -1000,8 +1007,64 @@ fn outline(cx: Cx) -> gui::Div {
         ))
 }
 
+/// The tallest the outline's window grows before it scrolls.
+const OUTLINE_HEIGHT: f32 = 520.0;
+
+/// Slots built either side of the current one before the strip is first laid out.
+const BEFORE_LAYOUT: usize = 8;
+
 fn filmstrip(cx: Cx) -> gui::Div {
     let Cx { c, data, current, .. } = cx;
+    // Every slot is a light box; its slide is built only while the slot lies within a viewport of the strip's view,
+    // so a deck of hundreds of slides builds a few dozen. gui's list window has no horizontal axis (issue 576), so
+    // the strip reads its own scroll layout, as the action filmstrip does.
+    let scroll = gui::ScrollHandle::new();
+    let at_now = move || {
+        let cur = current.get();
+        data.with(|p| cur.and_then(|c| p.index_of(&c)).unwrap_or(0))
+    };
+    // Two ranges: the slots near the strip's view, and those around the current slot (which is scrolled to).
+    let near = Computed::new(move || {
+        let cur = at_now();
+        let around = (cur.saturating_sub(BEFORE_LAYOUT), cur.saturating_add(BEFORE_LAYOUT));
+        let Some(l) = scroll.layout() else {
+            return (around, around);
+        };
+        let view = l.bounds.width.max(1.0);
+        let (from, to) = (l.offset.0 - view, l.offset.0 + view * 2.0);
+        let inside = |b: &gui::Bounds| b.x + b.width >= from && b.x <= to;
+        match (
+            l.children.iter().position(|ch| inside(&ch.bounds)),
+            l.children.iter().rposition(|ch| inside(&ch.bounds)),
+        ) {
+            (Some(a), Some(b)) => ((a, b), around),
+            _ => (around, around),
+        }
+    });
+    let in_view = move |i: usize| near.with(|((a, b), (c, d))| (*a..=*b).contains(&i) || (*c..=*d).contains(&i));
+    // The current slot is scrolled into view when it changes (not when you scroll the strip yourself).
+    let reveal = Signal::new(true);
+    gui::watch(move || current.get(), move |_, _| reveal.set(true));
+    scroll.on_layout(move |l| {
+        if !reveal.get_untracked() {
+            return false;
+        }
+        reveal.set(false);
+        let i = data.with_untracked(|p| current.get_untracked().and_then(|c| p.index_of(&c)).unwrap_or(0));
+        let Some(b) = l.children.get(i).map(|ch| ch.bounds) else {
+            return false;
+        };
+        let (view, off) = (l.bounds.width, l.offset.0);
+        let to = if b.x < off {
+            b.x
+        } else if b.x + b.width > off + view {
+            b.x + b.width - view
+        } else {
+            return false;
+        };
+        scroll.scroll_to((to.max(0.0), l.offset.1));
+        true
+    });
     let keys = move |e: &gui::KeyEvent| {
         let ids: Vec<String> = data.with_untracked(|p| p.outline.iter().map(|o| o.id.clone()).collect());
         let at = current
@@ -1031,6 +1094,7 @@ fn filmstrip(cx: Cx) -> gui::Div {
         .aria_orientation(gui::style::Axis::Horizontal)
         .align_items(Align::Start)
         .overflow_x(Overflow::Scroll)
+        .track_scroll(&scroll)
         .scrollbar_hidden(true)
         .padding_y(2.0)
         .child(each(
@@ -1042,7 +1106,7 @@ fn filmstrip(cx: Cx) -> gui::Div {
                 let id = r.key();
                 let (id2, id3) = (id.clone(), id.clone());
                 let on = Computed::new(move || current.with(|cur| cur.as_deref() == Some(id.as_str())));
-                let ready = Computed::new(move || data.with(|p| p.slides.contains_key(&id2)));
+                let ready = Computed::new(move || data.with(|p| p.slides.contains_key(&id2)) && in_view(r.index()));
                 let slot = Computed::new(move || data.with(|p| slot_of(p, &id3)));
                 // A key pick moves focus with it; a click or the drafting stage never steals it.
                 gui::watch(
@@ -1270,6 +1334,11 @@ impl IntoElement for DeckGenerator {
                 current,
                 selected,
                 by_key: Signal::new(false),
+                outline_list: {
+                    let l = ListState::new(36.0);
+                    l.fit_rows(Some(OUTLINE_HEIGHT));
+                    l
+                },
             };
             let current_slot = Computed::new(move || {
                 let id = current.get();
@@ -1468,6 +1537,17 @@ impl IntoElement for DeckGenerator {
                                                             .background(move || c.get().fg)
                                                     },
                                                 )),
+                                        )
+                                        .child(
+                                            // An app that drops the job never answers: Cancel retires it.
+                                            button(ButtonVariant::Ghost, ButtonSize::Sm)
+                                                .child(text("Cancel"))
+                                                .into_div()
+                                                .named("deck-generator-export-cancel")
+                                                .on_click(move |_| {
+                                                    ticket.update(|t| *t = t.wrapping_add(1));
+                                                    export.set(ExportState::Idle);
+                                                }),
                                         )
                                         .into_element()
                                 }

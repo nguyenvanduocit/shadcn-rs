@@ -148,7 +148,11 @@ fn doc_chat_split_reads_only_while_disabled_and_each_retry_reaches_the_app() {
     assert_eq!(with_role(&mut s, "Alert").len(), 1);
     click(&mut s, "doc-chat-split-retry");
     click(&mut s, "doc-chat-split-retry");
-    assert_eq!(retried.get(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        retried.get(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
 }
 
 // --- deck generator ----------------------------------------------------------------------------------------------
@@ -484,7 +488,10 @@ fn deck_generator_cancels_an_export_the_app_never_answers() {
     assert!(!shows(&s, "Exporting PDF"), "Cancel retires the job");
     let dropped = jobs.borrow().first().copied().expect("job");
     act(&mut s, || dropped.resolve(DeckExportFile::new("late.pdf")));
-    assert!(!texts(&s).join(" ").contains("late.pdf"), "a cancelled job's answer is ignored");
+    assert!(
+        !texts(&s).join(" ").contains("late.pdf"),
+        "a cancelled job's answer is ignored"
+    );
     click(&mut s, "deck-generator-export");
     assert_eq!(jobs.borrow().len(), 2, "Export works again");
 }

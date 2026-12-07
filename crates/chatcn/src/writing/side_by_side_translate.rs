@@ -13,7 +13,7 @@
 use gui::component::{dynamic_view, each, once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
-use gui::{Bind, Callback, Computed, Element, Role, div, span, text, text_bound};
+use gui::{Bind, Callback, Computed, Element, Role, div, span, text, text_bound, text_spans};
 use shadcn::{ButtonSize, ButtonVariant, button};
 
 use super::parts::{Latest, col, glyph, plural, row};
@@ -175,73 +175,40 @@ impl Cx {
     }
 }
 
-/// A side's paragraph: its sentences as prose, each lit with its pair. The source side puts a focus stop before
-/// each sentence.
-fn side(cx: Cx, pairs: &[TranslatePair], source: bool, dir: Direction) -> Element {
+/// A side's paragraph: its sentences as prose in one bound paragraph, each lit with its pair, so a translation that
+/// streams in rebinds the words and mounts nothing.
+fn side(cx: Cx, pairs: impl Fn() -> Vec<TranslatePair> + Copy + 'static, source: bool, dir: Direction) -> gui::Div {
     let c = cx.c;
-    let mut para = text("");
-    for (n, p) in pairs.iter().enumerate() {
-        if n > 0 {
-            para = para.span(span(" "));
-        }
-        let id = p.id.clone();
-        let on = move || cx.lit.with(|a| a.as_deref() == Some(id.as_str()));
-        let any = move || cx.lit.with(Option::is_some);
-        if source {
-            let id = p.id.clone();
-            let i = Interaction::new();
-            let _seen = gui::watch(
-                move || i.focused(),
-                move |f, _| {
-                    if *f {
-                        cx.light(&id);
-                    }
-                },
-            );
-            let mut stop = div()
-                .named("side-by-side-translate-sentence")
-                .role(Role::Mark)
-                .interaction(i)
-                .focusable()
-                .inline(true)
-                .width(1.0)
-                .height(14.0)
-                .aria_label(Some(p.source.clone()));
-            if let Some(t) = &p.target {
-                stop = stop.aria_description(t.clone());
+    let para = text_spans(move || {
+        let lit = cx.lit.get();
+        let t = c.get();
+        let mut out = Vec::new();
+        for (n, p) in pairs().into_iter().enumerate() {
+            if n > 0 {
+                out.push(span(" "));
             }
-            para = para.child(stop);
-        }
-        let words = if source {
-            Some(p.source.clone())
-        } else {
-            p.target.clone()
-        };
-        let click_id = p.id.clone();
-        para = match words {
-            Some(w) => {
-                let (on2, any2) = (on.clone(), any);
-                para.span(
+            let on = lit.as_deref() == Some(p.id.as_str());
+            let words = if source {
+                Some(p.source.clone())
+            } else {
+                p.target.clone()
+            };
+            out.push(match words {
+                Some(w) => {
+                    let id = p.id;
                     span(w)
-                        .text_color(move || {
-                            if any2() && !on2() {
-                                c.get().fg_subtle
-                            } else {
-                                c.get().fg
-                            }
-                        })
-                        .background(move || on().then(|| c.get().accent.opacity(0.18)))
+                        .text_color(if lit.is_some() && !on { t.fg_subtle } else { t.fg })
+                        .background(on.then(|| t.accent.opacity(0.18)))
                         .radius(3.0)
-                        .on_click(move |_| cx.light(&click_id)),
-                )
-            }
-            // A sentence still on its way holds its place.
-            None => para.span(
-                span("\u{a0}".repeat(p.source.chars().count().clamp(8, 80) / 2)).background(move || c.get().fill),
-            ),
-        };
-    }
-    para.named(if source {
+                        .on_click(move |_| cx.light(&id))
+                }
+                // A sentence still on its way holds its place.
+                None => span("\u{a0}".repeat(p.source.chars().count().clamp(8, 80) / 2)).background(Some(t.fill)),
+            });
+        }
+        out
+    })
+    .named(if source {
         "side-by-side-translate-source"
     } else {
         "side-by-side-translate-target"
@@ -249,8 +216,44 @@ fn side(cx: Cx, pairs: &[TranslatePair], source: bool, dir: Direction) -> Elemen
     .direction(dir)
     .text_size(14.0)
     .line_height(LineHeight::Px(25.0))
-    .min_width(0.0)
-    .into_element()
+    .min_width(0.0);
+    let mut side = div().position(Position::Relative).min_width(0.0).child(para);
+    if source {
+        // One focus stop per sentence, keyed by its id outside the text, so focus survives the text rebinding.
+        side = side.child(
+            div()
+                .position(Position::Absolute)
+                .left(0.0)
+                .top(0.0)
+                .width(1.0)
+                .child(each(
+                    pairs,
+                    |p: &TranslatePair| p.id.clone(),
+                    move |r| {
+                        let i = Interaction::new();
+                        let id = r.key();
+                        let _seen = gui::watch(
+                            move || i.focused(),
+                            move |f, _| {
+                                if *f {
+                                    cx.light(&id);
+                                }
+                            },
+                        );
+                        div()
+                            .named("side-by-side-translate-sentence")
+                            .role(Role::Mark)
+                            .interaction(i)
+                            .focusable()
+                            .width(1.0)
+                            .height(1.0)
+                            .aria_label(move || Some(r.with_item(|p| p.source.clone())))
+                            .aria_description(move || r.with_item(|p| p.target.clone()).unwrap_or_default())
+                    },
+                )),
+        );
+    }
+    side
 }
 
 impl IntoElement for SideBySideTranslate {
@@ -357,13 +360,19 @@ impl IntoElement for SideBySideTranslate {
                         .grid_columns(vec![gui::style::Track::Fr(1.0); 2])
                         .column_gap(36.0)
                         .align_items(Align::Start)
+                        // Keyed only on the writing direction, which changes with the language, never with a
+                        // streamed sentence.
                         .child(dynamic_view(
-                            move || (row.with_item(Clone::clone), data.with(|p| p.from.dir)),
-                            move |(pairs, dir)| side(cx, pairs, true, *dir),
+                            move || data.with(|p| p.from.dir),
+                            move |dir: &Direction| {
+                                side(cx, move || row.with_item(Clone::clone), true, *dir).into_element()
+                            },
                         ))
                         .child(dynamic_view(
-                            move || (row.with_item(Clone::clone), data.with(|p| p.to.dir)),
-                            move |(pairs, dir)| side(cx, pairs, false, *dir),
+                            move || data.with(|p| p.to.dir),
+                            move |dir: &Direction| {
+                                side(cx, move || row.with_item(Clone::clone), false, *dir).into_element()
+                            },
                         ))
                 },
             ));

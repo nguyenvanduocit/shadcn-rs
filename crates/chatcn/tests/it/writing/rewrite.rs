@@ -18,6 +18,27 @@ fn levels() -> Vec<SummaryLevel> {
 }
 
 #[test]
+fn summary_length_shows_two_equal_paragraphs_as_two() {
+    let (mut s, _) = rig(640, 400, (), |_| {
+        summary_length(SummaryLengthProps::new(vec![
+            SummaryLevel::new("tldr", "TL;DR").text("One line."),
+            SummaryLevel::new("brief", "Brief").text("Same words.\n\nSame words.\n\nLast one."),
+        ]))
+    });
+    click(&mut s, "summary-length-stop");
+    // The swap's own frame, so its report is read before a settle drains it.
+    s.press(NamedKey::ArrowRight, gui::Modifiers::default());
+    let swap = s.frame("swap").expect("a frame");
+    s.settle().expect("settled");
+    assert_eq!(count(&s, "summary-length-paragraph"), 3, "equal paragraphs both show");
+    assert!(
+        swap.duplicate_keys.is_empty(),
+        "equal paragraphs do not share a key: {:?}",
+        swap.duplicate_keys
+    );
+}
+
+#[test]
 fn summary_length_swaps_the_text_by_key_and_moves_focus_with_the_choice() {
     let heard: Log<String> = Log::default();
     let log = heard.clone();
@@ -234,7 +255,11 @@ fn tone_controls_retry_reaches_the_app_each_press_even_when_it_fails_the_same_wa
     assert!(shows(&s, "Cut off at the limit."));
     click(&mut s, "tone-controls-retry");
     click(&mut s, "tone-controls-retry");
-    assert_eq!(asked.borrow().len(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        asked.borrow().len(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
     let set = |r: &mut Vec<(ToneValue, ToneRewrite)>, w: ToneRewrite| {
         if let Some(x) = r.iter_mut().find(|(k, _)| *k == ToneValue::new(2, 1)) {
             x.1 = w;

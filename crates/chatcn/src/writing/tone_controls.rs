@@ -52,10 +52,6 @@ impl ToneValue {
             length: lengths.saturating_sub(1) / 2,
         }
     }
-
-    fn key(self) -> String {
-        format!("{}:{}", self.tone, self.length)
-    }
 }
 
 /// The preview at one point.

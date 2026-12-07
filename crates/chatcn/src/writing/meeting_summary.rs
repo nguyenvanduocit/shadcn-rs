@@ -15,9 +15,9 @@ use gui::{Callback, Computed, Element, Role, Signal, div, text, text_bound};
 use shadcn::{ButtonSize, ButtonVariant, ShimmerExt, button};
 
 use super::parts::{Latest, col, glyph, row};
-use crate::evals::scores_parts::OnePress;
 use crate::computer_use::clock_text;
 use crate::conversation::{CaretStatus, StreamingCaretProps, streaming_caret};
+use crate::evals::scores_parts::OnePress;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
 /// A decision the meeting made.

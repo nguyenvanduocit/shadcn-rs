@@ -22,8 +22,8 @@ use gui::{
 use shadcn::{ButtonSize, ButtonVariant, button};
 
 use super::parts::{Latest, col, glyph, plural, row};
-use crate::evals::scores_parts::OnePress;
 use crate::conversation::parts::announcer;
+use crate::evals::scores_parts::OnePress;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
 /// What a change does.
@@ -223,7 +223,26 @@ impl SuggestDecisions {
     /// Where `change` stands.
     #[must_use]
     pub fn get(&self, change: &SuggestedChange) -> Decision {
-        self.by_id.get(&change.id).map_or(Decision::Pending, |(d, _)| *d)
+        match self.by_id.get(&change.id) {
+            Some((d, seen)) if *seen == Reviewed::of(change) => *d,
+            _ => Decision::Pending,
+        }
+    }
+
+    /// Whether a decision was made about words `changes` no longer hold under the same id.
+    fn has_stale(&self, changes: &[SuggestedChange]) -> bool {
+        changes
+            .iter()
+            .any(|c| self.by_id.get(&c.id).is_some_and(|(_, seen)| *seen != Reviewed::of(c)))
+    }
+
+    /// Forget the decisions made about words that have since been revised.
+    fn drop_stale(&mut self, changes: &[SuggestedChange]) {
+        for c in changes {
+            if self.by_id.get(&c.id).is_some_and(|(_, seen)| *seen != Reviewed::of(c)) {
+                self.by_id.remove(&c.id);
+            }
+        }
     }
 
     /// Whether nothing is decided.
@@ -425,6 +444,10 @@ impl Cx {
             return;
         }
         let next = move_on.then(|| self.neighbour(id, true)).flatten();
+        if !move_on && self.active.get_untracked().as_deref() == Some(id) {
+            // A decision from the bar pins the bar to that change, so its Undo names and undoes it.
+            self.pick(Some(id.to_owned()));
+        }
         if let Some(f) = self.decide.get_untracked() {
             f.call((id.to_owned(), d));
         }
@@ -665,6 +688,15 @@ impl IntoElement for SuggestChanges {
             let asked = once::use_model(active);
             let decided = Computed::new(move || decisions.get().unwrap_or_default());
             let changes = Computed::new(move || data.with(SuggestChangesProps::changes));
+            // A change revised under its id reads as pending at once; the model forgets the old decision too.
+            gui::watch(
+                move || changes.get(),
+                move |now, _| {
+                    if decided.with_untracked(|d| d.has_stale(now)) {
+                        decisions.update(|m| m.drop_stale(now));
+                    }
+                },
+            );
             let active = Computed::new(move || {
                 let want = asked.get().flatten();
                 changes.with(|all| {
@@ -708,13 +740,7 @@ impl IntoElement for SuggestChanges {
             };
             let disabled = move || data.with(|p| p.disabled);
             let pending = move || {
-                changes.with(|all| {
-                    decided.with(|d| {
-                        all.iter()
-                            .filter(|c| d.get(c) == Decision::Pending)
-                            .count()
-                    })
-                })
+                changes.with(|all| decided.with(|d| all.iter().filter(|c| d.get(c) == Decision::Pending).count()))
             };
             let all_to = move |d: Decision| {
                 if disabled() {

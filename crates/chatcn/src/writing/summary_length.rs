@@ -342,13 +342,15 @@ impl IntoElement for SummaryLength {
                                     .split("\n\n")
                                     .map(str::trim)
                                     .filter(|p| !p.is_empty())
-                                    .map(str::to_owned)
+                                    .enumerate()
+                                    .map(|(n, p)| (n, p.to_owned()))
                                     .collect::<Vec<_>>()
                             })
                         },
-                        |p: &String| p.clone(),
+                        // Keyed by place: two equal paragraphs are two rows, and a swap rebinds their words.
+                        |p: &(usize, String)| p.0.to_string(),
                         move |row| {
-                            text_bound(move || row.with_item(Clone::clone))
+                            text_bound(move || row.with_item(|p| p.1.clone()))
                                 .named("summary-length-paragraph")
                                 .text_size(14.0)
                                 .line_height(LineHeight::Px(24.0))

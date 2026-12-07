@@ -121,7 +121,11 @@ fn meeting_summary_keeps_a_partial_summary_under_an_error_and_each_retry_reaches
     assert!(shows(&s, "Ship it"), "what arrived stays");
     click(&mut s, "meeting-summary-retry");
     click(&mut s, "meeting-summary-retry");
-    assert_eq!(asked.borrow().len(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        asked.borrow().len(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
 }
 
 #[test]
@@ -268,7 +272,11 @@ fn enhanced_notes_keeps_your_notes_under_an_error_and_shows_the_caret_while_enha
     assert_eq!(count(&s, "enhanced-notes-line"), 2);
     click(&mut s, "enhanced-notes-retry");
     click(&mut s, "enhanced-notes-retry");
-    assert_eq!(asked.get(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        asked.get(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
     act(&mut s, || status.set(NotesStatus::Enhancing));
     assert_eq!(count(&s, "streaming-caret"), 1);
 }

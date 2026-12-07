@@ -22,10 +22,10 @@ use gui::{Bind, Callback, Computed, Element, NamedKey, Role, Signal, TextField, 
 use shadcn::{ButtonSize, ButtonVariant, button};
 
 use super::parts::{Latest, Win, at, col, glyph, row, rows};
-use crate::evals::scores_parts::OnePress;
 use crate::composer::{PromptInputProps, SendStatus, prompt_input};
 use crate::conversation::parts::announcer;
 use crate::conversation::{CaretStatus, StreamingCaretProps, streaming_caret};
+use crate::evals::scores_parts::OnePress;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
 /// What a document block is.

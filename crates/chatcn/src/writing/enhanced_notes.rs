@@ -15,9 +15,9 @@ use gui::{Bind, Callback, Computed, Element, NamedKey, Role, TextField, Toggled,
 use shadcn::{ButtonSize, ButtonVariant, ShimmerExt, button};
 
 use super::parts::{Latest, col, glyph, row};
-use crate::evals::scores_parts::OnePress;
 use crate::computer_use::clock_text;
 use crate::conversation::{CaretStatus, StreamingCaretProps, streaming_caret};
+use crate::evals::scores_parts::OnePress;
 use crate::theme::{ChatcnHandle, use_chatcn};
 
 /// Who wrote a line.

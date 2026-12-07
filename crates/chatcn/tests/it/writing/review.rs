@@ -116,7 +116,11 @@ fn side_by_side_translate_keeps_translated_sentences_under_an_error_and_each_ret
     assert!(texts(&s).join(" ").contains("Two."), "translated sentences stay");
     click(&mut s, "side-by-side-translate-retry");
     click(&mut s, "side-by-side-translate-retry");
-    assert_eq!(asked.borrow().len(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        asked.borrow().len(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
 }
 
 #[test]
@@ -167,9 +171,11 @@ fn changes_of(blocks: &[SuggestBlock]) -> Vec<SuggestedChange> {
 
 fn decided(pairs: &[(&str, Decision)]) -> SuggestDecisions {
     let all = changes_of(&doc());
-    pairs.iter().fold(SuggestDecisions::new(), |d, (id, v)| match all.iter().find(|c| c.id == *id) {
-        Some(c) => d.with(c, *v),
-        None => d,
+    pairs.iter().fold(SuggestDecisions::new(), |d, (id, v)| {
+        match all.iter().find(|c| c.id == *id) {
+            Some(c) => d.with(c, *v),
+            None => d,
+        }
     })
 }
 
@@ -385,5 +391,9 @@ fn suggest_changes_keeps_changes_reviewable_under_an_error_and_each_retry_reache
     assert!(has(&s, "suggest-changes-accept"));
     click(&mut s, "suggest-changes-retry");
     click(&mut s, "suggest-changes-retry");
-    assert_eq!(asked.borrow().len(), 2, "the same error again: the next press still reaches the app");
+    assert_eq!(
+        asked.borrow().len(),
+        2,
+        "the same error again: the next press still reaches the app"
+    );
 }
