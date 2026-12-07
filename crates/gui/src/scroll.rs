@@ -15,7 +15,6 @@ use crate::element::ElementKey;
 use crate::engine::{ForkSlab, SlabId};
 use crate::focus::WindowId;
 use crate::geometry::{Bounds, NodeId};
-use crate::motion::SmoothScroll;
 use crate::style::Edges;
 
 /// A scroll container as last laid out.
@@ -114,7 +113,7 @@ struct State {
     laid: Option<Rc<ScrollLayout>>,
     window: WindowId,
     attachment: Attachment,
-    smooth: Option<SmoothScroll>,
+    glide: Option<Exact>,
     /// The reader scrolled it since the last [`ScrollHandle::take_wheeled`]
     /// (moved or held against an edge).
     wheeled: bool,
@@ -171,7 +170,7 @@ impl crate::engine::Parts for State {
             laid,
             window,
             attachment,
-            smooth,
+            glide,
             wheeled,
             wheels,
             added,
@@ -189,7 +188,7 @@ impl crate::engine::Parts for State {
         on_wheel.parts(out);
         // Data: nothing to drop.
         let _data = (
-            version, moved, pos, end, window, attachment, smooth, wheeled, wheels, added, generation, reach,
+            version, moved, pos, end, window, attachment, glide, wheeled, wheels, added, generation, reach,
         );
     }
 }
@@ -208,7 +207,7 @@ impl crate::engine::ForkClone for State {
             laid,
             window,
             attachment,
-            smooth,
+            glide,
             wheeled,
             wheels,
             added,
@@ -227,7 +226,7 @@ impl crate::engine::ForkClone for State {
             laid: laid.as_ref().map(Rc::clone),
             window: *window,
             attachment: *attachment,
-            smooth: *smooth,
+            glide: *glide,
             wheeled: *wheeled,
             wheels: *wheels,
             added: *added,
@@ -247,59 +246,8 @@ crate::engine::engine_local! {
     [Fork(log)] static HANDLES: RefCell<ForkSlab<State>> = RefCell::default();
 }
 
-pub(crate) type ActiveScrolls = BTreeMap<NodeId, ScrollHandle>;
-
-/// Advance the current window's programmatic offsets before layout, once
-/// per presentation timestamp. No registered runs means no layout work.
-pub(crate) fn tick_smooth() -> bool {
-    let now = crate::clock::frame_nanos();
-    let window = crate::focus::window_id();
-    let mut changed = smallvec::SmallVec::<[crate::Signal<u64>; 8]>::new();
-    let active = crate::focus::edit_smooth_scrolls(window, |runs| {
-        if runs.is_empty() {
-            return false;
-        }
-        let reduced = crate::untracked(crate::environment::reduced_motion);
-        runs.retain(|_, h| {
-            h.write(|s| {
-                let Some(run) = s.smooth else { return false };
-                let done = reduced || now >= run.end;
-                let pos = if done { run.target } else { run.sample(now) };
-                if pos != s.pos {
-                    s.pos = pos;
-                    changed.push(s.moved);
-                }
-                if done {
-                    s.smooth = None;
-                }
-                !done
-            })
-            .unwrap_or(false)
-        });
-        !runs.is_empty()
-    });
-    if active == Some(true) {
-        crate::clock::request_frame();
-    }
-    if changed.is_empty() {
-        return false;
-    }
-    crate::batch(|| {
-        for moved in changed {
-            moved.update(|m| *m = m.wrapping_add(1));
-        }
-    });
-    true
-}
-
-pub(crate) fn close_smooth() {
-    let window = crate::focus::window_id();
-    if let Some(runs) = crate::focus::edit_smooth_scrolls(window, std::mem::take) {
-        for h in runs.into_values() {
-            h.write(|s| s.smooth = None);
-        }
-    }
-}
+/// The pending request for each mount, with the first commit that sent it.
+pub(crate) type GlideRequests = BTreeMap<NodeId, (ScrollHandle, Option<u64>)>;
 
 /// Holds one scroll container's offset (see [`crate::Div::track_scroll`]):
 /// a `Copy` handle, owned by the scope it is made in (made outside any,
@@ -334,7 +282,7 @@ impl ScrollHandle {
             laid: None,
             window: crate::focus::window_id(),
             attachment: Attachment::New,
-            smooth: None,
+            glide: None,
             wheeled: false,
             wheels: 0,
             added: (0, 0),
@@ -355,11 +303,6 @@ impl ScrollHandle {
         // `try_with`: a holder may drop it as the thread's state is torn
         // down, when the state is gone already.
         if let Ok(Some(s)) = HANDLES.try_with(|h| h.with_mut(|h| h.remove(self.0))) {
-            if s.smooth.is_some()
-                && let Some(laid) = &s.laid
-            {
-                self.unregister_smooth(s.window, laid.id);
-            }
             s.version.dispose_quietly();
             s.moved.dispose_quietly();
         }
@@ -394,7 +337,6 @@ impl ScrollHandle {
     #[track_caller]
     pub fn reset(&self) {
         self.used();
-        self.cancel_smooth();
         let signals = self.write(|s| {
             Self::jumped(s);
             s.pos = (0, 0);
@@ -452,45 +394,34 @@ impl ScrollHandle {
         }
     }
 
-    /// Ease from the current offset to the target on the frame clock.
-    /// A new request replaces the running one, user scrolling takes over,
-    /// and a smaller scroll range clamps the target. With reduced motion,
-    /// or before the first layout, this jumps as [`Self::scroll_to`] does.
-    /// Late requests are ignored.
-    /// For an instant jump from an app's key handler, call [`Self::scroll_to`].
-    pub fn scroll_to_smooth(&self, offset: (f32, f32)) {
+    /// Glide from the offset currently shown to `offset` on the render
+    /// thread. A retarget preserves velocity. Reader scrolling on this
+    /// container takes over from the shown position. The scroll range bounds
+    /// the target and reduced motion uses [`Self::scroll_to`].
+    /// Before the first layout the request jumps. Late requests are ignored.
+    pub fn glide_to(&self, offset: (f32, f32)) {
         if !self.accepts_scroll_write() {
             return;
         }
-        self.cancel_smooth();
-        let next = self
-            .read(|s| {
-                let laid = s.laid.as_ref()?;
-                let from = motion::clamp2(Self::pos_now(s), laid.end);
-                let to = motion::clamp2(motion::units2(offset), laid.end);
-                (from != to).then_some((s.window, laid.id, from, to))
-            })
-            .flatten();
-        let Some((window, id, from, to)) = next.filter(|_| !crate::untracked(crate::environment::reduced_motion))
-        else {
+        let mounted = self.read(|s| s.laid.as_ref().map(|l| (s.window, l.id))).flatten();
+        let Some((window, id)) = mounted.filter(|_| !crate::untracked(crate::environment::reduced_motion)) else {
             self.put(offset, Move::Jump);
             return;
         };
-        let now = crate::clock::current_nanos();
-        let Some(replaced) = crate::focus::edit_smooth_scrolls(window, |runs| runs.insert(id, *self)) else {
+        if crate::focus::edit_glide_requests(window, |requests| requests.insert(id, (*self, None))).is_none() {
             return;
-        };
-        if let Some(other) = replaced.filter(|&h| h != *self) {
-            other.cancel_smooth();
         }
         self.write(|s| {
             Self::jumped(s);
-            s.pos = from;
             s.end = (false, false);
-            s.smooth = Some(SmoothScroll::new(from, to, now));
+            s.glide = Some(motion::units2(offset));
         });
         self.moved();
-        crate::clock::request_frame();
+    }
+
+    pub(crate) fn glide_request(self, id: NodeId) -> Option<(u64, Exact)> {
+        self.read(|s| (s.attachment == Attachment::Mounted(NodeKey::of(id))).then_some((s.generation, s.glide?)))
+            .flatten()
     }
 
     fn accepts_scroll_write(&self) -> bool {
@@ -503,27 +434,19 @@ impl ScrollHandle {
     /// already have been laid out in another mount in the same pass.
     pub(crate) fn unmounted(&self, key: NodeKey) {
         let window = crate::focus::window_id();
-        if self.read(|s| s.window == window && s.attachment == Attachment::Mounted(key)) == Some(true) {
-            self.cancel_smooth();
-            self.write(|s| s.attachment = Attachment::Unmounted);
-        }
-    }
-
-    fn unregister_smooth(&self, window: WindowId, id: NodeId) {
-        crate::focus::edit_smooth_scrolls(window, |runs| {
-            if runs.get(&id) == Some(self) {
-                runs.remove(&id);
+        self.write(|s| {
+            if s.window == window && s.attachment == Attachment::Mounted(key) {
+                s.glide = None;
+                s.attachment = Attachment::Unmounted;
             }
         });
     }
 
-    fn cancel_smooth(&self) {
-        let active = self
-            .read(|s| s.smooth.and(s.laid.as_ref()).map(|l| (s.window, l.id)))
-            .flatten();
-        if let Some((window, id)) = active {
-            self.write(|s| s.smooth = None);
-            self.unregister_smooth(window, id);
+    /// A UI-routed scroll takes over from the offset already pulled in.
+    fn interrupt_glide(&self) {
+        if self.read(|s| s.glide.is_some()) == Some(true) {
+            self.write(Self::jumped);
+            self.moved();
         }
     }
 
@@ -559,7 +482,6 @@ impl ScrollHandle {
         });
         if kind == Move::Jump {
             // The commit carries the new generation.
-            self.cancel_smooth();
             self.moved();
         }
     }
@@ -570,9 +492,6 @@ impl ScrollHandle {
     /// lands on the grid ([`motion::units`]): a jump to 0.1 px is a whole
     /// number of units, and motion from there is exact. Whether it wrote.
     fn put(&self, offset: (f32, f32), kind: Move) -> bool {
-        if kind == Move::Jump {
-            self.cancel_smooth();
-        }
         let pos = motion::units2(offset);
         let wrote = self.write(|s| {
             if s.pos == pos && kind == Move::Rebase {
@@ -597,6 +516,7 @@ impl ScrollHandle {
     /// measured from where it was, goes.
     fn jumped(s: &mut State) {
         s.reach = (0.0, 0.0);
+        s.glide = None;
         s.generation = s.generation.wrapping_add(1);
         s.added = (0, 0);
     }
@@ -618,12 +538,6 @@ impl ScrollHandle {
             if s.end.0 { end.0 } else { s.pos.0 },
             if s.end.1 { end.1 } else { s.pos.1 },
         )
-    }
-
-    /// Where the UI holds it now, as a write starts from: its end when held
-    /// there (the range last laid out), untracked.
-    pub(crate) fn offset_now(&self) -> (f32, f32) {
-        self.read(|s| motion::px2(Self::pos_now(s))).unwrap_or_default()
     }
 
     /// Move it by `delta` units ([`motion`]), the compositor's scroll the UI
@@ -667,7 +581,6 @@ impl ScrollHandle {
         if steps == 0 {
             return;
         }
-        self.cancel_smooth();
         let told = self
             .write(|s| {
                 s.wheeled = true;
@@ -685,7 +598,10 @@ impl ScrollHandle {
     /// shows an overlay scrollbar of the owner's own. A wheel against its
     /// edge places nothing again, so this is how the owner hears of it.
     pub(crate) fn on_wheel(&self, f: impl Fn() + 'static) {
-        let f: Wheeled = Rc::new(f);
+        let kept = crate::engine::Kept::new(crate::engine::Site::Wheel);
+        let f: Wheeled = Rc::new(move || {
+            let _called = kept.call(&f);
+        });
         let _was = self.write(|s| s.on_wheel.replace(f));
     }
 
@@ -804,21 +720,16 @@ impl ScrollHandle {
 
     pub(crate) fn laid_out(&self, layout: ScrollLayout) {
         let window = crate::focus::window_id();
-        if self
-            .read(|s| s.smooth.is_some() && (s.window != window || s.laid.as_ref().is_none_or(|l| l.id != layout.id)))
-            == Some(true)
-        {
-            self.cancel_smooth();
-        }
         let changed = self.write(|s| {
             // Exactly where the layout put it: the clamp of an exact place,
             // never its pixels read back (a list deep down would round).
-            if let Some(run) = &mut s.smooth {
-                run.reclamp(layout.pos, layout.pos != s.pos, layout.end, crate::clock::frame_nanos());
+            let attachment = Attachment::Mounted(NodeKey::of(layout.id));
+            if s.window != window || s.attachment != attachment {
+                s.glide = None;
             }
             s.pos = layout.pos;
             s.window = window;
-            s.attachment = Attachment::Mounted(NodeKey::of(layout.id));
+            s.attachment = attachment;
             if s.laid.as_deref() == Some(&layout) {
                 return None;
             }
@@ -840,9 +751,11 @@ impl ScrollHandle {
     /// against its edge: counted all the same, nothing written, nothing
     /// placed again): the reader's scroll, not a jump, so what the
     /// compositor moves by itself goes on.
-    pub(crate) fn wheel(&self, delta: Exact) {
+    pub(crate) fn wheel(&self, delta: Exact) -> bool {
+        self.interrupt_glide();
+        let moved = self.add(delta);
         self.wheeled(1);
-        self.add(delta);
+        moved
     }
 
     /// The reader scrolled it by `steps` wheel steps, each told once (the
@@ -909,12 +822,158 @@ mod tests {
         .expect("a scenario")
     }
 
-    fn smooth_step(s: &mut Scenario, ms: u64) {
-        s.at(std::time::Duration::from_millis(ms));
-        s.settle().expect("a frame");
+    fn glide_tick(s: &mut Scenario, ms: u64) {
+        let at = std::time::Duration::from_millis(ms);
+        s.at(at);
+        s.compositor_frame(crate::clock::Moment::nanos(at));
     }
 
-    fn smooth_list() -> (ScrollHandle, Signal<u32>, Scenario) {
+    fn request_glide(s: &mut Scenario, h: ScrollHandle, y: f32) {
+        s.act("glide", || h.glide_to((0.0, y)));
+        s.settle().expect("glide committed");
+    }
+
+    fn glide_commit_without_presenting(s: &mut Scenario, ms: u64) {
+        let at = std::time::Duration::from_millis(ms);
+        s.at(at);
+        s.parts().1.hold = true;
+        s.frame_for(crate::clock::Moment::nanos(at)).expect("commit built");
+        let (_, headless) = s.parts();
+        assert!(headless.release_undrawn(crate::clock::Moment::nanos(at)));
+        headless.hold = false;
+    }
+
+    #[test]
+    fn glide_r2_ignores_a_jump_that_never_presented() {
+        let (h, _, mut s) = glide_list();
+        s.act("jump", || h.scroll_to((0.0, 300.0)));
+        glide_commit_without_presenting(&mut s, 10);
+        s.parts().1.draw_observed(10_000_000_u64, false);
+        assert_eq!(shown_y(&s, h), 0.0);
+        request_glide(&mut s, h, 600.0);
+        assert_eq!(shown_y(&s, h), 0.0);
+    }
+
+    #[test]
+    fn glide_r2_back_to_back_retargets_keep_velocity() {
+        let (h, _, mut s) = glide_list();
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 79);
+        let before = shown_y(&s, h);
+        glide_tick(&mut s, 80);
+        let at = shown_y(&s, h);
+        s.act("first retarget", || h.glide_to((0.0, 400.0)));
+        glide_commit_without_presenting(&mut s, 80);
+        request_glide(&mut s, h, 10.0);
+        assert_eq!(shown_y(&s, h), at);
+        glide_tick(&mut s, 81);
+        let after = shown_y(&s, h);
+        assert!(
+            at > before && (after - 2.0 * at + before).abs() < 0.1,
+            "{before}, {at}, {after}"
+        );
+    }
+
+    #[test]
+    fn glide_r2_wheel_starts_where_its_stamp_showed() {
+        use crate::compositor::{WheelInput, WheelPhase, Wheeled};
+        for queued in [100_u64, 400] {
+            let (h, _, mut s) = glide_list();
+            request_glide(&mut s, h, 600.0);
+            glide_tick(&mut s, 80);
+            let old = shown_y(&s, h);
+            let seen = s.shown().seen();
+            glide_tick(&mut s, queued);
+            assert!(shown_y(&s, h) > old);
+            let wheel = s.compositor().wheel_input(WheelInput {
+                point: (50.0, 50.0),
+                delta: (0.0, 20.0),
+                time: 90_000_000,
+                precise: false,
+                phase: WheelPhase::None,
+                seen,
+            });
+            assert!(matches!(wheel, Wheeled::Scrolled));
+            glide_tick(&mut s, queued.saturating_add(10));
+            assert!(
+                (shown_y(&s, h) - old - 20.0).abs() < 0.002,
+                "queued {queued} ms, shown {}, input saw {old}",
+                shown_y(&s, h)
+            );
+            assert!(s.take_pull());
+            s.settle().expect("wheel committed");
+            assert!((h.offset().1 - old - 20.0).abs() < 0.002);
+        }
+    }
+
+    #[test]
+    fn glide_r2_panicking_scroll_handler_does_not_apply_the_pull_twice() {
+        let (h, _, mut s) = glide_list();
+        s.hover(50.0, 50.0);
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 80);
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let told = Rc::clone(&calls);
+        s.act("install scroll handler", || {
+            h.on_wheel(move || {
+                told.set(told.get() + 1);
+                if told.get() == 1 {
+                    panic!("scroll handler failed");
+                }
+            })
+        });
+        assert!(s.wheel(20.0));
+        let shown = shown_y(&s, h);
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.take_pull()));
+        assert!(panic.is_err());
+        s.settle().expect("commit after the callback fault");
+        assert_eq!(calls.get(), 1);
+        assert_eq!(shown_y(&s, h), shown);
+        glide_tick(&mut s, 700);
+        assert_eq!(shown_y(&s, h), shown);
+    }
+
+    #[test]
+    fn glide_r2_stationary_pointer_wakes_only_on_row_changes() {
+        let h = ScrollHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .size(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&h)
+                    .children((0..12_u64).map(|i| div().key(i).height(100.0).on_hover(|_| {})))
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("a scenario");
+        s.settle().expect("mounted");
+        s.compositor().timeline().point(Some((50.0, 50.0)));
+        request_glide(&mut s, h, 600.0);
+        let c = s.compositor();
+        let mut row = 0.0;
+        let mut wakes = 0;
+        for ms in (5..=400_u64).step_by(5) {
+            let at = ms.saturating_mul(1_000_000);
+            c.tick(at);
+            c.compose(at);
+            let drawn = c.presented();
+            let scroll = drawn.scroll.first().expect("scroll container");
+            let next = ((50.0 - scroll.applied.1) / 100.0).floor();
+            let wake = c.did_present() && c.timeline().tell();
+            assert_eq!(wake, next != row, "row {row} to {next} at {ms} ms");
+            if wake {
+                c.timeline().look();
+                wakes += 1;
+            }
+            row = next;
+        }
+        assert_eq!(wakes, 6);
+    }
+
+    fn glide_list() -> (ScrollHandle, Signal<u32>, Scenario) {
         let handle = ScrollHandle::new();
         let rows = Signal::new(100);
         let mut s = list(&handle, rows);
@@ -923,40 +982,121 @@ mod tests {
     }
 
     #[test]
-    fn smooth_scroll_retargets_from_the_shown_offset() {
-        let (h, _, mut s) = smooth_list();
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, 125);
-        let at = h.offset().1;
-        assert!(at > 0.0 && at < 600.0);
-        s.act("reverse", || h.scroll_to_smooth((0.0, 30.0)));
-        smooth_step(&mut s, 125);
-        assert_eq!(h.offset().1, at);
-        smooth_step(&mut s, 250);
-        assert!(h.offset().1 < at && h.offset().1 > 30.0);
-        smooth_step(&mut s, 375);
-        assert_eq!(h.offset().1, 30.0);
+    fn glide_display_ticks_move_without_ui_work() {
+        let (h, _, mut s) = glide_list();
+        s.act("start glide", || h.glide_to((0.0, 600.0)));
+        s.settle().expect("request committed");
+        let commit = s.pipeline_mut().committed();
+        let _ = s.take_reports();
+        for ms in [16, 80, 160, 320, 480] {
+            glide_tick(&mut s, ms);
+            if ms <= 320 && s.compositor_needs_ui() {
+                s.settle().expect("a UI wake during the glide");
+            }
+            if ms == 80 {
+                let y = shown_y(&s, h);
+                assert!(y > 0.0 && y < 600.0, "intermediate presented offset {y}");
+            }
+        }
+        let reports = s.take_reports();
+        let bindings = reports.iter().map(|r| r.bindings).sum::<u64>();
+        let ui_redraws = s.pipeline_mut().committed() - commit;
+        println!(
+            "GLIDE-MEASURE display ticks: frames {} bindings {bindings} ui_redraws {ui_redraws}",
+            reports.len()
+        );
+        assert_eq!((reports.len(), bindings, ui_redraws), (5, 0, 0));
+        assert_eq!(shown_y(&s, h), 600.0);
+        assert!(s.compositor_needs_ui(), "the endpoint is handed back once");
+        s.settle().expect("endpoint committed");
+        assert_eq!(h.offset().1, 600.0);
+        assert!(!s.compositor_needs_ui());
+    }
+
+    fn shown_y(s: &Scenario, handle: ScrollHandle) -> f32 {
+        let key = NodeKey::of(handle.layout().expect("laid out").id);
+        s.presented()
+            .scroll
+            .iter()
+            .find(|p| p.key == key)
+            .expect("presented")
+            .offset
+            .1
     }
 
     #[test]
-    fn smooth_scroll_gives_way_to_wheel_and_touch_drag() {
+    fn glide_keeps_velocity_on_reverse_retarget() {
+        let (h, _, mut s) = glide_list();
+        s.act("start", || h.glide_to((0.0, 600.0)));
+        s.settle().expect("request committed");
+        glide_tick(&mut s, 79);
+        let before = shown_y(&s, h);
+        glide_tick(&mut s, 80);
+        let at = shown_y(&s, h);
+        s.act("reverse", || h.glide_to((0.0, 10.0)));
+        s.settle().expect("retarget committed");
+        assert_eq!(shown_y(&s, h), at);
+        glide_tick(&mut s, 81);
+        let after = shown_y(&s, h);
+        assert!(
+            at > before && (after - 2.0 * at + before).abs() < 0.1,
+            "{before}, {at}, {after}"
+        );
+        glide_tick(&mut s, 600);
+        assert_eq!(shown_y(&s, h), 10.0);
+    }
+
+    #[test]
+    fn glide_ends_at_a_newly_unreachable_target() {
+        let (h, rows, mut s) = glide_list();
+        s.act("start", || h.glide_to((0.0, 1_000.0)));
+        s.settle().expect("request committed");
+        glide_tick(&mut s, 60);
+        assert!(shown_y(&s, h) < 500.0);
+        s.act("shrink", || rows.set(30));
+        s.settle().expect("shrink committed");
+        assert_eq!(shown_y(&s, h), 500.0);
+        s.act("grow", || rows.set(100));
+        s.settle().expect("growth committed");
+        glide_tick(&mut s, 700);
+        assert_eq!(shown_y(&s, h), 500.0);
+    }
+
+    #[test]
+    fn glide_retargets_from_the_latest_shown_offset() {
+        let (h, _, mut s) = glide_list();
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 100);
+        let original = shown_y(&s, h);
+        s.act("retarget", || h.glide_to((0.0, 30.0)));
+        // The compositor displays another frame before taking the commit.
+        glide_tick(&mut s, 125);
+        let shown = shown_y(&s, h);
+        assert!(shown > original);
+        s.settle().expect("retarget committed");
+        assert_eq!(shown_y(&s, h), shown);
+        glide_tick(&mut s, 700);
+        assert_eq!(shown_y(&s, h), 30.0);
+    }
+
+    #[test]
+    fn glide_gives_way_to_wheel_and_touch_drag() {
         use crate::events::{TouchEvent, TouchPhase};
         use crate::window::Input;
-        let (h, _, mut s) = smooth_list();
+        let (h, _, mut s) = glide_list();
         s.hover(50.0, 50.0);
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, 80);
-        let at = h.offset().1;
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 80);
+        let at = shown_y(&s, h);
         assert!(at > 0.0 && at < 600.0);
         assert!(s.wheel(20.0));
-        smooth_step(&mut s, 100);
-        assert_eq!(h.offset().1, at + 20.0);
-        smooth_step(&mut s, 500);
-        assert_eq!(h.offset().1, at + 20.0);
+        assert!((shown_y(&s, h) - at - 20.0).abs() < 0.002);
+        glide_tick(&mut s, 500);
+        assert!((shown_y(&s, h) - at - 20.0).abs() < 0.002);
 
-        s.act("start again", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, 580);
-        let at = h.offset().1;
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 580);
+        let at = shown_y(&s, h);
         for (phase, y) in [(TouchPhase::Started, 80.0), (TouchPhase::Moved, 20.0)] {
             s.send(Input::Touch(TouchEvent {
                 id: 1,
@@ -966,15 +1106,15 @@ mod tests {
                 y,
             }));
         }
-        smooth_step(&mut s, 600);
-        let dragged = h.offset().1;
-        assert!(dragged > at && dragged < 600.0);
-        smooth_step(&mut s, 900);
-        assert_eq!(h.offset().1, dragged);
+        s.settle().expect("drag committed");
+        let dragged = shown_y(&s, h);
+        assert!(dragged > at && dragged < 600.0, "at {at}, dragged {dragged}");
+        glide_tick(&mut s, 1_100);
+        assert_eq!(shown_y(&s, h), dragged);
     }
 
     #[test]
-    fn smooth_scroll_key_handler_can_take_over_instantly() {
+    fn glide_key_handler_jumps_and_ends_it() {
         let h = ScrollHandle::new();
         let mut s = Scenario::measuring(
             move || {
@@ -996,49 +1136,50 @@ mod tests {
         .expect("a scenario");
         s.settle().expect("mounted");
         s.click(50.0, 50.0);
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, 80);
-        assert!(h.offset().1 > 0.0 && h.offset().1 < 600.0);
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 80);
+        assert!(shown_y(&s, h) > 0.0 && shown_y(&s, h) < 600.0);
         s.press(crate::events::NamedKey::ArrowDown, crate::events::Modifiers::default());
-        smooth_step(&mut s, 80);
-        assert_eq!(h.offset().1, 40.0);
-        smooth_step(&mut s, 500);
-        assert_eq!(h.offset().1, 40.0);
+        s.settle().expect("jump committed");
+        assert_eq!(shown_y(&s, h), 40.0);
+        glide_tick(&mut s, 500);
+        assert_eq!(shown_y(&s, h), 40.0);
     }
 
     #[test]
-    fn smooth_scroll_late_writes_after_window_close_are_inert() {
+    fn glide_late_writes_after_window_close_are_inert() {
         late_scroll_after_close(80, false);
     }
 
     fn late_scroll_after_close(at_ms: u64, cold: bool) {
-        let (_, _, mut other) = smooth_list();
-        let (h, _, mut s) = smooth_list();
+        let (_, _, mut other) = glide_list();
+        let (h, _, mut s) = glide_list();
         if cold {
             other.check_cold(true);
             s.check_cold(true);
         }
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, at_ms);
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, at_ms);
+        assert!(s.take_pull());
         let shown = h.offset();
         s.pipeline_mut().close().expect("closed");
-        other.act("late smooth request", || h.scroll_to_smooth((0.0, 900.0)));
+        other.act("late smooth request", || h.glide_to((0.0, 900.0)));
         let after_smooth = h.offset();
         other.act("late instant request", || h.scroll_to((0.0, 750.0)));
         assert_eq!((after_smooth, h.offset()), (shown, shown));
         h.dispose();
         other.act("late writes after scope disposal", || {
-            h.scroll_to_smooth((0.0, 100.0));
+            h.glide_to((0.0, 100.0));
             h.scroll_to((0.0, 100.0));
         });
     }
 
     #[test]
-    fn smooth_scroll_stops_when_the_scroller_unmounts() {
-        unmount_during_smooth_scroll(80, 160, false);
+    fn glide_stops_when_the_scroller_unmounts() {
+        unmount_during_glide(80, 160, false);
     }
 
-    fn unmount_during_smooth_scroll(presented_ms: u64, unmount_ms: u64, cold: bool) {
+    fn unmount_during_glide(presented_ms: u64, unmount_ms: u64, cold: bool) {
         let h = ScrollHandle::new();
         let mounted = Signal::new(true);
         let mut s = Scenario::measuring(
@@ -1063,87 +1204,281 @@ mod tests {
             s.check_cold(true);
         }
         s.settle().expect("mounted");
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, presented_ms);
-        let at = h.offset().1;
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, presented_ms);
+        let at = shown_y(&s, h);
         assert!(at > 0.0 && at < 600.0);
         s.act("unmount", || mounted.set(false));
-        smooth_step(&mut s, unmount_ms);
+        s.at(std::time::Duration::from_millis(unmount_ms));
+        s.settle().expect("unmount committed");
         let unmounted = h.offset().1;
         s.act("late writes on detached scroller", || {
-            h.scroll_to_smooth((0.0, 900.0));
+            h.glide_to((0.0, 900.0));
             h.scroll_to((0.0, 750.0));
         });
         let after_requests = h.offset().1;
         s.act("remount", || mounted.set(true));
-        smooth_step(&mut s, 500);
+        s.settle().expect("remount committed");
+        glide_tick(&mut s, 500);
         assert_eq!((unmounted, after_requests, h.offset().1), (at, at, at));
         h.dispose();
     }
 
     #[test]
-    fn smooth_scroll_clamps_a_shrinking_target_without_reversing() {
-        let (h, rows, mut s) = smooth_list();
-        s.act("start", || h.scroll_to_smooth((0.0, 1_000.0)));
-        smooth_step(&mut s, 60);
-        let before = h.offset().1;
-        assert!(before > 0.0 && before < 500.0);
+    fn glide_keeps_running_when_its_target_remains_reachable() {
+        let (h, rows, mut s) = glide_list();
+        request_glide(&mut s, h, 400.0);
+        glide_tick(&mut s, 60);
+        let before = shown_y(&s, h);
         s.act("shrink", || rows.set(30));
-        smooth_step(&mut s, 60);
-        assert_eq!(h.offset().1, before);
-        smooth_step(&mut s, 120);
-        assert!(h.offset().1 >= before && h.offset().1 < 500.0);
-        s.act("grow again", || rows.set(100));
-        smooth_step(&mut s, 250);
-        assert_eq!(h.offset().1, 500.0, "growth does not restore the discarded target");
+        s.settle().expect("range shrink committed");
+        assert_eq!(shown_y(&s, h), before);
+        glide_tick(&mut s, 120);
+        assert!(shown_y(&s, h) > before && shown_y(&s, h) < 400.0);
+        glide_tick(&mut s, 600);
+        assert_eq!(shown_y(&s, h), 400.0);
     }
 
     #[test]
-    fn smooth_scroll_honors_reduced_motion_during_and_before_a_run() {
-        let (h, _, mut s) = smooth_list();
-        s.act("start", || h.scroll_to_smooth((0.0, 600.0)));
-        smooth_step(&mut s, 80);
-        assert!(h.offset().1 > 0.0 && h.offset().1 < 600.0);
+    fn glide_honors_reduced_motion_during_and_before_a_run() {
+        let (h, _, mut s) = glide_list();
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 80);
+        assert!(shown_y(&s, h) > 0.0 && shown_y(&s, h) < 600.0);
         s.act("reduce motion", || crate::environment::set_reduced_motion(true));
-        smooth_step(&mut s, 80);
-        assert_eq!(h.offset().1, 600.0);
-        s.act("instant", || h.scroll_to_smooth((0.0, 50.0)));
-        smooth_step(&mut s, 80);
+        s.settle().expect("reduced motion committed");
+        assert_eq!(shown_y(&s, h), 600.0);
+        request_glide(&mut s, h, 50.0);
+        assert_eq!(shown_y(&s, h), 50.0);
         assert_eq!(h.offset().1, 50.0);
+        s.act("restore motion", || crate::environment::set_reduced_motion(false));
     }
 
     #[test]
-    fn smooth_scroll_seeded_frames_match_the_position_referee() {
+    fn glide_wheel_callback_can_start_a_new_glide() {
+        let (h, _, mut s) = glide_list();
+        s.hover(50.0, 50.0);
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 90);
+        let shown = shown_y(&s, h);
+        h.on_wheel(move || {
+            assert!((h.offset().1 - shown - 20.0).abs() < 0.002);
+            h.glide_to((0.0, 450.0));
+        });
+        assert!(s.wheel(20.0));
+        s.settle().expect("wheel and its callback committed");
+        assert!((shown_y(&s, h) - shown - 20.0).abs() < 0.002);
+        glide_tick(&mut s, 200);
+        assert!(shown_y(&s, h) > shown + 20.0);
+        glide_tick(&mut s, 600);
+        assert_eq!(shown_y(&s, h), 450.0);
+    }
+
+    #[test]
+    fn glide_wheel_on_a_nested_scroller_leaves_its_ancestor_running() {
+        let outer = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .size(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&outer)
+                    .child(
+                        div()
+                            .size(100.0)
+                            .overflow_y(Overflow::Scroll)
+                            .track_scroll(&inner)
+                            .child(div().height(900.0)),
+                    )
+                    .child(div().height(2_000.0))
+            },
+            100,
+            100,
+            1.0,
+        )
+        .expect("a scenario");
+        s.settle().expect("mounted");
+        s.hover(50.0, 20.0);
+        s.act("glide both", || {
+            outer.glide_to((0.0, 200.0));
+            inner.glide_to((0.0, 500.0));
+        });
+        s.settle().expect("both requests committed");
+        glide_tick(&mut s, 40);
+        let inner_before = shown_y(&s, inner);
+        assert!(inner_before > 0.0);
+        assert!(s.wheel(20.0));
+        s.settle().expect("wheel committed");
+        assert!((shown_y(&s, inner) - inner_before - 20.0).abs() < 0.002);
+        glide_tick(&mut s, 600);
+        assert_eq!(shown_y(&s, outer), 200.0);
+        assert!((shown_y(&s, inner) - inner_before - 20.0).abs() < 0.002);
+    }
+
+    #[test]
+    fn glide_request_survives_an_aborted_commit() {
+        let (h, _, mut s) = glide_list();
+        s.act("glide", || h.glide_to((0.0, 600.0)));
+        s.frame_aborted().expect("request's first commit dropped");
+        s.settle().expect("full recommit");
+        glide_tick(&mut s, 600);
+        assert_eq!(shown_y(&s, h), 600.0);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn glide_midflight_fork_reads_the_ui_commit_and_leaves_the_curve_running() {
+        let (h, _, mut s) = glide_list();
+        request_glide(&mut s, h, 600.0);
+        glide_tick(&mut s, 80);
+        let before = shown_y(&s, h);
+        assert!(before > h.offset().1);
+        s.check_now();
+        assert_eq!(h.offset().1, 0.0);
+        assert_eq!(shown_y(&s, h), before);
+        glide_tick(&mut s, 160);
+        assert!(shown_y(&s, h) > before);
+        s.settle().expect("take the last shown offset");
+        assert_eq!(h.offset().1, shown_y(&s, h));
+        s.check_now();
+        glide_tick(&mut s, 500);
+        assert_eq!(shown_y(&s, h), 600.0);
+    }
+
+    #[test]
+    fn glide_seeded_frames_match_the_position_referee() {
+        // A cubic Bézier in pixels, evaluated with de Casteljau rather
+        // than the compositor's Hermite polynomial and integer account.
+        struct Curve {
+            p: [f64; 4],
+            start: u64,
+            seconds: f64,
+        }
+        impl Curve {
+            fn new(from: f64, to: f64, velocity: f64, start: u64) -> Self {
+                let seconds = ((to - from).abs().sqrt() / 60.0).clamp(0.08, 0.4);
+                Self {
+                    p: [from, from + velocity * seconds / 3.0, to, to],
+                    start,
+                    seconds,
+                }
+            }
+
+            fn at(&self, ns: u64) -> (f64, f64) {
+                let u = (crate::convert::u64_to_f64(ns - self.start) / 1e9 / self.seconds).min(1.0);
+                let lerp = |a: f64, b: f64| a * (1.0 - u) + b * u;
+                let a = lerp(self.p[0], self.p[1]);
+                let b = lerp(self.p[1], self.p[2]);
+                let c = lerp(self.p[2], self.p[3]);
+                let d = lerp(a, b);
+                let e = lerp(b, c);
+                (lerp(d, e), 3.0 * (e - d) / self.seconds)
+            }
+
+            fn speed(&self, ns: u64, end: f64) -> f64 {
+                let (at, velocity) = self.at(ns);
+                if (0.0..=end).contains(&at) { velocity } else { 0.0 }
+            }
+        }
         crate::testing::run_seeded(8, &[], |seed| {
             let mut rng = crate::random::seeded::Rng::new(seed);
-            let (h, _, mut s) = smooth_list();
-            s.check_cold(true);
-            let mut from = 0.0_f32;
-            let mut target = 0.0_f32;
-            let mut start = 0_u64;
-            let mut at = 0_u64;
-            for step in 0..24 {
-                if step % 3 == 0 {
-                    start = at;
-                    from = h.offset().1;
-                    target = f32::from(u16::try_from(rng.below(1300)).expect("in range"));
-                    s.act("retarget", || h.scroll_to_smooth((0.0, target)));
+            let (h, rows, mut s) = glide_list();
+            s.hover(50.0, 50.0);
+            let mut curve: Option<Curve> = None;
+            let mut end = 1900.0_f64;
+            let mut pos = 0.0_f64;
+            let mut ms = 0_u64;
+            for step in 0..28 {
+                ms += 1 + rng.below(150);
+                let at = std::time::Duration::from_millis(ms);
+                let mut ns = crate::clock::Moment::nanos(at);
+                if rng.below(3) == 0 {
+                    s.at(at);
+                    s.parts().1.draw_observed(ns, false);
+                } else {
+                    glide_tick(&mut s, ms);
+                    assert_eq!(s.presented().present_at, ns);
+                    if let Some(run) = &curve {
+                        let (sample, speed) = run.at(ns);
+                        pos = sample.clamp(0.0, end);
+                        if speed == 0.0 && sample == run.p[3] {
+                            curve = None;
+                        }
+                    }
                 }
-                at = at.saturating_add(1_u64.saturating_add(rng.below(180)));
-                smooth_step(&mut s, at);
-                let elapsed = u16::try_from(at.saturating_sub(start).min(250)).expect("in range");
-                let left = 1.0 - f32::from(elapsed) / 250.0;
-                let expected = target + (from - target) * left.powi(2);
-                let shown = h.layout().expect("laid out").offset.1;
-                assert!(
-                    (shown - expected).abs() < 0.01,
-                    "seed {seed} step {step}: {shown} != {expected}"
-                );
+                let check = |s: &Scenario, want: f64| {
+                    let shown = f64::from(shown_y(s, h));
+                    assert!(
+                        (shown - want).abs() < 0.01,
+                        "seed {seed} step {step}: {shown} != {want}"
+                    );
+                };
+                check(&s, pos);
+                match rng.below(6) {
+                    0 | 1 => {
+                        let mut velocity = curve.as_ref().map_or(0.0, |run| run.speed(ns, end));
+                        if rng.below(2) == 0 {
+                            let intermediate = f32::from(u16::try_from(rng.below(1500)).expect("intermediate target"));
+                            s.act("first retarget", || h.glide_to((0.0, intermediate)));
+                            glide_commit_without_presenting(&mut s, ms);
+                            let first = Curve::new(pos, f64::from(intermediate).min(end), velocity, ns);
+                            // Some retargets arrive before the first draw.
+                            // Others replace a curve already sampled by a
+                            // draw that failed to present.
+                            if rng.below(2) == 0 {
+                                s.parts().1.draw_observed(ns, false);
+                                ms += 1 + rng.below(40);
+                                let at = std::time::Duration::from_millis(ms);
+                                s.at(at);
+                                ns = crate::clock::Moment::nanos(at);
+                                velocity = first.speed(ns, end);
+                            }
+                            if pos == first.p[3] {
+                                velocity = 0.0;
+                            }
+                        }
+                        let want = f32::from(u16::try_from(rng.below(1500)).expect("target"));
+                        request_glide(&mut s, h, want);
+                        let to = f64::from(want).min(end);
+                        assert_eq!(s.presented().present_at, ns);
+                        curve = (pos != to).then(|| Curve::new(pos, to, velocity, ns));
+                    }
+                    2 => {
+                        s.wheel(17.0);
+                        pos = (pos + 17.0).min(end);
+                        curve = None;
+                        // The next action is ordered after this input. If
+                        // left in flight, ADR-0032 puts it on a later jump.
+                        s.take_pull();
+                    }
+                    3 => {
+                        let want = f32::from(u16::try_from(rng.below(1400)).expect("jump target"));
+                        s.act("jump", || h.scroll_to((0.0, want)));
+                        s.settle().expect("jump committed");
+                        pos = f64::from(want).min(end);
+                        curve = None;
+                    }
+                    4 => {
+                        let count = u16::try_from(6 + rng.below(96)).expect("content height");
+                        s.act("resize", || rows.set(u32::from(count)));
+                        s.settle().expect("resize committed");
+                        end = f64::from(count) * 20.0 - 100.0;
+                        if curve.as_ref().is_some_and(|run| run.p[3] > end) {
+                            pos = end;
+                            curve = None;
+                        } else {
+                            pos = curve.as_ref().map_or(pos, |run| run.at(ns).0).clamp(0.0, end);
+                        }
+                    }
+                    _ => {}
+                }
+                check(&s, pos);
             }
             h.dispose();
-            let presented = 30_u64.saturating_add(rng.below(80));
-            let unmount = presented.saturating_add(20).saturating_add(rng.below(70));
-            unmount_during_smooth_scroll(presented, unmount, true);
+            let presented = 30 + rng.below(80);
+            let unmount = presented + 20 + rng.below(70);
+            unmount_during_glide(presented, unmount, true);
             late_scroll_after_close(presented, true);
         });
     }
@@ -1213,7 +1548,7 @@ mod tests {
         s.frame("at 90").expect("a frame");
         let _ = h.take_added();
         assert!(h.add(motion::units2((0.0, 30.0))));
-        assert_eq!(h.offset_now(), (0.0, 100.0));
+        assert_eq!(h.offset(), (0.0, 100.0));
         assert_eq!(h.take_added(), (0.0, 10.0), "what moved it");
     }
 
@@ -1764,7 +2099,7 @@ mod tests {
         assert_eq!(h.generation(), 0, "the engine reads it quietly");
         assert!(format!("{h:?}").contains("None"), "and its Debug");
         h.scroll_to((0.0, 20.0));
-        h.scroll_to_smooth((0.0, 20.0));
+        h.glide_to((0.0, 20.0));
         let used = std::panic::catch_unwind(|| h.offset());
         let message = used
             .expect_err("loud")

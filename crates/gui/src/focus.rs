@@ -353,8 +353,8 @@ struct WindowWork {
     /// ended, once, as it closes, whatever still holds them (ADR-0034,
     /// S4). Held weakly: one already gone is let go as more are made.
     owned: Vec<std::rc::Weak<dyn WindowOwned>>,
-    /// Programmatic scrolls active on this window's frame clock.
-    smooth_scrolls: crate::scroll::ActiveScrolls,
+    /// Glide requests that a presented commit has not acknowledged.
+    glide_requests: crate::scroll::GlideRequests,
 }
 
 // A logged value (ADR-0034 S7, audited): `&WindowWork` changes nothing.
@@ -369,7 +369,7 @@ impl crate::engine::Parts for WindowWork {
             effects,
             owned,
             speech,
-            smooth_scrolls,
+            glide_requests,
         } = self;
         speech.parts(out);
         for e in effects {
@@ -379,12 +379,12 @@ impl crate::engine::Parts for WindowWork {
             crate::engine::whole(o, out);
         }
         crate::engine::whole(life, out);
-        crate::engine::whole(smooth_scrolls, out);
+        crate::engine::whole(glide_requests, out);
     }
 }
 impl crate::engine::sealed::Sealed for WindowWork {}
 impl crate::engine::ForkClone for WindowWork {
-    /// Copy the short work lists and active scroll index on a fork's
+    /// Copy the short work lists and pending glide requests on a fork's
     /// first write to the entry.
     fn fork_clone(&self) -> Self {
         self.clone()
@@ -445,11 +445,11 @@ fn window_work<R>(salt: u64, f: impl FnOnce(&mut WindowWork) -> R) -> Option<R> 
         .flatten()
 }
 
-pub(crate) fn edit_smooth_scrolls<R>(
+pub(crate) fn edit_glide_requests<R>(
     window: WindowId,
-    edit: impl FnOnce(&mut crate::scroll::ActiveScrolls) -> R,
+    edit: impl FnOnce(&mut crate::scroll::GlideRequests) -> R,
 ) -> Option<R> {
-    window_work(window.get(), |w| edit(&mut w.smooth_scrolls))
+    window_work(window.get(), |w| edit(&mut w.glide_requests))
 }
 
 pub(crate) fn accepts_scroll_writes(window: WindowId) -> bool {

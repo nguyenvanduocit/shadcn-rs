@@ -34,12 +34,15 @@ use foldhash::HashMap;
 
 use super::motion::{self, Exact, clamp2 as clamped};
 use super::outbox::{Moved, Outbox, ScrollerId};
-use super::{Compositing, ScrollDelta, ScrollNode};
+use super::{Accepted, Compositing, GlideRequest, Presented, ScrollDelta, ScrollNode};
 use crate::clock::{Moment, rate, span};
 
 /// A scroll container a wheel scrolls, by index in the scene's scrollers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WheelTarget(pub u32);
+pub(super) struct WheelTarget(pub u32, pub Option<ScrollStamp>);
+
+/// The time and exact position in the frame an input saw.
+pub(super) type ScrollStamp = (u64, Exact);
 
 /// How long past its last event a gesture is still predicted
 /// (Chromium's `kScrollPredictorMaxResampleTime`), seconds.
@@ -79,6 +82,94 @@ pub(super) fn visit() {
 #[cfg(test)]
 pub(super) fn visits() -> u64 {
     VISITS.with(std::cell::Cell::get)
+}
+
+/// A programmatic segment starts on the first presentation tick after
+/// the compositor takes its commit. Positions are exact scroll units and
+/// velocity is in scroll units per nanosecond.
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    from: Exact,
+    to: Exact,
+    start: Option<u64>,
+    duration: u64,
+    velocity: (f64, f64),
+}
+
+impl Glide {
+    fn new(from: Exact, to: Exact, velocity: (f64, f64)) -> Self {
+        let delta = motion::sub2(to, from);
+        let distance = crate::convert::u64_to_f64(delta.0.unsigned_abs().max(delta.1.unsigned_abs()))
+            / crate::convert::i64_to_f64(motion::PER_PX);
+        // Chromium's square-root distance rule, with an 80 ms floor for
+        // short moves and a 400 ms ceiling for long ones.
+        let duration = crate::convert::f64_to_i64((distance.sqrt() / 60.0).clamp(0.08, 0.4) * 1e9);
+        Self {
+            from,
+            to,
+            start: None,
+            duration: duration.unsigned_abs(),
+            velocity,
+        }
+    }
+
+    fn progress(self, at: u64) -> f64 {
+        if self.duration == 0 {
+            return 1.0;
+        }
+        let elapsed = self.start.map_or(0, |start| at.saturating_sub(start));
+        crate::convert::u64_to_f64(elapsed.min(self.duration)) / crate::convert::u64_to_f64(self.duration)
+    }
+
+    fn at(self, at: u64) -> Exact {
+        let u = self.progress(at);
+        if u >= 1.0 {
+            return self.to;
+        }
+        // Cubic Hermite: the ease-in-out has zero terminal velocity.
+        // Evaluate relative motion so a large base never rounds away a
+        // small displacement.
+        let blend = u * u * (3.0 - 2.0 * u);
+        let tangent = crate::convert::u64_to_f64(self.duration) * u * (1.0 - u).powi(2);
+        let axis = |from: i64, to: i64, velocity: f64| {
+            let delta = crate::convert::i64_to_f64(to.saturating_sub(from));
+            from.saturating_add(crate::convert::f64_to_i64((delta * blend + velocity * tangent).round()))
+        };
+        (
+            axis(self.from.0, self.to.0, self.velocity.0),
+            axis(self.from.1, self.to.1, self.velocity.1),
+        )
+    }
+
+    fn velocity_at(self, at: u64) -> (f64, f64) {
+        if self.duration == 0 {
+            return (0.0, 0.0);
+        }
+        let u = self.progress(at);
+        let blend = 6.0 * u * (1.0 - u) / crate::convert::u64_to_f64(self.duration);
+        let tangent = (1.0 - u) * (1.0 - 3.0 * u);
+        let delta = motion::sub2(self.to, self.from);
+        (
+            crate::convert::i64_to_f64(delta.0) * blend + self.velocity.0 * tangent,
+            crate::convert::i64_to_f64(delta.1) * blend + self.velocity.1 * tangent,
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Gliding {
+    generation: u64,
+    curve: Glide,
+    /// The last sample actually displayed, including its exact position
+    /// for a retarget in a replacement renderer's first commit.
+    presented: Option<(u64, Exact)>,
+    sample: Option<(u64, Exact)>,
+}
+
+pub(super) struct StartGlide {
+    request: GlideRequest,
+    from: Exact,
+    velocity: (f64, f64),
 }
 
 /// What one container shows above its committed base (I3): the
@@ -433,6 +524,13 @@ pub(super) struct Scrolls {
     /// What each container shows above its committed base; none, nothing.
     owed: HashMap<ScrollerId, Owed>,
     gesture: Option<Gesture>,
+    glides: HashMap<ScrollerId, Gliding>,
+    /// Endpoints may be queued for a vblank that an incoming event had
+    /// not seen. Retain their time until the older stamps expire.
+    finished_glides: HashMap<ScrollerId, (u64, u64)>,
+    /// A glide's intermediate displacement rides the next pull but does
+    /// not ask for a main frame. Input, flings and completed glides do.
+    wake: bool,
     /// What the compositor moved each container by lately, when: its speed.
     moves: HashMap<ScrollerId, Vec<Step>>,
     /// Whether a trackpad gesture is flung on after the fingers lift: the
@@ -451,10 +549,8 @@ pub(super) struct Scrolls {
     reach_spare: Vec<ScrollDelta>,
     /// A main frame's pull, kept between frames alike ([`super::Commit::pulled`]).
     pull_spare: Vec<ScrollDelta>,
-    /// Made afresh with a fling handed on and no commit taken in yet: its
-    /// tables hold no container, so a tick neither moves nor ends the
-    /// fling; the first commit has its container, and the next tick
-    /// carries it on by time.
+    /// A replacement renderer with motion handed on awaits its first
+    /// scroll table before frames can resume sampling.
     uncommitted: bool,
 }
 
@@ -478,16 +574,25 @@ struct Agg {
 
 impl Default for Scrolls {
     fn default() -> Self {
-        Self::with(Outbox::default(), None, PLATFORM_FLINGS_NOT)
+        Self::after(Accepted {
+            flings: PLATFORM_FLINGS_NOT,
+            ..Accepted::default()
+        })
     }
 }
 
 impl Scrolls {
-    /// Scrolls whose motion goes to the UI through `outbox`, carrying on
-    /// `fling` (handed on by a compositor before it, [`super::Accepted`]),
-    /// flinging gestures as `flings` says ([`Self::set_flings`]).
-    pub(super) fn with(outbox: Outbox, fling: Option<Flinging>, flings: bool) -> Self {
-        let uncommitted = fling.is_some();
+    /// Resume motion and its UI handoff from a previous compositor.
+    pub(super) fn after(accepted: Accepted) -> Self {
+        let Accepted {
+            outbox,
+            fling,
+            glides,
+            finished_glides,
+            scroll_wake: wake,
+            flings,
+        } = accepted;
+        let uncommitted = fling.is_some() || !glides.is_empty();
         let gesture = fling.map(|f| Gesture {
             node: f.node,
             began: f.began,
@@ -500,6 +605,9 @@ impl Scrolls {
             outbox,
             owed: HashMap::default(),
             gesture,
+            glides,
+            finished_glides,
+            wake,
             moves: HashMap::default(),
             flings,
             touched: HashMap::default(),
@@ -517,10 +625,8 @@ impl Scrolls {
     }
 
     /// All it holds of input accepted ([`super::Accepted`]), for a
-    /// compositor made afresh after a panic: its outbox, its fling as data
-    /// (its gesture settled first, [`Self::settle_gesture`]), and whether
-    /// it flings. Every field is named: each is carried, or is shown state
-    /// made again by the next motion.
+    /// compositor made afresh after a panic. Every field is named:
+    /// each is carried or is shown state made again by the next motion.
     pub(super) fn into_accepted(self) -> super::Accepted {
         let Self {
             outbox,
@@ -529,6 +635,9 @@ impl Scrolls {
             // outbox, kept on top of that base as it comes.
             owed: _,
             gesture,
+            glides,
+            finished_glides,
+            wake,
             // A speed for a list's reach, and a scrollbar's fading: shown
             // state, made again by the next motion.
             moves: _,
@@ -550,19 +659,27 @@ impl Scrolls {
                 flung,
             })
         });
-        super::Accepted::new(outbox, fling, flings)
+        Accepted {
+            outbox,
+            fling,
+            glides,
+            finished_glides,
+            scroll_wake: wake,
+            flings,
+        }
     }
 
     /// Hand the UI, into `into`, what it moved since the last pull
     /// ([`Outbox::pull`]): the pull's number.
     pub(super) fn pull(&mut self, into: &mut Vec<ScrollDelta>) -> u64 {
+        self.wake = false;
         self.outbox.pull(into)
     }
 
     /// A main frame's pull, into the buffer kept ([`Self::recycle_pull`]).
     pub(super) fn pull_for_frame(&mut self) -> super::Pulled {
         let mut deltas = std::mem::take(&mut self.pull_spare);
-        let take = self.outbox.pull(&mut deltas);
+        let take = self.pull(&mut deltas);
         super::Pulled { take, deltas }
     }
 
@@ -583,11 +700,17 @@ impl Scrolls {
 
     /// The offset shown for `node` (at `index` among the scrollers): its
     /// base and what it owes, within its range.
+    #[cfg(test)]
     pub(super) fn offset(&self, node: &ScrollNode, index: u32) -> (f32, f32) {
-        motion::px2(self.pos(node, index))
+        motion::px2(self.drawn_pos(node, index))
     }
 
-    /// [`Self::offset`], exactly ([`super::motion`]).
+    pub(super) fn drawn_pos(&self, node: &ScrollNode, index: u32) -> Exact {
+        let pos = self.glides.get(&id_of(node)).and_then(|g| g.sample.map(|(_, pos)| pos));
+        pos.unwrap_or_else(|| self.pos(node, index))
+    }
+
+    /// The committed base and what it owes, in exact scroll units.
     pub(super) fn pos(&self, node: &ScrollNode, _index: u32) -> Exact {
         let owed = self.owed.get(&id_of(node)).copied().unwrap_or_default();
         clamped(motion::add2(node.pos, owed), node.end)
@@ -605,7 +728,7 @@ impl Scrolls {
         let Some(fresh) = self.held(node, delta, time) else {
             return false;
         };
-        self.scroll_node(node, delta, time, false)
+        self.scroll_node(node, delta, time, false, target.1)
             .is_some_and(|moved| moved != (0, 0) || fresh)
     }
 
@@ -623,6 +746,7 @@ impl Scrolls {
             return None;
         }
         visit();
+        self.wake = true;
         self.touched.insert(id_of(node), at);
         let m = self.outbox.pending.entry(id_of(node), node.key, node.owner);
         m.generation = node.generation;
@@ -637,9 +761,26 @@ impl Scrolls {
     /// edge moves nothing now and nothing later. How far it moved, or
     /// `None` when it cannot move (below a modal layer). Every move the
     /// compositor makes comes here, and goes to the outbox as it is made.
-    fn scroll_node(&mut self, node: &ScrollNode, delta: Exact, at: u64, synthetic: bool) -> Option<Exact> {
+    fn scroll_node(
+        &mut self,
+        node: &ScrollNode,
+        delta: Exact,
+        at: u64,
+        synthetic: bool,
+        shown: Option<ScrollStamp>,
+    ) -> Option<Exact> {
         if !movable(node) {
             return None;
+        }
+        if !synthetic {
+            let origin = self.wheel_origin(node, shown);
+            let id = id_of(node);
+            let running = self.glides.remove(&id).is_some();
+            let finished = self.finished_glides.remove(&id).is_some();
+            if running || finished {
+                self.set_glide_pos(node, origin);
+                self.wake = true;
+            }
         }
         let along = if node.rtl { delta.0.saturating_neg() } else { delta.0 };
         let asked = (
@@ -659,6 +800,7 @@ impl Scrolls {
         if moved == (0, 0) {
             return Some(moved);
         }
+        self.wake = true;
         self.owed.insert(id, motion::sub2(next, node.pos));
         let m = self.outbox.pending.entry(id, node.key, node.owner);
         m.generation = node.generation;
@@ -747,6 +889,9 @@ impl Scrolls {
             Some(false)
         } else {
             self.held(node, delta, at).map(|fresh| {
+                // The gesture takes over now, before its predicted samples
+                // start arriving. Later steps use its accumulated offset.
+                self.scroll_node(node, (0, 0), at, false, target.and_then(|t| t.1));
                 let along = if node.rtl { delta.0.saturating_neg() } else { delta.0 };
                 fresh || wheel_moves(self.pos(node, 0), node.end, (along, delta.1))
             })
@@ -786,7 +931,7 @@ impl Scrolls {
             flung = g.fling.is_some();
             if flung {
                 let rest = g.rest();
-                self.scroll_node(&g.node, rest, at, false);
+                self.scroll_node(&g.node, rest, at, false, None);
             }
         }
         self.gesture = Some(g);
@@ -811,7 +956,7 @@ impl Scrolls {
         if let Some(mut g) = self.gesture.take() {
             let rest = g.rest();
             if rest != (0, 0) {
-                self.scroll_node(&g.node, rest, at, false);
+                self.scroll_node(&g.node, rest, at, false, None);
             }
             // Its fling stops at `at`, brought up to then if no frame did
             // (none drawn: the device lost, the window hidden), never
@@ -824,7 +969,7 @@ impl Scrolls {
                 };
                 let step = (ahead(d.0, flung.0), ahead(d.1, flung.1));
                 if step != (0, 0) {
-                    self.scroll_node(&g.node, step, at, true);
+                    self.scroll_node(&g.node, step, at, true, None);
                 }
             }
         }
@@ -842,7 +987,7 @@ impl Scrolls {
         let Some(mut g) = self.gesture.take() else { return };
         let rest = g.rest();
         if rest != (0, 0) {
-            self.scroll_node(&g.node, rest, at, false);
+            self.scroll_node(&g.node, rest, at, false, None);
         }
         let Some((f, flung)) = &mut g.fling else {
             // Fingers still down: all its events moved is applied, and
@@ -863,7 +1008,7 @@ impl Scrolls {
         let step = motion::sub2(d, *flung);
         *flung = d;
         if step != (0, 0) {
-            self.scroll_node(&g.node, step, at, true);
+            self.scroll_node(&g.node, step, at, true, None);
         }
         if f.moving(at) {
             self.gesture = Some(g);
@@ -948,6 +1093,7 @@ impl Scrolls {
             visit();
             span(*t, at) < THUMB_SHOWN + THUMB_FADE
         });
+        self.tick_glides(tables, at);
         let Some(mut g) = self.gesture.take() else { return };
         visit();
         // A fling handed on before any commit came: its container is in
@@ -969,7 +1115,7 @@ impl Scrolls {
                 let step = motion::sub2(d, *flung);
                 *flung = d;
                 if step != (0, 0) {
-                    self.scroll_node(node, step, at, true);
+                    self.scroll_node(node, step, at, true, None);
                 }
             }
             None => {
@@ -977,7 +1123,7 @@ impl Scrolls {
                 let step = motion::sub2(want, g.applied);
                 g.applied = want;
                 if step != (0, 0)
-                    && let Some(moved) = self.scroll_node(node, step, at, false)
+                    && let Some(moved) = self.scroll_node(node, step, at, false, None)
                     && let absorbed = stopped(node, step, moved, self.pos(node, 0))
                     && absorbed != (0, 0)
                 {
@@ -1013,16 +1159,194 @@ impl Scrolls {
         }
     }
 
+    /// Snapshot the current offset before the old generation's synthetic
+    /// motion is discarded as the commit applies.
+    pub(super) fn prepare_glides(
+        &self,
+        tables: &Compositing,
+        requests: &[GlideRequest],
+        shown: Option<&Presented>,
+        at: u64,
+    ) -> smallvec::SmallVec<[StartGlide; 4]> {
+        let mut starts = smallvec::SmallVec::new();
+        for &request in requests {
+            let old = tables.scroller(request.instance).map(|(_, node)| node);
+            let running = self.glides.get(&request.instance);
+            if old.is_some_and(|node| node.generation == request.generation)
+                || running.is_some_and(|g| g.generation == request.generation)
+            {
+                continue;
+            }
+            let from = shown
+                .and_then(|p| p.scroll_pos(request.instance))
+                .or_else(|| running.map(|g| g.presented.map_or(g.curve.from, |(_, pos)| pos)))
+                .unwrap_or_default();
+            let velocity = running.map_or((0.0, 0.0), |g| {
+                let sample = g.curve.at(at);
+                let speed = g.curve.velocity_at(at);
+                let clipped = old.map_or(sample, |node| clamped(sample, node.end));
+                let x = if sample.0 == clipped.0 { speed.0 } else { 0.0 };
+                let y = if sample.1 == clipped.1 { speed.1 } else { 0.0 };
+                (x, y)
+            });
+            starts.push(StartGlide {
+                request,
+                from,
+                velocity,
+            });
+        }
+        starts
+    }
+
+    pub(super) fn commit_glides(
+        &mut self,
+        tables: &Compositing,
+        starts: smallvec::SmallVec<[StartGlide; 4]>,
+        reduced: bool,
+    ) {
+        self.finished_glides
+            .retain(|&id, &mut (_, generation)| tables.scroller(id).is_some_and(|(_, n)| n.generation == generation));
+        let mut glides = std::mem::take(&mut self.glides);
+        glides.retain(|&id, g| {
+            let Some((_, node)) = tables.scroller(id).filter(|(_, n)| n.generation == g.generation) else {
+                return false;
+            };
+            let to = clamped(g.curve.to, node.end);
+            g.sample = None;
+            if reduced || to != g.curve.to {
+                g.curve.to = to;
+                g.curve.duration = 0;
+            }
+            true
+        });
+        for StartGlide {
+            request,
+            from,
+            velocity,
+        } in starts
+        {
+            let Some((_, node)) = tables
+                .scroller(request.instance)
+                .filter(|(_, n)| n.generation == request.generation)
+            else {
+                continue;
+            };
+            let from = clamped(from, node.end);
+            let to = clamped(request.to, node.end);
+            // The old generation's unpulled synthetic motion was
+            // discarded by commit reconciliation. Keep its shown offset
+            // under the new generation, including for input before draw.
+            self.set_glide_pos(node, from);
+            let mut curve = Glide::new(from, to, velocity);
+            if reduced || from == to {
+                curve.duration = 0;
+            }
+            glides.insert(
+                request.instance,
+                Gliding {
+                    generation: request.generation,
+                    curve,
+                    presented: None,
+                    sample: None,
+                },
+            );
+        }
+        self.glides = glides;
+    }
+
+    fn tick_glides(&mut self, tables: &Compositing, at: u64) {
+        if self.uncommitted {
+            return;
+        }
+        for (&id, g) in &mut self.glides {
+            let Some((_, node)) = tables.scroller(id) else { continue };
+            g.curve.start.get_or_insert(at);
+            let at = at.max(g.presented.map_or(0, |(shown, _)| shown));
+            g.sample = Some((at, clamped(g.curve.at(at), node.end)));
+        }
+    }
+
+    /// A frame owed to the display can be dropped. Only its successful
+    /// replacement contributes to what the UI pulls, and input cancels
+    /// from the last offset that actually showed.
+    pub(super) fn present_glides(&mut self, tables: &Compositing, oldest: Option<u64>) {
+        if let Some(oldest) = oldest {
+            self.finished_glides.retain(|_, (at, _)| *at > oldest);
+        }
+        if self.glides.is_empty() {
+            return;
+        }
+        let mut glides = std::mem::take(&mut self.glides);
+        glides.retain(|&id, g| {
+            let Some((at, pos)) = g.sample.take() else { return true };
+            let Some((_, node)) = tables.scroller(id) else {
+                return false;
+            };
+            let done = g
+                .curve
+                .start
+                .is_some_and(|start| at.saturating_sub(start) >= g.curve.duration);
+            g.presented = Some((at, pos));
+            self.set_glide_pos(node, pos);
+            self.wake |= done;
+            if done {
+                self.finished_glides.insert(id, (at, g.generation));
+            }
+            !done
+        });
+        self.glides = glides;
+    }
+
+    fn set_glide_pos(&mut self, node: &ScrollNode, to: Exact) {
+        let to = clamped(to, node.end);
+        let moved = motion::sub2(to, self.pos(node, 0));
+        if moved == (0, 0) {
+            return;
+        }
+        let id = id_of(node);
+        self.owed.insert(id, motion::sub2(to, node.pos));
+        let m = self.outbox.pending.entry(id, node.key, node.owner);
+        m.generation = node.generation;
+        m.synthetic = motion::add2(m.synthetic, moved);
+    }
+
+    pub(super) fn touch_glide(&mut self, node: &ScrollNode, at: u64, shown: Option<ScrollStamp>) -> bool {
+        self.holds_glide(id_of(node)) && self.scroll_node(node, (0, 0), at, false, shown).is_some()
+    }
+
+    pub(super) fn holds_glide(&self, id: ScrollerId) -> bool {
+        self.glides.contains_key(&id) || self.finished_glides.contains_key(&id)
+    }
+
+    pub(super) fn holds_glides(&self) -> bool {
+        self.gliding() || !self.finished_glides.is_empty()
+    }
+
+    pub(super) fn wheel_origin(&self, node: &ScrollNode, shown: Option<ScrollStamp>) -> Exact {
+        let id = id_of(node);
+        if let Some((at, pos)) = shown
+            && (self.glides.contains_key(&id) || self.finished_glides.get(&id).is_some_and(|(end, _)| at < *end))
+        {
+            return clamped(pos, node.end);
+        }
+        self.pos(node, 0)
+    }
+
+    pub(super) fn gliding(&self) -> bool {
+        !self.glides.is_empty()
+    }
+
     /// Whether it moved anything, or took a wheel, the UI has not taken
     /// yet: the UI is owed a main frame.
     pub(super) fn pending(&self) -> bool {
-        self.outbox.untaken()
+        self.wake && self.outbox.untaken()
     }
 
     /// Whether a gesture is still resampled or a fling moves at `at`.
     pub(super) fn animating(&self, at: impl Moment) -> bool {
         let at = at.nanos();
-        self.thumbs_shown(at)
+        self.gliding()
+            || self.thumbs_shown(at)
             || self.gesture.as_ref().is_some_and(|g| match &g.fling {
                 Some((f, _)) => f.moving(at),
                 None => g.predictor.last().is_some_and(|l| span(l, at) < PREDICT_FOR),
@@ -1207,7 +1531,7 @@ impl Scrolls {
         if let Some((rest, node)) = settle
             && rest != (0, 0)
         {
-            self.scroll_node(&node, rest, at, false);
+            self.scroll_node(&node, rest, at, false, None);
         }
     }
 
@@ -1234,6 +1558,11 @@ impl Scrolls {
         self.owed
             .keys()
             .chain(self.touched.keys().filter(|id| !self.owed.contains_key(id)))
+            .chain(
+                self.glides
+                    .keys()
+                    .filter(|id| !self.owed.contains_key(id) && !self.touched.contains_key(id)),
+            )
             .copied()
     }
 }

@@ -1257,13 +1257,15 @@ impl RenderThread {
                 }
                 let recovered = std::mem::replace(&mut self.awaiting_full, false);
                 self.applied = Some(commit.sequence);
-                if let Some(f) = &self.forwarding {
+                let at = self.forwarding.as_ref().map_or_else(Instant::now, |f| {
                     f.send(|route| {
+                        let at = Instant::now();
                         route.committed = true;
-                        route.observe(input_log::Observation::Committed);
-                    });
-                }
-                self.compositor.apply(&mut commit);
+                        route.observe_at(at, input_log::Observation::Committed);
+                        at
+                    })
+                });
+                self.compositor.apply_at(&mut commit, clock::nanos(at));
                 (self.to_ui)(FromRender::Spare(commit));
                 self.compositor.set_overlay(overlay);
                 self.dirty = true;
@@ -1739,9 +1741,6 @@ impl RenderThread {
         let drawing = Instant::now();
         // Exact on the frame clock: the physics takes spans of instants.
         self.compositor.draw(&mut self.gpu, present);
-        // A fling or a resampled gesture moved on: the UI takes it in, and
-        // builds what it scrolls toward, with its next frame.
-        self.wants |= self.compositor.scrolled();
         let drew = self.applied.take();
         let drawn = self.gpu.drawn();
         // Wayland: a frame callback answers a commit, so one is asked for
@@ -1813,6 +1812,9 @@ impl RenderThread {
         if !owed && self.compositor.did_present() && self.compositor.timeline().tell() {
             (self.to_ui)(FromRender::Presented);
         }
+        // Input and flings request a main frame as they move. A glide
+        // requests one after its endpoint presents.
+        self.wants |= self.compositor.scrolled();
         if let Some(log) = &self.log {
             log.lock().unwrap_or_else(PoisonError::into_inner).push(FrameStat {
                 vsync: vblank,

@@ -227,7 +227,8 @@ impl Compositor {
                 continue;
             };
             super::scroll::visit();
-            let offset = self.scrolls.offset(s, i);
+            let pos = self.scrolls.drawn_pos(s, i);
+            let offset = super::motion::px2(pos);
             let snapped = crate::geometry::device_snapped(offset, scene.scale);
             let applied = (if s.rtl { snapped.0 } else { -snapped.0 }, -snapped.1);
             let d = (applied.0 - s.applied.0, applied.1 - s.applied.1);
@@ -239,6 +240,7 @@ impl Compositor {
             let entry = ShownScroll {
                 key: s.key,
                 owner: s.owner,
+                pos,
                 offset,
                 applied,
             };

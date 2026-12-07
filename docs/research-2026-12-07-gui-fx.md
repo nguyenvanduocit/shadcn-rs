@@ -12,3 +12,12 @@ Issue 424 applies axis scale after layout. The existing shared transform must dr
 - Skia stores separate diagonal scale terms with skew terms in a complete matrix. In GUI the two local axes must likewise scale before rotation, or the wrong axis changes on a turned node. See `references/rust-skia/skia-safe/src/core/matrix.rs:215-242,410-420`.
 
 The motion segment uses a quadratic ease-out evaluated on the scroll grid with integer arithmetic. This preserves scroll units at offsets beyond the precision of style transitions. The scroll referee compares positions at scripted times and checks the retained frame against a cold frame. Drift, reverse movement after a compatible shrink, or work continuing after takeover or disposal would invalidate the scroll design. The transform regression checks the presented hit area, accessibility bounds and per-frame setup, binding and layout counts.
+
+## §3a. Render-thread glide (D244)
+
+Programmatic scrolling of a mounted scroller should reach the requested target at display rate while the UI is idle. The compositor owns the shown offset until the UI takes it in. Sampling and commit reconciliation must visit only scrollers with motion or a new request, even when the committed scene has a large scroll table.
+
+- Chromium uses a distance-based duration capped at a maximum. A retarget starts at the curve's current position with its derivative, keeps the segment when the target is unchanged, and protects against a timestamp older than the previous retarget. Input aborts by scroller identity. See `references/chromium/cc/animation/scroll_offset_animation_curve.cc:148-174,252-266,315-410` and `references/chromium/cc/input/input_handler.cc:143-157,2438-2446`.
+- GUI's fling evaluates displacement at an absolute presentation time, accounts for exact offset deltas by generation, and carries the curve and its last sample through renderer recovery. A replacement renderer waits for its first scene before it can resume the curve. See `crates/gui/src/compositor/scroll.rs:255-310,486-555,945-976` at the parent revision.
+
+Use a two-axis cubic that starts with the current velocity and ends with zero velocity. An independent oracle can evaluate the equivalent cubic Bézier, sample the presented offset, and check that input or a clamp prevents later motion. Any UI commit required solely by an intermediate sample, or a discontinuity at a retarget away from an edge, would invalidate the implementation.

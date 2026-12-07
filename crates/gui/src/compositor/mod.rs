@@ -201,8 +201,8 @@ enum Latched {
 ///
 /// - what it scrolled on its way to the UI (the outbox), its gesture's
 ///   resampling settled into it first ([`Compositor::settle_gesture`]);
-/// - the fling under way, as data (a function of time), which the next
-///   compositor carries on by the time of its frames;
+/// - the fling and glides under way, as functions of presentation time,
+///   which the next compositor carries on by the time of its frames;
 /// - whether it flings trackpad gestures (a replayed log's platform).
 ///
 /// The rest it holds of input is not its to carry: the gesture's latch
@@ -216,13 +216,10 @@ enum Latched {
 pub struct Accepted {
     outbox: Outbox,
     fling: Option<scroll::Flinging>,
+    glides: foldhash::HashMap<u64, scroll::Gliding>,
+    finished_glides: foldhash::HashMap<u64, (u64, u64)>,
+    scroll_wake: bool,
     flings: bool,
-}
-
-impl Accepted {
-    fn new(outbox: Outbox, fling: Option<scroll::Flinging>, flings: bool) -> Self {
-        Self { outbox, fling, flings }
-    }
 }
 
 /// The wheel gesture under way, its target container and the containers
@@ -794,6 +791,15 @@ pub struct Commit {
     /// The scroll pulled with the main frame it answers
     /// ([`MainFrame::taken`]), emptied and given back alike.
     pub(crate) pulled: Vec<ScrollDelta>,
+    pub(crate) glides: Vec<GlideRequest>,
+    pub(crate) reduced_motion: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GlideRequest {
+    pub(crate) instance: u64,
+    pub(crate) generation: u64,
+    pub(crate) to: motion::Exact,
 }
 
 impl Commit {
@@ -817,6 +823,8 @@ impl Commit {
         self.glyphs = GlyphUpdate::default();
         self.reach.clear();
         self.pulled.clear();
+        self.glides.clear();
+        self.reduced_motion = false;
     }
 
     /// What turns the scene `old` (as last committed) into `new`, written
@@ -1040,10 +1048,16 @@ impl Presented {
     pub(crate) fn take_tables(&mut self, scene: &Scene) {
         self.hits = Arc::clone(&scene.compositing.hits);
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
+        self.scroll.index = Some(Arc::clone(&scene.compositing.index));
         self.texts = Arc::clone(&scene.compositing.texts);
         self.drawings = Arc::clone(&scene.compositing.drawings);
         self.scale = scene.scale;
         self.viewport = scene.logical_size();
+    }
+
+    fn scroll_pos(&self, instance: u64) -> Option<motion::Exact> {
+        let i = usize::try_from(*self.scroll.index.as_ref()?.by_instance.get(&instance)?).ok()?;
+        self.scroll.get(i).map(|s| s.pos)
     }
 
     /// Tests: frame `frame`, shown from `present_at`, of a 64 px window
@@ -1470,6 +1484,8 @@ impl OnScreen {
 #[derive(Clone, Debug, Default)]
 pub struct ShownScrolls {
     list: Vec<ShownScroll>,
+    /// Shared with the scene that painted this frame.
+    index: Option<Arc<TableIndex>>,
     /// What it was written from; 0 for none.
     version: u64,
 }
@@ -1512,7 +1528,7 @@ impl FromIterator<ShownScroll> for ShownScrolls {
     fn from_iter<I: IntoIterator<Item = ShownScroll>>(iter: I) -> Self {
         Self {
             list: iter.into_iter().collect(),
-            version: 0,
+            ..Self::default()
         }
     }
 }
@@ -1524,6 +1540,8 @@ pub struct ShownScroll {
     pub key: NodeKey,
     /// With `key`, which container it is (its [`ScrollNode`]'s owner).
     pub(crate) owner: Option<crate::reactive::OwnerId>,
+    /// The logical offset before rounding pixels for drawing.
+    pub(crate) pos: motion::Exact,
     /// Scroll offset on both axes in the presented frame.
     pub offset: (f32, f32),
     /// What the offset moved its children by, as paint applies it.
@@ -1656,12 +1674,11 @@ impl Compositor {
     #[must_use]
     pub fn after(glyphs: Glyphs, timeline: Arc<OnScreen>, accepted: Accepted) -> Self {
         let frame = timeline.latest().map_or(0, |p| p.frame);
-        let Accepted { outbox, fling, flings } = accepted;
         Self {
             timeline,
             frame,
             born: frame,
-            scrolls: Scrolls::with(outbox, fling, flings),
+            scrolls: Scrolls::after(accepted),
             ..Self::new(glyphs)
         }
     }
@@ -1872,7 +1889,23 @@ impl Compositor {
     /// Take in `commit`, whole, emptying it: what it carried is the
     /// scene's now, and its buffers go back to the UI for the next frame.
     pub fn apply(&mut self, commit: &mut Commit) {
+        self.apply_at(commit, commit.at);
+    }
+
+    /// Apply the commit at the render thread's recorded acceptance time.
+    pub(super) fn apply_at(&mut self, commit: &mut Commit, at: u64) {
         self.first.take();
+        let glides = if commit.glides.is_empty() {
+            smallvec::SmallVec::new()
+        } else {
+            let shown = self.timeline.at(at);
+            let frame = match &shown {
+                Shown::Frame(frame) => Some(&**frame),
+                Shown::BeforeFirst | Shown::Gone(_) => None,
+            };
+            self.scrolls
+                .prepare_glides(&self.scene.compositing, &commit.glides, frame, at)
+        };
         self.scrolls.recycle_reach(std::mem::take(&mut commit.reach));
         self.scrolls.recycle_pull(std::mem::take(&mut commit.pulled));
         self.glyphs.apply(std::mem::take(&mut commit.glyphs));
@@ -1942,6 +1975,8 @@ impl Compositor {
         // Its bases hold what the UI took; the rest goes on top of them
         // (ADR-0032, I4).
         self.scrolls.committed(&scene.compositing, commit.taken, commit.at);
+        self.scrolls
+            .commit_glides(&scene.compositing, glides, commit.reduced_motion);
         self.commit = commit.sequence;
         self.committed_at = commit.at;
         commit.clear();
@@ -1988,6 +2023,15 @@ impl Compositor {
         if w.precise && w.phase == WheelPhase::Touched {
             self.latch.touch(w.time);
             self.scrolls.stop_gesture(w.time);
+            if self.scrolls.holds_glides()
+                && let Some(instance) = self.route(w.point, w.delta, w.seen).and_then(|r| r.under)
+                && let Some((_, node)) = self.scene.compositing.scroller(instance)
+            {
+                let shown = self.scroll_stamp(instance, w.seen);
+                if self.scrolls.touch_glide(node, w.time, shown) {
+                    return Wheeled::Scrolled;
+                }
+            }
             return Wheeled::Nothing;
         }
         if w.precise && w.phase == WheelPhase::Began {
@@ -2015,7 +2059,7 @@ impl Compositor {
             Latched::Scroll(instance) => compositing
                 .scroller(instance)
                 .and_then(|(i, _)| u32::try_from(i).ok())
-                .map(WheelTarget),
+                .map(|i| WheelTarget(i, self.scroll_stamp(instance, w.seen))),
         };
         // In units, exactly: the router handed the delta on as a whole
         // number of them ([`motion::Carry`]).
@@ -2027,6 +2071,14 @@ impl Compositor {
             target.is_some_and(|t| self.scrolls.scroll(scrollers, t, delta, w.time))
         };
         if moved { Wheeled::Scrolled } else { Wheeled::Nothing }
+    }
+
+    fn scroll_stamp(&self, instance: u64, seen: Seen) -> Option<scroll::ScrollStamp> {
+        if !self.scrolls.holds_glide(instance) {
+            return None;
+        }
+        let frame = self.tables(seen)?;
+        Some((frame.present_at, frame.scroll_pos(instance)?))
     }
 
     /// Take the platform's wheel event `w` ([`Self::wheel_input`]), and
@@ -2110,6 +2162,10 @@ impl Compositor {
     /// what is under the pointer (`OnScreen::presented`): only then is
     /// the UI told.
     pub fn did_present(&mut self) -> bool {
+        if self.scrolls.holds_glides() {
+            let oldest = self.timeline.timeline().shown.front().map(|p| p.present_at);
+            self.scrolls.present_glides(&self.scene.compositing, oldest);
+        }
         let moves = self.timeline.presented(Arc::clone(&self.presented), &mut self.pool);
         let born = self.born;
         self.pool.retain(|p| p.frame > born);
@@ -2147,10 +2203,19 @@ impl Compositor {
     /// where it is now.
     /// It is looked up by identity in the index ([`Compositing::scroller`]):
     /// a step of routing costs the hit path's, not the page's.
-    fn can_scroll(&self, node: &ScrollNode, delta: (f32, f32)) -> bool {
+    fn can_scroll(&self, node: &ScrollNode, delta: (f32, f32), shown: &Presented) -> bool {
         let now = self.scene.compositing.scroller(node.instance).map_or(node, |(_, s)| s);
         let along = if now.rtl { -delta.0 } else { delta.0 };
-        scroll::wheel_moves(self.scrolls.pos(now, 0), now.end, motion::units2((along, delta.1)))
+        let stamp = if self.scrolls.holds_glide(now.instance) {
+            shown.scroll_pos(now.instance).map(|pos| (shown.present_at, pos))
+        } else {
+            None
+        };
+        scroll::wheel_moves(
+            self.scrolls.wheel_origin(now, stamp),
+            now.end,
+            motion::units2((along, delta.1)),
+        )
     }
 
     /// Whether `node` takes a wheel moving `delta` at all, moved or held
@@ -2188,7 +2253,7 @@ impl Compositor {
             if node.wheel || node.wheel_above {
                 return routed(Some(Latched::Ui(Some(hit.target))));
             }
-            if self.can_scroll(node, delta) {
+            if self.can_scroll(node, delta, &c) {
                 return routed(Some(Latched::Scroll(node.instance)));
             }
             s = node.parent;
@@ -2421,11 +2486,11 @@ impl Headless {
     /// takes one in and draws it at its next tick: a replay whose log has
     /// each frame drawn draws there ([`replay`]'s `obs drawn`), so its
     /// frames are the live run's, numbered and timed alike.
-    pub(crate) fn release_undrawn(&mut self) -> bool {
+    pub(crate) fn release_undrawn(&mut self, at: u64) -> bool {
         let Some((mut commit, overlay)) = self.held.take() else {
             return false;
         };
-        self.compositor.apply(&mut commit);
+        self.compositor.apply_at(&mut commit, at);
         self.spare = Some(commit);
         self.compositor.set_overlay(overlay);
         true
@@ -2479,6 +2544,11 @@ impl Headless {
 
     /// Draw a compositor-only frame at `at`.
     pub fn draw(&mut self, at: impl crate::clock::Moment) {
+        self.draw_observed(at, true);
+    }
+
+    /// Replay a draw with the display outcome recorded by the render thread.
+    pub(crate) fn draw_observed(&mut self, at: impl crate::clock::Moment, presented: bool) {
         use crate::field::replay::{WatchPhase, phase};
         let previous = phase(WatchPhase::Engine);
         let c = &mut self.compositor;
@@ -2496,8 +2566,9 @@ impl Headless {
         // texture has no canvas: its capture is what shows).
         c.publish_layers(&self.gpu);
         self.gpu.end_frame();
-        // Headless, every frame drawn is shown: nothing fails to present.
-        c.did_present();
+        if presented {
+            c.did_present();
+        }
         phase(previous);
     }
 

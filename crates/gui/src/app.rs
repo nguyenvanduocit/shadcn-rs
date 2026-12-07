@@ -431,7 +431,6 @@ fn close_window(window: &Rc<crate::focus::FocusRoot>, close_root: impl FnOnce())
             });
             // Closed whatever happened above, inside this turn.
             access::Speech::close();
-            crate::scroll::close_smooth();
             window.finish_close(matches!(settled, Some(Ok(()))));
             // A close that never settles is a fault of the close: handed
             // to this turn's arbiter, which answers it as the close's own.
@@ -997,7 +996,7 @@ impl Pipeline {
         self.dirty = true;
         self.input_state.sync_focus(&self.tree);
         reactive::begin_frame();
-        self.lay_out(false);
+        self.lay_out();
         self.stale = self.root.is_poisoned();
         true
     }
@@ -1017,8 +1016,8 @@ impl Pipeline {
     /// the turn's input is routed into it; the tree mounts again at the
     /// next turn's refresh (the root poisoned keeps the frame stale). Should
     /// that pass panic too, the frame stays as the arbiter found it, stale.
-    fn lay_out(&mut self, sample_scroll: bool) -> Timings {
-        match crate::engine::attempt(|| self.lay_out_once(sample_scroll)) {
+    fn lay_out(&mut self) -> Timings {
+        match crate::engine::attempt(|| self.lay_out_once()) {
             Ok(timings) => {
                 #[cfg(debug_assertions)]
                 self.tree.judge_identity(self.last_root.as_ref());
@@ -1026,7 +1025,7 @@ impl Pipeline {
             }
             Err(failed) => {
                 self.root.failed(failed);
-                match crate::engine::attempt(|| self.lay_out_once(false)) {
+                match crate::engine::attempt(|| self.lay_out_once()) {
                     Ok(timings) => {
                         #[cfg(debug_assertions)]
                         self.tree.judge_identity(self.last_root.as_ref());
@@ -1042,14 +1041,9 @@ impl Pipeline {
     }
 
     /// `Self::lay_out`, once.
-    fn lay_out_once(&mut self, sample_scroll: bool) -> Timings {
+    fn lay_out_once(&mut self) -> Timings {
         let mut timings = Timings::default();
         let mut again = self.pass(&mut timings, 0);
-        // The first pass reconciles the mounts. Sample only surviving
-        // scrolls, then place the new offsets before notifying layout hooks.
-        if sample_scroll && crate::scroll::tick_smooth() {
-            again |= self.pass(&mut timings, 0);
-        }
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
@@ -1232,7 +1226,7 @@ impl Pipeline {
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
         self.stale = false;
-        let timings = self.lay_out(true);
+        let timings = self.lay_out();
         // What the frame allocated before paint records it: the input
         // state taken in, the bindings run, the tree laid out.
         let built = heap::thread();
@@ -1334,6 +1328,35 @@ impl Pipeline {
         commit.taken = self.taken;
         commit.at = begin.present_at;
         commit.full = full;
+        commit.reduced_motion = crate::untracked(crate::environment::reduced_motion);
+        let shown = match target.presented() {
+            Shown::Frame(frame) => frame.commit,
+            Shown::BeforeFirst | Shown::Gone(_) => 0,
+        };
+        let frame = self.tree.frame();
+        crate::focus::edit_glide_requests(crate::focus::window_id(), |requests| {
+            requests.retain(|id, (handle, sent)| {
+                if sent.is_some_and(|sequence| sequence <= shown) {
+                    return false;
+                }
+                let Some((generation, to)) = handle.glide_request(*id) else {
+                    return false;
+                };
+                let Some(i) = frame.index_of(*id) else { return false };
+                let key = crate::compositor::NodeKey::of(*id);
+                let owner = crate::interact::owner_of(frame, i);
+                let Some(instance) = self.painter.scroll_instance(key, owner) else {
+                    return false;
+                };
+                commit.glides.push(crate::compositor::GlideRequest {
+                    instance,
+                    generation,
+                    to,
+                });
+                sent.get_or_insert(commit.sequence);
+                true
+            });
+        });
         commit.glyphs = self.text.glyph_update(full);
         let overlay = self.overlays(size, scale);
         let ((), committed) = heap::measure(|| target.commit(commit, overlay));
@@ -2703,12 +2726,17 @@ impl Scenario {
     }
 
     /// A frame the render thread draws without the UI, at `at`, logged.
-    fn compositor_frame(&mut self, at: u64) {
+    pub(crate) fn compositor_frame(&mut self, at: u64) {
         let t0 = std::time::Instant::now();
         self.headless.draw(at);
         let took = t0.elapsed();
         let report = self.pipeline.compositor_report(&self.headless, took);
         self.reports.push(report);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn compositor_needs_ui(&self) -> bool {
+        self.headless.compositor.scrolled()
     }
 
     /// Draw compositor frames a display interval apart until no canvas

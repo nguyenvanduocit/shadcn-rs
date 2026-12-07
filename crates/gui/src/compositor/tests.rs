@@ -103,13 +103,13 @@ fn commit(s: &mut Scrolls, nodes: &[ScrollNode]) {
 fn a_scroll_is_owed_until_a_commit_takes_it_in_and_never_twice() {
     let mut s = Scrolls::default();
     let mut nodes = vec![node(1, 0.0, 500.0)];
-    assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), 0));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0));
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 30.0), "shown at once");
     // The UI takes the 30 px in; 10 more come while it lays out.
     let took = take(&mut s);
     assert_eq!(took.len(), 1);
     assert_eq!(took[0].delta, y(30.0));
-    assert!(s.scroll(&nodes, WheelTarget(0), y(10.0), 0));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(10.0), 0));
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 40.0));
     // A commit built before that take holds none of it: nothing lost.
     s.committed(&table(&nodes), 0, 0);
@@ -140,11 +140,11 @@ fn a_list_replaced_at_its_path_by_another_instance_gets_none_of_its_scroll() {
         owner: a,
         ..node(1, 0.0, 500.0)
     }];
-    assert!(s.scroll(&list_a, WheelTarget(0), y(30.0), 0));
+    assert!(s.scroll(&list_a, WheelTarget(0, None), y(30.0), 0));
     let took = take(&mut s);
     assert_eq!((took[0].owner, took[0].delta), (a, y(30.0)), "A's delta names A");
     // More while the UI lays out; its commit has B where A was.
-    assert!(s.scroll(&list_a, WheelTarget(0), y(10.0), 0));
+    assert!(s.scroll(&list_a, WheelTarget(0, None), y(10.0), 0));
     let list_b = vec![ScrollNode {
         owner: b,
         instance: 2,
@@ -172,7 +172,12 @@ fn a_list_hidden_and_shown_again_starts_with_no_reach_and_no_scrollbar() {
             ..node(1, 0.0, 500.0)
         }];
         for k in 0..4_u8 {
-            assert!(s.scroll(&first, WheelTarget(0), y(10.0), clock::nanos_of(f32::from(k) * 0.01)));
+            assert!(s.scroll(
+                &first,
+                WheelTarget(0, None),
+                y(10.0),
+                clock::nanos_of(f32::from(k) * 0.01)
+            ));
         }
         let reach = s.reach(&table(&first), 0.04, 0.1);
         assert!(reach[0].reach.1 > 0.0, "a list scrolling has a reach");
@@ -206,7 +211,7 @@ fn a_jump_drops_what_the_ui_took_and_keeps_what_it_had_not_on_top() {
     for taken in [false, true] {
         let mut s = Scrolls::default();
         let mut nodes = vec![node(1, 0.0, 500.0)];
-        assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), 0));
+        assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0));
         if taken {
             let _took = take(&mut s);
         }
@@ -225,11 +230,11 @@ fn a_jump_drops_what_the_ui_took_and_keeps_what_it_had_not_on_top() {
 fn a_scroll_stops_at_the_edges() {
     let mut s = Scrolls::default();
     let mut nodes = vec![node(1, 490.0, 500.0)];
-    assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), 0));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0));
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 500.0));
     // Against its end it moves no more; its wheel is already news for the
     // UI, so nothing more is asked for.
-    assert!(!s.scroll(&nodes, WheelTarget(0), y(30.0), 0), "at the end");
+    assert!(!s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0), "at the end");
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 500.0), "no further");
     // The range grows before the UI takes it: the push past the end that
     // moved nothing moves nothing now.
@@ -252,11 +257,11 @@ fn a_scroll_stops_at_the_edges() {
 fn a_range_change_re_clamps_what_is_owed_in_order() {
     let mut s = Scrolls::default();
     let mut nodes = vec![node(1, 0.0, 100.0)];
-    assert!(!s.scroll(&nodes, WheelTarget(0), y(-10.0), 0) || s.offset(&nodes[0], 0) == (0.0, 0.0));
-    assert!(s.scroll(&nodes, WheelTarget(0), y(10.0), 0));
+    assert!(!s.scroll(&nodes, WheelTarget(0, None), y(-10.0), 0) || s.offset(&nodes[0], 0) == (0.0, 0.0));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(10.0), 0));
     for k in 0..50 {
         let d = if k % 2 == 0 { 1.0 } else { -1.0 };
-        s.scroll(&nodes, WheelTarget(0), y(d), 0);
+        s.scroll(&nodes, WheelTarget(0, None), y(d), 0);
     }
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 10.0));
     place(&mut nodes[0], 0.0, 200.0);
@@ -2415,13 +2420,13 @@ fn a_gesture_end_no_container_takes_flings_nothing() {
     let nodes = vec![node(1, 0.0, 500.0), covered];
     for (k, at) in [0.0_f32, 0.016, 0.032, 0.048].into_iter().enumerate() {
         assert!(
-            s.gesture(&nodes, Some(WheelTarget(0)), y(4.0), (at, 0), false),
+            s.gesture(&nodes, Some(WheelTarget(0, None)), y(4.0), (at, 0), false),
             "event {k}"
         );
         s.tick(&table(&nodes), at + 0.008);
     }
     // The end comes routed to the list a modal layer covers: refused.
-    assert!(!s.gesture(&nodes, Some(WheelTarget(1)), (0, 0), (0.06, 0), true));
+    assert!(!s.gesture(&nodes, Some(WheelTarget(1, None)), (0, 0), (0.06, 0), true));
     s.tick(&table(&nodes), 0.2);
     let rested = s.offset(&nodes[0], 0);
     s.tick(&table(&nodes), 0.4);
@@ -2438,7 +2443,7 @@ fn a_fling_on_a_list_a_modal_removed_stops_though_its_key_comes_back() {
     s.set_flings(true);
     let nodes = vec![node(1, 0.0, 500.0)];
     for (k, at) in [0.0_f32, 0.016, 0.032, 0.048].into_iter().enumerate() {
-        assert!(s.gesture(&nodes, Some(WheelTarget(0)), y(4.0), (at, 0), k == 3));
+        assert!(s.gesture(&nodes, Some(WheelTarget(0, None)), y(4.0), (at, 0), k == 3));
         s.tick(&table(&nodes), at + 0.008);
     }
     s.tick(&table(&nodes), 0.1);
@@ -2466,7 +2471,7 @@ fn a_fling_stops_when_the_program_scrolls_its_list() {
     s.set_flings(true);
     let mut nodes = vec![node(1, 0.0, 5_000.0)];
     for (k, at) in [0.0_f32, 0.016, 0.032, 0.048].into_iter().enumerate() {
-        assert!(s.gesture(&nodes, Some(WheelTarget(0)), y(4.0), (at, 0), k == 3));
+        assert!(s.gesture(&nodes, Some(WheelTarget(0, None)), y(4.0), (at, 0), k == 3));
         s.tick(&table(&nodes), at + 0.008);
     }
     s.tick(&table(&nodes), 0.1);
@@ -2504,7 +2509,7 @@ fn a_gesture_and_its_fling_are_the_same_at_any_uptime() {
         let mut seen = Vec::new();
         for k in 0..6_u64 {
             let at = base + ms(8 * k) + 1_234_567;
-            s.gesture(&nodes, Some(WheelTarget(0)), y(12.0), (at, base), k == 5);
+            s.gesture(&nodes, Some(WheelTarget(0, None)), y(12.0), (at, base), k == 5);
             // Frames between events: resampled, or flung after the lift.
             for f in [ms(3), ms(7)] {
                 s.tick(&table(&nodes), at + f);
@@ -2554,7 +2559,7 @@ fn a_resampled_gesture_settles_exactly_where_its_events_put_it_whatever_the_fram
         let start = 1_000_000_000_u64;
         for (k, d) in (0_u64..).zip(deltas) {
             let at = start + ms(8) * k;
-            s.gesture(&nodes, Some(WheelTarget(0)), y(d), (at, start), false);
+            s.gesture(&nodes, Some(WheelTarget(0, None)), y(d), (at, start), false);
             tick(&mut s, at + 100_000 * phase % ms(8), &mut ui);
             tick(&mut s, at + (100_000 * phase + 3_700_000) % ms(8), &mut ui);
         }
@@ -2609,7 +2614,7 @@ fn random_motion_under_random_frames_settles_on_the_same_unit() {
             let begin = 1_000_000_000_u64;
             for (k, step) in (0_u64..).zip(&steps) {
                 let at = begin + ms(8) * k;
-                s.gesture(&nodes, Some(WheelTarget(0)), *step, (at, begin), false);
+                s.gesture(&nodes, Some(WheelTarget(0, None)), *step, (at, begin), false);
                 for _ in 0..next() % 3 {
                     s.tick(&table(&nodes), at + next() % ms(8));
                     if next() % 2 == 0 {
@@ -2643,12 +2648,12 @@ fn a_lift_along_the_other_axis_still_flings() {
     s.set_flings(true);
     let nodes = vec![node(1, 0.0, 5_000.0)];
     for at in [0.0_f32, 0.016, 0.032] {
-        s.gesture(&nodes, Some(WheelTarget(0)), y(20.0), (at, 0), false);
+        s.gesture(&nodes, Some(WheelTarget(0, None)), y(20.0), (at, 0), false);
         s.tick(&table(&nodes), at + 0.008);
     }
     let flung = s.gesture(
         &nodes,
-        Some(WheelTarget(0)),
+        Some(WheelTarget(0, None)),
         motion::units2((4.0, 0.0)),
         (0.048, 0),
         true,
@@ -2721,18 +2726,18 @@ fn the_compositors_wheel_takes_an_edge_by_the_uis_rule() {
 fn a_wheel_held_against_an_edge_is_news_once_a_main_frame() {
     let mut s = Scrolls::default();
     let nodes = vec![node(1, 500.0, 500.0)];
-    assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), 0), "news");
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0), "news");
     for k in 1..4_u8 {
         let at = f32::from(k) * 0.016;
         assert!(
-            !s.scroll(&nodes, WheelTarget(0), y(30.0), clock::nanos_of(at)),
+            !s.scroll(&nodes, WheelTarget(0, None), y(30.0), clock::nanos_of(at)),
             "turn {k}: no more"
         );
     }
     let took = take(&mut s);
     assert_eq!((took.len(), took[0].steps), (1, 4), "the UI takes it, each step once");
     assert!(
-        s.scroll(&nodes, WheelTarget(0), y(30.0), clock::nanos_of(0.08)),
+        s.scroll(&nodes, WheelTarget(0, None), y(30.0), clock::nanos_of(0.08)),
         "news again"
     );
 }
@@ -2746,10 +2751,10 @@ fn a_wheel_held_against_an_edge_is_news_once_a_main_frame() {
 fn a_jump_keeps_the_readers_untaken_turns_but_not_their_speed() {
     let mut s = Scrolls::default();
     let mut nodes = vec![node(1, 450.0, 500.0)];
-    assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), 0));
-    assert!(s.scroll(&nodes, WheelTarget(0), y(30.0), clock::nanos_of(0.016)));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), 0));
+    assert!(s.scroll(&nodes, WheelTarget(0, None), y(30.0), clock::nanos_of(0.016)));
     assert!(
-        !s.scroll(&nodes, WheelTarget(0), y(30.0), clock::nanos_of(0.02)),
+        !s.scroll(&nodes, WheelTarget(0, None), y(30.0), clock::nanos_of(0.02)),
         "held at its end"
     );
     place(&mut nodes[0], 100.0, 500.0);
@@ -3519,7 +3524,7 @@ fn a_wheel_against_an_edge_shows_the_overlay_scrollbar() {
     let nodes = vec![node(1, 500.0, 500.0)];
     assert_eq!(s.thumb_opacity(&nodes[0], 0.0), 0.0, "at rest, hidden");
     assert!(
-        s.scroll(&nodes, WheelTarget(0), y(30.0), clock::nanos_of(1.0)),
+        s.scroll(&nodes, WheelTarget(0, None), y(30.0), clock::nanos_of(1.0)),
         "taken, against its end"
     );
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 500.0), "nothing moved");
@@ -3535,7 +3540,7 @@ fn a_wheel_against_an_edge_shows_the_overlay_scrollbar() {
     // Along an axis it does not scroll, it takes nothing.
     assert!(!s.scroll(
         &nodes,
-        WheelTarget(0),
+        WheelTarget(0, None),
         motion::units2((30.0, 0.0)),
         clock::nanos_of(2.0)
     ));
@@ -4350,8 +4355,8 @@ fn a_wheel_beside_a_thousand_clipped_rows_walks_no_rows_clip_chain() {
 fn notches_stamped_a_nanosecond_apart_measure_no_speed() {
     let mut s = Scrolls::default();
     let list = vec![node(1, 0.0, 1_000.0)];
-    s.scroll(&list, WheelTarget(0), y(10.0), 2);
-    s.scroll(&list, WheelTarget(0), y(10.0), 3);
+    s.scroll(&list, WheelTarget(0, None), y(10.0), 2);
+    s.scroll(&list, WheelTarget(0, None), y(10.0), 3);
     let tables = table(&list);
     let sent = s.reach(&tables, 3_u64, 0.5);
     assert!(sent.is_empty(), "no speed measured: {sent:?}");
@@ -4430,7 +4435,7 @@ fn a_stalled_ui_owed_ten_thousand_notches_costs_a_constant_a_notch() {
         // Five down, three up: against the end and back, each clamped.
         let dy = if k % 8 < 5 { 40.0 } else { -40.0 };
         let before = super::scroll::visits();
-        s.scroll(&list, WheelTarget(0), y(dy), 1_000 + k * 1_000_000);
+        s.scroll(&list, WheelTarget(0, None), y(dy), 1_000 + k * 1_000_000);
         let work = super::scroll::visits() - before;
         assert!(work <= 4, "notch {k} cost {work} visits");
         expected = (expected + dy).clamp(0.0, 1_000.0);
@@ -4482,7 +4487,7 @@ fn a_stalled_ui_owed_ten_thousand_notches_keeps_their_order_on_the_commit() {
             _ if k % 2 == 0 => 10.0,
             _ => -10.0,
         };
-        s.scroll(&list, WheelTarget(0), y(dy), 1_000 + k * 1_000_000);
+        s.scroll(&list, WheelTarget(0, None), y(dy), 1_000 + k * 1_000_000);
         expected = (expected + dy).clamp(0.0, 1_000.0);
     }
     assert_eq!((base, expected), (0.0, 600.0));
@@ -4739,11 +4744,11 @@ fn a_gesture_ended_and_touched_again_before_a_tick_keeps_its_motion() {
 fn a_commit_that_never_came_leaves_its_takes_to_the_next() {
     let mut s = Scrolls::default();
     let list = vec![node(1, 0.0, 500.0)];
-    s.scroll(&list, WheelTarget(0), y(30.0), 1);
+    s.scroll(&list, WheelTarget(0, None), y(30.0), 1);
     assert_eq!(take(&mut s)[0].delta, y(30.0));
-    s.scroll(&list, WheelTarget(0), y(10.0), 2);
+    s.scroll(&list, WheelTarget(0, None), y(10.0), 2);
     assert_eq!(take(&mut s)[0].delta, y(10.0));
-    s.scroll(&list, WheelTarget(0), y(5.0), 3);
+    s.scroll(&list, WheelTarget(0, None), y(5.0), 3);
     assert_eq!(s.offset(&list[0], 0), (0.0, 45.0), "shown before");
     let next = vec![node(1, 40.0, 500.0)];
     commit(&mut s, &next);
@@ -4760,9 +4765,9 @@ fn a_commit_that_never_came_leaves_its_takes_to_the_next() {
 fn pulls_outstanding_at_a_commit_land_in_order_each_clamped() {
     let mut s = Scrolls::default();
     let list = vec![node(1, 0.0, 500.0)];
-    s.scroll(&list, WheelTarget(0), y(30.0), 1);
+    s.scroll(&list, WheelTarget(0, None), y(30.0), 1);
     let _ = take(&mut s);
-    s.scroll(&list, WheelTarget(0), y(-20.0), 2);
+    s.scroll(&list, WheelTarget(0, None), y(-20.0), 2);
     let _ = take(&mut s);
     let shrunk = vec![node(1, 0.0, 10.0)];
     s.committed(&table(&shrunk), 0, 0);
@@ -4920,10 +4925,10 @@ fn a_fling_cut_by_a_range_that_shrank_is_still_the_flings() {
 fn a_prediction_past_an_edge_rests_at_the_edge() {
     let mut s = Scrolls::default();
     let nodes = vec![node(1, 80.0, 100.0)];
-    s.gesture(&nodes, Some(WheelTarget(0)), y(10.0), (0.0, 0), false);
+    s.gesture(&nodes, Some(WheelTarget(0, None)), y(10.0), (0.0, 0), false);
     s.tick(&table(&nodes), 0.0);
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 90.0));
-    s.gesture(&nodes, Some(WheelTarget(0)), y(10.0), (0.010, 0), false);
+    s.gesture(&nodes, Some(WheelTarget(0, None)), y(10.0), (0.010, 0), false);
     // Resampled 5 ms ahead: 25 asked, 20 moved, the end stops the rest.
     s.tick(&table(&nodes), 0.015);
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 100.0));
@@ -4931,7 +4936,7 @@ fn a_prediction_past_an_edge_rests_at_the_edge() {
     s.tick(&table(&nodes), 0.1);
     s.stop_gesture(clock::Moment::nanos(0.1));
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 100.0), "at the end");
-    s.gesture(&nodes, Some(WheelTarget(0)), y(-10.0), (0.2, 1), false);
+    s.gesture(&nodes, Some(WheelTarget(0, None)), y(-10.0), (0.2, 1), false);
     s.tick(&table(&nodes), 0.2);
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 90.0), "a turn back moves from the end");
 }
@@ -4954,19 +4959,100 @@ fn a_commit_of_five_thousand_moved_containers_is_linear() {
 }
 
 /// Opus r8 nit: the render thread panicked and a new compositor took the
-/// outbox over (`Scrolls::with`), with none of the old one's state. A
+/// outbox over (`Scrolls::after`), with none of the old one's state. A
 /// commit that jumped the list still stops the fling the UI had not
 /// taken: the jump is told from the outbox's own entries.
 #[test]
 fn a_compositor_rebuilt_after_a_panic_still_tells_a_jump() {
     let mut old = Scrolls::default();
     flung_by(&mut old, 1, 0, 30.0);
-    let Accepted { outbox, fling, flings } = old.into_accepted();
-    let mut s = Scrolls::with(outbox, fling, flings);
+    let mut s = Scrolls::after(old.into_accepted());
     let mut nodes = vec![node(1, 200.0, 500.0)];
     nodes[0].generation = 1;
     s.committed(&table(&nodes), 0, 0);
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 200.0), "the fling stopped at the jump");
+}
+
+#[test]
+fn glide_survives_renderer_recovery_with_a_pull_in_flight() {
+    let mut s = Scrolls::default();
+    let request = GlideRequest {
+        instance: 1,
+        generation: 1,
+        to: y(600.0),
+    };
+    let mut n = node(1, 0.0, 800.0);
+    let starts = s.prepare_glides(&table(std::slice::from_ref(&n)), &[request], None, 0);
+    n.generation = 1;
+    let tables = table(std::slice::from_ref(&n));
+    s.committed(&tables, 0, 0);
+    s.commit_glides(&tables, starts, false);
+    s.tick(&tables, 10_000_000_u64);
+    s.present_glides(&tables, None);
+    s.tick(&tables, 90_000_000_u64);
+    s.present_glides(&tables, None);
+    let first = s.offset(&n, 0).1;
+    assert!(first > 0.0 && first < 600.0);
+    assert!(!s.pending(), "intermediate glide motion does not wake the UI");
+    assert_eq!(take(&mut s).len(), 1);
+    s.tick(&tables, 130_000_000_u64);
+    assert!(s.offset(&n, 0).1 > first, "the next draw samples ahead");
+    assert_eq!(motion::px2(s.pos(&n, 0)).1, first, "it has not presented");
+    assert!(
+        take(&mut s).is_empty(),
+        "a draw cannot put an unseen offset in a UI pull"
+    );
+
+    let mut again = Scrolls::after(s.into_accepted());
+    again.tick(&Compositing::default(), 150_000_000_u64);
+    let starts = again.prepare_glides(&Compositing::default(), &[request], None, 0);
+    again.committed(&tables, 0, 0);
+    again.commit_glides(&tables, starts, false);
+    assert_eq!(again.offset(&n, 0).1, first);
+    again.tick(&tables, 170_000_000_u64);
+    again.present_glides(&tables, None);
+    assert!(again.offset(&n, 0).1 > first);
+    again.tick(&tables, 450_000_000_u64);
+    again.present_glides(&tables, None);
+    assert_eq!(again.offset(&n, 0).1, 600.0);
+    assert!(again.pending());
+}
+
+#[test]
+fn glide_retarget_in_the_recovery_commit_starts_where_the_old_renderer_presented() {
+    let mut s = Scrolls::default();
+    let mut n = node(1, 0.0, 800.0);
+    n.generation = 1;
+    let tables = table(std::slice::from_ref(&n));
+    let request = GlideRequest {
+        instance: 1,
+        generation: 1,
+        to: y(600.0),
+    };
+    let starts = s.prepare_glides(&Compositing::default(), &[request], None, 0);
+    s.committed(&tables, 0, 0);
+    s.commit_glides(&tables, starts, false);
+    s.tick(&tables, 0_u64);
+    s.present_glides(&tables, None);
+    s.tick(&tables, 100_000_000_u64);
+    s.present_glides(&tables, None);
+    let shown = s.pos(&n, 0);
+    assert_ne!(shown, n.pos);
+
+    let mut again = Scrolls::after(s.into_accepted());
+    n.generation = 2;
+    let tables = table(std::slice::from_ref(&n));
+    let request = GlideRequest {
+        instance: 1,
+        generation: 2,
+        to: y(100.0),
+    };
+    let starts = again.prepare_glides(&Compositing::default(), &[request], None, 100_000_000);
+    again.committed(&tables, 0, 100_000_000);
+    again.commit_glides(&tables, starts, false);
+    again.tick(&tables, 110_000_000_u64);
+    again.present_glides(&tables, None);
+    assert_eq!(again.pos(&n, 0), shown);
 }
 
 /// Codex r8 2, under ADR-0033: a wheel over a list whose handler declines

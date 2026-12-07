@@ -14529,6 +14529,8 @@ pub fn gui::scroll::ScrollHandle::eq(&self, &gui::scroll::ScrollHandle) -> bool
 pub fn gui::scroll::ScrollHandle::eq(&self, &gui::scroll::ScrollHandle) -> bool
 pub fn gui::scroll::ScrollHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scroll::ScrollHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::scroll::ScrollHandle::glide_to(&self, (f32, f32))
+pub fn gui::scroll::ScrollHandle::glide_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::scroll::ScrollHandle::hash<__H: core::hash::Hasher>(&self, &mut __H)
 pub fn gui::scroll::ScrollHandle::is_alive(self) -> bool
@@ -14549,8 +14551,6 @@ pub fn gui::scroll::ScrollHandle::reset(&self)
 pub fn gui::scroll::ScrollHandle::reset(&self)
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
-pub fn gui::scroll::ScrollHandle::scroll_to_smooth(&self, (f32, f32))
-pub fn gui::scroll::ScrollHandle::scroll_to_smooth(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
 pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64

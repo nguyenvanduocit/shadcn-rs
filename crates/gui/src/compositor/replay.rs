@@ -1397,6 +1397,14 @@ pub(crate) fn play(
     };
     // The log draws its frames itself.
     let draws = log.observed.iter().any(|o| matches!(o.what, Observation::Drawn(..)));
+    let unpresented: foldhash::HashSet<_> = log
+        .observed
+        .iter()
+        .filter_map(|o| match o.what {
+            Observation::PresentPending(frame) => Some(frame),
+            _ => None,
+        })
+        .collect();
     // Input went straight to the UI here (the render thread made afresh):
     // the UI scrolls the wheels, as it did live.
     let mut diverted = false;
@@ -1673,7 +1681,7 @@ pub(crate) fn play(
                 let present = present.map_or_else(clock::current_nanos, nanos);
                 drawn_for = drawn_for.max(present);
                 let h = s.parts().1;
-                h.draw(present);
+                h.draw_observed(present, !unpresented.contains(&n));
                 let shown = s.shown();
                 s.pipeline_mut().converge(&shown);
                 frames.insert(n, shown);
@@ -1703,7 +1711,7 @@ pub(crate) fn play(
                 let h = s.parts().1;
                 // Drawn where the log says it was, if it says.
                 if draws {
-                    h.release_undrawn();
+                    h.release_undrawn(nanos(line_at));
                 } else {
                     h.release();
                 }
@@ -1747,7 +1755,7 @@ pub(crate) fn play(
         // Only a drawn observation presents a recorded frame. A capture
         // cut after the digest can still hold a commit whose grant time
         // precedes the last recorded presentation.
-        h.release_undrawn();
+        h.release_undrawn(clock::current_nanos());
     } else {
         h.release();
     }

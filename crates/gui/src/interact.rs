@@ -1595,11 +1595,7 @@ impl<'f> Holder<'f> {
     fn add(&self, state: &mut UiState, laid: crate::layout::Scroll, delta: motion::Exact, wheel: bool) -> bool {
         let clamp = |at: motion::Exact| motion::clamp2(motion::add2(at, delta), laid.end);
         match self {
-            Self::Handle(h) if wheel => {
-                let was = h.offset_now();
-                h.wheel(delta);
-                h.offset_now() != was
-            }
+            Self::Handle(h) if wheel => h.wheel(delta),
             Self::Handle(h) => h.add(delta),
             Self::Field(f) => {
                 let (was, next) = (f.pos(), clamp(f.pos()));
@@ -1870,14 +1866,6 @@ impl InputState {
             let (Some(s), Some(holder)) = (frame.nodes.get(i).and_then(laid_scroll), Holder::of(frame, i)) else {
                 continue;
             };
-            // Each wheel step the compositor took counts once, moved or
-            // held against its edge (its overlay scrollbar shows).
-            if let Holder::Handle(h) = &holder
-                && d.steps > 0
-            {
-                h.wheeled_by(d.steps);
-                moved = true;
-            }
             // The compositor's fling, moved before a jump the UI made since,
             // is left out: the jump stops it (cc's clobbering commit). The
             // reader's own input is taken whole (ADR-0032 I4).
@@ -1889,6 +1877,14 @@ impl InputState {
             if holder.add(&mut self.state, s, delta, false) {
                 moved = true;
                 scrolled.push(i);
+            }
+            // Apply the input before letting its callback request a new
+            // offset. Each wheel step counts even at the edge.
+            if let Holder::Handle(h) = &holder
+                && d.steps > 0
+            {
+                h.wheeled_by(d.steps);
+                moved = true;
             }
         }
         if !scrolled.is_empty() {
@@ -3158,7 +3154,7 @@ impl InputState {
             // scroll (a latched list's sideways step) it took nothing.
             return match Holder::of(frame, i) {
                 Some(Holder::Handle(h)) if takes(i) => {
-                    h.wheeled_by(1);
+                    h.wheel((0, 0));
                     Outcome::redraw()
                 }
                 _ => Outcome::default(),
@@ -5713,6 +5709,7 @@ mod tests {
                 Some(crate::compositor::ShownScroll {
                     key: crate::compositor::NodeKey::of(n.id),
                     owner: owner_of(frame, i),
+                    pos: s.pos,
                     offset: s.offset,
                     applied: s.applied,
                 })
