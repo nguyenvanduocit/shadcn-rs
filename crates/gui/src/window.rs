@@ -3558,6 +3558,11 @@ mod tests {
 
         let (to_ui, rx) = mpsc::channel();
         let (to_render, _render) = mpsc::channel();
+        // Start the process clock before anything samples it: the first
+        // idle reads `Instant::now()` before converting it, and a clock
+        // started by that conversion would put the sample at 0 ns, before
+        // frame 1's 1 ns, so frame 1 would read as not yet shown (issue 577).
+        let _origin: u64 = crate::clock::nanos(Instant::now());
         let presented = kept(&[1]);
         presented.point(Some((10.0, 10.0)));
         let rect = crate::geometry::Bounds {
