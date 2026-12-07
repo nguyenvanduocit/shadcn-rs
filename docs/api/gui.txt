@@ -7924,9 +7924,12 @@ impl<K: 'static, V: 'static> core::marker::Copy for gui::holder::Keyed<K, V>
 impl<K: core::clone::Clone> core::clone::Clone for gui::element::Node<K>
 impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static, V: core::marker::Copy + 'static> gui::holder::Keyed<K, V>
 impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static, V: core::marker::Copy + 'static> gui::holder::Keyed<K, V>
-impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> core::default::Default for gui::reactive::Selector<K>
-impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> gui::reactive::Selector<K>
-impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + core::fmt::Debug + 'static> core::fmt::Debug for gui::reactive::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> core::default::Default for gui::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> core::default::Default for gui::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> gui::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + 'static> gui::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + core::fmt::Debug + 'static> core::fmt::Debug for gui::Selector<K>
+impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + core::fmt::Debug + 'static> core::fmt::Debug for gui::Selector<K>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkClone> gui::engine::ForkMap<K, V>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkClone> gui::engine::LogMut<'_, gui::engine::ForkMap<K, V>>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> core::default::Default for gui::engine::ForkMap<K, V>
@@ -7937,22 +7940,31 @@ impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> gui::engine::Logged for
 impl<K: gui::engine::Parts, S: 'static> gui::engine::Parts for std::collections::hash::set::HashSet<K, S>
 impl<K: gui::engine::Parts, V: gui::engine::Parts, S: 'static> gui::engine::Parts for std::collections::hash::map::HashMap<K, V, S>
 impl<K: gui::engine::Parts, V: gui::engine::Parts> gui::engine::Parts for alloc::collections::btree::map::BTreeMap<K, V>
+impl<K> !core::marker::Send for gui::Selector<K>
+impl<K> !core::marker::Send for gui::Selector<K>
 impl<K> !core::marker::Send for gui::element::Node<K>
-impl<K> !core::marker::Send for gui::reactive::Selector<K>
+impl<K> !core::marker::Sync for gui::Selector<K>
+impl<K> !core::marker::Sync for gui::Selector<K>
 impl<K> !core::marker::Sync for gui::element::Node<K>
-impl<K> !core::marker::Sync for gui::reactive::Selector<K>
 impl<K> !core::panic::unwind_safe::RefUnwindSafe for gui::element::Node<K>
 impl<K> !core::panic::unwind_safe::UnwindSafe for gui::element::Node<K>
-impl<K> core::clone::Clone for gui::reactive::Selector<K>
-impl<K> core::marker::Copy for gui::reactive::Selector<K>
+impl<K> core::clone::Clone for gui::Selector<K>
+impl<K> core::clone::Clone for gui::Selector<K>
+impl<K> core::marker::Copy for gui::Selector<K>
+impl<K> core::marker::Copy for gui::Selector<K>
+impl<K> core::marker::Freeze for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Freeze, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Freeze
+impl<K> core::marker::Freeze for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Freeze, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Freeze
 impl<K> core::marker::Freeze for gui::element::Node<K> where K: core::marker::Freeze
-impl<K> core::marker::Freeze for gui::reactive::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Freeze, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Freeze
+impl<K> core::marker::Unpin for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Unpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Unpin
+impl<K> core::marker::Unpin for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Unpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Unpin
 impl<K> core::marker::Unpin for gui::element::Node<K> where K: core::marker::Unpin
-impl<K> core::marker::Unpin for gui::reactive::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::Unpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::Unpin
+impl<K> core::marker::UnsafeUnpin for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::UnsafeUnpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::UnsafeUnpin
+impl<K> core::marker::UnsafeUnpin for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::UnsafeUnpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::UnsafeUnpin
 impl<K> core::marker::UnsafeUnpin for gui::element::Node<K> where K: core::marker::UnsafeUnpin
-impl<K> core::marker::UnsafeUnpin for gui::reactive::Selector<K> where gui::Signal<core::option::Option<K>>: core::marker::UnsafeUnpin, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::marker::UnsafeUnpin
-impl<K> core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::RefUnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::RefUnwindSafe
-impl<K> core::panic::unwind_safe::UnwindSafe for gui::reactive::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::UnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::UnwindSafe
+impl<K> core::panic::unwind_safe::RefUnwindSafe for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::RefUnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::RefUnwindSafe
+impl<K> core::panic::unwind_safe::RefUnwindSafe for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::RefUnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::RefUnwindSafe
+impl<K> core::panic::unwind_safe::UnwindSafe for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::UnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::UnwindSafe
+impl<K> core::panic::unwind_safe::UnwindSafe for gui::Selector<K> where gui::Signal<core::option::Option<K>>: core::panic::unwind_safe::UnwindSafe, gui::Signal<alloc::rc::Rc<gui::engine::WorldRefCell<Flags<K>>>>: core::panic::unwind_safe::UnwindSafe
 impl<K> gui::element::Node<K>
 impl<K> gui::styled::Fluent for gui::element::Node<K>
 impl<K> gui::styled::Fluent for gui::element::Node<K>
@@ -9677,6 +9689,24 @@ pub fn gui::Scope::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::
 pub fn gui::Scope::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn gui::Scope::run<R>(&self, impl core::ops::function::FnOnce() -> R) -> R
 pub fn gui::Scope::run<R>(&self, impl core::ops::function::FnOnce() -> R) -> R
+pub fn gui::Selector<K>::clone(&self) -> Self
+pub fn gui::Selector<K>::clone(&self) -> Self
+pub fn gui::Selector<K>::default() -> Self
+pub fn gui::Selector<K>::default() -> Self
+pub fn gui::Selector<K>::dispose(self)
+pub fn gui::Selector<K>::dispose(self)
+pub fn gui::Selector<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Selector<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Selector<K>::get(&self) -> core::option::Option<K>
+pub fn gui::Selector<K>::get(&self) -> core::option::Option<K>
+pub fn gui::Selector<K>::get_untracked(&self) -> core::option::Option<K>
+pub fn gui::Selector<K>::get_untracked(&self) -> core::option::Option<K>
+pub fn gui::Selector<K>::is(&self, &K) -> bool
+pub fn gui::Selector<K>::is(&self, &K) -> bool
+pub fn gui::Selector<K>::new() -> Self
+pub fn gui::Selector<K>::new() -> Self
+pub fn gui::Selector<K>::set(&self, core::option::Option<K>)
+pub fn gui::Selector<K>::set(&self, core::option::Option<K>)
 pub fn gui::Signal<S>::map<T, F: core::ops::function::Fn(&S) -> T + 'static>(self, F) -> gui::value::source::Mapped<S, F>
 pub fn gui::Signal<S>::map<T, F: core::ops::function::Fn(&S) -> T + 'static>(self, F) -> gui::value::source::Mapped<S, F>
 pub fn gui::Signal<T>::clone(&self) -> Self
@@ -14357,15 +14387,6 @@ pub fn gui::reactive::ReactiveTrace::clone(&self) -> gui::reactive::ReactiveTrac
 pub fn gui::reactive::ReactiveTrace::default() -> gui::reactive::ReactiveTrace
 pub fn gui::reactive::ReactiveTrace::eq(&self, &gui::reactive::ReactiveTrace) -> bool
 pub fn gui::reactive::ReactiveTrace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn gui::reactive::Selector<K>::clone(&self) -> Self
-pub fn gui::reactive::Selector<K>::default() -> Self
-pub fn gui::reactive::Selector<K>::dispose(self)
-pub fn gui::reactive::Selector<K>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn gui::reactive::Selector<K>::get(&self) -> core::option::Option<K>
-pub fn gui::reactive::Selector<K>::get_untracked(&self) -> core::option::Option<K>
-pub fn gui::reactive::Selector<K>::is(&self, &K) -> bool
-pub fn gui::reactive::Selector<K>::new() -> Self
-pub fn gui::reactive::Selector<K>::set(&self, core::option::Option<K>)
 pub fn gui::reactive::SignalRef::assert_fields_are_eq(&self)
 pub fn gui::reactive::SignalRef::clone(&self) -> gui::reactive::SignalRef
 pub fn gui::reactive::SignalRef::eq(&self, &gui::reactive::SignalRef) -> bool
@@ -18815,6 +18836,7 @@ pub struct gui::Scenario
 pub struct gui::Scope
 pub struct gui::ScrollHandle(_)
 pub struct gui::ScrollLayout
+pub struct gui::Selector<K: 'static>
 pub struct gui::Sender<T>
 pub struct gui::Shared<T: ?core::marker::Sized>(_)
 pub struct gui::Signal<T>
@@ -19284,6 +19306,7 @@ shape struct gui::Collection opaque private_fields
 shape struct gui::Computed opaque private_fields
 shape struct gui::Effect opaque private_fields
 shape struct gui::Scope opaque private_fields
+shape struct gui::Selector opaque private_fields
 shape struct gui::Signal opaque private_fields
 shape struct gui::access::AccessStats non_exhaustive
 shape struct gui::access::Accessibility opaque private_fields
@@ -19517,7 +19540,6 @@ shape struct gui::process::Usage non_exhaustive
 shape struct gui::reactive::Graph non_exhaustive
 shape struct gui::reactive::LateWrite non_exhaustive
 shape struct gui::reactive::ReactiveTrace non_exhaustive
-shape struct gui::reactive::Selector opaque private_fields
 shape struct gui::reactive::SignalRef non_exhaustive
 shape struct gui::reactive::SignalValue non_exhaustive
 shape struct gui::reactive::Snapshot opaque private_fields

@@ -119,6 +119,8 @@ const SIGNAL_CELLS: &[(&str, &str)] = &[
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.top", MEMBERS),
     ("primitives:navigation_menu.rs: Signal<Nav>: Nav.items", NAV_ITEM),
     ("primitives:menu.rs: Signal<Level>: Level.items", MENU_ITEMS),
+    ("primitives:menu.rs: Signal<Level>: Level.active", "the level's highlight: a `gui::reactive::Selector` handle and a `Signal<Option<NodeRef>>`, both written through (`Highlight::set`) so their readers are told; the level's signal holds the handles and never changes inside them"),
+    ("gui:reactive/selector.rs: Signal<Table<K>>: Table.=", "a selector's flag map in a world cell: the signal is only the selector's Copy, scope-owned slot for it, never set and read untracked; readers are told through the per-key `Signal<bool>` flags and the value signal, which `Selector::set` writes in one batch"),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.base", "a canvas world's base cache, in a world cell (ADR-0034 S7): a cache of what the signal holds, not state a reader is told of"),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.damage_list", "a canvas world's damage list, in a world cell (ADR-0034 S7): what the next paint redraws, not state a reader is told of"),
     ("gui:canvas/mod.rs: Signal<WorldState>: WorldState.snapshot", "a canvas world's snapshot, in a world cell (ADR-0034 S7): a cache of what the signal holds, not state a reader is told of"),
@@ -1364,6 +1366,11 @@ fn the_clippy_bans_are_kept() {
         "\"std::path::Path::read_dir\"",
         "\"std::process::Command\"",
         "\"std::process::Command::new\"",
+        "\"std::net::TcpStream::connect\"",
+        "\"std::net::UdpSocket::bind\"",
+        "\"std::net::TcpListener::bind\"",
+        "\"std::env::set_var\"",
+        "\"std::env::remove_var\"",
     ] {
         assert!(primitives.contains(banned), "{banned} is not banned");
     }

@@ -50,6 +50,11 @@ disallowed-methods = [
     { path = "std::fs::OpenOptions::new", reason = "file I/O is an app's, through a port it makes (ADR-0028)" },
     { path = "std::process::Command::new", reason = "a process is an app's, through a port it makes (ADR-0028)" },
     { path = "std::process::exit", reason = "a component never ends the process (ADR-0028)" },
+    { path = "std::net::TcpStream::connect", reason = "network I/O is an app's, through a port it makes (ADR-0028)" },
+    { path = "std::net::UdpSocket::bind", reason = "network I/O is an app's, through a port it makes (ADR-0028)" },
+    { path = "std::net::TcpListener::bind", reason = "network I/O is an app's, through a port it makes (ADR-0028)" },
+    { path = "std::env::set_var", reason = "the process environment is the app's; a component never changes it (ADR-0028)" },
+    { path = "std::env::remove_var", reason = "the process environment is the app's; a component never changes it (ADR-0028)" },
 ]
 
 # No interior-mutable collection is handed from one component to another (shadcn's rule).

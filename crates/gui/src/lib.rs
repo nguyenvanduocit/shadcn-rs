@@ -182,7 +182,8 @@ pub use place::Place;
 pub use placement::Placement;
 pub use port::{Cancel, Port, Task, port, spawn};
 pub use reactive::{
-    Collection, Computed, Effect, Scope, Signal, batch, detached, on_cleanup, trigger, untrack, untracked, watch,
+    Collection, Computed, Effect, Scope, Selector, Signal, batch, detached, on_cleanup, trigger, untrack, untracked,
+    watch,
 };
 pub use scroll::{ScrollChild, ScrollHandle, ScrollLayout};
 pub use shape::{Backdrop, Blend, Decoration, EdgeBar, InsetLayer, OverlayBorder, Shape};
