@@ -343,6 +343,25 @@ fn nth(s: &gui::Scenario, name: &str, k: usize) -> gui::Bounds {
         .unwrap_or_else(|| panic!("node {k} named {name}"))
 }
 
+/// The text the first field under a node named `name` holds.
+fn field_text(s: &gui::Scenario, name: &str) -> Option<String> {
+    let nodes = &s.last().nodes;
+    let root = nodes.iter().position(|n| n.name == Some(name))?;
+    nodes.iter().enumerate().skip(root).find_map(|(i, n)| {
+        let mut up = Some(i);
+        while let Some(k) = up {
+            if k == root {
+                return match &n.content {
+                    gui::layout::Content::Input { edit, .. } => Some(edit.text.to_string()),
+                    _ => None,
+                };
+            }
+            up = nodes.get(k).and_then(|x| x.parent);
+        }
+        None
+    })
+}
+
 /// Click the centre of the `k`th node named `name` and settle.
 fn click_nth(s: &mut gui::Scenario, name: &str, k: usize) {
     let b = nth(s, name, k);
@@ -417,17 +436,29 @@ fn visual_style_panel_commits_typing_on_enter_and_escape_reverts_it() {
 
 #[test]
 fn visual_style_panel_a_field_left_with_tab_commits_and_follows_its_value_again() {
-    let (mut s, v) = rig(640, 900, headline_style(), |v| visual_style_panel(style_props()).value_model(v));
+    // The size field is the panel's one tab stop here, so a button after it takes the Tab.
+    let (mut s, v) = rig(640, 900, headline_style(), |v| {
+        gui::div()
+            .child(visual_style_panel(style_props()).value_model(v))
+            .child(
+                gui::div()
+                    .named("after")
+                    .role(gui::Role::Button)
+                    .aria_label("After")
+                    .focusable(),
+            )
+    });
     click(&mut s, "number-field-input");
     type_text(&mut s, "0");
     press(&mut s, NamedKey::Tab);
+    assert_eq!(focused_label(&mut s).as_deref(), Some("After"));
     let size = |v: &VisualStyle| match v.get(StyleKey::FontSize) {
         Some(StyleValue::Number(n)) => Some(*n),
         _ => None,
     };
     assert_ne!(v.with_untracked(size), Some(46.0), "Tab commits what was typed");
     act(&mut s, || v.set(headline_style().px(StyleKey::FontSize, 20.0)));
-    assert_eq!(text_in(&s, "number-field-input").as_deref(), Some("20"));
+    assert_eq!(field_text(&s, "number-field-input").as_deref(), Some("20"));
 }
 
 #[test]
@@ -1012,7 +1043,8 @@ fn layers_panel_mounts_only_the_rows_in_view_and_keys_reach_the_last() {
         layers_panel(LayersPanelProps::default().max_height(Some(280.0))).default_layers(many_layers(1000))
     });
     let rows = count(&s, "layers-panel-row");
-    assert!(rows > 0 && rows <= 40, "{rows} rows mounted for 10 in view");
+    // Ten in view, plus the list's prefetch margin on each side and the kept tab stop: never the thousand.
+    assert!(rows > 0 && rows <= 64, "{rows} rows mounted for 10 in view");
     click(&mut s, "layers-panel-row");
     press(&mut s, NamedKey::End);
     assert!(
@@ -1020,7 +1052,7 @@ fn layers_panel_mounts_only_the_rows_in_view_and_keys_reach_the_last() {
         "End scrolls the last row in and focuses it: {:?}",
         focused_label(&mut s)
     );
-    assert!(count(&s, "layers-panel-row") <= 40);
+    assert!(count(&s, "layers-panel-row") <= 64);
 }
 
 #[test]
@@ -1032,7 +1064,13 @@ fn layers_panel_tab_leaves_the_tree_past_the_row_buttons() {
                     .default_layers(page_layers())
                     .default_expanded(open_all()),
             )
-            .child(gui::div().named("after").role(gui::Role::Button).aria_label("After").focusable())
+            .child(
+                gui::div()
+                    .named("after")
+                    .role(gui::Role::Button)
+                    .aria_label("After")
+                    .focusable(),
+            )
     });
     click_nth(&mut s, "layers-panel-row", 2);
     press(&mut s, NamedKey::Tab);
@@ -1143,7 +1181,6 @@ fn version_timeline_builds_thumbnails_only_for_rows_in_view() {
     let built = Rc::new(std::cell::Cell::new(0_u32));
     let tally = built.clone();
     let _s = mount_sized(640, 900, move || {
-        let tally = tally.clone();
         let screen = chatcn::computer_use::Screen::new(move || {
             tally.set(tally.get() + 1);
             gui::div().size(40.0).into_element()
@@ -1162,7 +1199,9 @@ fn version_timeline_builds_thumbnails_only_for_rows_in_view() {
 
 #[test]
 fn version_timeline_ages_follow_the_now_prop() {
-    let (mut s, now) = rig(640, 600, NOW, move |now| version_timeline(move || timeline_props().now(Some(now.get()))));
+    let (mut s, now) = rig(640, 600, NOW, move |now| {
+        version_timeline(move || timeline_props().now(Some(now.get())))
+    });
     assert!(shows(&s, "5 min ago"));
     act(&mut s, || now.set(NOW + 60 * 60_000));
     assert!(shows(&s, "1 h ago"), "{:?}", texts(&s));
@@ -1579,10 +1618,14 @@ fn device_switcher_a_width_typed_then_clicked_away_commits_and_follows_again() {
     type_text(&mut s, "0");
     click(&mut s, "device-switcher-rotate");
     let widths: Vec<f32> = sizes.borrow().iter().map(|(s, _)| s.width).collect();
-    assert_eq!(widths.len(), 2, "leaving the field commits it, then the rotate: {widths:?}");
+    assert_eq!(
+        widths.len(),
+        2,
+        "leaving the field commits it, then the rotate: {widths:?}"
+    );
     let now = sizes.borrow().last().map(|(s, _)| s.width).expect("told");
     assert_eq!(
-        text_in(&s, "number-field-input"),
+        field_text(&s, "number-field-input"),
         Some(format_number(f64::from(now))),
         "the field shows the size after the rotate"
     );

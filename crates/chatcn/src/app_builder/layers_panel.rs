@@ -818,8 +818,9 @@ fn tree(cx: Cx) -> Div {
         })
         .child({
             // Sized by its rows up to the max height; without one it shows them all. Rows are a fixed height.
-            cx.list
-                .fit_rows(Some(gui::untrack(|| cx.data.with(|p| p.max_height)).unwrap_or(f32::MAX)));
+            cx.list.fit_rows(Some(
+                gui::untrack(|| cx.data.with(|p| p.max_height)).unwrap_or(f32::MAX),
+            ));
             virtual_each(
                 &cx.list,
                 move || u64::try_from(cx.rows.with(Vec::len)).unwrap_or(u64::MAX),

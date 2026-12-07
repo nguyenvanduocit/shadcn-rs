@@ -493,9 +493,8 @@ impl IntoElement for VersionTimeline {
                                     move |row| {
                                         // A row's key is its version's id, fixed for its life.
                                         let at = usize::try_from(row.index_untracked()).unwrap_or(usize::MAX);
-                                        let id = gui::untrack(|| {
-                                            data.with(|p| p.versions.get(at).map(|v| v.id.clone()))
-                                        });
+                                        let id =
+                                            gui::untrack(|| data.with(|p| p.versions.get(at).map(|v| v.id.clone())));
                                         version_row(cx, id.unwrap_or_default())
                                     },
                                 ))
@@ -598,8 +597,17 @@ fn version_row(cx: Cx, id: String) -> Div {
                         .background(move || flags.get().0.then(|| c.get().fg)),
                 )
                 .child(dynamic_view(
-                    move || me.with(|v| (v.status, v.thumbnail.clone())),
-                    move |(st, thumb): &(VersionStatus, Option<Screen>)| {
+                    // Keyed by whether there is a thumbnail, never by which `Screen` (its identity is a pointer, so
+                    // props that make screens afresh would rebuild the thumbnail on every read, and a cold rebuild
+                    // would see another key). The screen is read as the branch is built.
+                    move || me.with(|v| (v.status, v.thumbnail.is_some())),
+                    move |&(st, has): &(VersionStatus, bool)| {
+                        let thumb: Option<Screen> = if has {
+                            gui::untrack(|| me.with(|v| v.thumbnail.clone()))
+                        } else {
+                            None
+                        };
+                        let (st, thumb) = (&st, &thumb);
                         let base = div()
                             .flex_shrink(0.0)
                             .width(88.0)
