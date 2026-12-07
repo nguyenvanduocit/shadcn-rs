@@ -7,7 +7,8 @@ This is an engine-lane task with a cap of 3 rounds. It covers issues 676, 680 an
 
 The canonical design is **D253** with docs/m10/design-2026-12-07-select-window.md for the Select contract. For issue
 681, the canonical design is the "681 placement design" section below (D254), as amended by the "681 bounded
-alignment" section (D255), which replaces its room, clamp decision and sequence.
+alignment" section (D255), which replaces its room, clamp decision and sequence, and by its "D255 amendment"
+(D256), which bounds the 0.5 px tolerance.
 
 ## Issues
 
@@ -310,6 +311,44 @@ and presents once. The pass count of the opening frame (≤ 3) is added to the `
 - rows that read the viewport height (fill on the main axis) become legal in virtual lists, which would break the
   "height depends only on W" step;
 - a non-list owner needs `Over`.
+
+### D255 amendment (D256): the supported local extent
+
+Architect, 2026-12-08, **D256**. This supersedes only D255's tolerance clause ("within 0.5 px" in the product rule).
+The rule, the sequence, the passes cap and the failure cases all stand. The task is LIST-ALIGN (cap 3).
+
+**The counterexample (r3, issue 697).** Row 8999 is 33,554,432 px tall. The scan finds `Enough` on that one row, and
+`align` writes a window-local `f32` offset near 2^25 px, where `f32` steps by 4 px. The result is 1 px of error that no
+extra pass can remove. The scan and the decision are correct. The limit is the precision of the coordinate that is
+written.
+
+**Decision: a stated bound, not f64 on this path.**
+- **Inside the bound.** Let `L` be the window-local offset `align` writes: the distance from the window's local
+  origin to the viewport top. The 0.5 px tolerance holds while `L < 2^22` px (4,194,304 px). Below that bound `f32`
+  steps by at most 0.5 px, so each rounding is off by at most 0.25 px, and the two roundings (the offset and the
+  part's local y) add up to at most 0.5 px.
+- **Who stays inside it.** The 2, 24 and 48 px scenario stays far inside, with `L` around 2,000 px. So does every
+  list whose built rows above the viewport sum to under about 4M px. In practice only a single built row of
+  several million px exceeds it.
+- **Beyond the bound, the result is degraded but bounded.**
+  - Frame 0 still presents once, with the decision and the anchor both correct.
+  - The error is at most one `f32` step at `L`.
+  - The extent tree caps a row at 2^26 px (`u32` at 1/64 px), so the error is at most 8 px.
+  - There is no fault and no later correction.
+- **Removal belongs to P12 / issue 697.** P12 does ADR-0026's coordinate work: a placement origin as row key plus
+  `f64` offset, a rebase past 2^16 px, and `f64` placement inside a row taller than 2^16 px. With it, `L` stays
+  small by construction, and this bound and its tests go away.
+- **Why not f64 here.** The window-local offset is `ScrollHandle`'s `f32` coordinate. Paint, hit testing, the
+  scroll layout and the compositor all share it. Widening it on one path would mean either a second coordinate
+  type through all of them or a partial copy of P12. Neither is small or contained, and the gain is limited to rows
+  over 4M px.
+
+**Tests (LIST-ALIGN).**
+- `list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre` stays, and its assertion becomes
+  `|y − 138| ≤ ulp_f32(L)` (L ≈ 2^25, so ≤ 4 px). It also asserts one presented frame and the correct anchor row.
+- A boundary test with a tall row sized so that `L` is just under 2^22 asserts 0.5 px. A broken variant that writes
+  the offset after an extra `f32` sum must fail that test.
+- The D255 failure cases keep 0.5 px, since all of them have `L < 2^22`.
 
 ## Process
 
