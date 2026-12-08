@@ -100,3 +100,22 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("tab, focus ring, next department")?;
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn verdict_forms_native_select_chevron_tracks_the_glyph_scale() -> Result<(), ScenarioError> {
+    use super::form::verdict_bounds;
+
+    let mut scene = Shot::measuring(render, 960, 640, 1.0)?;
+    let design = shadcn::use_design();
+    for (preset, size, end) in [(shadcn::VEGA, 16.0, 10.0), (shadcn::design::MIRA, 14.0, 6.0)] {
+        scene.act("change native select style", || design.set(preset));
+        scene.settle()?;
+        let select = verdict_bounds(&scene, "native-select")?;
+        let chevron = verdict_bounds(&scene, "native-select-icon")?;
+        assert_eq!((chevron.width, chevron.height), (size, size));
+        assert!((select.right() - chevron.right() - end).abs() < 0.01);
+        assert_eq!(chevron.y + chevron.height / 2.0, select.y + select.height / 2.0);
+    }
+    Ok(())
+}

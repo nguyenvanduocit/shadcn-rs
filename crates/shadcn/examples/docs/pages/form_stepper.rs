@@ -5,9 +5,10 @@ use gui::prelude::*;
 use gui::{InputType, ScenarioError, Signal, TextField, div};
 use shadcn::{
     ButtonSize, ButtonVariant, FieldOrientation, FormEntry, FormField, StepOptions, StepperOptions, Unset, button,
-    field, field_error, field_group, field_label, form_control, form_submit, input, select, stepper as stepper_root,
+    field, field_error, field_group, form_control, form_submit, input, select, stepper as stepper_root,
 };
 
+use super::form::vue_field_label;
 use super::form_cards::{Json, Library, Pre, failing, is_email, submitted};
 use super::stepper::horizontal_item;
 use crate::{Render, Shot, demo, page};
@@ -109,7 +110,7 @@ fn text_input(name: &str, f: &Text, kind: InputType) -> gui::Element {
     let f = *f;
     let invalid = move || f.invalid();
     field(FieldOrientation::Vertical, invalid)
-        .child(field_label(name.to_owned()))
+        .child(vue_field_label(name))
         .child(form_control(
             input().field(f.control().control()).input_type(kind),
             invalid,
@@ -147,7 +148,7 @@ pub fn render() -> Render {
                 let invalid = move || drink.invalid();
                 field_group().margin_top(16.0).child(
                     field(FieldOrientation::Vertical, invalid)
-                        .child(field_label("Drink"))
+                        .child(vue_field_label("Drink"))
                         .child(
                             select(fields.drink_select, |cx| {
                                 vec![
@@ -261,5 +262,33 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("tea chosen")?;
     s.click_text("Submit")?;
     s.frame("submitted")?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn verdict_forms_stepper_labels_position_the_two_inputs() -> Result<(), ScenarioError> {
+    use super::form::verdict_bounds;
+
+    let mut scene = Shot::measuring(
+        || shadcn::with_design(|d| *d = shadcn::design::MIRA, render),
+        960,
+        480,
+        1.0,
+    )?;
+    scene.settle()?;
+    let form = verdict_bounds(&scene, "StepperForm.vue")?;
+    let [name, email]: [gui::Bounds; 2] = scene
+        .last()
+        .nodes
+        .iter()
+        .filter(|node| node.name == Some("input"))
+        .map(|node| node.bounds(gui::inspect::OUTSIDE))
+        .collect::<Vec<_>>()
+        .try_into()
+        .map_err(|_| ScenarioError::TextNotFound("two stepper inputs".to_owned()))?;
+    assert_eq!(name.y, form.y + 140.5);
+    assert_eq!(email.y, form.y + 209.0);
+    assert_eq!(form.height, 277.0);
     Ok(())
 }

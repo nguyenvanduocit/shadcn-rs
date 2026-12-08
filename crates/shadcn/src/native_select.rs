@@ -260,7 +260,7 @@ fn render(p: &NativeSelect) -> Div {
         .line_height(move || theme.text(design.text().field).line_height)
         .align_items(Align::Center)
         .child(labels);
-    // Vue's `top-1/2 -translate-y-1/2`: centred on the box whatever its height.
+    // Centre the style's default control glyph on the box.
     let chevron = div()
         .position(Position::Absolute)
         .top(0.0)
@@ -272,6 +272,7 @@ fn render(p: &NativeSelect) -> Div {
         .child(
             icon(Icon::ChevronDown)
                 .named("native-select-icon")
+                .size(move || design.spacing().glyph.default_size)
                 .text_color(move || theme.colors().muted_foreground)
                 .pass_through(),
         );

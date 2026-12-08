@@ -74,6 +74,44 @@ fn submit_button(on_submit: impl Fn() + 'static) -> Button {
         .on_click(move |_| on_submit())
 }
 
+/// The pinned Vue forms use snug leading on their field labels.
+pub(super) fn vue_field_label(name: impl Into<String>) -> gui::Div {
+    let (theme, design) = (shadcn::use_theme(), shadcn::use_design());
+    field_label(name.into()).line_height(move || {
+        theme
+            .text(design.text().label.leading(shadcn::design::Leading::Snug))
+            .line_height
+    })
+}
+
+#[cfg(test)]
+pub(super) fn verdict_bounds(scene: &Shot, name: &'static str) -> Result<gui::Bounds, ScenarioError> {
+    scene
+        .last()
+        .nodes
+        .iter()
+        .find(|node| node.name == Some(name))
+        .map(|node| node.bounds(gui::inspect::OUTSIDE))
+        .ok_or_else(|| ScenarioError::TextNotFound(name.to_owned()))
+}
+
+#[cfg(test)]
+#[test]
+fn verdict_forms_country_label_places_select_and_submit() -> Result<(), ScenarioError> {
+    let mut scene = Shot::measuring(
+        || shadcn::with_design(|d| *d = shadcn::design::MIRA, render),
+        960,
+        1500,
+        1.0,
+    )?;
+    scene.settle()?;
+    let form = verdict_bounds(&scene, "NativeSelectFormDemo.vue")?;
+    let select = verdict_bounds(&scene, "native-select")?;
+    assert_eq!(select.y, form.y + 24.5);
+    assert_eq!(form.height, 122.5);
+    Ok(())
+}
+
 pub fn render() -> Render {
     // FormDemo.vue
     let (demo_user, demo_email, demo_bio) = (text_field(username), text_field(email), text_field(bio));
@@ -216,7 +254,7 @@ pub fn render() -> Render {
             field_group()
                 .child(
                     field(FieldOrientation::Vertical, invalid)
-                        .child(field_label("Country"))
+                        .child(vue_field_label("Country"))
                         .child(native_select(countries).model(country_select).invalid(invalid))
                         .child(field_description("Select a country"))
                         .child(field_error(move || country.errors())),
