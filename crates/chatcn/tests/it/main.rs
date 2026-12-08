@@ -12,6 +12,7 @@ mod support;
 
 mod agents;
 mod app_builder;
+mod billing;
 mod chat_layouts;
 mod code;
 mod collaboration;

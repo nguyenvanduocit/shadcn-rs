@@ -11,6 +11,7 @@
 
 pub mod agents;
 pub mod app_builder;
+pub mod billing;
 pub mod chat_layouts;
 pub mod code;
 pub mod collaboration;
@@ -178,6 +179,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Collaboration",
         pages: collaboration::PAGES,
+    },
+    Category {
+        title: "Billing",
+        pages: billing::PAGES,
     },
 ];
 
