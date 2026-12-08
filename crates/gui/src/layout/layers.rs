@@ -251,6 +251,7 @@ impl LayoutTree {
                     let mut fill = owner.fill(
                         part,
                         needs,
+                        available,
                         &|index| children.get(index).map(|c| c.layout().size.height),
                         rebuilds,
                     )?;
@@ -281,14 +282,14 @@ impl LayoutTree {
                 let target = |tree: &Self, node: &Node| {
                     layer_part.and_then(|target| {
                         tree.scroll_part(node, target, (0.0, 0.0))
-                            .map(|(_, part, scroller, _)| (part, scroller.y))
+                            .map(|(_, part, scroller, _)| (part, scroller))
                     })
                 };
                 let mut final_part = fill.as_ref().and_then(|_| target(self, node));
                 let mut room = room;
                 if let (Some((first, fill)), Some((part, _))) = (&fill, final_part)
                     && fill.more == (0, 0)
-                    && (first.row_height, first.in_row) != (part.row_height, part.in_row)
+                    && (first.row_height, first.in_row, first.height) != (part.row_height, part.in_row, part.height)
                     && let Some((_, measured)) = scan(self, node, node.layout().size.height)
                 {
                     debug_assert_eq!(measured.more, (0, 0), "Over rows hug their main axis");
@@ -329,13 +330,16 @@ impl LayoutTree {
                                         self.over_alignment_round_fault = Some(owner_id);
                                     }
                                 }
-                                if let Some((part, y)) = final_part {
-                                    scroll_on_open = Some(LayerScroll::Owned {
-                                        owner,
-                                        part,
-                                        y: o.part_y - y,
-                                        room: room.unwrap_or(fill.room),
-                                    });
+                                if let Some((part, viewport)) = final_part {
+                                    let room = room.unwrap_or(fill.room);
+                                    let target = o.part_y - viewport.y;
+                                    let insets = owner.overlay_insets(part, target);
+                                    let y = if insets == (0.0, 0.0) {
+                                        target
+                                    } else {
+                                        o.overlay_target(viewport, part.height, insets)
+                                    };
+                                    scroll_on_open = Some(LayerScroll::Owned { owner, part, y, room });
                                 }
                             }
                         }
@@ -354,8 +358,8 @@ impl LayoutTree {
                             scroll_on_open = Some(LayerScroll::Pixels(handle, o.scroll));
                         }
                         Some(super::OverFault::Realigns) if already_aligned => {
-                            if let Some((part, y)) = target(self, node) {
-                                let local = f64::from(part.row_top) + f64::from(part.in_row) + f64::from(y)
+                            if let Some((part, viewport)) = target(self, node) {
+                                let local = f64::from(part.row_top) + f64::from(part.in_row) + f64::from(viewport.y)
                                     - f64::from(o.part_y);
                                 scroll_on_open =
                                     Some(LayerScroll::Realign(handle, crate::convert::f64_to_f32(local.max(0.0))));
@@ -409,20 +413,23 @@ impl LayoutTree {
                 .filter(|c| c.style.position != taffy::Position::Absolute)
                 .map(|c| c.layout().location.y + c.layout().size.height)
                 .fold(content_start, f32::max);
-            let (child, row_top, row_height, in_row) = node.children.iter().enumerate().find_map(|(i, child)| {
-                let b = self.bounds_by_ref(child, target, (0.0, 0.0))?;
-                Some((
-                    i,
-                    child.layout().location.y,
-                    child.layout().size.height,
-                    b.y + b.height / 2.0,
-                ))
-            })?;
+            let (child, row_top, row_height, in_row, height) =
+                node.children.iter().enumerate().find_map(|(i, child)| {
+                    let b = self.bounds_by_ref(child, target, (0.0, 0.0))?;
+                    Some((
+                        i,
+                        child.layout().location.y,
+                        child.layout().size.height,
+                        b.y + b.height / 2.0,
+                        b.height,
+                    ))
+                })?;
             return Some((
                 handle,
                 PartAt {
                     child,
                     in_row,
+                    height,
                     row_top,
                     row_height,
                     built_end,

@@ -347,6 +347,7 @@ struct State {
     requests: u64,
     alignment: Option<Alignment>,
     aligned: Option<Aligned>,
+    alignment_overlay_insets: (f32, f32),
     window: Window,
     /// The keys of the window's rows and the rows pinned, as the last
     /// render built them: a check's copy shares them ([`Built::set`]).
@@ -424,6 +425,7 @@ struct State {
 struct Alignment {
     revision: u64,
     extension: Option<(Window, f32)>,
+    prepared: Window,
 }
 
 #[derive(Clone, Copy)]
@@ -432,6 +434,14 @@ struct Aligned {
     /// Hold the measured window until a new scroll takes over.
     window: Window,
     rev: Option<u64>,
+    prepared: Window,
+}
+
+fn prepared_window(s: &State) -> Window {
+    s.alignment
+        .map(|a| a.prepared)
+        .or_else(|| s.aligned.filter(|a| a.rev == Some(s.requests)).map(|a| a.prepared))
+        .unwrap_or_default()
 }
 
 /// The row holding focus now, found among the rows built while they are
@@ -468,6 +478,9 @@ fn spliced_row(row: u64, at: u64, removed: u64, inserted: u64) -> Option<u64> {
 fn forget_built(s: &mut State, focus: FocusNow) {
     s.pins.set_focus_row(focus.0);
     s.window = Window::default();
+    if let Some(alignment) = &mut s.alignment {
+        alignment.prepared = Window::default();
+    }
     if let Some(aligned) = &mut s.aligned {
         aligned.rev = None;
     }
@@ -546,6 +559,7 @@ impl crate::engine::Parts for State {
             requests,
             alignment,
             aligned,
+            alignment_overlay_insets,
             window,
             built,
             viewport,
@@ -596,6 +610,7 @@ impl crate::engine::Parts for State {
             requests,
             alignment,
             aligned,
+            alignment_overlay_insets,
             window,
             viewport,
             top,
@@ -648,6 +663,7 @@ impl crate::engine::ForkClone for State {
             requests,
             alignment,
             aligned,
+            alignment_overlay_insets,
             window,
             built,
             viewport,
@@ -690,6 +706,7 @@ impl crate::engine::ForkClone for State {
             requests: *requests,
             alignment: *alignment,
             aligned: *aligned,
+            alignment_overlay_insets: *alignment_overlay_insets,
             window: *window,
             built: Rc::clone(built),
             viewport: *viewport,
@@ -1032,6 +1049,17 @@ fn wants_end(s: &State) -> bool {
     (s.follow && s.pinned) || s.to_end
 }
 
+/// Release the placed offset and the prepared rows. The measured room
+/// still determines the open layer's geometry.
+fn end_alignment(s: &mut State) -> bool {
+    let prepared = prepared_window(s);
+    s.alignment = None;
+    if let Some(aligned) = &mut s.aligned {
+        aligned.rev = None;
+    }
+    prepared.first < prepared.last && (prepared.first < s.window.first || prepared.last > s.window.last)
+}
+
 /// The reader's scroll its handle took in, `added` pixels down, laid on the
 /// anchor ([`ListState::poke`]): on the bottom asked for, or the anchor's
 /// offset, while a jump waits to be shown; on the anchor's offset, its row
@@ -1040,10 +1068,6 @@ fn wants_end(s: &State) -> bool {
 fn absorb(s: &mut State, added: f32) {
     if added == 0.0 {
         return;
-    }
-    s.alignment = None;
-    if let Some(aligned) = &mut s.aligned {
-        aligned.rev = None;
     }
     if let Some(r) = &mut s.request {
         match &mut r.bottom {
@@ -1085,19 +1109,24 @@ fn top_units_at(s: &State, ext: &ExtentTree, a: Anchor) -> u64 {
     }
     let row = a.row.min(len.saturating_sub(1));
     let base = crate::convert::u64_to_f64(ext.offset_of(row));
-    let offset = match s.request.and_then(|r| r.bottom) {
+    let offset = request_offset(s.request, ext, a, row, vp);
+    let top = (base + offset).max(0.0);
+    crate::convert::f64_to_u64(top).min(room)
+}
+
+/// A request's offset from its anchor row, in extent units.
+fn request_offset(request: Option<Request>, ext: &ExtentTree, a: Anchor, row: u64, vp: u64) -> f64 {
+    match request.and_then(|r| r.bottom) {
         Some(above) => {
             let height = crate::convert::u64_to_f64(u64::from(ext.height(row).unwrap_or(0)));
             height - crate::convert::u64_to_f64(vp) + signed_units(f64::from(above))
         }
-        None if s.request.is_some_and(|r| r.centred) => {
+        None if request.is_some_and(|r| r.centred) => {
             let height = f64::from(ext.height(row).unwrap_or_else(|| ext.estimate()));
             (height - crate::convert::u64_to_f64(vp)) / 2.0 + signed_units(f64::from(a.offset))
         }
         None => signed_units(f64::from(a.offset)),
-    };
-    let top = (base + offset).max(0.0);
-    crate::convert::f64_to_u64(top).min(room)
+    }
 }
 
 /// The window over heights `ext`, the anchor at `anchor`, the compositor
@@ -1140,37 +1169,45 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     let span = |above: u64, below: u64| range(top.saturating_sub(above), top.saturating_add(vp).saturating_add(below));
     let (need_first, need_last) = span((over / 2).saturating_add(up), (over / 2).saturating_add(down));
     let w = s.window;
-    let need_open_window = s.alignment.is_some() && s.planned.as_ref().is_none_or(|(_, p)| p.rev != s.requests);
-    let (first, last) =
-        if !need_open_window && w.first < w.last && w.last <= len && w.first <= need_first && w.last >= need_last {
-            (w.first, w.last)
-        } else if s.alignment.is_some() {
-            // Keep the same opening budget at the ends by using the spare
-            // margin on the side that still has rows.
-            let size = open_margin
-                .saturating_mul(2)
-                .saturating_add(vp)
-                .saturating_add(up)
-                .saturating_add(down);
-            let start = top
-                .saturating_sub(open_margin.saturating_add(up))
-                .min(rows_end.saturating_sub(size));
-            let (first, last) = range(start, start.saturating_add(size));
-            let row = anchor.row.min(len.saturating_sub(1));
-            // The 1 px opening budget also applies when prior measurement
-            // put a run of zero-height rows at the same extent coordinate.
-            let max_rows = size
-                .saturating_sub(u64::from(ext.estimate()).saturating_mul(2))
-                .div_ceil(u64::from(units(1.0)))
-                .saturating_add(1);
-            (
-                first.min(row).max(row.saturating_sub(max_rows)),
-                last.max(row.saturating_add(1))
-                    .min(row.saturating_add(max_rows).saturating_add(1)),
-            )
-        } else {
-            span(open_margin.saturating_add(up), open_margin.saturating_add(down))
-        };
+    let row = anchor.row.min(len.saturating_sub(1));
+    let need_open_window = s.alignment.is_some_and(|a| {
+        !(a.prepared.first..a.prepared.last).contains(&row)
+            && s.planned.as_ref().is_none_or(|(_, p)| p.rev != s.requests)
+    });
+    let (first, last) = if !need_open_window
+        && w.first < w.last
+        && w.last <= len
+        && w.first <= need_first
+        && w.last >= need_last
+        && (s.alignment.is_none() || (w.first..w.last).contains(&row))
+    {
+        (w.first, w.last)
+    } else if s.alignment.is_some() {
+        // Keep the same opening budget at the ends by using the spare
+        // margin on the side that still has rows.
+        let size = open_margin
+            .saturating_mul(2)
+            .saturating_add(vp)
+            .saturating_add(up)
+            .saturating_add(down);
+        let start = top
+            .saturating_sub(open_margin.saturating_add(up))
+            .min(rows_end.saturating_sub(size));
+        let (first, last) = range(start, start.saturating_add(size));
+        // The 1 px opening budget also applies when prior measurement
+        // put a run of zero-height rows at the same extent coordinate.
+        let max_rows = size
+            .saturating_sub(u64::from(ext.estimate()).saturating_mul(2))
+            .div_ceil(u64::from(units(1.0)))
+            .saturating_add(1);
+        (
+            first.min(row).max(row.saturating_sub(max_rows)),
+            last.max(row.saturating_add(1))
+                .min(row.saturating_add(max_rows).saturating_add(1)),
+        )
+    } else {
+        span(open_margin.saturating_add(up), open_margin.saturating_add(down))
+    };
     let origin = ext.offset_of(first);
     Window {
         first,
@@ -1179,11 +1216,10 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     }
 }
 
-/// The rows pinned outside window `w` of `rows` rows: the focused row, the
-/// `around` rows on each side of it, and the active row, in order, each
-/// once. What a plan pins and what the layout hook checks it against
-/// ([`ListState::check_pins`]): one rule.
-fn pin_rows(focus: Option<u64>, active: Option<u64>, around: u64, w: Window, rows: u64) -> Vec<u64> {
+/// The rows pinned outside window `w`, in data order, each once. Keep the
+/// focused row and its neighbours, the active row, and any outgoing rows
+/// still held by an opening.
+fn pin_rows(focus: Option<u64>, active: Option<u64>, around: u64, w: Window, rows: u64, prepared: Window) -> Vec<u64> {
     let neighbours = focus
         .into_iter()
         .flat_map(|row| row.saturating_sub(around)..row.saturating_add(around).saturating_add(1).min(rows));
@@ -1191,6 +1227,9 @@ fn pin_rows(focus: Option<u64>, active: Option<u64>, around: u64, w: Window, row
         .into_iter()
         .chain(neighbours)
         .chain(active.filter(|&r| r < rows))
+        // Keep outgoing prepared keys mounted outside the new scroll range.
+        .chain(prepared.first..prepared.last.min(w.first).min(rows))
+        .chain(w.last.max(prepared.first)..prepared.last.min(rows))
         .filter(|r| !(w.first..w.last).contains(r))
         .collect();
     pins.sort_unstable();
@@ -1334,6 +1373,7 @@ impl ListState {
             requests: 0,
             alignment: None,
             aligned: None,
+            alignment_overlay_insets: (0.0, 0.0),
             window: Window::default(),
             built: Rc::default(),
             viewport: (0.0, 0.0),
@@ -1459,9 +1499,10 @@ impl ListState {
         let tell = crate::reactive::phase() != crate::reactive::Phase::Render;
         let wrote = LISTS.with_borrow(|l| {
             l.write(self.0, |s| {
+                let released_rows = added != 0.0 && end_alignment(s);
                 absorb(s, added);
                 let out = f(s);
-                let changed = tell && s.pins.take_changed();
+                let changed = tell && (s.pins.take_changed() || released_rows);
                 (out, changed.then_some(s.version))
             })
         });
@@ -1982,7 +2023,8 @@ impl ListState {
         self.read(|s| s.pins.focus_row()).flatten().map(|(row, _)| row)
     }
 
-    /// The rows built outside the window, kept for focus and the active row.
+    /// The rows built outside the window, kept for focus, the active row
+    /// or an item-aligned opening.
     #[must_use]
     pub fn pinned(&self) -> Vec<u64> {
         let Some(version) = self.read(|s| s.version) else {
@@ -2056,9 +2098,8 @@ impl ListState {
         row.map(|r| (r, k))
     }
 
-    /// The pinned rows for this render: focus (and the rows kept around it)
-    /// and the active row, outside the window `w`, found again by key after
-    /// the data moved.
+    /// The pinned rows for this render, outside the window `w`. The
+    /// focused row is found again by key after the data moved.
     fn pins_for(
         &self,
         focus: Option<(u64, ElementKey)>,
@@ -2081,8 +2122,8 @@ impl ListState {
             rows,
             active: from_signal.then_some(active),
         };
-        let around = self.read(|s| s.pins.around()).unwrap_or(0);
-        let pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows)
+        let (around, prepared) = self.read(|s| (s.pins.around(), prepared_window(s))).unwrap_or_default();
+        let pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows, prepared)
             .into_iter()
             .map(|r| match focus {
                 Some((f, k)) if f == r => (r, k),
@@ -2118,6 +2159,11 @@ impl ListState {
     /// item-aligned layer to place a part of the row over its trigger.
     pub fn scroll_to_row_centred(&self, row: u64) {
         self.write(|s| {
+            let prepared = if s.alignment.is_some() || s.aligned.is_some_and(|a| a.rev == Some(s.requests)) {
+                s.window
+            } else {
+                Window::default()
+            };
             s.pinned = false;
             s.to_end = false;
             s.anchor = Anchor {
@@ -2129,12 +2175,24 @@ impl ListState {
             s.alignment = Some(Alignment {
                 revision: s.requests,
                 extension: None,
+                prepared,
             });
             if let Some(request) = &mut s.request {
                 request.centred = true;
             }
         });
         self.moved(Move::Jump);
+    }
+
+    /// Set the top and bottom overlay depths in logical pixels, measured
+    /// inward from the scroll viewport's edges. When opening a
+    /// [`crate::Positioning::Over`] layer, the aligned part clears an edge's
+    /// overlay when the viewport can scroll farther toward that edge.
+    /// Set this before opening. Nonpositive or nonfinite depths omit the
+    /// overlay. When both insets cannot fit, the top inset takes priority.
+    pub fn set_alignment_overlay_insets(&self, top: f32, bottom: f32) {
+        let depth = |px: f32| if px.is_finite() { px.max(0.0) } else { 0.0 };
+        self.write(|s| s.alignment_overlay_insets = (depth(top), depth(bottom)));
     }
 
     /// Scroll to `anchor`: the viewport shows it exactly once the rows
@@ -2164,7 +2222,7 @@ impl ListState {
     /// anchor and go out in the same commit.
     fn jump_to(&self, anchor: Anchor, above: Option<f32>) {
         self.write(|s| {
-            s.alignment = None;
+            end_alignment(s);
             s.pinned = false;
             s.to_end = false;
             ask(s, above);
@@ -2203,7 +2261,7 @@ impl ListState {
     pub fn scroll_to_end(&self) {
         self.write(|s| {
             s.request = None;
-            s.alignment = None;
+            end_alignment(s);
             s.pinned = true;
             s.to_end = true;
         });
@@ -2218,7 +2276,7 @@ impl ListState {
             let top = crate::convert::f64_to_u64(fraction.clamp(0.0, 1.0) * crate::convert::u64_to_f64(room));
             let (row, into) = s.extents.row_at(top);
             s.request = None;
-            s.alignment = None;
+            end_alignment(s);
             s.pinned = fraction >= 1.0 && s.follow;
             s.to_end = fraction >= 1.0;
             s.anchor = Anchor {
@@ -2569,11 +2627,12 @@ impl ListState {
             .write(|s| {
                 s.window = next;
                 if s.request.map(|r| r.rev) == asked.map(|r| r.rev) {
-                    if asked.is_some_and(|r| r.centred) {
+                    if asked.is_some_and(|r| r.centred || r.bottom.is_some()) {
                         let row = s.anchor.row.min(s.extents.len().saturating_sub(1));
-                        let row_height = pixels(u64::from(s.extents.height(row).unwrap_or(0)));
+                        let vp = u64::from(units(viewport_height(s)));
+                        let offset = request_offset(asked, &s.extents, s.anchor, row, vp);
                         s.anchor.row = row;
-                        s.anchor.offset += crate::convert::f64_to_f32((row_height - f64::from(height)) / 2.0);
+                        s.anchor.offset = crate::convert::f64_to_f32(offset.floor() / f64::from(UNITS));
                     }
                     s.request = None;
                 }
@@ -2625,7 +2684,7 @@ impl ListState {
     /// the old one, and this says so here instead of a row going missing
     /// later.
     fn check_pins(&self, w: Window) {
-        let Some((focus, around, set_active, built, version, at)) = self.read(|s| {
+        let Some((focus, around, set_active, built, version, at, prepared)) = self.read(|s| {
             (
                 s.pins.focus_row(),
                 s.pins.around(),
@@ -2633,6 +2692,7 @@ impl ListState {
                 Rc::clone(&s.built),
                 s.version,
                 s.planned_at,
+                prepared_window(s),
             )
         }) else {
             return;
@@ -2645,7 +2705,7 @@ impl ListState {
         // version, as they stand.
         let read = built.read;
         let active = read.active.unwrap_or(set_active);
-        let want = pin_rows(focus.map(|(r, _)| r), active, around, w, read.rows);
+        let want = pin_rows(focus.map(|(r, _)| r), active, around, w, read.rows, prepared);
         let have: Vec<u64> = built.pins.iter().map(|(r, _)| *r).collect();
         assert_eq!(
             have, want,
@@ -2761,19 +2821,19 @@ impl ListState {
     fn show_thumb(&self) {
         let shown_for = std::time::Duration::from_millis(THUMB_SHOWN_MS);
         let deadline = crate::clock::current_time().saturating_add(shown_for);
-        let Some((shown, out)) = self.write(|s| {
+        let Some((shown, out, released_rows)) = self.write(|s| {
             // A wheel against an edge takes over even if it added no pixels.
-            s.alignment = None;
-            if let Some(aligned) = &mut s.aligned {
-                aligned.rev = None;
-            }
+            let released_rows = end_alignment(s);
             s.hide_at = deadline;
-            (s.thumb_shown, std::mem::replace(&mut s.hiding, true))
+            (s.thumb_shown, std::mem::replace(&mut s.hiding, true), released_rows)
         }) else {
             return;
         };
         if !shown.get_untracked() {
             shown.set(true);
+        }
+        if released_rows {
+            self.bump();
         }
         if !out {
             self.hide_thumb_after(shown_for);
@@ -2844,6 +2904,39 @@ fn planned_part(s: &State, part: PartAt) -> Option<(&Plan, KeyedRow)> {
 }
 
 impl ScrollOwner for ListState {
+    fn overlay_insets(&self, part: PartAt, y: f32) -> (f32, f32) {
+        self.peek(|s| {
+            let (top, bottom) = s.alignment_overlay_insets;
+            if (top, bottom) == (0.0, 0.0) {
+                return None;
+            }
+            let (plan, _) = planned_part(s, part)?;
+            let (local, max) = part.scroll_at(y);
+            // The scan's room saturates before the actual edges. Use the
+            // measured window for its own scroll range and the extents
+            // for the rows outside it, as the list does for its controls.
+            let ext = &s.extents;
+            let at = |row: u64| {
+                let missing = row.saturating_sub(ext.len()).saturating_mul(u64::from(ext.estimate()));
+                ext.offset_of(row.min(ext.len())).saturating_add(missing)
+            };
+            let top = if top > 0.0 && pixels(at(plan.window.first)) + local > 0.5 {
+                top
+            } else {
+                0.0
+            };
+            let bottom =
+                if bottom > 0.0 && pixels(at(plan.rows).saturating_sub(at(plan.window.last))) + (max - local) > 0.5 {
+                    bottom
+                } else {
+                    0.0
+                };
+            Some((top, bottom))
+        })
+        .flatten()
+        .unwrap_or_default()
+    }
+
     fn room(&self) -> Option<Room> {
         self.peek(|s| s.aligned.map(|a| a.room)).flatten()
     }
@@ -2863,6 +2956,7 @@ impl ScrollOwner for ListState {
         &self,
         part: PartAt,
         needs: (f64, f64),
+        available: f64,
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<Fill> {
@@ -2877,15 +2971,24 @@ impl ScrollOwner for ListState {
                 return None;
             }
             let end = plan.pins_before.saturating_add(plan.keys.len());
-            let (above, up, add_up) = scan_alignment(
+            let (top, bottom) = s.alignment_overlay_insets;
+            let half = (f64::from(part.height) / 2.0).min(available / 2.0);
+            let overlay = |inset: f32, room_in_row: f64| {
+                let inset = f64::from(inset).min(available);
+                let need = (inset + half).min(available - half) - room_in_row;
+                (inset > 0.0 && need > 0.0).then_some((need, available + inset))
+            };
+            let (above, up, add_up) = scan_alignment_side(
                 (plan.pins_before..part.child).rev().map_while(height),
                 needs.0,
+                overlay(top, f64::from(part.content_start) + f64::from(part.in_row)),
                 w.first,
                 rebuilds,
             );
-            let (below, down, add_down) = scan_alignment(
+            let (below, down, add_down) = scan_alignment_side(
                 (part.child.saturating_add(1)..end).map_while(height),
                 needs.1,
+                overlay(bottom, f64::from(part.row_height) - f64::from(part.in_row)),
                 plan.rows.saturating_sub(w.last),
                 rebuilds,
             );
@@ -2911,16 +3014,11 @@ impl ScrollOwner for ListState {
         let Some((scroll, local)) = self
             .poke(|s| {
                 let (plan, (row, key)) = planned_part(s, part)?;
-                if s.alignment.is_none()
-                    || plan.rev != s.requests
-                    || row != s.anchor.row.min(plan.rows.saturating_sub(1))
-                {
+                let alignment = s.alignment?;
+                if plan.rev != s.requests || row != s.anchor.row.min(plan.rows.saturating_sub(1)) {
                     return None;
                 }
-                let max =
-                    (f64::from(part.built_end) - f64::from(part.content_start) - f64::from(part.viewport)).max(0.0);
-                let offset = f64::from(part.in_row) - f64::from(y);
-                let local = crate::convert::f64_to_f32((f64::from(part.row_top) + offset).clamp(0.0, max));
+                let local = crate::convert::f64_to_f32(part.scroll_at(y).0);
                 let window = Window { local, ..plan.window };
                 s.anchor = Anchor {
                     row,
@@ -2935,6 +3033,7 @@ impl ScrollOwner for ListState {
                     room,
                     window,
                     rev: Some(s.requests),
+                    prepared: alignment.prepared,
                 });
                 Some((s.scroll, local))
             })
@@ -2975,9 +3074,34 @@ impl ScrollOwner for ListState {
     }
 }
 
+/// Keep the original room scan's answer for placement. An overlay may
+/// request more rows in the same extension rounds for the final scroll.
+fn scan_alignment_side(
+    heights: impl Iterator<Item = f32> + Clone,
+    need: f64,
+    overlay: Option<(f64, f64)>,
+    unseen: u64,
+    round: u8,
+) -> (f64, Reach, u64) {
+    let (sum, reach, mut more) = scan_alignment(heights.clone(), need, need, unseen, round);
+    if let Some((need, budget)) = overlay
+        && need > sum
+        && reach != Reach::End
+    {
+        more = more.max(scan_alignment(heights, need, budget, unseen, round).2);
+    }
+    (sum, reach, more)
+}
+
 /// Measure outward from the part. The second extension spends the
 /// remaining counted pixels one row at a time, so it cannot need a third.
-fn scan_alignment(heights: impl Iterator<Item = f32>, need: f64, unseen: u64, round: u8) -> (f64, Reach, u64) {
+fn scan_alignment(
+    heights: impl Iterator<Item = f32>,
+    need: f64,
+    budget: f64,
+    unseen: u64,
+    round: u8,
+) -> (f64, Reach, u64) {
     let mut sum = 0.0;
     let mut counted = 0.0;
     let mut least = f64::INFINITY;
@@ -2997,19 +3121,24 @@ fn scan_alignment(heights: impl Iterator<Item = f32>, need: f64, unseen: u64, ro
         if unseen == 0 && heights.peek().is_none() {
             return (sum, Reach::End, 0);
         }
-        if counted >= need {
+        if counted >= budget {
             return (sum, Reach::Capped, 0);
         }
     }
     if unseen == 0 {
         return (sum, Reach::End, 0);
     }
+    let remaining = budget - counted;
     let add = if round == 0 {
         (need - sum) / if least.is_finite() { least } else { 1.0 }
     } else {
-        need - counted
+        remaining
     };
-    (sum, Reach::Capped, crate::convert::f64_to_u64(add.ceil()).min(unseen))
+    (
+        sum,
+        Reach::Capped,
+        crate::convert::f64_to_u64(add.min(remaining).ceil()).min(unseen),
+    )
 }
 
 /// A scroll container's thumb height over `extent` pixels of content.

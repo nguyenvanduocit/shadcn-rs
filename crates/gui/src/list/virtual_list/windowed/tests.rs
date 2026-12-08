@@ -347,6 +347,8 @@ enum OpeningFixture {
     LowerEdge,
     Wrapping { trigger_width: f32 },
     BrokenOwner,
+    Prepared(u64),
+    Unpadded,
 }
 
 #[derive(Clone, Copy)]
@@ -396,50 +398,76 @@ impl AlignedOpening {
             OpeningFixture::Wrapping { trigger_width } => trigger_width,
             _ => 100.0,
         };
-        div()
+        let content = move || {
+            let over = crate::Positioning::Over {
+                part,
+                anchor_part: value,
+                direction: crate::Direction::Ltr,
+                min_height: 48.0,
+            };
+            let list = virtual_each_in(
+                &state,
+                move || rows,
+                std::convert::identity,
+                move |r| {
+                    if matches!(fixture, OpeningFixture::Wrapping { .. }) && r.key() != row {
+                        return div().child(crate::text("words wrap inside the narrower viewport"));
+                    }
+                    div()
+                        .height(height(r.key()))
+                        .justify_content(crate::Justify::Center)
+                        .display(Display::Flex)
+                        .flex_direction(FlexDirection::Column)
+                        .child(
+                            div()
+                                .height(16.0)
+                                .named("selected-part")
+                                .node_ref((r.key() == row).then_some(part)),
+                        )
+                },
+                |viewport| {
+                    if matches!(fixture, OpeningFixture::Unpadded) {
+                        viewport
+                    } else {
+                        viewport.padding(6.0)
+                    }
+                },
+            )
+            .width(140.0);
+            if matches!(fixture, OpeningFixture::Prepared(_)) {
+                crate::deferred_at(
+                    move || {
+                        if open.get() {
+                            over
+                        } else {
+                            crate::Positioning::Anchored {
+                                side: crate::Side::Bottom,
+                                align: crate::SideAlign::Start,
+                                offset: 0.0,
+                                match_width: false,
+                                fit_height: false,
+                            }
+                        }
+                    },
+                    list.dormant(move || !open.get()),
+                )
+            } else {
+                crate::deferred(over, list)
+            }
+        };
+        let trigger = div()
             .position(Position::Absolute)
             .top(middle - 12.0)
             .left(60.0)
             .width(width)
             .height(24.0)
             .node_ref(value)
-            .child(crate::text("trigger"))
-            .child(crate::component::show(
-                move || open.get(),
-                move || {
-                    crate::deferred(
-                        crate::Positioning::Over {
-                            part,
-                            anchor_part: value,
-                            direction: crate::Direction::Ltr,
-                            min_height: 48.0,
-                        },
-                        virtual_each_in(
-                            &state,
-                            move || rows,
-                            std::convert::identity,
-                            move |r| {
-                                if matches!(fixture, OpeningFixture::Wrapping { .. }) && r.key() != row {
-                                    return div().child(crate::text("words wrap inside the narrower viewport"));
-                                }
-                                div()
-                                    .height(height(r.key()))
-                                    .justify_content(crate::Justify::Center)
-                                    .display(Display::Flex)
-                                    .flex_direction(FlexDirection::Column)
-                                    .child(
-                                        div()
-                                            .height(16.0)
-                                            .named("selected-part")
-                                            .node_ref((r.key() == row).then_some(part)),
-                                    )
-                            },
-                            |viewport| viewport.padding(6.0),
-                        )
-                        .width(140.0),
-                    )
-                },
-            ))
+            .child(crate::text("trigger"));
+        if matches!(fixture, OpeningFixture::Prepared(_)) {
+            trigger.child(content())
+        } else {
+            trigger.child(crate::component::show(move || open.get(), content))
+        }
     }
 }
 
@@ -463,6 +491,13 @@ fn aligned_list_fixture(
     .unwrap();
     s.pipeline_mut().motion().set_reduced(reduced);
     s.frame("closed").unwrap();
+    if let OpeningFixture::Prepared(prepared) = fixture {
+        s.act("prepare the dormant window", || {
+            state.set_active(Some(prepared));
+            state.scroll_to_row_centred(prepared);
+        });
+        s.settle().unwrap();
+    }
     let before = structure_stats();
     s.take_reports();
     let hooks = Rc::new(Cell::new(0_u32));
@@ -723,6 +758,10 @@ fn list_anchor_referee_catches_over_deferring_widening() {
 struct NeverEnough(ListState);
 
 impl crate::scroll::ScrollOwner for NeverEnough {
+    fn overlay_insets(&self, part: crate::scroll::PartAt, y: f32) -> (f32, f32) {
+        self.0.overlay_insets(part, y)
+    }
+
     fn room(&self) -> Option<crate::scroll::Room> {
         self.0.room()
     }
@@ -735,10 +774,11 @@ impl crate::scroll::ScrollOwner for NeverEnough {
         &self,
         part: crate::scroll::PartAt,
         needs: (f64, f64),
+        available: f64,
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<crate::scroll::Fill> {
-        let mut measured = self.0.fill(part, needs, height, rebuilds)?;
+        let mut measured = self.0.fill(part, needs, available, height, rebuilds)?;
         measured.more = (1, 0);
         Some(measured)
     }
@@ -1007,6 +1047,170 @@ fn part_centre(s: &Scenario, part: crate::NodeRef) -> f32 {
 }
 
 #[test]
+fn list_align_edge_programmatic_scroll_supersedes_alignment() {
+    for mode in [0, 1, 2] {
+        let (mut s, state, _, part) = aligned_list(10_000, 9_000, |_| 24.0, false, 1);
+        let top = s.read(|| state.view_top());
+        let before = part_centre(&s, part);
+        s.act("scroll the open list", || match mode {
+            0 => state.scroll_to_fraction((top + 24.0) / (state.extent() - f64::from(state.viewport_height()))),
+            1 => state.scroll_to_row(8_996),
+            _ => state.scroll_to(Anchor::default().row(8_996).offset(4.0)),
+        });
+        s.frame("the scroll wins").unwrap();
+        let shift = match mode {
+            0 => 24.0,
+            1 => 14.0,
+            _ => 18.0,
+        };
+        assert!(
+            (part_centre(&s, part) - (before - shift)).abs() <= 0.5,
+            "scroll mode {mode}"
+        );
+    }
+}
+
+#[test]
+fn list_align_edge_bottom_request_commits_the_measured_anchor() {
+    let (mut s, state, _, part) = aligned_list(10_000, 9_000, |_| 24.0, false, 1);
+    let committed = Rc::new(Cell::new(None));
+    let first = Rc::clone(&committed);
+    s.act("observe the anchor when the first layout reports", || {
+        state.on_layout(move |_| {
+            if first.get().is_none() {
+                first.set(Some(state.view_top()));
+            }
+            false
+        });
+    });
+    s.act("jump the selected row to the bottom", || {
+        state.scroll_to_row_bottom(9_000, 12.0)
+    });
+    s.frame("the measured bottom jump").unwrap();
+    let (layout, top) = s.read(|| (state.scroll().unwrap().layout().unwrap(), state.view_top()));
+    let expected = layout.bounds.bottom() - layout.padding.bottom - 12.0 - 12.0;
+    assert!((part_centre(&s, part) - expected).abs() <= 0.5);
+    assert_eq!(top, 9_001.0 * 24.0 - f64::from(state.viewport_height()) + 12.0);
+    assert_eq!(committed.get(), Some(top));
+}
+
+#[test]
+fn list_align_edge_open_retains_the_dormant_window() {
+    for (row, prepared) in [(0, 0), (900, 900), (9_000, 9_000), (9_000, 900)] {
+        let (mut s, state, _, _) = aligned_list_fixture(
+            10_000,
+            row,
+            |_| 24.0,
+            false,
+            None,
+            (138.0, 1.0),
+            OpeningFixture::Prepared(prepared),
+        );
+        if row != prepared {
+            assert!(s.read(|| state.pinned().contains(&prepared)));
+            s.act("the reader takes over from opening", || {
+                assert!(
+                    state
+                        .scroll()
+                        .unwrap()
+                        .wheel((0, crate::compositor::motion::units(12.0)))
+                );
+            });
+            s.frame("release the outgoing rows").unwrap();
+            assert!(s.read(|| state.pinned().is_empty()));
+        }
+    }
+}
+
+#[test]
+fn list_align_edge_overlay_clamp_preserves_the_layer_box() {
+    assert_edge_overlay_targets(10_000, 9_000, 24.0);
+}
+
+fn open_overlay_list(
+    rows: u64,
+    row: u64,
+    height: impl Fn(u64) -> f32 + Copy + 'static,
+    middle: f32,
+    insets: (f32, f32),
+) -> (f32, crate::Bounds) {
+    let opening = AlignedOpening::new(row);
+    opening.state.set_alignment_overlay_insets(insets.0, insets.1);
+    let mut s = Scenario::measuring(
+        move || div().child(opening.trigger(rows, height, middle, OpeningFixture::Unpadded)),
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.frame("closed").unwrap();
+    let before = structure_stats();
+    s.act("open at the edge", || opening.start());
+    s.frame("overlay clamp").unwrap();
+    assert!(s.over_alignment_rebuilds() <= 2);
+    assert_eq!(s.over_alignment_round_fault(), None);
+    assert_eq!(since(before).unmounts, 0);
+    (
+        part_centre(&s, opening.part),
+        opening.state.scroll().unwrap().layout().unwrap().bounds,
+    )
+}
+
+#[test]
+fn list_align_edge_overlay_extends_through_subpixel_prefix() {
+    assert_subpixel_overlay(10_000, 9_000, 300, 0.25);
+}
+
+#[test]
+fn list_align_edge_overlay_extends_through_subpixel_suffix() {
+    let height = |k| if (9_001..9_301).contains(&k) { 0.25 } else { 16.0 };
+    let (_, before) = open_overlay_list(10_000, 9_000, height, 284.0, (0.0, 0.0));
+    let (y, after) = open_overlay_list(10_000, 9_000, height, 284.0, (0.0, 100.0));
+    assert_eq!(before, after);
+    assert!((y - (after.bottom() - 100.0 - 8.0)).abs() < 1.0, "part centre: {y}");
+}
+
+fn assert_subpixel_overlay(rows: u64, row: u64, prefix: u64, short: f32) {
+    let height = move |k| if (row - prefix..row).contains(&k) { short } else { 16.0 };
+    let (_, before) = open_overlay_list(rows, row, height, 12.0, (0.0, 0.0));
+    let (y, after) = open_overlay_list(rows, row, height, 12.0, (24.0, 0.0));
+    assert_eq!(before, after);
+    assert!((y - (after.y + 24.0 + 8.0)).abs() < 1.0, "part centre: {y}");
+}
+
+#[test]
+fn list_align_edge_overlay_bounds_oversized_and_nonfinite_insets() {
+    assert_oversized_overlays(10_000, 9_000, 1000.0);
+}
+
+fn assert_oversized_overlays(rows: u64, row: u64, oversized: f32) {
+    for (insets, expected) in [
+        ((oversized, 0.0), 282.0),
+        ((0.0, oversized), 18.0),
+        ((oversized, oversized), 282.0),
+        ((0.0, f32::INFINITY), 138.0),
+        ((f32::NAN, 0.0), 138.0),
+    ] {
+        let (y, viewport) = open_overlay_list(rows, row, |_| 16.0, 138.0, insets);
+        assert_eq!((viewport.y, viewport.bottom()), (10.0, 290.0));
+        assert_eq!(y, expected, "insets: {insets:?}");
+    }
+}
+
+fn assert_edge_overlay_targets(rows: u64, row: u64, inset: f32) {
+    for (middle, top, bottom, expected) in [
+        (12.0, inset, 0.0, 18.0 + inset),
+        (284.0, 0.0, inset, 282.0 - inset),
+        (138.0, inset, inset, 138.0),
+    ] {
+        let (_, before) = open_overlay_list(rows, row, |_| 16.0, middle, (0.0, 0.0));
+        let (y, after) = open_overlay_list(rows, row, |_| 16.0, middle, (top, bottom));
+        assert_eq!(after, before, "the overlay only moves the part");
+        assert_eq!(y, expected);
+    }
+}
+
+#[test]
 fn list_anchor_over_places_first_and_last_rows_in_a_short_viewport() {
     for (count, row) in [
         (10_000, 0),
@@ -1053,13 +1257,48 @@ fn list_anchor_seeded_opens_with_mixed_heights() {
                     48.0
                 }
             };
-            let (s, state, _, part) = aligned_list(rows, row, height, false, 1);
+            let fixture = if rng.below(2) == 0 {
+                OpeningFixture::Prepared(row)
+            } else {
+                OpeningFixture::Regular
+            };
+            let (mut s, state, _, part) = aligned_list_fixture(rows, row, height, false, None, (138.0, 1.0), fixture);
             assert_aligned(&s, part);
             let (y, cut) = expected_open_viewport(rows, row, height);
             let viewport = state.scroll().unwrap().layout().unwrap().bounds;
             assert_eq!(f64::from(viewport.y), y, "seed {seed}, row {row}");
             assert_eq!(f64::from(viewport.height), cut, "seed {seed}, row {row}");
+
+            let dy = 4.0 + f32::from(u16::try_from(rng.below(17)).unwrap());
+            let dy = if sample == 2 { -dy } else { dy };
+            let before = part_centre(&s, part);
+            s.act("reader scroll after the open", || {
+                assert!(state.scroll().unwrap().wheel((0, crate::compositor::motion::units(dy))));
+            });
+            s.frame("the reader owns the offset").unwrap();
+            assert!(
+                (part_centre(&s, part) - (before - dy)).abs() < 1.0,
+                "seed {seed}, row {row}"
+            );
+
+            if sample == 1 {
+                let above = f32::from(u16::try_from(rng.below(11)).unwrap());
+                s.act("jump to the selected row's bottom", || {
+                    state.scroll_to_row_bottom(row, above)
+                });
+                s.frame("the jump owns the offset").unwrap();
+                let layout = state.scroll().unwrap().layout().unwrap();
+                let expected = layout.bounds.bottom() - layout.padding.bottom - height(row) / 2.0 - above;
+                assert!((part_centre(&s, part) - expected).abs() < 1.0, "seed {seed}, row {row}");
+            }
         }
+        let overlay = 16.0 + f32::from(u16::try_from(rng.below(16)).unwrap());
+        assert_edge_overlay_targets(rows, 32 + rng.below(rows - 64), overlay);
+        let row = 700 + rng.below(200);
+        let prefix = 200 + rng.below(200);
+        let short = [0.125, 0.25, 0.5][usize::try_from(rng.below(3)).unwrap()];
+        assert_subpixel_overlay(1000, row, prefix, short);
+        assert_oversized_overlays(10_000, 9_000, 500.0 + overlay);
     });
 }
 

@@ -255,6 +255,21 @@ pub(crate) struct Over {
     pub part_y: f32,
 }
 
+impl Over {
+    /// Clamp the final target inside the scroll viewport. A scroll overlay
+    /// at a content edge has no occlusion when the viewport reaches that
+    /// edge. The room used to choose the layer box was measured without
+    /// either overlay. Prefer the top inset when both cannot be honoured.
+    pub(crate) fn overlay_target(self, viewport: Bounds, part_height: f32, insets: (f32, f32)) -> f32 {
+        let half = part_height.min(viewport.height) / 2.0;
+        let far_edge = viewport.height - half;
+        let (top, bottom) = insets;
+        let first = (top + half).min(far_edge);
+        let last = (far_edge - bottom).max(first);
+        (self.part_y - viewport.y).clamp(first, last)
+    }
+}
+
 /// Place a layer of `size` over `anchor` so `part` (its box from the
 /// layer's top-left corner) lies on `anchor_part`, as reka's
 /// `SelectItemAlignedPosition` does.

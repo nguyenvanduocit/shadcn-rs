@@ -67,11 +67,21 @@ type Wheeled = Rc<dyn Fn()>;
 pub(crate) struct PartAt {
     pub child: usize,
     pub in_row: f32,
+    pub height: f32,
     pub row_top: f32,
     pub row_height: f32,
     pub built_end: f32,
     pub content_start: f32,
     pub viewport: f32,
+}
+
+impl PartAt {
+    /// The window-local offset and its upper bound for a viewport target.
+    pub(crate) fn scroll_at(self, y: f32) -> (f64, f64) {
+        let max = (f64::from(self.built_end) - f64::from(self.content_start) - f64::from(self.viewport)).max(0.0);
+        let local = (f64::from(self.row_top) + (f64::from(self.in_row) - f64::from(y))).clamp(0.0, max);
+        (local, max)
+    }
 }
 
 /// Logical room from the part's centre to the two content edges.
@@ -104,12 +114,14 @@ pub(crate) struct OverOpening {
 
 /// Interprets a virtual scroller's local coordinates for layer placement.
 pub(crate) trait ScrollOwner {
+    fn overlay_insets(&self, part: PartAt, y: f32) -> (f32, f32);
     fn room(&self) -> Option<Room>;
     fn opening(&self) -> Option<OverOpening>;
     fn fill(
         &self,
         part: PartAt,
         needs: (f64, f64),
+        available: f64,
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<Fill>;
