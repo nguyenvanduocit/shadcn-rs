@@ -4,35 +4,55 @@ use super::live_captions::{hint, panel, status_text, voice_action};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Permission and availability state of the microphone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MicGateStatus {
+    /// Microphone permission can be requested.
     #[default]
     Prompt,
+    /// A microphone permission request is in progress.
     Requesting,
+    /// Microphone access has been granted.
     Granted,
+    /// Microphone access was denied.
     Denied,
+    /// System settings are blocking microphone access.
     SystemBlocked,
+    /// No microphone was found.
     NotFound,
+    /// Another application is using the microphone.
     InUse,
+    /// Microphone capture is unavailable on this system.
     Unsupported,
 }
+/// Layout of the microphone permission prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MicGateVariant {
+    /// Show the permission prompt as a card.
     #[default]
     Card,
+    /// Show the permission prompt inline.
     Inline,
 }
+/// Platform used to choose microphone recovery instructions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MicPlatform {
+    /// Use generic platform instructions.
     #[default]
     Other,
+    /// Use macOS instructions.
     Mac,
+    /// Use Windows instructions.
     Windows,
+    /// Use Linux instructions.
     Linux,
+    /// Use iOS instructions.
     Ios,
+    /// Use Android instructions.
     Android,
 }
 
+/// A microphone permission request that can report its result.
 #[derive(Clone)]
 pub struct MicGateRequest(gui::Callback<Option<MicGateStatus>>);
 
@@ -267,15 +287,20 @@ pub fn mic_permission_gate(props: MicPermissionGateProps) -> Element {
         let open = gui::Signal::new(default_steps_open);
         let browser = gui::once::use_model(browser);
         let current = move || status.get().unwrap_or_else(|| local.get());
+        let reported_reply = gui::Signal::new(None::<MicGateStatus>);
         let report = on_status_change.clone();
         let _controlled = gui::watch(
             move || status.get(),
             move |now, _| {
+                let already_reported = reported_reply.get_untracked();
+                reported_reply.set(None);
                 if let Some(now) = now {
                     if *now != MicGateStatus::Requesting {
                         active.set(None);
                     }
-                    if let Some(report) = &report {
+                    if already_reported != Some(*now)
+                        && let Some(report) = &report
+                    {
                         report.call(*now);
                     }
                 }
@@ -318,6 +343,9 @@ pub fn mic_permission_gate(props: MicPermissionGateProps) -> Element {
                         local.set(result);
                     }
                     if let Some(report) = &report {
+                        if status.get() != Some(result) {
+                            reported_reply.set(Some(result));
+                        }
                         report.call(result);
                     }
                 },

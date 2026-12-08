@@ -5,26 +5,39 @@ use super::voice_orb::{VoiceOrbRenderer, VoiceOrbSize, VoiceOrbState};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Shape of the dithered orb.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DitherForm {
+    /// A spherical form.
     #[default]
     Sphere,
+    /// A ring-shaped form.
     Torus,
+    /// A capsule-shaped form.
     Capsule,
+    /// A cube-shaped form.
     Cube,
 }
+/// Number of tones in the orb’s dither palette.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DitherTones {
+    /// Use two tones.
     #[default]
     Two,
+    /// Use three tones.
     Three,
+    /// Use four tones.
     Four,
 }
+/// Dithering pattern used by the orb.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DitherAlgorithm {
+    /// Use a four-by-four Bayer matrix.
     #[default]
     Bayer4,
+    /// Use an eight-by-eight Bayer matrix.
     Bayer8,
+    /// Use a blue-noise pattern.
     BlueNoise,
 }
 

@@ -4,12 +4,17 @@ use super::live_captions::{hint, panel, status_text};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Identifies who is speaking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TurnSpeaker {
+    /// Neither participant is speaking.
     #[default]
     None,
+    /// The user is speaking.
     User,
+    /// The agent is speaking.
     Agent,
+    /// Both participants are speaking.
     Both,
 }
 
@@ -38,23 +43,35 @@ fn lane(label: Computed<String>, level: Computed<f32>, active: impl Fn() -> bool
         )
 }
 
+/// A timed interval of speech in the turn timeline.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VoiceTurn {
+    /// Turn identifier.
     pub id: String,
+    /// Speaker for this turn.
     pub speaker: TurnSpeaker,
+    /// Turn start in milliseconds.
     pub start: u64,
+    /// Turn end in milliseconds, if known.
     pub end: Option<u64>,
 }
 
+/// An overlap between a user turn and an agent turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BargeIn {
+    /// Identifier of the overlap.
     pub id: String,
+    /// Identifier of the overlapping user turn.
     pub user: String,
+    /// Identifier of the overlapping agent turn.
     pub agent: String,
+    /// Start of the overlap in milliseconds.
     pub start: u64,
+    /// End of the overlap in milliseconds.
     pub end: u64,
 }
 
+/// Inputs and callbacks for the turn timeline.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TurnTimelineProps {
@@ -82,30 +99,37 @@ impl Default for TurnTimelineProps {
 }
 
 impl TurnTimelineProps {
+    /// Sets the speech intervals shown in the timeline.
     pub fn turns<M>(mut self, v: impl IntoValue<Vec<VoiceTurn>, M>) -> Self {
         self.turns = v.into_value();
         self
     }
+    /// Sets the timeline duration in milliseconds.
     pub fn duration<M>(mut self, v: impl IntoValue<u64, M>) -> Self {
         self.duration = v.into_value();
         self
     }
+    /// Sets whether the timeline is live.
     pub fn live<M>(mut self, v: impl IntoValue<bool, M>) -> Self {
         self.live = v.into_value();
         self
     }
+    /// Sets the identifier of the highlighted overlap.
     pub fn active_barge_in<M>(mut self, v: impl IntoValue<Option<String>, M>) -> Self {
         self.active_barge_in = v.into_value();
         self
     }
+    /// Sets the label for the user’s lane.
     pub fn user_label<M>(mut self, v: impl IntoValue<String, M>) -> Self {
         self.user_label = v.into_value();
         self
     }
+    /// Sets the label for the agent’s lane.
     pub fn agent_label<M>(mut self, v: impl IntoValue<String, M>) -> Self {
         self.agent_label = v.into_value();
         self
     }
+    /// Registers a callback for selecting an overlap.
     pub fn on_select_barge_in(mut self, callback: impl Into<gui::Callback<BargeIn>>) -> Self {
         self.on_select_barge_in = Some(callback.into());
         self
@@ -137,10 +161,6 @@ fn overlaps(turns: &[VoiceTurn], duration: u64) -> Vec<BargeIn> {
     result
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "timeline fractions use a positive duration and bounded float coordinates"
-)]
 fn fraction(value: u64, duration: u64) -> f32 {
     let n = value.min(duration).to_string().parse::<f32>().unwrap_or_default();
     let d = duration.max(1).to_string().parse::<f32>().unwrap_or(1.0);

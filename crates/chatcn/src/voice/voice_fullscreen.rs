@@ -11,11 +11,15 @@ use super::voice_widget::{
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Availability of the camera in the full-screen voice view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VoiceCameraStatus {
+    /// The camera is ready.
     #[default]
     Ready,
+    /// The camera is starting.
     Starting,
+    /// Camera access is blocked.
     Blocked,
 }
 
@@ -383,11 +387,11 @@ pub fn voice_fullscreen(props: VoiceFullscreenProps) -> Element {
             .role(gui::Role::Region)
             .aria_label(move || Some(agent_name.get()))
             .on_key_down(move |event| {
-                if event.is(gui::NamedKey::Escape) {
-                    if let Some(callback) = &close_key {
-                        callback.call(());
-                        return true;
-                    }
+                if event.is(gui::NamedKey::Escape)
+                    && let Some(callback) = &close_key
+                {
+                    callback.call(());
+                    return true;
                 }
                 if letter(event, "m") {
                     if !event.repeat {
@@ -525,10 +529,10 @@ pub fn voice_fullscreen(props: VoiceFullscreenProps) -> Element {
                         || "Start call".to_owned(),
                         move || can_start && !start.held(),
                         move || {
-                            if let Some(callback) = &callback {
-                                if start.take() {
-                                    callback.call(());
-                                }
+                            if let Some(callback) = &callback
+                                && start.take()
+                            {
+                                callback.call(());
                             }
                         },
                     )
@@ -543,10 +547,10 @@ pub fn voice_fullscreen(props: VoiceFullscreenProps) -> Element {
                         || "Reconnect".to_owned(),
                         move || can_reconnect && !start.held(),
                         move || {
-                            if let Some(callback) = &callback {
-                                if start.take() {
-                                    callback.call(());
-                                }
+                            if let Some(callback) = &callback
+                                && start.take()
+                            {
+                                callback.call(());
                             }
                         },
                     )
@@ -561,10 +565,10 @@ pub fn voice_fullscreen(props: VoiceFullscreenProps) -> Element {
                         || "End call".to_owned(),
                         move || can_end && !stop.held(),
                         move || {
-                            if let Some(callback) = &callback {
-                                if stop.take() {
-                                    callback.call(());
-                                }
+                            if let Some(callback) = &callback
+                                && stop.take()
+                            {
+                                callback.call(());
                             }
                         },
                     )

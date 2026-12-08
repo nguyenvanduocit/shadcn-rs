@@ -4,38 +4,57 @@ use super::live_captions::{panel, status_text};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Reason a push-to-talk recording was cancelled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TalkCancel {
+    /// The recording was shorter than the minimum duration.
     #[default]
     Short,
+    /// The user slid the control to cancel.
     Slide,
+    /// The user pressed Escape.
     Escape,
+    /// The recording was interrupted before release.
     Interrupted,
 }
+/// Application status of the push-to-talk control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TalkStatus {
+    /// The control is ready to record.
     #[default]
     Ready,
+    /// A recording is being sent.
     Sending,
+    /// An error occurred.
     Error,
 }
+/// Arrangement of the push-to-talk control and its feedback.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TalkLayout {
+    /// Arrange the elements vertically.
     #[default]
     Stacked,
+    /// Arrange the elements inline.
     Inline,
 }
+/// Size of the push-to-talk control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TalkSize {
+    /// Use the medium control size.
     #[default]
     Md,
+    /// Use the large control size.
     Lg,
 }
+/// Current interaction phase of push-to-talk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TalkPhase {
+    /// No recording is active.
     #[default]
     Idle,
+    /// A recording is in progress.
     Recording,
+    /// The held control has been dragged into the cancellation area.
     SlideToCancel,
 }
 
@@ -56,10 +75,6 @@ fn millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "pointer displacement uses window-space floats"
-)]
 fn distance(x: f32, y: f32, start_x: f32, start_y: f32) -> f32 {
     (x - start_x).hypot(y - start_y)
 }
@@ -238,19 +253,19 @@ pub fn push_to_talk(props: PushToTalkProps) -> Element {
                         } else {
                             "Recording cancelled"
                         },
-                        gui::Live::Polite,
+                        gui::access::Live::Polite,
                     );
                     if let Some(callback) = &on_cancel {
                         callback.call(reason);
                     }
-                } else if let Some(callback) = &on_send {
-                    if busy.take() {
-                        let _announcement = gui::access::announce(
-                            format!("Recording sent · {}", super::transcript::timestamp(elapsed)),
-                            gui::Live::Polite,
-                        );
-                        callback.call(elapsed.min(max_duration.get().max(min_duration.get())));
-                    }
+                } else if let Some(callback) = &on_send
+                    && busy.take()
+                {
+                    let _announcement = gui::access::announce(
+                        format!("Recording sent · {}", super::transcript::timestamp(elapsed)),
+                        gui::access::Live::Polite,
+                    );
+                    callback.call(elapsed.min(max_duration.get().max(min_duration.get())));
                 }
             })
         };

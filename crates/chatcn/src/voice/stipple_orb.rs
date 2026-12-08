@@ -42,10 +42,6 @@ pub(super) enum OrbPaint {
     },
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "viewport intersection and orb geometry operate on logical floats"
-)]
 pub(super) fn paint_orb(
     name: &'static str,
     props: VoiceOrbProps,
@@ -63,6 +59,7 @@ pub(super) fn paint_orb(
     let size = w.clone();
     let size_for_control = size.clone();
     let model = props.clone();
+    let moves = Computed::new(move || orb_moves(&model));
     let reduced = super::parts::live(&props.reduced_motion);
     let state = super::parts::live(&props.state);
     let label = super::parts::live(&props.label);
@@ -71,7 +68,7 @@ pub(super) fn paint_orb(
             gui::environment::window_size()
                 .is_none_or(|(w, h)| b.x < w && b.y < h && b.x + b.width > 0.0 && b.y + b.height > 0.0)
         });
-        visible && gui::environment::window_visible() && !paused.get().unwrap_or_default() && orb_moves(&model)
+        visible && gui::environment::window_visible() && !paused.get().unwrap_or_default() && moves.get()
     };
     let phase = paused_phase(running);
     let look = move || {
@@ -205,10 +202,6 @@ fn bounded(value: f32, min: u16, max: u16) -> u16 {
         .unwrap_or(min)
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "orb deformation and lighting are bounded floating-point geometry"
-)]
 fn light(x: f32, y: f32, state: VoiceOrbState, level: f32, t: f32, form: DitherForm) -> Option<f32> {
     let reach = 0.77 + level * 0.17;
     let x = x / reach;
@@ -393,10 +386,6 @@ fn picture(paint: &OrbPaint, px: f32, state: VoiceOrbState, level: f32, t: f32, 
     Sketch { marks, relative: true }
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "ASCII raster samples a bounded grid and ramp"
-)]
 fn glyphs(columns: Option<u16>, ramp: &str, px: f32, state: VoiceOrbState, level: f32, t: f32) -> String {
     let columns = columns.unwrap_or_else(|| bounded(px / 5.4, 5, 64)).clamp(1, 96);
     let rows = ((columns.saturating_mul(3)) / 5).max(1);

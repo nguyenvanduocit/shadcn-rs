@@ -8,35 +8,54 @@ use super::mic_selector::AudioDevice;
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Microphone availability during an audio device test.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DeviceMicStatus {
+    /// The microphone is active and can report input levels.
     #[default]
     Active,
+    /// Microphone access needs to be requested.
     NeedsPermission,
+    /// A microphone access request is in progress.
     Requesting,
+    /// The microphone could not be activated.
     Error,
 }
+/// Result of checking the microphone input level.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MicCheck {
+    /// Waiting for microphone input.
     #[default]
     Waiting,
+    /// The microphone picked up sound at a usable level.
     Heard,
+    /// The microphone picked up sound below the target level.
     Quiet,
+    /// No sound was detected.
     Silent,
+    /// The microphone input is clipping.
     Clipping,
 }
+/// State of the speaker test.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SpeakerCheck {
+    /// The speaker test has not started.
     #[default]
     Idle,
+    /// The test sound is playing.
     Playing,
+    /// The user is being asked whether they heard the test sound.
     Asked,
+    /// The user confirmed they heard the test sound.
     Yes,
+    /// The user did not hear the sound or playback failed.
     No,
 }
 
+/// A request to play the speaker test sound and report completion.
 #[derive(Clone)]
 pub struct ToneRequest {
+    /// Selected speaker identifier, if one was chosen.
     pub speaker: Option<String>,
     reply: gui::Callback<bool>,
 }

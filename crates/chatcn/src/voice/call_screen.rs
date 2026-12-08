@@ -4,15 +4,23 @@ use super::live_captions::{hint, panel, status_text, voice_action};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// State shown on the call screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CallScreenStatus {
+    /// An incoming call is waiting to be answered.
     #[default]
     Incoming,
+    /// An outgoing call is connecting.
     Calling,
+    /// The call is connected.
     Active,
+    /// The call is on hold.
     OnHold,
+    /// The connection is being re-established.
     Reconnecting,
+    /// The call has ended.
     Ended,
+    /// The call failed.
     Failed,
 }
 
@@ -31,10 +39,10 @@ pub(super) fn call_action(
             move || label.to_owned(),
             move || enabled && visible() && !guard.held(),
             move || {
-                if let Some(cb) = &cb {
-                    if guard.take() {
-                        cb.call(());
-                    }
+                if let Some(cb) = &cb
+                    && guard.take()
+                {
+                    cb.call(());
                 }
             },
         )
@@ -50,7 +58,6 @@ fn toggle_button(model: gui::UseModel<bool>, name: &'static str, label: &'static
 }
 
 /// Builds an application-supplied call control.
-#[must_use]
 pub fn call_screen_control(label: impl Into<String>, action: impl Fn() + 'static) -> shadcn::Button {
     let label = label.into();
     voice_action("call-screen-control", move || label.clone(), || true, action)
@@ -323,10 +330,10 @@ pub fn call_screen(props: CallScreenProps) -> Element {
             if let Some(f) = &on_digit {
                 f.call(digit.to_string());
             }
-            if tones.get() {
-                if let Some(tone) = &on_tone {
-                    tone.call(digit.to_string());
-                }
+            if tones.get()
+                && let Some(tone) = &on_tone
+            {
+                tone.call(digit.to_string());
             }
         });
         let send_key = send.clone();
@@ -359,17 +366,16 @@ pub fn call_screen(props: CallScreenProps) -> Element {
                     });
                     return true;
                 }
-                if let gui::Key::Character(ch) = &event.key {
-                    if let Some(digit) = ch
+                if let gui::Key::Character(ch) = &event.key
+                    && let Some(digit) = ch
                         .chars()
                         .next()
                         .filter(|digit| digit.is_ascii_digit() || matches!(*digit, '*' | '#'))
-                    {
-                        if !event.repeat {
-                            send_key(digit);
-                        }
-                        return true;
+                {
+                    if !event.repeat {
+                        send_key(digit);
                     }
+                    return true;
                 }
                 false
             })

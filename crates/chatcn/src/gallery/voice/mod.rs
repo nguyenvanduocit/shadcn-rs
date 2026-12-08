@@ -39,6 +39,25 @@ pub mod voice_type;
 /// Preview for waveform.
 pub mod waveform;
 
+pub mod ascii_orb;
+pub mod audio_device_test;
+pub mod call_detail;
+pub mod call_screen;
+pub mod camera_voice_view;
+pub mod dither_orb;
+pub mod halftone_orb;
+pub mod live_captions;
+pub mod mic_permission_gate;
+pub mod particle_orb;
+pub mod pixel_orb;
+pub mod push_to_talk;
+pub mod stipple_orb;
+pub mod turn_indicator;
+pub mod turn_latency_bar;
+pub mod voice_fullscreen;
+pub mod voice_widget;
+pub mod wireframe_orb;
+
 /// Voice gallery entries.
 pub const PAGES: &[Page] = &[
     Page::new("voice-session", voice_session::render, voice_session::script),
@@ -68,4 +87,34 @@ pub const PAGES: &[Page] = &[
     Page::new("call-simulator", call_simulator::render, call_simulator::script),
     Page::new("presence-pill", presence_pill::render, presence_pill::script),
     Page::new("engraved-orb", engraved_orb::render, engraved_orb::script),
+    Page::new("stipple-orb", stipple_orb::render, stipple_orb::script),
+    Page::new("live-captions", live_captions::render, live_captions::script),
+    Page::new("voice-widget", voice_widget::render, voice_widget::script),
+    Page::new(
+        "camera-voice-view",
+        camera_voice_view::render,
+        camera_voice_view::script,
+    ),
+    Page::new("turn-latency-bar", turn_latency_bar::render, turn_latency_bar::script),
+    Page::new("call-detail", call_detail::render, call_detail::script),
+    Page::new(
+        "mic-permission-gate",
+        mic_permission_gate::render,
+        mic_permission_gate::script,
+    ),
+    Page::new(
+        "audio-device-test",
+        audio_device_test::render,
+        audio_device_test::script,
+    ),
+    Page::new("particle-orb", particle_orb::render, particle_orb::script),
+    Page::new("pixel-orb", pixel_orb::render, pixel_orb::script),
+    Page::new("wireframe-orb", wireframe_orb::render, wireframe_orb::script),
+    Page::new("voice-fullscreen", voice_fullscreen::render, voice_fullscreen::script),
+    Page::new("call-screen", call_screen::render, call_screen::script),
+    Page::new("push-to-talk", push_to_talk::render, push_to_talk::script),
+    Page::new("turn-indicator", turn_indicator::render, turn_indicator::script),
+    Page::new("dither-orb", dither_orb::render, dither_orb::script),
+    Page::new("halftone-orb", halftone_orb::render, halftone_orb::script),
+    Page::new("ascii-orb", ascii_orb::render, ascii_orb::script),
 ];

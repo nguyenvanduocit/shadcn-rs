@@ -10,76 +10,108 @@ use super::turn_latency_bar::{
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Availability of playback for a call recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CallRecording {
+    /// The recording is ready to play.
     #[default]
     Ready,
+    /// The recording is loading.
     Loading,
+    /// Playback is unavailable.
     Unavailable,
 }
+/// Visual tone of the call outcome label.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CallOutcomeTone {
+    /// Use an informational tone.
     #[default]
     Info,
+    /// Use a success tone.
     Success,
+    /// Use an error tone.
     Error,
+    /// Use a warning tone.
     Warning,
 }
+/// Execution status of a tool call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CallToolStatus {
+    /// The tool is still running.
     #[default]
     Running,
+    /// The tool completed successfully.
     Success,
+    /// The tool failed.
     Error,
 }
+/// Outcome shown in the call detail header.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallOutcome {
+    /// Text shown for the outcome.
     pub label: String,
+    /// Visual tone of the outcome text.
     pub tone: CallOutcomeTone,
 }
+/// A transcript turn and its timing details.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallTurn {
+    /// Turn identifier.
     pub id: String,
+    /// Role of the speaker for this turn.
     pub speaker: TranscriptRole,
+    /// Turn start in milliseconds from the beginning of the call.
     pub start: u64,
+    /// Turn end in milliseconds from the beginning of the call, if known.
     pub end: Option<u64>,
+    /// Transcript text for the turn.
     pub text: String,
+    /// Whether the speaker was interrupted.
     pub interrupted: bool,
+    /// Text that was left unspoken when the turn was interrupted.
     pub unspoken: String,
+    /// Measured latency for each stage of the turn.
     pub latency: LatencyStages,
+    /// Overall latency status for the turn.
     pub latency_status: LatencyStatus,
+    /// Stage where the turn failed, if known.
     pub failed_at: Option<super::turn_latency_bar::LatencyStage>,
 }
+/// A tool invocation recorded during a call.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallToolCall {
+    /// Tool invocation identifier.
     pub id: String,
+    /// Name of the invoked tool.
     pub name: String,
+    /// Optional JSON arguments supplied to the tool.
     pub args: Option<crate::Json>,
+    /// Invocation time in milliseconds from the beginning of the call.
     pub at: u64,
+    /// Tool execution duration in milliseconds, if known.
     pub duration: Option<u64>,
+    /// Execution status of the invocation.
     pub status: CallToolStatus,
+    /// Optional JSON result returned by the tool.
     pub result: Option<crate::Json>,
 }
+/// An event shown in the call timeline.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallEvent {
+    /// Event identifier.
     pub id: String,
+    /// Event time in milliseconds from the beginning of the call.
     pub at: u64,
+    /// Description of the event.
     pub text: String,
+    /// Whether to display the event as an error.
     pub error: bool,
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "the audio player exposes seconds while call review timestamps use milliseconds"
-)]
 fn seconds(ms: u64) -> f64 {
     ms.to_string().parse::<f64>().unwrap_or_default() / 1000.0
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "the host's seconds are converted to a checked integer millisecond value"
-)]
 fn from_seconds(seconds: f64) -> u64 {
     if seconds.is_finite() && seconds >= 0.0 {
         format!("{:.0}", seconds * 1000.0).parse::<u64>().unwrap_or(u64::MAX)
@@ -342,7 +374,7 @@ pub fn call_detail(props: CallDetailProps) -> Element {
         let current = move || time.get().unwrap_or_else(|| local.get()).min(duration.get());
         let recording_ready = move || recording.get() == CallRecording::Ready && !loading.get() && duration.get() > 0;
         let seek = {
-            let report = on_time_change.clone();
+            let report = on_time_change;
             std::rc::Rc::new(move |requested: u64| {
                 let next = requested.min(duration.get());
                 if time.get().is_none() {
@@ -488,15 +520,13 @@ pub fn call_detail(props: CallDetailProps) -> Element {
                     let _follow = gui::watch(
                         move || (active.get(), follow.get()),
                         move |(id, follow), _| {
-                            if *follow {
-                                if let Some(row) = id
+                            if *follow
+                                && let Some(row) = id
                                     .as_ref()
                                     .and_then(|id| ids.with(|ids| ids.iter().position(|candidate| candidate == id)))
-                                {
-                                    if let Ok(index) = u64::try_from(row) {
-                                        list.scroll_into_view(index);
-                                    }
-                                }
+                                && let Ok(index) = u64::try_from(row)
+                            {
+                                list.scroll_into_view(index);
                             }
                         },
                     );
@@ -613,7 +643,7 @@ pub fn call_detail(props: CallDetailProps) -> Element {
                                                 start: t.start,
                                                 end: t.end,
                                             })
-                                            .collect()
+                                            .collect::<Vec<_>>()
                                     })
                                 })
                                 .on_select_barge_in(move |b: super::turn_indicator::BargeIn| seek_timeline(b.start)),
@@ -624,7 +654,7 @@ pub fn call_detail(props: CallDetailProps) -> Element {
                                 .budget(move || budget.get())
                                 .active_turn_id(move || active.get())
                                 .on_select_turn({
-                                    let seek = seek_turns.clone();
+                                    let seek = seek_turns;
                                     move |turn: TurnLatency| {
                                         if let Some(at) = turns.with(|all| {
                                             all.iter().find(|item| item.id == turn.id).map(|item| item.start)

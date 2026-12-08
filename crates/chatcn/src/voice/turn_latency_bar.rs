@@ -6,12 +6,18 @@ use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Computed, Div, Role, div};
 
+/// A stage that contributes to a voice turn’s latency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LatencyStage {
+    /// Speech transcription stage.
     Transcriber,
+    /// End-of-speech detection stage.
     Endpointing,
+    /// Language model stage.
     Llm,
+    /// Voice generation stage.
     Voice,
+    /// Transport stage.
     Transport,
 }
 
@@ -34,12 +40,18 @@ const STAGES: [LatencyStage; 5] = [
     LatencyStage::Transport,
 ];
 
+/// Optional timings for each stage of a voice turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LatencyStages {
+    /// Transcription time in milliseconds, if measured.
     pub transcriber: Option<u64>,
+    /// End-of-speech detection time in milliseconds, if measured.
     pub endpointing: Option<u64>,
+    /// Model time in milliseconds, if measured.
     pub llm: Option<u64>,
+    /// Voice generation time in milliseconds, if measured.
     pub voice: Option<u64>,
+    /// Transport time in milliseconds, if measured.
     pub transport: Option<u64>,
 }
 
@@ -55,32 +67,47 @@ impl LatencyStages {
     }
 }
 
+/// Overall status of a turn’s latency measurement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LatencyStatus {
+    /// The turn completed.
     #[default]
     Complete,
+    /// The turn is still pending.
     Pending,
+    /// The turn failed.
     Failed,
+    /// The turn was interrupted.
     Interrupted,
 }
 
+/// Display size of a turn latency bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LatencyBarSize {
+    /// Use a medium latency bar.
     #[default]
     Md,
+    /// Use a small latency bar.
     Sm,
 }
 
+/// Latency measurements and status for one voice turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnLatency {
+    /// Turn identifier.
     pub id: String,
+    /// Optional display label for the turn.
     pub label: Option<String>,
+    /// Measured timings for the stages of the turn.
     pub stages: LatencyStages,
+    /// Overall status of the turn.
     pub status: LatencyStatus,
+    /// Stage where the failure occurred, if known.
     pub failed_at: Option<LatencyStage>,
 }
 
 impl TurnLatency {
+    /// Returns the saturating sum of measured stage durations in milliseconds.
     #[must_use]
     pub fn total(&self) -> u64 {
         STAGES
@@ -122,10 +149,6 @@ pub(super) fn windowed<E: IntoElement>(
     )
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "a stage is projected into a positive finite horizontal scale"
-)]
 fn ratio(value: u64, scale: u64) -> f32 {
     let a = value.min(scale).to_string().parse::<f32>().unwrap_or_default();
     let b = scale.max(1).to_string().parse::<f32>().unwrap_or(1.0);
@@ -151,8 +174,8 @@ fn label(turn: &TurnLatency, budget: Option<u64>) -> String {
 }
 
 #[expect(
-    clippy::arithmetic_side_effects,
-    reason = "bar slices and markers use bounded fractions"
+    clippy::too_many_arguments,
+    reason = "the bar reads each computed input independently"
 )]
 fn render_bar(
     turn: Computed<TurnLatency>,
@@ -280,6 +303,7 @@ fn render_bar(
     }
 }
 
+/// Inputs and callbacks for the turn latency chart.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TurnLatencyChartProps {
@@ -309,44 +333,54 @@ impl Default for TurnLatencyChartProps {
     }
 }
 impl TurnLatencyChartProps {
+    /// Sets the turns displayed in the chart.
     pub fn turns<M>(mut self, v: impl IntoValue<Vec<TurnLatency>, M>) -> Self {
         self.turns = v.into_value();
         self
     }
+    /// Sets the optional latency budget in milliseconds.
     pub fn budget<M>(mut self, v: impl IntoValue<Option<u64>, M>) -> Self {
         self.budget = v.into_value();
         self
     }
+    /// Sets an optional horizontal scale in milliseconds.
     pub fn scale<M>(mut self, v: impl IntoValue<Option<u64>, M>) -> Self {
         self.scale = v.into_value();
         self
     }
+    /// Registers a callback for selecting a turn.
     pub fn on_select_turn(mut self, v: impl Into<gui::Callback<TurnLatency>>) -> Self {
         self.on_select_turn = Some(v.into());
         self
     }
+    /// Sets the identifier of the highlighted turn.
     pub fn active_turn_id<M>(mut self, v: impl IntoValue<Option<String>, M>) -> Self {
         self.active_turn_id = v.into_value();
         self
     }
+    /// Sets whether to show the loading state.
     pub fn loading<M>(mut self, v: impl IntoValue<bool, M>) -> Self {
         self.loading = v.into_value();
         self
     }
+    /// Sets the message shown when there are no turns.
     pub fn empty<M>(mut self, v: impl IntoValue<String, M>) -> Self {
         self.empty = v.into_value();
         self
     }
+    /// Sets whether to hide the aggregate latency summary.
     pub fn hide_summary<M>(mut self, v: impl IntoValue<bool, M>) -> Self {
         self.hide_summary = v.into_value();
         self
     }
+    /// Sets the accessible name of the chart.
     pub fn label<M>(mut self, v: impl IntoValue<String, M>) -> Self {
         self.label = v.into_value();
         self
     }
 }
 
+/// Shows latency bars for multiple turns with an optional summary.
 #[must_use]
 pub fn turn_latency_chart(props: TurnLatencyChartProps) -> Element {
     gui::once::component(move || {
@@ -439,6 +473,7 @@ pub fn turn_latency_chart(props: TurnLatencyChartProps) -> Element {
     .into_element()
 }
 
+/// Inputs for the aggregate turn latency breakdown.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct TurnLatencyBreakdownProps {
@@ -455,16 +490,19 @@ impl Default for TurnLatencyBreakdownProps {
     }
 }
 impl TurnLatencyBreakdownProps {
+    /// Sets the turns included in the breakdown.
     pub fn turns<M>(mut self, v: impl IntoValue<Vec<TurnLatency>, M>) -> Self {
         self.turns = v.into_value();
         self
     }
+    /// Sets the accessible name of the breakdown.
     pub fn label<M>(mut self, v: impl IntoValue<String, M>) -> Self {
         self.label = v.into_value();
         self
     }
 }
 
+/// Shows aggregate timing statistics by latency stage.
 #[must_use]
 pub fn turn_latency_breakdown(props: TurnLatencyBreakdownProps) -> Element {
     gui::once::component(move || {

@@ -8,25 +8,35 @@ use super::voice_session::VoiceSessionState;
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Content shown in the voice widget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WidgetView {
+    /// Show the call controls.
     #[default]
     Call,
+    /// Show the transcript.
     Transcript,
 }
+/// Side on which the voice widget is placed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VoiceSide {
+    /// Place the widget on the end side.
     #[default]
     End,
+    /// Place the widget on the start side.
     Start,
 }
+/// How the voice widget is positioned.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VoicePosition {
+    /// Keep the widget in its parent’s layout flow.
     #[default]
     Contained,
+    /// Place the widget in an overlay that fills its parent.
     Fixed,
 }
 
+/// Function that builds a custom orb from voice orb properties.
 pub type VoiceOrbFactory = std::rc::Rc<dyn Fn(VoiceOrbProps) -> Element>;
 
 pub(super) fn placement(position: VoicePosition) -> gui::Positioning {
@@ -135,10 +145,10 @@ pub(super) fn call_orb(
                 || "Interrupt".to_owned(),
                 move || can() && !press.held(),
                 move || {
-                    if let Some(callback) = &interrupt {
-                        if press.take() {
-                            callback.call(());
-                        }
+                    if let Some(callback) = &interrupt
+                        && press.take()
+                    {
+                        callback.call(());
                     }
                 },
             )
@@ -714,10 +724,10 @@ pub fn voice_widget(props: VoiceWidgetProps) -> Element {
                                     || "Start call".to_owned(),
                                     move || can_start && !start.held(),
                                     move || {
-                                        if let Some(callback) = &callback {
-                                            if start.take() {
-                                                callback.call(());
-                                            }
+                                        if let Some(callback) = &callback
+                                            && start.take()
+                                        {
+                                            callback.call(());
                                         }
                                     },
                                 )
@@ -733,10 +743,10 @@ pub fn voice_widget(props: VoiceWidgetProps) -> Element {
                                     || "Reconnect".to_owned(),
                                     move || can_reconnect && !start.held(),
                                     move || {
-                                        if let Some(callback) = &callback {
-                                            if start.take() {
-                                                callback.call(());
-                                            }
+                                        if let Some(callback) = &callback
+                                            && start.take()
+                                        {
+                                            callback.call(());
                                         }
                                     },
                                 )
@@ -751,10 +761,10 @@ pub fn voice_widget(props: VoiceWidgetProps) -> Element {
                                     || "End call".to_owned(),
                                     move || can_end && !stop.held(),
                                     move || {
-                                        if let Some(callback) = &callback {
-                                            if stop.take() {
-                                                callback.call(());
-                                            }
+                                        if let Some(callback) = &callback
+                                            && stop.take()
+                                        {
+                                            callback.call(());
                                         }
                                     },
                                 )

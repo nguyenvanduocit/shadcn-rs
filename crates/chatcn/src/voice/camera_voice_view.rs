@@ -8,30 +8,48 @@ use super::voice_widget::{call_clock, letter, mute_button};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// How the camera frame fits inside the preview.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CameraFit {
+    /// Fill the preview and crop any excess.
     #[default]
     Cover,
+    /// Fit the entire frame inside the preview.
     Contain,
 }
+/// State of the camera and voice view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CameraVoiceStatus {
+    /// The camera is starting.
     #[default]
     Starting,
+    /// The camera is live.
     Live,
+    /// The camera is turned off.
     Off,
+    /// Camera access is blocked.
     Blocked,
+    /// The camera encountered an error.
     Error,
+    /// The session has ended.
     Ended,
 }
+/// A labeled point or region in the camera frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CameraMark {
+    /// Marker identifier.
     pub id: String,
+    /// Label shown for the marker.
     pub label: String,
+    /// Additional information shown for the marker.
     pub detail: String,
+    /// Horizontal center of the marker as a fraction of frame width.
     pub x: f32,
+    /// Vertical center of the marker as a fraction of frame height.
     pub y: f32,
+    /// Optional marker width as a fraction of frame width.
     pub width: Option<f32>,
+    /// Optional marker height as a fraction of frame height.
     pub height: Option<f32>,
 }
 
@@ -305,10 +323,6 @@ impl CameraVoiceViewProps {
 
 /// Mounts camera voice view.
 #[must_use]
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "media marks and viewport ratios use logical float coordinates"
-)]
 pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
     gui::once::component(move || {
         let media = props.media;
@@ -371,13 +385,14 @@ pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
         let start = crate::evals::scores_parts::OnePress::new(move || status.get());
         panel("camera-voice-view")
             .on_key_down(move |e| {
-                if e.is(gui::NamedKey::Escape) && is_live() {
-                    if let Some(end) = &end {
-                        if start.take() {
-                            end.call(());
-                        }
-                        return true;
+                if e.is(gui::NamedKey::Escape)
+                    && is_live()
+                    && let Some(end) = &end
+                {
+                    if start.take() {
+                        end.call(());
                     }
+                    return true;
                 }
                 if letter(e, "m") && is_live() {
                     if !e.repeat {
@@ -420,7 +435,7 @@ pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
                     .width(pct(100.0))
                     .height(270.0)
                     .radius(move || c.get().radius.md)
-                    .overflow_hidden()
+                    .overflow(Overflow::Hidden)
                     .background(move || c.get().inset)
                     .on_measured(move |b| {
                         if place.get_untracked() != *b {
@@ -537,7 +552,7 @@ pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
                     }))
                     .child(gui::component::show(
                         move || status.get() == CameraVoiceStatus::Starting,
-                        || shadcn::spinner(),
+                        shadcn::spinner,
                     ))
                     .child(gui::component::show(
                         move || matches!(status.get(), CameraVoiceStatus::Blocked | CameraVoiceStatus::Error),
@@ -614,10 +629,6 @@ pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
     .into_element()
 }
 
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "frame geometry uses positive finite ratios"
-)]
 fn plane(bounds: gui::Bounds, aspect: f32, fit: CameraFit) -> (f32, f32) {
     let aspect = if aspect > 0.0 && aspect.is_finite() {
         aspect

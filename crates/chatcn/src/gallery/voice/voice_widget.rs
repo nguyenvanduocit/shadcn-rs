@@ -61,7 +61,7 @@ fn hosted_widget() -> Element {
                                 ..TranscriptSegment::default()
                             }
                         })
-                        .collect()
+                        .collect::<Vec<_>>()
                 }),
         )
     })

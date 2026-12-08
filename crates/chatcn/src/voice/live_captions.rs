@@ -4,31 +4,46 @@ use super::transcript::{TranscriptRole, TranscriptSegment};
 use gui::Element;
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
+/// Text size for live captions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CaptionSize {
+    /// Use medium caption text.
     #[default]
     Md,
+    /// Use small caption text.
     Sm,
+    /// Use large caption text.
     Lg,
+    /// Use extra-large caption text.
     Xl,
 }
+/// Presentation style for live captions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CaptionVariant {
+    /// Show captions in the plain style.
     #[default]
     Plain,
+    /// Show captions in the overlay style.
     Overlay,
 }
+/// Horizontal alignment of the caption text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CaptionAlign {
+    /// Align text to the start.
     #[default]
     Start,
+    /// Center the text.
     Center,
 }
+/// Availability of live captions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CaptionStatus {
+    /// Captions are updating live.
     #[default]
     Live,
+    /// Caption updates are paused.
     Paused,
+    /// Live captions are unavailable.
     Unavailable,
 }
 
@@ -272,7 +287,7 @@ pub fn live_captions(props: LiveCaptionsProps) -> Element {
             previous.retain(|id| segments.with(|items| items.iter().any(|s| &s.id == id)));
             for (id, text) in current {
                 if previous.insert(id.clone()) && announce.get() && status.get() == CaptionStatus::Live {
-                    let _speech = gui::access::announce(text.clone(), gui::Live::Polite);
+                    let _speech = gui::access::announce(text.clone(), gui::access::Live::Polite);
                 }
             }
             heard.set(previous);
@@ -306,8 +321,11 @@ pub fn live_captions(props: LiveCaptionsProps) -> Element {
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .opacity(move || if status.get() == CaptionStatus::Live { 1.0 } else { 0.65 })
-                    .overflow_hidden()
-                    .height(move || typography().1.mul_add(f32::from(lines.get().clamp(1, 6)), 0.0))
+                    .overflow(Overflow::Hidden)
+                    .height(move || {
+                        let line: f32 = typography().1;
+                        line * f32::from(lines.get().clamp(1, 6))
+                    })
                     .justify_content(Justify::End)
                     .child(gui::component::each(
                         move || ordered_ids(visible.with(|items| items.iter().map(|s| s.id.clone()).collect())),

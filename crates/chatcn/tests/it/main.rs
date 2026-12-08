@@ -39,5 +39,6 @@ mod safety;
 mod settings;
 mod shell;
 mod voice;
+mod voice_b33;
 mod workspace;
 mod writing;
