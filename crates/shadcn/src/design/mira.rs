@@ -595,12 +595,7 @@ mod tests {
             scene.act(design.name, || crate::use_design().set(design));
             scene.settle()?;
             for (name, side) in [("xs", 24.0), ("sm", small)] {
-                let node = scene
-                    .last()
-                    .nodes
-                    .iter()
-                    .find(|n| n.name == Some(name))
-                    .expect("icon button");
+                let node = scene.last().walk().find(|n| n.name == Some(name)).expect("icon button");
                 let bounds = node.bounds(gui::inspect::OUTSIDE);
                 assert_eq!((bounds.width, bounds.height), (side, side));
             }
@@ -624,12 +619,7 @@ mod tests {
         )?;
         scene.settle()?;
         let button = |s: &gui::Scenario| {
-            let node = s
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("button"))
-                .expect("button");
+            let node = s.last().walk().find(|n| n.name == Some("button")).expect("button");
             (node.id, node.bounds(gui::inspect::OUTSIDE).height)
         };
         let (id, height) = button(&scene);

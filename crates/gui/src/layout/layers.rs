@@ -110,7 +110,7 @@ impl LayoutTree {
             return (false, false, false);
         };
         let inert = frame.behaviour(i).is_some_and(|b| b.inert);
-        frame.nodes.get(i).map_or((false, false, inert), |n| {
+        frame.node(i).map_or((false, false, inert), |n| {
             (n.look.invisible && !n.look.dormant, n.look.dormant, inert)
         })
     }
@@ -119,16 +119,15 @@ impl LayoutTree {
     pub(super) fn bounds_at(&self, frame: &Frame, u: u32) -> Option<Bounds> {
         let e = self.extra(u)?;
         let i = self.placed_at(frame, u).or_else(|| frame.index_of(e.id))?;
-        frame.nodes.get(i).map(|n| n.bounds)
+        frame.node(i).map(|n| n.bounds)
     }
 
-    /// Where node `u` is placed in `frame`, if it is: its index, valid only
-    /// while the frame node there is it (the frame-index rule).
+    /// Where node `u` is placed, while its frame slot is live.
     pub(super) fn placed_at(&self, frame: &Frame, u: u32) -> Option<usize> {
         let e = self.extra(u)?;
-        usize::try_from(e.index)
-            .ok()
-            .filter(|&i| frame.nodes.get(i).is_some_and(|n| n.id == e.id))
+        frame
+            .at_address(e.frame_slot?)
+            .filter(|&i| frame.node(i).is_some_and(|n| n.id == e.id))
     }
 
     /// Lay a layer's root out against its anchor; where it goes and how it opened.
@@ -471,16 +470,16 @@ impl LayoutTree {
 
 pub(super) fn frame_bounds_by_ref(frame: &Frame, owner: usize, target: crate::NodeRef) -> Option<Bounds> {
     let i = frame.ref_index(target)?;
-    let n = frame.nodes.get(i)?;
-    (frame.nodes.get(owner)?.layer == n.layer && frame.is_below(i, owner)).then_some(n.bounds)
+    let n = frame.node(i)?;
+    (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner)).then_some(n.bounds)
 }
 
 /// The box of the node keyed `key` at or below node `anchor` of `frame`,
 /// through layers, once placed.
 pub(super) fn frame_bounds_by_key(frame: &Frame, anchor: Option<usize>, key: ElementKey) -> Option<Bounds> {
     let anchor = anchor?;
-    (anchor..frame.nodes.len())
-        .find(|&i| frame.nodes.get(i).is_some_and(|n| n.seg.element_key() == Some(key)) && frame.is_below(i, anchor))
-        .and_then(|i| frame.nodes.get(i))
-        .map(|n| n.bounds)
+    frame
+        .entries_from(anchor)
+        .find(|(i, n)| n.seg.element_key() == Some(key) && frame.is_below(*i, anchor))
+        .map(|(_, n)| n.bounds)
 }

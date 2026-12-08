@@ -330,8 +330,7 @@ fn message_puts_the_user_in_a_bubble_at_the_end_and_the_assistant_flat_at_the_st
     });
     let nodes: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("message-content"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -1545,7 +1544,7 @@ fn conversation_does_not_count_history_prepended_above_as_unread() {
 
 /// The top of the turn whose text is `text`, from the conversation's top.
 fn turn_top(s: &gui::Scenario, text: &str) -> Option<f32> {
-    let nodes = &s.last().nodes;
+    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
     let top = bounds(s, "conversation")?.y;
     let at = nodes.iter().position(|n| match &n.content {
         gui::layout::Content::Text { content, .. } => content.as_ref() == text,
@@ -1686,8 +1685,7 @@ mod conversation_2 {
         step(&mut s, 190);
         let shown = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("message-skeleton"))
                 .map(|n| n.look.opacity)
         };
@@ -1865,8 +1863,7 @@ mod conversation_2 {
         let before = bounds(&s, "quote-reply-text").map(|b| b.height);
         let clamped: Vec<f32> = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("quote-reply-text"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE).height)
             .collect();
@@ -1874,8 +1871,7 @@ mod conversation_2 {
         click(&mut s, "quote-reply-toggle");
         let open: Vec<f32> = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("quote-reply-text"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE).height)
             .collect();
@@ -2139,8 +2135,7 @@ mod conversation_2 {
         click(&mut s, "export-menu-trigger");
         let link = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("export-menu-label"))
             .nth(4)
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -2425,11 +2420,7 @@ mod conversation_2 {
     }
 
     fn opacity_of(s: &gui::Scenario, name: &str) -> Option<f32> {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some(name))
-            .map(|n| n.look.opacity)
+        s.last().walk().find(|n| n.name == Some(name)).map(|n| n.look.opacity)
     }
 
     #[test]
@@ -2549,8 +2540,7 @@ mod conversation_2 {
         step(&mut s, 250);
         let last = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .rev()
             .find(|n| n.name == Some("translate-toggle-translation"))
             .map(|n| n.look.opacity);
@@ -2825,8 +2815,7 @@ mod structured_answer {
     /// Every node named `name`, in tree order.
     fn all(s: &gui::Scenario, name: &str) -> Vec<gui::Bounds> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some(name))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
             .collect()
@@ -3563,7 +3552,7 @@ mod read_along {
 
     /// The word the highlight is behind, if any.
     fn lit(s: &gui::Scenario) -> Option<String> {
-        s.last().nodes.iter().find_map(|n| match &n.content {
+        s.last().walk().find_map(|n| match &n.content {
             gui::layout::Content::Text { content, runs, .. } => runs
                 .iter()
                 .find(|r| r.background.is_some())
@@ -4206,8 +4195,7 @@ mod compare_responses {
         /// The widths of every node named `name`.
         fn widths(s: &gui::Scenario, name: &str) -> Vec<f32> {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some(name))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
                 .collect()
@@ -4241,8 +4229,7 @@ mod compare_responses {
         assert_eq!(toggles.len(), 2);
         let second = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("compare-responses-toggle"))
             .nth(1)
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -4301,8 +4288,7 @@ mod review_r1 {
         });
         let second = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("compare-responses-toggle"))
             .nth(1)
             .map(|n| n.bounds(gui::inspect::OUTSIDE))

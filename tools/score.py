@@ -79,6 +79,7 @@ MEASURE_LINE = re.compile(r"^(\w+)-MEASURE (.+?): (.*)$")
 # Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
 # ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
 EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk")
+FRAME_EXACT = ("placed", "hit_visits", "walk_visits", "insert_walk_visits")
 SIZED = ("alloc", "frame_alloc", "bytes")          # deterministic but noisy across code changes: +20% is a WARN
 
 
@@ -202,7 +203,8 @@ def measure(run: bool, commit: str) -> tuple[dict, list[str]]:
                 old = prev.get((case, k))
                 if old is None:
                     continue
-                if k in EXACT and val > old:
+                exact = k in EXACT or (m.group(1) == "FRAME" and k in FRAME_EXACT)
+                if exact and val > old:
                     notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
                 elif k in SIZED and old > 0 and val > old * (1 + WARN):
                     notes.append(f"WARN measure {case} {k} {old:g} -> {val:g} (+{(val / old - 1) * 100:.0f}%)")

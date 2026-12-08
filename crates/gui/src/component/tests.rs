@@ -117,7 +117,7 @@ fn callback_bind_changes_one_text_in_place() {
     let frame = s.frame("change").expect("matches cold rebuild");
     assert!(frame.setups.is_empty());
     assert_eq!(frame.bindings, 1);
-    assert!(s.last().nodes.iter().any(|n| matches!(&n.content,
+    assert!(s.last().walk().any(|n| matches!(&n.content,
         crate::layout::Content::Text { content, .. } if content.as_ref() == "n Some(22)")));
     assert_eq!(s.frame("unchanged").expect("steady").bindings, 0);
 }
@@ -180,17 +180,35 @@ fn setup_runs_once_and_its_binding_updates_when_the_value_it_read_changes() {
     )
     .expect("scenario");
     scene.frame("mount").expect("frame");
-    assert!(crate::inspect::find_text(&scene.last().nodes, "0").is_some());
+    assert!(
+        scene
+            .last()
+            .walk()
+            .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), "0").is_some())
+            .is_some()
+    );
     other.set(1);
     assert!(!take_due());
     let frame = scene.frame("unrelated").expect("frame");
     assert_eq!(frame.bindings, 0);
-    assert!(crate::inspect::find_text(&scene.last().nodes, "0").is_some());
+    assert!(
+        scene
+            .last()
+            .walk()
+            .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), "0").is_some())
+            .is_some()
+    );
     assert_eq!(renders.get(), 1);
     n.set(5);
     let frame = scene.frame("changed").expect("frame");
     assert_eq!(frame.bindings, 1);
-    assert!(crate::inspect::find_text(&scene.last().nodes, "5").is_some());
+    assert!(
+        scene
+            .last()
+            .walk()
+            .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), "5").is_some())
+            .is_some()
+    );
     assert_eq!((setups.get(), renders.get()), (1, 2));
 }
 
@@ -488,7 +506,13 @@ fn a_write_from_a_handler_updates_only_the_reader() {
     assert_eq!(report.bindings, 1);
     assert!(report.setups.is_empty());
     for label in ["1", "7"] {
-        assert!(crate::inspect::find_text(&scenario.last().nodes, label).is_some());
+        assert!(
+            scenario
+                .last()
+                .walk()
+                .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), label).is_some())
+                .is_some()
+        );
     }
 }
 
@@ -734,7 +758,7 @@ fn handlers_given_to_one_node_add_up_by_their_rules() {
 /// Every path of the scenario's last frame, which must all differ.
 fn unique_paths(s: &crate::app::Scenario) -> Vec<crate::geometry::NodePath> {
     let f = s.last();
-    let paths: Vec<_> = (0..f.nodes.len()).map(|i| f.path_of(i)).collect();
+    let paths: Vec<_> = f.entries().map(|(i, _)| f.path_of(i)).collect();
     for (i, p) in paths.iter().enumerate() {
         assert!(!paths[..i].contains(p), "{p} twice in {paths:?}");
     }
@@ -817,7 +841,7 @@ fn a_keyed_wrapper_keeps_its_drag_as_a_sibling_is_inserted_before_it() {
 
 /// The frame node whose last path segment is `seg`.
 fn node_by_seg(s: &crate::app::Scenario, seg: crate::geometry::PathSeg) -> Option<usize> {
-    s.last().nodes.iter().position(|n| n.seg == seg)
+    s.last().entries().find_map(|(i, n)| (n.seg == seg).then_some(i))
 }
 
 #[test]

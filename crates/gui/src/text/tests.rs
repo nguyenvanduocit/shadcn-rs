@@ -3524,8 +3524,7 @@ fn a_focused_clamped_textarea_shows_the_text_its_caret_moves_through() {
     let geometry = |s: &Scenario, ts: &mut TextSystem| {
         let n = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
             .unwrap()
             .clone();
@@ -4034,8 +4033,7 @@ fn measuring_clamped_rows_on_a_layout_worker_keeps_no_answers_past_its_pass() {
 fn field_caret(s: &crate::app::Scenario, ts: &mut TextSystem) -> (Bounds, Bounds, usize, String) {
     let n = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
         .unwrap()
         .clone();
@@ -4152,8 +4150,7 @@ fn a_press_on_an_unfocused_clamped_textarea_hits_what_it_shows() {
     // just right of there is over it.
     let n = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
         .unwrap()
         .clone();
@@ -4234,7 +4231,7 @@ fn a_focused_clamped_textarea_scrolled_to_its_end_paints_nothing_outside_its_box
 /// The scroll offset of the first text input `s` shows, and of the scroll
 /// container around it (none: zero).
 fn field_scrolls(s: &crate::app::Scenario) -> ((f32, f32), (f32, f32), (f32, f32)) {
-    let nodes = &s.last().nodes;
+    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
     let i = nodes
         .iter()
         .position(|n| matches!(n.content, crate::layout::Content::Input { .. }))
@@ -4497,7 +4494,7 @@ fn a_wheel_scrolling_a_long_textarea_resolves_nothing_and_copies_no_text() {
             "the field takes an input method"
         );
     }
-    let shown = s.last().nodes.iter().find_map(|n| match &n.content {
+    let shown = s.last().walk().find_map(|n| match &n.content {
         crate::layout::Content::Input { edit, .. } => Some(edit.caret),
         _ => None,
     });
@@ -4760,8 +4757,7 @@ fn a_fields_scroll_lives_as_long_as_its_handle() {
 /// The scroll offsets of the inputs of `s`'s last frame, in tree order.
 fn input_offsets(s: &crate::app::Scenario) -> Vec<(f32, f32)> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| matches!(n.content, crate::layout::Content::Input { .. }))
         .map(|n| n.scroll(OUTSIDE).map_or((0.0, 0.0), |sc| sc.offset))
         .collect()
@@ -4946,10 +4942,9 @@ fn a_field_moved_from_a_closing_layer_to_the_page_in_one_frame_keeps_its_focus()
     s.settle().unwrap();
     let layer_of = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, crate::layout::Content::Input { focused: true, .. }))
-            .map(|n| n.layer)
+            .map(|n| s.last().layer_number(n))
     };
     assert_eq!(layer_of(&s), Some(1), "focused in its layer");
     s.act("move", || in_layer.set(false));
@@ -4970,8 +4965,7 @@ fn one_field_node_shown_with_a_thousand_handles_by_turns_holds_one_claim() {
         let root = div().child(text_input(&field).width(120.0)).into_element();
         let frame = tree.layout(&root, 300.0, 200.0, &Default::default(), &mut motion, &mut text);
         let node = frame
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
             .expect("field");
         node.id
@@ -5088,7 +5082,7 @@ fn a_composition_cancelled_leaves_the_value_and_its_selection_as_they_were() {
     });
     s.settle().unwrap();
     let shown = |s: &Scenario| {
-        s.last().nodes.iter().find_map(|n| match &n.content {
+        s.last().walk().find_map(|n| match &n.content {
             crate::layout::Content::Input { edit, .. } => Some(edit.text.to_string()),
             _ => None,
         })
@@ -5271,8 +5265,7 @@ fn a_held_press_on_a_clamps_ellipsis_keeps_the_caret_at_the_end_through_focus() 
     let (area, ..) = field_caret(&s, &mut ts);
     let n = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
         .unwrap()
         .clone();
@@ -5431,8 +5424,7 @@ type InputNode = (Bounds, String, ResolvedText, bool, bool, (f32, f32), (f32, f3
 fn input_node(s: &crate::app::Scenario) -> InputNode {
     let n = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
         .unwrap()
         .clone();
@@ -5585,8 +5577,7 @@ fn a_focused_field_re_keyed_as_its_value_is_set_shows_its_caret_and_keeps_its_sc
     s.settle().unwrap();
     let field_node = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, crate::layout::Content::Input { .. }))
             .expect("the field")
             .id

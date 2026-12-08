@@ -305,8 +305,7 @@ pub fn example(caption: &'static str, preview: impl IntoElement) -> Div {
 /// The centre of the first node named `name` in the last frame.
 pub fn center_of(s: &Scenario, name: &str) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);

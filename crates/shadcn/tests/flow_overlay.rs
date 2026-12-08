@@ -21,8 +21,7 @@ fn an_open_tooltip_tracks_the_scheme_in_place() -> Result<(), ScenarioError> {
     let surface = |s: &Scenario| {
         let n = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("tooltip-content"))
             .expect("open tooltip");
         (n.id, n.look.background)
@@ -54,7 +53,7 @@ fn reopening_a_dialog_during_its_exit_keeps_the_mounted_form() -> Result<(), Sce
     )?;
     s.play_motion();
     s.settle()?;
-    let input_id = |s: &Scenario| s.last().nodes.iter().find(|n| n.name == Some("input")).map(|n| n.id);
+    let input_id = |s: &Scenario| s.last().walk().find(|n| n.name == Some("input")).map(|n| n.id);
     let id = input_id(&s);
     assert!(id.is_some());
     s.act("close", || open.set(false));
@@ -147,13 +146,7 @@ fn updating_a_toast_keeps_focus_on_its_action() -> Result<(), ScenarioError> {
         ))
     });
     s.settle()?;
-    let action = |s: &Scenario| {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("toast-action"))
-            .map(|n| n.id)
-    };
+    let action = |s: &Scenario| s.last().walk().find(|n| n.name == Some("toast-action")).map(|n| n.id);
     let before = action(&s).expect("action mounted");
     let mut text = gui::text::TextSystem::new();
     let action_focused = |s: &mut Scenario, text: &mut gui::text::TextSystem| {
@@ -202,7 +195,7 @@ fn assert_live_modality(
     let modal = Signal::new(false);
     let mut s = Scenario::measuring(move || make(modal), 640, 480, 1.0)?;
     s.settle()?;
-    let id = |s: &Scenario, name| s.last().nodes.iter().find(|n| n.name == Some(name)).map(|n| n.id);
+    let id = |s: &Scenario, name| s.last().walk().find(|n| n.name == Some(name)).map(|n| n.id);
     let panel = id(&s, surface).expect("open panel");
     let mut scrim = None;
     let mut text = gui::text::TextSystem::new();
@@ -353,7 +346,7 @@ fn a_mounted_alert_dialog_uses_the_current_dismiss_veto() -> Result<(), Scenario
     s.press(NamedKey::Escape, Modifiers::default());
     s.settle()?;
     assert!(open.get_untracked());
-    assert!(s.last().nodes.iter().any(|n| n.name == Some("dialog-overlay")));
+    assert!(s.last().walk().any(|n| n.name == Some("dialog-overlay")));
     s.act("allow dismissal", || allow.set(true));
     s.press(NamedKey::Escape, Modifiers::default());
     s.settle()?;

@@ -150,14 +150,14 @@ fn act(s: &mut Scenario, what: &str, f: impl FnOnce()) {
 
 /// Whether `label` is shown somewhere not invisible and not asleep.
 fn shows(s: &Scenario, label: &str) -> bool {
-    s.last().nodes.iter().any(|n| {
+    s.last().walk().any(|n| {
         !n.look.invisible && !n.look.dormant && gui::inspect::find_text(std::slice::from_ref(n), label).is_some()
     })
 }
 
 /// Whether the trigger shows `label`: a text inside its box.
 fn trigger_shows(s: &Scenario, label: &str) -> bool {
-    let nodes = &s.last().nodes;
+    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
     let Some(t) = nodes.iter().find(|n| n.name == Some("trigger")) else {
         return false;
     };

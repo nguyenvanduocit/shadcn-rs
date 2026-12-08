@@ -22,7 +22,7 @@ fn frame(root: impl IntoElement) -> Frame {
 }
 
 fn find<'a>(f: &'a Frame, name: &str) -> &'a FrameNode {
-    f.nodes.iter().find(|n| n.name == Some(name)).expect("node")
+    f.walk().find(|n| n.name == Some(name)).expect("node")
 }
 
 // D258 classes 3, 9, 11 and 32: layout publishes only visible geometry, with
@@ -193,8 +193,8 @@ fn text_range_marks_binding_panic_holds_last_value() {
         .into_element();
     let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
     let keep = lay(&mut tree, &root, &mut motion, &mut text)
-        .nodes
-        .first()
+        .walk()
+        .next()
         .and_then(|n| n.text_marks.clone());
     assert!(keep.is_some());
     fail.set(true);
@@ -202,12 +202,12 @@ fn text_range_marks_binding_panic_holds_last_value() {
         lay(&mut tree, &root, &mut motion, &mut text);
     });
     assert!(matches!(result, Err(Some(_))));
-    assert_eq!(tree.frame().nodes.first().and_then(|n| n.text_marks.clone()), keep);
+    assert_eq!(tree.frame().walk().next().and_then(|n| n.text_marks.clone()), keep);
     fail.set(false);
     assert_eq!(
         lay(&mut tree, &root, &mut motion, &mut text)
-            .nodes
-            .first()
+            .walk()
+            .next()
             .and_then(|n| n.text_marks.clone()),
         keep
     );
@@ -233,7 +233,7 @@ fn text_range_queued_marks_drop_with_their_owner() {
     changed.set(1);
     owner.dispose();
     let frame = lay(&mut tree, &root, &mut motion, &mut text);
-    assert!(frame.nodes.first().and_then(|node| node.text_marks.as_ref()).is_none());
+    assert!(frame.walk().next().and_then(|node| node.text_marks.as_ref()).is_none());
     assert_eq!(calls.get(), 1, "the queued binding cannot call a disposed owner");
 }
 
@@ -256,7 +256,7 @@ fn text_range_drops_marks_when_the_getter_disposes_the_field() {
     let frame = lay(&mut tree, &root, &mut motion, &mut text);
     assert!(!field.is_alive());
     assert!(reference.rects(range).is_empty());
-    assert!(frame.nodes.first().is_some_and(|node| node.text_marks.is_none()));
+    assert!(frame.walk().next().is_some_and(|node| node.text_marks.is_none()));
     assert!(frame.behaviour(0).is_some_and(|b| b.field.is_none()));
 }
 
@@ -273,12 +273,12 @@ fn text_range_a_mark_write_cannot_move_a_late_answer_onto_new_text() {
         .into_element();
     let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
     let first = lay(&mut tree, &root, &mut motion, &mut text);
-    let first = first.nodes.first().expect("first field");
+    let first = first.walk().next().expect("first field");
     assert!(matches!(&first.content, Content::Input { edit, .. } if edit.text.as_ref() == "some text"));
     assert!(first.text_marks.as_ref().is_some_and(|m| !m.fragments.is_empty()));
     assert_eq!(field.text(), "else text", "the mark getter wrote a new live value");
     let next = lay(&mut tree, &root, &mut motion, &mut text);
-    let next = next.nodes.first().expect("next field");
+    let next = next.walk().next().expect("next field");
     assert!(matches!(&next.content, Content::Input { edit, .. } if edit.text.as_ref() == "else text"));
     assert!(next.text_marks.as_ref().is_none_or(|m| m.fragments.is_empty()));
 }
@@ -305,11 +305,11 @@ fn text_range_mark_writes_take_effect_in_the_next_presentation() -> Result<(), c
     scenario.frame("mount")?;
     write.set(true);
     scenario.frame("write from marks")?;
-    let first = scenario.last().nodes.first().expect("field");
+    let first = scenario.last().walk().next().expect("field");
     assert!(matches!(&first.content, Content::Input { edit, .. } if edit.text.as_ref() == "some text"));
     assert!(first.text_marks.as_ref().is_some_and(|m| !m.fragments.is_empty()));
     scenario.frame("next presentation")?;
-    let next = scenario.last().nodes.first().expect("field");
+    let next = scenario.last().walk().next().expect("field");
     assert!(matches!(&next.content, Content::Input { edit, .. } if edit.text.as_ref() == "else text"));
     assert!(next.text_marks.as_ref().is_none_or(|m| m.fragments.is_empty()));
     Ok(())
@@ -319,9 +319,7 @@ fn text_range_mark_writes_take_effect_in_the_next_presentation() -> Result<(), c
 fn gui_span_click_creates_a_focusable_link_node() {
     let f = frame(text("before ").span(span("link").on_click(|_| {})).span(" after"));
     let link = f
-        .nodes
-        .iter()
-        .enumerate()
+        .entries()
         .find(|(i, n)| {
             n.parent == Some(0)
                 && f.behaviour(*i)
@@ -347,396 +345,185 @@ fn gui_span_unkeyed_identity_follows_the_span_index() {
     let (mut motion, mut ts) = (Motion::default(), TextSystem::new());
     let state = UiState::default();
     let before = tree.layout(&root, 400.0, 300.0, &state, &mut motion, &mut ts);
-    let old = before
-        .nodes
-        .iter()
-        .find(|n| n.span.is_some())
-        .expect("original span")
-        .id;
+    let old = before.walk().find(|n| n.span.is_some()).expect("original span").id;
     prefix.set(true);
     let after = tree.layout(&root, 400.0, 300.0, &state, &mut motion, &mut ts);
     let inserted = after.index_of(old).expect("index zero kept its identity");
     assert_eq!(after.span_text(inserted), Some("inserted"));
-    assert!(
-        after
-            .nodes
-            .iter()
-            .any(|n| n.seg == PathSeg::SpanIndex(1) && n.id != old)
-    );
+    assert!(after.walk().any(|n| n.seg == PathSeg::SpanIndex(1) && n.id != old));
 }
 
-fn changed(index: u32, x: f32, repainted: bool) -> Changed {
-    Changed {
-        index,
+fn logged_change(slot: crate::layout::Slot, x: u16) -> SlotChange {
+    SlotChange::Changed {
+        slot,
         before: Bounds {
-            x,
-            y: 0.0,
-            width: 1.0,
-            height: 1.0,
+            x: f32::from(x),
+            ..Bounds::default()
         },
-        repainted,
+        repainted: x == 50,
     }
 }
 
-/// A log of `n` entries, node `i % 4` each, its box before at `i`.
-fn logged(n: u16) -> Changes {
-    let mut c = Changes::default();
-    c.rebuilt(0);
-    c.log
-        .extend((0..n).map(|i| changed(u32::from(i % 4), f32::from(i), false)));
-    c
-}
-
-/// Room for no more than 2 * 0 + 64 entries: a trim of 100 keeps the
-/// last 32 and counts 68 dropped.
 #[test]
 fn a_trim_drops_the_older_half_and_counts_it() {
-    let mut c = logged(100);
-    let mut at_start = ReadAt::default();
-    assert_eq!(c.since(&mut at_start), Since::Rebuilt, "never read: the whole frame");
-    let (mut at_dropped, mut before_dropped, mut at_end) = (at_start, at_start, at_start);
-    at_dropped.at = 68;
-    before_dropped.at = 67;
-    at_end.at = 100;
-    c.trim(0);
-    assert_eq!((c.log.len(), c.end()), (32, 100));
-    let Since::Logged(log) = c.since(&mut at_dropped) else {
-        panic!("a reader at the first entry kept reads on");
-    };
-    assert_eq!(log, &c.log[..]);
-    assert_eq!(log.first().map(|e| e.before.x), Some(68.0));
-    assert_eq!(
-        c.since(&mut before_dropped),
-        Since::FellBehind,
-        "one entry it had not read was dropped"
-    );
-    assert_eq!(c.since(&mut at_end), Since::Logged(&[]));
-    // Each moved to the end.
-    assert_eq!(c.since(&mut before_dropped), Since::Logged(&[]));
-    assert_eq!(at_dropped.at, 100);
-    // The count keeps growing past what the log holds.
-    c.log.push(changed(1, 0.0, true));
-    assert_eq!(c.end(), 101);
-    assert!(matches!(c.since(&mut at_end), Since::Logged([e]) if e.repainted));
-}
-
-#[test]
-fn a_rebuild_resets_what_was_dropped_and_every_reader() {
-    let mut c = logged(100);
-    let mut read = ReadAt::default();
-    let _ = c.since(&mut read);
-    c.trim(0);
-    let epoch = c.epoch;
-    c.rebuilt(0);
-    assert_ne!(c.epoch, epoch);
-    assert_eq!((c.log.len(), c.dropped, c.end()), (0, 0, 0));
-    assert_eq!(c.since(&mut read), Since::Rebuilt, "indices it held mean nothing");
-    c.log.push(changed(0, 0.0, false));
-    assert_eq!(c.since(&mut read), Since::Logged(&[changed(0, 0.0, false)]));
-}
-
-/// The reader of every change (the frame report's diff) never falls
-/// behind: what
-/// a trim drops before it read it is kept for it, a node's first box
-/// before and whether any entry repainted it.
-#[test]
-fn what_a_trim_drops_unread_is_kept_for_the_reader_of_every_change() {
-    let mut c = logged(10);
-    let mut got = Vec::new();
-    assert!(!c.unread(&mut got), "its first read compares the whole frame");
-    assert!(c.unread(&mut got) && got.is_empty());
-    c.log
-        .extend((10..100_u16).map(|i| changed(u32::from(i % 4), f32::from(i), i == 50)));
-    c.trim(0);
-    assert!(c.unread(&mut got));
-    // The 58 dropped since it read (10..68), one per node, then the log.
-    let (kept, log) = got.split_at(4);
-    assert_eq!(
-        kept,
-        [
-            changed(0, 12.0, false),
-            changed(1, 13.0, false),
-            changed(2, 10.0, true),
-            changed(3, 11.0, false)
-        ]
-    );
-    assert_eq!(log, &c.log[..]);
-    // What it read is not kept again.
-    c.log.extend((100..200_u16).map(|i| changed(5, f32::from(i), false)));
-    c.trim(0);
-    assert!(c.unread(&mut got));
-    assert_eq!(got.first(), Some(&changed(5, 100.0, false)));
-    assert_eq!(got.len(), 1 + 32);
-    // A rebuild from node 3 on keeps what was written before it.
-    c.log.push(changed(1, 7.0, true));
-    c.log.push(changed(3, 8.0, true));
-    c.rebuilt(3);
-    assert!(c.unread(&mut got));
-    assert_eq!(got, [changed(1, 7.0, true)]);
-}
-
-/// Pass 0 writes nodes in place; pass 1 rebuilds from a node before
-/// them, and pass 2 from one before that (the kept nodes merged): what
-/// is kept is the frame as painted, each node's first box before, and
-/// the one repainted marked so.
-#[test]
-fn a_rebuild_keeps_the_nodes_as_painted_not_as_earlier_passes_wrote_them() {
-    let mut f = frame(div().children((0..8).map(|_| div().size(10.0))));
-    let mut got = Vec::new();
-    // Painted: the frame report read it.
-    let _ = f.changes.unread(&mut got);
-    f.before = None;
-    let painted = f.nodes.clone();
-    let len = f.nodes.len();
-    assert!(len >= 8);
-    let at = |x: f32| Bounds {
-        x,
-        y: 0.0,
-        width: 10.0,
-        height: 10.0,
-    };
-    // Pass 0: node 7 moved twice (its first box before counts), node 5
-    // repainted, node 3 moved.
-    for (index, x, repainted) in [
-        (7_usize, 50.0, false),
-        (7, 60.0, false),
-        (5, -1.0, true),
-        (3, 40.0, false),
-    ] {
-        let n = &mut f.nodes[index];
-        f.changes.log.push(Changed {
-            index: u32::try_from(index).expect("small"),
-            before: n.bounds,
-            repainted,
-        });
-        if x >= 0.0 {
-            n.bounds = at(x);
+    let frame = painted_frame();
+    let slot = frame.address(0).expect("root slot");
+    let mut c = super::changes::SlotChanges::default();
+    let (mut before_dropped, mut at_dropped, mut at_end) = (ReadAt::default(), ReadAt::default(), ReadAt::default());
+    for x in 0..100 {
+        if x == 67 {
+            assert_eq!(c.since(&mut before_dropped), Since::Rebuilt);
         }
+        if x == 68 {
+            assert_eq!(c.since(&mut at_dropped), Since::Rebuilt);
+        }
+        c.push(logged_change(slot, x));
     }
-    let written = f.nodes.clone();
-    // Pass 1 rebuilds from 4, writing the nodes as they are now.
-    LayoutTree::rebuild_from(&mut f, 4);
-    f.nodes.extend_from_slice(&written[4..]);
-    f.changes.rebuilt(4);
-    // Pass 2 rebuilds from 2.
-    LayoutTree::rebuild_from(&mut f, 2);
-    f.nodes.extend_from_slice(&written[2..]);
-    f.changes.rebuilt(2);
-    let before = f.before.take().expect("kept");
-    assert_eq!(before.at, 2);
-    assert_eq!(
-        before.nodes.iter().map(|n| n.bounds).collect::<Vec<_>>(),
-        painted[2..].iter().map(|n| n.bounds).collect::<Vec<_>>(),
-        "as painted"
-    );
-    assert_eq!(before.repainted, [5 - 2]);
-    // Nothing written in place stays to read: the kept nodes hold it.
-    assert!(f.changes.unread(&mut got) && got.is_empty());
-    let d = before.diff(&f);
-    let changed: Vec<(Bounds, Bounds, bool)> = d
-        .changes
-        .iter()
-        .filter_map(|c| match c.change {
-            crate::inspect::Change::Updated {
-                before,
-                after,
-                repainted,
-            } => Some((before, after, repainted)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(d.changes.len(), 3, "{d}");
-    assert_eq!(order(&f, &d), [3, 5, 7], "in tree order: {d}");
-    assert!(changed.contains(&(painted[7].bounds, at(60.0), false)), "{d}");
-    assert!(changed.contains(&(painted[3].bounds, at(40.0), false)), "{d}");
-    assert!(changed.contains(&(painted[5].bounds, painted[5].bounds, true)), "{d}");
+    assert_eq!(c.since(&mut at_end), Since::Rebuilt);
+    c.trim(0);
+    assert_eq!((c.discarded(), c.end()), (68, 100));
+    let Since::Logged(log) = c.since(&mut at_dropped) else {
+        panic!("a reader at the first retained entry reads on");
+    };
+    assert_eq!(log.len(), 32);
+    assert_eq!(log.first(), Some(&logged_change(slot, 68)));
+    assert_eq!(c.since(&mut before_dropped), Since::FellBehind);
+    assert_eq!(c.since(&mut at_end), Since::Logged(&[]));
+    assert_eq!(c.since(&mut before_dropped), Since::Logged(&[]));
+    c.push(logged_change(slot, 50));
+    assert_eq!(c.end(), 101);
+    assert!(matches!(
+        c.since(&mut at_end),
+        Since::Logged([SlotChange::Changed { repainted: true, .. }])
+    ));
 }
 
-/// A frame of eight boxes the frame report has read (painted), as
-/// painted: what the tests of a rebuild's undo start from.
-fn painted_frame() -> (Frame, Vec<FrameNode>) {
+#[test]
+fn a_new_publication_resets_the_cursors() {
+    let mut c = super::changes::SlotChanges::default();
+    let mut read = ReadAt::default();
+    assert_eq!(c.since(&mut read), Since::Rebuilt);
+    assert_eq!(c.since(&mut read), Since::Logged(&[]));
+    c.reset();
+    assert_eq!(c.since(&mut read), Since::Rebuilt);
+    assert_eq!((c.discarded(), c.end()), (0, 0));
+}
+
+#[test]
+fn a_trim_keeps_unread_entries_for_the_frame_report() {
+    let frame = painted_frame();
+    let slot = frame.address(0).expect("root slot");
+    let mut c = super::changes::SlotChanges::default();
+    let mut got = Vec::new();
+    for x in 0..10 {
+        c.push(logged_change(slot, x));
+    }
+    assert!(c.take_report(&mut got));
+    assert_eq!(got.len(), 10);
+    for x in 10..100 {
+        c.push(logged_change(slot, x));
+    }
+    c.trim(0);
+    assert!(c.take_report(&mut got));
+    assert!(got.iter().copied().eq((10..100).map(|x| logged_change(slot, x))));
+    assert!(c.take_report(&mut got));
+    assert!(got.is_empty());
+}
+
+/// Prepare a frame whose initial insertions have already been reported.
+fn painted_frame() -> Frame {
     let mut f = frame(div().children((0..8).map(|_| div().size(10.0))));
-    let _ = f.changes.unread(&mut Vec::new());
-    f.before = None;
-    let painted = f.nodes.clone();
-    assert!(painted.len() >= 9);
-    (f, painted)
+    f.slot_changes.take_report(&mut Vec::new());
+    f
 }
 
-/// A pass writes node `index` in place: its box to `x` (none when
-/// `x` is negative), logged with its box before.
-fn write_at(f: &mut Frame, index: usize, x: f32, repainted: bool) {
-    let n = &mut f.nodes[index];
-    f.changes.log.push(Changed {
+fn write_at(f: &mut Frame, index: usize, x: Option<f32>, repainted: bool) {
+    let before = f.node(index).expect("live node").bounds;
+    f.changed(Changed {
         index: u32::try_from(index).expect("small"),
-        before: n.bounds,
+        before,
         repainted,
     });
-    if x >= 0.0 {
-        n.bounds.x = x;
+    if let Some(x) = x {
+        f.entry_mut(index).expect("live node").0.bounds.x = x;
     }
 }
 
-/// A pass rebuilds the frame from `start`, writing its nodes as `now`.
-fn rebuild_as(f: &mut Frame, start: usize, now: &[FrameNode]) {
-    LayoutTree::rebuild_from(f, start);
-    f.nodes.extend_from_slice(&now[start..]);
-    f.changes.rebuilt(start);
+fn report(f: &mut Frame) -> Vec<crate::inspect::NodeChange> {
+    let mut log = Vec::new();
+    f.slot_changes.take_report(&mut log);
+    let mut changes = Vec::new();
+    crate::inspect::reported_slots(f, &log, &mut Vec::new(), &mut changes);
+    changes
 }
 
-/// The order of the changed nodes in `d`, by index in `f`: each
-/// change is of a node still in `f` (one that went has no index; see
-/// the removal test for those).
-fn order(f: &Frame, d: &crate::inspect::LayoutDiff) -> Vec<usize> {
-    d.changes
-        .iter()
-        .map(|c| {
-            f.nodes
-                .iter()
-                .position(|n| n.id == c.id)
-                .unwrap_or_else(|| panic!("{:?} is not in the frame: {d}", c.id))
-        })
-        .collect()
-}
-
-/// A write the frame report read before the rebuild is part of the
-/// frame as painted: the rebuild undoes only what came after it.
 #[test]
-fn a_rebuild_does_not_undo_what_the_report_already_read() {
-    let (mut f, painted) = painted_frame();
-    write_at(&mut f, 5, 50.0, false);
-    // Painted again: the report read the move.
-    let mut got = Vec::new();
-    assert!(f.changes.unread(&mut got) && got.len() == 1);
-    write_at(&mut f, 6, 60.0, true);
-    let now = f.nodes.clone();
-    rebuild_as(&mut f, 4, &now);
-    let before = f.before.take().expect("kept");
-    assert_eq!(before.nodes[5 - 4].bounds.x, 50.0, "read: as painted, moved");
-    assert_eq!(before.nodes[6 - 4].bounds, painted[6].bounds, "unread: undone");
-    assert_eq!(before.repainted, [6 - 4]);
-    let d = before.diff(&f);
-    assert_eq!(order(&f, &d), [6], "{d}");
+fn multiple_writes_keep_the_first_painted_box_and_all_repaints() {
+    let mut f = painted_frame();
+    let before = f.node(7).expect("node").bounds;
+    write_at(&mut f, 7, Some(50.0), false);
+    write_at(&mut f, 7, Some(60.0), true);
+    let changes = report(&mut f);
+    assert_eq!(changes.len(), 1);
+    assert!(matches!(changes[0].change, crate::inspect::Change::Updated {
+        before: was, after, repainted: true,
+    } if was == before && after.x == 60.0));
 }
 
-/// A trim folds the writes the report had not read; a rebuild in the
-/// same frame undoes them from what it folded.
 #[test]
-fn a_rebuild_after_a_trim_undoes_what_the_trim_folded() {
-    let (mut f, painted) = painted_frame();
-    write_at(&mut f, 5, 50.0, false);
-    write_at(&mut f, 7, -1.0, true);
-    write_at(&mut f, 5, 55.0, false);
-    // Enough writes (each leaving node 1 where it was) that a trim
-    // drops those above.
-    for _ in 0..(2 * f.nodes.len() + 64) {
-        write_at(&mut f, 1, -1.0, false);
+fn a_later_report_starts_from_the_box_already_reported() {
+    let mut f = painted_frame();
+    write_at(&mut f, 5, Some(50.0), false);
+    assert_eq!(report(&mut f).len(), 1);
+    write_at(&mut f, 5, Some(60.0), true);
+    let changes = report(&mut f);
+    assert_eq!(changes.len(), 1);
+    assert!(matches!(changes[0].change, crate::inspect::Change::Updated {
+        before, after, repainted: true,
+    } if before.x == 50.0 && after.x == 60.0));
+}
+
+#[test]
+fn a_trim_preserves_unread_first_boxes_and_repaints() {
+    let mut f = painted_frame();
+    let first = f.node(5).expect("node").bounds;
+    write_at(&mut f, 5, Some(50.0), true);
+    for _ in 0..(2 * f.len() + 64) {
+        write_at(&mut f, 5, Some(55.0), false);
     }
-    f.changes.trim(f.nodes.len());
-    assert!(f.changes.dropped >= 3, "the trim dropped them");
-    assert!(f.changes.log.iter().all(|c| c.index == 1));
-    let now = f.nodes.clone();
-    rebuild_as(&mut f, 4, &now);
-    let before = f.before.take().expect("kept");
-    assert_eq!(before.nodes[5 - 4].bounds, painted[5].bounds, "its first box before");
-    assert_eq!(before.repainted, [7 - 4]);
-    let d = before.diff(&f);
-    assert_eq!(order(&f, &d), [5, 7], "in tree order: {d}");
+    f.slot_changes.trim(f.len());
+    let changes = report(&mut f);
+    assert_eq!(changes.len(), 1);
+    assert!(matches!(changes[0].change, crate::inspect::Change::Updated {
+        before, after, repainted: true,
+    } if before == first && after.x == 55.0));
+    assert!(report(&mut f).is_empty());
 }
 
-/// Between two rebuilds, from A then from S before it, passes write in
-/// place: the second undoes the writes into [S, A), and ignores those
-/// into nodes from A on, which the first kept as painted.
 #[test]
-fn a_second_rebuild_undoes_only_writes_into_what_it_newly_keeps() {
-    let (mut f, painted) = painted_frame();
-    let (s, a) = (2, 5);
-    let now = f.nodes.clone();
-    rebuild_as(&mut f, a, &now);
-    write_at(&mut f, 3, 30.0, false);
-    write_at(&mut f, 3, 35.0, false);
-    write_at(&mut f, 4, -1.0, true);
-    write_at(&mut f, 6, 60.0, true);
-    write_at(&mut f, 7, 70.0, false);
-    let now = f.nodes.clone();
-    rebuild_as(&mut f, s, &now);
-    let before = f.before.take().expect("kept");
-    assert_eq!(before.at, s);
-    assert_eq!(
-        before.nodes.iter().map(|n| n.bounds).collect::<Vec<_>>(),
-        painted[s..].iter().map(|n| n.bounds).collect::<Vec<_>>(),
-        "as painted"
-    );
-    assert_eq!(before.repainted, [4 - s], "node 6's write ignored");
-    let d = before.diff(&f);
-    assert_eq!(order(&f, &d), [3, 4, 6, 7], "in tree order: {d}");
-}
-
-/// A rebuild that drops a marked node and reorders keyed ones: every
-/// change, removals included, in tree order then gone, each once; the
-/// marked node that went shows only as removed.
-#[test]
-fn a_rebuild_reports_a_removal_beside_a_keyed_reorder_once_each() {
+fn a_report_contains_a_removed_and_reordered_slot_once_each() {
     use crate::inspect::Change;
-    let mut f = frame(div().children((0..8).map(|k| div().key(key_of(&format!("c{k}"))).size(10.0))));
-    let _ = f.changes.unread(&mut Vec::new());
-    f.before = None;
-    // Child `k` of the root lies at node `k + 1`.
-    let child = |k: usize| k + 1;
-    for k in 0..8 {
-        let key = key_of(&format!("c{k}"));
-        assert_eq!(f.nodes[child(k)].seg, PathSeg::Key(key));
-    }
-    // Painted, then c2 and c5 repainted in place.
-    write_at(&mut f, child(2), -1.0, true);
-    write_at(&mut f, child(5), -1.0, true);
-    let painted = f.nodes.clone();
-    // Rebuilt without c5, c1 and c3 swapped: each takes the box of
-    // the place it lands in.
-    let landed = [0, child(0), child(3), child(2), child(1), child(4), child(6), child(7)];
-    let now: Vec<FrameNode> = landed
-        .iter()
-        .enumerate()
-        .map(|(at, &k)| FrameNode {
-            span: None,
-            acting_text: false,
-            bounds: painted[at].bounds,
-            ..painted[k].clone()
-        })
-        .collect();
-    rebuild_as(&mut f, 1, &now);
-    let before = f.before.take().expect("kept");
-    assert_eq!(before.repainted, [child(2) - 1, child(5) - 1]);
-    let d = before.diff(&f);
-    let got: Vec<(NodeId, Change)> = d.changes.iter().map(|c| (c.id, c.change.clone())).collect();
-    let path = |k: usize| painted[child(k)].id;
-    let bounds = |at: usize| painted[at].bounds;
-    let moved = |k: usize, to: usize| Change::Updated {
-        before: bounds(child(k)),
-        after: bounds(to),
-        repainted: false,
-    };
-    let expected = vec![
-        (path(3), moved(3, child(1))),
-        (
-            path(2),
-            Change::Updated {
-                before: bounds(child(2)),
-                after: bounds(child(2)),
-                repainted: true,
-            },
-        ),
-        (path(1), moved(1, child(3))),
-        (path(6), moved(6, child(5))),
-        (path(7), moved(7, child(6))),
-        (
-            path(5),
-            Change::Removed {
-                before: bounds(child(5)),
-            },
-        ),
-    ];
-    assert_eq!(got, expected, "{d}");
+    let mut f = painted_frame();
+    let root = f.address(0);
+    let removed = f.node(5).expect("node").id;
+    let reordered = f.node(7).expect("node").id;
+    let removed_slot = f.address(5).expect("live slot");
+    let reordered_slot = f.address(7);
+    write_at(&mut f, 5, None, true);
+    f.retire_address(removed_slot);
+    f.set_address(reordered_slot, root, None).expect("reorder child");
+    let changes = report(&mut f);
+    assert_eq!(changes.len(), 2);
+    assert!(
+        changes
+            .iter()
+            .any(|c| c.id == removed && matches!(c.change, Change::Removed { .. }))
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|c| c.id == reordered && matches!(c.change, Change::Reordered { .. }))
+    );
 }
 
 /// A binding that panics leaves no tracker subscribed: what held its
@@ -801,7 +588,7 @@ fn hidden_children_keep_their_own_sources_and_come_back() {
     }
     shown.set(true);
     let f = lay(&mut tree, &root, &mut motion, &mut ts);
-    assert!(f.nodes.iter().any(|n| n.name == Some("one")) && f.nodes.iter().any(|n| n.name == Some("two")));
+    assert!(f.walk().any(|n| n.name == Some("one")) && f.walk().any(|n| n.name == Some("two")));
     assert_eq!(tree.extras.len(), arena, "shown: nothing built");
 }
 
@@ -1211,7 +998,7 @@ fn a_pass_that_panics_keeps_the_order_its_layers_opened_in() {
         };
         let (mut motion, mut ts) = (Motion::default(), TextSystem::new());
         let mut tree = LayoutTree::new();
-        let layers = |f: &Frame| (find(f, "a").layer, find(f, "b").layer);
+        let layers = |f: &Frame| (f.layer_number(find(f, "a")), f.layer_number(find(f, "b")));
         lay(&mut tree, &root(false), &mut motion, &mut ts);
         let both = root(true);
         assert_eq!(
@@ -1372,7 +1159,7 @@ fn a_deferred_layer_opens_below_its_anchor_and_stays_on_screen() {
     );
     let anchor = find(&f, "anchor").bounds;
     let menu = find(&f, "menu");
-    assert_eq!(menu.layer, 1);
+    assert_eq!(f.layer_number(menu), 1);
     assert_eq!(menu.bounds.y, anchor.bottom() + 4.0);
     assert_eq!(
         menu.bounds.right(),
@@ -1813,9 +1600,9 @@ fn check(seed: u64, schedule: Schedule) {
             &mut cold_text,
             Some(&tree),
         );
-        let d = crate::inspect::diff(&cold.nodes, &warm.nodes);
+        let d = crate::inspect::diff(&cold.snapshot(), &warm.snapshot());
         assert!(
-            d.is_empty() && warm.nodes.len() == cold.nodes.len(),
+            d.is_empty() && warm.len() == cold.len(),
             "seed {seed} step {step}: the retained tree differs from a cold layout:\n{d}\n{s:#?}"
         );
         check_intrinsic_twins(&s, &mut cold_text, seed, step);
@@ -1909,8 +1696,8 @@ fn text_range_seeded_field_edits_match_cold_layout_and_access() {
                 &mut cold_text,
                 Some(&tree),
             );
-            let warm_marks = tree.frame().nodes.first().and_then(|n| n.text_marks.as_deref());
-            let cold_marks = cold.nodes.first().and_then(|n| n.text_marks.as_deref());
+            let warm_marks = tree.frame().walk().next().and_then(|n| n.text_marks.as_deref());
+            let cold_marks = cold.walk().next().and_then(|n| n.text_marks.as_deref());
             if step == 0 {
                 assert!(
                     warm_marks.is_some_and(|m| !m.fragments.is_empty()),
@@ -1918,7 +1705,7 @@ fn text_range_seeded_field_edits_match_cold_layout_and_access() {
                 );
             }
             assert_eq!(warm_marks, cold_marks, "seed {seed}, step {step}");
-            let node = tree.frame().nodes.first().expect("initial input");
+            let node = tree.frame().walk().next().expect("initial input");
             let Content::Input {
                 edit: shown,
                 text: style,
@@ -2086,8 +1873,7 @@ fn rows(n: usize, tall: usize) -> Element {
 }
 
 fn exact(f: &Frame) -> Vec<(u32, u32, u32, u32)> {
-    f.nodes
-        .iter()
+    f.walk()
         .map(|n| {
             (
                 n.bounds.x.to_bits(),
@@ -2270,7 +2056,10 @@ fn an_inline_box_sizes_to_fit_and_is_a_node_below_its_paragraph() {
         .measure("host", &crate::style::ResolvedText::root(Color::BLACK), None)
         .0;
     near(chip.bounds.width, host + 8.0, "shrunk to fit its content, not the line");
-    let pi = f.nodes.iter().position(|n| n.name == Some("p")).unwrap();
+    let pi = f
+        .entries()
+        .find_map(|(i, n)| (n.name == Some("p")).then_some(i))
+        .unwrap();
     assert_eq!(chip.parent, Some(pi), "the chip is the paragraph's child");
     let Content::Text { content, boxes, .. } = &p.content else {
         panic!("a paragraph")
@@ -2304,8 +2093,7 @@ fn a_changed_inline_box_lays_out_as_a_cold_tree() {
 
 /// The text of the frame node showing `content`.
 fn shown<'a>(f: &'a Frame, content: &str) -> &'a ResolvedText {
-    f.nodes
-        .iter()
+    f.walk()
         .find_map(|n| match &n.content {
             Content::Text { content: c, text, .. } if &**c == content => Some(text),
             _ => None,
@@ -2354,8 +2142,7 @@ fn a_bound_paragraph_made_plain_drops_its_binding() {
     let bound = p(crate::element::text_bound(move || format!("bound {}", read.get())));
     let f = tree.layout(&bound, 400.0, 300.0, &state, &mut Motion::default(), &mut ts);
     let old = f
-        .nodes
-        .iter()
+        .walk()
         .find_map(|n| match &n.content {
             Content::Text { content, .. } if &**content == "bound 1" => Some(Arc::clone(content)),
             _ => None,
@@ -2523,9 +2310,10 @@ fn gui_span_cursor_only_ranges_add_no_nodes() {
         )
         .into_element();
     let targets = |f: &Frame| -> Vec<(usize, usize)> {
-        assert_eq!(f.nodes.len(), 2);
+        assert_eq!(f.len(), 2);
         f.behaviour
             .iter()
+            .flatten()
             .flat_map(|b| b.spans.iter())
             .map(|t| (t.range.start, t.range.end))
             .collect()
@@ -2561,11 +2349,15 @@ fn a_hidden_inline_is_no_focus_and_no_action_target() {
     };
     for (width, shown) in [(400.0, true), (100.0, false)] {
         let f = frame(el(width));
-        let i = (0..f.nodes.len())
+        let i = (0..f.len())
             .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
             .expect("the button");
-        assert_eq!(f.nodes[i].look.invisible, !shown, "{width}px: hidden or shown");
-        let id = crate::access::id_of(f.nodes[i].id);
+        assert_eq!(
+            f.node(i).expect("laid-out node").look.invisible,
+            !shown,
+            "{width}px: hidden or shown"
+        );
+        let id = crate::access::id_of(f.node(i).expect("laid-out node").id);
         assert_eq!(
             crate::access::target(&f, id).is_some(),
             shown,
@@ -3144,7 +2936,7 @@ fn a_keyed_move_keeps_focus_and_motion_on_the_moved_node() {
     let focused = |s: &mut crate::app::Scenario| {
         let id = s.read(crate::focus::focused).expect("focused");
         crate::focus::node_of(s.last(), id)
-            .and_then(|i| s.last().nodes.get(i))
+            .and_then(|i| s.last().node(i))
             .map(|n| (n.name, n.id))
     };
     let curves = |s: &crate::app::Scenario| find(s.last(), "a").moving.as_ref().map(|m| (*m.curves).clone());
@@ -3179,7 +2971,10 @@ fn focus_at_rest_is_checked_with_nothing_allocated() {
         .into_element();
     let (mut tree, mut motion, mut ts) = (LayoutTree::new(), Motion::default(), TextSystem::new());
     let f = lay(&mut tree, &root, &mut motion, &mut ts);
-    let i = f.nodes.iter().position(|n| n.name == Some("f")).expect("f");
+    let i = f
+        .entries()
+        .find_map(|(i, n)| (n.name == Some("f")).then_some(i))
+        .expect("f");
     let state = UiState {
         focused: Some(handle.id()),
         focus_at: FocusAt::of(f, i),
@@ -3237,7 +3032,7 @@ fn a_hidden_node_shown_again_keeps_its_id() {
     };
     let before = ids_named(lay(&mut tree, &built(true), &mut motion, &mut ts), ["a", "a.in", "b"]);
     let f = lay(&mut tree, &built(false), &mut motion, &mut ts);
-    assert!(f.nodes.iter().all(|n| n.name != Some("a")), "hidden");
+    assert!(f.walk().all(|n| n.name != Some("a")), "hidden");
     assert!(
         tree.holds_id(before[0]) && tree.holds_id(before[1]),
         "its ids held while hidden"
@@ -3292,11 +3087,7 @@ fn a_cold_build_gives_each_node_the_id_of_the_live_one_it_stands_for() {
         Some(&live),
     );
     assert_eq!(ids_named(&cold, OUTER), ids, "adopted");
-    assert!(
-        cold.nodes
-            .iter()
-            .all(|n| n.id.domain() == crate::geometry::Domain::Live)
-    );
+    assert!(cold.walk().all(|n| n.id.domain() == crate::geometry::Domain::Live));
     let fresh = layout_carrying(
         &keyed_boxes([1, 2, 0]),
         400.0,
@@ -3306,12 +3097,7 @@ fn a_cold_build_gives_each_node_the_id_of_the_live_one_it_stands_for() {
         &mut ts,
         None,
     );
-    assert!(
-        fresh
-            .nodes
-            .iter()
-            .all(|n| n.id.domain() == crate::geometry::Domain::Cold)
-    );
+    assert!(fresh.walk().all(|n| n.id.domain() == crate::geometry::Domain::Cold));
 }
 
 /// Two nodes at one path (siblings keyed alike): each its own id.
@@ -3372,8 +3158,7 @@ fn no_slot_is_made_past_the_domains_last() {
 /// One pass of `tree`: the id of the node named "x", if shown.
 fn x_id(t: &mut LayoutTree, m: &mut Motion, ts: &mut TextSystem, el: Element) -> Option<NodeId> {
     t.layout(&el, 200.0, 100.0, &UiState::default(), m, ts)
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("x"))
         .map(|n| n.id)
 }
@@ -3751,7 +3536,7 @@ fn the_referee_sees_an_id_given_to_a_node_that_does_not_stand_for_it() {
 
 /// The ids of the nodes named `names` in `f`, `None` for one not shown.
 fn named_ids<const N: usize>(f: &Frame, names: [&str; N]) -> [Option<NodeId>; N] {
-    names.map(|n| f.nodes.iter().find(|x| x.name == Some(n)).map(|x| x.id))
+    names.map(|n| f.walk().find(|x| x.name == Some(n)).map(|x| x.id))
 }
 
 /// Declared keys followed between two frames, apart from any id map: each
@@ -4081,7 +3866,7 @@ fn the_referee_sees_a_layer_take_an_in_flow_childs_id() {
         judged(&mut r, &mut t, &mut m, &mut ts, &el(false, true)).expect("hidden");
         judged(&mut r, &mut t, &mut m, &mut ts, &el(true, true)).expect("wrapped, hidden");
         let verdict = judged(&mut r, &mut t, &mut m, &mut ts, &el(true, false));
-        let took = t.frame().nodes.iter().find(|n| n.name == Some("x")).map(|n| n.id);
+        let took = t.frame().walk().find(|n| n.name == Some("x")).map(|n| n.id);
         assert_eq!(took == Some(first), faulty, "the fault takes it, the rule does not");
         assert_eq!(verdict.is_err(), faulty, "faulty {faulty}: {verdict:?}");
     }
@@ -4259,10 +4044,20 @@ fn a_hidden_layer_root_takes_no_layer_number() {
         .into_element();
     for pass in 0..2 {
         let f = lay(&mut t, &el, &mut m, &mut ts);
-        let i = f.nodes.iter().position(|n| n.name == Some("x")).expect("shown");
-        let owner = f.nodes.iter().position(|n| n.name == Some("owner")).expect("owner");
+        let i = f
+            .entries()
+            .find_map(|(i, n)| (n.name == Some("x")).then_some(i))
+            .expect("shown");
+        let owner = f
+            .entries()
+            .find_map(|(i, n)| (n.name == Some("owner")).then_some(i))
+            .expect("owner");
         assert_eq!(f.layers.len(), 1, "pass {pass}: one layer shown");
-        assert_eq!(f.nodes[i].layer, 1, "pass {pass}: the first layer shown");
+        assert_eq!(
+            f.layer_number(f.node(i).expect("laid-out node")),
+            1,
+            "pass {pass}: the first layer shown"
+        );
         assert_eq!(f.layers[0].root, i, "pass {pass}");
         assert!(f.is_below(i, owner), "pass {pass}: below the node that declared it");
         assert_eq!(

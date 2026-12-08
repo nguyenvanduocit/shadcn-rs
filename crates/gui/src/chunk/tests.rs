@@ -664,7 +664,12 @@ mod plots {
         )
         .unwrap();
         sc.settle().unwrap();
-        let shown = |sc: &Scenario, t: &str| crate::inspect::find_text(&sc.last().nodes, t).is_some();
+        let shown = |sc: &Scenario, t: &str| {
+            sc.last()
+                .walk()
+                .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), t).is_some())
+                .is_some()
+        };
         assert!(shown(&sc, "nothing"));
         // Over x = 25 (100 px), away from every dot: the line's point.
         sc.hover(100.0, 100.0);
@@ -672,7 +677,7 @@ mod plots {
         assert!(
             shown(&sc, "mark 0 point 25 at 25"),
             "{}",
-            crate::inspect::dump(&sc.last().nodes)
+            crate::inspect::dump(&sc.last().snapshot())
         );
         // Next to the dot at (50, -0.5), y 150 px: the dot's point.
         sc.hover(203.0, 148.0);
@@ -680,7 +685,7 @@ mod plots {
         assert!(
             shown(&sc, "mark 1 point 1 at 50"),
             "{}",
-            crate::inspect::dump(&sc.last().nodes)
+            crate::inspect::dump(&sc.last().snapshot())
         );
         sc.leave();
         sc.settle().unwrap();

@@ -1488,13 +1488,7 @@ mod tests {
         scene.settle()?;
         scene.hover(25.0, 45.0);
         scene.settle()?;
-        let tooltip = |s: &gui::Scenario| {
-            s.last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("chart-tooltip"))
-                .map(|n| n.id)
-        };
+        let tooltip = |s: &gui::Scenario| s.last().walk().find(|n| n.name == Some("chart-tooltip")).map(|n| n.id);
         let original = tooltip(&scene).expect("hovered tooltip");
         let before = gui::component::stats();
         scene.act("resize and grow the hovered value", || {
@@ -1503,7 +1497,7 @@ mod tests {
         });
         scene.settle()?;
         assert_eq!(tooltip(&scene), Some(original));
-        assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+        assert!(scene.last().walk().any(|n| matches!(&n.content,
             gui::layout::Content::Text { content, .. } if content.as_ref() == "32")));
         let after = gui::component::stats();
         assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));

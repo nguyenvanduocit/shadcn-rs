@@ -645,16 +645,14 @@ mod tests {
             scene.settle()?;
             let media = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("alert-dialog-media"))
                 .ok_or_else(|| gui::ScenarioError::TextNotFound("alert media".into()))?
                 .bounds(gui::inspect::OUTSIDE);
             assert_eq!((media.width, media.height), (side, side));
             let glyph = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| matches!(n.content, gui::layout::Content::Icon { icon: Icon::Info, .. }))
                 .ok_or_else(|| gui::ScenarioError::TextNotFound("alert glyph".into()))?
                 .bounds(gui::inspect::OUTSIDE);
@@ -711,7 +709,7 @@ mod tests {
                 scene.settle().expect("switch");
                 let after = gui::component::stats();
                 assert_eq!((after.setups, after.unmounts), (counts.setups, counts.unmounts));
-                let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+                let node = |name| scene.last().walk().find(|n| n.name == Some(name)).expect(name);
                 let rect = |name| node(name).bounds(gui::inspect::OUTSIDE);
                 let footer = match surface {
                     "card" => "card-footer",

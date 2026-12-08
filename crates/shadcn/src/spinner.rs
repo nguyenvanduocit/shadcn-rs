@@ -38,12 +38,7 @@ mod tests {
         )?;
         scene.frame("spinners in a compact icon context")?;
         for (name, size) in [("spinner", 16.0), ("large-spinner", 24.0)] {
-            let node = scene
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some(name))
-                .expect("spinner");
+            let node = scene.last().walk().find(|n| n.name == Some(name)).expect("spinner");
             let bounds = node.bounds(gui::inspect::OUTSIDE);
             assert_eq!((bounds.width, bounds.height), (size, size));
         }

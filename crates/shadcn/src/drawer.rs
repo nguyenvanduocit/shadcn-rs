@@ -316,8 +316,7 @@ mod tests {
     fn node<'a>(scene: &'a Scenario, name: &str) -> &'a gui::layout::FrameNode {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .expect("mounted drawer part")
     }

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -12,7 +12,378 @@ use crate::scroll::ScrollHandle;
 use crate::style::{Corners, Cursor, Edges, Effects, Painted, ResolvedText, Ring};
 use crate::text::{InlineSlot, Run};
 
-use super::Changes;
+#[cfg(test)]
+crate::engine::engine_local! {
+    [Shared("test instrumentation counts live frame walks on this thread")]
+    static WALK_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn walk_visits() -> u64 {
+    WALK_VISITS.get()
+}
+
+/// The referee can inspect the live result while checking it. Those reads
+/// are separate from the engine walks measured by the publication harness.
+pub(crate) fn check_without_walk_count<T>(check: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    let _restore = {
+        struct Restore(u64);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                WALK_VISITS.set(self.0);
+            }
+        }
+        Restore(WALK_VISITS.get())
+    };
+    check()
+}
+
+fn count_walk<T>(entry: &T) {
+    let _ = entry;
+    #[cfg(test)]
+    if !crate::reactive::is_cold() {
+        WALK_VISITS.set(WALK_VISITS.get().saturating_add(1));
+    }
+}
+
+use super::changes::{SlotChange, SlotChanges};
+use super::identity::{Slot, SlotExhausted};
+
+mod slot_tree {
+    use super::super::identity::{Slot, SlotExhausted, SlotTable};
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct Links {
+        parent: Option<Slot>,
+        first: Option<Slot>,
+        last: Option<Slot>,
+        prev: Option<Slot>,
+        next: Option<Slot>,
+    }
+
+    const _: () = assert!(std::mem::size_of::<Links>() == 5 * 8);
+
+    /// The ordered topology shares the entry index. Its links always name a
+    /// generation so unlinking a node cannot accidentally reach its successor.
+    #[derive(Clone, Debug, Default)]
+    pub(super) struct SlotTree<T> {
+        entries: SlotTable<T>,
+        links: Vec<Links>,
+        first: Option<Slot>,
+        last: Option<Slot>,
+    }
+
+    impl<T> SlotTree<T> {
+        pub(super) fn reserve(&mut self, nodes: usize) {
+            self.entries.reserve(nodes);
+            self.links.reserve(nodes);
+        }
+        fn links(&self, slot: Slot) -> Option<Links> {
+            self.entries.get(slot)?;
+            self.links.get(slot.index()).copied()
+        }
+
+        pub(super) fn get(&self, slot: Slot) -> Option<&T> {
+            self.entries.get(slot)
+        }
+
+        pub(super) fn get_mut(&mut self, slot: Slot) -> Option<&mut T> {
+            self.entries.get_mut(slot)
+        }
+
+        pub(super) fn capacity_used(&self) -> usize {
+            self.entries.capacity_used()
+        }
+
+        pub(super) fn held_bytes(&self) -> usize {
+            self.entries
+                .held_bytes()
+                .saturating_add(self.links.capacity().saturating_mul(std::mem::size_of::<Links>()))
+        }
+
+        pub(super) fn live_slot(&self, index: usize) -> Option<Slot> {
+            self.entries.live_slot(index)
+        }
+
+        pub(super) fn clear(&mut self) {
+            self.entries.clear();
+            self.links.fill(Links::default());
+            self.first = None;
+            self.last = None;
+        }
+
+        pub(super) fn insert(
+            &mut self,
+            node: T,
+            parent: Option<Slot>,
+            prev: Option<Slot>,
+        ) -> Result<Slot, SlotExhausted> {
+            let slot = self.entries.insert(node)?;
+            if slot.index() == self.links.len() {
+                self.links.push(Links::default());
+            }
+            self.link(slot, parent, prev);
+            Ok(slot)
+        }
+
+        fn link(&mut self, slot: Slot, parent: Option<Slot>, prev: Option<Slot>) {
+            let next = match prev {
+                Some(prev) => self.links(prev).and_then(|l| l.next),
+                None => self.first_child(parent),
+            };
+            if let Some(links) = self.links.get_mut(slot.index()) {
+                links.parent = parent;
+                links.prev = prev;
+                links.next = next;
+            }
+            self.connect_left(parent, prev, Some(slot));
+            self.connect_right(parent, next, Some(slot));
+        }
+
+        fn unlink(&mut self, slot: Slot) {
+            if let Some(Links { parent, prev, next, .. }) = self.links(slot) {
+                self.connect_left(parent, prev, next);
+                self.connect_right(parent, next, prev);
+            }
+        }
+
+        pub(super) fn move_after(&mut self, slot: Slot, parent: Option<Slot>, prev: Option<Slot>) -> bool {
+            let Some(links) = self.links(slot) else { return false };
+            if (links.parent, links.prev) == (parent, prev) {
+                return false;
+            }
+            self.unlink(slot);
+            self.link(slot, parent, prev);
+            true
+        }
+
+        fn remove_leaf(&mut self, slot: Slot) -> Option<T> {
+            if self.links(slot)?.first.is_some() {
+                return None;
+            }
+            self.unlink(slot);
+            if let Some(links) = self.links.get_mut(slot.index()) {
+                *links = Links::default();
+            }
+            self.entries.remove(slot)
+        }
+
+        pub(super) fn remove(&mut self, slot: Slot) -> Option<T> {
+            // A child carried out of a removed parent will be linked at its
+            // new parent when placed. Keep its generation until then.
+            while let Some(child) = self.first_child(Some(slot)) {
+                self.move_after(child, None, self.last);
+            }
+            self.remove_leaf(slot)
+        }
+
+        fn connect_left(&mut self, parent: Option<Slot>, prev: Option<Slot>, next: Option<Slot>) {
+            if let Some(prev) = prev {
+                if let Some(links) = self.links.get_mut(prev.index()) {
+                    links.next = next;
+                }
+            } else if let Some(parent) = parent {
+                if let Some(links) = self.links.get_mut(parent.index()) {
+                    links.first = next;
+                }
+            } else {
+                self.first = next;
+            }
+        }
+
+        fn connect_right(&mut self, parent: Option<Slot>, next: Option<Slot>, prev: Option<Slot>) {
+            if let Some(next) = next {
+                if let Some(links) = self.links.get_mut(next.index()) {
+                    links.prev = prev;
+                }
+            } else if let Some(parent) = parent {
+                if let Some(links) = self.links.get_mut(parent.index()) {
+                    links.last = prev;
+                }
+            } else {
+                self.last = prev;
+            }
+        }
+
+        pub(super) fn first_child(&self, parent: Option<Slot>) -> Option<Slot> {
+            match parent {
+                Some(slot) => self.links(slot)?.first,
+                None => self.first,
+            }
+        }
+
+        pub(super) fn next_sibling(&self, slot: Slot) -> Option<Slot> {
+            self.links(slot)?.next
+        }
+
+        pub(super) fn previous_sibling(&self, slot: Slot) -> Option<Slot> {
+            self.links(slot)?.prev
+        }
+
+        pub(super) fn follows(&self, slot: Slot, parent: Slot, previous: Option<Slot>) -> bool {
+            self.links(slot)
+                .is_some_and(|links| (links.parent, links.prev) == (Some(parent), previous))
+        }
+
+        pub(super) fn after_subtree(&self, mut slot: Slot) -> Option<Slot> {
+            loop {
+                let links = self.links(slot)?;
+                if let Some(next) = links.next {
+                    return Some(next);
+                }
+                slot = links.parent?;
+            }
+        }
+
+        pub(super) fn next(&self, slot: Slot) -> Option<Slot> {
+            self.first_child(Some(slot)).or_else(|| self.after_subtree(slot))
+        }
+
+        fn deepest_last(&self, mut slot: Slot) -> Slot {
+            while let Some(last) = self.links(slot).and_then(|l| l.last) {
+                slot = last;
+            }
+            slot
+        }
+
+        fn prev(&self, slot: Slot) -> Option<Slot> {
+            let links = self.links(slot)?;
+            links.prev.map(|s| self.deepest_last(s)).or(links.parent)
+        }
+
+        pub(super) fn parent(&self, slot: Slot) -> Option<Slot> {
+            self.links(slot)?.parent
+        }
+
+        fn depth(&self, slot: Slot) -> usize {
+            std::iter::successors(self.parent(slot), |s| self.parent(*s)).count()
+        }
+
+        /// Paint order for rare diagnostics. Align the depths, find the
+        /// sibling branches that diverge, then search in both directions.
+        pub(super) fn before(&self, mut a: Slot, mut b: Slot) -> bool {
+            if a == b || self.entries.get(a).is_none() || self.entries.get(b).is_none() {
+                return false;
+            }
+            let a_depth = self.depth(a);
+            let b_depth = self.depth(b);
+            for _ in 0..a_depth.saturating_sub(b_depth) {
+                let Some(parent) = self.parent(a) else { return false };
+                if parent == b {
+                    return false;
+                }
+                a = parent;
+            }
+            for _ in 0..b_depth.saturating_sub(a_depth) {
+                let Some(parent) = self.parent(b) else { return false };
+                if parent == a {
+                    return true;
+                }
+                b = parent;
+            }
+            while let (Some(pa), Some(pb)) = (self.parent(a), self.parent(b)) {
+                if pa == pb {
+                    break;
+                }
+                a = pa;
+                b = pb;
+            }
+            let Some(links) = self.links(a) else { return false };
+            let (mut left, mut right) = (links.prev, links.next);
+            while left.is_some() || right.is_some() {
+                if right == Some(b) {
+                    return true;
+                }
+                if left == Some(b) {
+                    return false;
+                }
+                left = left.and_then(|p| self.links(p)?.prev);
+                right = right.and_then(|p| self.links(p)?.next);
+            }
+            false
+        }
+
+        pub(super) fn walk(&self) -> SlotWalk<'_, T> {
+            SlotWalk {
+                tree: self,
+                front: self.first,
+                back: self.last,
+                from_back: false,
+                remaining: self.entries.len(),
+            }
+        }
+    }
+
+    pub(super) struct SlotWalk<'a, T> {
+        tree: &'a SlotTree<T>,
+        front: Option<Slot>,
+        back: Option<Slot>,
+        from_back: bool,
+        remaining: usize,
+    }
+
+    impl<'a, T> Iterator for SlotWalk<'a, T> {
+        type Item = (Slot, &'a T);
+
+        fn next(&mut self) -> Option<Self::Item> {
+            self.remaining = self.remaining.checked_sub(1)?;
+            let slot = self.front?;
+            self.front = self.tree.next(slot);
+            Some((slot, self.tree.entries.get(slot)?))
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            (self.remaining, Some(self.remaining))
+        }
+    }
+
+    impl<T> DoubleEndedIterator for SlotWalk<'_, T> {
+        fn next_back(&mut self) -> Option<Self::Item> {
+            self.remaining = self.remaining.checked_sub(1)?;
+            let slot = self.back?;
+            let slot = if std::mem::replace(&mut self.from_back, true) {
+                slot
+            } else {
+                self.tree.deepest_last(slot)
+            };
+            self.back = self.tree.prev(slot);
+            Some((slot, self.tree.entries.get(slot)?))
+        }
+    }
+
+    impl<T> ExactSizeIterator for SlotWalk<'_, T> {}
+
+    #[test]
+    #[cfg(test)]
+    fn frame_slot_walk_checks_both_directions_after_moves() {
+        let mut tree = SlotTree::default();
+        let root = tree.insert('a', None, None).expect("root");
+        let child = tree.insert('c', Some(root), None).expect("child");
+        let before = tree.insert('b', Some(root), None).expect("sibling");
+        let layer = tree.insert('d', None, Some(root)).expect("layer");
+        assert!(tree.move_after(child, Some(layer), None));
+        assert_eq!(tree.remove_leaf(before), Some('b'));
+        let inserted = tree.insert('e', Some(layer), Some(child)).expect("inserted child");
+        assert_eq!(inserted.index(), before.index());
+        assert!(!tree.move_after(before, None, None));
+        assert_eq!(tree.remove_leaf(before), None);
+        assert_eq!(tree.remove_leaf(layer), None);
+        assert_eq!(tree.walk().map(|(_, ch)| *ch).collect::<String>(), "adce");
+        for (i, (a, _)) in tree.walk().enumerate() {
+            for (j, (b, _)) in tree.walk().enumerate() {
+                assert_eq!(tree.before(a, b), i < j);
+            }
+        }
+        let backwards = |t: &SlotTree<char>| t.walk().rev().map(|(_, ch)| *ch).collect::<String>();
+        assert_eq!(backwards(&tree), "ecda");
+        let links = tree.links.get_mut(inserted.index()).expect("inserted child's links");
+        links.prev = None;
+        assert_ne!(backwards(&tree), "ecda");
+    }
+}
+
+use slot_tree::SlotTree;
 
 gui_api! {
     internal
@@ -209,8 +580,8 @@ pub struct FrameNode {
     pub clip_curve: f32,
     /// The node whose padding box set `clip`: the clip property's owner.
     pub clipper: Option<usize>,
-    /// 0 for the main tree; each deferred subtree is one higher than the last.
-    pub layer: usize,
+    /// The deferred root that owns this entry, or the main tree.
+    pub(crate) layer_root: Option<Slot>,
     /// The parent within the same layer.
     pub parent: Option<usize>,
     /// Resolved box painting for this frame.
@@ -339,7 +710,7 @@ impl FrameNode {
             clip_radius: Corners::default(),
             clip_curve: crate::shape::ROUND,
             clipper: None,
-            layer: self.layer,
+            layer_root: self.layer_root,
             parent: None,
             look,
             content: Content::None,
@@ -432,14 +803,17 @@ gui_api! {
 #[derive(Clone, Default)]
 pub struct Frame {
     pub(super) refs: FrameRefs,
+    pub(super) by_id: foldhash::HashMap<NodeId, usize>,
+    /// Generational entries and their independent paint-order links.
+    slots: SlotTree<Option<FrameNode>>,
+    publication_order: RefCell<PublicationOrder>,
     pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
     pub(crate) row_faults: foldhash::HashMap<NodeId, crate::access::RowFault>,
-    /// Laid-out nodes indexed by frame-local indices.
-    pub nodes: Vec<FrameNode>,
     /// Shared with the layout tree, which keeps each node's.
-    pub(crate) behaviour: Vec<Rc<Behaviour>>,
+    pub(crate) behaviour: Vec<Option<Rc<Behaviour>>>,
     /// Layers presented above the main tree in stacking order.
     pub layers: Vec<Layer>,
+    layer_numbers: foldhash::HashMap<Slot, usize>,
     pub(in crate::layout) viewport: Bounds,
     /// The device pixels to the logical one it was laid out at
     /// ([`crate::layout::UiState::scale`]; zero when not known, logical pixels taken
@@ -447,30 +821,42 @@ pub struct Frame {
     /// paint does.
     pub scale: f32,
     /// What changed since each reader last looked.
-    pub(crate) changes: Changes,
-    /// The nodes from an index on as they were when the frame was last
-    /// painted, kept once a pass rebuilt them (for the frame report's diff).
-    pub(crate) before: Option<Before>,
+    order_epoch: u64,
+    pub(crate) slot_changes: SlotChanges,
     /// The nodes that hold a scroll handle.
-    pub(crate) handles: Vec<usize>,
+    pub(crate) handles: Vec<Slot>,
     /// The nodes with window key handlers, in paint order.
-    pub(crate) window_keys: Vec<usize>,
+    pub(crate) window_keys: Vec<Slot>,
+    subscriber_order_dirty: bool,
+    layer_policies: Vec<Slot>,
 }
 
-/// Frame indices for each attached name, kept in paint order. The common
-/// single-carrier case fits inline. A rebuild can temporarily remove every
-/// carrier, so diagnostics are issued only after the frame is complete.
+/// The order shared by readers that run at different times in publication.
+/// Only addresses are kept here. The slot tree still owns every node.
+#[derive(Clone, Default)]
+struct PublicationOrder {
+    valid: bool,
+    log_end: usize,
+    slots: Vec<Slot>,
+    policies: Vec<Slot>,
+    scrollers: Vec<Slot>,
+    blinkers: Vec<Slot>,
+}
+
+/// Live slots for each attached name, kept in paint order. The common
+/// single-carrier case fits inline. Report duplicates after publication.
 #[derive(Clone, Default)]
 pub(super) struct FrameRefs {
-    carriers: foldhash::HashMap<crate::NodeRef, smallvec::SmallVec<[usize; 1]>>,
+    carriers: foldhash::HashMap<crate::NodeRef, smallvec::SmallVec<[Slot; 1]>>,
     duplicates: foldhash::HashSet<crate::NodeRef>,
     reported: foldhash::HashSet<crate::NodeRef>,
+    order_dirty: bool,
 }
 
 impl FrameRefs {
-    pub(super) fn detach(&mut self, name: crate::NodeRef, index: usize) {
+    pub(super) fn detach(&mut self, name: crate::NodeRef, slot: Slot) {
         if let Some(v) = self.carriers.get_mut(&name) {
-            if let Ok(i) = v.binary_search(&index) {
+            if let Some(i) = v.iter().position(|&i| i == slot) {
                 v.remove(i);
             }
             if v.len() < 2 {
@@ -482,24 +868,22 @@ impl FrameRefs {
         }
     }
 
-    pub(super) fn attach(&mut self, name: crate::NodeRef, index: usize) {
+    pub(super) fn attach(&mut self, name: crate::NodeRef, slot: Slot) {
         let v = self.carriers.entry(name).or_default();
-        if let Err(i) = v.binary_search(&index) {
-            v.insert(i, index);
+        if !v.contains(&slot) {
+            v.push(slot);
             if v.len() == 2 {
                 self.duplicates.insert(name);
             }
+            self.order_dirty |= v.len() >= 2;
         }
     }
 
-    pub(super) fn report(&mut self, mut report: impl FnMut(crate::NodeRef)) {
+    fn new_duplicates(&mut self) -> Vec<crate::NodeRef> {
         self.reported.retain(|r| self.duplicates.contains(r));
-        let mut new: Vec<_> = self.duplicates.difference(&self.reported).copied().collect();
-        new.sort_unstable_by_key(|r| self.carriers.get(r).and_then(|v| v.first()).copied());
-        for name in new {
-            self.reported.insert(name);
-            report(name);
-        }
+        let new: Vec<_> = self.duplicates.difference(&self.reported).copied().collect();
+        self.reported.extend(new.iter().copied());
+        new
     }
 }
 
@@ -509,88 +893,489 @@ fn duplicate_ref_is_reported_once_across_frames_and_rebuilds() {
     let name = crate::NodeRef::new();
     let mut refs = FrameRefs::default();
     let mut reports = Vec::new();
+    let mut slots = super::identity::SlotTable::default();
+    let first = slots.insert(()).expect("first slot");
+    let second = slots.insert(()).expect("second slot");
     for _ in 0..3 {
-        refs.attach(name, 2);
-        refs.attach(name, 0);
-        refs.report(|r| reports.push(r));
-        refs.detach(name, 2);
-        refs.detach(name, 0);
+        refs.attach(name, second);
+        refs.attach(name, first);
+        reports.extend(refs.new_duplicates());
+        refs.detach(name, second);
+        refs.detach(name, first);
     }
     assert_eq!(reports, [name]);
 }
 
-/// A frame's nodes from `at` on as they were when it was last painted,
-/// kept once a pass rebuilt them: what the frame report compares them with.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Before {
-    pub(crate) at: usize,
-    pub(crate) nodes: Vec<FrameNode>,
-    /// Of `nodes`, those a pass repainted in place before one rebuilt them
-    /// (their look then is gone, only that it changed is kept).
-    pub(crate) repainted: Vec<usize>,
+struct FrameEntries<'a> {
+    slots: slot_tree::SlotWalk<'a, Option<FrameNode>>,
 }
 
-impl Before {
-    /// How the nodes from `at` on in `frame` differ from these, in tree
-    /// order like [`crate::inspect::diff`]'s: a node repainted in place
-    /// before the rebuild shows as repainted even when it now looks the
-    /// same. Linear: one pass over the frame, merged with the diff's.
-    pub(crate) fn diff(&self, frame: &Frame) -> crate::inspect::LayoutDiff {
-        use crate::inspect::{Change, NodeChange, What};
-        let now = frame.nodes.get(self.at..).unwrap_or_default();
-        let mut d = crate::inspect::diff(&self.nodes, now);
-        if self.repainted.is_empty() {
-            return d;
-        }
-        let marked: HashMap<NodeId, Bounds> = self
-            .repainted
-            .iter()
-            .filter_map(|&k| self.nodes.get(k))
-            .map(|n| (n.id, n.bounds))
-            .collect();
-        // The diff's nodes that stayed or came are in `now`'s order, those
-        // that went after them: walk `now`, taking each diffed node in turn.
-        let found = std::mem::take(&mut d.changes);
-        let mut found = found.into_iter().peekable();
-        let mut changes = Vec::with_capacity(found.len().saturating_add(marked.len()));
-        for n in now {
-            let next = found.next_if(|c| c.id == n.id && !matches!(c.change, Change::Removed { .. }));
-            match next {
-                Some(mut c) => {
-                    if let Change::Updated { repainted, .. } = &mut c.change {
-                        *repainted |= marked.contains_key(&n.id);
-                    }
-                    changes.push(c);
-                }
-                None => {
-                    if let Some(&before) = marked.get(&n.id) {
-                        changes.push(NodeChange {
-                            id: n.id,
-                            what: What::of(n),
-                            change: Change::Updated {
-                                before,
-                                after: n.bounds,
-                                repainted: true,
-                            },
-                        });
-                    }
-                }
-            }
-        }
-        changes.extend(found);
-        d.changes = changes;
-        d
+impl<'a> Iterator for FrameEntries<'a> {
+    type Item = (usize, &'a FrameNode);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (slot, node) = self.slots.next()?;
+        Some((slot.index(), node.as_ref()?))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.slots.size_hint()
     }
 }
 
+impl DoubleEndedIterator for FrameEntries<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (slot, node) = self.slots.next_back()?;
+        Some((slot.index(), node.as_ref()?))
+    }
+}
+
+impl ExactSizeIterator for FrameEntries<'_> {}
+
 impl Frame {
+    pub(super) fn reserve_cold(&mut self, nodes: usize) {
+        self.slots.reserve(nodes);
+        self.publication_order.get_mut().slots.reserve(nodes);
+        self.by_id.reserve(nodes);
+        self.behaviour.reserve(nodes);
+        self.slot_changes.trim(nodes);
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.slots.walk().len()
+    }
+
+    pub(crate) fn capacity_used(&self) -> usize {
+        self.slots.capacity_used()
+    }
+
+    pub(crate) fn slot_bytes(&self) -> u64 {
+        let order = self.publication_order.borrow();
+        let ordered_slots = [&order.slots, &order.policies, &order.scrollers, &order.blinkers]
+            .into_iter()
+            .map(|slots| crate::inspect::bytes_of::<Slot>(slots.capacity()))
+            .fold(0, u64::saturating_add);
+        u64::try_from(self.slots.held_bytes())
+            .unwrap_or(u64::MAX)
+            .saturating_add(ordered_slots)
+            .saturating_add(crate::inspect::bytes_of::<Option<Rc<Behaviour>>>(
+                self.behaviour.capacity(),
+            ))
+    }
+
+    pub(crate) fn first_root(&self) -> Option<usize> {
+        self.slots.first_child(None).map(Slot::index)
+    }
+
+    pub(crate) fn layer_number(&self, node: &FrameNode) -> usize {
+        node.layer_root
+            .and_then(|root| self.layer_numbers.get(&root).copied())
+            .unwrap_or(0)
+    }
+
+    /// The layer ordinal of the live entry at this address. Zero is the page.
+    #[must_use]
+    pub fn layer_of(&self, address: usize) -> Option<usize> {
+        self.node(address).map(|node| self.layer_number(node))
+    }
+
+    pub(super) fn number_layer(&mut self, index: usize, number: usize) {
+        if let Some(root) = self.address(index) {
+            self.layer_numbers.insert(root, number);
+        }
+    }
+
+    pub(crate) fn layer_identity(&self, i: usize) -> u64 {
+        self.node(i)
+            .and_then(|n| n.layer_root)
+            .and_then(|root| self.at_address(root))
+            .and_then(|i| self.node(i))
+            .map_or(0, |root| root.id.published())
+    }
+
+    pub(super) fn first_child_of(&self, i: usize) -> Option<usize> {
+        self.at_address(self.slots.first_child(Some(self.address(i)?))?)
+    }
+
+    pub(super) fn follows(&self, slot: Slot, parent: Slot, previous: Option<Slot>) -> bool {
+        self.slots.follows(slot, parent, previous)
+    }
+
+    pub(crate) fn next_of(&self, i: usize) -> Option<usize> {
+        self.at_address(self.slots.next(self.address(i)?)?)
+    }
+
+    pub(crate) fn previous_sibling_of(&self, i: usize) -> Option<usize> {
+        self.at_address(self.slots.previous_sibling(self.address(i)?)?)
+    }
+
+    pub(crate) fn after_subtree_of(&self, i: usize) -> Option<usize> {
+        self.at_address(self.slots.after_subtree(self.address(i)?)?)
+    }
+
+    pub(crate) fn children(&self, root: usize) -> impl Iterator<Item = (usize, &FrameNode)> {
+        let child = self.address(root).and_then(|slot| self.slots.first_child(Some(slot)));
+        std::iter::successors(child, |slot| self.slots.next_sibling(*slot))
+            .map_while(|slot| {
+                let i = self.at_address(slot)?;
+                Some((i, self.node(i)?))
+            })
+            .inspect(count_walk)
+    }
+
+    pub(crate) fn subtree(&self, root: usize) -> impl Iterator<Item = (usize, &FrameNode)> {
+        let start = self.address(root);
+        let end = start.and_then(|slot| self.slots.after_subtree(slot));
+        std::iter::successors(start, move |slot| {
+            self.slots.next(*slot).filter(|&next| Some(next) != end)
+        })
+        .map_while(|slot| {
+            let i = self.at_address(slot)?;
+            Some((i, self.node(i)?))
+        })
+        .inspect(count_walk)
+    }
+
+    pub(crate) fn entries_from(&self, start: usize) -> impl Iterator<Item = (usize, &FrameNode)> {
+        std::iter::successors(self.address(start), |slot| self.slots.next(*slot))
+            .map_while(|slot| {
+                let i = self.at_address(slot)?;
+                Some((i, self.node(i)?))
+            })
+            .inspect(count_walk)
+    }
+
+    pub(crate) fn address(&self, index: usize) -> Option<Slot> {
+        self.slots.live_slot(index)
+    }
+
+    pub(crate) fn at_address(&self, slot: Slot) -> Option<usize> {
+        self.slots.get(slot)?.as_ref().map(|_| slot.index())
+    }
+
+    pub(super) fn set_address(
+        &mut self,
+        old: Option<Slot>,
+        parent: Option<Slot>,
+        previous: Option<Slot>,
+    ) -> Result<Slot, SlotExhausted> {
+        let previous = previous.filter(|&slot| Some(slot) != old);
+        if let Some(slot) = old
+            && self.slots.get(slot).is_some()
+        {
+            let previous_parent = self.slots.parent(slot);
+            if self.slots.move_after(slot, parent, previous) {
+                self.publication_order.get_mut().valid = false;
+                if parent.is_some() && previous_parent.is_none() {
+                    self.layer_numbers.remove(&slot);
+                }
+                self.slot_changes.push(SlotChange::Moved { slot, previous_parent });
+                self.refs.order_dirty |= !self.refs.duplicates.is_empty();
+                if !self.subscriber_order_dirty {
+                    self.subscriber_order_dirty =
+                        self.handles.iter().chain(&self.window_keys).any(|&child| {
+                            std::iter::successors(Some(child), |&p| self.slots.parent(p)).any(|p| p == slot)
+                        });
+                }
+            }
+            Ok(slot)
+        } else {
+            let slot = self.slots.insert(None, parent, previous)?;
+            self.publication_order.get_mut().valid = false;
+            self.slot_changes.push(SlotChange::Inserted(slot));
+            Ok(slot)
+        }
+    }
+
+    pub(super) fn retire_address(&mut self, slot: Slot) {
+        let parent = self.slots.parent(slot);
+        if let Some(Some(node)) = self.slots.remove(slot) {
+            self.publication_order.get_mut().valid = false;
+            self.layer_numbers.remove(&slot);
+            self.by_id.remove(&node.id);
+            if let Some(behaviour) = self.behaviour.get_mut(slot.index()).and_then(Option::take) {
+                if let Some(name) = behaviour.semantics.node {
+                    self.refs.detach(name, slot);
+                }
+                if behaviour.scroll.is_some() {
+                    self.handles.retain(|&i| i != slot);
+                }
+                if behaviour.handlers.window_key.is_some() {
+                    self.window_keys.retain(|&i| i != slot);
+                }
+                if behaviour.handlers.layer.is_some() {
+                    self.layer_policies.retain(|&at| at != slot);
+                }
+            }
+            self.slot_changes.push(SlotChange::Removed {
+                slot,
+                parent,
+                id: node.id,
+                before: node.bounds,
+                what: Some(crate::inspect::What::of(&node)),
+            });
+        }
+    }
+
+    pub(super) fn insert_node(&mut self, slot: Slot, node: FrameNode, behaviour: Rc<Behaviour>) {
+        let index = slot.index();
+        let Some(entry) = self.slots.get_mut(slot) else { return };
+        self.by_id.insert(node.id, index);
+        if let Some(name) = behaviour.semantics.node {
+            self.refs.attach(name, slot);
+        }
+        if behaviour.handlers.window_key.is_some() {
+            self.window_keys.push(slot);
+            self.subscriber_order_dirty = true;
+        }
+        if behaviour.scroll.is_some() {
+            self.handles.push(slot);
+            self.subscriber_order_dirty = true;
+        }
+        if behaviour.handlers.layer.is_some() {
+            self.layer_policies.push(slot);
+        }
+        *entry = Some(node);
+        if self.behaviour.len() <= index {
+            self.behaviour.resize_with(index.saturating_add(1), || None);
+        }
+        if let Some(entry) = self.behaviour.get_mut(index) {
+            *entry = Some(behaviour);
+        }
+    }
+
+    pub(super) fn change_subscriptions(&mut self, slot: Slot, key: Option<bool>, scroll: Option<bool>) {
+        for (change, entries) in [(key, &mut self.window_keys), (scroll, &mut self.handles)] {
+            if let Some(present) = change {
+                entries.retain(|&i| i != slot);
+                entries.extend(present.then_some(slot));
+                self.subscriber_order_dirty |= present;
+            }
+        }
+    }
+
+    pub(super) fn order_subscriptions(&mut self) {
+        if !std::mem::take(&mut self.subscriber_order_dirty) || (self.handles.len() <= 1 && self.window_keys.len() <= 1)
+        {
+            return;
+        }
+        let mut handles = std::mem::take(&mut self.handles);
+        let mut keys = std::mem::take(&mut self.window_keys);
+        handles.clear();
+        keys.clear();
+        for (i, _) in self.published_entries() {
+            if let Some((b, slot)) = self.behaviour(i).zip(self.address(i)) {
+                handles.extend(b.scroll.is_some().then_some(slot));
+                keys.extend(b.handlers.window_key.is_some().then_some(slot));
+            }
+        }
+        self.handles = handles;
+        self.window_keys = keys;
+    }
+
+    pub(super) fn track_layer_policy(&mut self, slot: Slot, present: bool) {
+        self.layer_policies.retain(|&old| old != slot);
+        self.layer_policies.extend(present.then_some(slot));
+    }
+
+    pub(crate) fn has_layer_policies(&self) -> bool {
+        !self.layer_policies.is_empty()
+    }
+
+    pub(crate) fn modal_regions(&self) -> impl Iterator<Item = (usize, usize)> {
+        self.layer_policies.iter().filter_map(|&slot| {
+            let i = self.at_address(slot)?;
+            let layer = crate::layer::shown_policy(self, i)?;
+            layer.is_modal().then_some((i, self.layer_number(self.node(i)?)))
+        })
+    }
+
+    pub(crate) fn entry_mut(&mut self, index: usize) -> Option<(&mut FrameNode, &mut Rc<Behaviour>)> {
+        let slot = self.address(index)?;
+        let node = self.slots.get_mut(slot)?.as_mut()?;
+        let behaviour = self.behaviour.get_mut(index)?.as_mut()?;
+        Some((node, behaviour))
+    }
+
+    pub(super) fn split_entry(&mut self, index: usize) -> Option<(&FrameNode, &mut Rc<Behaviour>)> {
+        let slot = self.address(index)?;
+        let node = self.slots.get(slot)?.as_ref()?;
+        let behaviour = self.behaviour.get_mut(index)?.as_mut()?;
+        Some((node, behaviour))
+    }
+
+    pub(crate) fn changed(&mut self, change: super::Changed) {
+        if let Some(slot) = usize::try_from(change.index).ok().and_then(|index| self.address(index)) {
+            self.slot_changes.push(SlotChange::Changed {
+                slot,
+                before: change.before,
+                repainted: change.repainted,
+            });
+        }
+    }
+
+    pub(super) fn next_publication(&self) -> Self {
+        let mut slots = self.slots.clone();
+        slots.clear();
+        Self {
+            slots,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn order_duplicate_refs(&mut self) {
+        if !std::mem::take(&mut self.refs.order_dirty) {
+            return;
+        }
+        let slots = &self.slots;
+        for name in &self.refs.duplicates {
+            if let Some(indices) = self.refs.carriers.get_mut(name) {
+                indices.sort_unstable_by(|&a, &b| match a == b {
+                    true => std::cmp::Ordering::Equal,
+                    false if slots.before(a, b) => std::cmp::Ordering::Less,
+                    false => std::cmp::Ordering::Greater,
+                });
+            }
+        }
+    }
+
+    pub(super) fn report_duplicate_refs(&mut self) {
+        let mut names = self.refs.new_duplicates();
+        names.sort_unstable_by(|a, b| {
+            let address = |name| self.ref_index(name).and_then(|i| self.address(i));
+            match (address(*a), address(*b)) {
+                (Some(a), Some(b)) if a != b => {
+                    if self.before(a, b) {
+                        std::cmp::Ordering::Less
+                    } else {
+                        std::cmp::Ordering::Greater
+                    }
+                }
+                _ => std::cmp::Ordering::Equal,
+            }
+        });
+        for name in names {
+            eprintln!("gui: multiple live nodes carry {name:?}; using the first in tree order");
+        }
+    }
+
+    /// Compare two live addresses for diagnostics in O(depth + sibling distance).
+    pub(crate) fn before(&self, a: Slot, b: Slot) -> bool {
+        self.slots.before(a, b)
+    }
+
+    /// The node at a frame-local address.
+    pub(crate) fn node(&self, at: usize) -> Option<&FrameNode> {
+        self.slots.get(self.address(at)?)?.as_ref()
+    }
+
+    /// Visit nodes with their addresses in paint order.
+    pub(crate) fn entries(&self) -> impl DoubleEndedIterator<Item = (usize, &FrameNode)> + ExactSizeIterator {
+        FrameEntries {
+            slots: self.slots.walk(),
+        }
+        .inspect(count_walk)
+    }
+
+    fn prepare_publication(&self, mut visit: impl FnMut(usize, &FrameNode)) -> bool {
+        let end = self.slot_changes.end();
+        let mut order = self.publication_order.borrow_mut();
+        if order.valid && order.log_end == end {
+            return false;
+        }
+        order.slots.clear();
+        order.policies.clear();
+        order.scrollers.clear();
+        order.blinkers.clear();
+        order.slots.reserve(self.len().saturating_add(1));
+        for (slot, node) in self.slots.walk().inspect(count_walk) {
+            let Some(node) = node else { continue };
+            let i = slot.index();
+            order.slots.push(slot);
+            if self.behaviour(i).is_some_and(|b| b.handlers.layer.is_some()) {
+                order.policies.push(slot);
+            }
+            if node.scroll.is_some() {
+                order.scrollers.push(slot);
+            }
+            if matches!(node.content, Content::Input { focused: true, .. }) {
+                order.blinkers.push(slot);
+            }
+            visit(i, node);
+        }
+        order.log_end = end;
+        order.valid = true;
+        true
+    }
+
+    /// Focus publishes before layout hooks run. Build the shared order
+    /// while it reads live entries, so paint can use the same addresses.
+    pub(crate) fn visit_publication(&self, mut visit: impl FnMut(usize, &FrameNode)) {
+        if !self.prepare_publication(&mut visit) {
+            for (i, node) in self.published_entries() {
+                visit(i, node);
+            }
+        }
+    }
+
+    fn projected_entries(&self, select: fn(&PublicationOrder) -> &[Slot]) -> impl Iterator<Item = (usize, &FrameNode)> {
+        let ready = {
+            let order = self.publication_order.borrow();
+            order.valid && order.log_end == self.slot_changes.end()
+        };
+        if !ready {
+            self.prepare_publication(|_, _| {});
+        }
+        let order = Ref::map(self.publication_order.borrow(), select);
+        (0..order.len()).filter_map(move |at| {
+            let slot = *order.get(at)?;
+            Some((slot.index(), self.slots.get(slot)?.as_ref()?))
+        })
+    }
+
+    pub(crate) fn published_entries(&self) -> impl Iterator<Item = (usize, &FrameNode)> {
+        self.projected_entries(|order| &order.slots)
+    }
+
+    pub(crate) fn published_policies(&self) -> impl Iterator<Item = (usize, &FrameNode)> {
+        self.projected_entries(|order| &order.policies)
+    }
+
+    pub(crate) fn published_scrollers(&self) -> impl Iterator<Item = (usize, &FrameNode)> {
+        self.projected_entries(|order| &order.scrollers)
+    }
+
+    pub(crate) fn published_blinkers(&self) -> impl Iterator<Item = usize> {
+        self.projected_entries(|order| &order.blinkers).map(|(i, _)| i)
+    }
+
+    /// Visit the frame's nodes in paint order, from the main root through
+    /// the layers.
+    pub fn walk(&self) -> impl DoubleEndedIterator<Item = &FrameNode> + ExactSizeIterator {
+        self.entries().map(|(_, node)| node)
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<FrameNode> {
+        let mut at = vec![None; self.capacity_used()];
+        let mut nodes = Vec::with_capacity(self.len());
+        for (i, node) in self.entries() {
+            if let Some(slot) = at.get_mut(i) {
+                *slot = Some(nodes.len());
+            }
+            let mut node = node.clone();
+            node.parent = node.parent.and_then(|p| at.get(p).copied().flatten());
+            node.clipper = node.clipper.and_then(|p| at.get(p).copied().flatten());
+            nodes.push(node);
+        }
+        nodes
+    }
+
     /// Mounted virtual rows with ambiguous item roles or inconsistent positions.
     pub fn row_role_faults(&self) -> impl Iterator<Item = &crate::access::RowFault> {
         self.row_faults.values()
     }
 
     pub(crate) fn ref_index(&self, name: crate::NodeRef) -> Option<usize> {
-        self.refs.carriers.get(&name)?.first().copied()
+        self.at_address(*self.refs.carriers.get(&name)?.first()?)
     }
     /// The window's box it was laid out in (`Sight`).
     #[must_use]
@@ -599,7 +1384,7 @@ impl Frame {
     }
 
     pub(crate) fn behaviour(&self, i: usize) -> Option<&Behaviour> {
-        self.behaviour.get(i).map(|b| &**b)
+        self.behaviour.get(i)?.as_deref()
     }
 
     /// Whether node `i` takes the pointer, the one rule the compositor's
@@ -608,7 +1393,7 @@ impl Frame {
     /// `pass_through_all` imply) and is drawn (not `look.invisible`).
     #[must_use]
     pub(crate) fn takes_pointer(&self, i: usize) -> bool {
-        self.behaviour(i).is_some_and(|b| !b.pass_through) && self.nodes.get(i).is_some_and(|n| !n.look.invisible)
+        self.behaviour(i).is_some_and(|b| !b.pass_through) && self.node(i).is_some_and(|n| !n.look.invisible)
     }
 
     /// Whether node `i` is shown, the one rule for whether a node can act:
@@ -619,8 +1404,7 @@ impl Frame {
     /// list ([`crate::Members`]): it behaves as one not laid out.
     #[must_use]
     pub fn shown(&self, i: usize) -> bool {
-        self.nodes
-            .get(i)
+        self.node(i)
             .zip(self.behaviour(i))
             .is_some_and(|(n, b)| !n.look.invisible && !b.inert)
     }
@@ -632,8 +1416,7 @@ impl Frame {
     pub fn navigable(&self, i: usize) -> bool {
         self.shown(i)
             || self
-                .nodes
-                .get(i)
+                .node(i)
                 .zip(self.behaviour(i))
                 .is_some_and(|(n, b)| n.look.dormant && !b.inert)
     }
@@ -642,7 +1425,11 @@ impl Frame {
     /// nodes are only written in place, another once they came, went or
     /// moved (in any frame of the thread).
     pub(crate) fn epoch(&self) -> u64 {
-        self.changes.epoch
+        self.order_epoch
+    }
+
+    pub(crate) fn changed_order(&mut self) {
+        self.order_epoch = super::changes::frame_epoch();
     }
 
     /// The boxes of the nodes that act on the pointer (a click, press, drag
@@ -650,9 +1437,8 @@ impl Frame {
     /// [`Interaction`](crate::Interaction) their look reads), in paint order: where a hover can change what the screen shows.
     #[must_use]
     pub fn pointer_targets(&self) -> Vec<Bounds> {
-        self.nodes
-            .iter()
-            .zip(&self.behaviour)
+        self.entries()
+            .filter_map(|(i, n)| Some((n, self.behaviour(i)?)))
             .filter(|(_, b)| {
                 let h = &b.handlers;
                 !b.disabled
@@ -673,7 +1459,7 @@ impl Frame {
     /// lies: the box of its first line.
     #[must_use]
     pub fn span_bounds(&self, text: &str) -> Option<Bounds> {
-        self.nodes.iter().enumerate().find_map(|(i, n)| {
+        self.entries().find_map(|(i, n)| {
             let span = n.span.as_ref()?;
             (self.shown(i) && self.span_text(i) == Some(text))
                 .then(|| span.fragments.first().map(|b| b.translated(n.bounds.x, n.bounds.y)))
@@ -682,8 +1468,8 @@ impl Frame {
     }
 
     pub(crate) fn span_text(&self, i: usize) -> Option<&str> {
-        let n = self.nodes.get(i)?;
-        let content = match &self.nodes.get(n.parent?)?.content {
+        let n = self.node(i)?;
+        let content = match &self.node(n.parent?)?.content {
             Content::Text { content, .. } => content,
             Content::Input { edit, .. } => &edit.text,
             _ => return None,
@@ -693,18 +1479,20 @@ impl Frame {
 
     /// The node and its ancestors within its layer, innermost first.
     pub fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(Some(i), |&n| self.nodes.get(n).and_then(|node| node.parent))
+        std::iter::successors(Some(i), |&n| self.node(n).and_then(|node| node.parent))
     }
 
     /// Node `i`'s parent; for a layer's root, the node the layer was
     /// declared in (ADR-0026: "is below" is a walk of parent links).
     #[must_use]
     pub fn up(&self, i: usize) -> Option<usize> {
-        let n = self.nodes.get(i)?;
+        let n = self.node(i)?;
         n.parent.or_else(|| {
-            let l = self.layers.get(n.layer.checked_sub(1)?)?;
+            let number = self.layer_number(n);
+            let l = self.layers.get(number.checked_sub(1)?)?;
             // Written before `i`, so a walk up always ends.
-            l.owner.filter(|&o| l.root == i && o < i)
+            l.owner
+                .filter(|&o| l.root == i && self.node(o).is_some_and(|owner| self.layer_number(owner) < number))
         })
     }
 
@@ -724,15 +1512,14 @@ impl Frame {
     /// derived, not stored): what `@PATH` prints and selects.
     #[must_use]
     pub fn path_of(&self, i: usize) -> NodePath {
-        let mut segs: Vec<PathSeg> = self.above(i).filter_map(|n| self.nodes.get(n).map(|n| n.seg)).collect();
+        let mut segs: Vec<PathSeg> = self.above(i).filter_map(|n| self.node(n).map(|n| n.seg)).collect();
         segs.reverse();
         NodePath::new(segs.into())
     }
 
-    /// The node `id` names in this frame. A walk: for tools and tests, and
-    /// for what is asked once, not per frame.
+    /// The address of the node `id` names in this frame.
     #[must_use]
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|n| n.id == id)
+        self.by_id.get(&id).copied()
     }
 }

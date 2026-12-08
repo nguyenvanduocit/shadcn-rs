@@ -205,13 +205,12 @@ mod tests {
             });
             scene.settle()?;
             for (name, width) in [("spinner", size), ("check", size), ("unmarked", size), ("nested", 24.0)] {
-                let node = scene.last().nodes.iter().find(|n| n.name == Some(name)).expect("icon");
+                let node = scene.last().walk().find(|n| n.name == Some(name)).expect("icon");
                 assert_eq!(node.bounds(gui::inspect::OUTSIDE).width, width);
             }
             let pads: Vec<_> = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("badge"))
                 .map(|n| {
                     let b = n.bounds(gui::inspect::OUTSIDE);

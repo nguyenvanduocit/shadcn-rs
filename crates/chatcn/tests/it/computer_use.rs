@@ -619,8 +619,7 @@ fn parallel_tabs_keep_their_places_and_use_three_columns_for_five() {
     });
     let tiles: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("parallel-tabs-tile"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -688,8 +687,7 @@ fn form_fill_review_blocks_submit_until_each_guess_is_checked_or_edited() {
     // Edit the project code: an edit counts as reviewed, and the old value is struck through.
     let values: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("form-fill-review-value"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -801,8 +799,7 @@ fn form_rig(fields: Vec<FilledField>, status: ReviewStatus) -> (gui::Scenario, F
 fn edit_value(s: &mut gui::Scenario, index: usize, extra: &str) {
     let at = *s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("form-fill-review-value"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect::<Vec<_>>()

@@ -37,7 +37,7 @@ fn scene(state: Signal<u8>, field: TextField, siblings: usize) -> Scenario {
 }
 
 fn node(s: &Scenario) -> &gui::layout::FrameNode {
-    s.last().nodes.iter().find(|n| n.name == Some("field")).expect("field")
+    s.last().walk().find(|n| n.name == Some("field")).expect("field")
 }
 
 fn readonly(s: &Scenario) -> bool {

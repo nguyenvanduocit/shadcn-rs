@@ -92,8 +92,7 @@ fn focus(s: &mut Scenario, h: FocusHandle) {
 /// The bounds of the node named `name` in the last frame.
 fn bounds(s: &Scenario, name: &str) -> Option<Bounds> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
 }
@@ -1280,8 +1279,7 @@ fn splitter_disabled_handle_keeps_focus_moves_nothing_and_f6_passes_it() {
     assert_eq!(sp.layout(), start, "nor Shift with an arrow");
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("handle"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1767,7 +1765,7 @@ fn carousel_steps_by_buttons_and_keys_within_its_snaps() {
 
 /// Whether the text `label` is painted (laid out and not hidden).
 fn painted(s: &Scenario, label: &str) -> bool {
-    s.last().nodes.iter().any(|n| {
+    s.last().walk().any(|n| {
         !n.look.invisible && matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == label)
     })
 }
@@ -2073,12 +2071,7 @@ fn a_carousel_slide_restores_its_callers_translation_and_opacity_after_fading() 
         .into_element()
     });
     let read = |s: &Scenario| {
-        let slide = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("custom-slide"))
-            .expect("slide");
+        let slide = s.last().walk().find(|n| n.name == Some("custom-slide")).expect("slide");
         let b = slide.bounds(gui::inspect::OUTSIDE);
         let viewport = bounds(s, "viewport").expect("viewport");
         (slide.id, b.x - viewport.x, b.y - viewport.y, slide.look.opacity)
@@ -2425,7 +2418,7 @@ fn carousel_slides_out_of_view_are_hidden_and_named_by_place() {
     s.at(0.1);
     s.settle().expect("settled");
     let on_screen = |s: &Scenario, label: &str| {
-        s.last().nodes.iter().any(|n| {
+        s.last().walk().any(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);
             !n.look.invisible
                 && b.x + b.width > view.x + 1.0
@@ -3096,8 +3089,7 @@ fn scroll_area_switches_direction_and_axes_on_the_mounted_viewport() {
     let v = |s: &Scenario| {
         let root = bounds(s, "area")?;
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("vbar"))
             .map(|n| (n.id, n.bounds(gui::inspect::OUTSIDE).x - root.x))
     };

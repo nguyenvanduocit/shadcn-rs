@@ -1177,7 +1177,7 @@ fn schedule_send_notice_runs_out_after_the_window_but_holds_while_hovered() {
 
 /// Whether a text field of the last frame holds exactly `text`.
 fn field_holds(s: &gui::Scenario, text: &str) -> bool {
-    s.last().nodes.iter().any(|n| match &n.content {
+    s.last().walk().any(|n| match &n.content {
         gui::layout::Content::Input { edit, .. } => edit.text.as_ref() == text,
         _ => false,
     })

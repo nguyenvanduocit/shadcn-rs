@@ -568,8 +568,7 @@ fn drop_zone_hides_its_overlay_until_files_are_dragged_and_takes_what_passes() {
     let drop = *drop.get().expect("mounted");
     let overlay_opacity = |s: &gui::Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("drop-zone-overlay"))
             .map(|n| n.look.opacity)
     };

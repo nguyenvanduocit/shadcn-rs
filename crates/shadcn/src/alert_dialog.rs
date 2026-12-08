@@ -119,12 +119,7 @@ mod tests {
     fn inset(name: &'static str, el: impl Fn() -> Element + Clone + 'static) -> f32 {
         let mut s = Scenario::measuring(el, 400, 200, 1.0).expect("a scenario");
         s.settle().expect("settled");
-        let n = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some(name))
-            .expect("the button");
+        let n = s.last().walk().find(|n| n.name == Some(name)).expect("the button");
         n.content_box(gui::inspect::OUTSIDE).x - n.bounds(gui::inspect::OUTSIDE).x
     }
 

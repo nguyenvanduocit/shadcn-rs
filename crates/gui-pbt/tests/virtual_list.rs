@@ -57,8 +57,7 @@ fn height(id: u64) -> f32 {
 /// The rows shown: (text, top) in frame order.
 fn shown(s: &Scenario) -> Vec<(String, f32)> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             Content::Text { content, .. } if content.starts_with('r') => {
                 Some((content.to_string(), n.bounds(gui::inspect::OUTSIDE).y))
@@ -71,8 +70,7 @@ fn shown(s: &Scenario) -> Vec<(String, f32)> {
 fn viewport(s: &Scenario) -> (f32, f32) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("list"))
         .expect("the list")
         .bounds(gui::inspect::OUTSIDE);

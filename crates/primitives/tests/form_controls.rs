@@ -91,8 +91,7 @@ fn click(s: &mut Scenario, t: &str) -> bool {
 /// The bounds of the first node named `name` in the last frame.
 fn bounds(s: &Scenario, name: &str) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .expect("the named node")

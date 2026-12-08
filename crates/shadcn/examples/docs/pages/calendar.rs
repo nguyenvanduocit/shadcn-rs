@@ -550,8 +550,7 @@ pub fn render() -> Render {
 /// The centre of the first node the debug tools name `name`.
 fn named(s: &Shot, name: &str) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
@@ -630,8 +629,7 @@ fn place(s: &mut Shot, label: &str, y: f32) -> Result<(f32, f32), ScenarioError>
 /// which is laid out after the page.
 fn last_text(s: &Shot, label: &str) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .rev()
         .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == label))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))

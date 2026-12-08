@@ -596,8 +596,7 @@ fn eval_results_filter_failed_includes_errored_and_sort_puts_worst_first() {
     // All, Passed, Failed: the third.
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("eval-results-filter"))
         .nth(2)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -607,8 +606,7 @@ fn eval_results_filter_failed_includes_errored_and_sort_puts_worst_first() {
     assert_eq!(count(&s, "eval-results-case"), 2);
     let scores = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("eval-results-sort"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -749,8 +747,7 @@ fn retrieved_chunks_cutoff_marks_weak_chunks_in_either_order() {
     let cut = bounds(&s, "retrieved-chunks-cutoff").expect("cut").y;
     let items: Vec<f32> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("retrieved-chunks-item"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).y)
         .collect();
@@ -780,8 +777,7 @@ fn retrieved_chunks_show_more_only_for_a_clamped_passage() {
     let (mut s, c) = rig(640, 900, passages(), |c| retrieved_chunks(move || c.get()));
     let visible = |s: &gui::Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("retrieved-chunks-more") && n.bounds(gui::inspect::OUTSIDE).width > 0.0)
             .count()
     };
@@ -1002,8 +998,7 @@ fn system_prompt_editor_numbers_written_lines_not_wrapped_ones() {
     });
     let ys: Vec<f32> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("system-prompt-editor-line-number"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).y)
         .collect();

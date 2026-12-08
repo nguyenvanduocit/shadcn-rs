@@ -60,7 +60,7 @@ use accesskit::{
 use crate::element::{InputType, Relations, Semantics};
 use crate::focus::FocusId;
 use crate::geometry::Bounds;
-use crate::layout::{Behaviour, Changed, Content, Frame, FrameNode, ReadAt, Since, input_text};
+use crate::layout::{Behaviour, Content, Frame, FrameNode, ReadAt, Since, input_text};
 use crate::style::ResolvedText;
 use crate::text::{MarkAttribute, MarkedRun, PlacedMarks, TextRun, TextSystem, mark_runs, mark_style};
 
@@ -221,7 +221,7 @@ fn marked_run_id(parent: NodeId, run: &MarkedRun) -> NodeId {
 /// rendered), so an action queued for a node since dropped does nothing.
 #[must_use]
 pub fn target(frame: &Frame, id: NodeId) -> Option<usize> {
-    let i = frame.nodes.iter().position(|n| id_of(n.id) == id)?;
+    let i = frame.index_of(crate::geometry::NodeId::from_published(id.0)?)?;
     // Shown ([`Frame::shown`]), and out of the tree by none of its
     // ancestors' semantics.
     let in_tree = |k: usize| frame.shown(k) && frame.behaviour(k).is_some_and(|b| !b.semantics.hidden);
@@ -230,7 +230,7 @@ pub fn target(frame: &Frame, id: NodeId) -> Option<usize> {
         if !in_tree(k) {
             return None;
         }
-        at = frame.nodes.get(k).and_then(|n| n.parent);
+        at = frame.node(k).and_then(|n| n.parent);
     }
     Some(i)
 }
@@ -550,18 +550,15 @@ impl Accessibility {
         let started = Instant::now();
         let full = self.window.is_none();
         self.stamp = self.stamp.wrapping_add(1);
-        let log = frame.changes.since(&mut self.read);
+        let log = frame.slot_changes.since(&mut self.read);
         self.layers.refresh(frame);
-        let crossed = self.floor.min(self.layers.floor)..self.floor.max(self.layers.floor);
-        self.floor = self.layers.floor;
+        let floor_changed = std::mem::replace(&mut self.floor, self.layers.floor_layer) != self.floor;
         // What to send: frame indices, and how their inputs changed (not
         // at all: only their child list).
         let mut emit: Vec<(usize, Dirty)> = Vec::new();
         let mut window_moved = false;
         let visited = match log {
-            Since::Logged(log) if !full && self.slots.len() == frame.nodes.len() => {
-                self.patch(frame, log, crossed, &mut emit, &mut window_moved)
-            }
+            Since::Logged(log) if !full => self.patch(frame, log, floor_changed, &mut emit, &mut window_moved),
             Since::Logged(_) | Since::Rebuilt | Since::FellBehind => {
                 window_moved = true;
                 self.walk(frame, &mut emit)
@@ -570,10 +567,12 @@ impl Accessibility {
         let mut nodes = Vec::with_capacity(emit.len());
         let mut paragraphs = Vec::new();
         match log {
-            Since::Logged(log) if !full && !window_moved => {
+            Since::Logged(log) if !full => {
                 for change in log {
-                    let i = usize::try_from(change.index).unwrap_or(usize::MAX);
-                    if let Some(n) = frame.nodes.get(i) {
+                    let Some(i) = frame.at_address(change.slot()) else {
+                        continue;
+                    };
+                    if let Some(n) = frame.node(i) {
                         paragraphs.push(i);
                         paragraphs.extend(n.parent);
                         if n.acting_text
@@ -581,7 +580,7 @@ impl Accessibility {
                         {
                             paragraphs.extend(children.iter().filter_map(|&child| {
                                 let child = usize::try_from(child).ok()?;
-                                frame.nodes.get(child)?.span.as_ref().map(|_| child)
+                                frame.node(child)?.span.as_ref().map(|_| child)
                             }));
                         }
                     }
@@ -590,7 +589,7 @@ impl Accessibility {
                 paragraphs.sort_unstable();
                 paragraphs.dedup();
             }
-            _ => paragraphs.extend(0..frame.nodes.len()),
+            _ => paragraphs.extend(frame.entries().map(|(i, _)| i)),
         }
         for i in paragraphs {
             if self.inline_children(frame, i, text, &mut nodes) {
@@ -731,15 +730,18 @@ impl Accessibility {
     /// Read every node of `frame`; how many were read.
     fn walk(&mut self, frame: &Frame, emit: &mut Vec<(usize, Dirty)>) -> usize {
         let stamp = self.stamp;
-        let count = frame.nodes.len();
+        let count = frame.capacity_used();
         self.slots.clear();
+        self.slots.resize(count, None);
         self.focus_at.clear();
+        self.focus_at.resize(count, None);
         self.labels.clear();
         self.associations.clear();
         self.focus.clear();
         self.roots.clear();
         self.layer_kids.clear();
         self.effective_lang.clear();
+        self.effective_lang.resize(count, 0);
         if self.kids.len() < count {
             self.kids.resize_with(count, Vec::new);
         }
@@ -748,7 +750,7 @@ impl Accessibility {
             k.clear();
         }
         let mut seen = 0_usize;
-        for (i, n) in frame.nodes.iter().enumerate() {
+        for (i, n) in frame.entries() {
             let at = u32::try_from(i).unwrap_or(u32::MAX);
             match n.parent.and_then(|p| self.kids.get_mut(p)) {
                 Some(k) => k.push(at),
@@ -761,7 +763,9 @@ impl Accessibility {
             }
             self.index_label(frame, i);
             let lang = self.read_lang(frame, i);
-            self.effective_lang.push(lang);
+            if let Some(slot) = self.effective_lang.get_mut(i) {
+                *slot = lang;
+            }
             let r = self.read(frame, i, stamp, lang);
             if let Some(slot) = r.slot {
                 seen = seen.saturating_add(1);
@@ -772,8 +776,12 @@ impl Accessibility {
                     emit.push((i, r.dirty));
                 }
             }
-            self.focus_at.push(r.focus.filter(|_| r.slot.is_some()));
-            self.slots.push(r.slot);
+            if let Some(slot) = self.focus_at.get_mut(i) {
+                *slot = r.focus.filter(|_| r.slot.is_some());
+            }
+            if let Some(slot) = self.slots.get_mut(i) {
+                *slot = r.slot;
+            }
         }
         if seen != self.kept.len() {
             self.kept.retain(|_, k| k.stamp == stamp);
@@ -793,7 +801,7 @@ impl Accessibility {
                 emit.push((i, Dirty::No));
             }
         }
-        count
+        frame.len()
     }
 
     fn index_label(&mut self, frame: &Frame, i: usize) -> (Option<NodeRef>, Option<NodeRef>) {
@@ -830,30 +838,36 @@ impl Accessibility {
     fn patch(
         &mut self,
         frame: &Frame,
-        log: &[Changed],
-        crossed: std::ops::Range<usize>,
+        log: &[crate::layout::SlotChange],
+        floor_changed: bool,
         emit: &mut Vec<(usize, Dirty)>,
         window: &mut bool,
     ) -> usize {
+        use crate::layout::SlotChange;
         let stamp = self.stamp;
-        let count = frame.nodes.len();
+        let count = frame.capacity_used();
         self.seen.resize(count, 0);
+        self.slots.resize(count, None);
+        self.focus_at.resize(count, None);
+        self.effective_lang.resize(count, 0);
+        self.kids.resize_with(count, Vec::new);
         let mut todo: Vec<usize> = Vec::with_capacity(log.len());
-        if !crossed.is_empty() {
+        let mut relist = Vec::new();
+        self.patch_children(frame, log, &mut todo, &mut relist, window);
+        if *window || floor_changed {
             todo.extend(self.labels.values().flatten().copied());
-            let index = |r: u32| usize::try_from(r).unwrap_or(usize::MAX);
-            let first = self.roots.partition_point(|&r| index(r) < crossed.start);
-            todo.extend(
-                self.roots
-                    .iter()
-                    .skip(first)
-                    .map(|&r| index(r))
-                    .take_while(|&r| r < crossed.end),
-            );
+            todo.extend(self.roots.iter().filter_map(|&r| {
+                let i = usize::try_from(r).ok()?;
+                let node = frame.node(i)?;
+                let was = self.kept.get(&id_of(node.id))?.inputs.hidden;
+                (was != (frame.layer_number(node) < self.floor)).then_some(i)
+            }));
         }
         for c in log {
-            let i = usize::try_from(c.index).unwrap_or(usize::MAX);
-            if i >= count {
+            let Some(i) = frame.at_address(c.slot()) else { continue };
+            if matches!(c, SlotChange::Moved { previous_parent, .. }
+                if frame.node(i).and_then(|n| n.parent).and_then(|p| frame.address(p)) == *previous_parent)
+            {
                 continue;
             }
             todo.push(i);
@@ -864,7 +878,7 @@ impl Accessibility {
                 }
             }
             // A tab without a label of its own is named by the text inside it.
-            let mut up = frame.nodes.get(i).and_then(|n| n.parent);
+            let mut up = frame.node(i).and_then(|n| n.parent);
             while let Some(p) = up {
                 let named_within = self
                     .slots
@@ -877,12 +891,11 @@ impl Accessibility {
                 if named_within {
                     todo.push(p);
                 }
-                up = frame.nodes.get(p).and_then(|n| n.parent);
+                up = frame.node(p).and_then(|n| n.parent);
             }
         }
-        todo.sort_unstable();
+        todo.sort_unstable_by_key(|&i| (frame.above(i).count(), i));
         todo.dedup();
-        let mut relist: Vec<usize> = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut visited = 0_usize;
         for i in todo {
@@ -915,7 +928,7 @@ impl Accessibility {
                 if let Some(at) = self.focus_at.get_mut(j) {
                     *at = now;
                 }
-                let parent = frame.nodes.get(j).and_then(|n| n.parent);
+                let parent = frame.node(j).and_then(|n| n.parent);
                 match (old, r.slot) {
                     (Some(o), None) => {
                         if let Some(k) = self.kept.remove(&o.id) {
@@ -962,6 +975,93 @@ impl Accessibility {
         visited
     }
 
+    fn patch_children(
+        &mut self,
+        frame: &Frame,
+        log: &[crate::layout::SlotChange],
+        todo: &mut Vec<usize>,
+        relist: &mut Vec<usize>,
+        window: &mut bool,
+    ) {
+        use crate::layout::SlotChange;
+        for &change in log {
+            let slot = change.slot();
+            let i = slot.index();
+            let previous_parent = match change {
+                SlotChange::Inserted(_) => None,
+                SlotChange::Moved { previous_parent, .. } => Some(previous_parent),
+                SlotChange::Removed { parent, id, .. } => {
+                    self.remove_projection(i, id_of(id), todo);
+                    Some(parent)
+                }
+                SlotChange::Changed { .. } => continue,
+            };
+            let current_parent = frame.at_address(slot).and_then(|i| frame.node(i)).map(|n| n.parent);
+            // A retired parent has its own removal record. It is not a
+            // window root merely because its address no longer resolves.
+            match previous_parent {
+                Some(Some(parent)) => relist.extend(frame.at_address(parent)),
+                Some(None) => *window = true,
+                None => {}
+            }
+            match current_parent {
+                Some(Some(parent)) => relist.push(parent),
+                Some(None) => *window = true,
+                None => {}
+            }
+        }
+        if *window {
+            self.roots.clear();
+            self.layer_kids.clear();
+            self.roots
+                .extend(frame.first_root().and_then(|i| u32::try_from(i).ok()));
+            for layer in &frame.layers {
+                self.roots.extend(u32::try_from(layer.root).ok());
+                if let Some(owner) = layer.owner {
+                    self.layer_kids.entry(owner).or_default().push(layer.root);
+                }
+            }
+        }
+        relist.sort_unstable();
+        relist.dedup();
+        for &i in relist.iter() {
+            if let Some(kids) = self.kids.get_mut(i) {
+                kids.clear();
+                kids.extend(frame.children(i).filter_map(|(child, _)| u32::try_from(child).ok()));
+            }
+        }
+    }
+
+    fn remove_projection(&mut self, i: usize, id: NodeId, todo: &mut Vec<usize>) {
+        if let Some(slot) = self.slots.get_mut(i).filter(|slot| slot.is_some_and(|s| s.id == id)) {
+            *slot = None;
+            if let Some(focus) = self.focus_at.get_mut(i).and_then(Option::take)
+                && self.focus.get(&focus) == Some(&id)
+            {
+                self.focus.remove(&focus);
+            }
+        }
+        if let Some(kept) = self.kept.remove(&id) {
+            self.runs = self.runs.saturating_sub(kept.run_count());
+        }
+        if let Some(kids) = self.kids.get_mut(i) {
+            kids.clear();
+        }
+        if let Some((label_for, name)) = self.associations.remove(&i) {
+            if let Some(name) = label_for
+                && let Some(labels) = self.labels.get_mut(&name)
+            {
+                labels.retain(|&label| label != i);
+                if labels.is_empty() {
+                    self.labels.remove(&name);
+                }
+            }
+            if let Some(labels) = name.and_then(|name| self.labels.get(&name)) {
+                todo.extend(labels);
+            }
+        }
+    }
+
     /// Read frame node `i`, its parent read already.
     fn read(&mut self, frame: &Frame, i: usize, stamp: u64, lang: u32) -> Read {
         const NONE: Read = Read {
@@ -969,7 +1069,7 @@ impl Accessibility {
             dirty: Dirty::No,
             focus: None,
         };
-        let Some(n) = frame.nodes.get(i) else { return NONE };
+        let Some(n) = frame.node(i) else { return NONE };
         let parent = match n.parent {
             Some(p) => match self.slots.get(p).copied().flatten() {
                 Some(s) => Some(s),
@@ -993,7 +1093,7 @@ impl Accessibility {
             };
             (x, n.bounds(SIGHT).y - sc.offset.1)
         });
-        let hidden = n.parent.is_none() && i < self.floor;
+        let hidden = n.parent.is_none() && frame.layer_number(n) < self.floor;
         let Some(mut inputs) = inputs_of(frame, i, b, set, scrolls, unavailable, outer, space, hidden, self.floor)
         else {
             return NONE;
@@ -1137,9 +1237,8 @@ impl Accessibility {
         if let Some(value) = frame.span_text(i).filter(|value| !value.is_empty()) {
             let id = run_id(slot.id, 0);
             let span_text = frame
-                .nodes
-                .get(i)
-                .and_then(|node| Some((node.span.as_ref()?, frame.nodes.get(node.parent?)?)));
+                .node(i)
+                .and_then(|node| Some((node.span.as_ref()?, frame.node(node.parent?)?)));
             if let Some((span, parent)) = span_text
                 && let Content::Text {
                     content,
@@ -1197,7 +1296,7 @@ impl Accessibility {
                 emit,
             );
         }
-        let Some(n) = frame.nodes.get(i).filter(|n| n.acting_text || has_mark_attributes(n)) else {
+        let Some(n) = frame.node(i).filter(|n| n.acting_text || has_mark_attributes(n)) else {
             if let Some(previous) = kept.inline.take() {
                 self.runs = self.runs.saturating_sub(previous.runs.len());
                 return true;
@@ -1240,7 +1339,7 @@ impl Accessibility {
             .filter(|b| usize::try_from(b.id).is_ok_and(|id| id < kids.len()));
         let ranges = kids.iter().filter_map(|&child| {
             let child = usize::try_from(child).ok()?;
-            let n = frame.nodes.get(child)?;
+            let n = frame.node(child)?;
             let range = n.span.as_ref().map(|s| s.range.clone()).or_else(|| {
                 let at = inlines.next()?.at;
                 Some(at..at.saturating_add(crate::text::OBJECT.len_utf8()))
@@ -1349,7 +1448,7 @@ fn inputs_of<'f>(
     hidden: bool,
     floor: usize,
 ) -> Option<Inputs<'f>> {
-    let n = frame.nodes.get(i)?;
+    let n = frame.node(i)?;
     let s = &b.semantics;
     let projection = frame.row_roles.get(&n.id);
     let (explicit, row_index, selected, place) = match projection {
@@ -1845,7 +1944,7 @@ pub(crate) fn selection_in(
     selection: &TextSelection,
     text: &mut TextSystem,
 ) -> Option<(usize, usize)> {
-    let n = frame.nodes.get(i)?;
+    let n = frame.node(i)?;
     let Content::Input {
         edit,
         text: t,
@@ -1904,10 +2003,10 @@ fn row_role(list: Option<Role>) -> Role {
 /// The text of the nodes inside the node at `i`, in reading order: they
 /// follow it in the frame until the first that is not inside it.
 fn text_within(frame: &Frame, i: usize) -> String {
-    let inside = |j: &usize| frame.ancestors(*j).any(|a| a == i);
-    let words: Vec<Cow<'_, str>> = (i.saturating_add(1)..frame.nodes.len())
-        .take_while(inside)
-        .filter_map(|j| match &frame.nodes.get(j)?.content {
+    let words: Vec<Cow<'_, str>> = frame
+        .subtree(i)
+        .skip(1)
+        .filter_map(|(_, node)| match &node.content {
             Content::Text { content, .. } => Some(crate::text::readable(content)),
             _ => None,
         })
@@ -2080,8 +2179,7 @@ fn axis_scale_access_flight(retarget_ms: u64, first: f32, last: f32, cold: bool)
     let key = s
         .pipeline()
         .frame()
-        .nodes
-        .iter()
+        .walk()
         .find(|node| id_of(node.id) == target)
         .map(|node| crate::compositor::NodeKey::of(node.id))
         .expect("target hit key");

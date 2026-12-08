@@ -36,8 +36,7 @@ fn scenario(view: impl Fn() -> Element + Clone + 'static, w: u32) -> Scenario {
 
 /// The named boxes of the frame, in document order: (name, x, y, w, h).
 fn named(f: &Frame) -> Vec<(&'static str, [f32; 4])> {
-    f.nodes
-        .iter()
+    f.walk()
         .filter_map(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);
             n.name.map(|name| (name, [b.x, b.y, b.width, b.height]))
@@ -460,7 +459,7 @@ fn a_component_in_a_slot_adds_no_node() {
             },
             200,
         );
-        s.last().nodes.len()
+        s.last().walk().len()
     };
     assert_eq!(count(true), count(false));
 }
@@ -483,7 +482,7 @@ fn nothing_in_a_slot_takes_no_gap() {
         200,
     );
     assert_eq!(at(s.last(), "b")[0], 15.0);
-    let nodes = s.last().nodes.len();
+    let nodes = s.last().walk().len();
     let s = scenario(
         || {
             row(|r| {
@@ -496,7 +495,7 @@ fn nothing_in_a_slot_takes_no_gap() {
         },
         200,
     );
-    assert_eq!(s.last().nodes.len(), nodes);
+    assert_eq!(s.last().walk().len(), nodes);
 }
 
 // ── The generator ────────────────────────────────────────────────────────────

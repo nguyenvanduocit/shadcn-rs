@@ -841,7 +841,7 @@ fn an_open_popper_follows_its_alignment_handle() {
         .into_element()
     });
     let geometry = |s: &Scenario, name| {
-        let node = s.last().nodes.iter().find(|n| n.name == Some(name)).expect("mounted");
+        let node = s.last().walk().find(|n| n.name == Some(name)).expect("mounted");
         (node.id, node.bounds(gui::inspect::OUTSIDE).x)
     };
     let (id, x) = geometry(&s, "popup");

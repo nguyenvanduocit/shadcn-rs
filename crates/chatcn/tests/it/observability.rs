@@ -603,8 +603,7 @@ fn is_pressed(s: &mut gui::Scenario, label: &str) -> bool {
 fn hover(s: &mut gui::Scenario, name: &str, nth: usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(nth)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -616,8 +615,7 @@ fn hover(s: &mut gui::Scenario, name: &str, nth: usize) {
 fn click_nth(s: &mut gui::Scenario, name: &str, nth: usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(nth)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -672,8 +670,7 @@ fn uptime_strip_names_every_day_and_lists_incidents_newest_first() {
     // An outage day is shorter than an operational one, so the strip reads without hue.
     let tall = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("uptime-strip-day"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).height)
         .collect::<Vec<_>>();
@@ -1058,8 +1055,7 @@ fn token_breakdown_chart_share_stacks_each_day_to_the_top() {
     });
     let cols: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("stack-column"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -1067,7 +1063,7 @@ fn token_breakdown_chart_share_stacks_each_day_to_the_top() {
     for column in cols {
         assert!(column.height > 0.0);
         assert!(
-            s.last().nodes.iter().any(|node| {
+            s.last().walk().any(|node| {
                 if node.name != Some("stack-segment") {
                     return false;
                 }

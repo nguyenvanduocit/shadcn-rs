@@ -959,8 +959,7 @@ mod preset_tests {
         let ids = |scene: &gui::Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter_map(|node| match &node.content {
                     Content::Text { content, .. } if originals.contains(&content.as_ref()) => Some(node.id),
                     _ => None,
@@ -985,8 +984,7 @@ mod preset_tests {
             for original in originals {
                 let actual = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find_map(|node| match &node.content {
                         Content::Text { content, text, .. } if content.as_ref() == original => Some(text),
                         _ => None,
@@ -1058,14 +1056,7 @@ mod preset_tests {
             design.text.description = custom;
             scene.act(design.name, || use_design().set(design));
             scene.settle()?;
-            let node = |name| {
-                scene
-                    .last()
-                    .nodes
-                    .iter()
-                    .find(|node| node.name == Some(name))
-                    .expect(name)
-            };
+            let node = |name| scene.last().walk().find(|node| node.name == Some(name)).expect(name);
             let bounds = |name| node(name).bounds(OUTSIDE);
             assert_eq!(bounds("alert-description").y - bounds("alert-title").bottom(), gap);
             assert_eq!(bounds("second-paragraph").y - bounds("first-paragraph").bottom(), 16.0);
@@ -1121,8 +1112,7 @@ mod preset_tests {
         let ids = |scene: &gui::Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|node| {
                     matches!(
                         node.name,
@@ -1149,8 +1139,7 @@ mod preset_tests {
                 ] {
                     let bounds = scene
                         .last()
-                        .nodes
-                        .iter()
+                        .walk()
                         .find(|node| node.name == Some(name) && (name != "checkbox" || node.look.border.left == 1.0))
                         .expect(name)
                         .bounds(OUTSIDE);
@@ -1158,8 +1147,7 @@ mod preset_tests {
                 }
                 let alerts = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .filter(|node| node.name == Some("alert"))
                     .map(|node| (node.bounds(OUTSIDE), node.look.decoration.edge_bar))
                     .collect::<Vec<_>>();
@@ -1221,8 +1209,7 @@ mod preset_tests {
             ] {
                 let text = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find_map(|node| match &node.content {
                         Content::Text { content, text, .. } if content.as_ref() == label => Some(text),
                         _ => None,
@@ -1280,8 +1267,7 @@ mod preset_tests {
         let controls = |scene: &gui::Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| {
                     matches!(
                         n.name,
@@ -1298,12 +1284,11 @@ mod preset_tests {
             theme.update(|t| t.radius = 16.0);
         });
         scene.settle()?;
-        let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+        let node = |name| scene.last().walk().find(|n| n.name == Some(name)).expect(name);
         let dimensions = |name| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some(name))
                 .map(|n| {
                     let bounds = n.bounds(OUTSIDE);
@@ -1367,7 +1352,7 @@ mod preset_tests {
                 1.0,
             )?;
             let target = |scene: &gui::Scenario| {
-                let node = scene.last().nodes.iter().find(|n| n.name == Some(name)).expect(name);
+                let node = scene.last().walk().find(|n| n.name == Some(name)).expect(name);
                 (node.id, node.bounds(OUTSIDE), node.look.ring)
             };
             scene.settle()?;
@@ -1433,8 +1418,7 @@ mod preset_tests {
             let bounds = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|node| node.name == Some(name))
                     .expect("slider part")
                     .bounds(gui::inspect::OUTSIDE)
@@ -1486,7 +1470,7 @@ mod preset_tests {
             .expect("text role scene");
         scene.settle().expect("mounted");
         let width = |s: &gui::Scenario| {
-            s.last().nodes.iter()
+            s.last().walk()
             .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == "Navigation label text"))
             .expect("navigation label").bounds(gui::inspect::OUTSIDE).width
         };
@@ -1533,8 +1517,7 @@ mod preset_tests {
             ] {
                 let text = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find_map(|n| match &n.content {
                         gui::layout::Content::Text { content, text, .. } if content.as_ref() == label => Some(text),
                         _ => None,
@@ -1585,8 +1568,7 @@ mod preset_tests {
         let mounted = |scene: &gui::Scenario| {
             let node = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("toggle"))
                 .expect("mounted toggle");
             let bounds = node.bounds(gui::inspect::OUTSIDE);

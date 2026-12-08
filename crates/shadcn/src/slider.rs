@@ -284,8 +284,7 @@ mod tests {
         let thumb = |scene: &Scenario| {
             let node = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|node| node.name == Some("slider-thumb"))
                 .expect("mounted slider thumb");
             (node.bounds(gui::inspect::OUTSIDE), node.look.ring)

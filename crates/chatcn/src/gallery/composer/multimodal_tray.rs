@@ -154,8 +154,7 @@ pub fn script(s: &mut Scenario) -> Result<(), ScenarioError> {
     s.frame("photo")?;
     let pluses: Vec<(f32, f32)> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("multimodal-tray-plus"))
         .map(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);

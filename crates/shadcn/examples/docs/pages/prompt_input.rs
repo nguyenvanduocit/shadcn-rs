@@ -261,8 +261,7 @@ mod tests {
         let editor = |scene: &gui::Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("input-group-control"))
                 .map(|n| n.id)
         };

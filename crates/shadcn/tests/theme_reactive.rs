@@ -152,8 +152,7 @@ fn app<B: IntoElement>(body: impl Fn() -> B + Clone + 'static) -> (impl Fn() -> 
 
 fn background(s: &Scenario, name: &str) -> Option<gui::Color> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .and_then(|n| n.look.background)
 }

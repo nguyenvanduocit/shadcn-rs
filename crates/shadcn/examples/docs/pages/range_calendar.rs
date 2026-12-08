@@ -69,8 +69,7 @@ pub fn render() -> Render {
 /// The centre of the `n`th (from 0) node showing exactly `label`.
 fn nth_text(s: &Shot, label: &str, n: usize) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| matches!(&node.content, Content::Text { content, .. } if &**content == label))
         .nth(n)
         .map(|node| {

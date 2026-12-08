@@ -103,8 +103,7 @@ pub fn render() -> Render {
 /// The centre of the `nth` handle in the last frame.
 fn handle(s: &Shot, nth: usize) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("resizable-handle"))
         .nth(nth)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))

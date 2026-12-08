@@ -104,8 +104,7 @@ fn mounted_binding(offstage: bool) {
         let frame = tree.layout(&root, 300.0, 600.0, &state, &mut motion, &mut text);
         assert_eq!(
             frame
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("edited"))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE).width),
             Some(42.0)

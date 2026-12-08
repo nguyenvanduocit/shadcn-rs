@@ -36,8 +36,7 @@ fn own() -> Color {
 /// The colour the text node reading `label` is drawn in.
 fn text_color(frame: &Frame, label: &str) -> Color {
     frame
-        .nodes
-        .iter()
+        .walk()
         .find_map(|n| match &n.content {
             Content::Text { content, text, .. } if &**content == label => Some(text.color),
             _ => None,
@@ -48,8 +47,7 @@ fn text_color(frame: &Frame, label: &str) -> Color {
 /// The colour of the one icon.
 fn icon_color(frame: &Frame) -> Color {
     frame
-        .nodes
-        .iter()
+        .walk()
         .find_map(|n| match &n.content {
             Content::Icon { color, .. } => Some(*color),
             _ => None,
@@ -185,8 +183,7 @@ fn a_provided_content_style_reaches_only_what_it_does_not_set() {
     let frame = s.last();
     let style = |label: &str| {
         frame
-            .nodes
-            .iter()
+            .walk()
             .find_map(|n| match &n.content {
                 Content::Text { content, text, .. } if &**content == label => Some(text.clone()),
                 _ => None,
@@ -205,8 +202,7 @@ fn a_provided_content_style_reaches_only_what_it_does_not_set() {
     assert_eq!((set.color, set.size), (own(), 10.0), "a text's own values win");
     assert!(set.tabular_nums);
     let i = frame
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, Content::Icon { .. }))
         .expect("the icon");
     assert_eq!(
@@ -251,8 +247,7 @@ fn span_binding(cold: bool) {
     s.settle().expect("a frame");
     let run_color = |frame: &Frame| {
         frame
-            .nodes
-            .iter()
+            .walk()
             .find_map(|n| match &n.content {
                 Content::Text { runs, .. } if !runs.is_empty() => runs.first().map(|r| r.text.color),
                 _ => None,

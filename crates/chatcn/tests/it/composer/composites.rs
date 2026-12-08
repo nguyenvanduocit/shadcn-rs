@@ -96,8 +96,7 @@ fn upload_queue_row_glyph_follows_new_file_data_under_the_same_id() {
     let mut s = rig.mount(vec![up("a", "notes.pdf", MB)], false);
     let icons = |s: &gui::Scenario| -> Vec<gui::Icon> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 gui::layout::Content::Icon { icon, .. } => Some(*icon),
                 _ => None,
@@ -564,8 +563,7 @@ fn region_capture_drag_draws_a_selection_named_by_its_size_in_frame_pixels_then_
     // The bottom-right handle resizes.
     let h = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("region-capture-handle"))
         .nth(4)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))

@@ -26,8 +26,7 @@ fn a_mounted_tinted_bubble_follows_the_accent_across_schemes() -> Result<(), gui
         let expected = gui::Color::from(token.with_lightness(lightness).with_chroma(|c| c * 0.4));
         let background = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("bubble-content"))
             .and_then(|n| n.look.background);
         assert_eq!(background, Some(expected));
@@ -97,8 +96,7 @@ fn code_stream_keeps_a_partially_written_line_mounted() -> Result<(), ScenarioEr
     scene.settle()?;
     let row_ids = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("code-block-line"))
             .map(|n| n.id)
             .collect::<Vec<_>>()
@@ -152,7 +150,7 @@ fn code_stream_keeps_a_partially_written_line_mounted() -> Result<(), ScenarioEr
         }
         for line in code.lines() {
             assert!(
-                scene.last().nodes.iter().any(|node| matches!(&node.content,
+                scene.last().walk().any(|node| matches!(&node.content,
                 gui::layout::Content::Text { content, .. } if content.as_ref() == line)),
                 "missing {line}"
             );
@@ -185,8 +183,7 @@ fn code_block_truncation_reuses_the_surviving_rows() -> Result<(), ScenarioError
     scene.settle()?;
     let rows = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("code-block-line"))
             .map(|n| n.id)
             .collect::<Vec<_>>()
@@ -200,8 +197,7 @@ fn code_block_truncation_reuses_the_surviving_rows() -> Result<(), ScenarioError
     assert!(
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .any(|n| n.id == *second && n.look.background.is_some())
     );
     scene.act("truncate during a multiline token", || {
@@ -245,7 +241,7 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
             .into_element()
     };
     let hovered = |s: &Scenario| {
-        s.last().nodes.iter().find_map(|n| match &n.content {
+        s.last().walk().find_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } if content.starts_with("Group ") => Some(content.to_string()),
             _ => None,
         })
@@ -319,14 +315,14 @@ fn signed_chart_bar_paints_and_hits_below_zero() -> Result<(), ScenarioError> {
         (49..=50).any(|y| picture.pixel(100, y) != picture.pixel(100, 25)),
         "zero line between the bars"
     );
-    let has_tooltip = |s: &Scenario| s.last().nodes.iter().any(|n| n.name == Some("chart-tooltip"));
+    let has_tooltip = |s: &Scenario| s.last().walk().any(|n| n.name == Some("chart-tooltip"));
     scene.hover(150.0, 25.0);
     scene.settle()?;
     assert!(!has_tooltip(&scene), "the empty part of B does not hit");
     scene.hover(150.0, 75.0);
     scene.settle()?;
     assert!(has_tooltip(&scene));
-    assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+    assert!(scene.last().walk().any(|n| matches!(&n.content,
         gui::layout::Content::Text { content, .. } if content.as_ref() == "-10")));
     Ok(())
 }
@@ -425,11 +421,10 @@ fn signed_chart_stacked_area_hover_uses_the_original_row() -> Result<(), Scenari
     scene.settle()?;
     scene.hover(120.0, 79.0);
     scene.settle()?;
-    assert!(scene.last().nodes.iter().any(|n| n.name == Some("chart-tooltip")));
+    assert!(scene.last().walk().any(|n| n.name == Some("chart-tooltip")));
     let labels: Vec<_> = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.as_ref()),
             _ => None,
@@ -473,8 +468,8 @@ fn chart_nonfinite_values_leave_a_line_gap_and_stay_out_of_hover() -> Result<(),
     );
     scene.hover(100.0, 50.0);
     scene.settle()?;
-    assert!(scene.last().nodes.iter().any(|n| n.name == Some("chart-tooltip")));
-    assert!(!scene.last().nodes.iter().any(|n| matches!(&n.content,
+    assert!(scene.last().walk().any(|n| n.name == Some("chart-tooltip")));
+    assert!(!scene.last().walk().any(|n| matches!(&n.content,
         gui::layout::Content::Text { content, .. } if matches!(content.as_ref(), "Gap" | "-inf"))));
     Ok(())
 }
@@ -521,8 +516,7 @@ fn code_block_body_padding_survives_header_and_footer() -> Result<(), ScenarioEr
         scene.settle()?;
         let pads: Vec<_> = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("code-block-content"))
             .map(|n| {
                 let b = n.bounds(gui::inspect::OUTSIDE);
@@ -558,8 +552,7 @@ fn floating_code_actions_keep_the_callers_fill_and_ring() -> Result<(), Scenario
         scene.settle()?;
         let action = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("code-block-copy-button"))
             .unwrap();
         assert_eq!(action.look.background, Some(color));
@@ -589,8 +582,7 @@ fn attachment_trigger_keeps_the_callers_fill_and_ring() -> Result<(), ScenarioEr
         scene.settle()?;
         let card = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("attachment"))
             .expect("file card");
         assert_eq!(card.look.background, Some(color));
@@ -639,7 +631,7 @@ fn active_question_keeps_its_callers_display() -> Result<(), ScenarioError> {
         });
         scene.settle()?;
         let visible = |label: &str| {
-            scene.last().nodes.iter().any(|n| {
+            scene.last().walk().any(|n| {
                 matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == label)
                     && n.bounds(gui::inspect::OUTSIDE).height > 0.0
             })
@@ -688,13 +680,7 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
     };
     let mut scene = Scenario::measuring(make, 360, 200, 1.0)?;
     scene.settle()?;
-    let plot = |s: &Scenario| {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("chart-plot"))
-            .map(|n| n.id)
-    };
+    let plot = |s: &Scenario| s.last().walk().find(|n| n.name == Some("chart-plot")).map(|n| n.id);
     let original = plot(&scene).expect("mounted plot");
     for (w, n) in [(180_u16, 2_u16), (300, 2), (300, 3)] {
         scene.hover(350.0, 190.0);
@@ -729,7 +715,7 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
         scene.hover(f32::from(right), 50.0);
         scene.settle()?;
         let expected = format!("Group {}", n - 1);
-        assert!(scene.last().nodes.iter().any(|node| matches!(&node.content,
+        assert!(scene.last().walk().any(|node| matches!(&node.content,
             gui::layout::Content::Text {content, ..} if content.as_ref() == expected)));
     }
     scene.hover(350.0, 190.0);
@@ -772,8 +758,7 @@ fn bar_tick_margin_keeps_the_label_inside_the_chart() -> Result<(), ScenarioErro
         let bounds = |name| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some(name))
                 .expect("named chart node")
                 .bounds(gui::inspect::OUTSIDE)
@@ -834,8 +819,7 @@ fn chart_ticks_keep_their_data_positions_through_resize() -> Result<(), Scenario
         for (label, fraction) in [("A", 0.0), ("B", 0.25), ("C", 1.0)] {
             let node = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| {
                     matches!(&n.content,
                 gui::layout::Content::Text {content, ..} if content.as_ref() == label)
@@ -927,8 +911,7 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
     let ticks = |scene: &Scenario| {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("chart-tick"))
             .map(|n| {
                 let b = n.bounds(gui::inspect::OUTSIDE);
@@ -965,7 +948,7 @@ fn adding_a_chart_point() -> Result<(), ScenarioError> {
     let updated = scene.shot(false)?;
     assert!(has_rule(&updated, 51));
     assert!(!has_rule(&updated, 38));
-    assert!(scene.last().nodes.iter().any(|node| matches!(&node.content,
+    assert!(scene.last().walk().any(|node| matches!(&node.content,
         gui::layout::Content::Text {content, ..} if content.as_ref() == "2")));
     Ok(())
 }

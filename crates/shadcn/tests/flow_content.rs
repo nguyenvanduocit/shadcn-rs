@@ -47,7 +47,7 @@ fn reader_keeps_position_while_reply_grows_then_returns_to_tail() -> Result<(), 
     };
     assert_eq!(return_button_disabled(&mut scene), Some(true));
     let y = |s: &Scenario, text: &str| {
-        s.last().nodes.iter().find_map(|node| match &node.content {
+        s.last().walk().find_map(|node| match &node.content {
             gui::layout::Content::Text { content, .. } if content.as_ref() == text => {
                 Some(node.bounds(gui::inspect::OUTSIDE).y)
             }
@@ -68,8 +68,7 @@ fn reader_keeps_position_while_reply_grows_then_returns_to_tail() -> Result<(), 
     assert_eq!(y(&scene, &id), Some(before));
     let button = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("message-scroller-button"))
         .expect("return to end")
         .bounds(gui::inspect::OUTSIDE);

@@ -319,8 +319,7 @@ fn rubric() -> Rubric {
 
 fn shares(s: &gui::Scenario) -> Vec<String> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("judge-rubric-editor-share"))
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.to_string()),

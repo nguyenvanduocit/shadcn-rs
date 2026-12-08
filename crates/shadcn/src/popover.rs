@@ -247,8 +247,7 @@ mod tests {
 
     fn shown(s: &Scenario) -> Vec<String> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 gui::layout::Content::Text { content, .. } if content.starts_with("n ") => Some(content.to_string()),
                 _ => None,
@@ -288,8 +287,7 @@ mod tests {
 
     fn bounds_of(s: &Scenario, name: &str) -> gui::Bounds {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
             .expect("the node on screen")

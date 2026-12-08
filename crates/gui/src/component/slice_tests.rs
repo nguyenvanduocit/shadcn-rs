@@ -21,7 +21,9 @@ fn act(s: &mut Scenario, f: impl FnOnce()) {
 }
 
 fn index_of(s: &Scenario, name: &str) -> Option<usize> {
-    s.last().nodes.iter().position(|n| n.name == Some(name))
+    s.last()
+        .entries()
+        .find_map(|(i, n)| (n.name == Some(name)).then_some(i))
 }
 
 #[cfg(debug_assertions)]
@@ -221,8 +223,7 @@ fn a_bound_positioning_places_the_layer_as_it_wakes() {
     });
     let at = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("layer"))
             .map(|n| n.bounds(crate::inspect::OUTSIDE).x)
     };

@@ -153,8 +153,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("clicked home")?;
     let (x, y) = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("breadcrumb-menu-trigger"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .find(|b| b.width > 20.0)

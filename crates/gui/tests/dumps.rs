@@ -130,7 +130,9 @@ fn session() -> Session {
 #[test]
 fn layout_dump_of_a_settings_card() {
     let mut s = session();
-    insta::assert_snapshot!(gui::inspect::dump(&s.scenario().last().nodes));
+    insta::assert_snapshot!(gui::inspect::dump(
+        &s.scenario().last().walk().cloned().collect::<Vec<_>>()
+    ));
 }
 
 #[test]

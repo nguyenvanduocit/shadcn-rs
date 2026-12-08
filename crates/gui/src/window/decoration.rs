@@ -693,7 +693,7 @@ mod tests {
             let mut s = crate::Scenario::measuring(decorate(chrome, Actions::default(), body), 240, 120, 1.0)
                 .expect("scenario");
             assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.frame("first"))).is_err());
-            let empty = s.last().nodes.is_empty();
+            let empty = s.last().walk().next().is_none();
             s.frame("retry").expect("second turn");
             assert_eq!(
                 (empty, attempts.get(), s.locate("mounted").is_ok()),

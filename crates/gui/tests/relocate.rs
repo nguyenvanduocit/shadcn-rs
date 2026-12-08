@@ -35,10 +35,13 @@ fn nested_panel(inline_depth: usize, outer_layer: bool, bound: bool) {
         s.frame("panel").expect("frame");
         let count = usize::from(outer_layer).saturating_add(usize::from(bound && up));
         assert_eq!(s.last().layers.len(), count);
-        let mut panels = s.last().nodes.iter().filter(|n| n.name == Some("panel"));
+        let mut panels = s.last().walk().filter(|n| n.name == Some("panel"));
         let panel = panels.next().expect("mounted panel");
         assert!(panels.next().is_none());
-        assert_eq!(panel.layer, count);
+        assert_eq!(
+            s.last().index_of(panel.id).and_then(|i| s.last().layer_of(i)),
+            Some(count)
+        );
         assert_eq!(*id.get_or_insert(panel.id), panel.id);
     }
 }
@@ -130,12 +133,7 @@ fn class_10_inline_subscription_lifts_panel_and_reflows_sibling() {
         );
         s.frame("flip").expect("frame");
         assert_eq!(s.last().layers.len(), usize::from(up));
-        let sibling = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("after"))
-            .expect("sibling");
+        let sibling = s.last().walk().find(|n| n.name == Some("after")).expect("sibling");
         assert_eq!(sibling.bounds(gui::inspect::OUTSIDE).y, if up { 0.0 } else { 25.0 });
     }
 }
@@ -185,14 +183,7 @@ fn class_8_same_focused_node_across_four_flips() {
     )
     .expect("scenario");
     s.frame("first").expect("frame");
-    let panel = |s: &Scenario| {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("panel"))
-            .expect("panel")
-            .id
-    };
+    let panel = |s: &Scenario| s.last().walk().find(|n| n.name == Some("panel")).expect("panel").id;
     let id = panel(&s);
     let target = |s: &Scenario| {
         let tree = gui::access::tree(s.last(), None, 1.0, "window", &mut gui::text::TextSystem::new());

@@ -1,7 +1,7 @@
 mod measure;
 use crate::showcase::data::{Customer, ROWS, customer, money};
 use gui::inspect::OUTSIDE;
-use gui::layout::{Content, FrameNode};
+use gui::layout::{Content, Frame, FrameNode};
 use gui::prelude::*;
 use gui::{Bounds, Modifiers, NamedKey, Scenario, div};
 use std::time::Duration;
@@ -49,7 +49,7 @@ fn gallery_resize(scene: &mut Scenario, width: u16, height: u16) {
 fn gallery_api_key_label_focuses_password_input() {
     let mut scene = gallery_fixture("input", 480, 800);
     click_text(&mut scene, "API Key");
-    assert!(scene.last().nodes.iter().any(|node| {
+    assert!(scene.last().walk().any(|node| {
         matches!(&node.content, Content::Input { placeholder, focused: true, .. } if placeholder == "sk-...")
     }));
 }
@@ -59,15 +59,15 @@ fn gallery_sidebar_follows_window_height() {
     let mut scene = gallery_fixture("sidebar", 1280, 900);
     for height in [900, 720] {
         gallery_resize(&mut scene, 1280, height);
-        let nodes = &scene.last().nodes;
-        let demo = nodes
-            .iter()
-            .position(|n| n.name == Some("SidebarDemo.vue"))
+        let frame = scene.last();
+        let demo = frame
+            .walk()
+            .find(|n| n.name == Some("SidebarDemo.vue"))
+            .and_then(|n| frame.index_of(n.id))
             .expect("demo");
-        let (_, wrapper) = nodes
-            .iter()
-            .enumerate()
-            .find(|(i, n)| n.name == Some("sidebar-wrapper") && within(nodes, *i, demo))
+        let wrapper = frame
+            .walk()
+            .find(|n| n.name == Some("sidebar-wrapper") && within(frame, n, demo))
             .expect("sidebar wrapper");
         assert_eq!(wrapper.bounds(OUTSIDE).height, f32::from(height));
     }
@@ -78,18 +78,17 @@ fn gallery_button_size_switches_at_sm() {
     let mut scene = gallery_fixture("button", 639, 900);
     for width in [639, 640] {
         gallery_resize(&mut scene, width, 900);
-        let nodes = &scene.last().nodes;
-        let demo = nodes
-            .iter()
-            .position(|n| n.name == Some("ButtonSize.vue"))
+        let frame = scene.last();
+        let demo = frame
+            .walk()
+            .find(|n| n.name == Some("ButtonSize.vue"))
+            .and_then(|n| frame.index_of(n.id))
             .expect("demo");
         let groups = ["Extra Small", "Small", "Default", "Large"].map(|label| {
-            nodes
-                .iter()
-                .enumerate()
-                .find(|(i, n)| text_of(n) == Some(label) && within(nodes, *i, demo))
+            frame
+                .walk()
+                .find(|n| text_of(n) == Some(label) && within(frame, n, demo))
                 .expect("button label")
-                .1
                 .bounds(OUTSIDE)
         });
         for [a, b] in groups.array_windows() {
@@ -133,28 +132,33 @@ fn text_of(n: &FrameNode) -> Option<&str> {
 
 /// Whether a visible node shows exactly `label`.
 fn shows(s: &Scenario, label: &str) -> bool {
-    gui::inspect::find_text(&s.last().nodes, label).is_some()
+    s.last()
+        .walk()
+        .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), label).is_some())
+        .is_some()
 }
 
 /// Whether a visible node's text holds `part`.
 fn shows_part(s: &Scenario, part: &str) -> bool {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .any(|n| !n.look.invisible && text_of(n).is_some_and(|t| t.contains(part)))
 }
 
 /// The text of the first visible node named `name`'s descendants, joined.
 fn text_in(s: &Scenario, name: &str) -> String {
-    let nodes = &s.last().nodes;
-    let Some(at) = nodes.iter().position(|n| n.name == Some(name)) else {
+    let frame = s.last();
+    let Some(at) = frame
+        .walk()
+        .find(|n| n.name == Some(name))
+        .and_then(|n| frame.index_of(n.id))
+    else {
         return String::new();
     };
-    nodes
-        .iter()
-        .enumerate()
-        .filter(|(i, n)| !n.look.invisible && within(nodes, *i, at))
-        .filter_map(|(_, n)| text_of(n))
+    frame
+        .walk()
+        .filter(|n| !n.look.invisible && within(frame, n, at))
+        .filter_map(text_of)
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -181,14 +185,15 @@ fn verdict_captures_the_autoplay_carousel_before_its_first_tick() {
 }
 
 /// Whether node `i` is node `at` or inside it.
-fn within(nodes: &[FrameNode], i: usize, at: usize) -> bool {
-    std::iter::successors(Some(i), |&n| nodes.get(n).and_then(|n| n.parent)).any(|n| n == at)
+fn within(frame: &Frame, node: &FrameNode, at: usize) -> bool {
+    frame
+        .index_of(node.id)
+        .is_some_and(|i| frame.ancestors(i).any(|n| n == at))
 }
 
 fn bounds_of(s: &Scenario, name: &str) -> Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(OUTSIDE))
         .unwrap_or_else(|| panic!("no node named {name:?}"))
@@ -225,24 +230,22 @@ fn click_named(s: &mut Scenario, name: &str) {
 /// The visible rows of the data table, top to bottom, each its cells' text
 /// left to right.
 fn table_rows(s: &Scenario) -> Vec<Vec<String>> {
-    let nodes = &s.last().nodes;
+    let frame = s.last();
     let body = bounds_of(s, "data-body");
-    let mut rows: Vec<(f32, usize)> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.name == Some("data-row") && !n.look.invisible)
-        .map(|(i, n)| (n.bounds(OUTSIDE).y, i))
+    let mut rows: Vec<(f32, usize)> = frame
+        .walk()
+        .filter(|n| n.name == Some("data-row") && !n.look.invisible)
+        .filter_map(|n| Some((n.bounds(OUTSIDE).y, frame.index_of(n.id)?)))
         // In view: its top inside the body's box.
         .filter(|&(y, _)| y >= body.y - 1.0 && y < body.y + body.height)
         .collect();
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     rows.into_iter()
         .map(|(_, at)| {
-            let mut cells: Vec<(f32, String)> = nodes
-                .iter()
-                .enumerate()
-                .filter(|(i, n)| !n.look.invisible && within(nodes, *i, at))
-                .filter_map(|(_, n)| text_of(n).map(|t| (n.bounds(OUTSIDE).x, t.to_owned())))
+            let mut cells: Vec<(f32, String)> = frame
+                .walk()
+                .filter(|n| !n.look.invisible && within(frame, n, at))
+                .filter_map(|n| text_of(n).map(|t| (n.bounds(OUTSIDE).x, t.to_owned())))
                 .collect();
             cells.sort_by(|a, b| a.0.total_cmp(&b.0));
             cells.into_iter().map(|(_, t)| t).collect()
@@ -265,7 +268,7 @@ fn toggles(s: &mut Scenario, role: accesskit::Role) -> Vec<accesskit::Toggled> {
 
 /// How many data rows are built at all, in view or not.
 fn built_rows(s: &Scenario) -> usize {
-    s.last().nodes.iter().filter(|n| n.name == Some("data-row")).count()
+    s.last().walk().filter(|n| n.name == Some("data-row")).count()
 }
 
 /// The dashboard's tabs: Overview shows the chart, Activity the list.
@@ -807,7 +810,10 @@ fn recorded_chart_ticks_fit_in_the_viewport() {
         let page = bounds_of(s, "showcase");
         let viewport = bounds_of(s, "docs-main");
         for label in labels {
-            let tick = gui::inspect::find_text(&s.last().nodes, label)
+            let tick = s
+                .last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), label).is_some())
                 .expect("request tick")
                 .bounds(OUTSIDE);
             assert!(

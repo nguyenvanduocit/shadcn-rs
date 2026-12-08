@@ -595,8 +595,7 @@ mod tests {
         scene.settle()?;
         let link = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("navigation-menu-link"))
             .expect("link");
         let b = link.bounds(gui::inspect::OUTSIDE);
@@ -651,12 +650,7 @@ mod tests {
         });
         scene.settle()?;
         for (name, inset) in [("panel-default", 8.0), ("panel-custom", 3.0)] {
-            let link = scene
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some(name))
-                .expect("panel link");
+            let link = scene.last().walk().find(|n| n.name == Some(name)).expect("panel link");
             let b = link.bounds(gui::inspect::OUTSIDE);
             let c = link.content_box(gui::inspect::OUTSIDE);
             assert_eq!((c.x - b.x, c.y - b.y), (inset, inset), "{name}");
@@ -665,7 +659,7 @@ mod tests {
     }
 
     fn shows(s: &Scenario, what: &str) -> bool {
-        s.last().nodes.iter().any(|n| match &n.content {
+        s.last().walk().any(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => &**content == what,
             _ => false,
         })
@@ -701,8 +695,7 @@ mod tests {
         let viewport = |s: &Scenario| {
             let node = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("navigation-menu-viewport"))
                 .expect("open viewport");
             let target = s
@@ -766,14 +759,8 @@ mod tests {
         s.settle().expect("settled");
         assert!(shows(&s, "first panel"));
         let retained = |s: &Scenario| {
-            ["navigation-menu-trigger", "navigation-menu-viewport"].map(|name| {
-                s.last()
-                    .nodes
-                    .iter()
-                    .find(|n| n.name == Some(name))
-                    .expect("mounted part")
-                    .id
-            })
+            ["navigation-menu-trigger", "navigation-menu-viewport"]
+                .map(|name| s.last().walk().find(|n| n.name == Some(name)).expect("mounted part").id)
         };
         let before = retained(&s);
         s.act("replace the content", || which.set(true));

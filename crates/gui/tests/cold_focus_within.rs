@@ -21,8 +21,7 @@ use gui::{Color, Element, FocusHandle, Interaction, ListState, ScrollHandle, div
 /// The background of the node named `name` as the last frame painted it.
 fn look(s: &Scenario, name: &str) -> Option<Color> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .and_then(|n| n.look.background)
 }

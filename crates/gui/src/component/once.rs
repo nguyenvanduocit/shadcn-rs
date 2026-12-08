@@ -207,8 +207,7 @@ mod tests {
 
     fn x_of(s: &Scenario, name: &str) -> Option<f32> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .map(|n| n.bounds(crate::inspect::OUTSIDE).x)
     }

@@ -64,7 +64,7 @@ fn callback_bind_edits_match_a_cold_counter() {
             assert!(frame.setups.is_empty());
             let wanted = format!("n Some({expected})");
             assert!(
-                s.last().nodes.iter().any(|node| matches!(&node.content,
+                s.last().walk().any(|node| matches!(&node.content,
                 gui::layout::Content::Text { content, .. } if content.as_ref() == wanted)),
                 "seed {seed}: expected {wanted}"
             );
@@ -188,7 +188,7 @@ fn edit_random_trees() {
                 "seed {seed} step {step} ({what})"
             );
         }
-        let built = s.last().nodes.len();
+        let built = s.last().walk().len();
         assert!(built > 1, "seed {seed}: the tree was laid out");
     });
 }
@@ -202,9 +202,9 @@ fn matches_random_model(scenario: &Scenario, tree: Signal<RandomTree>, fonts: &m
         &mut gui::motion::Motion::default(),
         fonts,
     );
-    let live = &scenario.last().nodes;
-    live.len() == fresh.nodes.len()
-        && live.iter().zip(&fresh.nodes).all(|(a, b)| {
+    let live = &scenario.last().walk().cloned().collect::<Vec<_>>();
+    live.len() == fresh.walk().len()
+        && live.iter().zip(fresh.walk()).all(|(a, b)| {
             a.parent == b.parent
                 && a.bounds(gui::inspect::OUTSIDE) == b.bounds(gui::inspect::OUTSIDE)
                 && a.content == b.content
@@ -303,8 +303,7 @@ fn exercise_exit(style: ExitStyle, duration_ms: u16, revive: bool) -> Result<(),
     s.settle()?;
     let row = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("fade"))
             .map(|n| (n.id, n.moving.is_some()))
     };
@@ -427,12 +426,7 @@ fn queued_panicking_restyle_is_frozen_on_the_leaving_pass() -> Result<(), gui::S
         shown.set(false);
     });
     assert_eq!(s.frame("exit")?.bindings, 0);
-    assert!(
-        s.last()
-            .nodes
-            .iter()
-            .any(|n| n.name == Some("fade") && n.moving.is_some())
-    );
+    assert!(s.last().walk().any(|n| n.name == Some("fade") && n.moving.is_some()));
     Ok(())
 }
 
@@ -468,25 +462,19 @@ fn a_held_restyle_panic_keeps_its_exit_through_leave_and_revival() -> Result<(),
     )?;
     scene.play_motion();
     scene.settle()?;
-    let id = scene
-        .last()
-        .nodes
-        .iter()
-        .find(|n| n.name == Some("held"))
-        .expect("row")
-        .id;
+    let id = scene.last().walk().find(|n| n.name == Some("held")).expect("row").id;
     scene.act("restyle fault", || bad.set(true));
     let fault = catch_unwind(AssertUnwindSafe(|| scene.settle())).expect_err("fault reached caller");
     assert_eq!(fault.downcast_ref::<&str>(), Some(&"restyle fault"));
     scene.act("leave", || shown.set(false));
     scene.settle()?;
-    assert!(scene.last().nodes.iter().any(|n| n.id == id && n.moving.is_some()));
+    assert!(scene.last().walk().any(|n| n.id == id && n.moving.is_some()));
     scene.act("recover and revive", || {
         bad.set(false);
         shown.set(true);
     });
     scene.settle()?;
-    assert!(scene.last().nodes.iter().any(|n| n.id == id && n.moving.is_none()));
+    assert!(scene.last().walk().any(|n| n.id == id && n.moving.is_none()));
     Ok(())
 }
 

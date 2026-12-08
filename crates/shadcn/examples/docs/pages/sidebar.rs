@@ -610,19 +610,22 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
 /// `inside` when given, else the first in the frame.
 fn centre(s: &mut Shot, inside: Option<&str>, name: &str) -> Result<(f32, f32), ScenarioError> {
     s.settle()?;
-    let nodes = &s.last().nodes;
+    let frame = s.last();
     let start = match inside {
-        Some(label) => nodes
-            .iter()
-            .position(|n| gui::inspect::find_text(std::slice::from_ref(n), label).is_some()),
-        None => nodes.iter().position(|n| n.name == Some(name)),
+        Some(label) => frame
+            .walk()
+            .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), label).is_some()),
+        None => frame.walk().find(|n| n.name == Some(name)),
     };
     let found = start
+        .and_then(|node| frame.index_of(node.id))
         .and_then(|i| {
-            std::iter::successors(Some(i), |&n| nodes.get(n).and_then(|node| node.parent))
-                .find(|&n| nodes.get(n).is_some_and(|node| node.name == Some(name)))
+            frame.ancestors(i).find_map(|at| {
+                frame
+                    .walk()
+                    .find(|n| n.name == Some(name) && frame.index_of(n.id) == Some(at))
+            })
         })
-        .and_then(|i| nodes.get(i))
         .ok_or_else(|| ScenarioError::TextNotFound(name.to_owned()))?;
     let b = found.bounds(gui::inspect::OUTSIDE);
     Ok((b.x + b.width / 2.0, b.y + b.height / 2.0))

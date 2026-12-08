@@ -119,7 +119,11 @@ fn external_target_last_write_wins_and_failed_read_keeps_last_good_target() {
     let layer_id = |scene: &Scenario| {
         let frame = scene.last();
         let root = frame.layers.first().expect("layer").root;
-        frame.nodes.get(root).expect("layer root").id
+        frame
+            .walk()
+            .find(|n| frame.index_of(n.id) == Some(root))
+            .expect("layer root")
+            .id
     };
     let id = layer_id(&s);
     next(&mut s, trigger, panel);
@@ -184,10 +188,7 @@ fn late_carrier_and_replacement_while_the_previous_carrier_leaves() {
     }
     s.act("leave", || version.set(0));
     s.settle().expect("leaving");
-    assert!(
-        s.last().nodes.iter().any(|n| n.name == Some("carrier")),
-        "exit still painted"
-    );
+    assert!(s.last().walk().any(|n| n.name == Some("carrier")), "exit still painted");
     next(&mut s, owner, panel);
 }
 

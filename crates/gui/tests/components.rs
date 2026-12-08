@@ -10,8 +10,7 @@ use gui::{Color, Computed, Effect, Scenario, Signal, div, text, text_bound};
 
 fn texts(s: &Scenario) -> Vec<String> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.to_string()),
             _ => None,
@@ -86,8 +85,7 @@ fn a_binding_changes_the_frame_without_rendering() {
     assert_eq!(texts(&s), ["b"]);
     let w = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("box"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).width);
     assert_eq!(w, Some(160.0));
@@ -218,8 +216,7 @@ fn a_model_is_kept_by_the_component_or_bound_to_the_caller() {
 
 fn own_width(s: &Scenario) -> Option<f32> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("own"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
 }

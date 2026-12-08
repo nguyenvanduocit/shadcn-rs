@@ -31,7 +31,7 @@ use crate::effects;
 use crate::figure::{Path, PathBuilder, PathStyle, Stroke, fitted_dash};
 use crate::geometry::{Bounds, NodeId};
 use crate::inspect::{PaintStats, Repaint};
-use crate::layout::{Changed, Content, Frame, FrameNode, Look, ReadAt, Since, input_text, text_width};
+use crate::layout::{Content, Frame, FrameNode, Look, ReadAt, Since, SlotChange, input_text, text_width};
 use crate::scene::{
     Chunk, ChunkId, Clip, ClipNode, Display, EffectNode, Gradient, GroupTransform, Item, Properties, Scene, State,
     TransformNode,
@@ -140,6 +140,9 @@ pub struct Painter {
     /// The last map of them emptied, kept for the next layout's
     /// ([`Self::mount_scrollers`]).
     scroll_spare: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
+    /// Frame changes already reconciled into the scroll mounts.
+    scroll_read: ReadAt,
+    scroll_epoch: u64,
     /// The instance the next new scroll container is.
     next_scroll: u64,
     /// The scene as last recorded (and committed).
@@ -151,7 +154,9 @@ pub struct Painter {
     /// subtree ends, its chunk's and its thumb's place in the scene, whether
     /// its effect's region is its subtree's, its hit box.
     placed: Vec<Placed>,
-    ends: Vec<usize>,
+    rewrite_seen: Vec<u64>,
+    ordered_dirty: Vec<u64>,
+    changed_parent: Vec<bool>,
     chunk_of: Vec<Option<usize>>,
     thumb_of: Vec<Option<usize>>,
     /// Per frame node, its overlay chunk's place in the scene (a border
@@ -228,6 +233,12 @@ struct TablesWork {
     grids: Vec<(usize, (usize, GridChange))>,
     /// The drawings hit-tested, in frame order, then by key.
     drawings: Vec<(NodeKey, crate::compositor::ShownDrawing)>,
+}
+
+struct TableRecording {
+    work: TablesWork,
+    was: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
+    floor: usize,
 }
 
 /// How many empty displays are kept to record into at least: what a burst
@@ -593,6 +604,12 @@ impl Ids {
         });
     }
 
+    fn forget(&mut self, key: u64) {
+        if let Some((id, _)) = self.by_key.remove(&key) {
+            self.free.push(id);
+        }
+    }
+
     fn len(&self) -> usize {
         usize::try_from(self.next.max(1)).unwrap_or(1)
     }
@@ -627,22 +644,6 @@ fn key(id: NodeId, role: Role) -> u64 {
     id.published().hash(&mut h);
     role.hash(&mut h);
     h.finish()
-}
-
-/// Where each node's subtree ends in the frame (one past its last node),
-/// written into `ends`.
-fn subtree_ends(frame: &Frame, ends: &mut Vec<usize>) {
-    let n = frame.nodes.len();
-    ends.clear();
-    ends.extend(1..=n);
-    for i in (0..n).rev() {
-        let end = ends.get(i).copied().unwrap_or(i);
-        if let Some(p) = frame.nodes.get(i).and_then(|node| node.parent)
-            && let Some(e) = ends.get_mut(p)
-        {
-            *e = (*e).max(end);
-        }
-    }
 }
 
 /// Whether the look paints the same, its opacity, transform, mask and
@@ -729,7 +730,7 @@ fn caret_on(node: &FrameNode, caret: CaretClock) -> bool {
 /// beyond the last frame until the UI lays out at the new size.
 #[must_use]
 pub fn window_background(frame: &Frame, size: (u32, u32), scale: f32, fallback: Color) -> Color {
-    let Some(root) = frame.nodes.first() else {
+    let Some(root) = frame.first_root().and_then(|i| frame.node(i)) else {
         return fallback;
     };
     let (w, h) = (
@@ -1117,15 +1118,21 @@ impl Painter {
         commit.clear();
         self.reclaim();
         let target = (size, scale, text.generation(), background);
-        let log = frame.changes.since(&mut self.read);
-        let same = self.target == Some(target) && self.placed.len() == frame.nodes.len();
+        let log = frame.slot_changes.since(&mut self.read);
+        let same = self.target == Some(target) && !resend;
         self.target = Some(target);
-        let in_place = match log {
-            Since::Logged(log) if same => self.record_changes(frame, log, text, size, scale, commit).is_ok(),
-            Since::Logged(_) | Since::Rebuilt | Since::FellBehind => false,
-        };
-        if !in_place {
-            self.record_all(frame, text, size, scale, background, commit);
+        match log {
+            Since::Logged(log) if same => {
+                if log.iter().any(|c| !matches!(c, SlotChange::Changed { .. }))
+                    || self.record_changes(frame, log, text, size, scale, commit).is_err()
+                {
+                    self.prepare_order_edit(frame, log, text);
+                    self.record_ordered(frame, text, size, scale, background, commit, false);
+                }
+            }
+            Since::Logged(_) | Since::Rebuilt | Since::FellBehind => {
+                self.record_ordered(frame, text, size, scale, background, commit, true);
+            }
         }
         if resend {
             commit.between(&Scene::default(), &self.scene);
@@ -1230,12 +1237,13 @@ impl Painter {
     /// behind its input lays out each input's change). What the compositor
     /// moved the old one by then names a mount that is gone (ADR-0033).
     pub(crate) fn mount_scrollers(&mut self, frame: &crate::layout::Frame) {
+        let same_epoch = std::mem::replace(&mut self.scroll_epoch, frame.epoch()) == frame.epoch();
+        if matches!(frame.slot_changes.since(&mut self.scroll_read), Since::Logged([])) && same_epoch {
+            return;
+        }
         let mut was = std::mem::take(&mut self.scroll_instances);
         let mut now = std::mem::take(&mut self.scroll_spare);
-        for (i, node) in frame.nodes.iter().enumerate() {
-            if node.scroll(SIGHT).is_none() {
-                continue;
-            }
+        for (i, node) in frame.published_scrollers() {
             let identity = (NodeKey::of(node.id), crate::interact::owner_of(frame, i));
             let handle = frame.behaviour(i).and_then(|b| b.scroll);
             let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
@@ -1255,8 +1263,53 @@ impl Painter {
         self.scroll_instances = now;
     }
 
-    /// Record the whole frame (reusing each chunk whose input is the same).
-    fn record_all(
+    fn prepare_order_edit(&mut self, frame: &Frame, changes: &[SlotChange], text: &mut TextSystem) {
+        self.ordered_dirty.resize(frame.capacity_used(), 0);
+        for &change in changes {
+            let (previous_parent, removed) = match change {
+                SlotChange::Removed { id, parent, .. } => (parent, Some(id)),
+                SlotChange::Moved { previous_parent, .. } => (previous_parent, None),
+                _ => (None, None),
+            };
+            if let Some(id) = removed {
+                for role in [Role::Chunk, Role::Overlay, Role::Thumb] {
+                    if let Some(kept) = self.chunks.remove(&ChunkId::new(key(id, role))) {
+                        text.unpin(&kept.pieces);
+                        self.retire(kept.display);
+                    }
+                }
+                for role in [Role::Transform, Role::Content, Role::ThumbTransform] {
+                    self.transforms.forget(key(id, role));
+                }
+                for role in [Role::Effect, Role::ThumbEffect] {
+                    self.effects.forget(key(id, role));
+                }
+                self.clips.forget(key(id, Role::Clip));
+            }
+            for slot in [Some(change.slot()), previous_parent].into_iter().flatten() {
+                if let Some(i) = frame.at_address(slot) {
+                    if let Some(mark) = self.ordered_dirty.get_mut(i) {
+                        *mark = self.frame;
+                    }
+                    for a in frame.ancestors(i).skip(1) {
+                        if self.region.get(a).copied().unwrap_or(false)
+                            && let Some(mark) = self.ordered_dirty.get_mut(a)
+                        {
+                            *mark = self.frame;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Materialize the renderer's order from the frame links. On an edit,
+    /// only dirty entries and affected descendants go through recording.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the target and whether it needs a full recording"
+    )]
+    fn record_ordered(
         &mut self,
         frame: &Frame,
         text: &mut TextSystem,
@@ -1264,6 +1317,7 @@ impl Painter {
         scale: f32,
         background: Color,
         commit: &mut Commit,
+        whole: bool,
     ) {
         let now = self.frame;
         // Into the buffers of the scene the last whole record replaced.
@@ -1281,54 +1335,57 @@ impl Painter {
             chunks,
             compositing: self.compositing.clone(),
         };
-        let mut props = self.spare_props.take().map_or_else(Properties::default, |mut p| {
+        let mut props = self.spare_props.take().unwrap_or_default();
+        if whole {
             // As `Properties::default`: the roots alone.
-            p.transforms.clear();
-            p.transforms.push(TransformNode::default());
-            p.clips.clear();
-            p.clips.push(ClipNode::default());
-            p.effects.clear();
-            p.effects.push(EffectNode::default());
-            p
-        });
-        subtree_ends(frame, &mut self.ends);
-        let n = frame.nodes.len();
-        self.placed.clear();
-        self.chunk_of.clear();
+            props.transforms.clear();
+            props.transforms.push(TransformNode::default());
+            props.clips.clear();
+            props.clips.push(ClipNode::default());
+            props.effects.clear();
+            props.effects.push(EffectNode::default());
+        } else {
+            props.transforms.clone_from(&self.scene.properties.transforms);
+            props.clips.clone_from(&self.scene.properties.clips);
+            props.effects.clone_from(&self.scene.properties.effects);
+        }
+        let n = frame.capacity_used();
+        if whole {
+            self.placed.clear();
+            self.chunk_of.clear();
+            self.overlay_of.clear();
+            self.region.clear();
+        }
+        self.placed.resize(n, Placed::default());
+        self.rewrite_seen.resize(n, 0);
+        self.changed_parent.resize(n, false);
         self.chunk_of.resize(n, None);
         self.thumb_of.clear();
         self.thumb_of.resize(n, None);
-        self.overlay_of.clear();
         self.overlay_of.resize(n, None);
         // Nodes whose overlay paints once their subtree has.
-        let mut over: Vec<(usize, Placed)> = Vec::new();
-        self.region.clear();
+        let mut over: Vec<(usize, Placed, Option<usize>, bool)> = Vec::new();
         self.region.resize(n, false);
         // The focused inputs first: their carets' blink is known before
         // their chunks are recorded.
         self.blinkers.clear();
-        self.blinkers.extend(
-            frame
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| is_blinker(n))
-                .map(|(i, _)| i),
-        );
+        self.blinkers.extend(frame.published_blinkers());
         self.follow_caret(frame);
         self.thumb_nodes.clear();
         let mut thumbs: Vec<usize> = Vec::new();
         let generation = text.generation();
-        let mut layer = frame.nodes.first().map_or(0, |n| n.layer);
-        for (i, node) in frame.nodes.iter().enumerate() {
+        let mut layer = 0;
+        let mut tables = self.begin_tables(frame);
+        for (sequence, (i, node)) in frame.published_entries().enumerate() {
             // A check's paint can be given up every so many nodes, so no
             // slice of it is a whole paint (ADR-0028, ADR-0034 S10). What
             // it recorded is its own painter's, dropped with it.
-            if i % CANCEL_EVERY == 0 {
+            if sequence % CANCEL_EVERY == 0 {
                 crate::engine::cancel_point();
             }
             self.overlays(frame, &mut over, Some(i), &mut scene, scale, generation, text);
-            if node.layer != layer {
+            let node_layer = frame.layer_number(node);
+            if node_layer != layer {
                 // A layer's thumbs paint over all of it.
                 self.thumbs(
                     frame,
@@ -1343,41 +1400,76 @@ impl Painter {
                     true,
                 );
                 thumbs.clear();
-                layer = node.layer;
+                layer = node_layer;
             }
-            self.stats.visited = self.stats.visited.saturating_add(1);
+            let inherited = node
+                .parent
+                .and_then(|p| self.changed_parent.get(p))
+                .copied()
+                .unwrap_or(false);
+            let attempted = self.rewrite_seen.get(i) == Some(&now);
+            let dirty = whole
+                || inherited
+                || attempted
+                || self.ordered_dirty.get(i) == Some(&now)
+                || (is_blinker(node) && self.caret_changed(node));
+            let was = self.placed.get(i).copied().unwrap_or_default();
             let up = node.parent.and_then(|p| self.placed.get(p).copied()).unwrap_or(Placed {
                 snap: true,
                 ..Placed::default()
             });
-            let p = self.place(
-                frame,
-                node,
-                i,
-                up,
-                &mut Writes {
-                    props: &mut props,
-                    undo: None,
-                },
-                scale,
-            );
-            self.placed.push(p);
+            let p = if dirty {
+                self.stats.visited = self.stats.visited.saturating_add(1);
+                if let Some(region) = self.region.get_mut(i) {
+                    *region = false;
+                }
+                self.place(
+                    frame,
+                    node,
+                    i,
+                    up,
+                    &mut Writes {
+                        props: &mut props,
+                        undo: None,
+                    },
+                    scale,
+                )
+            } else {
+                was
+            };
+            if let Some(changed) = self.changed_parent.get_mut(i) {
+                *changed = p != was || attempted;
+            }
+            if let Some(slot) = self.placed.get_mut(i) {
+                *slot = p;
+            }
+            self.table_entry(frame, i, node, scale, &mut tables);
             if has_thumb(node) {
                 thumbs.push(i);
             }
-            let display = self.chunk(node, Role::Chunk, p.snap, scale, generation, text);
-            if !display.items.is_empty() {
-                if let Some(c) = self.chunk_of.get_mut(i) {
-                    *c = Some(scene.chunks.len());
-                }
-                scene.chunks.push(Chunk {
+            let chunk = if dirty {
+                let display = self.chunk(node, Role::Chunk, p.snap, scale, generation, text);
+                (!display.items.is_empty()).then_some(Chunk {
                     id: ChunkId::new(key(node.id, Role::Chunk)),
                     state: p.state(),
                     display,
-                });
+                })
+            } else {
+                self.chunk_of
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .and_then(|at| self.scene.chunks.get(at))
+                    .cloned()
+            };
+            if let Some(c) = self.chunk_of.get_mut(i) {
+                *c = chunk.as_ref().map(|_| scene.chunks.len());
             }
+            scene.chunks.extend(chunk);
             if has_overlay(node) {
-                over.push((i, p));
+                over.push((i, p, frame.after_subtree_of(i), dirty));
+            } else if let Some(at) = self.overlay_of.get_mut(i) {
+                *at = None;
             }
         }
         self.overlays(frame, &mut over, None, &mut scene, scale, generation, text);
@@ -1393,30 +1485,32 @@ impl Painter {
             scale,
             true,
         );
-        self.tables(frame, text, scale, generation);
+        self.finish_tables(frame, text, scale, generation, tables);
         self.keep_compositing();
         scene.compositing = self.compositing.clone();
         // What left the frame lets go of its text and ids, and its display
         // is kept to record into.
-        let mut gone = std::mem::take(&mut self.gone);
         // Every insert of the record is behind: the table's room now is
         // the most it will hold until the next record grows it.
         self.chunk_room = self.chunk_room.max(self.chunks.capacity());
-        self.chunks.retain(|_, r| {
-            let keep = r.seen == now;
-            if !keep {
-                text.unpin(&r.pieces);
-                gone.push(Arc::clone(&r.display));
+        if whole {
+            let mut gone = std::mem::take(&mut self.gone);
+            self.chunks.retain(|_, r| {
+                let keep = r.seen == now;
+                if !keep {
+                    text.unpin(&r.pieces);
+                    gone.push(Arc::clone(&r.display));
+                }
+                keep
+            });
+            for d in gone.drain(..) {
+                self.retire(d);
             }
-            keep
-        });
-        for d in gone.drain(..) {
-            self.retire(d);
+            self.gone = gone;
+            self.transforms.sweep(now);
+            self.clips.sweep(now);
+            self.effects.sweep(now);
         }
-        self.gone = gone;
-        self.transforms.sweep(now);
-        self.clips.sweep(now);
-        self.effects.sweep(now);
         props.transforms.resize(self.transforms.len(), TransformNode::default());
         props.clips.resize(self.clips.len(), ClipNode::default());
         props.effects.resize(self.effects.len(), EffectNode::default());
@@ -1440,7 +1534,7 @@ impl Painter {
     fn record_changes(
         &mut self,
         frame: &Frame,
-        log: &[Changed],
+        log: &[SlotChange],
         text: &mut TextSystem,
         size: (u32, u32),
         scale: f32,
@@ -1453,7 +1547,7 @@ impl Painter {
         let mut work = std::mem::take(&mut self.work);
         work.clear();
         for c in log {
-            let i = usize::try_from(c.index).unwrap_or(usize::MAX);
+            let Some(i) = frame.at_address(c.slot()) else { continue };
             work.push(i);
             // A group whose region is its subtree's holds what moved in it.
             for a in frame.ancestors(i).skip(1) {
@@ -1463,11 +1557,11 @@ impl Painter {
             }
         }
         for &b in &self.blinkers {
-            if frame.nodes.get(b).is_some_and(|n| self.caret_changed(n)) {
+            if frame.node(b).is_some_and(|n| self.caret_changed(n)) {
                 work.push(b);
             }
         }
-        work.sort_unstable();
+        work.sort_unstable_by_key(|&i| (frame.ancestors(i).count(), i));
         work.dedup();
         let mut undo = std::mem::take(&mut self.undo);
         undo.clear();
@@ -1525,7 +1619,7 @@ impl Painter {
                     self.scene.compositing = self.compositing.clone();
                 } else {
                     for &i in &self.work {
-                        let Some(node) = frame.nodes.get(i) else { continue };
+                        let Some(node) = frame.node(i) else { continue };
                         if !matches!(node.content, Content::Drawn(_)) {
                             continue;
                         }
@@ -1661,25 +1755,26 @@ impl Painter {
         scale: f32,
     ) -> Result<bool, Whole> {
         let mut compositing = false;
-        let mut next = work.iter().copied().peekable();
-        // Nodes before this index are visited one after another (a subtree
-        // whose property state moved).
-        let mut through = 0_usize;
-        let mut at = None::<usize>;
+        let mut next = work.iter().copied();
+        let mut descendants = None;
+        let mut end = None;
+        self.rewrite_seen.resize(frame.capacity_used(), 0);
         loop {
-            let i = match at {
-                Some(prev) if prev.saturating_add(1) < through => prev.saturating_add(1),
-                _ => match next.next() {
-                    Some(i) => i,
-                    None => break,
-                },
+            let within = descendants.is_some();
+            let Some(i) = descendants.take().or_else(|| next.next()) else {
+                break;
             };
-            // Skip what the run over a subtree already visited.
-            while next.peek().is_some_and(|&w| w <= i) {
-                next.next();
+            if within {
+                descendants = frame.next_of(i).filter(|&after| Some(after) != end);
             }
-            at = Some(i);
-            let Some(node) = frame.nodes.get(i) else {
+            let Some(seen) = self.rewrite_seen.get_mut(i) else {
+                return Err(Whole);
+            };
+            if *seen == self.frame {
+                continue;
+            }
+            *seen = self.frame;
+            let Some(node) = frame.node(i) else {
                 return Err(Whole);
             };
             self.stats.visited = self.stats.visited.saturating_add(1);
@@ -1701,7 +1796,10 @@ impl Painter {
             );
             if p != was {
                 // What its subtree paints under moved with it.
-                through = through.max(self.ends.get(i).copied().unwrap_or(i));
+                if !within {
+                    end = frame.after_subtree_of(i);
+                    descendants = frame.next_of(i).filter(|&after| Some(after) != end);
+                }
                 compositing = true;
             }
             if let Some(slot) = self.placed.get_mut(i) {
@@ -1799,6 +1897,14 @@ impl Painter {
     /// Made into [`Self::tables_work`], which [`Self::keep_compositing`]
     /// keeps.
     fn tables(&mut self, frame: &Frame, text: &mut TextSystem, scale: f32, generation: u64) {
+        let mut recording = self.begin_tables(frame);
+        for (i, node) in frame.published_entries() {
+            self.table_entry(frame, i, node, scale, &mut recording);
+        }
+        self.finish_tables(frame, text, scale, generation, recording);
+    }
+
+    fn begin_tables(&mut self, frame: &Frame) -> TableRecording {
         // Last record's buffers, emptied: nothing of its tables is read.
         let mut work = std::mem::take(&mut self.tables_work);
         let TablesWork {
@@ -1825,7 +1931,7 @@ impl Painter {
         // marked root above it, itself included): the node's identity, with
         // its path, which a wheel the UI is handed names.
         instance_of.clear();
-        let mut was = std::mem::take(&mut self.scroll_instances);
+        let was = std::mem::take(&mut self.scroll_instances);
         std::mem::swap(&mut self.scroll_instances, &mut self.scroll_spare);
         self.scroll_instances.clear();
         self.hit_rect.clear();
@@ -1835,150 +1941,204 @@ impl Painter {
         self.texts.clear();
         // Below the top modal layer the wheel scrolls nothing (ADR-0024):
         // a window-sized hit in no scroll container, under that layer.
-        let stack = crate::layer::Stack::of(frame);
-        let floor = stack.floor;
         self.modal_regions.clear();
-        self.modal_regions
-            .extend(stack.entries.iter().filter(|e| e.spec.is_modal()).map(|e| e.node));
+        let mut floor = 0;
+        for (i, layer) in frame.modal_regions() {
+            self.modal_regions.push(i);
+            floor = floor.max(layer);
+        }
+        self.modal_regions.sort_unstable();
         // One entry a node each: sized once for the frame, not doubled up
         // to it (the shown text's buffer is the other of a pair that swaps,
         // and may come back smaller than the nodes).
-        let n = frame.nodes.len();
-        self.cursor_of.reserve(n);
-        self.hit_rect.reserve(n);
-        self.shown_text.reserve(n);
-        instance_of.reserve(n);
-        wheel_below.reserve(n);
-        scroller_of.reserve(n);
-        for (i, node) in frame.nodes.iter().enumerate() {
-            if i == floor && floor > 0 {
-                hits.push(Hit {
-                    rect: frame.viewport(SIGHT),
-                    shape: crate::shape::Shape::default(),
-                    slop: crate::style::Edges::all(0.0),
-                    transform: 0,
-                    clip: 0,
-                    effect: 0,
-                    scroller: None,
-                    wheel: false,
-                    target: crate::compositor::HitTarget {
-                        key: NodeKey::new(0),
-                        owner: None,
-                    },
-                    cursor: None,
-                    drawing: false,
-                    below_modal: false,
-                });
-            }
-            // Its parent's is resolved already (parents come first).
-            let cursor = self.cursor_at(frame, i, node);
-            self.cursor_of.push(cursor);
-            let p = self.placed.get(i).copied().unwrap_or_default();
-            let around = node.parent.and_then(|q| scroller_of.get(q).copied().flatten());
-            let handles = frame.behaviour(i).is_some_and(|b| b.handlers.wheel.is_some());
-            let instance = frame
-                .behaviour(i)
-                .and_then(|b| b.handlers.instance)
-                .or_else(|| node.parent.and_then(|q| instance_of.get(q).copied().flatten()));
-            instance_of.push(instance);
-            // The run below a scroller ends at it. The scroller summarizes
-            // its own handler and the rest of the path.
-            let inherited = node.parent.is_some_and(|q| {
-                frame.nodes.get(q).is_some_and(|n| n.scroll(SIGHT).is_none())
-                    && wheel_below.get(q).copied().unwrap_or(false)
+        let n = frame.capacity_used();
+        self.cursor_of.resize(n, None);
+        self.hit_rect.resize(n, None);
+        self.shown_text.resize(n, None);
+        instance_of.resize(n, None);
+        wheel_below.resize(n, false);
+        scroller_of.resize(n, None);
+        TableRecording { work, was, floor }
+    }
+
+    fn table_entry(&mut self, frame: &Frame, i: usize, node: &FrameNode, scale: f32, recording: &mut TableRecording) {
+        let TableRecording { work, was, floor } = recording;
+        let floor = *floor;
+        let TablesWork {
+            scrollers,
+            hits,
+            moving,
+            scroller_of,
+            wheel_below,
+            instance_of,
+            grids,
+            drawings,
+        } = work;
+        let node_layer = frame.layer_number(node);
+        if node.parent.is_none() && node_layer == floor && floor > 0 {
+            hits.push(Hit {
+                rect: frame.viewport(SIGHT),
+                shape: crate::shape::Shape::default(),
+                slop: crate::style::Edges::all(0.0),
+                transform: 0,
+                clip: 0,
+                effect: 0,
+                scroller: None,
+                wheel: false,
+                target: crate::compositor::HitTarget {
+                    key: NodeKey::new(0),
+                    slot: None,
+                    owner: None,
+                },
+                cursor: None,
+                drawing: false,
+                below_modal: false,
             });
-            wheel_below.push(node.scroll(SIGHT).is_none() && (handles || inherited));
-            let within = match node.scroll(SIGHT) {
-                Some(sc) => {
-                    let index = u32::try_from(scrollers.len()).ok();
-                    let key = NodeKey::of(node.id);
-                    // Its identity as the UI names it (`interact::owner_of`).
-                    let owner = instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner));
-                    let identity = (key, owner);
-                    let handle = frame.behaviour(i).and_then(|b| b.scroll);
-                    let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
-                    self.scroll_instances.insert(identity, mount);
-                    let wheel_above = inherited
-                        || around
-                            .and_then(|i| scrollers.get(usize::try_from(i).ok()?))
-                            .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
-                    scrollers.push(ScrollNode {
-                        key,
-                        owner,
-                        instance: mount.instance,
-                        content: p.content,
-                        offset: sc.offset,
-                        applied: sc.applied,
-                        max: sc.max,
-                        pos: sc.pos,
-                        end: sc.end,
-                        rtl: node.look.text.direction == crate::style::Direction::Rtl,
-                        generation: sc.generation,
-                        thumb: self.thumb_nodes.get(&key).copied(),
-                        parent: around,
-                        wheel: handles,
-                        wheel_above,
-                        below_modal: i < floor,
-                    });
-                    index
-                }
-                None => around,
-            };
-            scroller_of.push(within);
-            let takes = frame.takes_pointer(i);
-            if takes && let Some(entry) = shown_drawing(node) {
-                drawings.push((NodeKey::of(node.id), entry));
-            }
-            self.hit_rect.push(takes.then(|| hit_box(node)));
-            // The text its box shows input: the one the last tables had,
-            // while it shows the same.
-            let was = self.shown_text_was.get_mut(i).and_then(Option::take);
-            let text = takes
-                .then(|| match was {
-                    Some(t) if shows_text(frame, i, node, p.content, Some(&t)) => Some(t),
-                    _ => shown_text(frame, i, node, p.content).map(Arc::new),
-                })
-                .flatten();
-            if let (Some(t), Ok(at)) = (&text, u32::try_from(hits.len())) {
-                self.texts.push((at, Arc::clone(t)));
-            }
-            self.shown_text.push(text);
-            if takes {
-                let (rect, shape, slop) = hit_box(node);
-                hits.push(Hit {
-                    rect,
-                    shape,
-                    slop,
-                    transform: p.transform,
-                    clip: p.clip,
-                    effect: p.effect,
-                    scroller: within,
-                    wheel: wheel_below.last().copied().unwrap_or(false),
-                    target: crate::compositor::HitTarget {
-                        key: NodeKey::of(node.id),
-                        owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
-                    },
-                    cursor,
-                    drawing: matches!(node.content, Content::Drawn(_)),
-                    below_modal: i < floor,
+        }
+        // Its parent's is resolved already (parents come first).
+        let cursor = self.cursor_at(frame, i, node);
+        if let Some(at) = self.cursor_of.get_mut(i) {
+            *at = cursor;
+        }
+        let p = self.placed.get(i).copied().unwrap_or_default();
+        let around = node.parent.and_then(|q| scroller_of.get(q).copied().flatten());
+        let handles = frame.behaviour(i).is_some_and(|b| b.handlers.wheel.is_some());
+        let instance = frame
+            .behaviour(i)
+            .and_then(|b| b.handlers.instance)
+            .or_else(|| node.parent.and_then(|q| instance_of.get(q).copied().flatten()));
+        if let Some(at) = instance_of.get_mut(i) {
+            *at = instance;
+        }
+        // The run below a scroller ends at it. The scroller summarizes
+        // its own handler and the rest of the path.
+        let inherited = node.parent.is_some_and(|q| {
+            frame.node(q).is_some_and(|n| n.scroll(SIGHT).is_none()) && wheel_below.get(q).copied().unwrap_or(false)
+        });
+        let routes_wheel = node.scroll(SIGHT).is_none() && (handles || inherited);
+        if let Some(at) = wheel_below.get_mut(i) {
+            *at = routes_wheel;
+        }
+        let within = match node.scroll(SIGHT) {
+            Some(sc) => {
+                let index = u32::try_from(scrollers.len()).ok();
+                let key = NodeKey::of(node.id);
+                // Its identity as the UI names it (`interact::owner_of`).
+                let owner = instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner));
+                let identity = (key, owner);
+                let handle = frame.behaviour(i).and_then(|b| b.scroll);
+                let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
+                self.scroll_instances.insert(identity, mount);
+                let wheel_above = inherited
+                    || around
+                        .and_then(|i| scrollers.get(usize::try_from(i).ok()?))
+                        .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
+                scrollers.push(ScrollNode {
+                    key,
+                    slot: frame.address(i),
+                    owner,
+                    instance: mount.instance,
+                    content: p.content,
+                    offset: sc.offset,
+                    applied: sc.applied,
+                    max: sc.max,
+                    pos: sc.pos,
+                    end: sc.end,
+                    rtl: node.look.text.direction == crate::style::Direction::Rtl,
+                    generation: sc.generation,
+                    thumb: None,
+                    parent: around,
+                    wheel: handles,
+                    wheel_above,
+                    below_modal: node_layer < floor,
                 });
+                index
             }
-            if let Some(m) = &node.moving {
-                if let Some(grid) = GridChange::of(node, scale) {
-                    grids.push((i, (moving.len(), grid)));
-                }
-                moving.push(MovingNode {
+            None => around,
+        };
+        if let Some(at) = scroller_of.get_mut(i) {
+            *at = within;
+        }
+        let takes = frame.takes_pointer(i);
+        if takes && let Some(entry) = shown_drawing(node) {
+            drawings.push((NodeKey::of(node.id), entry));
+        }
+        if let Some(at) = self.hit_rect.get_mut(i) {
+            *at = takes.then(|| hit_box(node));
+        }
+        // The text its box shows input: the one the last tables had,
+        // while it shows the same.
+        let was = self.shown_text_was.get_mut(i).and_then(Option::take);
+        let text = takes
+            .then(|| match was {
+                Some(t) if shows_text(frame, i, node, p.content, Some(&t)) => Some(t),
+                _ => shown_text(frame, i, node, p.content).map(Arc::new),
+            })
+            .flatten();
+        if let (Some(t), Ok(at)) = (&text, u32::try_from(hits.len())) {
+            self.texts.push((at, Arc::clone(t)));
+        }
+        if let Some(at) = self.shown_text.get_mut(i) {
+            *at = text;
+        }
+        if takes {
+            let (rect, shape, slop) = hit_box(node);
+            hits.push(Hit {
+                rect,
+                shape,
+                slop,
+                transform: p.transform,
+                clip: p.clip,
+                effect: p.effect,
+                scroller: within,
+                wheel: routes_wheel,
+                target: crate::compositor::HitTarget {
                     key: NodeKey::of(node.id),
-                    transform: Some(p.transform),
-                    effect: Some(p.effect),
-                    moving: m.clone(),
-                    space: node.space(SIGHT),
-                    invisible: node.look.invisible,
-                    turns: m.curves.turns(),
-                    endpoints: Vec::new(),
-                    phases: Vec::new(),
-                });
+                    slot: frame.address(i),
+                    owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
+                },
+                cursor,
+                drawing: matches!(node.content, Content::Drawn(_)),
+                below_modal: node_layer < floor,
+            });
+        }
+        if let Some(m) = &node.moving {
+            if let Some(grid) = GridChange::of(node, scale) {
+                grids.push((i, (moving.len(), grid)));
             }
+            moving.push(MovingNode {
+                key: NodeKey::of(node.id),
+                transform: Some(p.transform),
+                effect: Some(p.effect),
+                moving: m.clone(),
+                space: node.space(SIGHT),
+                invisible: node.look.invisible,
+                turns: m.curves.turns(),
+                endpoints: Vec::new(),
+                phases: Vec::new(),
+            });
+        }
+    }
+
+    fn finish_tables(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        scale: f32,
+        generation: u64,
+        recording: TableRecording,
+    ) {
+        let TableRecording { mut work, mut was, .. } = recording;
+        let TablesWork {
+            drawings,
+            grids,
+            moving,
+            scrollers,
+            ..
+        } = &mut work;
+        // Each thumb paints over its layer, after that layer's nodes.
+        for scroller in scrollers {
+            scroller.thumb = self.thumb_nodes.get(&scroller.key).copied();
         }
         // By key, one each: the last of a key wins, as an insert does (a
         // stable sort of the list reversed puts it first).
@@ -2012,20 +2172,20 @@ impl Painter {
         scale: f32,
         generation: u64,
     ) {
-        let mut visited = 0;
+        let mut outer = None;
         for &(root, (owner, _)) in grids {
-            let end = self.ends.get(root).copied().unwrap_or(root);
-            for i in visited.max(root)..end {
-                let Some(node) = frame.nodes.get(i) else { continue };
+            if outer.is_some_and(|p| frame.ancestors(root).any(|a| a == p)) {
+                continue;
+            }
+            outer = Some(root);
+            for (i, node) in frame.subtree(root) {
                 let Some(entry) = moving.get_mut(owner) else { continue };
                 let mut deadlines = Vec::new();
                 let mut fixed_snap = true;
                 for a in frame.ancestors(i) {
-                    if let Ok(k) = grids.binary_search_by_key(&a, |(i, _)| *i)
-                        && let Some((_, (_, grid))) = grids.get(k)
-                    {
+                    if let Some((_, (_, grid))) = grids.iter().find(|(i, _)| *i == a) {
                         deadlines.push(*grid);
-                    } else if let Some(n) = frame.nodes.get(a) {
+                    } else if let Some(n) = frame.node(a) {
                         fixed_snap &= recording_snaps(n);
                     }
                 }
@@ -2081,7 +2241,6 @@ impl Painter {
                     }
                 }
             }
-            visited = visited.max(end);
         }
         for m in moving {
             m.endpoints.sort_by_key(|e| e.at);
@@ -2213,7 +2372,7 @@ impl Painter {
         // (`clip::hit_in`, which reads this clip).
         let clip = match node.clipper {
             Some(c) => {
-                let owner = frame.nodes.get(c);
+                let owner = frame.node(c);
                 let id = owner.map_or(0, |o| self.clips.id(key(o.id, Role::Clip), now));
                 let up = self.placed.get(c);
                 let space = up.map_or(0, |o| o.transform);
@@ -2248,8 +2407,7 @@ impl Painter {
                 *r = subtree;
             }
             let region = if subtree {
-                let end = self.ends.get(i).copied().unwrap_or(i);
-                effects::subtree_region(frame.nodes.get(i..end).unwrap_or_default(), scale)
+                effects::subtree_region(frame.subtree(i).map(|(_, node)| node), scale)
             } else {
                 effects::group_region(node, scale)
             };
@@ -2544,28 +2702,38 @@ impl Painter {
     fn overlays(
         &mut self,
         frame: &Frame,
-        over: &mut Vec<(usize, Placed)>,
+        over: &mut Vec<(usize, Placed, Option<usize>, bool)>,
         before: Option<usize>,
         scene: &mut Scene,
         scale: f32,
         generation: u64,
         text: &mut TextSystem,
     ) {
-        while let Some(&(j, p)) = over.last() {
-            if before.is_some_and(|i| self.ends.get(j).copied().unwrap_or(0) > i) {
+        while let Some(&(j, p, end, dirty)) = over.last() {
+            if before.is_some() && before != end {
                 break;
             }
             over.pop();
-            let Some(node) = frame.nodes.get(j) else { continue };
-            let display = self.chunk(node, Role::Overlay, p.snap, scale, generation, text);
+            let Some(node) = frame.node(j) else { continue };
+            let chunk = if dirty {
+                let display = self.chunk(node, Role::Overlay, p.snap, scale, generation, text);
+                Some(Chunk {
+                    id: ChunkId::new(key(node.id, Role::Overlay)),
+                    state: p.over_state(),
+                    display,
+                })
+            } else {
+                self.overlay_of
+                    .get(j)
+                    .copied()
+                    .flatten()
+                    .and_then(|at| self.scene.chunks.get(at))
+                    .cloned()
+            };
             if let Some(c) = self.overlay_of.get_mut(j) {
-                *c = Some(scene.chunks.len());
+                *c = chunk.as_ref().map(|_| scene.chunks.len());
             }
-            scene.chunks.push(Chunk {
-                id: ChunkId::new(key(node.id, Role::Overlay)),
-                state: p.over_state(),
-                display,
-            });
+            scene.chunks.extend(chunk);
         }
     }
 
@@ -2584,7 +2752,7 @@ impl Painter {
     ) {
         let now = self.frame;
         for &i in scrollers {
-            let (Some(node), Some(p)) = (frame.nodes.get(i), self.placed.get(i).copied()) else {
+            let (Some(node), Some(p)) = (frame.node(i), self.placed.get(i).copied()) else {
                 continue;
             };
             let Some(scroll) = node.scroll(SIGHT) else { continue };
@@ -2769,7 +2937,7 @@ impl Painter {
                 .blinkers
                 .iter()
                 .zip(marks)
-                .all(|(&b, mark)| frame.nodes.get(b).and_then(caret_mark).as_ref() == Some(mark));
+                .all(|(&b, mark)| frame.node(b).and_then(caret_mark).as_ref() == Some(mark));
         if same {
             return;
         }
@@ -2780,7 +2948,7 @@ impl Painter {
         self.caret.activation = self.activations;
         self.caret.marks.clear();
         for &b in &self.blinkers {
-            if let Some(mark) = frame.nodes.get(b).and_then(caret_mark) {
+            if let Some(mark) = frame.node(b).and_then(caret_mark) {
                 self.caret.marks.push(mark);
             }
         }
@@ -3578,12 +3746,12 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
     }
     let name = |id: ChunkId| {
         frame
-            .nodes
-            .iter()
-            .position(|n| {
+            .entries()
+            .find_map(|(i, n)| {
                 [Role::Chunk, Role::Overlay, Role::Thumb]
                     .into_iter()
                     .any(|r| key(n.id, r) == id.get())
+                    .then_some(i)
             })
             .map_or_else(|| format!("{id:?}"), |i| frame.path_of(i).to_string())
     };

@@ -149,8 +149,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("default")?;
     let first = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("input-otp-slot"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE));
     let Some(b) = first else {

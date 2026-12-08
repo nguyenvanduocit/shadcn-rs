@@ -119,8 +119,7 @@ fn product_carousel_compare_raises_the_tray_counts_picks_and_disables_at_the_lim
     // Pick Bravo through its real checkbox.
     let boxes: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("product-carousel-compare-box"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -268,8 +267,7 @@ fn cart_inline_minus_at_one_removes_with_undo_and_names_what_is_left_to_free_del
     // The plus reaches free delivery.
     let pluses: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("commerce-stepper-plus"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();

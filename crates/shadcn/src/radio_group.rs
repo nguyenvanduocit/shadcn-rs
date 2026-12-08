@@ -237,8 +237,7 @@ mod tests {
                 scene.settle()?;
                 let dot = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some("radio-group-indicator"))
                     .expect("checked dot");
                 let bounds = dot.bounds(gui::inspect::OUTSIDE);
@@ -263,8 +262,7 @@ mod tests {
         let radio = |scene: &Scenario| {
             let node = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|node| node.name == Some("radio-group-item"))
                 .expect("mounted radio");
             (node.id, node.look.background, node.look.border_color)

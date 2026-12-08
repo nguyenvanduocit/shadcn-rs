@@ -203,8 +203,7 @@ mod tests {
         );
         let words: Vec<_> = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|node| match &node.content {
                 gui::layout::Content::Text { content, .. } => Some(content.as_ref()),
                 _ => None,

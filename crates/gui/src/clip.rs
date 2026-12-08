@@ -1647,13 +1647,15 @@ mod tests {
             assert_eq!(own, layers, "the layers the renderer drew that resample");
             let f = s.pipeline().frame();
             let input = crate::interact::InputState::showing(f, std::sync::Arc::clone(&presented));
-            let field = (0..f.nodes.len())
+            let field = f
+                .entries()
+                .map(|(i, _)| i)
                 .rev()
                 .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
                 .expect("the field");
             let current_radius = Corners::all(radius.get_untracked());
             for card in f.ancestors(field).skip(1).take(2) {
-                let node = f.nodes.get(card).expect("a clipping card");
+                let node = f.node(card).expect("a clipping card");
                 assert_eq!(node.look.shape.radii(), current_radius, "the card's live radius");
             }
             let mut partly = 0_usize;
@@ -1917,9 +1919,11 @@ mod tests {
         let at = (x as f32 + 0.5, y as f32 + 0.5);
         let presented = s.presented();
         let f = s.pipeline().frame();
-        let field = (0..f.nodes.len())
+        let field = f
+            .entries()
+            .map(|(i, _)| i)
             .find(|&i| {
-                let n = &f.nodes[i];
+                let n = f.node(i).expect("laid-out node");
                 n.scroll(crate::inspect::OUTSIDE).is_some() && n.bounds(crate::inspect::OUTSIDE).width == 80.0
             })
             .expect("the field");
@@ -2040,7 +2044,9 @@ mod tests {
             "stamped with the frame presented: by the layer's pixel"
         );
         let f = s.pipeline().frame();
-        let field = (0..f.nodes.len())
+        let field = f
+            .entries()
+            .map(|(i, _)| i)
             .rev()
             .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
             .expect("the field");
@@ -2217,7 +2223,9 @@ mod tests {
             &mut crate::motion::Motion::default(),
             &mut text,
         );
-        let field = (0..f.nodes.len())
+        let field = f
+            .entries()
+            .map(|(i, _)| i)
             .rev()
             .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
             .expect("the field");
@@ -2264,7 +2272,9 @@ mod tests {
             &mut crate::motion::Motion::default(),
             &mut text,
         );
-        let field = (0..f.nodes.len())
+        let field = f
+            .entries()
+            .map(|(i, _)| i)
             .rev()
             .find(|&i| f.behaviour(i).is_some_and(|b| b.handlers.click.is_some()))
             .expect("the field");
@@ -2380,7 +2390,7 @@ mod tests {
             &mut text,
         );
         let field = crate::interact::hit(&f, 50.0, 50.0).expect("the field");
-        let n = f.nodes.get_mut(field).expect("its node");
+        let (n, _) = f.entry_mut(field).expect("its node");
         n.set_clip(Some(crate::geometry::Bounds {
             x: 0.0,
             y: 0.0,
@@ -2427,6 +2437,7 @@ mod tests {
             wheel: false,
             target: crate::compositor::HitTarget {
                 key: crate::compositor::NodeKey::new(1),
+                slot: None,
                 owner: None,
             },
             cursor: None,
@@ -2523,6 +2534,7 @@ mod tests {
             wheel: false,
             target: crate::compositor::HitTarget {
                 key: crate::compositor::NodeKey::new(1),
+                slot: None,
                 owner: None,
             },
             cursor: None,

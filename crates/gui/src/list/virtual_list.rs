@@ -3250,8 +3250,7 @@ mod tests {
     /// The rows laid out: their number and their box's top and bottom.
     fn rows(s: &Scenario) -> Vec<(u64, f32, f32)> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 Content::Text { content, .. } => {
                     let row = content.strip_prefix("row ")?.parse().ok()?;
@@ -3998,8 +3997,7 @@ mod tests {
         .unwrap();
         let width = |s: &Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("gauge"))
                 .map(|n| n.bounds(OUTSIDE).width)
         };
@@ -4162,8 +4160,7 @@ mod tests {
         s.settle().unwrap();
         let below = |s: &Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| matches!(&n.content, Content::Text { content, .. } if &**content == "below"))
                 .map(|n| n.bounds(OUTSIDE).y)
         };

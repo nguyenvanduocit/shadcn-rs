@@ -437,8 +437,7 @@ fn research_report_contents_shows_when_wide_and_marks_the_section_being_read() {
     // Click "Advice": it scrolls there and its heading takes focus.
     let links: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("research-report-contents-link"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -447,8 +446,7 @@ fn research_report_contents_shows_when_wide_and_marks_the_section_being_read() {
     step(&mut s, 16);
     let headings: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("research-report-heading"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -717,8 +715,7 @@ fn viewer() -> (gui::Scenario, ViewerRig) {
 /// The bounds of the `n`th node named `name` (from 0).
 fn nth(s: &gui::Scenario, name: &str, n: usize) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|x| x.name == Some(name))
         .nth(n)
         .map(|x| x.bounds(gui::inspect::OUTSIDE))
@@ -741,8 +738,7 @@ fn document_viewer_marks_the_quote_and_centres_it() {
     let view = bounds(&s, "document-viewer-pages").expect("pages");
     let marked = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("document-viewer-paragraph") && text_of(n).contains("FELL"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .expect("the marked paragraph");
@@ -939,8 +935,7 @@ fn source_document_in_panel_mode_is_a_toggle_that_only_calls_back() {
     act(&mut s, || active.set(true));
     let node = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("source-document"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE));
     assert!(node.is_some());

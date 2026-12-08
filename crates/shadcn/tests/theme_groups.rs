@@ -50,8 +50,7 @@ fn closures(t: ThemeHandle) -> gui::Div {
 
 fn background(s: &Scenario) -> Option<gui::Color> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("swatch"))
         .and_then(|n| n.look.background)
 }

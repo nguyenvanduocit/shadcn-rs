@@ -263,8 +263,7 @@ fn tree_chat_opens_newest_descendant_and_switches_versions() {
 
 fn branch_bounds(s: &gui::Scenario, name: &str, index: usize) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| node.name == Some(name))
         .nth(index)
         .expect("branch node")
@@ -649,8 +648,7 @@ fn focus(chat: Chat, quiet: &Log<bool>) -> FocusChat {
 
 fn opacity_of(s: &gui::Scenario, name: &str) -> f32 {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map_or(f32::NAN, |n| n.look.opacity)
 }

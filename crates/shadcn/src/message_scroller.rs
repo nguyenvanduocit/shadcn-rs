@@ -1266,8 +1266,7 @@ mod tests {
     /// The messages built: id and the top of their box.
     fn built(s: &Scenario) -> Vec<(String, f32)> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 Content::Text { content, .. } if content.starts_with('m') => {
                     Some((content.to_string(), n.bounds(gui::inspect::OUTSIDE).y))

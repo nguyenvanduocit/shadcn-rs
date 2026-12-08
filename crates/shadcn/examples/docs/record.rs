@@ -274,25 +274,29 @@ impl Recorder {
     }
 
     fn click_in(&mut self, region: &str, label: &str) -> Result {
-        let nodes = &self.s.last().nodes;
-        let item = nodes
-            .iter()
-            .enumerate()
-            .find(|(i, node)| {
+        let frame = self.s.last();
+        let regions: std::collections::HashSet<_> = frame
+            .walk()
+            .filter(|node| node.name == Some(region))
+            .filter_map(|node| frame.index_of(node.id))
+            .collect();
+        let item = frame
+            .walk()
+            .find(|node| {
                 matches!(&node.content, gui::layout::Content::Text { content, .. } if content.as_ref() == label)
-                    && std::iter::successors(Some(*i), |index| nodes.get(*index)?.parent)
-                        .any(|index| nodes.get(index).is_some_and(|node| node.name == Some(region)))
+                    && frame
+                        .index_of(node.id)
+                        .is_some_and(|i| frame.ancestors(i).any(|a| regions.contains(&a)))
             })
             .ok_or_else(|| RecordError::Missing(format!("{label} in {region}")))?;
-        let b = item.1.bounds(OUTSIDE);
+        let b = item.bounds(OUTSIDE);
         self.click_at((b.x + b.width / 2.0, b.y + b.height / 2.0))
     }
 
     fn named(&self, name: &str) -> Result<(f32, f32)> {
         self.s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .map(|n| {
                 let b = n.bounds(OUTSIDE);

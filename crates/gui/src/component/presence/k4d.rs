@@ -68,7 +68,10 @@ fn clearing_hidden_rows_uses_two_membership_lookups_per_row() {
 }
 
 fn shows(s: &Scenario, t: &str) -> bool {
-    crate::inspect::find_text(&s.last().nodes, t).is_some()
+    s.last()
+        .walk()
+        .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), t).is_some())
+        .is_some()
 }
 
 /// Let `time` pass and draw the frame of then (a wait alone draws none).

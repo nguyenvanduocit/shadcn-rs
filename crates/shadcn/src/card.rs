@@ -338,8 +338,7 @@ mod tests {
             let bounds = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some(name))
                     .expect("card part")
                     .bounds(gui::inspect::OUTSIDE)
@@ -386,8 +385,7 @@ mod tests {
         let desc = |s: &Scenario| {
             let node = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("card-description"))
                 .expect("description");
             (node.id, node.bounds(gui::inspect::OUTSIDE))
@@ -400,8 +398,7 @@ mod tests {
             assert_eq!(id, initial);
             let action = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("card-action"))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE));
             assert_eq!(action.is_some(), shown);
@@ -448,7 +445,7 @@ mod tests {
         });
         scene.settle()?;
         for source in ["Button words", "Badge words", "Nav words", "Title words", "Body words"] {
-            assert!(scene.last().nodes.iter().any(|n| matches!(&n.content,
+            assert!(scene.last().walk().any(|n| matches!(&n.content,
                 gui::layout::Content::Text { content, text, .. } if content.as_ref() == source && text.case == gui::style::TextCase::Upper
             )), "{source}");
         }
@@ -486,7 +483,7 @@ mod tests {
         for shown in [false, true, false, true] {
             scene.act("toggle footer", || visible.set(shown));
             scene.frame("footer visibility").expect("frame");
-            let node = |name| scene.last().nodes.iter().find(|n| n.name == Some(name));
+            let node = |name| scene.last().walk().find(|n| n.name == Some(name));
             assert_eq!(node("card-footer").is_some(), shown);
             let card = node("card").expect("card").bounds(gui::inspect::OUTSIDE);
             let last = node(if shown { "card-footer" } else { "card-content" })

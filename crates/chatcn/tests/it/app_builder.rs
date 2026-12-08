@@ -335,8 +335,7 @@ fn element_picker_outlines_what_is_in_the_chat_and_keeps_its_footprint() {
 /// The bounds of the `k`th node named `name`.
 fn nth(s: &gui::Scenario, name: &str, k: usize) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(k)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -345,7 +344,7 @@ fn nth(s: &gui::Scenario, name: &str, k: usize) -> gui::Bounds {
 
 /// The text the first field under a node named `name` holds.
 fn field_text(s: &gui::Scenario, name: &str) -> Option<String> {
-    let nodes = &s.last().nodes;
+    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
     let root = nodes.iter().position(|n| n.name == Some(name))?;
     nodes.iter().enumerate().skip(root).find_map(|(i, n)| {
         let mut up = Some(i);
@@ -1011,8 +1010,7 @@ fn layers_panel_a_drag_in_a_scrolled_tree_drops_where_the_line_is() {
     // The first row whole in view, l<t>, dragged to just inside the top of the row five below it, l<t+5>.
     let first = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("layers-panel-row"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .filter(|b| b.y >= tree.y - 0.5)

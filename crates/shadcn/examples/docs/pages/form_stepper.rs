@@ -280,8 +280,7 @@ fn verdict_forms_stepper_labels_position_the_two_inputs() -> Result<(), Scenario
     let form = verdict_bounds(&scene, "StepperForm.vue")?;
     let [name, email]: [gui::Bounds; 2] = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| node.name == Some("input"))
         .map(|node| node.bounds(gui::inspect::OUTSIDE))
         .collect::<Vec<_>>()

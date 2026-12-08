@@ -357,7 +357,8 @@ fn every_attribute(p: Signal<u32>, bound: bool, refs: (NodeRef, NodeRef)) -> Ele
 /// screen reader is told.
 fn behaviours(s: &Scenario) -> Vec<(bool, bool, bool, bool, crate::element::Semantics)> {
     let f = s.last();
-    (0..f.nodes.len())
+    f.entries()
+        .map(|(i, _)| i)
         .filter_map(|i| f.behaviour(i))
         .map(|b| (b.disabled, b.inert, b.pass_through, b.tab_reversed, b.semantics.clone()))
         .collect()
@@ -598,7 +599,7 @@ fn a_bound_disabled_reaches_the_subtree() {
 
 /// Whether the last frame shows a node named `name`.
 fn shows(s: &Scenario, name: &str) -> bool {
-    s.last().nodes.iter().any(|n| n.name == Some(name))
+    s.last().walk().any(|n| n.name == Some(name))
 }
 
 /// Review r1 (Opus I1, Codex 1): a node its own bound `disabled` hides

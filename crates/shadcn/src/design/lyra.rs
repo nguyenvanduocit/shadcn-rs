@@ -538,8 +538,7 @@ mod tests {
             let node = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some(name))
                     .expect("mounted part")
             };
@@ -552,7 +551,12 @@ mod tests {
             let spinner = node("spinner");
             let slot = spinner
                 .parent
-                .and_then(|i| scene.last().nodes.get(i))
+                .and_then(|i| {
+                    scene
+                        .last()
+                        .walk()
+                        .find(|node| scene.last().index_of(node.id) == Some(i))
+                })
                 .expect("spinner slot");
             let slot = slot.bounds(gui::inspect::OUTSIDE);
             let spinner = spinner.bounds(gui::inspect::OUTSIDE);
@@ -590,12 +594,7 @@ mod tests {
         .expect("toggle scene");
         scene.settle().expect("Vega frame");
         let toggle = |s: &gui::Scenario| {
-            let node = s
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("toggle"))
-                .expect("toggle");
+            let node = s.last().walk().find(|n| n.name == Some("toggle")).expect("toggle");
             (node.id, node.bounds(gui::inspect::OUTSIDE).height)
         };
         let (id, height) = toggle(&scene);
@@ -610,8 +609,7 @@ mod tests {
         let glyph = |s: &gui::Scenario| {
             let node = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("small-glyph"))
                 .expect("small toggle glyph");
             (node.id, node.bounds(gui::inspect::OUTSIDE).width)

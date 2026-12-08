@@ -792,8 +792,7 @@ fn rest_blue() -> Color {
 fn red_and_blue(s: &mut Scenario, label: &str) -> (usize, usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == label))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .expect("the paragraph is a node");
@@ -910,7 +909,7 @@ fn runs_written_twice_before_each_paint_allocate_nothing() {
             lit.set(on);
             tree.layout(&el, 300.0, 200.0, &state, &mut motion, &mut ts);
         }
-        let runs = tree.frame().nodes.iter().find_map(|n| match &n.content {
+        let runs = tree.frame().walk().find_map(|n| match &n.content {
             Content::Text { runs, .. } if !runs.is_empty() => Some(std::rc::Rc::clone(runs)),
             _ => None,
         });
@@ -951,8 +950,7 @@ fn a_button_on_a_line_a_clamp_hides_is_not_painted_or_clicked() {
         s.settle().unwrap();
         let node = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "the button"))
             .cloned()
             .expect("the button's label is a node");
@@ -1124,8 +1122,7 @@ fn a_button_a_clamp_hides_and_shows_again_on_one_tree() {
     s.settle().unwrap();
     let label = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "the button"))
             .cloned()
             .expect("the button's label is a node")
@@ -1266,7 +1263,11 @@ fn hiding_the_focused_node_of_a_trapped_dialog_keeps_focus_inside() {
 fn region(s: &mut Scenario, layer: usize) -> gui::focus::FocusId {
     let f = s.last();
     let root = f.layers.get(layer).expect("the layer is open").root;
-    let id = f.nodes.get(root).expect("its root is a node").id;
+    let id = f
+        .walk()
+        .find(|n| f.index_of(n.id) == Some(root))
+        .expect("its root is a node")
+        .id;
     s.read(|| gui::FocusHandle::for_node(id).id())
 }
 
@@ -1693,7 +1694,15 @@ fn a_dialog_opened_from_a_dormant_node_sleeps_with_it() {
     s.act("sleep", || sleep.set(true));
     s.settle().unwrap();
     let root = s.last().layers.first().expect("the layer is laid out").root;
-    assert!(s.last().nodes[root].look.invisible, "its region is not shown");
+    assert!(
+        s.last()
+            .walk()
+            .find(|n| s.last().index_of(n.id) == Some(root))
+            .expect("frame node")
+            .look
+            .invisible,
+        "its region is not shown"
+    );
     assert_ne!(s.read(gui::focus::focused), Some(inside.id()), "nor holds focus");
     s.press(NamedKey::Enter, Modifiers::default());
     s.settle().unwrap();

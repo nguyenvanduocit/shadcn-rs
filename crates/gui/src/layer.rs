@@ -398,13 +398,11 @@ pub(crate) struct Stack {
     /// Per frame layer number, the node that owns it (`None` for the main
     /// tree, and for a subtree whose owner is not in the frame).
     pub(crate) owners: Vec<Option<usize>>,
-    /// The first node that takes input: every node before it is below the
-    /// top modal layer. 0 without one.
-    pub(crate) floor: usize,
+    /// The first layer that takes input. Zero when none is blocked.
+    pub(crate) floor_layer: usize,
     /// The entry of the top modal layer.
     pub(crate) modal: Option<usize>,
-    /// Which frame this was read from: its epoch and change count
-    /// ([`Changes::end`](crate::layout::Changes::end)).
+    /// Which frame this was read from and the last slot edit it saw.
     read: crate::layout::ReadAt,
 }
 
@@ -416,29 +414,37 @@ impl Stack {
     /// Rebuilt, the whole frame is read, into the same buffers, so a frame
     /// without layers costs no allocation.
     pub(crate) fn refresh(&mut self, frame: &Frame) {
-        match frame.changes.since(&mut self.read) {
+        use crate::layout::SlotChange;
+        match frame.slot_changes.since(&mut self.read) {
             crate::layout::Since::Logged(log) => {
                 if log.is_empty() {
                     return;
                 }
+                if log.iter().any(|edit| !matches!(edit, SlotChange::Changed { .. })) {
+                    self.read_all(frame);
+                    return;
+                }
                 for c in log {
-                    let Ok(i) = usize::try_from(c.index) else { continue };
+                    let Some(i) = frame.at_address(c.slot()) else { continue };
                     crate::interact::visited();
                     let now = self.entry_of(frame, i);
-                    match (self.entries.binary_search_by_key(&i, |e| e.node), now) {
-                        (Ok(at), Some(e)) => {
+                    match (self.entries.iter().position(|e| e.node == i), now) {
+                        (Some(at), Some(e)) => {
                             if let Some(slot) = self.entries.get_mut(at) {
                                 *slot = e;
                             }
                         }
-                        (Ok(at), None) => {
+                        (Some(at), None) => {
                             self.entries.remove(at);
                         }
-                        (Err(at), Some(e)) => self.entries.insert(at, e),
-                        (Err(_), None) => {}
+                        (None, Some(_)) => {
+                            self.read_all(frame);
+                            return;
+                        }
+                        (None, None) => {}
                     }
                 }
-                self.top(frame);
+                self.top();
             }
             crate::layout::Since::Rebuilt | crate::layout::Since::FellBehind => self.read_all(frame),
         }
@@ -447,35 +453,35 @@ impl Stack {
     /// Node `i`'s entry, if it is a layer shown.
     fn entry_of(&self, frame: &Frame, i: usize) -> Option<Entry> {
         let spec = shown_policy(frame, i)?;
-        let n = frame.nodes.get(i)?;
+        let n = frame.node(i)?;
+        let layer = frame.layer_number(n);
         Some(Entry {
             node: i,
-            layer: n.layer,
-            owner: self.owners.get(n.layer).copied().flatten(),
+            layer,
+            owner: self.owners.get(layer).copied().flatten(),
             spec: Rc::clone(spec),
         })
     }
 
     /// The top modal layer of the entries, and the floor below it.
-    fn top(&mut self, frame: &Frame) {
+    fn top(&mut self) {
         self.modal = self.entries.iter().rposition(|e| e.spec.modal);
-        self.floor = self
-            .modal
-            .and_then(|m| self.entries.get(m))
-            .map_or(0, |e| layer_start(frame, e.layer));
+        self.floor_layer = self.modal.and_then(|m| self.entries.get(m)).map_or(0, |e| e.layer);
     }
 
     /// Read every layer of `frame`.
     fn read_all(&mut self, frame: &Frame) {
         self.read_layers(frame);
         self.entries.clear();
-        for i in 0..frame.behaviour.len() {
-            crate::interact::visited();
-            if let Some(e) = self.entry_of(frame, i) {
-                self.entries.push(e);
+        if frame.has_layer_policies() {
+            for (i, _) in frame.published_policies() {
+                crate::interact::visited();
+                if let Some(e) = self.entry_of(frame, i) {
+                    self.entries.push(e);
+                }
             }
         }
-        self.top(frame);
+        self.top();
     }
 
     /// Read each layer's declarer.
@@ -492,8 +498,10 @@ impl Stack {
     }
 
     /// Whether node `i` is below the top modal layer.
-    pub(crate) fn blocked(&self, i: usize) -> bool {
-        i < self.floor
+    pub(crate) fn blocked(&self, frame: &Frame, i: usize) -> bool {
+        frame
+            .node(i)
+            .is_some_and(|node| frame.layer_number(node) < self.floor_layer)
     }
 
     /// The entries that take input (at or above the top modal), top first.
@@ -519,7 +527,7 @@ impl Stack {
     /// Whether node `i` is in the region of a layer whose nodes are no Tab
     /// stops ([`Layer::tab_stops`]).
     pub(crate) fn untabbable(&self, frame: &Frame, i: usize) -> bool {
-        let layer = frame.nodes.get(i).map_or(0, |n| n.layer);
+        let layer = frame.node(i).map_or(0, |n| frame.layer_number(n));
         self.entries
             .iter()
             .any(|e| e.spec.untabbable && e.layer == layer && within(frame, i, e.node))
@@ -538,7 +546,7 @@ impl Stack {
             if within(frame, i, e.node) || owner.is_some_and(|o| within(frame, i, o)) {
                 return true;
             }
-            let l = frame.nodes.get(i).map_or(0, |n| n.layer);
+            let l = frame.node(i).map_or(0, |n| frame.layer_number(n));
             // Outside its region in its own subtree (a dialog's overlay),
             // or in the main tree outside both: outside.
             if l == 0 || l == e.layer {
@@ -598,7 +606,7 @@ pub(crate) fn within(frame: &Frame, i: usize, ancestor: usize) -> bool {
 /// The first node of frame layer `layer`.
 pub(crate) fn layer_start(frame: &Frame, layer: usize) -> usize {
     match layer.checked_sub(1) {
-        None => 0,
-        Some(l) => frame.layers.get(l).map_or(frame.nodes.len(), |l| l.root),
+        None => frame.first_root().unwrap_or(usize::MAX),
+        Some(l) => frame.layers.get(l).map_or(usize::MAX, |l| l.root),
     }
 }

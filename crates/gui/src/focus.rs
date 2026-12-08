@@ -13,7 +13,7 @@ use std::rc::Rc;
 use crate::edit::TextEdit;
 use crate::engine::{Commit, Owned, OwnedSelector};
 use crate::geometry::{NodeId, NodePath, PathSeg};
-use crate::layer::{Entry, Layer, Stack, layer_start, within};
+use crate::layer::{Entry, Layer, Stack};
 use crate::layout::Frame;
 
 /// The focus handles made, numbered.
@@ -873,9 +873,13 @@ fn take_hand_on(frame: &Frame, stack: &Stack) -> bool {
     if focused_now() != Some(h.from) || node_of(frame, h.from).is_some() {
         return false;
     }
-    let inside = (0..frame.nodes.len())
-        .find(|&i| frame.behaviour(i).is_some_and(|b| b.semantics.node == Some(h.into)))
-        .and_then(|o| (o..=subtree_end(frame, o)).find(|&i| !stack.blocked(i) && tabbable(frame, stack, i)))
+    let inside = frame
+        .ref_index(h.into)
+        .and_then(|owner| {
+            frame
+                .subtree(owner)
+                .find_map(|(i, _)| (!stack.blocked(frame, i) && tabbable(frame, stack, i)).then_some(i))
+        })
         .and_then(|i| focus_at(frame, i));
     let Some(to) = inside.or(h.or.filter(|&id| node_of(frame, id).is_some())) else {
         return false;
@@ -1063,6 +1067,7 @@ pub enum Modality {
 struct Focusables {
     /// Physical nodes and parent indices at the last structural epoch.
     tree: Vec<(NodeId, Option<usize>)>,
+    tree_at: Vec<usize>,
     hidden: Vec<FocusId>,
     /// Scope regions on the published paths. Before replacing those paths,
     /// remember which scope held the opener, even if input moved focus and
@@ -1072,6 +1077,8 @@ struct Focusables {
     /// Each shown one's node, and where its chain starts and ends in
     /// `chains`.
     paths: Vec<(FocusId, NodeId, usize, usize)>,
+    /// The first shown target for each handle in the published frame.
+    targets: foldhash::HashMap<FocusId, usize>,
     /// The nodes from each shown one up, through layers, with their last
     /// steps: one buffer, no allocation per node.
     chains: Vec<(NodeId, PathSeg)>,
@@ -1095,7 +1102,7 @@ impl NavigationStart {
             Self::Gap { parent, previous } => {
                 if let Some(p) = frame.index_of(parent) {
                     let Some(left) = previous else { return Some(self) };
-                    if frame.index_of(left).and_then(|i| frame.nodes.get(i)?.parent) == Some(p) {
+                    if frame.index_of(left).and_then(|i| frame.node(i)?.parent) == Some(p) {
                         return Some(self);
                     }
                     left
@@ -1104,26 +1111,23 @@ impl NavigationStart {
                 }
             }
         };
-        let live: foldhash::HashMap<NodeId, usize> = frame.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
         let mut child = old.iter().position(|n| n.0 == lost)?;
         loop {
             let parent = old.get(child)?.1?;
             let id = old.get(parent)?.0;
-            if let Some(&p) = live.get(&id) {
+            if let Some(p) = frame.index_of(id) {
                 let surviving = |&(node, owner): &(NodeId, Option<usize>)| {
-                    let &i = live.get(&node)?;
-                    (owner == Some(parent) && frame.nodes.get(i)?.parent == Some(p)).then_some(i)
+                    let i = frame.index_of(node)?;
+                    (owner == Some(parent) && frame.node(i)?.parent == Some(p)).then_some(i)
                 };
                 let earlier = old.get(parent..child)?.iter().rev().find_map(surviving);
                 let previous = earlier.or_else(|| {
                     let next = old.get(child.saturating_add(1)..)?.iter().find_map(surviving)?;
-                    frame
-                        .ancestors(next.checked_sub(1)?)
-                        .find(|&i| frame.nodes.get(i).is_some_and(|n| n.parent == Some(p)))
+                    frame.previous_sibling_of(next)
                 });
                 return Some(Self::Gap {
                     parent: id,
-                    previous: previous.and_then(|i| frame.nodes.get(i).map(|n| n.id)),
+                    previous: previous.and_then(|i| frame.node(i).map(|n| n.id)),
                 });
             }
             child = parent;
@@ -1154,7 +1158,7 @@ impl Focusables {
 /// against the frame as it is now. A frame already taken (focus alone
 /// moved since) is not read again.
 pub(crate) fn publish(frame: &Frame) {
-    let key = (frame.epoch(), frame.changes.end());
+    let key = (frame.epoch(), frame.slot_changes.end());
     if window_focus(|w| w.is_some_and(|w| w.focusables.of == Some(key))) {
         return;
     }
@@ -1173,36 +1177,49 @@ pub(crate) fn publish(frame: &Frame) {
         let Some(f) = Rc::get_mut(&mut w.focusables) else {
             return;
         };
-        if f.of.is_none_or(|old| old.0 != key.0) {
+        let new_order = f.of.is_none_or(|old| old.0 != key.0);
+        if new_order {
             f.tree.clear();
-            f.tree.extend(frame.nodes.iter().map(|n| (n.id, n.parent)));
+            f.tree_at.resize(frame.capacity_used(), usize::MAX);
         }
         f.of = Some(key);
         f.prior_scope = prior_scope;
         f.scopes.clear();
         f.hidden.clear();
         f.paths.clear();
+        f.targets.clear();
         f.chains.clear();
-        for (i, node) in frame.nodes.iter().enumerate() {
-            let Some(b) = frame.behaviour(i) else { continue };
+        frame.visit_publication(|i, node| {
+            if new_order {
+                let parent = node
+                    .parent
+                    .and_then(|p| f.tree_at.get(p).copied())
+                    .filter(|&p| p != usize::MAX);
+                if let Some(at) = f.tree_at.get_mut(i) {
+                    *at = f.tree.len();
+                }
+                f.tree.push((node.id, parent));
+            }
+            let Some(b) = frame.behaviour(i) else { return };
             if b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some()) {
                 f.scopes.push(node.id);
             }
             let Some(id) = b.focus.map(FocusHandle::id) else {
-                continue;
+                return;
             };
             if frame.shown(i) {
+                f.targets.entry(id).or_insert(i);
                 if held == Some(id) {
                     w.start = Some(NavigationStart::Node(node.id));
                 }
                 let start = f.chains.len();
                 f.chains
-                    .extend(frame.above(i).filter_map(|k| frame.nodes.get(k).map(|n| (n.id, n.seg))));
+                    .extend(frame.above(i).filter_map(|k| frame.node(k).map(|n| (n.id, n.seg))));
                 f.paths.push((id, node.id, start, f.chains.len()));
             } else {
                 f.hidden.push(id);
             }
-        }
+        });
     });
 }
 
@@ -1330,7 +1347,16 @@ impl Default for FocusScope {
 /// The frame node holding focus `id`: one not shown ([`Frame::shown`])
 /// holds none, as one not laid out holds none.
 pub(crate) fn node_of(frame: &Frame, id: FocusId) -> Option<usize> {
-    (0..frame.nodes.len()).find(|&i| frame.shown(i) && focus_at(frame, i) == Some(id))
+    let frame_version = (frame.epoch(), frame.slot_changes.end());
+    let cached = window_focus(|window| {
+        let focusables = &window?.focusables;
+        (focusables.of == Some(frame_version)).then(|| focusables.targets.get(&id).copied())
+    });
+    cached.unwrap_or_else(|| {
+        frame
+            .entries()
+            .find_map(|(i, _)| (frame.shown(i) && focus_at(frame, i) == Some(id)).then_some(i))
+    })
 }
 
 /// The focus id of node `i`, if it is focusable.
@@ -1362,7 +1388,7 @@ fn is_tab_stop(frame: &Frame, i: usize, untabbable: impl FnOnce() -> bool) -> bo
 /// subtree right after its owner's subtree (where it is declared, not at
 /// the end of the page as a portal puts it).
 pub(crate) fn tab_order(frame: &Frame, stack: &Stack) -> Vec<usize> {
-    tab_order_in(frame, stack, stack.floor..frame.nodes.len())
+    tab_order_in(frame, stack, stack.floor_layer..frame.layers.len().saturating_add(1))
 }
 
 /// A connected set of declaration edges. Its head is the only layer in
@@ -1409,7 +1435,7 @@ fn join_declarer(groups: &mut [TabGroup], layer: usize, owner: usize) -> Option<
 /// edge as it appears, so later cycles can cross an entire fallback chain
 /// without walking its layers again. All state belongs to this Tab walk.
 fn break_tab_cycles(frame: &Frame, targets: &mut [Option<usize>]) -> Option<()> {
-    let layer_of = |node: Option<usize>| node.and_then(|i| frame.nodes.get(i)).map_or(0, |n| n.layer);
+    let layer_of = |node: Option<usize>| node.and_then(|i| frame.node(i)).map_or(0, |n| frame.layer_number(n));
     let owner_layer = |l: usize| Some(layer_of(frame.layers.get(l.checked_sub(1)?)?.owner));
     let mut groups: Vec<_> = (0..targets.len())
         .map(|i| TabGroup {
@@ -1461,7 +1487,7 @@ fn break_tab_cycles(frame: &Frame, targets: &mut [Option<usize>]) -> Option<()> 
 fn declaration_ranges(frame: &Frame) -> Vec<std::ops::Range<usize>> {
     let count = frame.layers.len().saturating_add(1);
     let mut sizes = vec![1usize; count];
-    let owner = |l: &crate::layout::Layer| l.owner.and_then(|i| frame.nodes.get(i)).map_or(0, |n| n.layer);
+    let owner = |l: &crate::layout::Layer| l.owner.and_then(|i| frame.node(i)).map_or(0, |n| frame.layer_number(n));
     for (i, layer) in frame.layers.iter().enumerate().rev() {
         crate::interact::visited();
         let size = sizes.get(i.saturating_add(1)).copied().unwrap_or_default();
@@ -1531,20 +1557,23 @@ fn tab_order_from(
         crate::interact::visited();
         let own = k.saturating_add(1);
         let invoker = layer.tab_after.and_then(|name| frame.ref_index(name)).filter(|&i| {
-            let Some(n) = frame.nodes.get(i) else { return false };
-            if i < stack.floor || n.layer == own {
+            let Some(n) = frame.node(i) else { return false };
+            let at = frame.layer_number(n);
+            if at < stack.floor_layer || at == own {
                 return false;
             }
-            if n.layer < own {
+            if at < own {
                 return true;
             }
             let ranges = ranges.get_or_insert_with(|| declaration_ranges(frame));
             !ranges
                 .get(own)
-                .zip(ranges.get(n.layer))
+                .zip(ranges.get(at))
                 .is_some_and(|(ancestor, child)| ancestor.contains(&child.start))
         });
-        forward |= invoker.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.layer > own);
+        forward |= invoker
+            .and_then(|i| frame.node(i))
+            .is_some_and(|n| frame.layer_number(n) > own);
         targets.push(invoker);
     }
     if forward && break_tab_cycles(frame, &mut targets).is_none() {
@@ -1552,10 +1581,10 @@ fn tab_order_from(
         targets.fill(None);
     }
 
-    let page = frame.nodes.len();
+    let page = frame.capacity_used();
     let missing = page.saturating_add(1);
     let mut links = vec![TabLinks::default(); missing.saturating_add(usize::from(gap.is_some()))];
-    for (i, node) in frame.nodes.iter().enumerate() {
+    for (i, node) in frame.entries() {
         crate::interact::visited();
         // Untabbability follows the physical region and ends at layer boundaries.
         let blocked = node.parent.and_then(|p| links.get(p)).is_some_and(|p| p.untabbable)
@@ -1566,7 +1595,7 @@ fn tab_order_from(
         if let Some(parent) = node.parent {
             let reversed = frame.behaviour(parent).is_some_and(|b| b.tab_reversed);
             attach_tab_child(&mut links, parent, i, reversed);
-        } else if node.layer == 0 {
+        } else if node.layer_root.is_none() {
             attach_tab_child(&mut links, page, i, false);
         }
         // Insert the lost child's position while linking physical children,
@@ -1590,9 +1619,10 @@ fn tab_order_from(
     while let Some(i) = at {
         crate::interact::visited();
         let Some(node) = links.get(i) else { break };
-        if i == missing || live.contains(&i) && is_tab_stop(frame, i, || node.untabbable) {
+        let in_live_layer = frame.node(i).is_some_and(|n| live.contains(&frame.layer_number(n)));
+        if i == missing || in_live_layer && is_tab_stop(frame, i, || node.untabbable) {
             out.push(i);
-        } else if live.contains(&i) && Some(i) == marker {
+        } else if in_live_layer && Some(i) == marker {
             out.push(missing);
         }
         if let Some(child) = node.first {
@@ -1603,20 +1633,6 @@ fn tab_order_from(
         }
     }
     out
-}
-
-/// The last node of node `o`'s subtree (its layer's nodes are in depth-first order).
-fn subtree_end(frame: &Frame, o: usize) -> usize {
-    let layer = frame.nodes.get(o).map_or(0, |n| n.layer);
-    let mut end = o;
-    while frame
-        .nodes
-        .get(end.saturating_add(1))
-        .is_some_and(|n| n.layer == layer && within(frame, end.saturating_add(1), o))
-    {
-        end = end.saturating_add(1);
-    }
-    end
 }
 
 /// The focus without subscribing to it.
@@ -1734,11 +1750,11 @@ impl FocusManager {
     pub(crate) fn settle(&mut self, frame: &Frame, stack: &Stack) -> Settled {
         let before = focused_now();
         let handed = take_hand_on(frame, stack);
-        let key = (frame.epoch(), frame.changes.end());
+        let key = (frame.epoch(), frame.slot_changes.end());
         if !handed && self.settled == Some((key, before)) {
             return Settled::default();
         }
-        let path = |i: usize| frame.nodes.get(i).map(|n| n.id);
+        let path = |i: usize| frame.node(i).map(|n| n.id);
         let now = || {
             stack
                 .entries
@@ -1778,7 +1794,7 @@ impl FocusManager {
             // the scope, or nowhere a reader can be. Focus moved elsewhere
             // or dropped (a press on nothing focusable) since: kept.
             let f = focused_now();
-            let gone = f.is_some_and(|id| node_of(frame, id).is_none_or(|i| stack.blocked(i)));
+            let gone = f.is_some_and(|id| node_of(frame, id).is_none_or(|i| stack.blocked(frame, i)));
             if !gone {
                 continue;
             }
@@ -1788,7 +1804,7 @@ impl FocusManager {
                 set_focus(None, false);
                 continue;
             }
-            let live = |id: &FocusId| node_of(frame, *id).is_some_and(|i| !stack.blocked(i));
+            let live = |id: &FocusId| node_of(frame, *id).is_some_and(|i| !stack.blocked(frame, i));
             let to = c
                 .targets()
                 .find(live)
@@ -1830,8 +1846,8 @@ impl FocusManager {
                     let next =
                         now().find(|(other, path)| other.layer > e.layer && !self.open.iter().any(|o| o.path == *path));
                     if let Some((other, _)) = next {
-                        let floor = stack.floor.min(layer_start(frame, e.layer));
-                        first_in_range(frame, stack, e, floor..layer_start(frame, other.layer))
+                        let floor = stack.floor_layer.min(e.layer);
+                        first_in_range(frame, stack, e, floor..other.layer)
                     } else {
                         first_in(frame, stack, e)
                     }
@@ -1933,7 +1949,7 @@ impl FocusManager {
     /// it is not a primary press outside a modal layer: its scope gives no
     /// focus back as it closes (ADR-0024).
     pub(crate) fn pressed_outside(&mut self, frame: &Frame, i: usize) {
-        let Some(p) = frame.nodes.get(i).map(|n| n.id) else {
+        let Some(p) = frame.node(i).map(|n| n.id) else {
             return;
         };
         if let Some(o) = self.open.iter_mut().find(|o| o.path == p) {
@@ -1958,11 +1974,17 @@ impl FocusManager {
             ),
             _ => (None, None),
         };
-        let missing = frame.nodes.len().saturating_add(1);
+        let missing = frame.capacity_used().saturating_add(1);
         let order = if current.is_some() || (marker.is_none() && gap.is_none()) {
             tab_order(frame, stack)
         } else {
-            tab_order_from(frame, stack, stack.floor..frame.nodes.len(), marker, gap)
+            tab_order_from(
+                frame,
+                stack,
+                stack.floor_layer..frame.layers.len().saturating_add(1),
+                marker,
+                gap,
+            )
         };
         let current = if order.contains(&missing) {
             Some(missing)
@@ -2017,7 +2039,7 @@ impl FocusManager {
 
 /// The first Tab stop inside `e`; with none, its region.
 fn first_in(frame: &Frame, stack: &Stack, e: &Entry) -> Option<FocusId> {
-    first_in_range(frame, stack, e, stack.floor..frame.nodes.len())
+    first_in_range(frame, stack, e, stack.floor_layer..frame.layers.len().saturating_add(1))
 }
 
 fn first_in_range(frame: &Frame, stack: &Stack, e: &Entry, live: std::ops::Range<usize>) -> Option<FocusId> {
@@ -2033,11 +2055,12 @@ fn first_in_range(frame: &Frame, stack: &Stack, e: &Entry, live: std::ops::Range
 /// ancestor.
 fn near_owner(frame: &Frame, stack: &Stack, owner: NodeId) -> Option<FocusId> {
     let o = frame.index_of(owner)?;
-    if stack.blocked(o) {
+    if stack.blocked(frame, o) {
         return None;
     }
-    (o..=subtree_end(frame, o))
-        .find_map(|i| focus_at(frame, i))
+    frame
+        .subtree(o)
+        .find_map(|(i, _)| focus_at(frame, i))
         .or_else(|| frame.ancestors(o).find_map(|i| focus_at(frame, i)))
 }
 
@@ -2123,7 +2146,7 @@ mod tests {
             });
             let mut frame = Frame::default();
             for _ in 0..2 {
-                frame.changes.rebuilt(0);
+                frame.changed_order();
                 publish(&frame);
                 assert_eq!(
                     window_focus(|w| w.and_then(|w| w.focusables.prior_scope)),

@@ -456,8 +456,7 @@ fn demos() -> gui::Div {
 /// `dy` down.
 fn nth_named(s: &Shot, name: &str, n: usize, dy: f32) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| node.name == Some(name))
         .nth(n)
         .map(|node| {

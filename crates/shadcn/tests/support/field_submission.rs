@@ -75,8 +75,7 @@ fn field_replays_a_form_submission() {
     let control = |name| {
         let bounds = reference
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|node| node.name == Some(name))
             .expect("worked form control")
             .bounds(gui::inspect::OUTSIDE);

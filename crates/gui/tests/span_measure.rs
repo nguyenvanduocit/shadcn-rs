@@ -46,8 +46,8 @@ fn gui_span_measure() -> Result<(), ScenarioError> {
             1.0,
         )?;
         let initial = s.frame("mount")?;
-        let nodes = s.last().nodes.len();
-        let ids: Vec<_> = s.last().nodes.iter().map(|n| n.id).collect();
+        let nodes = s.last().walk().len();
+        let ids: Vec<_> = s.last().walk().map(|n| n.id).collect();
         if tokens > 0 {
             assert_eq!(nodes, 2);
             assert_eq!(initial.bindings, 0);
@@ -55,8 +55,7 @@ fn gui_span_measure() -> Result<(), ScenarioError> {
         } else {
             assert_eq!(
                 s.last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .filter(|n| matches!(n.seg, PathSeg::SpanIndex(_) | PathSeg::SpanKey(_)))
                     .count(),
                 links + sentences
@@ -68,7 +67,7 @@ fn gui_span_measure() -> Result<(), ScenarioError> {
         assert!(report.setups.is_empty());
         assert_eq!(report.layout.misses, 0);
         assert_eq!(report.bindings, u64::from(tokens == 0));
-        assert!(s.last().nodes.iter().map(|n| n.id).eq(ids));
+        assert!(s.last().walk().map(|n| n.id).eq(ids));
         println!(
             "GUI-SPAN-MEASURE {case}: setups 0 unmounts 0 bindings {} layout_misses {} nodes {nodes}",
             report.bindings, report.layout.misses

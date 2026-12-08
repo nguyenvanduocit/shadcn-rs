@@ -31,8 +31,7 @@ fn a_scheme_switch_and_submenu_keep_the_parent_rows_mounted() -> Result<(), gui:
     let parent = |s: &Scenario| {
         let node = |name| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some(name))
                 .expect("mounted menu part")
         };

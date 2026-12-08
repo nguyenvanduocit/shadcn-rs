@@ -77,7 +77,12 @@ fn roved(i: usize, handles: &Rc<Vec<FocusHandle>>, look: crate::Interaction, run
 /// Which nodes show their hint.
 fn hinted(s: &Scenario, n: usize) -> Vec<bool> {
     (0..n)
-        .map(|i| crate::inspect::find_text(&s.last().nodes, HINTS[i]).is_some())
+        .map(|i| {
+            s.last()
+                .walk()
+                .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), HINTS[i]).is_some())
+                .is_some()
+        })
         .collect()
 }
 
@@ -86,8 +91,7 @@ fn shown(s: &Scenario, n: usize) -> Vec<Option<bool>> {
     (0..n)
         .map(|i| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|f| f.name == Some(NAMES[i]))
                 .map(|f| f.look.background == Some(ON))
         })
@@ -617,7 +621,12 @@ fn a_show_reading_focus_visible_follows_a_click_then_arrow_down() {
     assert_eq!(s.read(focused_now), Some(handles[0].id()));
     let hints = |s: &Scenario| -> Vec<bool> {
         (0..ROWS)
-            .map(|i| crate::inspect::find_text(&s.last().nodes, NAMES[i + 6]).is_some())
+            .map(|i| {
+                s.last()
+                    .walk()
+                    .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), NAMES[i + 6]).is_some())
+                    .is_some()
+            })
             .collect()
     };
     assert_eq!(hints(&s), [false; ROWS], "a click shows no ring");

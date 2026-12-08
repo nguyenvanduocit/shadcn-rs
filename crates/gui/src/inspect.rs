@@ -296,10 +296,10 @@ pub fn diff(before: &[FrameNode], after: &[FrameNode]) -> LayoutDiff {
     // moved to another parent is another node, so they had the same one
     // before), in the order
     // they are now, against the order they were in.
-    let mut siblings: HashMap<(usize, Option<NodeId>), Vec<usize>> = HashMap::new();
+    let mut siblings: HashMap<(Option<crate::layout::Slot>, Option<NodeId>), Vec<usize>> = HashMap::new();
     for (k, &(_, now, _)) in stayed.iter().enumerate() {
         let parent = now.parent.and_then(|p| after.get(p)).map(|p| p.id);
-        siblings.entry((now.layer, parent)).or_default().push(k);
+        siblings.entry((now.layer_root, parent)).or_default().push(k);
     }
     let mut moved_among = Vec::new();
     for group in siblings.into_values() {
@@ -340,6 +340,23 @@ pub fn diff(before: &[FrameNode], after: &[FrameNode]) -> LayoutDiff {
     LayoutDiff {
         changes,
         nodes: after.len(),
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn cold_diff(before: &crate::layout::Frame, after: &crate::layout::Frame) -> LayoutDiff {
+    if before.len() == after.len()
+        && before
+            .walk()
+            .zip(after.walk())
+            .all(|(was, now)| was.id == now.id && updated(was, now).is_none())
+    {
+        LayoutDiff {
+            nodes: after.len(),
+            ..LayoutDiff::default()
+        }
+    } else {
+        diff(&before.snapshot(), &after.snapshot())
     }
 }
 
@@ -395,47 +412,76 @@ fn increasing_run(seq: &[(usize, bool)]) -> HashSet<usize> {
     run
 }
 
-/// The changes of the nodes a frame's passes wrote in place (`log`), the
-/// first entry of a node giving its box before, pushed onto `out`; nodes
-/// from `limit` on were rebuilt since and are compared whole. `scratch`
-/// is kept by the caller, so a frame allocates nothing to say so.
-pub(crate) fn logged(
+/// Fold a publication's edits by generation while keeping each entry's
+/// first old box. A node mounted and removed between reports is absent.
+pub(crate) fn reported_slots(
     frame: &crate::layout::Frame,
-    log: &[crate::layout::Changed],
-    limit: usize,
-    scratch: &mut Vec<(u32, usize, Bounds, bool)>,
+    log: &[crate::layout::SlotChange],
+    scratch: &mut Vec<(crate::layout::Slot, usize)>,
     out: &mut Vec<NodeChange>,
 ) {
+    use crate::layout::SlotChange;
     scratch.clear();
-    scratch.extend(
-        log.iter()
-            .enumerate()
-            .filter(|(_, c)| usize::try_from(c.index).unwrap_or(usize::MAX) < limit)
-            .map(|(at, c)| (c.index, at, c.before, c.repainted)),
-    );
-    // By node, each node's entries in the order written: its first holds its box before.
-    scratch.sort_unstable_by_key(|&(i, at, _, _)| (i, at));
-    let mut k = 0;
-    while let Some(&(i, _, before, first)) = scratch.get(k) {
-        let mut repainted = first;
-        k = k.saturating_add(1);
-        while let Some(&(j, _, _, r)) = scratch.get(k).filter(|e| e.0 == i) {
-            debug_assert_eq!(j, i);
-            repainted |= r;
-            k = k.saturating_add(1);
+    scratch.extend(log.iter().enumerate().map(|(at, entry)| (entry.slot(), at)));
+    scratch.sort_unstable();
+    for group in scratch.chunk_by(|a, b| a.0 == b.0) {
+        let Some(&(slot, _)) = group.first() else { continue };
+        let mut added = false;
+        let mut reordered = false;
+        let mut repaint = false;
+        let mut before = None;
+        let mut removed = None;
+        for &(_, at) in group {
+            match log.get(at) {
+                Some(SlotChange::Inserted(_)) => added = true,
+                Some(SlotChange::Moved { .. }) => reordered = true,
+                Some(SlotChange::Changed {
+                    before: old, repainted, ..
+                }) => {
+                    before.get_or_insert(*old);
+                    repaint |= repainted;
+                }
+                Some(SlotChange::Removed {
+                    id,
+                    before: old,
+                    what: Some(what),
+                    ..
+                }) => {
+                    removed = Some((*id, *what, *before.get_or_insert(*old)));
+                }
+                _ => {}
+            }
         }
-        let Some(now) = usize::try_from(i).ok().and_then(|i| frame.nodes.get(i)) else {
+        if let Some((id, what, before)) = removed {
+            if !added {
+                out.push(NodeChange {
+                    id,
+                    what,
+                    change: Change::Removed { before },
+                });
+            }
+            continue;
+        }
+        let Some(node) = frame.at_address(slot).and_then(|i| frame.node(i)) else {
             continue;
         };
-        if repainted || moved(&now.bounds(SIGHT), &before) || resized(&now.bounds(SIGHT), &before) {
+        let after = node.bounds(SIGHT);
+        let change = if added {
+            Some(Change::Added { after })
+        } else if let Some(before) = before.filter(|b| repaint || moved(&after, b) || resized(&after, b)) {
+            Some(Change::Updated {
+                before,
+                after,
+                repainted: repaint,
+            })
+        } else {
+            reordered.then_some(Change::Reordered { at: after })
+        };
+        if let Some(change) = change {
             out.push(NodeChange {
-                id: now.id,
-                what: What::of(now),
-                change: Change::Updated {
-                    before,
-                    after: now.bounds(SIGHT),
-                    repainted,
-                },
+                id: node.id,
+                what: What::of(node),
+                change,
             });
         }
     }
@@ -587,6 +633,7 @@ pub fn dump(nodes: &[FrameNode]) -> String {
     // A node's path is derived from its parent's (ADR-0026: paths are not
     // stored); a parent comes before its children in tree order.
     let mut paths: Vec<(usize, String)> = Vec::with_capacity(nodes.len());
+    let mut layers = HashMap::new();
     for r in nodes {
         let seg = NodePath::new(vec![r.seg].into()).to_string();
         let (depth, path) = match r.parent.and_then(|p| paths.get(p)) {
@@ -598,11 +645,11 @@ pub fn dump(nodes: &[FrameNode]) -> String {
             Content::Text { text, .. } => format!("  {}px w{} {}", text.size, text.weight, text.color),
             _ => String::new(),
         };
-        let layer = if r.layer > 0 {
-            format!(" layer {}", r.layer)
-        } else {
-            String::new()
-        };
+        let number = layers.len().saturating_add(1);
+        let layer = r.layer_root.map_or_else(String::new, |root| {
+            let at = layers.entry(root).or_insert(number);
+            format!(" layer {at}")
+        });
         out.push_str(&format!(
             "{indent}{:<12} {} {}{detail}{layer}\n",
             path,
@@ -619,7 +666,11 @@ pub fn dump(nodes: &[FrameNode]) -> String {
 /// but not painted, as a closed select's options) shows nothing.
 #[must_use]
 pub fn find_text<'a>(nodes: &'a [FrameNode], text: &str) -> Option<&'a FrameNode> {
-    nodes.iter().filter(|r| !r.look.invisible).find(|r| match &r.content {
+    find_text_in(nodes.iter(), text)
+}
+
+pub(crate) fn find_text_in<'a>(nodes: impl Iterator<Item = &'a FrameNode>, text: &str) -> Option<&'a FrameNode> {
+    nodes.filter(|r| !r.look.invisible).find(|r| match &r.content {
         Content::Text { content, .. } => **content == *text,
         Content::Input { edit, placeholder, .. } => {
             *edit.text == *text || (edit.text.is_empty() && placeholder == text)
@@ -1120,8 +1171,7 @@ mod tests {
                     &mut crate::motion::Motion::default(),
                     &mut ts,
                 )
-                .nodes
-                .clone()
+                .snapshot()
         })
     }
 

@@ -474,7 +474,22 @@ fn laid_out_in(dir: &Path, name: &str, ts: &mut TextSystem) -> Vec<FrameNode> {
     let source = std::fs::read_to_string(dir.join(format!("{name}.html"))).expect("a fixture");
     let doc = roxmltree::Document::parse(&source).unwrap_or_else(|e| panic!("{name}.html: {e}"));
     let root = div().child(build(doc.root_element())).into_element();
-    layout(&root, WIDTH, HEIGHT, &UiState::default(), &mut Motion::default(), ts).nodes
+    let frame = layout(&root, WIDTH, HEIGHT, &UiState::default(), &mut Motion::default(), ts);
+    let mut positions = std::collections::HashMap::new();
+    frame
+        .walk()
+        .cloned()
+        .enumerate()
+        .map(|(i, mut node)| {
+            // The fixture's slice readers use positions in this projection.
+            node.parent = node.parent.and_then(|parent| positions.get(&parent).copied());
+            node.clipper = node.clipper.and_then(|clipper| positions.get(&clipper).copied());
+            if let Some(address) = frame.index_of(node.id) {
+                positions.insert(address, i);
+            }
+            node
+        })
+        .collect()
 }
 
 /// Lay fixture `name` out; where it differs from Chrome, node by node:

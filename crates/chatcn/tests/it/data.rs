@@ -877,7 +877,7 @@ fn heatmap_chart_draws_a_large_grid_as_one_chunk_without_a_node_per_cell() {
     };
     let s = mount_sized(900, 700, move || heatmap_chart(big()));
     assert_eq!(count(&s, "heatmap-chart-value"), 0);
-    assert!(s.last().nodes.len() < 2_000, "{} nodes", s.last().nodes.len());
+    assert!(s.last().walk().len() < 2_000, "{} nodes", s.last().walk().len());
 }
 
 // ---- Treemap chart ----
@@ -984,8 +984,7 @@ fn cohort_table_switches_to_people() {
     assert!(shows(&s, "50%"));
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("cohort-table-metric"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1017,8 +1016,7 @@ fn funnel_chart_marks_the_biggest_drop() {
     let mut s = mount_sized(800, 600, move || funnel_chart(funnel()));
     let drops: Vec<String> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("funnel-chart-drop"))
         .count()
         .to_string()

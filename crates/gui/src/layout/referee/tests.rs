@@ -19,6 +19,9 @@ use crate::testing::Rng;
 use crate::text::TextSystem;
 use crate::{Animation, Element};
 
+#[path = "frame_slot.rs"]
+mod frame_slot;
+
 #[test]
 fn mounting_120_nested_boxes_fits_the_main_thread_stack() {
     std::thread::Builder::new()
@@ -36,7 +39,7 @@ fn mounting_120_nested_boxes_fits_the_main_thread_stack() {
                 &mut Motion::default(),
                 &mut TextSystem::new(),
             );
-            assert_eq!(frame.nodes.len(), 121);
+            assert_eq!(frame.len(), 121);
         })
         .expect("spawn layout on the main-thread stack budget")
         .join()
@@ -568,6 +571,7 @@ fn said(p: &(dyn std::any::Any + Send)) -> String {
 /// edits that led to it.
 fn generate(seed: u64, steps: usize) {
     generate_with(seed, steps, crate::layout::Faults::default());
+    frame_slot::slot_edits(seed, steps);
     tracked_edits(seed, steps, false);
     policy_edits(seed, steps, false);
     crate::value::rebind_panic_tests::rebind_edits(seed, steps);
@@ -849,7 +853,8 @@ fn deferred_siblings_after_each_keep_their_static_places() {
         let frame = tree.layout(&el, 300.0, 200.0, &UiState::default(), &mut motion, &mut text);
         let ids = refs.map(|reference| {
             let index = frame.ref_index(reference).expect("declaring node is visible");
-            (frame.nodes[index].seg, frame.nodes[index].id)
+            let node = frame.node(index).expect("laid-out node");
+            (node.seg, node.id)
         });
         assert_eq!(ids[0].0, crate::geometry::PathSeg::Index(2));
         assert_eq!(ids[1].0, crate::geometry::PathSeg::Index(4));
@@ -927,7 +932,7 @@ fn judge(t: &mut LayoutTree, m: &mut Motion, ts: &mut TextSystem, r: &mut Refere
 }
 
 fn named(f: &Frame, name: &str) -> Option<NodeId> {
-    f.nodes.iter().find(|n| n.name == Some(name)).map(|n| n.id)
+    f.walk().find(|n| n.name == Some(name)).map(|n| n.id)
 }
 
 /// H1: a node under a hidden ancestor whose binding panics as it is

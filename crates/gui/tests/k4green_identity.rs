@@ -17,8 +17,7 @@ use gui::{Signal, div, text};
 #[expect(clippy::expect_used, reason = "a missing named fixture node fails the scenario")]
 fn x(s: &Scenario, name: &str) -> f32 {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .expect("named fixture node")
         .bounds(gui::inspect::OUTSIDE)
@@ -110,7 +109,7 @@ fn switching_only_the_alignment_reference_schedules_a_frame() {
 }
 
 fn id_of(s: &Scenario, name: &str) -> Option<NodeId> {
-    s.last().nodes.iter().find(|n| n.name == Some(name)).map(|n| n.id)
+    s.last().walk().find(|n| n.name == Some(name)).map(|n| n.id)
 }
 
 fn alignment(part: NodeRef, anchor_part: NodeRef) -> Positioning {
@@ -341,8 +340,7 @@ fn open_layer_drops_removed_alignment_anchor_even_when_its_key_returns() {
         s.settle().expect("frame");
         let x = |name| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some(name))
                 .expect("placed")
                 .bounds(gui::inspect::OUTSIDE)

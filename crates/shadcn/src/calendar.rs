@@ -125,12 +125,7 @@ mod cell_size_tests {
                 1.0,
             )?;
             let cell = |s: &gui::Scenario| {
-                let node = s
-                    .last()
-                    .nodes
-                    .iter()
-                    .find(|n| n.name == Some(node_name))
-                    .expect(node_name);
+                let node = s.last().walk().find(|n| n.name == Some(node_name)).expect(node_name);
                 (node.id, node.bounds(gui::inspect::OUTSIDE).width)
             };
             scene.act("Nova", || crate::use_design().set(crate::design::NOVA));

@@ -241,8 +241,7 @@ mod tests {
     fn node<'a>(scene: &'a Scenario, name: &str) -> &'a gui::layout::FrameNode {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .expect("mounted accordion part")
     }
@@ -319,20 +318,14 @@ mod tests {
             assert_eq!(body.bounds(OUTSIDE).x - control.bounds(OUTSIDE).x, padding);
             let text = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == "Details"))
                 .expect("open panel text");
             assert_eq!(
                 body.bounds(OUTSIDE).bottom() - text.bounds(OUTSIDE).bottom(),
                 padding + 3.0
             );
-            let rows: Vec<_> = s
-                .last()
-                .nodes
-                .iter()
-                .filter(|n| n.name == Some("accordion-item"))
-                .collect();
+            let rows: Vec<_> = s.last().walk().filter(|n| n.name == Some("accordion-item")).collect();
             assert!(rows[0].clipper.is_some());
             assert_eq!(rows[0].look.background, Some(use_theme().ink(open)));
             assert_eq!(rows[1].look.background, None);

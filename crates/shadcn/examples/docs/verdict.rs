@@ -118,8 +118,7 @@ pub const SPECIMEN_WIDTH: f32 = 768.0;
 /// The demos on the page's first frame: nodes named after a shadcn-vue demo file.
 pub fn specimens(frame: &Frame) -> Vec<(&'static str, Bounds)> {
     frame
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| {
             n.name
                 .filter(|name| name.ends_with(".vue"))
@@ -185,8 +184,7 @@ fn capture(
     let s = capture(PROBE)?;
     let bottom = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .map(|n| n.bounds(gui::inspect::OUTSIDE).bottom())
         .fold(0.0_f32, f32::max);
     // The page's own padding below the last demo.

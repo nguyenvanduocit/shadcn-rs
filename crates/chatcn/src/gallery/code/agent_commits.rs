@@ -170,8 +170,7 @@ pub fn script(s: &mut Scenario) -> Result<(), ScenarioError> {
     // The fifth from the top, "Store invoice line amounts in cents": two later commits build on it.
     let (x, y) = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("agent-commit-revert"))
         .nth(4)
         .map(|n| {

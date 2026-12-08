@@ -436,8 +436,7 @@ fn select_window_measures_pinned_alignment_anchor() {
     assert_eq!(list.pinned(), [ANCHOR]);
     let text = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|node| node.name == Some("select-anchor"))
         .expect("pinned anchor is built");
     assert_eq!(text.bounds(gui::inspect::OUTSIDE).height, 48.0);

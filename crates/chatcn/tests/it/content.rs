@@ -82,8 +82,7 @@ fn streaming_text_keeps_line_breaks_and_moves_the_caret_to_the_last_line() {
     let caret = bounds(&s, "caret").expect("caret");
     let lines: Vec<_> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("streaming-text-line"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();

@@ -19,7 +19,7 @@ fn small_switch_tracks_the_preset_without_remounting() -> Result<(), ScenarioErr
     )?;
     scene.settle()?;
     let size = |s: &Scenario, name| {
-        s.last().nodes.iter().find(|n| n.name == Some(name)).map(|n| {
+        s.last().walk().find(|n| n.name == Some(name)).map(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);
             (b.width, b.height)
         })

@@ -7,8 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn heights(s: &Scenario) -> Vec<f32> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("row"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).height)
         .collect()
@@ -449,7 +448,7 @@ fn check_window(seed: u64) -> Result<(), ScenarioError> {
                 .radius_top(top)
                 .radius_bottom(bottom)
         });
-        for row in s.last().nodes.iter().filter(|n| n.name == Some("row")) {
+        for row in s.last().walk().filter(|n| n.name == Some("row")) {
             assert_eq!(row.look.shape, inline.shape, "seed {seed}");
         }
     }

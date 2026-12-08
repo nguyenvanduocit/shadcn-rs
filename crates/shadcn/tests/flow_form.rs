@@ -149,8 +149,7 @@ fn field_parts_follow_validation_text_and_orientation_in_place() -> Result<(), S
     let focus = s.read(gui::focus::focused);
     let width = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("witness"))
             .expect("field child")
             .bounds(gui::inspect::OUTSIDE)
@@ -337,8 +336,7 @@ fn validate_then_submit_the_completed_form() -> Result<(), ScenarioError> {
     let trigger = s.locate("Pick a date")?;
     let parent = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("popover"))
         .expect("date picker");
     let b = parent.bounds(gui::inspect::OUTSIDE);
@@ -364,7 +362,7 @@ fn a_focused_form_repaints_the_same_editor_when_the_scheme_changes() -> Result<(
     s.press(NamedKey::Tab, Modifiers::default());
     s.settle()?;
     let editor = |s: &Scenario| {
-        let n = s.last().nodes.iter().find(|n| n.name == Some("input")).expect("input");
+        let n = s.last().walk().find(|n| n.name == Some("input")).expect("input");
         (n.id, n.look.border_color)
     };
     let (id, before) = editor(&s);
@@ -404,8 +402,7 @@ fn moving_an_addon_preserves_the_focused_editor_and_its_text() -> Result<(), Sce
     assert!(focus.is_some());
     let field = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("input-group-control"))
             .expect("control")
             .bounds(gui::inspect::OUTSIDE)
@@ -439,8 +436,7 @@ fn removing_a_reordered_duplicate_tag_uses_its_current_position() -> Result<(), 
     s.settle()?;
     let buttons = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("tags-input-item-delete"))
             .map(|n| (n.id, n.bounds(gui::inspect::OUTSIDE)))
             .collect::<Vec<_>>()
@@ -486,12 +482,7 @@ fn switching_the_direction_provider_turns_slider_placement_keys_and_drag() -> Re
     )?;
     s.settle()?;
     let node = |s: &Scenario, name| {
-        let n = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some(name))
-            .expect("slider part");
+        let n = s.last().walk().find(|n| n.name == Some(name)).expect("slider part");
         (n.id, n.bounds(gui::inspect::OUTSIDE))
     };
     s.press(NamedKey::Tab, Modifiers::default());
@@ -531,8 +522,7 @@ fn switching_the_direction_provider_turns_slider_placement_keys_and_drag() -> Re
 fn click_control(s: &mut Scenario, name: &str) -> Result<(), ScenarioError> {
     let node = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .ok_or_else(|| ScenarioError::Unhandled(format!("missing form control {name}")))?;
     let b = node.bounds(gui::inspect::OUTSIDE);

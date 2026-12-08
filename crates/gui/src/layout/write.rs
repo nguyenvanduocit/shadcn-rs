@@ -8,8 +8,8 @@ use crate::text::TextSystem;
 
 use super::layers::frame_bounds_by_key;
 use super::{
-    Before, Frame, Inherit, Layer, LayerMemo, LayerTodo, LayoutTree, Len, NO_SLOT, Pass, Stats, UiState, Visits,
-    engine, leaf, need, set_style,
+    Frame, Inherit, Layer, LayerMemo, LayerTodo, LayoutTree, Len, NO_SLOT, Pass, Stats, UiState, Visits, engine, leaf,
+    need, set_style,
 };
 
 /// How a pass writes a layer's part of the frame: every node pushed anew
@@ -18,13 +18,37 @@ use super::{
 pub(super) enum Write {
     All,
     Changed,
-    /// Keep earlier frame entries in place, append the rebuilt suffix.
-    Prefix(usize),
 }
 
 #[cfg(test)]
 crate::engine::engine_local! {
     [Fresh] static LIVE_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    [Fresh] static PUBLICATION_ALLOCATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Count the work that publishes a frame in the test harness, apart from
+/// component reconciliation, layout solving and rasterization.
+pub(crate) fn publication_step<T>(write: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    if PUBLICATION_ALLOCATIONS.get().is_some() {
+        let (value, used) = crate::heap::allocations(write);
+        PUBLICATION_ALLOCATIONS.set(PUBLICATION_ALLOCATIONS.get().map(|total| total.saturating_add(used)));
+        return value;
+    }
+    write()
+}
+
+#[cfg(test)]
+pub(super) fn publication_allocations<T>(run: impl FnOnce() -> T) -> (T, u64) {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PUBLICATION_ALLOCATIONS.set(self.0);
+        }
+    }
+    let _restore = Restore(PUBLICATION_ALLOCATIONS.with(|alloc| alloc.replace(Some(0))));
+    let value = run();
+    (value, PUBLICATION_ALLOCATIONS.get().unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -183,7 +207,10 @@ impl LayoutTree {
         if let Some(r) = self.referee.as_deref_mut() {
             r.observe(root);
         }
-        if let Err(failed) = crate::engine::attempt(|| self.pass(root, width, height, state, motion, text)) {
+        let mut frame = std::mem::take(&mut self.frame);
+        let laid = crate::engine::attempt(|| self.pass(root, width, height, state, motion, text, &mut frame));
+        self.frame = frame;
+        if let Err(failed) = laid {
             self.recover(motion);
             failed.go_on();
         }
@@ -227,12 +254,11 @@ impl LayoutTree {
         }
     }
 
-    /// Each placed subtree is a contiguous frame range, plus its deferred layers.
+    /// Read the placed subtree and the deferred layers it owns.
     fn resolved_exit_duration(&self, slot: u32) -> Option<u64> {
         let start = self.placed_at(&self.frame, slot)?;
-        let end = self.extra(slot)?.frame_end;
         let mut duration = None;
-        for node in self.frame.nodes.get(start..end)? {
+        for (_, node) in self.frame.subtree(start) {
             let ex = self.by_id.get(&node.id).and_then(|&(u, _)| self.extra(u))?;
             let style = ex
                 .style_binding
@@ -274,7 +300,8 @@ impl LayoutTree {
         self.measured_due.try_with_mut(Vec::clear);
         self.fields.try_with_mut(Vec::clear);
         self.motion_seen = 0;
-        self.frame = Frame::default();
+        self.frame = self.frame.next_publication();
+        self.retired_frame.clear();
         self.seen = None;
         self.structure = true;
         self.size = (-1.0, -1.0);
@@ -284,6 +311,7 @@ impl LayoutTree {
 
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "one pass: the window's tree, then each layer in order"
     )]
     fn pass(
@@ -294,6 +322,7 @@ impl LayoutTree {
         state: &UiState,
         motion: &mut Motion,
         text: &mut TextSystem,
+        frame: &mut Frame,
     ) {
         let viewport = Bounds {
             x: 0.0,
@@ -318,7 +347,6 @@ impl LayoutTree {
                 self.mark_id(id, need::RESOLVE);
             }
         }
-        let mut frame = std::mem::take(&mut self.frame);
         frame.viewport = viewport;
         frame.scale = state.scale;
         // The queue the last pass emptied, for its memory: what a pass that
@@ -335,8 +363,10 @@ impl LayoutTree {
         let path = self.root_path.clone();
         let resized = self.size != (width, height);
         self.size = (width, height);
-        let structure_before = std::mem::replace(&mut self.structure, false);
-        self.relocation_from = None;
+        let invalidated = std::mem::take(&mut self.frame_invalidated);
+        let full = resized || frame.len() == 0 || invalidated;
+        let mut structural = std::mem::take(&mut self.structure);
+        let write = if full { Write::All } else { Write::Changed };
         // The root, out of its slot while it is patched and placed, and put
         // back whatever happens: a panic leaves it retained.
         let mut slot = self.root.take();
@@ -352,88 +382,60 @@ impl LayoutTree {
                     root,
                     &path,
                     &inherit,
-                    0,
+                    false,
                     NO_SLOT,
                 )
                 .is_some();
+            self.retire_frame_slots(frame);
             // Patched: where the walk found focus, for placing it.
             self.find_focus(state);
-            let mut write = if std::mem::take(&mut self.structure) || structure_before || frame.nodes.is_empty() {
-                Write::All
-            } else {
-                Write::Changed
-            };
-            // A pass that rebuilds starts from the frame as it was, for
-            // what the frame report says changed.
-            let mut rebuilt_from: Option<usize> = None;
             let mut root_inherit = inherit.clone();
-            match slot.as_mut().filter(|_| shown) {
-                Some(node) => {
-                    // The root fills the window.
-                    let base = self.extra(node.user).and_then(|e| e.base.as_deref());
-                    let window = taffy::Size {
-                        width: Len::Px(width),
-                        height: Len::Px(height),
+            if let Some(node) = slot.as_mut().filter(|_| shown) {
+                // The root fills the window.
+                let base = self.extra(node.user).and_then(|e| e.base.as_deref());
+                let window = taffy::Size {
+                    width: Len::Px(width),
+                    height: Len::Px(height),
+                };
+                // Resolved again, it holds its own size, not the window's.
+                let stale = resized
+                    || node.style.size != window
+                    || base.is_some_and(|b| {
+                        let mut s = node.style.clone();
+                        s.size = b.size;
+                        *b != s
+                    });
+                if stale || write == Write::All {
+                    let mut s = base.cloned().unwrap_or_default();
+                    s.size = window;
+                    set_style(node, s);
+                }
+                self.stats.add(node.compute_root(
+                    taffy::Size {
+                        width: AvailableSpace::Definite(width),
+                        height: AvailableSpace::Definite(height),
+                    },
+                    text,
+                    self.schedule,
+                ));
+                if let Some(e) = self.extra(node.user) {
+                    root_inherit = Inherit {
+                        text: e.text.clone(),
+                        invisible: e.invisible,
+                        dormant: e.dormant,
+                        inert: false,
+                        passes: false,
+                        disabled: false,
+                        block: e.style.display == Display::Block,
                     };
-                    // Resolved again, it holds its own size, not the window's.
-                    let stale = resized
-                        || node.style.size != window
-                        || base.is_some_and(|b| {
-                            let mut s = node.style.clone();
-                            s.size = b.size;
-                            *b != s
-                        });
-                    if stale || write == Write::All {
-                        let mut s = base.cloned().unwrap_or_default();
-                        s.size = window;
-                        set_style(node, s);
-                    }
-                    self.stats.add(node.compute_root(
-                        taffy::Size {
-                            width: AvailableSpace::Definite(width),
-                            height: AvailableSpace::Definite(height),
-                        },
-                        text,
-                        self.schedule,
-                    ));
-                    if let Some(e) = self.extra(node.user) {
-                        root_inherit = Inherit {
-                            text: e.text.clone(),
-                            invisible: e.invisible,
-                            dormant: e.dormant,
-                            inert: false,
-                            passes: false,
-                            disabled: false,
-                            block: e.style.display == Display::Block,
-                        };
-                    }
-                    if write == Write::All {
-                        rebuilt_from = Some(0);
-                        Self::rebuild_from(&mut frame, 0);
-                    } else if let Some(start) = self.relocation_from.take() {
-                        let start = start.min(frame.layers.first().map_or(frame.nodes.len(), |l| l.root));
-                        rebuilt_from = Some(start);
-                        Self::rebuild_from(&mut frame, start);
-                        write = Write::Prefix(start);
-                    }
-                    self.place(&mut frame, node, (0.0, 0.0), None, false, state, motion, text, write);
-                    if matches!(write, Write::Prefix(_)) {
-                        write = Write::All;
-                    }
-                    self.join_lists(&frame);
                 }
-                // None, or hidden (retained offstage): the frame is empty.
-                None if !frame.nodes.is_empty() => {
-                    rebuilt_from = Some(0);
-                    Self::rebuild_from(&mut frame, 0);
-                    write = Write::All;
-                }
-                None => {}
+                self.place(frame, node, (0.0, 0.0), None, false, state, motion, text, write, None);
+                self.join_lists(frame);
             }
-            (write, rebuilt_from, root_inherit)
+            root_inherit
         });
         self.root = slot;
-        let (mut write, mut rebuilt_from, root_inherit) = match laid {
+        let root_inherit = match laid {
             Ok(laid) => laid,
             Err(failed) => failed.go_on(),
         };
@@ -465,18 +467,18 @@ impl LayoutTree {
             let mut awake = true;
             let laid = crate::engine::attempt(|| -> Option<LayerMemo> {
                 // The node it was declared in, as placed.
-                let owner = self.placed_at(&frame, t.declarer);
+                let owner = self.placed_at(frame, t.declarer);
                 let anchor = t
                     .deferred
                     .anchor_part
-                    .and_then(|k| frame_bounds_by_key(&frame, owner, k))
-                    .or_else(|| self.bounds_at(&frame, t.declarer));
+                    .and_then(|k| frame_bounds_by_key(frame, owner, k))
+                    .or_else(|| self.bounds_at(frame, t.declarer));
                 // A layer inherits its look from the window's root, not its
                 // anchor, as content portalled to `<body>` does: a menu
                 // opened from a bold button is not bold. Whether it shows
                 // is its owner's, all of it (hidden, dormant, inert): a
                 // dialog opened from a slide that goes to sleep sleeps with it.
-                let (hidden, dormant, inert) = self.shown_at(&frame, t.declarer);
+                let (hidden, dormant, inert) = self.shown_at(frame, t.declarer);
                 let inherit = Inherit {
                     inert: t.inert || inert,
                     disabled: t.disabled,
@@ -498,9 +500,11 @@ impl LayoutTree {
                     &t.deferred.child,
                     &t.path,
                     &inherit,
-                    next,
+                    true,
                     NO_SLOT,
-                )?;
+                );
+                self.retire_frame_slots(frame);
+                let change = change?;
                 layer = next;
                 let node = slot.as_mut()?;
                 // Its root continues "is below" through the node it was
@@ -519,10 +523,10 @@ impl LayoutTree {
                     Positioning::Over { part, anchor_part, .. } => {
                         let earlier = frame
                             .ref_index(part)
-                            .and_then(|i| frame.nodes.get(i))
-                            .is_some_and(|n| n.layer < layer);
+                            .and_then(|i| frame.node(i))
+                            .is_some_and(|n| frame.layer_number(n) < layer);
                         (
-                            owner.and_then(|i| super::layers::frame_bounds_by_ref(&frame, i, anchor_part)),
+                            owner.and_then(|i| super::layers::frame_bounds_by_ref(frame, i, anchor_part)),
                             (!earlier).then_some(part),
                         )
                     }
@@ -560,75 +564,45 @@ impl LayoutTree {
                         (origin, opened, extending)
                     }
                 };
-                // A layer that is new, or at another place in the order, or
-                // whose nodes came or went, is written anew from its start on.
-                let moved_in_order = self.layer_ids.get(layer.saturating_sub(1)) != Some(&id);
-                let root_at = frame
-                    .layers
-                    .get(layer.saturating_sub(1))
-                    .map_or(frame.nodes.len(), |l| l.root);
-                if write == Write::Changed && (std::mem::take(&mut self.structure) || moved_in_order || !had) {
-                    write = Write::All;
-                    rebuilt_from = Some(rebuilt_from.map_or(root_at, |r| r.min(root_at)));
-                    Self::rebuild_from(&mut frame, root_at);
-                } else if let Some(start) = self.relocation_from.take().filter(|_| write == Write::Changed) {
-                    let end = frame.layers.get(layer).map_or(frame.nodes.len(), |l| l.root);
-                    let start = start.max(root_at).min(end);
-                    rebuilt_from = Some(rebuilt_from.map_or(start, |r| r.min(start)));
-                    Self::rebuild_from(&mut frame, start);
-                    write = Write::Prefix(start);
-                }
-                self.structure = false;
+                let position = layer.saturating_sub(1);
+                structural |= self.layer_ids.get(position) != Some(&id);
                 let tab_after = self.tab_target(&t, node.user);
-                let at = Layer {
-                    root: if matches!(write, Write::Prefix(_)) {
-                        root_at
-                    } else {
-                        frame.nodes.len()
-                    },
+                let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
+                let previous = layer
+                    .checked_sub(2)
+                    .and_then(|n| frame.layers.get(n))
+                    .map(|l| l.root)
+                    .or_else(|| frame.first_root())
+                    .and_then(|i| frame.address(i));
+                self.place(frame, node, origin, opened, moved, state, motion, text, write, previous);
+                let root = self.placed_at(frame, node.user)?;
+                let now = Layer {
+                    root,
                     owner,
                     anchor,
                     tab_after,
                 };
-                let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
-                match write {
-                    Write::All | Write::Prefix(_) => {
-                        frame.layers.truncate(layer.saturating_sub(1));
-                        frame.layers.push(at);
-                    }
-                    Write::Changed => {
-                        let mut retabbed = None;
-                        if let Some(l) = frame.layers.get_mut(layer.saturating_sub(1)) {
-                            l.anchor = anchor;
-                            l.owner = owner;
-                            if l.tab_after != tab_after {
-                                l.tab_after = tab_after;
-                                retabbed = Some(l.root);
-                            }
-                        }
-                        // Report an in-place change of focus metadata at the layer root.
-                        if let Some(root) = retabbed {
-                            frame.changes.log.push(super::Changed {
+                publication_step(|| {
+                    frame.number_layer(root, layer);
+                    if let Some(layer) = frame.layers.get_mut(position) {
+                        let retabbed = layer.tab_after != now.tab_after;
+                        *layer = now;
+                        if retabbed {
+                            frame.changed(super::Changed {
                                 index: u32::try_from(root).unwrap_or(u32::MAX),
-                                before: frame.nodes.get(root).map_or_else(Bounds::default, |n| n.bounds),
+                                before: frame.node(root).map_or_else(Bounds::default, |n| n.bounds),
                                 repainted: false,
                             });
                         }
+                    } else {
+                        frame.layers.push(now);
                     }
-                }
-                self.place(&mut frame, node, origin, opened, moved, state, motion, text, write);
-                if matches!(write, Write::Prefix(_)) {
-                    write = Write::All;
-                }
+                });
                 // A root that sleeps (dormant, hidden) holds no place in
                 // the stack: it takes one as it wakes, above the layers
                 // opened while it slept (ADR-0037, A1).
-                let root = frame.layers.get(layer.saturating_sub(1)).map_or(at.root, |l| l.root);
-                awake = frame
-                    .nodes
-                    .get(root)
-                    .is_none_or(|n| !n.look.dormant && !n.look.invisible);
-                self.join_lists(&frame);
+                awake = frame.node(root).is_none_or(|n| !n.look.dormant && !n.look.invisible);
+                self.join_lists(frame);
                 // What a look in the layer reads: how it was placed.
                 if let Some(report) = t.deferred.placed.filter(|_| !self.detached && !extending) {
                     crate::reactive::untracked(|| report.set(opened));
@@ -664,42 +638,46 @@ impl LayoutTree {
         }
         // Every tree is reconciled and every leaving node gone: the fields
         // that came claim their handles.
-        self.claim_fields(&frame);
-        // Layers that closed: the frame ends where the last open one does.
-        if frame.layers.len() > placed.len() || std::mem::take(&mut self.structure) {
-            let end = frame.layers.get(placed.len()).map_or(frame.nodes.len(), |l| l.root);
-            if write == Write::Changed || end < frame.nodes.len() {
-                rebuilt_from = Some(rebuilt_from.map_or(end, |r| r.min(end)));
-                Self::rebuild_from(&mut frame, end);
-                frame.layers.truncate(placed.len());
+        self.retire_frame_slots(frame);
+        self.claim_fields(frame);
+        structural |= frame.layers.len() > placed.len() || std::mem::take(&mut self.structure);
+        frame.layers.truncate(placed.len());
+        publication_step(|| {
+            if structural || full {
+                self.visits.rebuilt = self.visits.rebuilt.saturating_add(1);
+                frame.changed_order();
             }
-        }
-        if let Some(start) = rebuilt_from {
-            self.visits.rebuilt = self.visits.rebuilt.saturating_add(1);
-            frame.changes.rebuilt(start);
-            frame.handles = (0..frame.behaviour.len())
-                .filter(|&i| frame.behaviour.get(i).is_some_and(|b| b.scroll.is_some()))
-                .collect();
-        }
+        });
         self.layer_ids_now = std::mem::replace(&mut self.layer_ids, placed);
         todo.clear();
         self.layer_todo = todo;
-        self.resolve_row_roles(&mut frame);
-        frame.changes.trim(frame.nodes.len());
+        publication_step(|| {
+            frame.order_duplicate_refs();
+            self.resolve_row_roles(frame);
+            frame.slot_changes.trim(frame.len());
+        });
         // What is shown now, before anything after layout (a list's
         // watcher, a hook) asks for focus.
         if !self.detached {
-            frame
-                .refs
-                .report(|name| eprintln!("gui: multiple live nodes carry {name:?}; using the first in tree order"));
-            crate::focus::publish(&frame);
+            frame.report_duplicate_refs();
+            crate::focus::publish(frame);
+        }
+        publication_step(|| frame.order_subscriptions());
+        if !self.detached {
             // Every member has joined: lists watched see them whole.
             crate::reactive::untracked(|| self.lists.end_pass());
         }
         leaf::end_pass();
         motion.left(&self.released, &|id| self.by_id.contains_key(&id));
         self.released.clear();
-        self.frame = frame;
+    }
+
+    fn retire_frame_slots(&mut self, frame: &mut Frame) {
+        publication_step(|| {
+            for slot in self.retired_frame.drain(..) {
+                frame.retire_address(slot);
+            }
+        });
     }
 
     /// Only a newly placed row, a changed subtree, or a bound role/index
@@ -717,14 +695,13 @@ impl LayoutTree {
                 continue;
             };
             let id = ex.id;
-            let end = ex.frame_end;
             let Some(start) = self.placed_at(frame, slot) else {
                 continue;
             };
             let index = frame.behaviour(start).and_then(|b| b.semantics.row_index);
             self.visits.row_role_checks = self.visits.row_role_checks.saturating_add(1);
             let mut targets = Vec::new();
-            let (roots, decorative_root) = self.collect_row_roles(frame, start, end, true, &mut targets);
+            let (roots, decorative_root) = Self::collect_row_roles(frame, start, true, &mut targets);
             let old = self.row_targets.remove(&id).unwrap_or_default();
             let one = targets.len() == 1;
             let decorative = targets.is_empty() && roots == 1 && decorative_root;
@@ -738,7 +715,7 @@ impl LayoutTree {
             // children can expose item-role grandchildren that the outermost walk skipped.
             if reason.is_some() && !targets.is_empty() {
                 targets.clear();
-                self.collect_row_roles(frame, start, end, false, &mut targets);
+                Self::collect_row_roles(frame, start, false, &mut targets);
             }
             self.set_row_role(
                 frame,
@@ -787,10 +764,8 @@ impl LayoutTree {
 
     /// Collect visible item roles within this list's row, stopping at nested lists.
     fn collect_row_roles(
-        &self,
         frame: &Frame,
         start: usize,
-        end: usize,
         outermost: bool,
         targets: &mut Vec<crate::geometry::NodeId>,
     ) -> (usize, bool) {
@@ -798,9 +773,10 @@ impl LayoutTree {
 
         let mut roots = 0_usize;
         let mut decorative_root = false;
-        let mut at = start.saturating_add(1);
-        while at < end {
-            let Some(n) = frame.nodes.get(at) else { break };
+        let end = frame.after_subtree_of(start);
+        let mut next = frame.first_child_of(start);
+        while let Some(at) = next.filter(|&i| Some(i) != end) {
+            let Some(n) = frame.node(at) else { break };
             let Some(b) = frame.behaviour(at) else { break };
             if n.parent == Some(start) {
                 roots = roots.saturating_add(1);
@@ -811,15 +787,11 @@ impl LayoutTree {
             if shown && item {
                 targets.push(n.id);
             }
-            if !shown || (outermost && item) || b.semantics.row_count.is_some() {
-                at = self
-                    .by_id
-                    .get(&n.id)
-                    .and_then(|&(u, _)| self.extra(u))
-                    .map_or(at, |e| e.frame_end.saturating_sub(1))
-                    .max(at);
-            }
-            at = at.saturating_add(1);
+            next = if !shown || (outermost && item) || b.semantics.row_count.is_some() {
+                frame.after_subtree_of(at)
+            } else {
+                frame.next_of(at)
+            };
         }
         (roots, decorative_root)
     }
@@ -837,10 +809,10 @@ impl LayoutTree {
             }
         }
         if let Some(at) = self.by_id.get(&id).and_then(|&(u, _)| self.placed_at(frame, u))
-            && let Some(node) = frame.nodes.get(at)
+            && let Some(node) = frame.node(at)
             && let Ok(index) = u32::try_from(at)
         {
-            frame.changes.log.push(super::Changed {
+            frame.changed(super::Changed {
                 index,
                 before: node.bounds,
                 repainted: false,
@@ -848,74 +820,17 @@ impl LayoutTree {
         }
     }
 
-    /// Drop the frame's nodes from `start` on, keeping them as they were
-    /// when the frame was last painted, for the frame report's diff: as they
-    /// are now, with what earlier passes wrote into them in place undone
-    /// (each node's first box before, and whether one repainted it).
-    pub(super) fn rebuild_from(frame: &mut Frame, start: usize) {
-        let start = start.min(frame.nodes.len());
-        let mut was = frame.nodes.split_off(start);
-        for (index, b) in frame.behaviour.iter().enumerate().skip(start) {
-            if let Some(name) = b.semantics.node {
-                frame.refs.detach(name, index);
-            }
-        }
-        frame.behaviour.truncate(start);
-        let keep = frame.window_keys.partition_point(|&i| i < start);
-        frame.window_keys.truncate(keep);
-        frame.layers.retain(|l| l.root < start);
-        // Of what is dropped, the nodes not kept yet: from `at` on they are.
-        let fresh = match &frame.before {
-            Some(b) if b.at <= start => return,
-            Some(b) => b.at.saturating_sub(start).min(was.len()),
-            None => was.len(),
-        };
-        was.truncate(fresh);
-        let mut repainted = Vec::new();
-        // Only boxes are undone: a repaint mark stands for look and content.
-        frame.changes.unread_back(start..start.saturating_add(fresh), |k, c| {
-            if let Some(n) = was.get_mut(k) {
-                n.bounds = c.before;
-            }
-            if c.repainted {
-                repainted.push(k);
-            }
-        });
-        repainted.sort_unstable();
-        repainted.dedup();
-        match &mut frame.before {
-            Some(b) => {
-                was.append(&mut b.nodes);
-                repainted.extend(b.repainted.iter().map(|k| k.saturating_add(fresh)));
-                *b = Before {
-                    at: start,
-                    nodes: was,
-                    repainted,
-                };
-            }
-            None => {
-                frame.before = Some(Before {
-                    at: start,
-                    nodes: was,
-                    repainted,
-                });
-            }
-        }
-    }
-
     /// Add the member nodes patched or walked since the last call to their
     /// lists, in tree order, once placed in `frame`: those navigable
     /// ([`Frame::navigable`]: shown, or dormant alone) only, so a list's
     /// handlers (arrow keys, typeahead) never reach a member hidden for
-    /// any other reason. A member's index names it only while the frame
-    /// node there is it (the frame-index rule).
+    /// any other reason.
     fn join_lists(&mut self, frame: &Frame) {
         let joining = std::mem::take(&mut self.joining);
         // A detached tree leaves the window's lists as its own tree filled them.
         for &u in joining.iter().filter(|_| !self.detached) {
             let Some(e) = self.extra(u) else { continue };
-            let placed = usize::try_from(e.index)
-                .is_ok_and(|i| frame.nodes.get(i).is_some_and(|n| n.id == e.id) && frame.navigable(i));
+            let placed = self.placed_at(frame, u).is_some_and(|i| frame.navigable(i));
             if !placed {
                 continue;
             }

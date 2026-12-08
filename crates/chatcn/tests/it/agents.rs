@@ -199,8 +199,7 @@ fn mount_reactive() -> (gui::Scenario, gui::Signal<ToolCallVariant>, gui::Signal
 
 fn look(s: &gui::Scenario, name: &str) -> gui::layout::Look {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.look.clone())
         .expect("the node")
@@ -1888,8 +1887,7 @@ fn tool_registry_and_mcp_server_manager_forget_an_open_row_once_its_id_leaves_th
 fn click_nth(s: &mut gui::Scenario, name: &str, n: usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| node.name == Some(name))
         .nth(n)
         .map(|node| node.bounds(gui::inspect::OUTSIDE));
@@ -2577,8 +2575,7 @@ fn agent_kanban_drop_reads_the_columns_in_the_data_now_not_a_replaced_ones_box()
     let from = (card.x + 4.0, card.y + 4.0);
     let shipped = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("agent-kanban-column"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .nth(3)
@@ -2610,8 +2607,7 @@ fn agent_kanban_card_drags_to_another_column_and_a_drop_on_its_own_moves_nothing
     assert!(all(&moves).is_empty(), "dropped on its own column");
     let columns: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("agent-kanban-column"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -2876,8 +2872,7 @@ fn agent_fleet_lays_cards_in_equal_columns_as_many_as_fit() {
         ok(s.settle());
         let cards: Vec<gui::Bounds> = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("agent-fleet-card"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
             .collect();

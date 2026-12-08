@@ -336,8 +336,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     fn edit(s: &mut Shot, index: usize) -> Result<(), ScenarioError> {
         let node = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("combobox-editor"))
             .nth(index)
             .ok_or_else(|| ScenarioError::TextNotFound(format!("combobox editor {index}")))?;

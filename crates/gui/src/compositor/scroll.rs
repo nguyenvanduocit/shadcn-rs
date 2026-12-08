@@ -1032,6 +1032,7 @@ impl Scrolls {
             lifted: None,
             to: Some(super::HitTarget {
                 key: g.node.key,
+                slot: g.node.slot,
                 owner: g.node.owner,
             }),
         })

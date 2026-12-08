@@ -663,8 +663,7 @@ fn forecast(sky: g::WeatherCondition) -> g::WeatherCardProps {
 /// The bounds of every node named `name`, in tree order.
 fn all_bounds(s: &gui::Scenario, name: &str) -> Vec<gui::Bounds> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect()

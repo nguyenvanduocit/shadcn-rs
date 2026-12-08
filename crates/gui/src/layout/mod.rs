@@ -57,15 +57,21 @@ pub(crate) use leaf::ImageMeasure;
 pub use leaf::Leaf;
 
 pub(crate) use attrs::{AttrBound, attr_def};
-pub(crate) use changes::{Changed, Changes, ReadAt, Since};
+pub(crate) use changes::SlotChange;
+pub(crate) use changes::{Changed, ReadAt, Since};
 pub(crate) use field::{FieldSettled, caret_reveal, field_reach, input_text};
-pub(crate) use frame::{Before, SpanTarget};
+pub(crate) use frame::SpanTarget;
+pub(crate) use frame::check_without_walk_count;
+#[cfg(test)]
+pub(crate) use frame::walk_visits;
 pub use frame::{Behaviour, Content, Frame, FrameNode, Moving, Scroll};
 #[cfg(any(test, feature = "testing"))]
 pub use frame::{Layer, Look};
 #[cfg(not(any(test, feature = "testing")))]
 pub(crate) use frame::{Layer, Look};
+pub(crate) use identity::Slot;
 pub(crate) use state::{ByScroller, ScrollId};
+pub(crate) use write::publication_step;
 
 /// The deepest element tree `gui` takes: Chromium's HTML parser nests no
 /// deeper (`kMaximumHTMLParserDOMTreeDepth`). Building, laying out and
@@ -133,17 +139,15 @@ pub struct UiState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FocusAt {
     pub(crate) chain: Rc<[NodeId]>,
-    pub(crate) layer: usize,
+    pub(crate) layer: u64,
 }
 
 impl FocusAt {
     /// Node `i` of `frame` and its ancestors.
     pub(crate) fn of(frame: &Frame, i: usize) -> Option<Self> {
-        let layer = frame.nodes.get(i)?.layer;
-        let chain: Rc<[NodeId]> = frame
-            .ancestors(i)
-            .filter_map(|k| frame.nodes.get(k).map(|n| n.id))
-            .collect();
+        frame.node(i)?;
+        let layer = frame.layer_identity(i);
+        let chain: Rc<[NodeId]> = frame.ancestors(i).filter_map(|k| frame.node(k).map(|n| n.id)).collect();
         Some(Self { chain, layer })
     }
 
@@ -151,21 +155,21 @@ impl FocusAt {
     /// [`Self::of`] would take it, walked with nothing allocated: asked
     /// every pass, it is taken anew only when focus moved.
     pub(crate) fn same(at: Option<&Self>, frame: &Frame, i: Option<usize>) -> bool {
-        let Some(i) = i.filter(|&i| i < frame.nodes.len()) else {
+        let Some(i) = i.filter(|&i| frame.node(i).is_some()) else {
             return at.is_none();
         };
         let Some(at) = at else { return false };
         let mut chain = at.chain.iter();
-        frame.nodes.get(i).is_some_and(|n| n.layer == at.layer)
+        frame.layer_identity(i) == at.layer
             && frame
                 .ancestors(i)
-                .filter_map(|k| frame.nodes.get(k).map(|n| n.id))
+                .filter_map(|k| frame.node(k).map(|n| n.id))
                 .all(|id| chain.next() == Some(&id))
             && chain.next().is_none()
     }
 
     /// Whether focus is at or below node `id` in `layer`.
-    pub(crate) fn within(&self, id: NodeId, layer: usize) -> bool {
+    pub(crate) fn within(&self, id: NodeId, layer: u64) -> bool {
         self.layer == layer && self.chain.contains(&id)
     }
 }
@@ -303,7 +307,7 @@ struct Extra {
     curves: Option<std::sync::Arc<crate::motion::Curves>>,
     content: Pending,
     behaviour: Rc<Behaviour>,
-    layer: usize,
+    layer: u64,
     /// Boxed: few nodes bind, and a binding keeps a whole style.
     style_binding: Option<Box<StyleBinding>>,
     text_binding: Option<Box<TextBinding>>,
@@ -333,12 +337,7 @@ struct Extra {
     direct_children: bool,
     parent_index: usize,
     patch_slots: PatchIndex,
-    /// Its place in the frame, as last placed: a frame index only while
-    /// `frame.nodes[index].id` is its id (it may since have gone offstage,
-    /// and the index name another node).
-    index: u32,
-    /// End of this node's in-flow subtree in the last placed frame.
-    frame_end: usize,
+    frame_slot: Option<identity::Slot>,
     /// The run of its own layout algorithm it was last placed after.
     ran: u64,
     /// What it passed its children when last placed.
@@ -375,7 +374,7 @@ struct Extra {
 impl Extra {
     /// What the tree keeps beside a node built as `ev` at `path` with id
     /// `id`, a child of slot `parent`, before its first resolve.
-    fn new(id: NodeId, path: NodePath, ev: identity::Evidence, inherit: Inherit, layer: usize, parent: u32) -> Self {
+    fn new(id: NodeId, path: NodePath, ev: identity::Evidence, inherit: Inherit, layer: u64, parent: u32) -> Self {
         Self {
             id,
             path,
@@ -421,8 +420,7 @@ impl Extra {
             direct_children: false,
             parent_index: 0,
             patch_slots: Default::default(),
-            index: u32::MAX,
-            frame_end: 0,
+            frame_slot: None,
             ran: u64::MAX,
             kids: None,
             offstage: false,
@@ -800,7 +798,7 @@ pub struct LayoutTree {
     /// row built, ADR-0021), in the pass that moved it. Not what resolving
     /// reads ([`UiState::focus_at`], decided before the walk). With the
     /// slots of it and its ancestors, innermost first.
-    focused: Option<(NodeId, usize)>,
+    focused: Option<(NodeId, u64)>,
     focused_slots: Vec<(u32, NodeId)>,
     /// The window root's path, its own segment (D046, rule 2): derived
     /// each pass from the root element, made again only when that changed,
@@ -862,10 +860,11 @@ pub struct LayoutTree {
     /// Nodes released this pass that motion kept a state for, with where
     /// they were.
     released: Vec<(NodeId, NodePath)>,
+    retired_frame: Vec<identity::Slot>,
     /// This pass added, removed or reordered a node: the frame is rebuilt.
     structure: bool,
-    /// Earliest frame index displaced by a transfer in the tree being patched.
-    relocation_from: Option<usize>,
+    /// An outside layout input invalidated every published box.
+    frame_invalidated: bool,
     /// The roots of the layers the last pass placed, in paint order: a
     /// layer at another place in that order is written anew. With the
     /// list this pass fills, kept so it allocates nothing.
@@ -1122,8 +1121,9 @@ impl LayoutTree {
             #[cfg(test)]
             lost: 0,
             released: Vec::new(),
+            retired_frame: Vec::new(),
             structure: true,
-            relocation_from: None,
+            frame_invalidated: false,
             layer_ids: Vec::new(),
             layer_ids_now: Vec::new(),
             layer_todo: std::collections::VecDeque::new(),
@@ -1165,7 +1165,7 @@ impl LayoutTree {
     #[cfg(debug_assertions)]
     pub(crate) fn judge_identity(&mut self, root: Option<&Element>) {
         if let (Some(r), Some(root)) = (self.referee.as_deref_mut(), root) {
-            r.judge(root, &self.frame);
+            check_without_walk_count(|| r.judge(root, &self.frame));
         }
     }
 
@@ -1206,9 +1206,9 @@ impl LayoutTree {
         };
         self.extras.iter().flatten().find_map(|ex| {
             ex.element.common()?.layer_read.as_ref()?;
-            let index = usize::try_from(ex.index).ok()?;
-            (self.frame.nodes.get(index)?.id == ex.id && policy(&self.frame, index) != policy(cold, index))
-                .then_some(ex.id)
+            let index = self.frame.at_address(ex.frame_slot?)?;
+            let cold_policy = cold.index_of(ex.id).and_then(|i| policy(cold, i));
+            (self.frame.node(index)?.id == ex.id && policy(&self.frame, index) != cold_policy).then_some(ex.id)
         })
     }
 
@@ -1228,14 +1228,13 @@ impl LayoutTree {
     /// index, id and layer. The one word on where focus is, as the walk
     /// found it: what [`UiState::focus_at`] is taken from, and what a pass
     /// is checked against ([`Self::focus_settled`]).
-    pub(crate) fn focus_location(&self, id: FocusId) -> Option<(usize, NodeId, usize)> {
+    pub(crate) fn focus_location(&self, id: FocusId) -> Option<(usize, NodeId, u64)> {
         let e = self.by_focus.get(&id).and_then(|&u| self.extra(u))?;
-        let i = usize::try_from(e.index).ok()?;
+        let i = self.frame.at_address(e.frame_slot?)?;
         self.frame
-            .nodes
-            .get(i)
+            .node(i)
             .filter(|n| n.id == e.id)
-            .map(|n| (i, n.id, n.layer))
+            .map(|n| (i, n.id, self.frame.layer_identity(i)))
     }
 
     /// Whether the last pass found the focused node where `state` (what it
@@ -1317,22 +1316,20 @@ impl LayoutTree {
         self.by_path.get(path).and_then(|&u| self.extra(u)).map(|e| e.id)
     }
 
-    /// The frame's nodes from an index on as they were before passes since
-    /// the last call rebuilt them.
-    pub(crate) fn take_before(&mut self) -> Option<Before> {
-        self.frame.before.take()
-    }
-
-    /// What was written in place since the frame report last read, into
-    /// `into` ([`Changes::unread`]): false when it had not read this frame yet.
-    pub(crate) fn unread_changes(&mut self, into: &mut Vec<Changed>) -> bool {
-        self.frame.changes.unread(into)
+    pub(crate) fn take_slot_report(&mut self, into: &mut Vec<SlotChange>) {
+        if !self.frame.slot_changes.take_report(into) {
+            into.extend(
+                self.frame
+                    .entries()
+                    .filter_map(|(i, _)| self.frame.address(i).map(SlotChange::Inserted)),
+            );
+        }
     }
 
     /// What layout read outside any node changed: the next pass writes the
     /// whole frame and places every layer again.
     pub fn invalidate_all(&mut self) {
-        self.structure = true;
+        self.frame_invalidated = true;
         for ex in self.extras.iter_mut().flatten() {
             for l in &mut ex.layers {
                 l.memo = None;
@@ -1343,7 +1340,9 @@ impl LayoutTree {
     /// The frame, taken: the next pass builds it anew.
     pub fn take_frame(&mut self) -> Frame {
         self.structure = true;
-        std::mem::take(&mut self.frame)
+        let frame = std::mem::take(&mut self.frame);
+        self.frame = frame.next_publication();
+        frame
     }
 
     /// Nodes the tree holds.
@@ -1412,6 +1411,7 @@ impl LayoutTree {
         motion: &mut Motion,
         below: bool,
         nominees: &mut foldhash::HashSet<crate::reactive::OwnerId>,
+        retired: &mut Vec<identity::Slot>,
     ) {
         if let Some(e) = self.extra(node.user) {
             if let Some(annotations) = &e.annotations {
@@ -1434,11 +1434,14 @@ impl LayoutTree {
                 }
             }
             for n in e.layers.iter().filter_map(|l| l.node.as_ref()) {
-                self.leave_frame(n, motion, true, nominees);
+                self.leave_frame(n, motion, true, nominees, retired);
             }
         }
         for c in node.children.iter().chain(&node.offstage) {
-            self.leave_frame(c, motion, true, nominees);
+            self.leave_frame(c, motion, true, nominees, retired);
+        }
+        if let Some(slot) = self.extra(node.user).and_then(|ex| ex.frame_slot) {
+            retired.push(slot);
         }
     }
 
@@ -1474,9 +1477,11 @@ impl LayoutTree {
     fn release(&mut self, node: Node) {
         self.structure = true;
         let mut layers = Vec::new();
+        let mut address = None;
         if let Some(slot) = usize::try_from(node.user).ok().and_then(|i| self.extras.get_mut(i))
             && let Some(mut ex) = slot.take()
         {
+            address = ex.frame_slot;
             if ex.element.common().is_some_and(|c| c.virtual_row.is_some()) {
                 self.row_nominees.remove(&node.user);
                 self.retired_rows.push(ex.id);
@@ -1533,6 +1538,7 @@ impl LayoutTree {
                 self.release(n);
             }
         }
+        self.retired_frame.extend(address);
     }
 
     /// How many ids it has freed: what holds state by id lets go of what
@@ -1852,7 +1858,8 @@ pub(crate) fn layout_carrying(
         // frames is the referee's ([`referee`]). Hidden nodes are in
         // neither frame.
         let live = w.frame();
-        for (i, n) in live.nodes.iter().enumerate() {
+        tree.frame.reserve_cold(live.len());
+        for (i, n) in live.entries() {
             tree.carried_ids
                 .entry(live.path_of(i))
                 .or_default()
@@ -1863,7 +1870,7 @@ pub(crate) fn layout_carrying(
         tree.held = w.held_values();
     }
     tree.layout(root, width, height, state, motion, text);
-    tree.take_frame()
+    std::mem::take(&mut tree.frame)
 }
 
 /// The wrap width a text node is drawn with, given its area.

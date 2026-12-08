@@ -47,7 +47,10 @@ fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
 }
 
 fn shows(s: &Scenario, t: &str) -> bool {
-    gui::inspect::find_text(&s.last().nodes, t).is_some()
+    s.last()
+        .walk()
+        .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), t).is_some())
+        .is_some()
 }
 
 // ---------------------------------------------------------------- Codex

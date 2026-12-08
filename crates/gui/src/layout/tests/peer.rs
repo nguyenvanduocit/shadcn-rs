@@ -36,7 +36,7 @@ fn counting_tree3() -> (LayoutTree, Motion, TextSystem) {
 }
 
 fn named(f: &Frame, name: &str) -> Option<NodeId> {
-    f.nodes.iter().find(|n| n.name == Some(name)).map(|n| n.id)
+    f.walk().find(|n| n.name == Some(name)).map(|n| n.id)
 }
 
 fn ids_of<const N: usize>(f: &Frame, names: [&str; N]) -> [Option<NodeId>; N] {
@@ -219,12 +219,7 @@ fn a_layer_below_a_node_hidden_by_its_binding_keeps_its_id_and_order() {
         .into_element();
     let f = lay(&mut t, &el, &mut m, &mut ts);
     let first = ids_of(f, ["first", "x"]);
-    let order: Vec<NodeId> = f
-        .layers
-        .iter()
-        .filter_map(|l| f.nodes.get(l.root))
-        .map(|n| n.id)
-        .collect();
+    let order: Vec<NodeId> = f.layers.iter().filter_map(|l| f.node(l.root)).map(|n| n.id).collect();
     hide.set(true);
     assert_eq!(
         ids_of(lay(&mut t, &el, &mut m, &mut ts), ["first", "x"]),
@@ -233,12 +228,7 @@ fn a_layer_below_a_node_hidden_by_its_binding_keeps_its_id_and_order() {
     hide.set(false);
     let f = lay(&mut t, &el, &mut m, &mut ts);
     assert_eq!(ids_of(f, ["first", "x"]), first);
-    let now: Vec<NodeId> = f
-        .layers
-        .iter()
-        .filter_map(|l| f.nodes.get(l.root))
-        .map(|n| n.id)
-        .collect();
+    let now: Vec<NodeId> = f.layers.iter().filter_map(|l| f.node(l.root)).map(|n| n.id).collect();
     assert_eq!(now, order, "opened in the order it first did");
 }
 
@@ -526,14 +516,13 @@ fn offstage_children_take_no_part_in_layout() {
     let (mut c, mut cm, mut cts) = tree3();
     let cold = lay(&mut c, &tree(false, false), &mut cm, &mut cts).clone();
     let boxes = |f: &Frame| {
-        f.nodes
-            .iter()
+        f.walk()
             .filter(|n| n.name.is_some_and(|s| s != "h2"))
             .map(|n| (n.name, n.bounds))
             .collect::<Vec<_>>()
     };
     assert_eq!(boxes(&warm), boxes(&cold));
-    assert_eq!(warm.nodes.len(), cold.nodes.len(), "no hidden node is placed");
+    assert_eq!(warm.len(), cold.len(), "no hidden node is placed");
 }
 
 // ── Class 13: growth per frame and quadratic scans ──────────────────────
@@ -862,7 +851,7 @@ fn changed_window_root_key() {
     let mut pass = |key: u64| {
         let root = div().key(key).child(div().named("item")).into_element();
         lay(&mut t, &root, &mut m, &mut ts);
-        t.frame().nodes.iter().map(|n| n.id).collect::<Vec<_>>()
+        t.frame().walk().map(|n| n.id).collect::<Vec<_>>()
     };
     let before = pass(1);
     let after = pass(2);

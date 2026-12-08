@@ -199,8 +199,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.settle()?;
     let trigger = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("responsive-trigger"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))

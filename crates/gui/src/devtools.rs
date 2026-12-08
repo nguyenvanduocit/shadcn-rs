@@ -651,12 +651,7 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                     (Action::SetValue, Some(ActionData::Value(value.into())))
                 }
             };
-            let node = target
-                .frame()
-                .nodes
-                .get(i)
-                .map(|n| access::id_of(n.id))
-                .unwrap_or(NodeId(0));
+            let node = target.frame().node(i).map(|n| access::id_of(n.id)).unwrap_or(NodeId(0));
             let out = target.send(Input::Act(ActionRequest {
                 action,
                 target_tree: TreeId::ROOT,
@@ -795,10 +790,8 @@ enum Pick {
 fn pick(frame: &Frame, sel: &str) -> Result<Pick, String> {
     if let Some(path) = sel.strip_prefix('@') {
         return frame
-            .nodes
-            .iter()
-            .enumerate()
-            .position(|(i, _)| frame.path_of(i).to_string() == path)
+            .entries()
+            .find_map(|(i, _)| (frame.path_of(i).to_string() == path).then_some(i))
             .map(Pick::Node)
             .ok_or_else(|| format!("no node at @{path} in this frame"));
     }
@@ -807,7 +800,7 @@ fn pick(frame: &Frame, sel: &str) -> Result<Pick, String> {
             Some((n, k)) => (n, count(k)?.max(1)),
             None => (name, 1),
         };
-        let mut named = frame.nodes.iter().enumerate().filter(|(_, n)| n.name == Some(name));
+        let mut named = frame.entries().filter(|(_, n)| n.name == Some(name));
         if let Some((i, _)) = named.nth(nth.saturating_sub(1)) {
             return Ok(Pick::Node(i));
         }
@@ -826,12 +819,16 @@ fn pick(frame: &Frame, sel: &str) -> Result<Pick, String> {
 /// The nodes showing `sel` exactly, in paint order, then those containing it
 /// (any case): what a text selector may mean.
 fn text_matches(frame: &Frame, sel: &str) -> Vec<usize> {
-    let shown = |i: &usize| frame.nodes.get(*i).is_some_and(|n| !n.look.invisible);
+    let shown = |i: &usize| frame.node(*i).is_some_and(|n| !n.look.invisible);
     let lower = sel.to_lowercase();
-    let exact = (0..frame.nodes.len())
+    let exact = frame
+        .entries()
+        .map(|(i, _)| i)
         .filter(shown)
         .filter(|&i| texts(frame, i).contains(&sel));
-    let within = (0..frame.nodes.len())
+    let within = frame
+        .entries()
+        .map(|(i, _)| i)
         .filter(shown)
         .filter(|&i| !texts(frame, i).contains(&sel))
         .filter(|&i| texts(frame, i).iter().any(|t| t.to_lowercase().contains(&lower)));
@@ -840,8 +837,10 @@ fn text_matches(frame: &Frame, sel: &str) -> Vec<usize> {
 
 /// A text selector: a node showing it exactly, a link span, then a node containing it.
 fn pick_text(frame: &Frame, sel: &str) -> Result<Pick, String> {
-    let shown = |i: &usize| frame.nodes.get(*i).is_some_and(|n| !n.look.invisible);
-    if let Some(i) = (0..frame.nodes.len())
+    let shown = |i: &usize| frame.node(*i).is_some_and(|n| !n.look.invisible);
+    if let Some(i) = frame
+        .entries()
+        .map(|(i, _)| i)
         .filter(shown)
         .find(|&i| texts(frame, i).contains(&sel))
     {
@@ -851,7 +850,9 @@ fn pick_text(frame: &Frame, sel: &str) -> Result<Pick, String> {
         return Ok(Pick::Point(b.x + b.width / 2.0, b.y + b.height / 2.0));
     }
     let lower = sel.to_lowercase();
-    (0..frame.nodes.len())
+    frame
+        .entries()
+        .map(|(i, _)| i)
         .filter(shown)
         .find(|&i| texts(frame, i).iter().any(|t| t.to_lowercase().contains(&lower)))
         .map(Pick::Node)
@@ -911,7 +912,7 @@ fn reveal(target: &mut dyn Target, sel: &str) -> Result<String, String> {
         let Pick::Node(i) = pick(frame, sel)? else {
             break;
         };
-        let Some(n) = frame.nodes.get(i) else { break };
+        let Some(n) = frame.node(i) else { break };
         let b = n.bounds(SIGHT);
         let visible = |c: &crate::geometry::Bounds| {
             let v = frame.viewport(SIGHT);
@@ -921,12 +922,12 @@ fn reveal(target: &mut dyn Target, sel: &str) -> Result<String, String> {
         };
         // The nearest scroll container that does not show all of the node.
         let hidden_in = frame.ancestors(i).skip(1).find(|&a| {
-            frame.nodes.get(a).is_some_and(|c| {
+            frame.node(a).is_some_and(|c| {
                 let (x0, y0, x1, y1) = visible(&c.bounds(SIGHT));
                 c.scroll(SIGHT).is_some() && (b.y < y0 || b.bottom() > y1 || b.x < x0 || b.right() > x1)
             })
         });
-        let Some(c) = hidden_in.and_then(|a| frame.nodes.get(a).map(|c| (a, c))) else {
+        let Some(c) = hidden_in.and_then(|a| frame.node(a).map(|c| (a, c))) else {
             break;
         };
         let (a, container) = c;
@@ -964,7 +965,7 @@ fn point_of(target: &dyn Target, sel: &str) -> Result<Aim, String> {
     let (x, y, named) = match pick(frame, sel)? {
         Pick::Point(x, y) => (x, y, None),
         Pick::Node(i) => {
-            let n = frame.nodes.get(i).ok_or("the node is gone")?;
+            let n = frame.node(i).ok_or("the node is gone")?;
             // The part of the box its clip shows: a node scrolled out of view
             // cannot be pointed at.
             let b = n.bounds(SIGHT);
@@ -1048,7 +1049,7 @@ enum Aim {
 /// motion move its space, not it.) A frame presented since that shows
 /// the node where it is laid out has that box.
 fn moved_since(frame: &Frame, seen: Option<&Presented>, i: usize) -> bool {
-    let (Some(seen), Some(n)) = (seen, frame.nodes.get(i)) else {
+    let (Some(seen), Some(n)) = (seen, frame.node(i)) else {
         return false;
     };
     let key = crate::compositor::NodeKey::of(n.id);
@@ -1062,7 +1063,7 @@ fn moved_since(frame: &Frame, seen: Option<&Presented>, i: usize) -> bool {
 /// placeholder, its accessible label.
 fn texts(frame: &Frame, i: usize) -> Vec<&str> {
     let mut out = Vec::new();
-    if let Some(n) = frame.nodes.get(i) {
+    if let Some(n) = frame.node(i) {
         match &n.content {
             Content::Text { content, .. } => out.push(&**content),
             Content::Input { edit, placeholder, .. } => {
@@ -1082,8 +1083,7 @@ fn texts(frame: &Frame, i: usize) -> Vec<&str> {
 
 fn label(frame: &Frame, i: usize) -> String {
     frame
-        .nodes
-        .get(i)
+        .node(i)
         .map(|n| format!("@{} {}", frame.path_of(i), inspect::describe(n)))
         .unwrap_or_default()
 }
@@ -1153,7 +1153,7 @@ fn behaviour(frame: &Frame, i: usize) -> String {
     if s.hidden {
         w.push("a11y-hidden".to_owned());
     }
-    if let Some(n) = frame.nodes.get(i) {
+    if let Some(n) = frame.node(i) {
         if let Some(sc) = n.scroll(SIGHT) {
             w.push(format!(
                 "scroll={:.0},{:.0}/{:.0},{:.0}",
@@ -1167,8 +1167,9 @@ fn behaviour(frame: &Frame, i: usize) -> String {
         if !why.is_empty() {
             w.push(format!("group({})", why.join(",")));
         }
-        if n.layer > 0 {
-            w.push(format!("layer={}", n.layer));
+        let layer = frame.layer_number(n);
+        if layer > 0 {
+            w.push(format!("layer={layer}"));
         }
     }
     w.join(" ")
@@ -1176,9 +1177,11 @@ fn behaviour(frame: &Frame, i: usize) -> String {
 
 /// The nodes under `root` (all, when `None`), as their indices in paint order.
 fn under(frame: &Frame, root: Option<usize>) -> Vec<usize> {
-    (0..frame.nodes.len())
-        .filter(|&i| root.is_none_or(|r| frame.ancestors(i).any(|a| a == r)))
-        .collect()
+    if let Some(root) = root {
+        frame.subtree(root).map(|(i, _)| i).collect()
+    } else {
+        frame.entries().map(|(i, _)| i).collect()
+    }
 }
 
 fn depth_below(frame: &Frame, i: usize, root: Option<usize>) -> usize {
@@ -1216,7 +1219,7 @@ fn tree(frame: &Frame, root: Option<usize>, max_depth: Option<usize>) -> String 
     let mut out = String::new();
     let mut shown = 0_usize;
     for i in under(frame, root) {
-        let Some(n) = frame.nodes.get(i) else { continue };
+        let Some(n) = frame.node(i) else { continue };
         let depth = depth_below(frame, i, root);
         if max_depth.is_some_and(|m| depth > m) {
             continue;
@@ -1239,13 +1242,13 @@ fn components(frame: &Frame, root: Option<usize>) -> String {
     let mut out = String::new();
     let mut shown = 0_usize;
     for i in under(frame, root) {
-        let Some(n) = frame.nodes.get(i) else { continue };
+        let Some(n) = frame.node(i) else { continue };
         let Some(name) = n.name else { continue };
         let depth = frame
             .ancestors(i)
             .skip(1)
             .take_while(|&a| Some(a) != root)
-            .filter(|&a| frame.nodes.get(a).is_some_and(|n| n.name.is_some()))
+            .filter(|&a| frame.node(a).is_some_and(|n| n.name.is_some()))
             .count();
         shown = shown.saturating_add(1);
         out.push_str(&format!(
@@ -1256,12 +1259,12 @@ fn components(frame: &Frame, root: Option<usize>) -> String {
             behaviour(frame, i)
         ));
     }
-    out.push_str(&format!("{shown} named nodes of {}", frame.nodes.len()));
+    out.push_str(&format!("{shown} named nodes of {}", frame.len()));
     out
 }
 
 fn node_detail(frame: &Frame, i: usize) -> String {
-    let Some(n) = frame.nodes.get(i) else {
+    let Some(n) = frame.node(i) else {
         return String::new();
     };
     let mut out = String::new();
@@ -1371,16 +1374,13 @@ fn node_detail(frame: &Frame, i: usize) -> String {
     let ancestry: Vec<String> = frame
         .ancestors(i)
         .skip(1)
-        .filter_map(|a| Some((a, frame.nodes.get(a)?.name?)))
+        .filter_map(|a| Some((a, frame.node(a)?.name?)))
         .map(|(a, name)| format!("#{name} @{}", frame.path_of(a)))
         .collect();
     if !ancestry.is_empty() {
         out.push_str(&format!("  inside     {}\n", ancestry.join(" < ")));
     }
-    let children: Vec<String> = (i.saturating_add(1)..frame.nodes.len())
-        .filter(|&c| frame.nodes.get(c).and_then(|n| n.parent) == Some(i))
-        .map(|c| label(frame, c))
-        .collect();
+    let children: Vec<String> = frame.children(i).map(|(c, _)| label(frame, c)).collect();
     out.push_str(&format!("  children   {}", children.len()));
     for c in children.iter().take(12) {
         out.push_str(&format!("\n             {c}"));
@@ -1398,11 +1398,10 @@ fn find(frame: &Frame, needle: &str) -> String {
     let lower = needle.to_lowercase();
     let mut out = String::new();
     let mut found = 0_usize;
-    for i in 0..frame.nodes.len() {
+    for (i, n) in frame.entries() {
         if !texts(frame, i).iter().any(|t| t.to_lowercase().contains(&lower)) {
             continue;
         }
-        let Some(n) = frame.nodes.get(i) else { continue };
         found = found.saturating_add(1);
         // What takes the pointer for it: itself or the nearest ancestor that acts.
         let acts = frame.ancestors(i).find(|&a| {
@@ -1446,7 +1445,9 @@ fn focused(frame: &Frame) -> String {
     let Some(f) = focus::focused() else {
         return "nothing has focus".to_owned();
     };
-    (0..frame.nodes.len())
+    frame
+        .entries()
+        .map(|(i, _)| i)
         .find(|&i| frame.behaviour(i).and_then(|b| b.focus).is_some_and(|h| h.id() == f))
         .map_or_else(
             || "focus is on a node not in this frame".to_owned(),
@@ -1460,7 +1461,7 @@ fn a11y(frame: &Frame, update: &accesskit::TreeUpdate, root: Option<usize>) -> S
     let nodes: std::collections::HashMap<NodeId, &accesskit::Node> =
         update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let start = match root {
-        Some(i) => match frame.nodes.get(i).map(|n| access::id_of(n.id)) {
+        Some(i) => match frame.node(i).map(|n| access::id_of(n.id)) {
             Some(id) if nodes.contains_key(&id) => id,
             _ => return format!("{} is not in what a screen reader hears", label(frame, i)),
         },
@@ -1527,7 +1528,7 @@ fn a11y(frame: &Frame, update: &accesskit::TreeUpdate, root: Option<usize>) -> S
             if !actions.is_empty() {
                 line.push_str(&format!(" [{}]", actions.join(",")));
             }
-            if let Some(i) = access::target(frame, id).filter(|&i| i < frame.nodes.len()) {
+            if let Some(i) = access::target(frame, id) {
                 line.push_str(&format!("  @{}", frame.path_of(i)));
             }
             out.push_str(&format!("{line}\n"));
@@ -1774,7 +1775,7 @@ fn memory(f: &Footprint, frame: &Frame, owners: &[inspect::Owner], log: &FrameLo
         g.effects,
         g.subscriptions
     ));
-    let named = frame.nodes.iter().filter(|n| n.name.is_some()).count();
+    let named = frame.walk().filter(|n| n.name.is_some()).count();
     out.push_str(&format!(
         "tree     {} nodes, {named} named, {} layers",
         f.nodes,
@@ -2108,7 +2109,7 @@ impl Session {
         // What the log holds is the devtools', not the app's.
         self.forget_log();
         let heap_before = heap::now();
-        let shown_before = self.scenario.last().nodes.len();
+        let shown_before = self.scenario.last().walk().len();
         let mut slow: Vec<(Duration, usize, String)> = Vec::new();
         let mut times = Vec::new();
         let mut most_nodes = 0_usize;
@@ -2188,7 +2189,7 @@ impl Session {
             )),
             _ => out.push_str("heap     not counted"),
         }
-        let shown_after = self.scenario.last().nodes.len();
+        let shown_after = self.scenario.last().walk().len();
         if shown_after != shown_before {
             out.push_str(&format!(
                 "\n         the page ends showing {shown_after} nodes where it began with {shown_before} \

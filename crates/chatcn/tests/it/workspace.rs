@@ -54,8 +54,7 @@ fn shift(s: &mut gui::Scenario, key: NamedKey) {
 
 fn width_of(s: &gui::Scenario, name: &str, nth: usize) -> f32 {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(nth)
         .map_or(0.0, |n| n.bounds(gui::inspect::OUTSIDE).width)
@@ -951,8 +950,7 @@ fn artifact_panel_image_preview_shows_each_new_picture() {
     let picture = *keep.get().expect("mounted");
     let shape = |s: &gui::Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("artifact-panel-image"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
             .map(|b| (b.width, b.height))

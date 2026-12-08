@@ -2666,6 +2666,7 @@ mod tests {
         let mut hit = scene.clone();
         let target = super::super::HitTarget {
             key: super::super::NodeKey(1),
+            slot: None,
             owner: None,
         };
         hit.compositing.hits = Arc::from([super::super::Hit {

@@ -465,8 +465,7 @@ mod tests {
         let widths = |name| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some(name))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
                 .collect::<Vec<_>>()

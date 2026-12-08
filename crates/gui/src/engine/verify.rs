@@ -989,7 +989,7 @@ fn differential(
             traced.borrow(),
             woken.borrow(),
             list.window(),
-            crate::inspect::dump(&s.pipeline().frame().nodes),
+            crate::inspect::dump(&s.pipeline().frame().snapshot()),
         ));
     }
     effect.dispose();
@@ -1240,14 +1240,14 @@ fn a_check_cancelled_midway_reports_cancelled_and_changes_nothing_live() {
     let mut s = Scenario::measuring(ui, 200, 100, 1.0).expect("a scenario");
     s.check_cold(false);
     s.settle().expect("settled");
-    let before = crate::inspect::dump(&s.pipeline().frame().nodes);
+    let before = crate::inspect::dump(&s.pipeline().frame().snapshot());
     armed.set(true);
     reached.set(false);
     assert_eq!(s.check_report(), super::CheckReport::Cancelled);
     assert!(!armed.get(), "the check ran up to its cancellation");
     assert!(!reached.get(), "and stopped before evaluating the child's binding");
     assert_eq!(
-        crate::inspect::dump(&s.pipeline().frame().nodes),
+        crate::inspect::dump(&s.pipeline().frame().snapshot()),
         before,
         "live is untouched"
     );

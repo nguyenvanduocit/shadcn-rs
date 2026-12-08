@@ -1,7 +1,8 @@
 # ADR-0046: Frame entries are addressed by stable slot
 
-Status: proposed 2026-12-07 (architect, ENGINE-COMMIT design step for issues 176 and 249, split to task
-FRAME-SLOT, D247). Not yet built. Consult performance-dx-lead before acceptance, because layout write, paint record
+Status: accepted 2026-12-09, built by FRAME-SLOT (perf conditions D260, amended by D263 and D267; hit ordering
+D268; see Amendments). Was proposed 2026-12-07 (architect, ENGINE-COMMIT design step for issues 176 and 249, split
+to task FRAME-SLOT, D247). Consult performance-dx-lead before acceptance, because layout write, paint record
 and compositor tables are hot paths. Absorbs the parked K5's "Inserted/Removed/Moved log". Amends ADR-0016's
 frame-to-paint contract: changes are named by slot, not by index.
 
@@ -134,3 +135,19 @@ noted in ADR-0042). Our links let the log name exactly the touched siblings.
 `crates/gui/src/layout/frame.rs`, `layout/write.rs`, `layout/place.rs`, `layout/patch.rs`,
 `layout/changes.rs`, `paint.rs`, `compositor/mod.rs`, `interact.rs`, `access.rs`, `layer.rs`, `focus.rs`,
 `devtools.rs`, `inspect.rs`, `app.rs`, and `crates/shadcn/tests/inline_combobox.rs`.
+
+## Amendments (2026-12-09, FRAME-SLOT)
+
+- **Hit table (D268).** The hit table is not patched per entry. It is slot-identified and rebuilt in walk order at
+  publication, in the same single walk that orders chunks, focus and the layer stack. Its array index is the paint
+  sequence number, and each `Hit` names its target by `NodeKey` plus a generation-checked `Slot`. A structural insert
+  costs N + 2 walk visits, gated as an EXACT key; a steady frame does 0 walks. Moving to O(changed) tables needs a new
+  ADR, triggered by more than about 100k hit boxes in field or RELEASE data, or by this pass becoming the main
+  per-edit cost after LIST-COORDS.
+- **`Frame::before()` cost.** It costs O(depth + sibling distance) and is used only for diagnostics, such as
+  duplicate-`NodeRef` reports. Tab uses one ordered walk, and no hot path calls `before()`.
+- **Window shift (D263, D267).** Slots cannot remove the per-row geometry writes of a one-row virtual window shift,
+  because `virtual_each` compacts its column. That budget moved to LIST-COORDS
+  (`docs/m10/design-2026-12-09-list-coords.md`, D266).
+- **Public API.** `Frame.nodes` and `FrameNode::layer` are removed. The readers are `Frame::walk()` and
+  `Frame::layer_of(i)`.

@@ -266,7 +266,7 @@ fn eval_run_progress_names_failed_cases_by_number_without_a_node_per_case() {
         }
         eval_run_progress(EvalRunProgressProps::default().cases(all))
     });
-    assert!(s.last().nodes.len() < 200, "{} nodes", s.last().nodes.len());
+    assert!(s.last().walk().len() < 200, "{} nodes", s.last().walk().len());
     let img = with_role(&mut s, "Image");
     let label = img.iter().find_map(|h| h.label.clone()).unwrap_or_default();
     assert!(
@@ -546,8 +546,7 @@ fn dataset_table_counts_each_split_and_filters_to_one() {
     // Train is the second filter chip.
     let chips: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("dataset-table-split-filter"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -760,8 +759,7 @@ fn leaderboard_names_each_row_in_full_and_says_who_ties_for_first() {
     // The rank shows once per group: the three tied for first print one "1".
     let ranks: Vec<String> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("leaderboard-rank"))
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.to_string()),
@@ -941,8 +939,7 @@ fn confusion_matrix_switches_to_recall_and_precision_and_tells_the_app() {
     assert!(shows(&s, "15"));
     let opts: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("confusion-matrix-normalize-option"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();

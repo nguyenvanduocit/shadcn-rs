@@ -2552,9 +2552,9 @@ fn a_viewport_shows_the_open_panel_and_its_tab_stops_follow_the_trigger() {
     let frame = s.last();
     let trigger_key = gui::key_of("navigation-menu-trigger one");
     let trigger_node = frame
-        .nodes
-        .iter()
-        .position(|n| n.seg.element_key() == Some(trigger_key))
+        .walk()
+        .find(|n| n.seg.element_key() == Some(trigger_key))
+        .and_then(|n| frame.index_of(n.id))
         .expect("keyed trigger");
     let layer = frame.layers.last().expect("viewport layer");
     assert_eq!(

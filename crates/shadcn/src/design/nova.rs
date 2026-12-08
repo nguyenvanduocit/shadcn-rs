@@ -578,12 +578,7 @@ mod tests {
         scene.act("Vega", || design.set(VEGA));
         scene.settle().expect("Vega layout");
         let toggle_bounds = |scene: &gui::Scenario| {
-            let node = scene
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("toggle"))
-                .expect("toggle");
+            let node = scene.last().walk().find(|n| n.name == Some("toggle")).expect("toggle");
             (node.id, node.bounds(gui::inspect::OUTSIDE).height)
         };
         let (id, height) = toggle_bounds(&scene);

@@ -909,7 +909,7 @@ fn list_anchor_real_short_prefix_uses_the_measured_start() {
     assert_aligned(&s, part);
     assert_eq!(state.scroll().unwrap().offset().1, 0.0);
     let root = s.last().layers.last().unwrap().root;
-    assert_eq!(s.last().nodes[root].bounds(OUTSIDE).y, 114.0);
+    assert_eq!(s.last().node(root).unwrap().bounds(OUTSIDE).y, 114.0);
 }
 
 #[test]
@@ -1042,7 +1042,12 @@ fn assert_aligned(s: &Scenario, part: crate::NodeRef) {
 }
 
 fn part_centre(s: &Scenario, part: crate::NodeRef) -> f32 {
-    let selected = s.last().nodes[s.last().ref_index(part).unwrap()].bounds(OUTSIDE);
+    let selected = s
+        .last()
+        .ref_index(part)
+        .and_then(|i| s.last().node(i))
+        .unwrap()
+        .bounds(OUTSIDE);
     selected.y + selected.height / 2.0
 }
 
@@ -1448,8 +1453,7 @@ fn scenario(page: impl Fn() -> Element + Clone + 'static) -> Scenario {
 /// says, and their box's top.
 fn shown_rows(s: &Scenario) -> Vec<(u64, f32)> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             Content::Text { content, .. } => {
                 let row = content.strip_prefix("row ")?.parse().ok()?;
@@ -1581,7 +1585,7 @@ fn a_rotation_by_one_is_one_move_that_keeps_identity() {
     assert_eq!(shown, (0..10).collect::<Vec<_>>());
     // Key 0, first before, is the last row now: it is 40 tall (its key),
     // the rest as their keys say.
-    let last = s.last().nodes.iter().find(|n| n.seg.element_key() == Some(0));
+    let last = s.last().walk().find(|n| n.seg.element_key() == Some(0));
     assert!(last.is_some_and(|n| n.bounds(OUTSIDE).height == 40.0 && n.bounds(OUTSIDE).y > 200.0));
 }
 
@@ -1633,8 +1637,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
     // from one step to the next keeps its id, and no id is two keys'.
     let ids = |s: &Scenario| -> HashMap<ElementKey, crate::geometry::NodeId> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| {
                 let k = n.seg.element_key()?;
                 matches!(n.seg, crate::geometry::PathSeg::Component(..)).then_some((k, n.id))
@@ -1670,7 +1673,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
     let access: HashMap<accesskit::NodeId, accesskit::Node> = u.nodes.into_iter().collect();
     let frame = s.last();
     let mut checked = 0;
-    for (i, n) in frame.nodes.iter().enumerate() {
+    for (i, n) in frame.entries() {
         let Content::Text { content, .. } = &n.content else {
             continue;
         };
@@ -1680,9 +1683,9 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
         // The row node: the text's ancestor keyed as a row of the list.
         let wrapper = frame
             .ancestors(i)
-            .find(|&a| frame.nodes[a].seg.element_key().is_some())
+            .find(|&a| frame.node(a).is_some_and(|n| n.seg.element_key().is_some()))
             .unwrap();
-        let w = &frame.nodes[wrapper];
+        let w = frame.node(wrapper).expect("wrapper of virtual row");
         assert_eq!(w.seg.element_key(), Some(row), "its box is its key's");
         let b = n.bounds(OUTSIDE);
         let wb = w.bounds(OUTSIDE);
@@ -2186,7 +2189,7 @@ fn pin_measure_seeded_against_cold_layout() {
                 &mut crate::motion::Motion::default(),
                 &mut fonts,
             );
-            let heights = cold.nodes.iter().filter(|n| n.name == Some("cold-row"));
+            let heights = cold.walk().filter(|n| n.name == Some("cold-row"));
             let shown = shown_rows(&s);
             let current = active.get_untracked().unwrap();
             assert!(shown.iter().any(|&(row, _)| row == current), "active row is laid out");

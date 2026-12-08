@@ -42,7 +42,10 @@ fn leaving(d: Div) -> Div {
 }
 
 fn shows(s: &Scenario, text: &str) -> bool {
-    gui::inspect::find_text(&s.last().nodes, text).is_some()
+    s.last()
+        .walk()
+        .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), text).is_some())
+        .is_some()
 }
 
 /// Let `time` pass and draw the frame of then (a wait alone draws none).

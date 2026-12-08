@@ -126,11 +126,7 @@ impl Width {
 }
 
 fn width_node(frame: &Frame) -> &FrameNode {
-    frame
-        .nodes
-        .iter()
-        .find(|n| n.name == Some("width"))
-        .expect("laid out node")
+    frame.walk().find(|n| n.name == Some("width")).expect("laid out node")
 }
 
 fn check_panic(result: std::thread::Result<()>, panics: bool) {
@@ -250,13 +246,11 @@ fn rerun_after_rebind_holds_the_rebound_getters_value() {
 
 fn label(frame: &Frame, name: &str) -> Option<String> {
     let index = frame
-        .nodes
-        .iter()
-        .position(|n| n.name == Some(name))
+        .entries()
+        .find_map(|(i, n)| (n.name == Some(name)).then_some(i))
         .expect("labelled node");
     frame
-        .behaviour
-        .get(index)
+        .behaviour(index)
         .expect("labelled behaviour")
         .semantics
         .label
@@ -265,8 +259,7 @@ fn label(frame: &Frame, name: &str) -> Option<String> {
 
 fn content<'a>(frame: &'a Frame, name: &str) -> &'a Content {
     &frame
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .expect("content node")
         .content

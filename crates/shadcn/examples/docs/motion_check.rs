@@ -25,8 +25,7 @@ fn ticks(scene: &mut Scenario, page: &str, interaction: &str, seed: u64, count: 
 fn center(scene: &Scenario, name: &str) -> Result<(f32, f32), String> {
     let n = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .ok_or_else(|| format!("missing {name}"))?;
     let b = n.bounds(gui::inspect::OUTSIDE);

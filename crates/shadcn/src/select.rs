@@ -1174,8 +1174,7 @@ mod tests {
             scene.settle().expect("open popup");
             let content = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("select-content"))
                 .expect("popup");
             assert_eq!(content.id, *node.get_or_insert(content.id));
@@ -1252,15 +1251,7 @@ mod tests {
         )
         .unwrap();
         scene.settle().unwrap();
-        let part = |scene: &Scenario, name| {
-            scene
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some(name))
-                .unwrap()
-                .clone()
-        };
+        let part = |scene: &Scenario, name| scene.last().walk().find(|n| n.name == Some(name)).unwrap().clone();
         let before = part(&scene, "select-content");
         let row = part(&scene, "select-item");
         scene.act("flush", || {
@@ -1323,8 +1314,7 @@ mod tests {
         let assert_aligned = |s: &Scenario, ordinal| {
             let bounds = |name, at| {
                 s.last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .filter(|n| n.name == Some(name) && !n.look.invisible)
                     .nth(at)
                     .expect("shown part")
@@ -1393,8 +1383,7 @@ mod tests {
             s.settle().expect("settled");
             let shown = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .any(|n| n.name == Some("select-item") && !n.look.invisible && !n.look.dormant);
             assert_eq!(shown, up, "the list shows while open");
         }
@@ -1455,11 +1444,15 @@ mod tests {
             fruit.set(vec!["Pear", "Apple"]);
         });
         s.settle().expect("settled");
-        assert!(gui::inspect::find_text(&s.last().nodes, "Pear").is_some());
+        assert!(
+            s.last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Pear").is_some())
+                .is_some()
+        );
         assert_eq!(
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|node| node.name == Some("select-separator"))
                 .count(),
             3,
@@ -1545,15 +1538,43 @@ mod tests {
         )
         .expect("select");
         scene.settle().expect("open");
-        assert!(gui::inspect::find_text(&scene.last().nodes, "Plain").is_some());
-        let pear = gui::inspect::find_text(&scene.last().nodes, "Pear").expect("pear").id;
+        assert!(
+            scene
+                .last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Plain").is_some())
+                .is_some()
+        );
+        let pear = scene
+            .last()
+            .walk()
+            .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Pear").is_some())
+            .expect("pear")
+            .id;
         let probes = PROBES.get();
         scene.act("change the apple's body", || organic.set(true));
         scene.settle().expect("changed");
-        assert!(gui::inspect::find_text(&scene.last().nodes, "Organic").is_some());
-        assert!(gui::inspect::find_text(&scene.last().nodes, "Plain").is_none());
+        assert!(
+            scene
+                .last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Organic").is_some())
+                .is_some()
+        );
+        assert!(
+            scene
+                .last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Plain").is_some())
+                .is_none()
+        );
         assert_eq!(
-            gui::inspect::find_text(&scene.last().nodes, "Pear").expect("pear").id,
+            scene
+                .last()
+                .walk()
+                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), "Pear").is_some())
+                .expect("pear")
+                .id,
             pear
         );
         assert_eq!(PROBES.get(), probes);
@@ -1638,15 +1659,7 @@ mod tests {
 
         let mut scene = grouped_select(Signal::new(true));
         scene.settle().expect("open");
-        assert!(
-            scene
-                .last()
-                .nodes
-                .iter()
-                .filter(|n| n.name == Some("select-item"))
-                .count()
-                < 60
-        );
+        assert!(scene.last().walk().filter(|n| n.name == Some("select-item")).count() < 60);
         for (key, position) in [
             (NamedKey::End, 10_000),
             (NamedKey::Home, 1),
@@ -1966,7 +1979,7 @@ mod tests {
         scene.press(gui::events::NamedKey::End, Default::default());
         scene.settle().expect("at the end");
         assert_keyboard_option_visible(&scene, "Option 999");
-        assert!(!scene.last().nodes.iter().any(|node| {
+        assert!(!scene.last().walk().any(|node| {
             node.name == Some("select-item-text")
                 && gui::inspect::find_text(std::slice::from_ref(node), "Option 500").is_some()
         }));
@@ -2018,8 +2031,7 @@ mod tests {
     fn assert_keyboard_option_visible(scene: &Scenario, label: &str) {
         let item = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
             .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), label).is_some())
             .expect("built highlighted option")
@@ -2031,8 +2043,7 @@ mod tests {
         );
         for button in scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("select-scroll-button") && !n.look.invisible)
         {
             let button = button.bounds(gui::inspect::OUTSIDE);
@@ -2085,8 +2096,7 @@ mod tests {
         let viewport = visible_select_bounds(&scene, "select-viewport");
         let down = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .rfind(|n| n.name == Some("select-scroll-button") && !n.look.invisible)
             .expect("visible down button")
             .bounds(gui::inspect::OUTSIDE);
@@ -2115,8 +2125,7 @@ mod tests {
     fn visible_select_bounds(scene: &Scenario, name: &str) -> gui::Bounds {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name) && !n.look.invisible)
             .expect("visible select part")
             .bounds(gui::inspect::OUTSIDE)
@@ -2126,8 +2135,7 @@ mod tests {
         let label = format!("Option {row}");
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
             .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), &label).is_some())
             .expect("visible anchor in the opening frame")

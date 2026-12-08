@@ -645,11 +645,7 @@ mod frame_tests {
     use gui::inspect::OUTSIDE;
 
     fn node<'a>(s: &'a gui::Scenario, name: &str) -> &'a gui::layout::FrameNode {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some(name))
-            .expect("mounted frame")
+        s.last().walk().find(|n| n.name == Some(name)).expect("mounted frame")
     }
 
     #[test]
@@ -805,12 +801,7 @@ mod frame_tests {
                     }
                     let group = node(&s, "input-otp-group");
                     assert_eq!(group.look.ring.map(|r| r.width), (error && !underline).then_some(width));
-                    let slots: Vec<_> = s
-                        .last()
-                        .nodes
-                        .iter()
-                        .filter(|n| n.name == Some("input-otp-slot"))
-                        .collect();
+                    let slots: Vec<_> = s.last().walk().filter(|n| n.name == Some("input-otp-slot")).collect();
                     let a = slots[0].bounds(OUTSIDE);
                     let b = slots[1].bounds(OUTSIDE);
                     assert_eq!(a.width, height);

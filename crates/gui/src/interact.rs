@@ -388,7 +388,7 @@ fn on_control(frame: &Frame, chain: impl Iterator<Item = usize>, ancestor: usize
 /// Whether scroll container `i` can still scroll by `pan` along the axis
 /// the pan mostly goes (down and right positive).
 fn can_scroll_toward(frame: &Frame, i: usize, pan: (f32, f32)) -> bool {
-    let Some(s) = frame.nodes.get(i).and_then(laid_scroll) else {
+    let Some(s) = frame.node(i).and_then(laid_scroll) else {
         return false;
     };
     let (d, offset, max) = if pan.1.abs() >= pan.0.abs() {
@@ -729,7 +729,7 @@ pub(crate) struct Flags {
 /// the node's layer.
 pub(crate) fn focus_flags(
     id: NodeId,
-    layer: usize,
+    layer: u64,
     focused: bool,
     field: bool,
     focus: Option<&crate::layout::FocusAt>,
@@ -765,13 +765,10 @@ struct Held {
 impl Held {
     /// Node `i` of `frame`.
     fn of(frame: &Frame, i: usize) -> Option<Self> {
-        let n = frame.nodes.get(i)?;
+        let n = frame.node(i)?;
         Some(Self {
             id: n.id,
-            above: frame
-                .above(i)
-                .filter_map(|k| frame.nodes.get(k).map(|n| n.id))
-                .collect(),
+            above: frame.above(i).filter_map(|k| frame.node(k).map(|n| n.id)).collect(),
             owner: owner_of(frame, i),
             at: crate::engine::WorldCell::new("where a held node was last found", (frame.epoch(), i)),
         })
@@ -779,25 +776,15 @@ impl Held {
 
     /// Its index in `frame`, if `frame` holds it. Looked for once per
     /// rebuild of the frame: while nodes are only written in place it is
-    /// where (or, gone, as absent as) it was last found; after one, by its
-    /// key in the frame's index ([`NODES`]), not a walk of the frame.
+    /// where (or, gone, as absent as) it was last found; after one, by id.
     fn find(&self, frame: &Frame) -> Option<usize> {
         const GONE: usize = usize::MAX;
         let (epoch, i) = self.at.get();
-        let here = |i: usize| frame.nodes.get(i).is_some_and(|n| n.id == self.id);
+        let here = |i: usize| frame.node(i).is_some_and(|n| n.id == self.id);
         if epoch == frame.epoch() && (i == GONE || here(i)) {
             return (i != GONE).then_some(i);
         }
-        let found = if here(i) {
-            Some(i)
-        } else {
-            let key = crate::compositor::NodeKey::of(self.id);
-            NODES.with(|n| {
-                let mut n = n.borrow_mut();
-                n.refresh(frame);
-                n.keyed(key, here)
-            })
-        };
+        let found = if here(i) { Some(i) } else { frame.index_of(self.id) };
         if self.at.is_here() {
             self.at.set((frame.epoch(), found.unwrap_or(GONE)));
         }
@@ -1033,13 +1020,13 @@ pub(crate) type KeyPath = smallvec::SmallVec<[(Option<usize>, NodeId); 8]>;
 pub(crate) fn repair_key_path(frame: &Frame, path: &mut [(Option<usize>, NodeId)]) {
     let mut missing = foldhash::HashMap::default();
     for (at, id) in path {
-        if !at.and_then(|i| frame.nodes.get(i)).is_some_and(|n| n.id == *id) {
+        if !at.and_then(|i| frame.node(i)).is_some_and(|n| n.id == *id) {
             *at = None;
             missing.insert(*id, at);
         }
     }
     if !missing.is_empty() {
-        for (i, n) in frame.nodes.iter().enumerate() {
+        for (i, n) in frame.entries() {
             if let Some(at) = missing.remove(&n.id) {
                 *at = Some(i);
                 if missing.is_empty() {
@@ -1158,7 +1145,7 @@ impl Marked {
         if self.epoch == Some(frame.epoch()) {
             into.extend_from_slice(&self.nodes);
         } else if self.epoch.is_some() {
-            into.extend((0..frame.nodes.len()).filter(|&i| rest(i)));
+            into.extend(frame.entries().map(|(i, _)| i).filter(|&i| rest(i)));
         }
     }
 
@@ -1228,28 +1215,21 @@ pub struct ImeTarget {
 /// Identity to revalidate after a click or focus callback changes the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClickNode {
-    index: usize,
+    slot: crate::layout::Slot,
     id: NodeId,
 }
 
 impl ClickNode {
     fn at(frame: &Frame, index: usize) -> Option<Self> {
         Some(Self {
-            index,
-            id: frame.nodes.get(index)?.id,
+            slot: frame.address(index)?,
+            id: frame.node(index)?.id,
         })
     }
 
     fn find(self, frame: &Frame) -> Option<usize> {
-        let same = |i: usize| frame.nodes.get(i).is_some_and(|n| n.id == self.id);
-        if same(self.index) {
-            return Some(self.index);
-        }
-        NODES.with(|nodes| {
-            let mut nodes = nodes.borrow_mut();
-            nodes.refresh(frame);
-            nodes.keyed(crate::compositor::NodeKey::of(self.id), same)
-        })
+        let index = frame.at_address(self.slot)?;
+        (frame.node(index)?.id == self.id).then_some(index)
     }
 }
 
@@ -1300,8 +1280,7 @@ impl Outcome {
 
 fn label(frame: &Frame, i: usize) -> String {
     frame
-        .nodes
-        .get(i)
+        .node(i)
         .map(|n| format!("{} {}", frame.path_of(i), crate::inspect::describe(n)))
         .unwrap_or_default()
 }
@@ -1400,14 +1379,20 @@ impl ScrollIndex {
     /// Bring it up to `frame`.
     fn refresh(&mut self, frame: &Frame) {
         use crate::compositor::NodeKey;
-        match frame.changes.since(&mut self.read) {
+        use crate::layout::SlotChange;
+        match frame.slot_changes.since(&mut self.read) {
             crate::layout::Since::Logged(log) => {
                 for c in log {
-                    let Ok(i) = usize::try_from(c.index) else { continue };
                     visited();
-                    // Written in place: the node is the one it was (its
-                    // path too), only whether it scrolls may have changed.
-                    let Some(n) = frame.nodes.get(i) else { continue };
+                    if let SlotChange::Removed { id, .. } = *c {
+                        let entry = (NodeKey::of(id), c.slot().index());
+                        if let Ok(at) = self.by_key.binary_search(&entry) {
+                            self.by_key.remove(at);
+                        }
+                        continue;
+                    }
+                    let Some(i) = frame.at_address(c.slot()) else { continue };
+                    let Some(n) = frame.node(i) else { continue };
                     let entry = (NodeKey::of(n.id), i);
                     match (self.by_key.binary_search(&entry), laid_scroll(n).is_some()) {
                         (Err(at), true) => self.by_key.insert(at, entry),
@@ -1420,7 +1405,7 @@ impl ScrollIndex {
             }
             crate::layout::Since::Rebuilt | crate::layout::Since::FellBehind => {
                 self.by_key.clear();
-                for (i, n) in frame.nodes.iter().enumerate() {
+                for (i, n) in frame.entries() {
                     visited();
                     if laid_scroll(n).is_some() {
                         self.by_key.push((NodeKey::of(n.id), i));
@@ -1454,98 +1439,6 @@ impl ScrollIndex {
     }
 }
 
-/// Every node of a frame by its key, sorted: a wheel the compositor hands
-/// on finds the node it was over ([`crate::compositor::HitTarget`]) by a
-/// binary search, not a walk of the frame. Kept from what the frame says
-/// changed since it last read it, as [`ScrollIndex`] is: a write in place
-/// keeps every node's path, so it costs what was written; a rebuild costs
-/// a walk of the nodes, once, on the next lookup. The last node found is
-/// kept with it, so the rest of a gesture handed on over the same node of
-/// the same build looks nothing up.
-#[derive(Default)]
-struct NodeIndex {
-    read: crate::layout::ReadAt,
-    by_key: Vec<(crate::compositor::NodeKey, usize)>,
-    last: Option<(crate::compositor::HitTarget, usize)>,
-}
-
-impl crate::engine::parts_seal::Sealed for NodeIndex {}
-impl crate::engine::Parts for NodeIndex {
-    /// The engine's own index: no user value in it.
-    fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
-        out.push(Box::new(self));
-    }
-}
-
-impl NodeIndex {
-    /// The node of `frame` that `target` names, by identity: its key and
-    /// the instance that made it.
-    fn find(&mut self, frame: &Frame, target: crate::compositor::HitTarget) -> Option<usize> {
-        self.refresh(frame);
-        if let Some((t, i)) = self.last
-            && t == target
-        {
-            return Some(i);
-        }
-        let found = self.keyed(target.key, |i| owner_of(frame, i) == target.owner);
-        self.last = found.map(|i| (target, i));
-        found
-    }
-
-    /// Brought up to `frame` (a rebuild since is read once, a write in
-    /// place costs what was written).
-    fn refresh(&mut self, frame: &Frame) {
-        use crate::compositor::NodeKey;
-        match frame.changes.since(&mut self.read) {
-            crate::layout::Since::Logged(log) => {
-                for c in log {
-                    visited();
-                    // Written in place: its path is the one it had, but
-                    // what made it is asked again.
-                    if self
-                        .last
-                        .is_some_and(|(_, i)| usize::try_from(c.index).is_ok_and(|c| c == i))
-                    {
-                        self.last = None;
-                    }
-                }
-            }
-            crate::layout::Since::Rebuilt | crate::layout::Since::FellBehind => {
-                self.last = None;
-                self.by_key.clear();
-                for (i, n) in frame.nodes.iter().enumerate() {
-                    visited();
-                    self.by_key.push((NodeKey::of(n.id), i));
-                }
-                self.by_key.sort_unstable();
-            }
-        }
-    }
-
-    /// The first node keyed `key` that `accept` takes.
-    fn keyed(&self, key: crate::compositor::NodeKey, accept: impl Fn(usize) -> bool) -> Option<usize> {
-        let from = self.by_key.partition_point(|e| e.0 < key);
-        self.by_key
-            .get(from..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(|e| e.0 == key)
-            .map(|e| e.1)
-            .find(|&i| {
-                visited();
-                accept(i)
-            })
-    }
-}
-
-crate::engine::engine_local! {
-    /// The last frame's nodes by key, for the input side's lookups by
-    /// identity ([`Held::find`], a wheel handed on): one index per thread,
-    /// kept up to date from the frame's change log. A cache: a cold frame
-    /// starts its own.
-    [Fresh] static NODES: std::cell::RefCell<NodeIndex> = std::cell::RefCell::new(NodeIndex::default());
-}
-
 /// Who holds a scroll container's offset, each by one rule: code, through
 /// its [`ScrollHandle`]; a text field, through its view
 /// ([`TextField::scroll_generation`]); or else the window's interaction
@@ -1570,7 +1463,7 @@ impl<'f> Holder<'f> {
         if let Some(h) = b.and_then(|b| b.scroll.as_ref()) {
             return Some(Self::Handle(h));
         }
-        frame.nodes.get(i).map(|n| Self::State(n.id))
+        frame.node(i).map(|n| Self::State(n.id))
     }
 
     /// How many times the UI jumped it, as of now (not as last laid out):
@@ -1636,7 +1529,7 @@ fn click_target(
     h: usize,
     forwards: impl Fn(usize, &Behaviour) -> bool,
 ) -> Option<(usize, bool)> {
-    frame.nodes.get(from)?;
+    frame.node(from)?;
     let common = frame.ancestors(h).find(|&i| frame.is_below(from, i))?;
     if !Reach::Activation.reaches(frame, from, common) {
         return None;
@@ -1668,7 +1561,7 @@ pub(crate) fn has_click_action(frame: &Frame, i: usize, b: &Behaviour, floor: us
 }
 
 fn label_control_is_live(frame: &Frame, i: usize, floor: usize) -> bool {
-    i >= floor && frame.shown(i) && !disabled(frame, i)
+    frame.node(i).is_some_and(|node| frame.layer_number(node) >= floor) && frame.shown(i) && !disabled(frame, i)
 }
 
 /// The topmost node under `(x, y)` that takes the pointer in `frame`
@@ -1678,7 +1571,7 @@ fn label_control_is_live(frame: &Frame, i: usize, floor: usize) -> bool {
 #[must_use]
 pub fn hit(frame: &Frame, x: f32, y: f32) -> Option<usize> {
     let laid = painted(frame);
-    shown_node(frame, &laid, (x, y), Stack::of(frame).floor, false)
+    shown_node(frame, &laid, (x, y), Stack::of(frame).floor_layer, false)
 }
 
 /// The node of `frame` under `(x, y)` on screen while `presented` shows:
@@ -1688,20 +1581,21 @@ pub fn hit(frame: &Frame, x: f32, y: f32) -> Option<usize> {
 #[must_use]
 pub fn hit_presented(frame: &Frame, presented: Option<&crate::compositor::Presented>, x: f32, y: f32) -> Option<usize> {
     match presented {
-        Some(p) => shown_node(frame, p, (x, y), Stack::of(frame).floor, false),
+        Some(p) => shown_node(frame, p, (x, y), Stack::of(frame).floor_layer, false),
         None => hit(frame, x, y),
     }
 }
 
-/// The node `frame` has for `target`: the one at its path that the same
-/// component instance made, found by a binary search of the frame's key
-/// index ([`NODES`]), not a walk of the frame: a click, a hover and each
-/// candidate under a modal layer cost a lookup, at any frame size. One
-/// another instance made at that path since is another node: input meant
-/// for the one shown is not delivered to it (as Blink never reuses a hit
-/// target across a change of the document, `HitTestCache`).
+/// Resolve the node shown by the compositor and verify its component instance.
 fn node_of(frame: &Frame, target: crate::compositor::HitTarget) -> Option<usize> {
-    NODES.with(|n| n.borrow_mut().find(frame, target))
+    let id = NodeId::from_published(target.key.get())?;
+    let i = match target.slot {
+        Some(slot) => frame
+            .at_address(slot)
+            .filter(|&i| frame.node(i).is_some_and(|node| node.id == id))?,
+        None => frame.index_of(id)?,
+    };
+    (owner_of(frame, i) == target.owner).then_some(i)
 }
 
 #[cfg(test)]
@@ -1802,7 +1696,7 @@ impl InputState {
     /// it, above the top modal layer of the frame last taken in.
     fn locate(&self, frame: &Frame, x: f32, y: f32) -> (Option<usize>, f32, f32) {
         let shown = self.shown(frame);
-        match shown.hit(self.layers.floor, false, (x, y)) {
+        match shown.hit(self.layers.floor_layer, false, (x, y)) {
             Some(i) => {
                 let (lx, ly) = shown.to_node(i, (x, y));
                 (Some(i), lx, ly)
@@ -1863,7 +1757,7 @@ impl InputState {
             let Some(i) = self.scrollers.find(frame, d.key, d.owner) else {
                 continue;
             };
-            let (Some(s), Some(holder)) = (frame.nodes.get(i).and_then(laid_scroll), Holder::of(frame, i)) else {
+            let (Some(s), Some(holder)) = (frame.node(i).and_then(laid_scroll), Holder::of(frame, i)) else {
                 continue;
             };
             // The compositor's fling, moved before a jump the UI made since,
@@ -1905,7 +1799,7 @@ impl InputState {
     /// compositor moved and the UI took in since stays, and what it moves
     /// by itself goes on.
     fn scroll_by(&mut self, frame: &Frame, i: usize, delta: motion::Exact) {
-        if let (Some(holder), Some(s)) = (Holder::of(frame, i), frame.nodes.get(i).and_then(laid_scroll)) {
+        if let (Some(holder), Some(s)) = (Holder::of(frame, i), frame.node(i).and_then(laid_scroll)) {
             holder.add(&mut self.state, s, delta, true);
         }
     }
@@ -1968,13 +1862,13 @@ impl InputState {
         });
         let keyboard = self.state.focus_visible;
         let write = |i: usize, c: &Commit| {
-            let (Some(b), Some(node)) = (frame.behaviour(i), frame.nodes.get(i)) else {
+            let (Some(b), Some(node)) = (frame.behaviour(i), frame.node(i)) else {
                 return;
             };
             let Some(it) = &b.interaction else { return };
             let (focused, visible, within) = focus_flags(
                 node.id,
-                node.layer,
+                frame.layer_identity(i),
                 at == Some(i),
                 b.field.is_some(),
                 focus_at.as_ref(),
@@ -2017,14 +1911,14 @@ impl InputState {
             || self
                 .chain
                 .iter()
-                .any(|&i| frame.nodes.get(i).is_none_or(|n| !paths.contains(&n.id)))
+                .any(|&i| frame.node(i).is_none_or(|n| !paths.contains(&n.id)))
     }
 
     /// `paths` as the nodes of `self.chain` (kept, so a change allocates
     /// nothing once it has held as many).
     fn set_paths(frame: &Frame, chain: &[usize], paths: &mut HashSet<NodeId>) {
         paths.clear();
-        paths.extend(chain.iter().filter_map(|&i| frame.nodes.get(i).map(|n| n.id)));
+        paths.extend(chain.iter().filter_map(|&i| frame.node(i).map(|n| n.id)));
     }
 
     /// Write the nodes pressed: those any pointer presses (its hit and the
@@ -2046,7 +1940,7 @@ impl InputState {
         let mut was = std::mem::take(&mut self.was);
         let active = &self.state.active;
         self.press_marks.take(frame, &mut was, |i| {
-            frame.nodes.get(i).is_some_and(|n| active.contains(&n.id))
+            frame.node(i).is_some_and(|n| active.contains(&n.id))
         });
         // One step: the flags, the paths and the marks, effects reading
         // the flags run after all of them (the hover transaction, ADR-0015).
@@ -2138,7 +2032,7 @@ impl InputState {
             let mut was = std::mem::take(&mut self.was);
             let hovered = &self.state.hovered;
             self.hover_marks.take(frame, &mut was, |i| {
-                frame.nodes.get(i).is_some_and(|n| hovered.contains(&n.id))
+                frame.node(i).is_some_and(|n| hovered.contains(&n.id))
             });
             self.commit_hover(frame, was, drawing);
             if boundary || !self.told.is_empty() {
@@ -2284,7 +2178,7 @@ impl InputState {
         let mut was = std::mem::take(&mut self.was);
         let hovered = &self.state.hovered;
         self.hover_marks.take(frame, &mut was, |i| {
-            frame.nodes.get(i).is_some_and(|n| hovered.contains(&n.id))
+            frame.node(i).is_some_and(|n| hovered.contains(&n.id))
         });
         self.chain.clear();
         self.commit_hover(frame, was, None);
@@ -2524,8 +2418,7 @@ impl InputState {
         let disabled = h.is_some_and(|h| disabled(frame, h));
         let mark_click = chain.iter().any(|&i| {
             frame
-                .nodes
-                .get(i)
+                .node(i)
                 .and_then(|node| node.span.as_ref())
                 .is_some_and(|span| span.mark.is_some())
                 && frame.behaviour(i).is_some_and(|b| b.handlers.click.is_some())
@@ -2691,7 +2584,7 @@ impl InputState {
                 if let Some(i) = label.find(frame)
                     && let Some(b) = frame.behaviour(i)
                     && frame.shown(i)
-                    && !self.layers.blocked(i)
+                    && !self.layers.blocked(frame, i)
                     && self.forwards_label(frame, i, b, i, i)
                 {
                     let shown = self.shown(frame);
@@ -2728,7 +2621,7 @@ impl InputState {
     fn forwards_label(&self, frame: &Frame, i: usize, b: &Behaviour, down: usize, up: usize) -> bool {
         let control = b.handlers.label_for.and_then(|name| frame.ref_index(name));
         // Its own callback can create, enable or replace the carrier.
-        has_click_action(frame, i, b, self.layers.floor)
+        has_click_action(frame, i, b, self.layers.floor_layer)
             && Self::label_origin(frame, i, control, down)
             && (down == up || Self::label_origin(frame, i, control, up))
     }
@@ -2740,9 +2633,9 @@ impl InputState {
         let control = frame.ref_index(b.handlers.label_for?)?;
         if !b.takes_clicks()
             || !frame.shown(i)
-            || self.layers.blocked(i)
+            || self.layers.blocked(frame, i)
             || i == control
-            || !label_control_is_live(frame, control, self.layers.floor)
+            || !label_control_is_live(frame, control, self.layers.floor_layer)
         {
             return None;
         }
@@ -2761,7 +2654,7 @@ impl InputState {
     ) -> Option<String> {
         self.take_in(frame);
         let i = control.find(frame)?;
-        if !label_control_is_live(frame, i, self.layers.floor) {
+        if !label_control_is_live(frame, i, self.layers.floor_layer) {
             return None;
         }
         if let Some((target, _)) = click_target(frame, i, i, |label, b| self.forwards_label(frame, label, b, i, i)) {
@@ -2815,7 +2708,7 @@ impl InputState {
                         .get(..m)
                         .and_then(|under| under.iter().rposition(|e| e.spec.modal))
                         .and_then(|i| self.layers.entries.get(i))
-                        .map_or(0, |e| crate::layer::layer_start(frame, e.layer))
+                        .map_or(0, |e| e.layer)
                 });
                 let h = self.shown(frame).hit(below, true, (x, y));
                 self.secondary_at(frame, h, x, y).merge(outside)
@@ -2882,9 +2775,9 @@ impl InputState {
         // A node no longer shown (hidden, inert since), or under a modal
         // layer opened since, takes no wheel, as it takes no other input:
         // the target is gone, and what is at the point now takes it.
-        let reaches = |h: &usize| frame.shown(*h) && !self.layers.blocked(*h);
+        let reaches = |h: &usize| frame.shown(*h) && !self.layers.blocked(frame, *h);
         let h = target
-            .and_then(|t| NODES.with(|n| n.borrow_mut().find(frame, t)))
+            .and_then(|t| node_of(frame, t))
             .filter(reaches)
             .or_else(|| self.locate(frame, x, y).0.filter(reaches));
         let Some(h) = h else {
@@ -2899,14 +2792,9 @@ impl InputState {
     /// holds it, so the rest of it scrolls there and passes nothing on.
     /// A container `frame` no longer holds leaves the latch as it was.
     pub(crate) fn take_gesture(&mut self, frame: &Frame, gesture: crate::compositor::HandedGesture) {
-        let held = gesture.0.map(
-            |t| {
-                NODES
-                    .with(|n| n.borrow_mut().find(frame, *t))
-                    .and_then(|i| Held::of(frame, i))
-            },
-            Some,
-        );
+        let held = gesture
+            .0
+            .map(|t| node_of(frame, *t).and_then(|i| Held::of(frame, i)), Some);
         if let Some(held) = held {
             self.scroll_latch = held;
             // Its motion goes on here: the rest of its events and its lift.
@@ -2942,6 +2830,7 @@ impl InputState {
                     .any(|a| frame.behaviour(a).is_some_and(|b| b.handlers.wheel.is_some()));
                 Some(crate::compositor::HitTarget {
                     key: crate::compositor::NodeKey::of(held.id),
+                    slot: frame.address(i),
                     owner: held.owner,
                 })
             },
@@ -2979,7 +2868,7 @@ impl InputState {
     /// what it latched to and what it walks up to: shown, not below the
     /// top modal layer, and passing a gesture on.
     fn reaches_scroll(&self, frame: &Frame, i: usize) -> bool {
-        frame.shown(i) && !self.layers.blocked(i) && frame.behaviour(i).is_none_or(|b| Reach::Gesture.passes(b))
+        frame.shown(i) && !self.layers.blocked(frame, i) && frame.behaviour(i).is_none_or(|b| Reach::Gesture.passes(b))
     }
 
     /// The scroll gesture `whose` latches: the wheel's, or a contact's pan's.
@@ -3019,13 +2908,13 @@ impl InputState {
             }
         };
         let can_scroll = |i: usize| {
-            frame.nodes.get(i).is_some_and(|n| {
+            frame.node(i).is_some_and(|n| {
                 laid_scroll(n)
                     .is_some_and(|s| crate::compositor::wheel_moves(s.pos, s.end, motion::units2((along_of(n), dy))))
             })
         };
         let takes = |i: usize| {
-            frame.nodes.get(i).is_some_and(|n| {
+            frame.node(i).is_some_and(|n| {
                 laid_scroll(n).is_some_and(|s| crate::compositor::wheel_takes(s.end, motion::units2((along_of(n), dy))))
             })
         };
@@ -3033,7 +2922,7 @@ impl InputState {
         // wheel's turns are a new gesture.
         let under = frame
             .ancestors(h)
-            .filter_map(|i| frame.nodes.get(i))
+            .filter_map(|i| frame.node(i))
             .find(|n| laid_scroll(n).is_some())
             .map(|n| crate::compositor::NodeKey::of(n.id));
         let held = self
@@ -3095,7 +2984,7 @@ impl InputState {
                 .filter(|&i| self.reaches_scroll(frame, i))
                 .find(|&i| takes(i));
         }
-        let Some((i, node)) = target.and_then(|i| Some((i, frame.nodes.get(i)?))) else {
+        let Some((i, node)) = target.and_then(|i| Some((i, frame.node(i)?))) else {
             return Outcome::default();
         };
         let to = Held::of(frame, i);
@@ -3110,6 +2999,7 @@ impl InputState {
         {
             let to = crate::compositor::HitTarget {
                 key: crate::compositor::NodeKey::of(node.id),
+                slot: frame.address(i),
                 owner: owner_of(frame, i),
             };
             self.scroll_motion
@@ -3625,7 +3515,7 @@ impl InputState {
         let gone = held.is_none();
         let (h, ..) = self.locate(frame, x, y);
         let on_its_own = h
-            .and_then(|h| frame.nodes.get(h))
+            .and_then(|h| frame.node(h))
             .is_some_and(|n| down.is_some_and(|d| covers(n.id, d, gone)));
         if !on_its_own {
             return Outcome::redraw();
@@ -3692,7 +3582,7 @@ impl InputState {
             // since, or below a modal layer opened since, nothing runs,
             // and its lift is no release (an item of that modal layer
             // under it then is not picked by a contact it never saw).
-            let h = hit.filter(|&h| !self.layers.blocked(h));
+            let h = hit.filter(|&h| !self.layers.blocked(frame, h));
             let long = h.and_then(|h| {
                 let i = Reach::Gesture.target(frame, h, |b| b.handlers.long_press.is_some())?;
                 Some((i, frame.behaviour(i)?.handlers.long_press.clone()?))
@@ -3773,7 +3663,7 @@ impl InputState {
         frame: &Frame,
         i: usize,
     ) -> Option<(std::sync::Arc<str>, ResolvedText, Bounds, usize, InputMode, bool)> {
-        let node = frame.nodes.get(i)?;
+        let node = frame.node(i)?;
         match &node.content {
             Content::Input {
                 edit,
@@ -3796,7 +3686,7 @@ impl InputState {
     /// How the input at `i` takes edits, and whether it takes lines: what
     /// it does, none of where it is.
     fn input_mode(frame: &Frame, i: usize) -> Option<(InputMode, bool)> {
-        match &frame.nodes.get(i)?.content {
+        match &frame.node(i)?.content {
             Content::Input { mode, multiline, .. } => Some((*mode, *multiline)),
             _ => None,
         }
@@ -3806,7 +3696,7 @@ impl InputState {
     /// how far it goes), which autoscroll steps: the scroll machinery's
     /// state, not where anything shows.
     fn field_scroll(frame: &Frame, i: usize) -> Option<crate::layout::Scroll> {
-        laid_scroll(frame.nodes.get(i)?)
+        laid_scroll(frame.node(i)?)
     }
 
     /// Queue autoscroll's next step a frame from now, in place of any queued.
@@ -3848,7 +3738,7 @@ impl InputState {
             return false;
         };
         let (Some(node), Some(true)) = (
-            frame.nodes.get(i),
+            frame.node(i),
             frame
                 .behaviour(i)
                 .and_then(|b| b.field)
@@ -4014,13 +3904,13 @@ impl InputState {
             self.held_keys.push(ev.key.clone());
         }
         let focused = focus::focused().and_then(|id| {
-            let i = focused_node(frame, id).filter(|&i| !self.layers.blocked(i))?;
-            Some((i, frame.nodes.get(i)?.id, id))
+            let i = focused_node(frame, id).filter(|&i| !self.layers.blocked(frame, i))?;
+            Some((i, frame.node(i)?.id, id))
         });
         let path = focused
             .into_iter()
             .flat_map(|(i, _, _)| frame.ancestors(i))
-            .filter_map(|i| Some((Some(i), frame.nodes.get(i)?.id)))
+            .filter_map(|i| Some((Some(i), frame.node(i)?.id)))
             .collect();
         let own = focused.and_then(|(i, _, _)| Some((i, frame.behaviour(i)?.handlers.key_down.as_ref()?)));
         if let Some((i, f)) = own
@@ -4046,7 +3936,7 @@ impl InputState {
             self.take_in(frame);
             repair_key_path(frame, &mut target.path);
         }
-        let live = |layers: &Stack, i| frame.shown(i) && !disabled(frame, i) && !layers.blocked(i);
+        let live = |layers: &Stack, i| frame.shown(i) && !disabled(frame, i) && !layers.blocked(frame, i);
         let focused = target.path.first().and_then(|(at, _)| *at).filter(|&i| {
             live(&self.layers, i)
                 && target.focus == focus::focused()
@@ -4092,7 +3982,7 @@ impl InputState {
         // reka's toast viewport listens on the document for its hotkey
         // only. A chain that climbed through the floor already asked it;
         // a floor not shown takes no key.
-        let floor = self.layers.floor;
+        let floor = crate::layer::layer_start(frame, self.layers.floor_layer);
         if let Some(out) = frame
             .ancestors(floor)
             .filter(|&i| live(&self.layers, i))
@@ -4102,7 +3992,8 @@ impl InputState {
             return out;
         }
         // A key no one on the way took goes to the window's listeners.
-        for &i in &frame.window_keys {
+        for &slot in &frame.window_keys {
+            let Some(i) = frame.at_address(slot) else { continue };
             #[cfg(test)]
             {
                 self.window_key_visits = self.window_key_visits.saturating_add(1);
@@ -4111,7 +4002,7 @@ impl InputState {
                 && let Some(f) = &b.handlers.window_key
                 && frame.shown(i)
                 && !b.disabled
-                && !self.layers.blocked(i)
+                && !self.layers.blocked(frame, i)
                 && f(ev)
             {
                 return Outcome::by(format!("window key {:?} -> {}", ev.key, label(frame, i)));
@@ -4150,20 +4041,20 @@ impl InputState {
     pub(crate) fn key_up_path(&mut self, frame: &Frame, floor: bool) -> KeyPath {
         self.take_in(frame);
         let start = if floor {
-            Some(self.layers.floor)
+            Some(crate::layer::layer_start(frame, self.layers.floor_layer))
         } else {
-            focus::focused().and_then(|id| focused_node(frame, id).filter(|&i| !self.layers.blocked(i)))
+            focus::focused().and_then(|id| focused_node(frame, id).filter(|&i| !self.layers.blocked(frame, i)))
         };
         start
             .into_iter()
             .flat_map(|i| frame.ancestors(i))
-            .filter_map(|i| Some((Some(i), frame.nodes.get(i)?.id)))
+            .filter_map(|i| Some((Some(i), frame.node(i)?.id)))
             .collect()
     }
 
     pub(crate) fn key_up_at(&mut self, frame: &Frame, ev: &KeyEvent, i: usize) -> Option<Outcome> {
         self.take_in(frame);
-        if !frame.shown(i) || disabled(frame, i) || self.layers.blocked(i) {
+        if !frame.shown(i) || disabled(frame, i) || self.layers.blocked(frame, i) {
             return None;
         }
         let handler = frame.behaviour(i)?.handlers.key_up.as_ref()?;
@@ -4200,7 +4091,7 @@ impl InputState {
     /// set a text input's value.
     pub fn act(&mut self, frame: &Frame, text: &mut TextSystem, request: &ActionRequest) -> Outcome {
         self.take_in(frame);
-        let Some(i) = access::target(frame, request.target_node).filter(|&i| !self.layers.blocked(i)) else {
+        let Some(i) = access::target(frame, request.target_node).filter(|&i| !self.layers.blocked(frame, i)) else {
             return Outcome::default();
         };
         if request.action == Action::ScrollIntoView {
@@ -4217,7 +4108,7 @@ impl InputState {
             return Outcome::default();
         };
         let done = match (request.action, &request.data) {
-            (Action::Click, _) if has_click_action(frame, i, b, self.layers.floor) => {
+            (Action::Click, _) if has_click_action(frame, i, b, self.layers.floor_layer) => {
                 if b.handlers.label_for.is_some() {
                     let chain: Vec<_> = frame.ancestors(i).collect();
                     self.apply_press_focus(frame, &chain);
@@ -4288,18 +4179,18 @@ impl InputState {
     /// is in (built or only pinned); any other container by as little as
     /// shows it. Whether anything scrolled.
     fn scroll_into_view(&mut self, frame: &Frame, i: usize) -> bool {
-        let Some(b) = frame.nodes.get(i).map(laid_bounds) else {
+        let Some(b) = frame.node(i).map(laid_bounds) else {
             return false;
         };
         let mut child = i;
         let mut scrolled = false;
         for a in frame.ancestors(i).skip(1) {
-            let Some(node) = frame.nodes.get(a) else { break };
+            let Some(node) = frame.node(a) else { break };
             let (Some(scroll), handle) = (laid_scroll(node), frame.behaviour(a).and_then(|b| b.scroll.as_ref())) else {
                 child = a;
                 continue;
             };
-            let key = frame.nodes.get(child).and_then(|c| c.seg.element_key());
+            let key = frame.node(child).and_then(|c| c.seg.element_key());
             if let (Some(h), Some(k)) = (handle, key)
                 && let Some(moved) = h.reveal(k)
             {
@@ -4867,7 +4758,7 @@ mod tests {
             ui.key(&frame, &mut text, &named(k, false, false));
         }
         let i = focused_node(&frame, focus.id()).expect("the unavailable node");
-        let id = access::id_of(frame.nodes[i].id);
+        let id = access::id_of(frame.node(i).expect("laid-out node").id);
         ui.act(
             &frame,
             &mut text,
@@ -5023,7 +4914,7 @@ mod tests {
         ActionRequest {
             action: Action::Click,
             target_tree: accesskit::TreeId::ROOT,
-            target_node: access::id_of(frame.nodes[i].id),
+            target_node: access::id_of(frame.node(i).expect("laid-out node").id),
             data: None,
         }
     }
@@ -5074,7 +4965,7 @@ mod tests {
         let mut ui = InputState::default();
         let frame = laid_out(&root, &ui, &mut text);
         let control = hit(&frame, 60.0, 30.0).expect("the control's child");
-        let control = frame.nodes[control].parent.expect("the control");
+        let control = frame.node(control).expect("laid-out node").parent.expect("the control");
 
         // Tab goes past it.
         focus::set_focus(Some(first.id()), true);
@@ -5112,7 +5003,7 @@ mod tests {
         // AccessKit reads it and what it holds as disabled, and offers no Click.
         let tree = access::tree(&frame, None, 1.0, "test", &mut text);
         let node = |i: usize| {
-            let id = access::id_of(frame.nodes[i].id);
+            let id = access::id_of(frame.node(i).expect("laid-out node").id);
             tree.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n.clone())
         };
         let c = node(control).expect("the control in the tree");
@@ -5290,7 +5181,10 @@ mod tests {
     /// The frame index of the box [`shifting`] keys 1.
     fn target_at(frame: &Frame) -> usize {
         let key = crate::geometry::PathSeg::Key(1);
-        frame.nodes.iter().position(|n| n.seg == key).expect("the target")
+        frame
+            .entries()
+            .find_map(|(i, n)| (n.seg == key).then_some(i))
+            .expect("the target")
     }
 
     /// Three frames of [`shifting`]: the target first, after a sibling
@@ -5302,7 +5196,7 @@ mod tests {
         let (was, now) = (target_at(&first), target_at(&moved));
         assert_ne!(was, now, "the target moved in the frame");
         assert_eq!(
-            moved.nodes[was].seg,
+            moved.node(was).expect("laid-out node").seg,
             crate::geometry::PathSeg::Key(100),
             "where it was is another node that takes every gesture"
         );
@@ -5515,7 +5409,10 @@ mod tests {
         let swapped = laid_out(&column(&log, &[(2, "B", b), (1, "A", a)]), &ui, &mut text);
         // A replaced by B before the finger lifts.
         let replaced = laid_out(&column(&log, &[(2, "B", b)]), &ui, &mut text);
-        let path_a = first.nodes[hit(&first, 10.0, 10.0).expect("A")].id;
+        let path_a = first
+            .node(hit(&first, 10.0, 10.0).expect("A"))
+            .expect("laid-out node")
+            .id;
 
         // Replaced: what the finger went down on has gone, so its lift is
         // no tap, and B, made in its place, takes nothing of it. A gets
@@ -5669,8 +5566,7 @@ mod tests {
         let mut ui = InputState::default();
         let first = laid_out(&scrolled_slider(&log), &ui, &mut text);
         let container = first
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.seg == crate::geometry::PathSeg::Key(9))
             .expect("the container")
             .id;
@@ -5703,7 +5599,10 @@ mod tests {
     /// The frame index of the node keyed `k`.
     fn keyed(frame: &Frame, k: u64) -> usize {
         let key = crate::geometry::PathSeg::Key(k);
-        frame.nodes.iter().position(|n| n.seg == key).expect("the keyed node")
+        frame
+            .entries()
+            .find_map(|(i, n)| (n.seg == key).then_some(i))
+            .expect("the keyed node")
     }
 
     /// A container scrolling down (key 9) holding a box that takes drags
@@ -5746,9 +5645,7 @@ mod tests {
     /// What the compositor showed of `frame`'s scroll containers.
     fn presented(frame: &Frame, text: &mut TextSystem) -> std::sync::Arc<crate::compositor::Presented> {
         let scroll = frame
-            .nodes
-            .iter()
-            .enumerate()
+            .entries()
             .filter_map(|(i, n)| {
                 let s = n.scroll(OUTSIDE)?;
                 Some(crate::compositor::ShownScroll {
@@ -5796,7 +5693,10 @@ mod tests {
         // What the compositor scrolled to and shows: the outer container 10
         // down, the inner one 5 more; the UI has not taken it in yet.
         let laid = laid_out(&nested_scrolls(&log), &ui, &mut text);
-        let (outer, inner) = (laid.nodes[keyed(&laid, 9)].id, laid.nodes[keyed(&laid, 3)].id);
+        let (outer, inner) = (
+            laid.node(keyed(&laid, 9)).expect("laid-out node").id,
+            laid.node(keyed(&laid, 3)).expect("laid-out node").id,
+        );
         ui.state.scroll.insert(outer, motion::units2((0.0, 10.0)));
         ui.state.scroll.insert(inner, motion::units2((0.0, 5.0)));
         let scrolled = laid_out(&nested_scrolls(&log), &ui, &mut text);
@@ -5880,7 +5780,7 @@ mod tests {
         let mut ui = InputState::default();
         let at = |frame: &Frame| {
             let list = keyed(frame, 9);
-            (frame.nodes[list].id, owner_of(frame, list))
+            (frame.node(list).expect("laid-out node").id, owner_of(frame, list))
         };
         // What the compositor scrolled to and shows: the list 10 down.
         let frame = laid_out(&rows(&clicked), &ui, &mut text);
@@ -6089,11 +5989,10 @@ mod tests {
         )?;
         s.frame("mount")?;
         let (field_node, mark_id) = {
-            let field_node = s.last().nodes.first().expect("field").id;
+            let field_node = s.last().walk().next().expect("field").id;
             let mark_id = s
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|node| node.span.as_ref().is_some_and(|span| span.mark == Some(1)))
                 .expect("mark attached")
                 .id;
@@ -6190,7 +6089,7 @@ mod tests {
         ui.mouse_down(&folded, &mut text, 30.0, 10.0);
         ui.mouse_up(&folded, 30.0, 10.0);
         assert!(taken(&log).is_empty(), "a node scaled to 0 is hit by nothing");
-        let free = hit(&folded, 30.0, 10.0).and_then(|i| folded.nodes.get(i)).map(|n| n.id);
+        let free = hit(&folded, 30.0, 10.0).and_then(|i| folded.node(i)).map(|n| n.id);
         assert_ne!(free, Some(path_at(&doubled, 10.0, 10.0)), "nor by the free hit test");
     }
 
@@ -6313,6 +6212,7 @@ mod tests {
         let shown = laid_out(&field(false, false), &ui, &mut text);
         let target = crate::compositor::HitTarget {
             key: crate::compositor::NodeKey::of(path_at(&shown, 10.0, 10.0)),
+            slot: None,
             owner: None,
         };
         ui.wheel_at(&shown, notched((10.0, 10.0)), (0.0, 40.0), Some(target));
@@ -6360,6 +6260,7 @@ mod tests {
         let shown = laid_out(&page(false), &ui, &mut text);
         let target = crate::compositor::HitTarget {
             key: crate::compositor::NodeKey::of(path_at(&shown, 10.0, 10.0)),
+            slot: None,
             owner: None,
         };
         let now = laid_out(&page(true), &ui, &mut text);
@@ -6397,7 +6298,7 @@ mod tests {
             .into_element()
         };
         let laid = laid_out(&page(false), &ui, &mut text);
-        let list = laid.nodes[keyed(&laid, 2)].id;
+        let list = laid.node(keyed(&laid, 2)).expect("laid-out node").id;
         let offset = |ui: &InputState| ui.state.scroll.get(&list).map_or(0.0, |o| motion::px(o.1));
         let pad = |point: (f32, f32), began: bool| crate::compositor::WheelStep {
             point,
@@ -6448,10 +6349,10 @@ mod tests {
         };
         let first = lay(&made_by(a, || list("A")), &ui, &mut text);
         let i = keyed(&first, 2);
-        let (id_a, owner_a) = (first.nodes[i].id, owner_of(&first, i));
+        let (id_a, owner_a) = (first.node(i).expect("laid-out node").id, owner_of(&first, i));
         let replaced = lay(&made_by(b, || list("B")), &ui, &mut text);
         let j = keyed(&replaced, 2);
-        let (id_b, owner_b) = (replaced.nodes[j].id, owner_of(&replaced, j));
+        let (id_b, owner_b) = (replaced.node(j).expect("laid-out node").id, owner_of(&replaced, j));
         assert!(owner_a.is_some() && owner_a != owner_b, "two instances at one place");
         assert_ne!(id_a, id_b, "two nodes, two ids");
         let delta = |id, owner| crate::compositor::ScrollDelta {
@@ -6498,10 +6399,14 @@ mod tests {
         // The compositor's scroll of the list `handle` shows in `frame`.
         let scrolled = |frame: &Frame| {
             let i = keyed(frame, 2);
-            let s = frame.nodes[i].scroll(OUTSIDE).expect("a scroll container");
+            let s = frame
+                .node(i)
+                .expect("laid-out node")
+                .scroll(OUTSIDE)
+                .expect("a scroll container");
             assert_eq!(s.offset, (0.0, 0.0), "shown at 0");
             crate::compositor::ScrollDelta {
-                key: crate::compositor::NodeKey::of(frame.nodes[i].id),
+                key: crate::compositor::NodeKey::of(frame.node(i).expect("laid-out node").id),
                 owner: owner_of(frame, i),
                 delta: motion::units2((0.0, 30.0)),
                 reach: (0.0, 0.0),
@@ -6523,7 +6428,11 @@ mod tests {
         ui.take_scroll(&frame, &[delta]);
         assert_eq!(handle.offset(), (0.0, 230.0), "from the jump");
         let next = laid_out(&list(&handle), &ui, &mut text);
-        let s = next.nodes[keyed(&next, 2)].scroll(OUTSIDE).expect("a scroll container");
+        let s = next
+            .node(keyed(&next, 2))
+            .expect("laid-out node")
+            .scroll(OUTSIDE)
+            .expect("a scroll container");
         assert_eq!(s.offset, (0.0, 230.0), "and is laid out");
         // Taken twice before a layout: each lands once, in order.
         ui.take_scroll(&next, &[scrolled_from(&next, 2, 10.0)]);
@@ -6536,7 +6445,7 @@ mod tests {
     fn scrolled_from(frame: &Frame, key: u64, dy: f32) -> crate::compositor::ScrollDelta {
         let i = keyed(frame, key);
         crate::compositor::ScrollDelta {
-            key: crate::compositor::NodeKey::of(frame.nodes[i].id),
+            key: crate::compositor::NodeKey::of(frame.node(i).expect("laid-out node").id),
             owner: owner_of(frame, i),
             delta: motion::units2((0.0, dy)),
             reach: (0.0, 0.0),
@@ -6560,14 +6469,17 @@ mod tests {
             .into_element();
         let delta = |frame: &Frame| {
             let i = frame
-                .nodes
-                .iter()
-                .position(|n| matches!(n.content, Content::Input { .. }))
+                .entries()
+                .find_map(|(i, n)| (matches!(n.content, Content::Input { .. })).then_some(i))
                 .expect("the field");
-            let s = frame.nodes[i].scroll(OUTSIDE).expect("a field scrolls");
+            let s = frame
+                .node(i)
+                .expect("laid-out node")
+                .scroll(OUTSIDE)
+                .expect("a field scrolls");
             assert!(s.max.0 > 100.0, "its text runs past its box");
             crate::compositor::ScrollDelta {
-                key: crate::compositor::NodeKey::of(frame.nodes[i].id),
+                key: crate::compositor::NodeKey::of(frame.node(i).expect("laid-out node").id),
                 owner: owner_of(frame, i),
                 delta: motion::units2((30.0, 0.0)),
                 reach: (0.0, 0.0),
@@ -6652,7 +6564,7 @@ mod tests {
             )
             .into_element();
         let frame = laid_out(&list, &ui, &mut text);
-        let offset = |frame: &Frame| frame.nodes.iter().find_map(|n| n.scroll(OUTSIDE)).map(|s| s.offset);
+        let offset = |frame: &Frame| frame.walk().find_map(|n| n.scroll(OUTSIDE)).map(|s| s.offset);
         assert_eq!(offset(&frame), Some((0.0, 340.0)), "at its end");
         let wheels = handle.wheels();
         let out = ui.wheel_at(&frame, notched((10.0, 10.0)), (0.0, 40.0), None);
@@ -6690,14 +6602,13 @@ mod tests {
             .children((0..2_000).map(|_| crate::element::div().width(1.0).height(1.0)))
             .into_element();
         let frame = laid_out(&root, &ui, &mut text);
-        assert!(frame.nodes.len() > 2_000);
+        assert!(frame.len() > 2_000);
         let i = frame
-            .nodes
-            .iter()
-            .position(|n| laid_scroll(n).is_some())
+            .entries()
+            .find_map(|(i, n)| (laid_scroll(n).is_some()).then_some(i))
             .expect("the list");
         let delta = crate::compositor::ScrollDelta {
-            key: crate::compositor::NodeKey::of(frame.nodes[i].id),
+            key: crate::compositor::NodeKey::of(frame.node(i).expect("laid-out node").id),
             owner: owner_of(&frame, i),
             delta: motion::units2((0.0, 1.0)),
             reach: (0.0, 0.0),
@@ -6723,9 +6634,9 @@ mod tests {
         // reader of it read): every reader on the delta's path, the
         // layers' stack and the containers' index, reads that node alone.
         let mut frame = frame;
-        frame.changes.log.push(crate::layout::Changed {
+        frame.changed(crate::layout::Changed {
             index: u32::try_from(i).unwrap_or(0),
-            before: frame.nodes[i].bounds(OUTSIDE),
+            before: frame.node(i).expect("laid-out node").bounds(OUTSIDE),
             repainted: true,
         });
         let before = visits();
@@ -6756,7 +6667,7 @@ mod tests {
             .children((0..20_000).map(|_| crate::element::div().width(1.0).height(1.0)))
             .into_element();
         let frame = laid_out(&root, &InputState::default(), &mut text);
-        assert!(frame.nodes.len() > 20_000);
+        assert!(frame.len() > 20_000);
         let mut ui = InputState::showing(&frame, std::sync::Arc::new(painted(&frame)));
         let visits = || SCROLL_INDEX_VISITS.with(std::cell::Cell::get);
         // Warm: the first reads the frame into the index.
@@ -6794,7 +6705,7 @@ mod tests {
             ))
             .into_element();
         let frame = laid_out(&root, &ui, &mut text);
-        assert!(frame.nodes.len() > 20_000);
+        assert!(frame.len() > 20_000);
         assert_eq!(frame.layers.len(), 1, "the menu");
         let visits = || SCROLL_INDEX_VISITS.with(std::cell::Cell::get);
         let before = visits();
@@ -6805,9 +6716,9 @@ mod tests {
             ("an unrelated node", 5_usize),
             ("the menu's root", frame.layers[0].root),
         ] {
-            frame.changes.log.push(crate::layout::Changed {
+            frame.changed(crate::layout::Changed {
                 index: u32::try_from(index).unwrap_or(0),
-                before: frame.nodes[index].bounds(OUTSIDE),
+                before: frame.node(index).expect("laid-out node").bounds(OUTSIDE),
                 repainted: true,
             });
             let before = visits();
@@ -6840,14 +6751,15 @@ mod tests {
             )
             .into_element();
         let frame = laid_out(&root, &ui, &mut text);
-        assert!(frame.nodes.len() > 20_000);
+        assert!(frame.len() > 20_000);
         let at = frame
-            .nodes
-            .last()
+            .walk()
+            .next_back()
             .map(|n| (n.bounds(OUTSIDE).x + 10.0, n.bounds(OUTSIDE).y + 10.0))
             .unwrap_or_default();
         let target = crate::compositor::HitTarget {
             key: crate::compositor::NodeKey::of(path_at(&frame, at.0, at.1)),
+            slot: None,
             owner: None,
         };
         let sample = |k: u64| crate::compositor::WheelStep {
@@ -6910,7 +6822,8 @@ mod tests {
         let laid = laid_out(&page(false), &ui, &mut text);
         let i = keyed(&laid, 2);
         let list = crate::compositor::HitTarget {
-            key: crate::compositor::NodeKey::of(laid.nodes[i].id),
+            key: crate::compositor::NodeKey::of(laid.node(i).expect("laid-out node").id),
+            slot: laid.address(i),
             owner: owner_of(&laid, i),
         };
         let pad = |began: bool| crate::compositor::WheelStep {
@@ -6926,7 +6839,7 @@ mod tests {
         };
         ui.wheel_at(&laid, pad(true), (0.0, 30.0), Some(list));
         let modal = laid_out(&page(true), &ui, &mut text);
-        let inner = modal.nodes[keyed(&modal, 3)].id;
+        let inner = modal.node(keyed(&modal, 3)).expect("laid-out node").id;
         ui.wheel_at(&modal, pad(false), (0.0, 30.0), Some(list));
         let offset = ui.state.scroll.get(&inner).map_or(0.0, |o| motion::px(o.1));
         assert_eq!(offset, 30.0, "the modal's scroller took the gesture on");
@@ -6964,7 +6877,7 @@ mod tests {
             .into_element()
         };
         let laid = laid_out(&page(false), &ui, &mut text);
-        let list = laid.nodes[keyed(&laid, 2)].id;
+        let list = laid.node(keyed(&laid, 2)).expect("laid-out node").id;
         let offset = |ui: &InputState| ui.state.scroll.get(&list).map_or(0.0, |o| motion::px(o.1));
         ui.touch(&laid, &mut text, &contact(1, TouchPhase::Started, 50.0, 50.0));
         ui.touch(&laid, &mut text, &contact(1, TouchPhase::Moved, 50.0, 20.0));
@@ -7005,6 +6918,7 @@ mod tests {
         let a = path_at(&shown, 10.0, 10.0);
         let target = crate::compositor::HitTarget {
             key: crate::compositor::NodeKey::of(a),
+            slot: None,
             owner: None,
         };
         // The UI's frame now has B above A: the wheel the render thread
@@ -7049,7 +6963,10 @@ mod tests {
         let mut ui = InputState::default();
         crate::clock::script(std::time::Duration::from_secs(10));
         let laid = laid_out(&nested_lists(), &ui, &mut text);
-        let (outer, inner) = (laid.nodes[keyed(&laid, 9)].id, laid.nodes[keyed(&laid, 3)].id);
+        let (outer, inner) = (
+            laid.node(keyed(&laid, 9)).expect("laid-out node").id,
+            laid.node(keyed(&laid, 3)).expect("laid-out node").id,
+        );
         let offset = |ui: &InputState, p: &NodeId| ui.state.scroll.get(p).map_or(0.0, |o| motion::px(o.1));
         let wheel = |ui: &mut InputState, text: &mut TextSystem| {
             let frame = laid_out(&nested_lists(), ui, text);
@@ -7077,7 +6994,10 @@ mod tests {
         let mut ui = InputState::default();
         crate::clock::script(std::time::Duration::from_secs(10));
         let laid = laid_out(&nested_lists(), &ui, &mut text);
-        let (outer, inner) = (laid.nodes[keyed(&laid, 9)].id, laid.nodes[keyed(&laid, 3)].id);
+        let (outer, inner) = (
+            laid.node(keyed(&laid, 9)).expect("laid-out node").id,
+            laid.node(keyed(&laid, 3)).expect("laid-out node").id,
+        );
         let offset = |ui: &InputState, p: &NodeId| ui.state.scroll.get(p).map_or(0.0, |o| motion::px(o.1));
         let touch = |ui: &mut InputState, text: &mut TextSystem, ev: TouchEvent| {
             let frame = laid_out(&nested_lists(), ui, text);
@@ -7166,7 +7086,10 @@ mod tests {
         let mut ui = InputState::default();
         crate::clock::script(std::time::Duration::from_secs(10));
         let laid = laid_out(&two_declining_lists(), &ui, &mut text);
-        let (a, b) = (laid.nodes[keyed(&laid, 1)].id, laid.nodes[keyed(&laid, 2)].id);
+        let (a, b) = (
+            laid.node(keyed(&laid, 1)).expect("laid-out node").id,
+            laid.node(keyed(&laid, 2)).expect("laid-out node").id,
+        );
         let offsets = |ui: &InputState| {
             let of = |p: &NodeId| ui.state.scroll.get(p).map_or(0.0, |o| motion::px(o.1));
             (of(&a), of(&b))
@@ -7919,7 +7842,10 @@ mod tests {
         let mut ui = InputState::default();
         let (a, b) = (crate::focus::FocusHandle::new(), crate::focus::FocusHandle::new());
         let frame = laid_out(&column(&log, &[(1, "A", a), (2, "B", b)]), &ui, &mut text);
-        let path_a = frame.nodes[hit(&frame, 10.0, 10.0).expect("A")].id;
+        let path_a = frame
+            .node(hit(&frame, 10.0, 10.0).expect("A"))
+            .expect("laid-out node")
+            .id;
 
         ui.mouse_down(&frame, &mut text, 10.0, 10.0);
         assert_eq!(taken(&log), ["A mouse down", "A Start"]);
@@ -7959,7 +7885,7 @@ mod tests {
 
     /// The path of the node under `(x, y)`.
     fn path_at(frame: &Frame, x: f32, y: f32) -> NodeId {
-        frame.nodes[hit(frame, x, y).expect("a node")].id
+        frame.node(hit(frame, x, y).expect("a node")).expect("laid-out node").id
     }
 
     /// A box at 0..100 by 0..40 clicked as "A", and below it at 40..80 a
@@ -8530,7 +8456,7 @@ mod tests {
             &mut crate::motion::Motion::default(),
             &mut text,
         );
-        let dump = crate::inspect::dump(&frame.nodes);
+        let dump = crate::inspect::dump(&frame.snapshot());
         assert!(dump.contains("•••") && !dump.contains("s3c"), "{dump}");
     }
 
@@ -8567,7 +8493,7 @@ mod tests {
         ui.ime(&f, &preedit("việt"));
         assert_eq!(field.text(), "xin chào ", "a composition is not yet the value");
         let f = frame(&mut ui, &mut text);
-        let dump = crate::inspect::dump(&f.nodes);
+        let dump = crate::inspect::dump(&f.snapshot());
         assert!(dump.contains("xin chào việt"), "{dump}");
         let target = ui.ime_target(&f, &mut text).expect("a target");
         assert_eq!(target.field, field.focus.id());
@@ -8639,7 +8565,7 @@ mod tests {
         let mut pass = |tree: &mut crate::layout::LayoutTree, ui: &InputState, moved: bool| {
             step += 1;
             let f = tree.layout(&build(step, moved), 400.0, 300.0, ui.state(), &mut motion, &mut text);
-            (f.epoch(), f.changes.end(), f.changes.log.len())
+            (f.epoch(), f.slot_changes.end(), f.slot_changes.discarded())
         };
         pass(&mut tree, &ui, false);
         held.focus();

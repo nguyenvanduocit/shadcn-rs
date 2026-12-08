@@ -31,7 +31,7 @@ fn lay_out(tree: &mut LayoutTree, root: &Element) {
 }
 
 fn node<'a>(f: &'a Frame, name: &str) -> Option<&'a gui::layout::FrameNode> {
-    f.nodes.iter().find(|n| n.name == Some(name))
+    f.walk().find(|n| n.name == Some(name))
 }
 
 /// `N` nodes made by `each` under a root.
@@ -241,8 +241,7 @@ fn a_write_runs_exactly_the_mounts_that_read_it() {
     );
     let widths: Vec<f32> = t
         .frame()
-        .nodes
-        .iter()
+        .walk()
         .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
         .collect();
     assert!(
@@ -299,8 +298,7 @@ fn a_group_change_runs_its_mounts_alone() {
     );
     let o = t
         .frame()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| (n.look.opacity - 0.25).abs() < 1e-6)
         .count();
     assert_eq!(o, 2 * N, "each mount wrote the new value");
@@ -350,7 +348,7 @@ fn hovering_runs_the_hover_mounts_alone() {
             assert_eq!(r.visits.resolved, 2, "the row left and the row entered: {}", r.visits);
             assert_eq!(r.bindings, 2, "their hover mounts alone run");
         }
-        let lit = s.last().nodes.iter().filter(|n| n.look.background == Some(LIT)).count();
+        let lit = s.last().walk().filter(|n| n.look.background == Some(LIT)).count();
         assert_eq!(lit, 1, "one row lit at {row}");
     }
     assert_eq!(graph().renders, trackers, "hovering made no tracker");
@@ -463,8 +461,7 @@ fn a_source_of_a_handle_bound_later_follows_it() {
     s.settle().expect("a frame");
     let look = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("reader"))
             .and_then(|n| n.look.background)
     };

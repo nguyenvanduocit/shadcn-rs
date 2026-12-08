@@ -196,7 +196,7 @@ impl Walk<'_> {
             // space, in order.
             let mut next = 0_usize;
             for &c in self.children.get(at).map_or(&[][..], Vec::as_slice) {
-                let Some(node) = self.frame.nodes.get(c) else { continue };
+                let Some(node) = self.frame.node(c) else { continue };
                 let found = (next..kids.len()).find(|&i| {
                     kids.get(i).is_some_and(|k| !matches!(k, Element::Deferred(d) if d.bound.is_none() && d.positioning != crate::Positioning::InFlow))
                         && segs.get(i).copied().flatten().is_some_and(|(seg, e)| seg.at == node.seg && shows(e, &node.content))
@@ -210,7 +210,7 @@ impl Walk<'_> {
             }
             // Its layers: each root by its declaration.
             for &r in self.layers.get(at).map_or(&[][..], Vec::as_slice) {
-                let Some(node) = self.frame.nodes.get(r) else { continue };
+                let Some(node) = self.frame.node(r) else { continue };
                 let found = (0..kids.len()).find(|&i| {
                     matches!(kids.get(i), Some(Element::Deferred(_)))
                         && laid.get(i).copied().flatten().is_none()
@@ -314,10 +314,10 @@ impl Referee {
 
     /// Judge `frame`, laid out from `root`: the first assertion that fails.
     pub(crate) fn check(&mut self, root: &Element, frame: &Frame) -> Result<(), String> {
-        let n = frame.nodes.len();
+        let n = frame.capacity_used();
         let mut children = vec![Vec::new(); n];
         let mut layers = vec![Vec::new(); n];
-        for (i, node) in frame.nodes.iter().enumerate() {
+        for (i, node) in frame.entries() {
             if let Some(c) = node.parent.and_then(|p| children.get_mut(p)) {
                 c.push(i);
             }
@@ -338,11 +338,11 @@ impl Referee {
         if let Some((seg, el)) = seg_of(root, 0) {
             let h = chain_of(0, &seg);
             walk.declared.insert(h, false);
-            let at = frame
-                .nodes
-                .first()
-                .filter(|r| r.layer == 0 && r.parent.is_none() && shows(el, &r.content))
-                .map(|_| 0);
+            let at = frame.first_root().filter(|&i| {
+                frame
+                    .node(i)
+                    .is_some_and(|r| r.layer_root.is_none() && r.parent.is_none() && shows(el, &r.content))
+            });
             if let Some(slot) = at.and_then(|a| walk.shown.get_mut(a)) {
                 *slot = Some((h, false, seg));
             }
@@ -351,9 +351,12 @@ impl Referee {
             self.path.pop();
         }
         self.frames = self.frames.saturating_add(1);
-        self.unpaired = walk.shown.iter().filter(|s| s.is_none()).count();
-        let mut seen: HashSet<NodeId> = HashSet::with_capacity(n);
-        for (i, node) in frame.nodes.iter().enumerate() {
+        self.unpaired = frame
+            .entries()
+            .filter(|(i, _)| walk.shown.get(*i).is_none_or(Option::is_none))
+            .count();
+        let mut seen: HashSet<NodeId> = HashSet::with_capacity(frame.len());
+        for (i, node) in frame.entries() {
             let id = node.id;
             let mine = walk.shown.get(i).copied().flatten();
             let at = || {

@@ -24,6 +24,97 @@ use crate::reactive::Signal;
 use crate::window::Input;
 
 #[test]
+fn frame_slot_modal_at_same_ordinal_hides_retained_layer() {
+    let lower = Signal::new(true);
+    let mut s = Scenario::measuring(
+        move || {
+            use crate::element::{Positioning, deferred};
+            let bottom = |name| {
+                deferred(
+                    Positioning::Fill,
+                    div().named(name).role(Role::Group).display(move || {
+                        if lower.get() {
+                            crate::style::Display::Flex
+                        } else {
+                            crate::style::Display::None
+                        }
+                    }),
+                )
+            };
+            div()
+                .child(bottom("first lower layer"))
+                .child(bottom("second lower layer"))
+                .child(deferred(
+                    Positioning::Fill,
+                    div()
+                        .named("old modal")
+                        .layer(move || crate::Layer::new().modal(lower.get())),
+                ))
+                .child(deferred(
+                    Positioning::Fill,
+                    div().named("retained layer").role(Role::Group),
+                ))
+                .child(deferred(
+                    Positioning::Fill,
+                    div()
+                        .named("new modal")
+                        .layer(move || crate::Layer::new().modal(!lower.get())),
+                ))
+        },
+        200,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    let before = update(&mut s);
+    let retained = s
+        .last()
+        .walk()
+        .find(|n| n.name == Some("retained layer"))
+        .expect("retained layer")
+        .id;
+    let retained = id_of(retained);
+    let old = by_id(&before);
+    assert!(!old[&retained].is_hidden());
+    assert_eq!(crate::layer::Stack::of(s.last()).floor_layer, 3);
+    s.act("close two layers and move the top modal", || lower.set(false));
+    let delta = by_id(&update(&mut s));
+    assert_eq!(crate::layer::Stack::of(s.last()).floor_layer, 3);
+    let cold = by_id(&full(&mut s));
+    assert!(cold[&retained].is_hidden(), "cold rebuild hides the retained layer");
+    assert_eq!(delta.get(&retained), cold.get(&retained));
+}
+
+#[test]
+fn frame_slot_access_patches_a_removed_subtree_without_walking_the_page() {
+    let shown = Signal::new(true);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(div().named("host").role(Role::Group).child(crate::component::show(
+                    move || shown.get(),
+                    || div().role(Role::Group).child(div().role(Role::Button)),
+                )))
+                .child(div().children((0..64).map(|_| div().role(Role::Button))))
+        },
+        200,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    update(&mut s);
+    let host = s.last().walk().find(|n| n.name == Some("host")).expect("host").id;
+    s.act("remove the subtree", || shown.set(false));
+    s.settle().expect("settled removal");
+    let before = crate::layout::walk_visits();
+    let delta = s.pipeline_mut().access_update(1.0, "page");
+    assert_eq!(crate::layout::walk_visits(), before);
+    let host = id_of(host);
+    let cold = by_id(&full(&mut s));
+    assert_eq!(by_id(&delta).get(&host), cold.get(&host));
+}
+
+#[test]
 fn a_screen_reader_reads_names_roles_and_focus_and_can_press_and_type() {
     let pressed = Rc::new(Cell::new(0));
     let field = TextField::new("");
@@ -454,14 +545,14 @@ fn announcement_during_handler_and_fork_costs_no_view_nodes() {
     )
     .unwrap();
     update(&mut s);
-    let count = s.last().nodes.len();
+    let count = s.last().walk().len();
     let chunks = s.footprint().chunks;
     s.click(2.0, 2.0);
     let _cold = crate::engine::in_cold_frame(|| s.pipeline_mut().read(|| announce("cold", Live::Polite)));
     let delta = update(&mut s);
     assert!(delta.nodes.iter().any(|(_, n)| n.label() == Some("clicked")));
     assert!(full(&mut s).nodes.iter().all(|(_, n)| n.label() != Some("cold")));
-    assert_eq!(s.last().nodes.len(), count);
+    assert_eq!(s.last().walk().len(), count);
     assert_eq!(s.footprint().chunks, chunks);
 }
 
@@ -1301,8 +1392,7 @@ fn a_clamped_fields_runs_keep_its_lines_and_agree_with_its_hits() {
     );
     let frame = s.pipeline().frame();
     let n = frame
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, Content::Input { .. }))
         .unwrap();
     let Content::Input {
@@ -1369,8 +1459,7 @@ fn a_point_over_a_clamped_fields_ellipsis_is_its_end_in_either_direction() {
         s.settle().unwrap();
         let frame = s.pipeline().frame();
         let n = frame
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, Content::Input { .. }))
             .unwrap()
             .clone();
@@ -1456,8 +1545,7 @@ fn a_point_over_a_truncated_fields_ellipsis_is_its_end_in_either_direction() {
         s.settle().unwrap();
         let frame = s.pipeline().frame();
         let n = frame
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(n.content, Content::Input { .. }))
             .unwrap()
             .clone();
@@ -1560,8 +1648,7 @@ fn a_scrolled_textarea_keeps_its_runs_and_a_point_finds_the_line_shown_there() {
     let scrolled = update(&mut s);
     let frame = s.pipeline().frame();
     let n = frame
-        .nodes
-        .iter()
+        .walk()
         .find(|n| matches!(n.content, Content::Input { .. }))
         .unwrap()
         .clone();

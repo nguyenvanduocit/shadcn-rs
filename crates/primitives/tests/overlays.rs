@@ -302,8 +302,7 @@ fn a_mounted_dialog_tracks_its_modal_policy() {
     assert!(!a11y(&mut s).contains("Dialog modal"));
     let dialog_id = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("policy-dialog"))
             .expect("mounted dialog")
             .id
@@ -330,7 +329,7 @@ fn a_mounted_dialog_tracks_its_modal_policy() {
         s.settle().expect("dialog dismissal presented before release");
         assert!(!open.get_untracked(), "outside press dismisses, modal={enabled}");
         assert!(
-            s.last().nodes.iter().all(|node| node.id != id),
+            s.last().walk().all(|node| node.id != id),
             "dialog is gone from the frame before release"
         );
         assert_eq!(hits.get_untracked(), 0, "press alone never clicks");
@@ -1011,8 +1010,7 @@ fn toasts_count_down_pause_together_restart_on_update_and_leave_on_escape() {
 /// The box of the node named `name`, as last laid out.
 fn named(s: &Scenario, name: &str) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .expect("the node is laid out")
@@ -1458,8 +1456,7 @@ fn a_kept_drawer_hides_its_panel_on_close_and_shows_the_same_panel_on_reopen() {
     let panel = |s: &Scenario| {
         let node = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("drawer"))
             .expect("mounted panel");
         (node.id, node.look.invisible)

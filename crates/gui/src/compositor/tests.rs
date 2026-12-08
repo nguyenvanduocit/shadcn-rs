@@ -59,6 +59,7 @@ fn place(n: &mut ScrollNode, offset: f32, max: f32) {
 fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
     ScrollNode {
         key: NodeKey(key),
+        slot: None,
         owner: None,
         instance: key,
         content: 1,
@@ -383,8 +384,7 @@ fn a_click_while_the_compositor_scrolls_hits_what_was_on_screen() {
     assert!(s.wheel(48.0));
     assert_eq!(
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find_map(|n| n.scroll(crate::inspect::OUTSIDE))
             .map(|sc| sc.offset),
         Some((0.0, 0.0))
@@ -395,8 +395,7 @@ fn a_click_while_the_compositor_scrolls_hits_what_was_on_screen() {
     s.frame("scrolled").expect("a frame");
     assert_eq!(
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find_map(|n| n.scroll(crate::inspect::OUTSIDE))
             .map(|sc| sc.offset),
         Some((0.0, 48.0))
@@ -406,8 +405,7 @@ fn a_click_while_the_compositor_scrolls_hits_what_was_on_screen() {
     s.frame("again").expect("a frame");
     assert_eq!(
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find_map(|n| n.scroll(crate::inspect::OUTSIDE))
             .map(|sc| sc.offset),
         Some((0.0, 48.0))
@@ -1907,6 +1905,7 @@ fn a_frame_entering_hits_its_boxes_outside_the_timelines_lock() {
                 },
                 target: HitTarget {
                     key: NodeKey(u64::from(i)),
+                    slot: None,
                     owner: None,
                 },
                 ..one
@@ -5202,20 +5201,10 @@ fn remounted_list_does_not_take_previous_lists_wheel() {
     assert!(s.wheel(40.0));
     s.act("remove A", || stage.set(1));
     s.handle(hide);
-    assert!(
-        s.last()
-            .nodes
-            .iter()
-            .all(|n| n.scroll(crate::inspect::OUTSIDE).is_none())
-    );
+    assert!(s.last().walk().all(|n| n.scroll(crate::inspect::OUTSIDE).is_none()));
     s.act("mount B", || stage.set(2));
     s.handle(show);
-    assert!(
-        s.last()
-            .nodes
-            .iter()
-            .any(|n| n.scroll(crate::inspect::OUTSIDE).is_some())
-    );
+    assert!(s.last().walk().any(|n| n.scroll(crate::inspect::OUTSIDE).is_some()));
     assert_eq!(b.offset().1, 0.0);
     s.send(old());
     s.settle().expect("a frame");

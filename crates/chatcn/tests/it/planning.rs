@@ -39,8 +39,7 @@ fn rig<T: Clone + PartialEq + 'static, E: IntoElement>(
 /// The boxes of every node named `name`, in tree order.
 fn every(s: &gui::Scenario, name: &str) -> Vec<gui::Bounds> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect()

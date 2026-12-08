@@ -46,8 +46,7 @@ fn focused_label(s: &mut gui::Scenario) -> Option<String> {
 fn click_nth(s: &mut gui::Scenario, name: &str, n: usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|x| x.name == Some(name))
         .nth(n)
         .map(|x| x.bounds(gui::inspect::OUTSIDE))

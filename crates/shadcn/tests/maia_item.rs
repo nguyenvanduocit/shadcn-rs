@@ -8,8 +8,7 @@ use shadcn::{ItemMediaVariant, ItemSize, ItemVariant, item};
 fn bounds(scene: &Scenario, name: &str) -> Bounds {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .expect("named part")
         .bounds(gui::inspect::OUTSIDE)

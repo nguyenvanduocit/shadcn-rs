@@ -98,8 +98,7 @@ fn occurrences(items: &[Item]) -> BTreeMap<u8, usize> {
 /// The rows' texts in order, with their node ids.
 fn rows(s: &Scenario) -> Vec<(String, NodeId)> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             Content::Text { content, .. } if content.starts_with('k') => Some((content.to_string(), n.id)),
             _ => None,

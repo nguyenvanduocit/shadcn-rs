@@ -276,8 +276,7 @@ mod tests {
         scene.settle()?;
         let widths: Vec<_> = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("toggle"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
             .collect();
@@ -317,8 +316,7 @@ mod tests {
                 scene.settle()?;
                 let node = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some("toggle") && n.look.background.is_some())
                     .expect("toggle");
                 assert_ne!(theme.colors().muted, theme.colors().accent);

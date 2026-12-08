@@ -789,8 +789,7 @@ mod tests {
         scene.settle()?;
         let cards = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("toast"))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE))
                 .collect::<Vec<_>>()
@@ -834,16 +833,14 @@ mod tests {
         scene.settle()?;
         let bounds = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("toast"))
                 .map(|n| n.bounds(gui::inspect::OUTSIDE))
                 .collect::<Vec<_>>()
         };
         let opacity = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("toast-content"))
                 .map(|n| n.look.opacity)
                 .collect::<Vec<_>>()
@@ -891,8 +888,7 @@ mod tests {
         scene.settle()?;
         let bounds = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("toaster"))
                 .expect("region")
                 .bounds(gui::inspect::OUTSIDE)
@@ -961,18 +957,12 @@ mod tests {
             }
         });
         scene.settle()?;
-        let stack = scene
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("toaster"))
-            .expect("stack");
+        let stack = scene.last().walk().find(|n| n.name == Some("toaster")).expect("stack");
         let cell = stack.bounds(gui::inspect::OUTSIDE);
         assert_eq!(cell.height, 60.0);
         let surfaces: Vec<_> = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("toast"))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
             .collect();

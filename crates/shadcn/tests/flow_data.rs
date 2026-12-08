@@ -65,8 +65,7 @@ fn navigating_updates_the_crumb_and_keeps_menu_buttons() -> Result<(), gui::Scen
     let button = |scene: &Scenario| {
         let node = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("sidebar-menu-button"))
             .expect("menu button");
         (node.id, node.look.background)
@@ -240,8 +239,7 @@ fn native_select_keeps_its_field_and_translates_retained_year_options() -> Resul
     scene.settle()?;
     let field = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("native-select"))
         .ok_or_else(|| gui::ScenarioError::TextNotFound("native-select".to_owned()))?
         .bounds(gui::inspect::OUTSIDE);
@@ -250,8 +248,7 @@ fn native_select_keeps_its_field_and_translates_retained_year_options() -> Resul
     let row = |scene: &Scenario, name: &str| {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == name))
             .map(|n| n.id)
     };
@@ -305,8 +302,7 @@ fn a_mounted_panel_follows_its_new_minimum_and_maximum() -> Result<(), gui::Scen
     let panel = |scene: &Scenario| {
         scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("resizable-panel"))
             .map(|n| (n.id, n.bounds(gui::inspect::OUTSIDE).width))
             .ok_or_else(|| gui::ScenarioError::TextNotFound("left panel".to_owned()))
@@ -366,8 +362,7 @@ fn a_static_row_keeps_its_identity_and_repaints_when_the_scheme_changes() -> Res
     let row = |s: &Scenario| {
         let row = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("first-record"))
             .expect("first row");
         (row.id, row.look.background, row.bounds(gui::inspect::OUTSIDE).y)
@@ -389,8 +384,7 @@ fn a_static_row_keeps_its_identity_and_repaints_when_the_scheme_changes() -> Res
 fn styled_node<'a>(scene: &'a Scenario, name: &str) -> Result<&'a gui::layout::FrameNode, gui::ScenarioError> {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .ok_or_else(|| gui::ScenarioError::TextNotFound(name.to_owned()))
 }
@@ -430,8 +424,7 @@ fn style_defaults_resizable_fills_both_axes_and_respects_caller_size() -> Result
                 assert_eq!((b.width, b.height), (w, h), "{axis:?}, custom={custom}");
                 let panels: Vec<_> = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .filter(|n| n.name == Some("resizable-panel"))
                     .collect();
                 assert_eq!(panels.len(), 2);

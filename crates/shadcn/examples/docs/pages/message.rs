@@ -359,15 +359,18 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     // The reply's actions: the lowest row of buttons in MessagePatternDemo.
     let frame = s.last();
     let pattern = frame
-        .nodes
-        .iter()
-        .position(|n| n.name == Some("MessagePatternDemo.vue"));
+        .walk()
+        .find(|n| n.name == Some("MessagePatternDemo.vue"))
+        .and_then(|n| frame.index_of(n.id));
     let action = frame
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|&(i, n)| n.name == Some("button") && frame.ancestors(i).any(|a| Some(a) == pattern))
-        .map(|(_, n)| n.bounds(gui::inspect::OUTSIDE))
+        .walk()
+        .filter(|n| {
+            n.name == Some("button")
+                && frame
+                    .index_of(n.id)
+                    .is_some_and(|i| frame.ancestors(i).any(|a| Some(a) == pattern))
+        })
+        .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .reduce(|a, b| if (b.y, -b.x) > (a.y, -a.x) { b } else { a })
         .ok_or_else(|| ScenarioError::TextNotFound("MessagePatternDemo.vue's actions".to_owned()))?;
     s.hover(action.x + action.width / 2.0, action.y + action.height / 2.0);

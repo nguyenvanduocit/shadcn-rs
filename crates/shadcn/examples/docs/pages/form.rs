@@ -88,8 +88,7 @@ pub(super) fn vue_field_label(name: impl Into<String>) -> gui::Div {
 pub(super) fn verdict_bounds(scene: &Shot, name: &'static str) -> Result<gui::Bounds, ScenarioError> {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|node| node.name == Some(name))
         .map(|node| node.bounds(gui::inspect::OUTSIDE))
         .ok_or_else(|| ScenarioError::TextNotFound(name.to_owned()))

@@ -684,8 +684,7 @@ fn retrieval_debugger_places_rows_by_line_whatever_gaps_the_ranks_have() {
     });
     let tops: Vec<f32> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("retrieval-debugger-rerank-row"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).y)
         .collect();

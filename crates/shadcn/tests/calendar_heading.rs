@@ -18,8 +18,7 @@ fn chevron_focuses_field(layout: CalendarLayout) -> Result<(), Box<dyn std::erro
     let center = |name| {
         let b = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .ok_or(name)?
             .bounds(gui::inspect::OUTSIDE);
@@ -62,8 +61,7 @@ fn extending_the_year_range_keeps_the_focused_calendar_heading() -> Result<(), B
     s.settle()?;
     let field = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("native-select"))
         .ok_or("year select")?;
     let field_id = field.id;
@@ -74,11 +72,7 @@ fn extending_the_year_range_keeps_the_focused_calendar_heading() -> Result<(), B
     s.act("extend year range", || limit.set(next));
     s.settle()?;
     assert_eq!(
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("native-select"))
-            .map(|n| n.id),
+        s.last().walk().find(|n| n.name == Some("native-select")).map(|n| n.id),
         Some(field_id)
     );
     assert_eq!(s.read(gui::focus::focused), Some(focus));

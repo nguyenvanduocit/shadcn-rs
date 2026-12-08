@@ -362,8 +362,7 @@ fn intrinsic_flags_invalid_native_select_matches_chrome_widths() -> Result<(), g
         scene.settle()?;
         let field = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .find(|node| node.name == Some("native-select"))
             .expect("native-select");
         assert_eq!(field.bounds(gui::inspect::OUTSIDE).width, expected);

@@ -14,8 +14,182 @@
 
 use crate::element::Element;
 use crate::geometry::{NodeId, NodePath};
+use std::num::NonZeroU32;
 
 use super::LayoutTree;
+
+/// Address of one entry in a frame. It is valid only while that frame
+/// holds the entry at this generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Slot {
+    index: u32,
+    generation: NonZeroU32,
+}
+
+const _: () = assert!(std::mem::size_of::<Option<Slot>>() == 8);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SlotExhausted;
+
+impl Slot {
+    pub(crate) fn index(self) -> usize {
+        usize::try_from(self.index).unwrap_or(usize::MAX)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Entry<T> {
+    Live { generation: NonZeroU32, value: T },
+    Free { generation: NonZeroU32, next: Option<u32> },
+    Retired,
+}
+
+/// Generations and values are kept together for the hot lookup. A vacant
+/// entry holds the free-list link, so removing a node needs no allocation.
+#[derive(Clone, Debug)]
+pub(super) struct SlotTable<T> {
+    entries: Vec<Entry<T>>,
+    free: Option<u32>,
+    live: usize,
+}
+
+impl<T> Default for SlotTable<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            free: None,
+            live: 0,
+        }
+    }
+}
+
+impl<T> SlotTable<T> {
+    pub(super) fn reserve(&mut self, nodes: usize) {
+        self.entries.reserve(nodes);
+    }
+    pub(super) fn len(&self) -> usize {
+        self.live
+    }
+
+    pub(super) fn capacity_used(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn held_bytes(&self) -> usize {
+        self.entries.capacity().saturating_mul(std::mem::size_of::<Entry<T>>())
+    }
+
+    pub(super) fn live_slot(&self, index: usize) -> Option<Slot> {
+        let Entry::Live { generation, .. } = self.entries.get(index)? else {
+            return None;
+        };
+        Some(Slot {
+            index: u32::try_from(index).ok()?,
+            generation: *generation,
+        })
+    }
+
+    pub(super) fn insert(&mut self, value: T) -> Result<Slot, SlotExhausted> {
+        let slot = if let Some(index) = self.free
+            && let Some(entry) = usize::try_from(index).ok().and_then(|i| self.entries.get_mut(i))
+            && let Entry::Free { generation, next } = *entry
+        {
+            self.free = next;
+            *entry = Entry::Live { generation, value };
+            Slot { index, generation }
+        } else {
+            let index = u32::try_from(self.entries.len()).map_err(|_| SlotExhausted)?;
+            let generation = NonZeroU32::MIN;
+            self.entries.push(Entry::Live { generation, value });
+            Slot { index, generation }
+        };
+        self.live = self.live.saturating_add(1);
+        Ok(slot)
+    }
+
+    pub(super) fn get(&self, slot: Slot) -> Option<&T> {
+        match self.entries.get(slot.index())? {
+            Entry::Live { generation, value } if *generation == slot.generation => Some(value),
+            _ => None,
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, slot: Slot) -> Option<&mut T> {
+        match self.entries.get_mut(slot.index())? {
+            Entry::Live { generation, value } if *generation == slot.generation => Some(value),
+            _ => None,
+        }
+    }
+
+    pub(super) fn remove(&mut self, slot: Slot) -> Option<T> {
+        let entry = self.entries.get_mut(slot.index())?;
+        if !matches!(entry, Entry::Live { generation, .. } if *generation == slot.generation) {
+            return None;
+        }
+        let vacant = if let Some(generation) = slot.generation.checked_add(1) {
+            let next = self.free.replace(slot.index);
+            Entry::Free { generation, next }
+        } else {
+            Entry::Retired
+        };
+        let Entry::Live { value, .. } = std::mem::replace(entry, vacant) else {
+            return None;
+        };
+        self.live = self.live.saturating_sub(1);
+        Some(value)
+    }
+
+    pub(super) fn clear(&mut self) {
+        for i in 0..self.entries.len() {
+            if let Some(Entry::Live { generation, .. }) = self.entries.get(i)
+                && let Ok(index) = u32::try_from(i)
+            {
+                self.remove(Slot {
+                    index,
+                    generation: *generation,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn frame_slot_stale_generation_and_wrap_do_not_resolve() {
+    let mut table = SlotTable::default();
+    let original = table.insert(1).expect("original slot");
+    assert_eq!(table.remove(original), Some(1));
+    let mut broken = table.clone();
+    if let Some(Entry::Free { generation, .. }) = broken.entries.get_mut(original.index()) {
+        *generation = original.generation;
+    }
+    assert_eq!(broken.insert(2), Ok(original));
+    let retired = |entries: &SlotTable<u32>| entries.get(original).is_none();
+    assert!(
+        !retired(&broken),
+        "the check exposed an address reused at the same generation"
+    );
+    let replacement = table.insert(2).expect("replacement slot");
+    assert_eq!(replacement.index(), original.index());
+    assert!(retired(&table));
+    assert_eq!(table.remove(original), None);
+    assert_eq!(table.get(replacement), Some(&2));
+    assert_eq!(table.get_mut(original), None);
+    *table.get_mut(replacement).expect("live replacement slot") = 3;
+    assert_eq!(table.get(replacement), Some(&3));
+
+    let last = Slot {
+        generation: NonZeroU32::MAX,
+        ..replacement
+    };
+    *table.entries.get_mut(last.index()).expect("replacement slot") = Entry::Live {
+        generation: last.generation,
+        value: 2,
+    };
+    assert_eq!(table.remove(last), Some(2));
+    assert_ne!(table.insert(3).expect("fresh slot").index(), last.index());
+    assert_eq!(table.get(last), None);
+}
 
 /// What kind of element a node is, as the patch tells nodes apart.
 pub(super) fn kind_of(el: &Element) -> u8 {

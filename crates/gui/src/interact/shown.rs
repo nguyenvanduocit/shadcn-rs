@@ -94,7 +94,7 @@ impl HitKeys {
             self.table.as_deref().is_some_and(|t| std::ptr::eq(t, hits)),
             "asked of the table it indexed"
         );
-        let key = NodeKey::of(frame.nodes.get(i)?.id);
+        let key = NodeKey::of(frame.node(i)?.id);
         let owner = owner_of(frame, i);
         let from = self.keys.partition_point(|e| e.0 < key);
         self.keys
@@ -149,7 +149,7 @@ impl<'a> Anchor<'a> {
         while let Some(k) = at {
             visited();
             if let Some((place, hit)) = keys.find(&shown.hits, frame, k) {
-                let b = frame.nodes.get(k).map(|n| n.bounds(SIGHT)).unwrap_or_default();
+                let b = frame.node(k).map(|n| n.bounds(SIGHT)).unwrap_or_default();
                 let text = (k == i)
                     .then(|| {
                         let at = shown.texts.binary_search_by_key(&place, |e| e.0).ok()?;
@@ -165,7 +165,7 @@ impl<'a> Anchor<'a> {
                     text,
                 });
             }
-            at = frame.nodes.get(k).and_then(|n| n.parent);
+            at = frame.node(k).and_then(|n| n.parent);
         }
         None
     }
@@ -264,7 +264,7 @@ fn laid_matrix(frame: &Frame, i: usize) -> Option<[f32; 6]> {
     let mut at = Some(i);
     while let Some(k) = at {
         visited();
-        let Some(n) = frame.nodes.get(k) else { break };
+        let Some(n) = frame.node(k) else { break };
         let t = n.look.transform;
         if !t.is_identity() {
             let g = crate::scene::GroupTransform {
@@ -304,7 +304,7 @@ pub(super) fn painted(frame: &Frame) -> Presented {
     })
 }
 
-/// The node of `frame`, from `floor` on, that `point` hits in the frame
+/// The node of `frame`, in or above the floor layer, that `point` hits in the frame
 /// `presented` showed ([`crate::clip::hit_in`]): what the screen showed
 /// there decides, all of one frame (its boxes, its clips as composed and
 /// the layers it was drawn with), and the node is the one `frame` has for
@@ -319,15 +319,16 @@ pub(super) fn shown_node(
     floor: usize,
     past_modal: bool,
 ) -> Option<usize> {
+    let in_open_layer = |i| frame.node(i).is_some_and(|n| frame.layer_number(n) >= floor);
     if past_modal {
         let blocker = NodeKey::new(0);
         let target = crate::clip::hit_in(presented, point, |t: HitTarget| {
-            t.key != blocker && node_of(frame, t).is_some_and(|i| i >= floor)
+            t.key != blocker && node_of(frame, t).is_some_and(in_open_layer)
         })?;
         return node_of(frame, target);
     }
     let target = crate::clip::hit_in(presented, point, |_| true)?;
-    node_of(frame, target).filter(|&i| i >= floor)
+    node_of(frame, target).filter(|&i| in_open_layer(i))
 }
 
 /// A text field as a frame showed it ([`Shown::field`]): what a point is
@@ -461,7 +462,7 @@ impl<'a> Shown<'a> {
 
     pub(super) fn drawing(&self, i: usize) -> Option<(&crate::compositor::ShownDrawing, f32)> {
         let shown = self.presented?;
-        let node = self.frame.nodes.get(i)?;
+        let node = self.frame.node(i)?;
         if !matches!(node.content, Content::Drawn(_)) {
             return None;
         }
@@ -487,7 +488,7 @@ impl<'a> Shown<'a> {
 
     /// [`Self::bounds`] through `placing`, node `i`'s.
     fn box_of(&self, i: usize, placing: Placing) -> Bounds {
-        let laid = self.frame.nodes.get(i).map(|n| n.bounds(SIGHT)).unwrap_or_default();
+        let laid = self.frame.node(i).map(|n| n.bounds(SIGHT)).unwrap_or_default();
         match placing {
             Placing::Shown(a) if a.own => Bounds {
                 x: a.origin.0,
@@ -570,7 +571,7 @@ impl<'a> Shown<'a> {
                 })
             }
             Placing::Laid(_) => {
-                let node = self.frame.nodes.get(i)?;
+                let node = self.frame.node(i)?;
                 let Content::Input {
                     edit,
                     text,

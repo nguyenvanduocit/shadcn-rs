@@ -60,8 +60,7 @@ mod surface_tests {
         scene.settle()?;
         let ids = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("code-block"))
                 .map(|n| n.id)
                 .collect::<Vec<_>>()
@@ -96,7 +95,7 @@ mod surface_tests {
                         error.opacity(if dark { 0.2 } else { 0.15 }),
                     ),
                 ];
-                let blocks = scene.last().nodes.iter().filter(|n| n.name == Some("code-block"));
+                let blocks = scene.last().walk().filter(|n| n.name == Some("code-block"));
                 for (node, (fill, ring)) in blocks.zip(expected) {
                     assert_eq!(node.look.border, Edges::all(if exterior { 0.0 } else { 1.0 }));
                     assert_eq!(node.look.background, fill);
@@ -109,8 +108,7 @@ mod surface_tests {
                 };
                 let paints: Vec<_> = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .filter(|n| n.name == Some("code-block-line"))
                     .take(3)
                     .map(|n| n.look.background)
@@ -127,8 +125,7 @@ mod surface_tests {
         scene.settle()?;
         let rings = |s: &gui::Scenario| {
             s.last()
-                .nodes
-                .iter()
+                .walk()
                 .filter(|n| n.name == Some("code-block"))
                 .map(|n| n.look.ring)
                 .collect::<Vec<_>>()

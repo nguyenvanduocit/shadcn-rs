@@ -262,7 +262,7 @@ impl Watch {
             return;
         }
         let hit = crate::interact::hit_presented(frame, None, at.0, at.1);
-        let node = hit.and_then(|i| frame.nodes.get(i)).map(|n| n.id);
+        let node = hit.and_then(|i| frame.node(i)).map(|n| n.id);
         if self.resting.as_ref().map(|r| r.node) == node {
             return;
         }
@@ -330,8 +330,7 @@ fn shorten(text: &str) -> String {
 
 fn secure(frame: &Frame, i: usize) -> bool {
     frame
-        .nodes
-        .get(i)
+        .node(i)
         .is_some_and(|n| matches!(&n.content, Content::Input { mode, .. } if mode.input_type == InputType::Password))
 }
 
@@ -339,7 +338,7 @@ fn secure(frame: &Frame, i: usize) -> bool {
 fn path(frame: &Frame, i: usize) -> Vec<&'static str> {
     let mut path: Vec<_> = frame
         .ancestors(i)
-        .filter_map(|a| frame.nodes.get(a).and_then(|n| n.name))
+        .filter_map(|a| frame.node(a).and_then(|n| n.name))
         .collect();
     path.reverse();
     path
@@ -347,13 +346,14 @@ fn path(frame: &Frame, i: usize) -> Vec<&'static str> {
 
 /// The first text of node `i` or below it: its accessible label, else what it reads.
 fn label(frame: &Frame, i: usize) -> Option<String> {
-    (i..frame.nodes.len())
-        .take_while(|&j| j == i || frame.is_below(j, i))
-        .find_map(|j| {
+    frame
+        .entries_from(i)
+        .take_while(|&(j, _)| j == i || frame.is_below(j, i))
+        .find_map(|(j, node)| {
             if let Some(label) = frame.behaviour(j).and_then(|b| b.semantics.label.as_deref()) {
                 return Some(shorten(label));
             }
-            match &frame.nodes.get(j)?.content {
+            match &node.content {
                 Content::Text { content, .. } => Some(shorten(content)),
                 // A password field's shown text is bullets already.
                 Content::Input { edit, placeholder, .. } => {
@@ -379,7 +379,9 @@ fn landed(frame: &Frame, kind: InputKind, at: (f32, f32)) -> InputSeen {
 /// Keys or committed text, with what holds the focus.
 fn typed(frame: &Frame, kind: InputKind, content: String) -> InputSeen {
     let focused = crate::focus::focused().and_then(|id| {
-        (0..frame.nodes.len()).find(|&i| frame.behaviour(i).and_then(|b| b.focus).is_some_and(|h| h.id() == id))
+        frame
+            .entries()
+            .find_map(|(i, _)| (frame.behaviour(i)?.focus?.id() == id).then_some(i))
     });
     let secure = focused.is_some_and(|i| secure(frame, i));
     InputSeen {

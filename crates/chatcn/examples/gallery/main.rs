@@ -341,8 +341,7 @@ mod tests {
 
     fn named(s: &Scenario, name: &str) -> Option<gui::Bounds> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .map(|n| n.bounds(gui::inspect::OUTSIDE))
     }

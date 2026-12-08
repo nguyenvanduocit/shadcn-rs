@@ -1836,6 +1836,17 @@ fn overlays<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, size
     }
 }
 
+fn write_child_box<S: NodeStyle, L: Measure>(child: &mut Node<S, L>, layout: Layout) {
+    // `order` describes the solver's sibling order. The frame publishes
+    // that order through its links, independently of geometry writes.
+    let before = Layout {
+        order: layout.order,
+        ..child.layout
+    };
+    child.moved |= before != layout;
+    child.layout = layout;
+}
+
 /// Write each child's box, lay the hidden ones out as hidden, and return
 /// the container's output: its overflow, first baseline and the
 /// out-of-flow boxes its children passed up.
@@ -1853,10 +1864,7 @@ fn finish<S: NodeStyle, L: Measure>(
         if c.hidden {
             if let Some(child) = view.node.children.get_mut(i) {
                 let layout = Layout::with_order(order);
-                if child.layout != layout {
-                    child.layout = layout;
-                    child.moved = true;
-                }
+                write_child_box(child, layout);
             }
             let hidden = LayoutInput {
                 run_mode: RunMode::PerformHiddenLayout,
@@ -1889,11 +1897,8 @@ fn finish<S: NodeStyle, L: Measure>(
             padding: c.padding,
             margin: c.margin,
         };
-        if let Some(child) = view.node.children.get_mut(i)
-            && child.layout != layout
-        {
-            child.layout = layout;
-            child.moved = true;
+        if let Some(child) = view.node.children.get_mut(i) {
+            write_child_box(child, layout);
         }
         if first.is_none() && c.in_line() && !c.is_spacer() {
             first = c.baseline.map(|b| b + c.pos.y);

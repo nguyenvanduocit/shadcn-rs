@@ -7,8 +7,7 @@ use crate::{Render, Shot, demo, page, section};
 /// The `nth` node named `name` in the last frame: its centre and width.
 fn spot(s: &Shot, name: &str, nth: usize) -> Result<(f32, f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(nth)
         .map(|n| {

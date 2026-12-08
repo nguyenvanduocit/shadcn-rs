@@ -150,8 +150,7 @@ fn first_handle(scene: &Scenario) -> Result<(f32, f32), ScenarioError> {
 fn first_named(scene: &Scenario, name: &'static str) -> Result<(f32, f32), ScenarioError> {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|node| node.name == Some(name))
         .map(|node| node.bounds(gui::inspect::OUTSIDE))
         .min_by(|a, b| a.y.total_cmp(&b.y))

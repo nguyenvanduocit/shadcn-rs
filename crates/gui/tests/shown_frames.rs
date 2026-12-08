@@ -1143,23 +1143,12 @@ fn updating_rich_text_shapes_only_its_retained_paragraph() {
     )
     .expect("scenario");
     s.frame("initial").expect("frame");
-    let id = s
-        .last()
-        .nodes
-        .iter()
-        .find(|n| n.name == Some("bound"))
-        .expect("paragraph")
-        .id;
+    let id = s.last().walk().find(|n| n.name == Some("bound")).expect("paragraph").id;
     s.act("change", || change.set(true));
     let report = s.frame("edited").expect("frame");
     assert!(s.locate("changed").is_ok());
     assert_eq!(
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("bound"))
-            .expect("paragraph")
-            .id,
+        s.last().walk().find(|n| n.name == Some("bound")).expect("paragraph").id,
         id
     );
     assert_eq!((report.visits.resolved, report.shaped), (1, 1));

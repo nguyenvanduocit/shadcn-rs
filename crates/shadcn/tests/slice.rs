@@ -68,8 +68,7 @@ fn key(s: &mut Scenario, k: NamedKey) {
 
 fn shows(s: &Scenario, label: &str) -> bool {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .any(|n| !n.look.invisible && gui::inspect::find_text(std::slice::from_ref(n), label).is_some())
 }
 
@@ -138,8 +137,7 @@ fn a_compact_list_sizes_each_trigger_to_its_label() {
     });
     let widths: Vec<_> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("tabs-trigger"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
         .collect();
@@ -193,7 +191,7 @@ fn keyed_typed_tabs_fill_the_list_after_each_permutation() {
             .collect();
         assert_eq!(tab_states(&mut s), expected);
         assert!(shows(&s, &format!("1-{a}")));
-        for n in s.last().nodes.iter().filter(|n| n.name == Some("tabs-trigger")) {
+        for n in s.last().walk().filter(|n| n.name == Some("tabs-trigger")) {
             let width = n.bounds(gui::inspect::OUTSIDE).width;
             assert!((width - 60.0).abs() < 0.1, "fill width {width}");
         }
@@ -653,8 +651,7 @@ fn a_keyed_insert_in_a_select_group_shows_the_option_and_separator() {
     });
     let separators = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("select-separator") && !n.look.invisible && !n.look.dormant)
             .count()
     };
@@ -736,8 +733,7 @@ fn kept_select_option_and_group_follow_label_edits() {
     });
     let option_id = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("select-item"))
             .expect("option")
             .id
@@ -749,7 +745,7 @@ fn kept_select_option_and_group_follow_label_edits() {
         heading.set("Fruits frais");
     });
     assert!(
-        s.last().nodes.iter().any(|n| {
+        s.last().walk().any(|n| {
             n.name == Some("select-item-text")
                 && !n.look.invisible
                 && !n.look.dormant
@@ -767,8 +763,7 @@ fn kept_select_option_and_group_follow_label_edits() {
     assert!(on_screen(&s, "Pomme"));
     assert_eq!(
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("select-separator") && !n.look.dormant)
             .count(),
         2,
@@ -912,7 +907,7 @@ fn unmounted_tabs_and_select_drop_late_model_writes() {
 
 /// Whether `label` is on screen: shown, and not in a sleeping list.
 fn on_screen(s: &Scenario, label: &str) -> bool {
-    s.last().nodes.iter().any(|n| {
+    s.last().walk().any(|n| {
         !n.look.invisible && !n.look.dormant && gui::inspect::find_text(std::slice::from_ref(n), label).is_some()
     })
 }

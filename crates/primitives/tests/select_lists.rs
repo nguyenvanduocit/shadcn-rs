@@ -88,8 +88,7 @@ fn typed(s: &mut Scenario, t: &str) {
 fn spot(s: &Scenario, name: &str, nth: usize) -> (f32, f32) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name) && !n.look.invisible)
         .nth(nth)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -101,8 +100,7 @@ fn spot(s: &Scenario, name: &str, nth: usize) -> (f32, f32) {
 fn scrolled(s: &Scenario) -> f32 {
     let top = |name: &str| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .map(|n| n.bounds(gui::inspect::OUTSIDE).y)
             .expect("the node")
@@ -112,8 +110,7 @@ fn scrolled(s: &Scenario) -> f32 {
 
 fn visible(s: &Scenario, name: &str) -> usize {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name) && !n.look.invisible)
         .count()
 }
@@ -913,8 +910,7 @@ fn placed_select(props: PlacedProps) -> Element {
 
 fn bounds_of(s: &Scenario, name: &str) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name) && !n.look.invisible)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .expect("the node on screen")
@@ -1005,8 +1001,7 @@ fn an_item_aligned_list_lines_the_chosen_label_up_on_the_value_by_reading_direct
         let value = bounds_of(&s, "value");
         let label = s
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("label") && !n.look.invisible)
             .nth(3)
             .map(|n| n.bounds(gui::inspect::OUTSIDE))

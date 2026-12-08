@@ -440,8 +440,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     let (_, y) = s.locate("ken99@example.com")?;
     let (cx, cy) = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);
             n.name == Some("checkbox") && (b.y + b.height / 2.0 - y).abs() < 10.0
@@ -466,8 +465,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     // The menu's first item, "Status" (the tables' own headers say it too).
     let (mx, my) = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("dropdown-menu-checkbox-item"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))

@@ -172,7 +172,7 @@ impl LayoutTree {
         el: &Element,
         path: &NodePath,
         inherit: &Inherit,
-        layer: usize,
+        deferred: bool,
         parent: u32,
     ) -> Option<engine::Change> {
         // The one rule of every home: its segment and what it stands for
@@ -193,9 +193,14 @@ impl LayoutTree {
             if let Some(n) = slot.take() {
                 self.release(n);
             }
-            *slot = self.build(el, path.clone(), inherit, layer, parent);
+            *slot = self.build(el, path.clone(), inherit, 0, parent);
         }
         let n = slot.as_mut()?;
+        let layer = if deferred {
+            self.extra(n.user)?.id.published()
+        } else {
+            0
+        };
         let change = self.patch(pass, n, el, inherit, layer, !same, false);
         if !same || self.extra(n.user).is_some_and(|e| e.base.is_none()) {
             if let Some(e) = self.extra_mut(n.user) {
@@ -210,7 +215,7 @@ impl LayoutTree {
     /// A new node for `el` at `path`, a child of `parent`, not resolved yet
     /// (the caller puts it in its home and patches it there); `None` for an
     /// element that is no node. A node built is a new node, with a new id.
-    fn build(&mut self, el: &Element, path: NodePath, inherit: &Inherit, layer: usize, parent: u32) -> Option<Node> {
+    fn build(&mut self, el: &Element, path: NodePath, inherit: &Inherit, layer: u64, parent: u32) -> Option<Node> {
         let common = el.common()?;
         self.structure = true;
         let id = self.new_id(&path, el);
@@ -250,7 +255,7 @@ impl LayoutTree {
         node: &mut Node,
         el: &Element,
         inherit: &Inherit,
-        layer: usize,
+        layer: u64,
         force: bool,
         hid: bool,
     ) -> Option<engine::Change> {
@@ -401,7 +406,6 @@ impl LayoutTree {
 
         // What changes below a hidden node changes no frame.
         let structure_before = self.structure;
-        let relocation_before = self.relocation_from;
         let (structure, children) = match paragraph_children.as_deref().or_else(|| el.kids()) {
             Some(kids) => self.patch_children(pass, node, kids, &path, &mine, layer, force || mine_changed, quiet),
             None => {
@@ -415,12 +419,13 @@ impl LayoutTree {
         };
         if quiet {
             self.structure = structure_before;
-            self.relocation_from = relocation_before;
         }
         if r.hidden && !offstage {
             // Hidden now: it and what it holds leave the frame, retained.
             let mut nominees = std::mem::take(&mut self.exit_nominees);
-            self.leave_frame(node, pass.motion, false, &mut nominees);
+            let mut retired = std::mem::take(&mut self.retired_frame);
+            self.leave_frame(node, pass.motion, false, &mut nominees, &mut retired);
+            self.retired_frame = retired;
             self.exit_nominees = nominees;
         }
         let objects = self.lay_objects(node, el);
@@ -976,7 +981,7 @@ impl LayoutTree {
         el: &Element,
         common: &Common,
         inherit: &Inherit,
-        layer: usize,
+        layer: u64,
         ex: &mut Extra,
         hid: bool,
         policy: Option<Rc<crate::Layer>>,
@@ -1820,15 +1825,6 @@ impl LayoutTree {
                             next = prior;
                         }
                     }
-                    let start = node
-                        .children
-                        .get(next)
-                        .and_then(|n| self.extra(n.user))
-                        .and_then(|e| usize::try_from(e.index).ok())
-                        .or_else(|| self.extra(u).map(|e| e.frame_end));
-                    if let Some(start) = start {
-                        self.relocation_from = Some(self.relocation_from.map_or(start, |old| old.min(start)));
-                    }
                     node.children.insert(next, child);
                 }
             } else {
@@ -1843,13 +1839,6 @@ impl LayoutTree {
                     Some(list.remove(at))
                 });
                 if let Some(child) = child {
-                    if let Some(start) = self
-                        .extra(child.user)
-                        .filter(|e| !e.offstage)
-                        .and_then(|e| usize::try_from(e.index).ok())
-                    {
-                        self.relocation_from = Some(self.relocation_from.map_or(start, |old| old.min(start)));
-                    }
                     if let Some(ex) = self.extra_mut(child.user) {
                         ex.parent = super::NO_SLOT;
                         ex.element = Element::Empty;
@@ -1879,7 +1868,7 @@ impl LayoutTree {
         kids: &[Element],
         path: &NodePath,
         inherit: &Inherit,
-        layer: usize,
+        layer: u64,
         force: bool,
         hid: bool,
     ) -> (bool, engine::Change) {
@@ -2045,7 +2034,7 @@ impl LayoutTree {
         el: &Element,
         path: NodePath,
         inherit: &Inherit,
-        layer: usize,
+        layer: u64,
         parent: u32,
     ) -> bool {
         if let Some(n) = self.build(el, path, inherit, layer, parent) {
@@ -2102,7 +2091,7 @@ impl LayoutTree {
         common: &Common,
         disabled: bool,
         ex: &mut Extra,
-        layer: usize,
+        layer: u64,
         focused: bool,
     ) {
         let id = ex.id;
@@ -2160,9 +2149,9 @@ mod mounted_patch_index {
     }
 
     fn same(a: &Frame, b: &Frame) -> bool {
-        a.nodes.len() == b.nodes.len()
-            && a.nodes.iter().zip(&b.nodes).enumerate().all(|(i, (x, y))| {
-                a.path_of(i) == b.path_of(i) && x.bounds == y.bounds && x.content_box == y.content_box
+        a.len() == b.len()
+            && a.entries().zip(b.entries()).all(|((i, x), (j, y))| {
+                a.path_of(i) == b.path_of(j) && x.bounds == y.bounds && x.content_box == y.content_box
             })
     }
 

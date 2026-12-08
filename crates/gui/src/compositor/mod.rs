@@ -86,6 +86,7 @@ impl NodeKey {
 pub struct ScrollNode {
     /// Published identity of the node in the committed tree.
     pub key: NodeKey,
+    pub(crate) slot: Option<crate::layout::Slot>,
     /// The component instance whose output it is: with [`Self::key`], its
     /// identity as the UI names it (`ScrollId`), which every piece of
     /// scroll state and every message about it is keyed by.
@@ -317,6 +318,8 @@ pub enum Dispatched {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct HitTarget {
     pub(crate) key: NodeKey,
+    /// The generation presented with this node. Synthetic targets have no slot.
+    pub(crate) slot: Option<crate::layout::Slot>,
     pub(crate) owner: Option<crate::reactive::OwnerId>,
 }
 
@@ -1060,6 +1063,7 @@ impl Presented {
                 wheel: false,
                 target: HitTarget {
                     key: NodeKey(key),
+                    slot: None,
                     owner: None,
                 },
                 cursor: None,
@@ -1739,6 +1743,7 @@ impl Compositor {
             |to| match *to {
                 Latched::Scroll(instance) => scroller(instance).map(|s| HitTarget {
                     key: s.key,
+                    slot: s.slot,
                     owner: s.owner,
                 }),
                 Latched::Ui(_) => None,
@@ -2595,7 +2600,7 @@ impl Compose for Headless {
             return;
         }
         let at = commit.at;
-        self.compositor.apply(&mut commit);
+        crate::layout::publication_step(|| self.compositor.apply(&mut commit));
         self.spare = Some(commit);
         self.compositor.set_overlay(overlay);
         self.draw(at);

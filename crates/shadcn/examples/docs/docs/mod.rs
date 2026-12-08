@@ -21,7 +21,7 @@ mod theming;
 use std::path::Path;
 use std::rc::Rc;
 
-use gui::layout::{Content, FrameNode};
+use gui::layout::{Content, Frame, FrameNode};
 use gui::prelude::*;
 use gui::{
     Div, Element, ElementKey, Icon, KeyEvent, Modifiers, NamedKey, RunOptions, Scenario, ScenarioError, ScrollHandle,
@@ -534,11 +534,11 @@ fn primary() -> Modifiers {
 }
 
 /// Click the centre of the first node in the last frame that `pick` takes.
-fn click_node(s: &mut Scenario, what: &str, pick: impl Fn(&[FrameNode], usize) -> bool) -> Result<(), ScenarioError> {
-    let nodes = &s.last().nodes;
-    let b = (0..nodes.len())
-        .find(|&i| pick(nodes, i))
-        .and_then(|i| nodes.get(i))
+fn click_node(s: &mut Scenario, what: &str, pick: impl Fn(&Frame, &FrameNode) -> bool) -> Result<(), ScenarioError> {
+    let frame = s.last();
+    let b = frame
+        .walk()
+        .find(|n| pick(frame, n))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .ok_or_else(|| ScenarioError::TextNotFound(what.to_owned()))?;
     s.click(b.x + b.width / 2.0, b.y + b.height / 2.0);
@@ -548,20 +548,23 @@ fn click_node(s: &mut Scenario, what: &str, pick: impl Fn(&[FrameNode], usize) -
 /// Click a section in the reader's table of contents.
 #[cfg(test)]
 pub(super) fn click_toc(s: &mut Scenario, label: &str) -> Result<(), ScenarioError> {
-    click_node(s, label, |n, i| within(n, i, "docs-toc") && shows(n, i, label))
+    click_node(s, label, |frame, n| shows(n, label) && within(frame, n, "docs-toc"))
 }
 
 /// Whether node `i` is, or is inside, the node named `name`.
-fn within(nodes: &[FrameNode], i: usize, name: &str) -> bool {
-    std::iter::successors(Some(i), |&n| nodes.get(n).and_then(|n| n.parent))
-        .any(|n| nodes.get(n).is_some_and(|n| n.name == Some(name)))
+fn within(frame: &Frame, node: &FrameNode, name: &str) -> bool {
+    frame.index_of(node.id).is_some_and(|i| {
+        frame
+            .walk()
+            .filter(|n| n.name == Some(name))
+            .filter_map(|n| frame.index_of(n.id))
+            .any(|at| frame.ancestors(i).any(|a| a == at))
+    })
 }
 
 /// Whether node `i` shows exactly `label`.
-fn shows(nodes: &[FrameNode], i: usize, label: &str) -> bool {
-    nodes
-        .get(i)
-        .is_some_and(|n| matches!(&n.content, Content::Text { content, .. } if &**content == label))
+fn shows(node: &FrameNode, label: &str) -> bool {
+    matches!(&node.content, Content::Text { content, .. } if &**content == label)
 }
 
 /// Walk the docs headless at 1440×900, 2x, a frame per step into `dir`: the
@@ -575,14 +578,14 @@ pub fn trace(dir: &Path) -> Result<(), ScenarioError> {
     let (nav, catalog) = (docs.nav.clone(), Rc::clone(&docs.catalog));
     let mut s = Scenario::new(move || docs.render(), dir, 1440, 900, 2.0)?;
     s.frame("introduction")?;
-    click_node(&mut s, "Button in the sidebar", |n, i| {
-        shows(n, i, "Button") && within(n, i, "sidebar")
+    click_node(&mut s, "Button in the sidebar", |frame, n| {
+        shows(n, "Button") && within(frame, n, "sidebar")
     })?;
     s.frame("button")?;
     s.click_text("Code")?;
     s.frame("button code tab")?;
-    click_node(&mut s, "Outline in On this page", |n, i| {
-        shows(n, i, "Outline") && within(n, i, "docs-toc")
+    click_node(&mut s, "Outline in On this page", |frame, n| {
+        shows(n, "Outline") && within(frame, n, "docs-toc")
     })?;
     s.frame("toc outline")?;
     s.shortcut('k', primary());
@@ -595,16 +598,14 @@ pub fn trace(dir: &Path) -> Result<(), ScenarioError> {
     s.press(NamedKey::ArrowUp, Modifiers::default());
     s.press(NamedKey::Enter, Modifiers::default());
     s.frame("calendar")?;
-    click_node(&mut s, "theme-toggle", |n, i| {
-        n.get(i).is_some_and(|n| n.name == Some("theme-toggle"))
-    })?;
+    click_node(&mut s, "theme-toggle", |_, n| n.name == Some("theme-toggle"))?;
     s.frame("calendar dark")?;
-    click_node(&mut s, "Theming in the sidebar", |n, i| {
-        shows(n, i, "Theming") && within(n, i, "sidebar")
+    click_node(&mut s, "Theming in the sidebar", |frame, n| {
+        shows(n, "Theming") && within(frame, n, "sidebar")
     })?;
     s.frame("theming dark")?;
-    click_node(&mut s, "Fidelity in the sidebar", |n, i| {
-        shows(n, i, "Fidelity") && within(n, i, "sidebar")
+    click_node(&mut s, "Fidelity in the sidebar", |frame, n| {
+        shows(n, "Fidelity") && within(frame, n, "sidebar")
     })?;
     s.frame("fidelity dark")?;
     s.shortcut('k', primary());
@@ -617,9 +618,7 @@ pub fn trace(dir: &Path) -> Result<(), ScenarioError> {
         s.press(NamedKey::Tab, Modifiers::default());
     }
     s.frame("tab focus")?;
-    click_node(&mut s, "theme-toggle", |n, i| {
-        n.get(i).is_some_and(|n| n.name == Some("theme-toggle"))
-    })?;
+    click_node(&mut s, "theme-toggle", |_, n| n.name == Some("theme-toggle"))?;
     sweep(&mut s, &nav, &catalog)?;
     println!("docs trace: {}", dir.display());
     Ok(())
@@ -645,21 +644,25 @@ fn sweep(s: &mut Scenario, nav: &Nav, catalog: &Catalog) -> Result<(), ScenarioE
         s.act(format!("open {}", entry.page.name), || nav.go(route));
         s.settle()?;
         s.settle()?;
-        let nodes = &s.last().nodes;
-        for (i, n) in nodes.iter().enumerate() {
-            let preview = std::iter::successors(n.parent, |&p| nodes.get(p).and_then(|p| p.parent)).find(|&p| {
-                nodes.get(p).is_some_and(|p| {
-                    matches!(p.name, Some("docs-preview" | component::PLAYGROUND)) && p.layer == n.layer
-                })
-            });
+        let frame = s.last();
+        let nodes: std::collections::HashMap<_, _> =
+            frame.walk().filter_map(|n| Some((frame.index_of(n.id)?, n))).collect();
+        for n in frame.walk() {
+            let Some(i) = frame.index_of(n.id) else { continue };
+            let preview = frame
+                .ancestors(i)
+                .skip(1)
+                .filter_map(|at| nodes.get(&at))
+                .find(|p| matches!(p.name, Some("docs-preview" | component::PLAYGROUND)));
             let outside = gui::inspect::OUTSIDE;
-            let Some(box_) = preview.and_then(|p| nodes.get(p)).map(|p| p.bounds(outside)) else {
+            let Some(box_) = preview.map(|p| p.bounds(outside)) else {
                 continue;
             };
             let b = n.bounds(outside);
             let past = b.x < box_.x - 1.0 || b.right() > box_.right() + 1.0;
-            let demo = std::iter::successors(Some(i), |&p| nodes.get(p).and_then(|p| p.parent))
-                .find_map(|p| nodes.get(p).and_then(|p| p.name).filter(|name| name.ends_with(".vue")))
+            let demo = frame
+                .ancestors(i)
+                .find_map(|p| nodes.get(&p).and_then(|p| p.name).filter(|name| name.ends_with(".vue")))
                 .or(Some("playground"));
             if past {
                 let line = format!("{}:{}", entry.page.name, demo.unwrap_or("?"));
@@ -969,12 +972,12 @@ mod gallery_tests {
             1.0,
         )?;
         scene.settle()?;
-        let initial_text =
-            |value: &str| {
-                scene.last().nodes.iter().any(
-                    |n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == value),
-                )
-            };
+        let initial_text = |value: &str| {
+            scene
+                .last()
+                .walk()
+                .any(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == value))
+        };
         assert!(initial_text("first preview"));
         assert!(!initial_text("new content"));
         assert!(!initial_text("updated playground"));
@@ -984,8 +987,7 @@ mod gallery_tests {
         let border = |scene: &Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("docs-preview"))
                 .and_then(|n| n.look.border_color)
         };
@@ -1014,7 +1016,7 @@ mod gallery_tests {
             "updated playground",
             "Light PASS 99",
         ] {
-            assert!(scene.last().nodes.iter().any(
+            assert!(scene.last().walk().any(
                 |n| matches!(&n.content, gui::layout::Content::Text {content, ..} if content.as_ref() == expected)
             ));
         }

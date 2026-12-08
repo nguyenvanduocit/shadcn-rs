@@ -80,7 +80,7 @@ mod tests {
 
     fn check_role_cases(scene: &gui::Scenario, ancestor: TextCase, roles: [TextCase; 3]) {
         let actual = ["Sibling", "Button", "Badge", "Label", "Reset", "Title"].map(|source| {
-            scene.last().nodes.iter().find_map(|node| match &node.content {
+            scene.last().walk().find_map(|node| match &node.content {
                 gui::layout::Content::Text { content, text, .. } if content.as_ref() == source => Some(text.case),
                 _ => None,
             })

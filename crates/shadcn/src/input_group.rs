@@ -674,8 +674,7 @@ mod tests {
         let geometry = |scene: &Scenario| {
             let button = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some("input-group-button"))
                 .expect("mounted button");
             let bounds = button.bounds(gui::inspect::OUTSIDE);
@@ -729,8 +728,7 @@ mod tests {
                 scene.settle()?;
                 let addon = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some("input-group-addon"))
                     .expect("addon");
                 let b = addon.bounds(gui::inspect::OUTSIDE);
@@ -818,7 +816,7 @@ mod tests {
                 theme.update(|theme| theme.scheme = scheme);
             });
             scene.settle().expect("settled");
-            let key = scene.last().nodes.iter().find(|n| n.name == Some("kbd")).expect("key");
+            let key = scene.last().walk().find(|n| n.name == Some("kbd")).expect("key");
             assert_eq!(key.id, *id.get_or_insert(key.id));
             assert_eq!(key.bounds(gui::inspect::OUTSIDE).width, width);
             assert_eq!(key.look.background, Some(theme.color(role).opacity(alpha)));
@@ -862,8 +860,7 @@ mod tests {
             scene.settle().expect("settled");
             let root = scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find(|node| node.name == Some("input-group"))
                 .expect("group");
             assert_eq!(root.id, *id.get_or_insert(root.id));

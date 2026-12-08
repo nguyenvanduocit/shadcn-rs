@@ -58,14 +58,7 @@ fn classes_8_10_11_four_policy_edits() {
     s.frame("open").expect("frame");
     s.act("focus", || focus.focus());
     s.frame("focused").expect("frame");
-    let region = |s: &Scenario| {
-        s.last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("region"))
-            .expect("region")
-            .id
-    };
+    let region = |s: &Scenario| s.last().walk().find(|n| n.name == Some("region")).expect("region").id;
     let id = region(&s);
     let layers = s.open_layers();
     let before = gui::component::stats();

@@ -305,12 +305,7 @@ fn a_binding_panicking_as_input_lays_out_drops_no_input() {
     let mut at = None;
     s.act("read", || at = gui::interact::pointer_position());
     assert_eq!(at, Some((7., 7.)), "the move was routed");
-    let widths: Vec<f32> = s
-        .last()
-        .nodes
-        .iter()
-        .map(|n| n.bounds(gui::inspect::OUTSIDE).width)
-        .collect();
+    let widths: Vec<f32> = s.last().walk().map(|n| n.bounds(gui::inspect::OUTSIDE).width).collect();
     assert_eq!(widths, [100.], "the node as it was: the binding holds what it gave");
 }
 
@@ -352,8 +347,7 @@ fn a_bound_text_that_panics_keeps_what_it_gave_and_the_rest_draws() {
 /// The texts the last frame shows, in order.
 fn texts(s: &Scenario) -> Vec<String> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.to_string()),
             _ => None,
@@ -455,7 +449,7 @@ fn a_render_panicking_as_input_lays_out_drops_no_input() {
     let mut at = None;
     s.act("read", || at = gui::interact::pointer_position());
     assert_eq!(at, Some((7., 7.)), "the move was routed");
-    assert_eq!(s.last().nodes.len(), 1, "the window as it was");
+    assert_eq!(s.last().walk().len(), 1, "the window as it was");
 }
 
 /// The coordinator's r15 ask: one component whose render panics keeps its

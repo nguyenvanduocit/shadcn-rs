@@ -52,8 +52,7 @@ fn counter() -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
 /// The look of the first node named `name`.
 fn look(s: &gui::Scenario, name: &str) -> gui::layout::Look {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.look.clone())
         .expect("the node")
@@ -1384,8 +1383,7 @@ fn schema_display_marks_the_method_by_name_and_folds_nested_fields() {
     assert!(address.is_some_and(|h| h.controls == 0), "{folds:?}");
     let address = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("schema-field-fold"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1450,8 +1448,7 @@ fn findings_report_groups_by_severity_filters_by_the_strip_and_opens_a_finding_t
     assert!(has(&s, "finding-repro"));
     let marked = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("finding-code-line"))
         .nth(2)
         .map(|n| n.look.background)
@@ -1464,8 +1461,7 @@ fn findings_report_groups_by_severity_filters_by_the_strip_and_opens_a_finding_t
     // The strip's second button is High.
     let high = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("findings-report-filter"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1618,8 +1614,7 @@ fn ci_checks_turn_ask_fix_into_the_attempt_in_place_and_a_failed_fix_is_an_alert
 /// The bounds of the `i`th node named `name`.
 fn nth(s: &gui::Scenario, name: &str, i: usize) -> gui::Bounds {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some(name))
         .nth(i)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1675,8 +1670,7 @@ fn agent_commits_pointing_at_revert_lights_the_commits_that_build_on_it() {
     step(&mut s, 200);
     let lit: Vec<bool> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("agent-commit-row"))
         .map(|n| n.look.background.is_some())
         .collect();
@@ -2684,7 +2678,7 @@ fn environment_picker_cost_and_estimate_follow_the_size_and_start_names_the_plac
         est.iter().any(|h| h.label.as_deref() == Some("Start on Cloud sandbox")),
         "{est:?}"
     );
-    let rolled = |s: &gui::Scenario| s.last().nodes.iter().filter(|n| n.name == Some("rolling")).count();
+    let rolled = |s: &gui::Scenario| s.last().walk().filter(|n| n.name == Some("rolling")).count();
     assert_eq!(rolled(&s), 1);
     let said = heard(&mut s);
     assert!(
@@ -2693,8 +2687,7 @@ fn environment_picker_cost_and_estimate_follow_the_size_and_start_names_the_plac
     );
     let sizes = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("environment-size"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect::<Vec<_>>();

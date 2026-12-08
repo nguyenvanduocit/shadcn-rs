@@ -405,7 +405,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     wait(s, 1200);
     s.frame("thought streaming")?;
     s.locate("Thinking")?;
-    let growing = s.last().nodes.iter().any(|node| matches!(&node.content,
+    let growing = s.last().walk().any(|node| matches!(&node.content,
         gui::layout::Content::Text { content, .. } if content.starts_with("The deploy log") && content.len() < REASONING.len()
     ));
     if !growing {

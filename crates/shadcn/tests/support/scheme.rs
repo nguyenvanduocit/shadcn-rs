@@ -81,7 +81,7 @@ fn scheme_frame(
     names
         .iter()
         .map(|name| {
-            let n = s.last().nodes.iter().find(|n| n.name == Some(*name)).expect(name);
+            let n = s.last().walk().find(|n| n.name == Some(*name)).expect(name);
             let ink = match &n.content {
                 gui::layout::Content::Icon { color, .. } => *color,
                 gui::layout::Content::Text { text, .. } => text.color,

@@ -81,8 +81,7 @@ fn table_interactions() -> Result<(), gui::ScenarioError> {
     scene.settle()?;
     let input = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("input"))
         .expect("editable row")
         .bounds(gui::inspect::OUTSIDE);

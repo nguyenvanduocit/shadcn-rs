@@ -61,7 +61,7 @@ fn a_first_use_binding_that_panics_runs_once_and_the_rest_draws() {
     )
     .expect("scenario");
     assert!(catch_unwind(AssertUnwindSafe(|| s.settle())).is_err());
-    assert_eq!((calls.get(), s.last().nodes.len()), (1, 3));
+    assert_eq!((calls.get(), s.last().walk().len()), (1, 3));
 }
 
 /// Decision 4 over the other bound kinds a node's layout reads: a bound
@@ -96,7 +96,7 @@ fn every_first_use_binding_that_panics_runs_once_and_the_rest_draws() {
         )
         .expect("scenario");
         assert!(catch_unwind(AssertUnwindSafe(|| s.settle())).is_err(), "{kind}");
-        assert_eq!((calls.get(), s.last().nodes.len()), (1, 3), "{kind}");
+        assert_eq!((calls.get(), s.last().walk().len()), (1, 3), "{kind}");
     }
 }
 

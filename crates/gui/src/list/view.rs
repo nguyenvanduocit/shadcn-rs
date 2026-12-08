@@ -1710,7 +1710,7 @@ mod tests {
             seen.push(format!("wheel {}", s.wheel(480.0)));
             s.settle().unwrap();
             seen.push(format!("top {:?} {:?}", list.view_top(), list.window()));
-            seen.push(crate::inspect::dump(&s.pipeline().frame().nodes));
+            seen.push(crate::inspect::dump(&s.pipeline().frame().snapshot()));
             // The worker's next view.
             old.spawn(
                 c.snapshot(),
@@ -1735,7 +1735,7 @@ mod tests {
                 new.failure()
             ));
             s.settle().unwrap();
-            seen.push(crate::inspect::dump(&s.pipeline().frame().nodes));
+            seen.push(crate::inspect::dump(&s.pipeline().frame().snapshot()));
             seen.push(format!("pending {}", crate::engine::releases_pending()));
             drop((new, s));
             c.dispose();

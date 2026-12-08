@@ -495,13 +495,7 @@ mod tests {
         answer.reveal(header.saturating_add(4));
         let view = Rc::clone(&answer);
         let mut scene = gui::Scenario::measuring(move || typeset(Rc::clone(&view)), 448, 320, 1.0)?;
-        let block_id = |s: &gui::Scenario| {
-            s.last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("code-block"))
-                .map(|n| n.id)
-        };
+        let block_id = |s: &gui::Scenario| s.last().walk().find(|n| n.name == Some("code-block")).map(|n| n.id);
         scene.settle()?;
         assert_eq!(block_id(&scene), None, "the language is still arriving");
         scene.act("finish the header", || answer.reveal(body));
@@ -514,8 +508,7 @@ mod tests {
         assert_eq!(block_id(&scene), Some(id));
         let text: Vec<_> = scene
             .last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 gui::layout::Content::Text { content, .. } => Some(content.as_ref()),
                 _ => None,

@@ -353,7 +353,7 @@ mod tests {
             1.0,
         )?;
         scene.settle()?;
-        let leading = scene.last().nodes.iter().find_map(|n| match &n.content {
+        let leading = scene.last().walk().find_map(|n| match &n.content {
             gui::layout::Content::Text { content, text, .. } if content.as_ref() == "Details" => Some(text.line_height),
             _ => None,
         });

@@ -629,7 +629,11 @@ fn window(items: Signal<Vec<u64>>) -> impl Fn() -> Element + Clone + 'static {
 /// What names the node `text` shows in: its id (bounds and hit testing
 /// find it by it), its accessibility id and the compositor's key (paint).
 fn ids(s: &crate::Scenario, text: &str) -> (crate::geometry::NodeId, u64, crate::compositor::NodeKey) {
-    let node = crate::inspect::find_text(&s.last().nodes, text).expect("on screen");
+    let node = s
+        .last()
+        .walk()
+        .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), text).is_some())
+        .expect("on screen");
     (
         node.id,
         crate::access::id_of(node.id).0,
@@ -665,7 +669,12 @@ fn a_window_near_the_end_of_ten_million_rows_keeps_each_kept_rows_key() {
         assert_eq!(ids(&s, &kept), before, "{total} rows: a kept row keeps its key");
         let came = ids(&s, &start.saturating_add(20).to_string());
         assert_ne!(came.0, gone.0, "no row is pooled across keys");
-        assert!(crate::inspect::find_text(&s.last().nodes, &start.to_string()).is_none());
+        assert!(
+            s.last()
+                .walk()
+                .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), &start.to_string()).is_some())
+                .is_none()
+        );
     }
 }
 
@@ -991,7 +1000,7 @@ fn a_component_range_places_absolute_children_against_its_parent() {
     )
     .expect("scenario");
     scene.settle().expect("mount");
-    let nodes = &scene.last().nodes;
+    let nodes = &scene.last().walk().cloned().collect::<Vec<_>>();
     let marker = nodes.iter().find(|n| n.name == Some("marker")).expect("marker");
     assert_eq!(marker.bounds(crate::inspect::OUTSIDE).x, 50.0);
     assert_eq!(
@@ -1126,7 +1135,10 @@ fn a_range_added_beside_unkeyed_siblings_leaves_them_their_ids() {
     s.act("add a range", || ranged.set(true));
     s.frame("ranged").expect("a frame");
     assert!(
-        crate::inspect::find_text(&s.last().nodes, "row").is_some(),
+        s.last()
+            .walk()
+            .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), "row").is_some())
+            .is_some(),
         "the range shows"
     );
     let after: Vec<_> = ["A", "C", "L", "B"].iter().map(|t| ids(&s, t)).collect();
@@ -1141,8 +1153,8 @@ fn a_range_added_beside_unkeyed_siblings_leaves_them_their_ids() {
 
 fn path_of(s: &crate::Scenario, text: &str) -> crate::geometry::NodePath {
     let f = s.last();
-    let n = crate::inspect::find_text(&f.nodes, text).expect("on screen");
-    let i = f.nodes.iter().position(|m| std::ptr::eq(m, n)).expect("in the frame");
+    let n = crate::inspect::find_text_in(f.walk(), text).expect("on screen");
+    let i = f.index_of(n.id).expect("in the frame");
     f.path_of(i)
 }
 

@@ -390,8 +390,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     // The menu's second row; the page shows the same people further down.
     let (x, y) = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("dropdown-menu-item"))
         .nth(1)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))

@@ -8,8 +8,7 @@ use shadcn::theme::{ColorRole, Tone};
 fn node<'a>(scene: &'a Scenario, name: &str) -> Result<&'a FrameNode, ScenarioError> {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .ok_or_else(|| ScenarioError::TextNotFound(name.to_owned()))
 }
@@ -61,7 +60,7 @@ fn mounted_form_and_alert_parts_read_their_own_preset_values() -> Result<(), Sce
         node(&scene, "field-label")?.look.background,
         Some(theme.color(ColorRole::Primary))
     );
-    let title_case = scene.last().nodes.iter().find_map(|node| match &node.content {
+    let title_case = scene.last().walk().find_map(|node| match &node.content {
         gui::layout::Content::Text { content, text, .. } if content.as_ref() == "Choice" => Some(text.case),
         _ => None,
     });

@@ -361,8 +361,7 @@ mod tests {
             for (label, expected) in [("SM", 12.0), ("DF", 14.0)] {
                 let text = scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find_map(|n| match &n.content {
                         gui::layout::Content::Text { content, text, .. } if content.as_ref() == label => Some(text),
                         _ => None,
@@ -403,7 +402,7 @@ mod tests {
         )
         .expect("mount badges");
         scene.settle().expect("settled badges");
-        let nodes = &scene.last().nodes;
+        let nodes = &scene.last().walk().cloned().collect::<Vec<_>>();
         let hosts: Vec<_> = nodes.iter().filter(|n| n.name == Some("badge-host")).collect();
         let dots: Vec<_> = nodes.iter().filter(|n| n.name == Some("avatar-badge")).collect();
         assert_eq!((hosts.len(), dots.len()), (3, 3));
@@ -457,7 +456,7 @@ mod tests {
         .expect("mount counts");
         scene.settle().expect("settled counts");
         assert!(scene.locate("+3").is_ok());
-        let nodes = &scene.last().nodes;
+        let nodes = &scene.last().walk().cloned().collect::<Vec<_>>();
         let counts: Vec<_> = nodes.iter().filter(|n| n.name == Some("avatar-group-count")).collect();
         let theme = use_theme();
         assert_eq!(counts.len(), 6);
@@ -479,8 +478,7 @@ mod tests {
         let labels = |scene: &Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .filter_map(|n| match &n.content {
                     gui::layout::Content::Text { content, text, .. } if content.as_ref() == "+3" => {
                         Some((n.id, text.size))

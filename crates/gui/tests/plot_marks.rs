@@ -238,7 +238,7 @@ fn seeded_mounted_groups_follow_the_slot_and_rows() -> Result<(), gui::ScenarioE
     };
     let mut mounted = make(true, 120.0, 2)?;
     mounted.settle()?;
-    let ids = |s: &Scenario| s.last().nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    let ids = |s: &Scenario| s.last().walk().map(|n| n.id).collect::<Vec<_>>();
     let original = ids(&mounted);
     let mut seed = 615_u32;
     let mut resting = 30.5;
@@ -792,7 +792,7 @@ fn scheme_switch_repaints_mounted_marks_like_a_fresh_plot() -> Result<(), gui::S
     let mut live = scenario(true)?;
     live.settle()?;
     let before = live.shot(false)?;
-    let ids = |s: &Scenario| s.last().nodes.iter().map(|n| n.id).collect::<Vec<_>>();
+    let ids = |s: &Scenario| s.last().walk().map(|n| n.id).collect::<Vec<_>>();
     let mounted = ids(&live);
     ink.set(blue);
     let changed = live.frame("scheme switch")?;

@@ -237,8 +237,7 @@ pub fn wait(s: &mut crate::Shot, ms: u64) {
 /// The box of the demo `file` on the last frame.
 fn demo_bounds(s: &crate::Shot, file: &str) -> Option<gui::Bounds> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(file))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
 }
@@ -251,8 +250,7 @@ pub fn click_named(s: &mut crate::Shot, file: &str, name: &str) -> Result<(), gu
     let inside = demo_bounds(s, file).ok_or_else(|| gui::ScenarioError::TextNotFound(file.to_owned()))?;
     let at = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .rfind(|n| {
             let b = n.bounds(gui::inspect::OUTSIDE);
             n.name == Some(name) && inside.contains(b.x + 1.0, b.y + 1.0)

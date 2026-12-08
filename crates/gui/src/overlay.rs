@@ -46,7 +46,7 @@ const GRAPH_LATE: u32 = 0x00f3_8ba8;
 /// What the overlay shows for one frame.
 pub(crate) struct Overlay<'a> {
     /// Laid-out frame nodes available to the debug overlay.
-    pub nodes: &'a [FrameNode],
+    pub frame: &'a crate::layout::Frame,
     /// How this frame differs from the one before it.
     pub diff: &'a LayoutDiff,
     /// The node under the pointer, if any.
@@ -115,7 +115,7 @@ pub(crate) fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem
         cull: None,
         snap: true,
     };
-    for n in overlay.nodes {
+    for n in overlay.frame.walk() {
         stroke(&mut target, n.bounds(SIGHT), 1.0, Color::hex(OUTLINE).opacity(0.3));
     }
     for c in overlay.diff.changes.iter() {

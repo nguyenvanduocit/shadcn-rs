@@ -1092,8 +1092,7 @@ pub fn render() -> Render {
 /// The centre of the `nth` node whose text is `label`, in the last frame.
 fn nth_text(s: &Shot, label: &str, nth: usize) -> Result<(f32, f32), ScenarioError> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == label))
         .nth(nth)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
@@ -1152,8 +1151,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     // Shortcuts: numbers instead of letters (the select takes ArrowDown once focused).
     let select = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("native-select"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
@@ -1166,8 +1164,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.click_text("Concise summary")?;
     let nexts = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "Next"))
         .count();
     click_nth(s, "Next", nexts.saturating_sub(1))?;
@@ -1181,12 +1178,15 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("dialog open")?;
     s.click_text("Component only")?;
     s.frame("dialog chose component")?;
-    let dialog_next = s
-        .last()
-        .nodes
-        .iter()
+    let frame = s.last();
+    let dialog_next = frame
+        .walk()
         .filter(|n| {
-            n.layer > 0 && matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "Next")
+            matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "Next")
+                && frame
+                    .index_of(n.id)
+                    .and_then(|i| frame.layer_of(i))
+                    .is_some_and(|layer| layer > 0)
         })
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))

@@ -13,8 +13,7 @@ use crate::support::{act, click, has, mount, mount_sized, press, shows, step, wi
 /// Whether a field of the last frame holds exactly `text`: a draft is the field's value, not a text run.
 fn holds(s: &gui::Scenario, text: &str) -> bool {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .any(|n| matches!(&n.content, gui::layout::Content::Input { edit, .. } if edit.text.as_ref() == text))
 }
 

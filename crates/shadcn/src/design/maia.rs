@@ -542,7 +542,7 @@ mod tests {
         .expect("trace scene");
         let design = crate::use_design();
         let steps = |scene: &gui::Scenario| {
-            let mut rows = scene.last().nodes.iter().filter(|n| n.name == Some("trace-line"));
+            let mut rows = scene.last().walk().filter(|n| n.name == Some("trace-line"));
             let first = rows.next().expect("first step");
             let next = rows.next().expect("next step");
             let rect = first.bounds(gui::inspect::OUTSIDE);
@@ -586,12 +586,7 @@ mod tests {
         )?;
         let design = crate::use_design();
         let bounds = |s: &gui::Scenario, name| {
-            let n = s
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some(name))
-                .expect("description");
+            let n = s.last().walk().find(|n| n.name == Some(name)).expect("description");
             (n.id, n.bounds(gui::inspect::OUTSIDE))
         };
         scene.act("Vega body text", || design.set(crate::VEGA));
@@ -630,8 +625,7 @@ mod tests {
             let bounds = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|node| node.name == Some(name))
                     .expect("item part")
                     .bounds(gui::inspect::OUTSIDE)
@@ -667,7 +661,7 @@ mod tests {
         .expect("scene");
         let design = crate::use_design();
         let node = |scene: &gui::Scenario, name| {
-            let n = scene.last().nodes.iter().find(|n| n.name == Some(name)).expect("part");
+            let n = scene.last().walk().find(|n| n.name == Some(name)).expect("part");
             (n.id, n.bounds(gui::inspect::OUTSIDE))
         };
         scene.act("vega", || design.set(crate::VEGA));
@@ -715,12 +709,7 @@ mod tests {
         scene.act("vega", || design.set(crate::VEGA));
         scene.settle().expect("vega mounted");
         let toggle = |scene: &gui::Scenario| {
-            let node = scene
-                .last()
-                .nodes
-                .iter()
-                .find(|n| n.name == Some("toggle"))
-                .expect("toggle");
+            let node = scene.last().walk().find(|n| n.name == Some("toggle")).expect("toggle");
             (node.id, node.bounds(gui::inspect::OUTSIDE).width)
         };
         let (id, width) = toggle(&scene);

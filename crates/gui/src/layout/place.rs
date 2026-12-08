@@ -21,6 +21,7 @@ use super::{
 pub(super) struct Placed {
     /// The node's index in the frame.
     index: usize,
+    layer_root: Option<super::Slot>,
     /// The children's origin in their paint space: the node's box there.
     origin: (f32, f32),
     /// What takes the children's paint space to the window: the node's,
@@ -269,6 +270,7 @@ impl LayoutTree {
         motion: &mut Motion,
         text: &mut TextSystem,
         write: Write,
+        previous: Option<super::Slot>,
     ) {
         let from = From {
             parent: None,
@@ -276,7 +278,9 @@ impl LayoutTree {
             opened,
         };
         let force = write == Write::All || moved;
-        self.place_node(frame, root, from, force, force, state, motion, text, write, None);
+        super::write::publication_step(|| {
+            self.place_node(frame, root, from, force, force, state, motion, text, None, previous);
+        });
     }
 
     /// Place `node`: write its frame node when `again` (or it needs it, or
@@ -293,18 +297,21 @@ impl LayoutTree {
         state: &UiState,
         motion: &mut Motion,
         text: &mut TextSystem,
-        write: Write,
         fragments: Option<Vec<Bounds>>,
+        previous: Option<super::Slot>,
     ) {
         let u = node.user;
         let Some(mut ex) = self.take_extra(u) else { return };
-        let append = match write {
-            Write::All => true,
-            Write::Changed => false,
-            Write::Prefix(end) => usize::try_from(ex.index)
-                .ok()
-                .is_none_or(|i| i >= end || frame.nodes.get(i).is_none_or(|n| n.id != ex.id)),
+        let old = ex.frame_slot.filter(|&slot| frame.at_address(slot).is_some());
+        let append = old.is_none();
+        let parent = from.parent.and_then(|p| frame.address(p.index));
+        let Ok(address) = frame.set_address(old, parent, previous) else {
+            crate::field::fault("frame-slot-exhausted", "slot-table", "layout");
+            self.put_extra(u, ex);
+            return;
         };
+        let index = address.index();
+        ex.frame_slot = Some(address);
         let moved = node.take_moved();
         let ran = node.run();
         let ran_again = ran != ex.ran;
@@ -321,18 +328,13 @@ impl LayoutTree {
         let mut text_moved = append;
         if recompute {
             self.visits.placed = self.visits.placed.saturating_add(1);
-            let index = if append {
-                frame.nodes.len()
-            } else {
-                usize::try_from(ex.index).unwrap_or(usize::MAX)
-            };
             let mut tracker = std::mem::take(&mut ex.place);
             let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
             let boxes = std::mem::take(&mut ex.spare_boxes);
             let span = ex.element.common().and_then(|c| c.span.as_ref()).and_then(|span| {
                 if !again
                     && !append
-                    && let Some(old) = frame.nodes.get(index)
+                    && let Some(old) = frame.node(index)
                     && let Some(geometry) = old.span.as_ref().filter(|s| s.range == span.range)
                 {
                     return Some((old.bounds, geometry.clone()));
@@ -341,7 +343,7 @@ impl LayoutTree {
             });
             let (mut fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
                 crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
-                    self.frame_node(&ex, node, from, index, state, boxes, text, span)
+                    self.frame_node(&ex, node, from, address, state, boxes, text, span)
                 })
             });
             ex.place = tracker;
@@ -359,25 +361,18 @@ impl LayoutTree {
             let spans = !ex.behaviour.spans.is_empty();
             match append {
                 true => {
-                    if let Some(name) = ex.behaviour.semantics.node {
-                        frame.refs.attach(name, index);
-                    }
-                    frame.nodes.push(fresh);
-                    frame.behaviour.push(Rc::clone(&ex.behaviour));
-                    if ex.behaviour.handlers.window_key.is_some() {
-                        frame.window_keys.push(index);
-                    }
+                    frame.insert_node(address, fresh, Rc::clone(&ex.behaviour));
                     if spans {
                         locate_spans(frame, index, text);
                     }
                 }
                 false => {
-                    let (Some(slot), Some(b)) = (frame.nodes.get_mut(index), frame.behaviour.get_mut(index)) else {
+                    let Some((slot, behaviour)) = frame.entry_mut(index) else {
                         self.put_extra(u, ex);
                         return;
                     };
                     debug_assert!(slot.id == fresh.id, "a frame node written in place is another node");
-                    let mut changed = false;
+                    let mut changed = None;
                     // Its spans lie where they did unless its text or
                     // where it lies changed: a colour changing finds none.
                     text_moved = !lays_text_alike(slot, &fresh)
@@ -396,7 +391,7 @@ impl LayoutTree {
                             || slot.content != fresh.content
                             || slot.span != fresh.span
                             || slot.text_marks != fresh.text_marks;
-                        frame.changes.log.push(Changed {
+                        changed = Some(Changed {
                             index: u32::try_from(index).unwrap_or(u32::MAX),
                             before: slot.bounds,
                             repainted,
@@ -412,49 +407,48 @@ impl LayoutTree {
                                 keep_spare(&mut ex.spare_runs, runs);
                             }
                         }
-                        changed = true;
                     }
                     if fresh_behaviour {
-                        if b.semantics.node != ex.behaviour.semantics.node {
-                            if let Some(old) = b.semantics.node {
-                                frame.refs.detach(old, index);
-                            }
-                            if let Some(new) = ex.behaviour.semantics.node {
-                                frame.refs.attach(new, index);
-                            }
-                        }
-                        let handles = b.scroll.is_some() != ex.behaviour.scroll.is_some();
-                        let window_key = ex.behaviour.handlers.window_key.is_some();
-                        if b.handlers.window_key.is_some() != window_key {
-                            match (frame.window_keys.binary_search(&index), window_key) {
-                                (Ok(at), false) => {
-                                    frame.window_keys.remove(at);
-                                }
-                                (Err(at), true) => frame.window_keys.insert(at, index),
-                                _ => {}
-                            }
-                        }
-                        *b = Rc::clone(&ex.behaviour);
-                        if !changed {
-                            frame.changes.log.push(Changed {
+                        let old_name = behaviour.semantics.node;
+                        let had_scroll = behaviour.scroll.is_some();
+                        let had_window_key = behaviour.handlers.window_key.is_some();
+                        let had_layer_policy = behaviour.handlers.layer.is_some();
+                        *behaviour = Rc::clone(&ex.behaviour);
+                        if changed.is_none() {
+                            changed = Some(Changed {
                                 index: u32::try_from(index).unwrap_or(u32::MAX),
-                                before: frame.nodes.get(index).map_or_else(Bounds::default, |n| n.bounds),
+                                before: slot.bounds,
                                 repainted: false,
                             });
                         }
-                        changed = true;
-                        if handles {
-                            frame.handles = (0..frame.behaviour.len())
-                                .filter(|&i| frame.behaviour.get(i).is_some_and(|b| b.scroll.is_some()))
-                                .collect();
+                        if old_name != ex.behaviour.semantics.node {
+                            if let Some(old) = old_name {
+                                frame.refs.detach(old, address);
+                            }
+                            if let Some(new) = ex.behaviour.semantics.node {
+                                frame.refs.attach(new, address);
+                            }
+                        }
+                        let window_key = ex.behaviour.handlers.window_key.is_some();
+                        let scroll = ex.behaviour.scroll.is_some();
+                        frame.change_subscriptions(
+                            address,
+                            (had_window_key != window_key).then_some(window_key),
+                            (had_scroll != scroll).then_some(scroll),
+                        );
+                        let layer_policy = ex.behaviour.handlers.layer.is_some();
+                        if had_layer_policy != layer_policy {
+                            frame.track_layer_policy(address, layer_policy);
                         }
                     }
-                    if changed && spans && relocate {
-                        locate_spans_at(frame, index, text);
+                    if let Some(change) = changed {
+                        frame.changed(change);
+                        if spans && relocate {
+                            locate_spans_at(frame, index, text);
+                        }
                     }
                 }
             }
-            ex.index = u32::try_from(index).unwrap_or(u32::MAX);
             ex.ran = ran;
             kids_changed = ex.kids != Some(kids);
             ex.kids = Some(kids);
@@ -475,7 +469,7 @@ impl LayoutTree {
         };
         let mut parts = Vec::new().into_iter();
         if (text_moved || all_below || kids_changed)
-            && let Some(parent) = frame.nodes.get(kids.index).filter(|n| n.acting_text)
+            && let Some(parent) = frame.node(kids.index).filter(|n| n.acting_text)
             && let Content::Text {
                 content,
                 text: style,
@@ -501,6 +495,7 @@ impl LayoutTree {
                 .collect::<Vec<_>>()
                 .into_iter();
         }
+        let mut previous = None;
         for c in &mut node.children {
             let fragments = if c.span_overlay { parts.next() } else { None };
             let fragments_moved = c.span_overlay && text_moved;
@@ -508,7 +503,7 @@ impl LayoutTree {
                 || kids_changed
                 || fragments_moved
                 || self.extra(c.user).is_some_and(|e| {
-                    matches!(write, Write::Prefix(end) if e.frame_end > end || e.frame_end == 0)
+                    e.frame_slot.is_none_or(|slot| !frame.follows(slot, address, previous))
                         || (e.own | e.below) & need::PLACE != 0
                         || (ran_again && (c.moved() || c.run() != e.ran))
                 });
@@ -522,18 +517,11 @@ impl LayoutTree {
                     state,
                     motion,
                     text,
-                    write,
                     fragments,
+                    previous,
                 );
             }
-        }
-        let end = node
-            .children
-            .last()
-            .and_then(|n| self.extra(n.user))
-            .map_or(kids.index.saturating_add(1), |e| e.frame_end);
-        if let Some(e) = self.extra_mut(u) {
-            e.frame_end = end;
+            previous = self.extra(c.user).and_then(|e| e.frame_slot).or(previous);
         }
         if !node.children.is_empty() {
             let below = node
@@ -558,12 +546,13 @@ impl LayoutTree {
         ex: &Extra,
         node: &Node,
         from: From<'_>,
-        index: usize,
+        address: super::Slot,
         state: &UiState,
         mut boxes: Vec<InlineSlot>,
         text: &mut TextSystem,
         span: Option<(Bounds, super::frame::FrameSpan)>,
     ) -> (FrameNode, Placed) {
+        let index = address.index();
         let l = node.layout();
         let parent = from.parent;
         let opened = from.opened;
@@ -878,7 +867,7 @@ impl LayoutTree {
             clip_radius,
             clip_curve,
             clipper,
-            layer: ex.layer,
+            layer_root: parent.map_or((ex.layer != 0).then_some(address), |p| p.layer_root),
             parent: parent.map(|p| p.index),
             look: Look {
                 background: ex.style.background,
@@ -917,6 +906,7 @@ impl LayoutTree {
         };
         let kids = Placed {
             index,
+            layer_root: fresh.layer_root,
             origin: (space.x, space.y),
             offset: (offset.0 + applied.0, offset.1 + applied.1),
             clip: child_clip,
@@ -938,7 +928,7 @@ fn span_geometry(
     fragments: Option<Vec<Bounds>>,
 ) -> Option<(Bounds, super::frame::FrameSpan)> {
     let mut range = span.range.clone();
-    let node = frame.nodes.get(parent.index)?;
+    let node = frame.node(parent.index)?;
     let area = node.content_box;
     let mut fragments = if let Some(mark) = span.mark {
         node.text_marks
@@ -1056,7 +1046,7 @@ fn lays_text_alike(a: &FrameNode, b: &FrameNode) -> bool {
 
 /// Find where the pointer-taking spans of frame node `i` lie.
 fn locate_spans_at(frame: &mut Frame, i: usize, text: &mut TextSystem) {
-    let (Some(node), Some(behaviour)) = (frame.nodes.get(i), frame.behaviour.get_mut(i)) else {
+    let Some((node, behaviour)) = frame.split_entry(i) else {
         return;
     };
     if behaviour.spans.is_empty() {
@@ -1134,7 +1124,7 @@ mod tests {
         s.act("resize the absolute child", || height.set(48.0));
         s.settle().unwrap();
         let frame = s.last();
-        let actual = frame.nodes.iter().find(|n| n.name == Some("absolute-child")).unwrap();
+        let actual = frame.walk().find(|n| n.name == Some("absolute-child")).unwrap();
         assert_eq!(actual.bounds(OUTSIDE).height, 48.0);
         let snapshot = scroll.layout().unwrap();
         let child = snapshot.children.iter().find(|c| c.key == Some(1_u64)).unwrap();

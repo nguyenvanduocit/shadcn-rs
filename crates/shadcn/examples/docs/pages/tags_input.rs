@@ -115,8 +115,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("duplicate apple refused")?;
     let delete = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("tags-input-item-delete"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE));
     let Some(b) = delete else {
@@ -134,8 +133,7 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("enter adds astro, list stays open")?;
     let remix = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("command-item"))
         .nth(3)
         .map(|n| n.bounds(gui::inspect::OUTSIDE))

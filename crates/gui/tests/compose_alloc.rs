@@ -56,8 +56,7 @@ fn composed(pass: gui::testing::Pass) {
     s.frame("first").expect("a frame");
     let right_width = |s: &Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|node| node.name == Some("right list"))
             .expect("right list")
             .bounds(gui::inspect::OUTSIDE)
@@ -185,12 +184,7 @@ fn copied(pass: gui::testing::Pass) {
         let rounded = 10.0 + f32::from(n);
         s.act("round", || radius.set(rounded));
         s.frame("rounded").expect("a frame");
-        let card = s
-            .last()
-            .nodes
-            .iter()
-            .find(|node| node.name == Some("card"))
-            .expect("card");
+        let card = s.last().walk().find(|node| node.name == Some("card")).expect("card");
         assert_eq!(card.look.shape.radii(), Corners::all(rounded));
         let copied = s.compositor().props_copied().saturating_sub(before);
         pass.measured(|| assert!(copied <= 16, "frame {n}: {copied} entries copied of {clips}"));

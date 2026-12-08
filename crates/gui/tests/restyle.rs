@@ -13,8 +13,7 @@ fn scene(build: impl Fn() -> Element + Clone + 'static) -> Result<Scenario, Scen
 
 fn height(s: &Scenario) -> f32 {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("viewport"))
         .expect("mounted viewport")
         .bounds(gui::inspect::OUTSIDE)
@@ -39,8 +38,7 @@ fn range_restyle_tracks_only_live_box_roots() -> Result<(), ScenarioError> {
     })?;
     let rows = |s: &Scenario, expected: f32| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter(|n| n.name == Some("row"))
             .map(|n| {
                 assert_eq!(n.bounds(gui::inspect::OUTSIDE).height, expected);
@@ -479,7 +477,7 @@ fn disposal_cancels_a_queued_restyle() -> Result<(), ScenarioError> {
         shown.set(false);
     });
     assert_eq!(s.frame("removed")?.bindings, 0);
-    assert!(s.last().nodes.iter().all(|n| n.name != Some("viewport")));
+    assert!(s.last().walk().all(|n| n.name != Some("viewport")));
     Ok(())
 }
 

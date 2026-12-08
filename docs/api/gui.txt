@@ -176,6 +176,7 @@ impl !core::marker::Freeze for gui::gpu::GpuRenderer
 impl !core::marker::Freeze for gui::icon::SvgIcon
 impl !core::marker::Freeze for gui::icon::SvgIcon
 impl !core::marker::Freeze for gui::interact::InputState
+impl !core::marker::Freeze for gui::layout::Frame
 impl !core::marker::Freeze for gui::layout::LayoutTree
 impl !core::marker::Freeze for gui::layout::UiState
 impl !core::marker::Freeze for gui::text::TextSystem
@@ -3567,7 +3568,6 @@ impl core::marker::Freeze for gui::layout::Asks
 impl core::marker::Freeze for gui::layout::Asks
 impl core::marker::Freeze for gui::layout::Behaviour
 impl core::marker::Freeze for gui::layout::Content
-impl core::marker::Freeze for gui::layout::Frame
 impl core::marker::Freeze for gui::layout::FrameNode
 impl core::marker::Freeze for gui::layout::Leaf
 impl core::marker::Freeze for gui::layout::Len
@@ -13972,6 +13972,7 @@ pub fn gui::layout::Frame::clone(&self) -> gui::layout::Frame
 pub fn gui::layout::Frame::default() -> gui::layout::Frame
 pub fn gui::layout::Frame::index_of(&self, gui::geometry::NodeId) -> core::option::Option<usize>
 pub fn gui::layout::Frame::is_below(&self, usize, usize) -> bool
+pub fn gui::layout::Frame::layer_of(&self, usize) -> core::option::Option<usize>
 pub fn gui::layout::Frame::navigable(&self, usize) -> bool
 pub fn gui::layout::Frame::path_of(&self, usize) -> gui::geometry::NodePath
 pub fn gui::layout::Frame::pointer_targets(&self) -> alloc::vec::Vec<gui::geometry::Bounds>
@@ -13980,6 +13981,7 @@ pub fn gui::layout::Frame::shown(&self, usize) -> bool
 pub fn gui::layout::Frame::span_bounds(&self, &str) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::layout::Frame::up(&self, usize) -> core::option::Option<usize>
 pub fn gui::layout::Frame::viewport(&self, impl gui::layout::frame::Sight) -> gui::geometry::Bounds
+pub fn gui::layout::Frame::walk(&self) -> impl core::iter::traits::double_ended::DoubleEndedIterator<Item = &gui::layout::FrameNode> + core::iter::traits::exact_size::ExactSizeIterator
 pub fn gui::layout::FrameNode::bounds(&self, impl gui::layout::frame::Sight) -> gui::geometry::Bounds
 pub fn gui::layout::FrameNode::clip(&self, impl gui::layout::frame::Sight) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::layout::FrameNode::clone(&self) -> gui::layout::FrameNode
@@ -18328,14 +18330,12 @@ pub gui::layout::Content::Text::content: alloc::sync::Arc<str>
 pub gui::layout::Content::Text::runs: alloc::rc::Rc<[gui::text_engine::Run]>
 pub gui::layout::Content::Text::text: gui::style::ResolvedText
 pub gui::layout::Frame::layers: alloc::vec::Vec<gui::layout::frame::Layer>
-pub gui::layout::Frame::nodes: alloc::vec::Vec<gui::layout::FrameNode>
 pub gui::layout::Frame::scale: f32
 pub gui::layout::FrameNode::clip_curve: f32
 pub gui::layout::FrameNode::clip_radius: gui::style::Corners
 pub gui::layout::FrameNode::clipper: core::option::Option<usize>
 pub gui::layout::FrameNode::content: gui::layout::Content
 pub gui::layout::FrameNode::id: gui::geometry::NodeId
-pub gui::layout::FrameNode::layer: usize
 pub gui::layout::FrameNode::look: gui::layout::frame::Look
 pub gui::layout::FrameNode::moving: core::option::Option<gui::layout::Moving>
 pub gui::layout::FrameNode::name: core::option::Option<&'static str>

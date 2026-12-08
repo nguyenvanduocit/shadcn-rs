@@ -63,8 +63,7 @@ pub fn mount_sized<E: IntoElement>(width: u32, height: u32, view: impl FnOnce() 
 /// The bounds of the first node named `name`.
 pub fn bounds(s: &Scenario, name: &str) -> Option<gui::Bounds> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some(name))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
 }
@@ -76,14 +75,13 @@ pub fn has(s: &Scenario, name: &str) -> bool {
 
 /// How many nodes named `name` the last frame has.
 pub fn count(s: &Scenario, name: &str) -> usize {
-    s.last().nodes.iter().filter(|n| n.name == Some(name)).count()
+    s.last().walk().filter(|n| n.name == Some(name)).count()
 }
 
 /// Every text run of the last frame, in tree order.
 pub fn texts(s: &Scenario) -> Vec<String> {
     s.last()
-        .nodes
-        .iter()
+        .walk()
         .filter_map(|n| match &n.content {
             gui::layout::Content::Text { content, .. } => Some(content.to_string()),
             _ => None,
@@ -93,7 +91,7 @@ pub fn texts(s: &Scenario) -> Vec<String> {
 
 /// The text runs inside the first node named `name` (itself included), joined by spaces.
 pub fn text_in(s: &Scenario, name: &str) -> Option<String> {
-    let nodes = &s.last().nodes;
+    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
     let root = nodes.iter().position(|n| n.name == Some(name))?;
     let under = |mut i: usize| loop {
         if i == root {

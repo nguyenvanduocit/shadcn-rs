@@ -92,8 +92,7 @@ fn takeover_banner_inverts_only_while_the_agent_drives_and_keeps_its_height() {
     });
     let fill = |s: &gui::Scenario| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some("takeover-banner"))
             .and_then(|n| n.look.background)
     };
@@ -434,8 +433,7 @@ fn run_inbox_filters_by_state_with_pressed_toggles_and_counts() {
     assert!(pressed.iter().any(|l| l == "Needs input, 2"), "{pressed:?}");
     let filters: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("run-inbox-filter"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
@@ -1164,8 +1162,7 @@ fn questionnaire_skips_types_reviews_and_sends() {
 fn click_nth(s: &mut gui::Scenario, name: &str, n: usize) {
     let b = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|x| x.name == Some(name))
         .nth(n)
         .map(|x| x.bounds(gui::inspect::OUTSIDE));

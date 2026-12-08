@@ -752,7 +752,7 @@ mod tests {
         .unwrap();
         scene.settle().unwrap();
         let heading = |s: &Scenario| {
-            let nodes = &s.last().nodes;
+            let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
             let group = nodes.iter().find(|n| n.name == Some("command-group")).unwrap();
             let heading = nodes.iter().find(|n| n.name == Some("command-group-heading")).unwrap();
             let group = group.bounds(OUTSIDE);
@@ -786,12 +786,12 @@ mod tests {
         )
         .unwrap();
         scene.settle().unwrap();
-        let id = scene.last().nodes.iter().find(|n| n.name == Some("row")).unwrap().id;
+        let id = scene.last().walk().find(|n| n.name == Some("row")).unwrap().id;
         let counts = gui::component::stats();
         for (preset, x, y) in [(MAIA, 12.0, 8.0), (NOVA, 8.0, 6.0), (LYRA, 8.0, 8.0), (VEGA, 8.0, 6.0)] {
             scene.act(preset.name, || crate::use_design().set(preset.clone()));
             scene.settle().unwrap();
-            let row = scene.last().nodes.iter().find(|n| n.name == Some("row")).unwrap();
+            let row = scene.last().walk().find(|n| n.name == Some("row")).unwrap();
             let bounds = row.bounds(OUTSIDE);
             let content = row.content_box(OUTSIDE);
             assert_eq!((row.id, content.x - bounds.x, content.y - bounds.y), (id, x, y));
@@ -839,8 +839,7 @@ mod tests {
     /// The items' rows built.
     fn built(s: &Scenario) -> Vec<String> {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 gui::layout::Content::Text { content, .. } => Some(content.to_string()),
                 _ => None,
@@ -890,7 +889,7 @@ mod tests {
             });
             s.settle().unwrap();
             assert_eq!(
-                s.last().nodes.iter().filter(|n| n.name == Some("command-item")).count(),
+                s.last().walk().filter(|n| n.name == Some("command-item")).count(),
                 count
             );
             s.act("panel inset only", || {
@@ -928,14 +927,14 @@ mod tests {
         .unwrap();
         scene.settle().unwrap();
         let remaining = |s: &Scenario| {
-            let n = s.last().nodes.iter().find(|n| n.name == Some("remaining-row")).unwrap();
+            let n = s.last().walk().find(|n| n.name == Some("remaining-row")).unwrap();
             (n.id, n.content_box(OUTSIDE).x - n.bounds(OUTSIDE).x)
         };
         let (id, inset) = remaining(&scene);
         assert_eq!(inset, 8.0);
         scene.act("unmount first row", || first.set(false));
         scene.settle().unwrap();
-        assert!(!scene.last().nodes.iter().any(|n| n.name == Some("first-row")));
+        assert!(!scene.last().walk().any(|n| n.name == Some("first-row")));
         scene.act("unrelated density and corners", || {
             crate::use_design().update(|d| {
                 d.parts.field_layout.group_gap += 1.0;
@@ -1002,7 +1001,7 @@ mod tests {
         s.act("nothing", || search.set("zzz".to_owned()));
         s.settle().unwrap();
         assert_eq!(cmd.highlighted(), None);
-        assert!(s.last().nodes.iter().any(|n| matches!(&n.content,
+        assert!(s.last().walk().any(|n| matches!(&n.content,
             gui::layout::Content::Text { content, .. } if &**content == "No results found.")));
     }
 }

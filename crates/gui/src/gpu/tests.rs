@@ -1981,7 +1981,7 @@ fn foreground_blur_normalizes_invalid_backdrop() {
         .expect("scenario");
     s.settle().expect("mount");
     assert_eq!(
-        s.last().nodes[0].look.decoration.backdrop,
+        s.last().walk().next().expect("frame node").look.decoration.backdrop,
         Some(crate::Backdrop::new(0.0))
     );
 }
@@ -2025,7 +2025,7 @@ fn foreground_blur_normalizes_raw_keyframes_without_styled_animation() {
     .expect("scenario");
     s.play_motion();
     s.settle().expect("play raw declaration");
-    assert!(s.last().nodes[0].look.transform.is_identity());
+    assert!(s.last().walk().next().expect("frame node").look.transform.is_identity());
     assert_eq!(at(&s.shot(false).expect("raw declaration frame"), 8, 8), [0, 0, 0, 255]);
 }
 
@@ -2176,11 +2176,11 @@ fn foreground_blur_normalizes_non_finite_style_and_pose_values() {
     .expect("scenario");
     s.play_motion();
     s.settle().expect("mount");
-    assert!(!s.last().nodes[0].look.transform.is_identity());
+    assert!(!s.last().walk().next().expect("frame node").look.transform.is_identity());
     size.set(33.0);
     scale_x.set(f32::NAN);
     s.frame("layout with non-finite input").expect("cold-equivalent frame");
-    assert!(s.last().nodes[0].look.transform.is_identity());
+    assert!(s.last().walk().next().expect("frame node").look.transform.is_identity());
     assert_eq!(at(&s.shot(false).expect("frame pixels"), 8, 8), [0, 0, 0, 255]);
 }
 

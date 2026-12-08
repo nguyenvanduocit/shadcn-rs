@@ -46,13 +46,13 @@ fn a_card_installs_each_filled_section_on_its_own_root() {
     )
     .expect("card scenario");
     s.settle().expect("mounted");
-    let nodes = &s.last().nodes;
+    let frame = s.last();
     let parent_name = |name| {
-        nodes
-            .iter()
+        frame
+            .walk()
             .find(|n| n.name == Some(name))
             .and_then(|n| n.parent)
-            .and_then(|index| nodes.get(index))
+            .and_then(|index| frame.walk().find(|n| frame.index_of(n.id) == Some(index)))
             .and_then(|parent| parent.name)
     };
     assert_eq!(parent_name("plain-section"), Some("card"));
@@ -89,8 +89,7 @@ fn a_button_group_hugs_its_compound_input_and_both_labels() {
     s.settle().expect("mounted");
     let box_of = |name| {
         s.last()
-            .nodes
-            .iter()
+            .walk()
             .find(|n| n.name == Some(name))
             .expect("group")
             .bounds(gui::inspect::OUTSIDE)
@@ -151,15 +150,14 @@ fn an_avatar_publishes_a_new_decoded_picture_and_retires_its_fallback() {
     let source = gui::ImageSource::from_rgba(1, 1, &[255; 4]).expect("one pixel");
     s.act("decoded", || load.set(ImageLoad::Ready(source)));
     s.settle().expect("updated");
-    assert!(s.last().nodes.iter().any(|n| n.name == Some("avatar-image")));
+    assert!(s.last().walk().any(|n| n.name == Some("avatar-image")));
     assert!(s.locate("AB").is_err());
 }
 
 fn assert_badge_color(s: &Scenario, theme: ThemeHandle) {
     let badge = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("badge"))
         .and_then(|node| node.look.background);
     assert_eq!(badge, Some(theme.color(ColorRole::Secondary)));
@@ -232,7 +230,7 @@ fn a_nested_override_builds_the_badge_and_progress_under_its_providers() {
         } else {
             theme.colors.light
         };
-        let node = |name| s.last().nodes.iter().find(|n| n.name == Some(name)).expect("mounted");
+        let node = |name| s.last().walk().find(|n| n.name == Some(name)).expect("mounted");
         assert_eq!(node("badge").look.background, Some(palette.painted().secondary));
         assert_eq!(node("progress").bounds(gui::inspect::OUTSIDE).height, height);
     }
@@ -270,12 +268,7 @@ fn changing_a_buttons_variant_keeps_the_focused_node() {
     let focused = s.read(gui::focus::focused);
     assert!(focused.is_some());
     let button = |s: &Scenario| {
-        let n = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("button"))
-            .expect("button");
+        let n = s.last().walk().find(|n| n.name == Some("button")).expect("button");
         (n.id, n.look.background)
     };
     let (id, fill) = button(&s);

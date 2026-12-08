@@ -29,8 +29,7 @@ fn editor<M: shadcn::select::SelectModel>(values: Signal<M>) -> Result<Scenario,
 fn editor_node(scene: &Scenario) -> Result<&gui::layout::FrameNode, ScenarioError> {
     scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("combobox-editor"))
         .ok_or_else(|| ScenarioError::TextNotFound("combobox-editor".into()))
 }
@@ -63,7 +62,7 @@ fn clearing_the_selected_text_clears_the_model_even_after_dismissal() -> Result<
     assert_eq!(scene.read(|| value.get()), None);
     scene.press(NamedKey::Escape, Modifiers::default());
     scene.settle()?;
-    assert!(scene.last().nodes.iter().all(|n| n.name != Some("combobox-viewport")));
+    assert!(scene.last().walk().all(|n| n.name != Some("combobox-viewport")));
     assert!(matches!(&editor_node(&scene)?.content, gui::layout::Content::Input { edit, .. } if edit.text.is_empty()));
     Ok(())
 }
@@ -121,16 +120,12 @@ fn the_multiple_combobox_clips_its_fill_to_the_padding_box() -> Result<(), Scena
     scene.settle()?;
     let frame = scene.last();
     let trigger = frame
-        .nodes
-        .iter()
+        .walk()
         .find(|node| node.name == Some("combobox-trigger"))
         .ok_or_else(|| ScenarioError::TextNotFound("combobox-trigger".into()))?;
     let b = trigger.bounds(gui::inspect::OUTSIDE);
     assert_eq!((b.x, b.y, b.width, b.height), (16.0, 16.0, 320.0, 36.0));
-    assert_eq!(
-        gui::interact::hit(frame, 16.5, 34.0).map(|index| frame.nodes[index].id),
-        Some(trigger.id)
-    );
+    assert_eq!(gui::interact::hit(frame, 16.5, 34.0), frame.index_of(trigger.id));
 
     let pixels = scene.shot(false)?;
     let backdrop = pixels.pixel(12, 34);
@@ -153,7 +148,7 @@ fn backspace_in_an_empty_editor_removes_only_the_last_chip() -> Result<(), Scena
     let mut scene = editor(values)?;
     scene.settle()?;
     click_editor(&mut scene)?;
-    assert!(scene.last().nodes.iter().any(|n| n.name == Some("combobox-viewport")));
+    assert!(scene.last().walk().any(|n| n.name == Some("combobox-viewport")));
     scene.type_text("B");
     scene.settle()?;
     scene.press(NamedKey::Backspace, Modifiers::default());
@@ -172,8 +167,7 @@ fn removing_a_chip_updates_the_model_and_returns_focus_to_the_editor() -> Result
     scene.settle()?;
     let remove = scene
         .last()
-        .nodes
-        .iter()
+        .walk()
         .find(|n| n.name == Some("combobox-chip-remove"))
         .ok_or_else(|| ScenarioError::TextNotFound("chip remove".into()))?
         .bounds(gui::inspect::OUTSIDE);

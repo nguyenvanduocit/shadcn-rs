@@ -451,12 +451,7 @@ mod tests {
             for scheme in [Scheme::Light, Scheme::Dark] {
                 scene.act("change scheme", || theme.update(|t| t.scheme = scheme));
                 scene.settle()?;
-                let node = scene
-                    .last()
-                    .nodes
-                    .iter()
-                    .find(|n| n.name == Some("button"))
-                    .expect("button");
+                let node = scene.last().walk().find(|n| n.name == Some("button")).expect("button");
                 let expected = theme.color(ColorRole::Destructive).opacity(0.4);
                 assert_eq!(node.look.border_color, Some(expected), "{} {scheme:?}", preset.name);
             }
@@ -501,19 +496,14 @@ mod tests {
                 for (x, y, hovered) in [(190.0, 90.0, false), (20.0, 20.0, true), (190.0, 90.0, false)] {
                     scene.hover(x, y);
                     scene.settle()?;
-                    let node = scene
-                        .last()
-                        .nodes
-                        .iter()
-                        .find(|n| n.name == Some("button"))
-                        .expect("button");
+                    let node = scene.last().walk().find(|n| n.name == Some("button")).expect("button");
                     assert_eq!(
                         node.look.background,
                         if hovered { hover } else { rest },
                         "{} {variant:?}",
                         preset.name
                     );
-                    let underline = scene.last().nodes.iter().any(|n| {
+                    let underline = scene.last().walk().any(|n| {
                         matches!(&n.content, gui::layout::Content::Text { text, .. } if text.decorations.underline())
                     });
                     assert_eq!(
@@ -532,12 +522,7 @@ mod tests {
         let b = b.into_element();
         let mut s = gui::Scenario::measuring(move || div().child(b).into_element(), 240, 80, 1.0).expect("scenario");
         s.settle().expect("mounted");
-        let node = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.name == Some("button"))
-            .expect("button");
+        let node = s.last().walk().find(|n| n.name == Some("button")).expect("button");
         let outer = node.bounds(gui::inspect::OUTSIDE);
         let inner = node.content_box(gui::inspect::OUTSIDE);
         (
@@ -613,8 +598,7 @@ mod tests {
                 s.settle().expect("settled");
                 let boxes: Vec<_> = s
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .map(|n| (n.name, n.bounds(gui::inspect::OUTSIDE)))
                     .collect();
                 let square = boxes

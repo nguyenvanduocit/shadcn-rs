@@ -139,8 +139,8 @@ pub struct Pipeline {
     stale: bool,
     /// What the frame report's diff read of the frame's changes, and room
     /// to sort it.
-    unread: Vec<crate::layout::Changed>,
-    logged: Vec<(u32, usize, inspect::Bounds, bool)>,
+    unread: Vec<crate::layout::SlotChange>,
+    logged: Vec<(crate::layout::Slot, usize)>,
     /// What layout visited since the last frame report (ADR-0013).
     visits: crate::layout::Visits,
     /// What moves across frames.
@@ -620,10 +620,12 @@ impl Pipeline {
                 .update(frame, crate::focus::focused(), scale, title, &mut self.text)
         });
         if self.cold_check {
-            let mut cold = access::Accessibility::default();
-            cold.check_delivery_of(&self.access);
-            let _ = cold.update(frame, crate::focus::focused(), scale, title, &mut self.text);
-            let d = self.access.differs_from(&cold);
+            let d = crate::layout::check_without_walk_count(|| {
+                let mut cold = access::Accessibility::default();
+                cold.check_delivery_of(&self.access);
+                let _ = cold.update(frame, crate::focus::focused(), scale, title, &mut self.text);
+                self.access.differs_from(&cold)
+            });
             assert!(
                 d.is_none(),
                 "the incremental accessibility tree of frame {} differs from a cold one: {}",
@@ -1189,7 +1191,7 @@ impl Pipeline {
         });
         // Scroll containers mounted and unmounted, as laid out: what the
         // compositor scrolled is taken in by the mount it moved alone.
-        self.painter.mount_scrollers(self.tree.frame());
+        crate::layout::publication_step(|| self.painter.mount_scrollers(self.tree.frame()));
         self.last_root = Some(root);
         timings.build = timings.build.saturating_add(t1.duration_since(t0));
         timings.layout = timings.layout.saturating_add(t1.elapsed());
@@ -1284,7 +1286,11 @@ impl Pipeline {
         let ((), recorded) = heap::measure(|| {
             reactive::in_phase(reactive::Phase::Paint, false, || {
                 let background = crate::paint::window_background(frame, size, scale, Color::WHITE);
-                paint.track(|| painter.record(frame, text, size, scale, background, full, &mut commit));
+                paint.track(|| {
+                    crate::layout::publication_step(|| {
+                        painter.record(frame, text, size, scale, background, full, &mut commit);
+                    });
+                });
             });
         });
         let shaped = self.text.take_shaped();
@@ -1300,7 +1306,7 @@ impl Pipeline {
         // ([`TextSystem::exit_cold`]). Its time is not the paint's.
         let checked = if self.cold_check {
             let at = Instant::now();
-            self.check_cold(size, scale);
+            crate::layout::check_without_walk_count(|| self.check_cold(size, scale));
             at.elapsed()
         } else {
             std::time::Duration::ZERO
@@ -1330,8 +1336,10 @@ impl Pipeline {
         if let Some(cold) = self.cold_scene.take() {
             // By content: the cold frame's data sources are allocations of
             // its own (a `Bytes` made afresh holds the same bytes).
-            let d = crate::chunk::comparing_content(|| {
-                crate::paint::scene_differs(self.tree.frame(), self.painter.scene(), &cold)
+            let d = crate::layout::check_without_walk_count(|| {
+                crate::chunk::comparing_content(|| {
+                    crate::paint::scene_differs(self.tree.frame(), self.painter.scene(), &cold)
+                })
             });
             assert!(
                 d.is_none(),
@@ -1433,29 +1441,13 @@ impl Pipeline {
         report.footprint = footprint;
     }
 
-    /// What changed in the frame since it was last painted, for the frame
-    /// report (every frame), written into `diff`: the nodes written in place
-    /// and, where a pass rebuilt the frame, the rebuilt nodes against what
-    /// they were when it was last painted.
+    /// Report how the frame's live entries changed since it was last painted.
     fn layout_diff(&mut self, diff: &mut LayoutDiff) {
         diff.clear();
-        let before = self.tree.take_before();
-        // Never behind: what a trim dropped before it was read is kept for it.
-        let read = self.tree.unread_changes(&mut self.unread);
+        self.tree.take_slot_report(&mut self.unread);
         let frame = self.tree.frame();
-        if read {
-            inspect::logged(
-                frame,
-                &self.unread,
-                before.as_ref().map_or(usize::MAX, |b| b.at),
-                &mut self.logged,
-                &mut diff.changes,
-            );
-        }
-        if let Some(before) = &before {
-            diff.changes.extend(before.diff(frame).changes);
-        }
-        diff.nodes = frame.nodes.len();
+        inspect::reported_slots(frame, &self.unread, &mut self.logged, &mut diff.changes);
+        diff.nodes = frame.len();
     }
 
     /// The report of a frame the compositor drew alone (canvas raster going
@@ -1590,9 +1582,9 @@ impl Pipeline {
                     crate::engine::cancel_point();
                     let live = tree.frame();
                     (
-                        inspect::diff(&live.nodes, &cold.nodes),
-                        live.nodes.len() == cold.nodes.len(),
-                        live.nodes.iter().zip(&cold.nodes).position(|(a, b)| a.span != b.span),
+                        inspect::cold_diff(live, &cold),
+                        live.len() == cold.len(),
+                        live.walk().zip(cold.walk()).position(|(a, b)| a.span != b.span),
                         tree.layer_policy_mismatch(&cold),
                         frame.wrote(),
                         scene,
@@ -1672,7 +1664,7 @@ impl Pipeline {
             chunks,
         } = self.held;
         Footprint {
-            nodes: self.tree.frame().nodes.len(),
+            nodes: self.tree.frame().len(),
             shaped: self.text.footprint(),
             glyphs,
             icons,
@@ -1699,13 +1691,9 @@ impl Pipeline {
         vec![
             Owner::heap(
                 "frame",
-                self.tree.frame().nodes.len(),
+                self.tree.frame().len(),
                 "nodes",
-                bytes_of::<crate::layout::FrameNode>(self.tree.frame().nodes.capacity()).saturating_add(bytes_of::<
-                    std::rc::Rc<crate::layout::Behaviour>,
-                >(
-                    self.tree.frame().behaviour.capacity(),
-                )),
+                self.tree.frame().slot_bytes(),
             ),
             Owner::heap(
                 "layout tree",
@@ -1731,9 +1719,9 @@ impl Pipeline {
             .input_state
             .pointer()
             .and_then(|(x, y)| interact::hit_presented(self.tree.frame(), self.input_state.presented(), x, y))
-            .and_then(|i| self.tree.frame().nodes.get(i));
+            .and_then(|i| self.tree.frame().node(i));
         let overlay = Overlay {
-            nodes: &self.tree.frame().nodes,
+            frame: self.tree.frame(),
             diff: &self.diff,
             painted: self.painter.painted(),
             hovered,
@@ -1872,8 +1860,8 @@ const REST_RASTER_FRAMES: usize = 2400;
 /// Whether one put its container elsewhere.
 fn take_built(frame: &Frame) -> bool {
     let mut moved = false;
-    for (handle, built) in frame.handles.iter().filter_map(|&i| {
-        let b = frame.behaviour.get(i)?;
+    for (handle, built) in frame.handles.iter().filter_map(|&slot| {
+        let b = frame.behaviour(frame.at_address(slot)?)?;
         Some((b.scroll.as_ref()?, b.scroll_built.as_ref()?))
     }) {
         moved |= handle.take_built(built);
@@ -1894,8 +1882,8 @@ crate::engine::engine_local! {
 fn after_layout(frame: &Frame) -> bool {
     let mut ran: foldhash::HashSet<ScrollHandle> = foldhash::HashSet::default();
     let mut changed = false;
-    for (handle, built) in frame.handles.iter().filter_map(|&i| {
-        let b = frame.behaviour.get(i)?;
+    for (handle, built) in frame.handles.iter().filter_map(|&slot| {
+        let b = frame.behaviour(frame.at_address(slot)?)?;
         Some((b.scroll.as_ref()?, b.scroll_built.as_ref()))
     }) {
         #[cfg(test)]
@@ -2179,7 +2167,7 @@ impl WindowHandler for Live {
             attached.drawn(report, &mut |overlay| pipeline.capture(target, overlay));
         }
         if self.hud {
-            let components = self.pipeline.frame().nodes.iter().filter(|n| n.name.is_some()).count();
+            let components = self.pipeline.frame().walk().filter(|n| n.name.is_some()).count();
             let lines = self.history.lines(report, components);
             let times = self.history.times();
             self.pipeline.render_hud(target, &lines, &times);
@@ -2954,7 +2942,7 @@ impl Scenario {
         save(self.pixmap(), &dir.join(format!("{stem}.png")))?;
         let overlay = self.shot(true)?;
         save(&overlay, &dir.join(format!("{stem}.overlay.png")))?;
-        let tree = inspect::dump(&self.pipeline.frame().nodes);
+        let tree = inspect::dump(&self.pipeline.frame().snapshot());
         std::fs::write(
             dir.join(format!("{stem}.txt")),
             format!("{report}\n\nlayout tree\n{tree}"),
@@ -3007,12 +2995,10 @@ impl Scenario {
         let caret_changed =
             self.pipeline.painter.visible_caret_at(last_at) != self.pipeline.painter.visible_caret_at(at);
         let pending = crate::testing::ui_epoch() != epoch;
-        let nodes: Vec<_> = self.last().nodes.iter().map(|n| n.id).collect();
+        let nodes: Vec<_> = self.last().walk().map(|n| n.id).collect();
         let ui_samples: Vec<_> = self
             .last()
-            .nodes
-            .iter()
-            .enumerate()
+            .entries()
             .filter(|(_, n)| self.pipeline.motion.ui_sampled(n.id, last_at))
             .map(|(i, n)| (i, n.clone()))
             .collect();
@@ -3081,8 +3067,8 @@ impl Scenario {
         let resting = self.pipeline.motion.settles_at().is_none()
             && scene.compositing.moving.is_empty()
             && !self.pipeline.animating;
-        let structure_kept = nodes.iter().copied().eq(self.last().nodes.iter().map(|n| n.id));
-        let ui_pose_changed = paint_changed || ui_samples.iter().any(|(i, old)| self.last().nodes.get(*i) != Some(old));
+        let structure_kept = nodes.iter().copied().eq(self.last().walk().map(|n| n.id));
+        let ui_pose_changed = paint_changed || ui_samples.iter().any(|(i, old)| self.last().node(*i) != Some(old));
         let same =
             viewport_kept && structure_kept && epoch == self.pipeline.paint_epoch && !ui_pose_changed && !caret_changed;
         if same {
@@ -3279,7 +3265,7 @@ impl Scenario {
         self.pipeline
             .input_state
             .layer_nodes()
-            .filter(|&i| i < frame.nodes.len())
+            .filter(|&i| frame.node(i).is_some())
             .map(|i| format!("{:?}", frame.path_of(i)))
             .collect()
     }
@@ -3490,7 +3476,7 @@ impl Scenario {
         let frame = self.pipeline.frame();
         frame
             .span_bounds(text)
-            .or_else(|| inspect::find_text(&frame.nodes, text).map(|r| r.bounds(inspect::OUTSIDE)))
+            .or_else(|| inspect::find_text_in(frame.walk(), text).map(|r| r.bounds(inspect::OUTSIDE)))
             .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
             .ok_or_else(|| ScenarioError::TextNotFound(text.to_owned()))
     }
@@ -3846,11 +3832,7 @@ mod tests {
         s.act("change the paragraph colour", || accent.set(new_color));
         let repaint = s.frame("focused link repaints")?;
         assert_eq!(repaint.layout.misses, 0);
-        let link = s
-            .last()
-            .nodes
-            .iter()
-            .find(|n| n.seg == crate::geometry::PathSeg::SpanKey(1));
+        let link = s.last().walk().find(|n| n.seg == crate::geometry::PathSeg::SpanKey(1));
         assert_eq!(link.and_then(|n| n.look.ring.map(|r| r.color)), Some(new_color));
         s.press(NamedKey::Enter, Modifiers::default());
         assert_eq!(clicks.get(), 1);
@@ -3939,9 +3921,7 @@ mod tests {
         s.settle()?;
         let (i, span) = s
             .last()
-            .nodes
-            .iter()
-            .enumerate()
+            .entries()
             .find(|(_, n)| n.span.is_some())
             .expect("the acting span");
         let fragments = &span.span.as_ref().expect("fragments").fragments;
@@ -4120,11 +4100,10 @@ mod tests {
                 assert_eq!(platform_paragraph_text(&mut s), expected, "seed {seed}, step {step}");
                 let frame = s.last();
                 let parent = frame
-                    .nodes
-                    .iter()
-                    .position(|n| n.acting_text)
+                    .entries()
+                    .find_map(|(i, n)| n.acting_text.then_some(i))
                     .expect("acting paragraph");
-                let in_paint_order = frame.nodes.iter().filter(|n| n.parent == Some(parent)).map(|n| n.seg);
+                let in_paint_order = frame.children(parent).map(|(_, n)| n.seg);
                 assert!(
                     in_paint_order.eq(std::iter::once(PathSeg::SpanKey(9)).chain(keys.iter().map(|&id| {
                         if id % 3 == 2 {
@@ -4239,7 +4218,7 @@ mod tests {
         let (x, y) = s.locate("popup component")?;
         assert!(x >= 10.0 && y >= 60.0);
         assert!(s.locate("atomic child").is_ok());
-        let link = s.last().nodes.iter().find(|n| n.span.is_some()).expect("acting node");
+        let link = s.last().walk().find(|n| n.span.is_some()).expect("acting node");
         assert_eq!(link.seg, crate::geometry::PathSeg::SpanKey(1));
         Ok(())
     }
@@ -4683,14 +4662,14 @@ mod tests {
         s.check_cold(true);
         s.frame("first").expect("a frame");
         let frame = s.pipeline_mut().frame_mut();
-        let node = frame
-            .nodes
-            .iter_mut()
-            .find(|n| matches!(n.content, crate::layout::Content::Text { .. }))
+        let index = frame
+            .entries()
+            .find_map(|(i, n)| matches!(n.content, crate::layout::Content::Text { .. }).then_some(i))
             .expect("the text node");
+        let (node, _) = frame.entry_mut(index).expect("live text entry");
         node.move_content(5.0);
         // Paint records the whole frame again, the stale box with it.
-        frame.changes.rebuilt(0);
+        frame.slot_changes.reset();
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.frame("stale").map(|_| ())));
         let said = caught.expect_err("the paint check fails");
         let said = said
@@ -4869,8 +4848,7 @@ mod tests {
         let was = |name: &str| {
             s.pipeline
                 .frame()
-                .nodes
-                .iter()
+                .walk()
                 .find(|n| n.name == Some(name))
                 .map(|n| n.bounds(crate::inspect::OUTSIDE))
                 .expect("a node")
@@ -4932,18 +4910,18 @@ mod tests {
         )
         .expect("a scenario");
         s.frame("still").expect("a frame");
-        let was = s.pipeline.frame().nodes.clone();
+        let was = s.pipeline.frame().walk().cloned().collect::<Vec<_>>();
         let epoch = s.pipeline.frame().epoch();
-        let end = s.pipeline.frame().changes.end();
+        let end = s.pipeline.frame().slot_changes.end();
         s.act("run", || run.set(true));
         s.frame("run").expect("a frame");
         let frame = s.pipeline.frame();
         assert_eq!(frame.epoch(), epoch, "written in place");
         assert!(
-            frame.changes.end().saturating_sub(frame.changes.log.len()) > end,
+            frame.slot_changes.discarded() > end,
             "a trim dropped entries the frame report had not read"
         );
-        let whole = crate::inspect::diff(&was, &frame.nodes);
+        let whole = crate::inspect::diff(&was, &frame.snapshot());
         assert!(whole.changes.len() >= 200, "every box and its child moved");
         let key = |d: &LayoutDiff| {
             let mut k: Vec<String> = d.changes.iter().map(|c| format!("{} {:?}", c.id, c.change)).collect();

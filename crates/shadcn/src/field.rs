@@ -696,8 +696,7 @@ mod tests {
         let sample = |scene: &gui::Scenario| {
             scene
                 .last()
-                .nodes
-                .iter()
+                .walk()
                 .find_map(|node| match &node.content {
                     Content::Text { content, text, .. } if content.as_ref() == original => {
                         Some((node.id, (text.size, text.line_height, text.weight, text.case)))
@@ -753,8 +752,7 @@ mod tests {
             let height = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some(name))
                     .expect("label")
                     .bounds(gui::inspect::OUTSIDE)
@@ -789,8 +787,7 @@ mod tests {
             let bounds = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some(name))
                     .expect("field part")
                     .bounds(gui::inspect::OUTSIDE)
@@ -823,8 +820,7 @@ mod tests {
             let bounds = |name| {
                 scene
                     .last()
-                    .nodes
-                    .iter()
+                    .walk()
                     .find(|n| n.name == Some(name))
                     .expect("field part")
                     .bounds(gui::inspect::OUTSIDE)

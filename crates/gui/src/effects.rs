@@ -261,11 +261,12 @@ fn reach(node: &FrameNode) -> f32 {
     look.shadows.iter().map(shadow).fold(ring.max(inset), f32::max)
 }
 
-/// The physical region the nodes of a subtree paint, `nodes[0]` its root:
+/// The physical region the nodes of a subtree paint, starting with its root:
 /// every box with its ring and shadows, inside the clips set within it.
-pub(crate) fn subtree_region(nodes: &[FrameNode], scale: f32) -> Option<PixelRect> {
-    let outer = nodes.first()?.clip(SIGHT);
-    let painted = nodes.iter().filter(|n| !n.look.invisible).map(|n| {
+pub(crate) fn subtree_region<'a>(nodes: impl Iterator<Item = &'a FrameNode>, scale: f32) -> Option<PixelRect> {
+    let mut nodes = nodes.peekable();
+    let outer = nodes.peek()?.clip(SIGHT);
+    let painted = nodes.filter(|n| !n.look.invisible).map(|n| {
         let b = n.bounds(SIGHT).outset(reach(n));
         match n.clip(SIGHT).filter(|_| n.clip(SIGHT) != outer) {
             Some(c) => c.intersect(&b),

@@ -179,8 +179,7 @@ fn an_icon_stroke_binding_records_its_chunk_alone() {
         let strokes: Vec<f32> = s
             .pipeline()
             .frame()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match n.content {
                 crate::layout::Content::Icon { stroke_width, .. } => Some(stroke_width),
                 _ => None,
@@ -226,8 +225,7 @@ fn an_input_colour_binding_records_its_chunk_alone() {
         let colours: Vec<(Color, Color)> = s
             .pipeline()
             .frame()
-            .nodes
-            .iter()
+            .walk()
             .filter_map(|n| match &n.content {
                 crate::layout::Content::Input {
                     placeholder_color,
@@ -273,9 +271,23 @@ fn a_layout_binding_lays_out_and_renders_nothing() {
             assert!(r.visits.placed <= 3, "the node and what its size moves: {}", r.visits);
             assert!(r.paint.recorded <= 2, "{}", r.paint);
         });
-        let node = crate::inspect::find_text(&s.pipeline().frame().nodes, "row 17").unwrap();
+        let node = s
+            .pipeline()
+            .frame()
+            .walk()
+            .find(|node| crate::inspect::find_text(std::slice::from_ref(*node), "row 17").is_some())
+            .unwrap();
         let parent = node.parent.unwrap();
-        assert_eq!(s.pipeline().frame().nodes[parent].bounds.width, 80.0);
+        assert_eq!(
+            s.pipeline()
+                .frame()
+                .walk()
+                .nth(parent)
+                .expect("frame node")
+                .bounds
+                .width,
+            80.0
+        );
     });
 }
 

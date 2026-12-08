@@ -169,8 +169,7 @@ pub fn script(s: &mut Scenario) -> Result<(), ScenarioError> {
     s.frame("top")?;
     let links: Vec<gui::Bounds> = s
         .last()
-        .nodes
-        .iter()
+        .walk()
         .filter(|n| n.name == Some("research-report-contents-link"))
         .map(|n| n.bounds(gui::inspect::OUTSIDE))
         .collect();
