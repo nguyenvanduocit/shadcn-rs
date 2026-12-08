@@ -107,10 +107,12 @@ enum Op {
     Dispose(#[ephyra(gen = gens::int(0u8..=255))] u8, bool),
     /// Read a node through an erased entry outside any reader (GUI-MONO):
     /// `with`, `with_untracked`, `untracked(get)`, or nested in another
-    /// node's `with`.
+    /// node's `with`; 4 and 5: `with` and `with_untracked` whose reader
+    /// closure panics once it has the value (GUI-MONO 2a: the closure is
+    /// called directly inside the read's guards, which must all let go).
     ReadVia(
         #[ephyra(gen = gens::int(0u8..=255))] u8,
-        #[ephyra(gen = gens::int(0u8..=3))] u8,
+        #[ephyra(gen = gens::int(0u8..=5))] u8,
         #[ephyra(gen = gens::int(0u8..=255))] u8,
     ),
     /// `Signal::update` to a value; with `true` its closure first reads the
@@ -181,6 +183,19 @@ impl Live {
         }
     }
 
+    /// Read, tracked or not, with a reader closure that panics with
+    /// [`READER_PANIC`] once it has the value.
+    #[expect(clippy::panic, reason = "the reader's panic is the op: ordinary wrong app code")]
+    fn with_panicking(self, untracked: bool) -> i64 {
+        let reader = |_: &i64| -> i64 { std::panic::panic_any(READER_PANIC) };
+        match (self, untracked) {
+            (Self::Signal(s), false) => s.with(reader),
+            (Self::Signal(s), true) => s.with_untracked(reader),
+            (Self::Computed(c), false) => c.with(reader),
+            (Self::Computed(c), true) => c.with_untracked(reader),
+        }
+    }
+
     /// Read through `via`; `other` is the node a nested read borrows around it.
     fn read_via(self, via: Via, other: Self) -> i64 {
         match via {
@@ -193,6 +208,9 @@ impl Live {
         }
     }
 }
+
+/// What a panicking reader closure panics with ([`Live::with_panicking`]).
+const READER_PANIC: &str = "a reader closure panicked";
 
 /// Run app-facing code whose panic (an effect's, raised again after the
 /// flush) is expected; whether it panicked.
@@ -546,20 +564,36 @@ fn run_case(ops: &[Op], panics: bool) {
                 let n = usize::from(*n) % w.kinds.len();
                 let o = usize::from(*o) % w.kinds.len();
                 let (node, other) = (w.live[n], w.live[o]);
-                let got = catch_unwind(AssertUnwindSafe(|| match how {
-                    0 => node.with(),
-                    1 => node.with_untracked(),
-                    2 => gui::reactive::untracked(|| node.get()),
-                    _ => node.read_via(Via::Nested, other),
-                }))
-                .map_err(|_| ());
-                // A nested read fails first where the node around it does.
-                let want = if *how >= 3 && before[o].is_err() {
-                    Err(())
+                if *how >= 4 {
+                    let out = catch_unwind(AssertUnwindSafe(|| node.with_panicking(*how == 5)));
+                    let reader_panicked = out
+                        .as_ref()
+                        .err()
+                        .and_then(|p| p.downcast_ref::<&str>())
+                        .is_some_and(|m| *m == READER_PANIC);
+                    // The node's own panic comes first when it cannot be read;
+                    // else the reader's, as it threw it.
+                    assert!(
+                        out.is_err() && reader_panicked == before[n].is_ok(),
+                        "step {step} {op:?}: a panicking reader of node {n} ({:?})",
+                        before[n]
+                    );
                 } else {
-                    before[n]
-                };
-                assert_eq!(got, want, "step {step} {op:?}: a read through an erased entry");
+                    let got = catch_unwind(AssertUnwindSafe(|| match how {
+                        0 => node.with(),
+                        1 => node.with_untracked(),
+                        2 => gui::reactive::untracked(|| node.get()),
+                        _ => node.read_via(Via::Nested, other),
+                    }))
+                    .map_err(|_| ());
+                    // A nested read fails first where the node around it does.
+                    let want = if *how >= 3 && before[o].is_err() {
+                        Err(())
+                    } else {
+                        before[n]
+                    };
+                    assert_eq!(got, want, "step {step} {op:?}: a read through an erased entry");
+                }
             }
             Op::Update(i, v, reenter) => {
                 let k = pick(*i);

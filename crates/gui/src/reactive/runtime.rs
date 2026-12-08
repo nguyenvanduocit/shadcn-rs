@@ -713,6 +713,59 @@ pub(crate) fn capture_at(id: NodeId, site: &'static Location<'static>) {
     with(|rt| rt.capture(id, site));
 }
 
+/// A new signal holding `value`, shown by `label`, adopted by the running
+/// owner: the arena's own bookkeeping ([`crate::engine::allocating`]).
+pub(crate) fn make_signal(
+    created_at: &'static Location<'static>,
+    value: Rc<dyn Any>,
+    label: Option<&'static str>,
+) -> NodeId {
+    let _allocating = crate::engine::Allocating::enter();
+    with(|rt| {
+        let id = rt.alloc(Kind::Signal, flag::MUTABLE, created_at);
+        if let Some(n) = rt.live_mut(id) {
+            n.value = Some(value);
+            n.label = label;
+        }
+        rt.adopt(id);
+        id
+    })
+}
+
+/// Node `id`'s value cell, if it is alive and has one, and whether it was
+/// written since it was last checked.
+#[inline]
+pub(crate) fn slot_of(id: NodeId) -> Option<(Rc<dyn Any>, bool)> {
+    with(|rt| {
+        let value = rt.live(id)?.value.clone()?;
+        Some((value, is_dirty(rt, id.index)))
+    })
+}
+
+/// The running reader linked to node `i`, and the read recorded.
+#[inline]
+pub(crate) fn track_read(i: usize) {
+    with(|rt| {
+        rt.track(i);
+        rt.record_read(i);
+    });
+}
+
+/// Signal `id`'s check set to `check`, its value type's.
+#[inline]
+pub(crate) fn set_check(id: NodeId, check: Check) {
+    with(|rt| {
+        if let Some(n) = rt.live_mut(id) {
+            n.check = Some(check);
+        }
+    });
+}
+
+/// The live owner `owner` names, if it is of this thread.
+pub(crate) fn live_owner(owner: Option<OwnerId>) -> Option<NodeId> {
+    owner.and_then(OwnerId::node).filter(|&o| alive(o))
+}
+
 /// The running owner, if it is alive.
 #[inline]
 pub(crate) fn running_owner() -> Option<NodeId> {

@@ -1,6 +1,6 @@
 //! `Computed<T>`: a value derived from others, lazy and cached.
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 use std::fmt;
 use std::marker::PhantomData;
 use std::panic::Location;
@@ -70,40 +70,51 @@ impl<T: PartialEq + 'static> Computed<T> {
     #[track_caller]
     pub fn new(f: impl Fn() -> T + 'static) -> Self {
         let created_at = Location::caller();
-        let cell: Rc<Cell<T>> = Rc::new(RefCell::new(None));
-        // Making a handle: the arena's own bookkeeping ([`crate::engine::allocating`]).
-        // The runtime steps here are not generic over `f` (GUI-MONO, D269).
-        let id = runtime::make_node(Kind::Computed, flag::NONE, created_at, Some(cell), None);
-        // The value is the node's, found as it computes: a cold frame's copy
-        // of the node keeps its own ([`runtime::cold_owns`]).
-        let update: Update = Rc::new(move || {
-            let new = f();
-            let Some(Ok(store)) = runtime::value_of(id).map(Rc::downcast::<Cell<T>>) else {
-                runtime::disposed("computed", created_at);
-            };
-            let Ok(mut slot) = store.try_borrow_mut() else {
-                runtime::misuse(&format!("the computed made at {created_at} read itself"));
-            };
-            // `T::eq` is app code run with the slot borrowed: a lend.
-            if crate::engine::lend(|| slot.as_ref() == Some(&new)) {
-                return false;
-            }
-            if runtime::cold_owns(id) {
-                drop(slot);
-                runtime::replace_value(id, Rc::new(RefCell::new(Some(new))));
-                return true;
-            }
-            let old = slot.replace(new);
-            drop(slot);
-            drop(old);
-            true
-        });
+        // The node is made per `T`; the one closure per `f` calls `f` and
+        // hands its value to the per-`T` store step (GUI-MONO 2a, D264).
+        let id = Self::alloc_node(created_at);
+        let update: Update = Rc::new(move || Self::store(id, created_at, f()));
         runtime::set_update(id, update);
         Self {
             id,
             created_at,
             ty: PhantomData,
         }
+    }
+
+    /// The node, holding an empty value cell: the arena's own bookkeeping
+    /// ([`crate::engine::allocating`]).
+    fn alloc_node(created_at: &'static Location<'static>) -> NodeId {
+        let cell: Rc<Cell<T>> = Rc::new(RefCell::new(None));
+        runtime::make_node(Kind::Computed, flag::NONE, created_at, Some(cell), None)
+    }
+
+    /// One recompute's value `new` stored, unless equal to the last;
+    /// whether it changed. The value is the node's, found as it computes: a
+    /// cold frame's copy of the node keeps its own ([`runtime::cold_owns`]).
+    fn store(id: NodeId, created_at: &'static Location<'static>, new: T) -> bool {
+        let Some(Ok(store)) = runtime::value_of(id).map(Rc::downcast::<Cell<T>>) else {
+            runtime::disposed("computed", created_at);
+        };
+        let Ok(mut slot) = store.try_borrow_mut() else {
+            runtime::misuse(&format!("the computed made at {created_at} read itself"));
+        };
+        // `T::eq` is app code run with the slot borrowed: a lend.
+        let lent = crate::engine::UserCode::enter();
+        let equal = slot.as_ref() == Some(&new);
+        drop(lent);
+        if equal {
+            return false;
+        }
+        if runtime::cold_owns(id) {
+            drop(slot);
+            runtime::replace_value(id, Rc::new(RefCell::new(Some(new))));
+            return true;
+        }
+        let old = slot.replace(new);
+        drop(slot);
+        drop(old);
+        true
     }
 }
 
@@ -114,54 +125,75 @@ impl<T: 'static> Computed<T> {
     /// it (ADR-0028, R4).
     fn fresh(&self) -> (Rc<Cell<T>>, Option<runtime::RunBatch>) {
         let i = self.id.index;
-        if runtime::with(|rt| rt.live(self.id).is_none()) {
+        if !runtime::alive(self.id) {
             runtime::disposed("computed", self.created_at);
         }
         let batch = runtime::refresh_computed(i);
         // Fetched once computed: computing may give the node a value of
         // its own (a cold frame's).
-        let value = runtime::with(|rt| rt.live(self.id).and_then(|n| n.value.clone()));
+        let value = runtime::value_of(self.id);
         let Some(Ok(cell)) = value.map(Rc::downcast::<Cell<T>>) else {
             runtime::disposed("computed", self.created_at);
         };
         (cell, batch)
     }
 
-    /// Borrow the value, subscribing the running reader.
-    #[cfg_attr(debug_assertions, track_caller)]
-    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+    /// Up to date and linked to the running reader: the tracked read's
+    /// prologue, per `T` (GUI-MONO 2a, D264). `at` is the reader's site,
+    /// for the debug stale-snapshot capture.
+    fn linked(&self, at: &'static Location<'static>) -> Rc<Cell<T>> {
         let follow = FollowOnPanic(self.id);
         let (cell, batch) = self.fresh();
         drop(follow);
-        // Not closures per `f` (GUI-MONO, D269): the link inline, the
-        // debug capture out of line.
+        // The link inline, the debug capture out of line (GUI-MONO, D269).
         runtime::link(self.id);
         #[cfg(debug_assertions)]
-        runtime::capture_at(self.id, Location::caller());
+        runtime::capture_at(self.id, at);
+        #[cfg(not(debug_assertions))]
+        let _ = at;
         // Linked: what its computing queued runs now, and reaches this
         // reader if it changes the node again.
         drop(batch);
-        self.with_borrow(&cell, f)
+        cell
+    }
+
+    /// Up to date, linking nothing: the untracked read's prologue.
+    fn current(&self) -> Rc<Cell<T>> {
+        let (cell, batch) = self.fresh();
+        drop(batch);
+        cell
+    }
+
+    /// The value borrowed from `cell`; none while it computes (it reads
+    /// itself) is the misuse fault.
+    fn borrowed<'a>(&self, cell: &'a Cell<T>) -> Ref<'a, T> {
+        match cell.try_borrow().map(|value| Ref::filter_map(value, Option::as_ref)) {
+            Ok(Ok(v)) => v,
+            _ => read_while_computing(self.created_at),
+        }
+    }
+
+    /// Borrow the value, subscribing the running reader.
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        // The prologue is per `T`; `f` is called here, directly, inside
+        // the guards (GUI-MONO 2a, D264, D269).
+        let cell = self.linked(Location::caller());
+        let _batch = runtime::BatchGuard::new();
+        let value = self.borrowed(&cell);
+        // A lend to user code: no check opens inside it (ADR-0035, D4).
+        let _lent = crate::engine::UserCode::enter();
+        f(&value)
     }
 
     /// Borrow this value without subscribing to it. Other reads made by `f` keep their context.
     pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let (cell, batch) = self.fresh();
-        drop(batch);
-        self.with_borrow(&cell, f)
-    }
-
-    fn with_borrow<R>(&self, cell: &Cell<T>, f: impl FnOnce(&T) -> R) -> R {
+        let cell = self.current();
         let _batch = runtime::BatchGuard::new();
-        let value = cell.try_borrow().ok();
-        match value.as_deref() {
-            // A lend to user code: no check opens inside it (ADR-0035, D4).
-            Some(Some(v)) => crate::engine::lend(|| f(v)),
-            _ => runtime::misuse(&format!(
-                "the computed made at {} was read while it computes (it reads itself)",
-                self.created_at
-            )),
-        }
+        let value = self.borrowed(&cell);
+        // A lend to user code: no check opens inside it (ADR-0035, D4).
+        let _lent = crate::engine::UserCode::enter();
+        f(&value)
     }
 
     /// The value, subscribing the running reader.
@@ -184,7 +216,7 @@ impl<T: 'static> Computed<T> {
     /// Whether its scope still lives.
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        runtime::with(|rt| rt.live(self.id).is_some())
+        runtime::alive(self.id)
     }
 
     /// Take it out of the graph now, before its scope ends.
@@ -192,4 +224,13 @@ impl<T: 'static> Computed<T> {
         runtime::with(|rt| rt.dispose(self.id));
         runtime::settle();
     }
+}
+
+/// A computed read while it computes: the misuse fault, out of line.
+#[cold]
+#[inline(never)]
+fn read_while_computing(created_at: &'static Location<'static>) -> ! {
+    runtime::misuse(&format!(
+        "the computed made at {created_at} was read while it computes (it reads itself)"
+    ))
 }

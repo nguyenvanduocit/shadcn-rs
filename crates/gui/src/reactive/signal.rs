@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::panic::Location;
 use std::rc::Rc;
 
-use super::runtime::{self, Kind, NodeId, flag};
+use super::runtime::{self, Kind, NodeId};
 
 /// A signal's value, with what it held before it was first written since it
 /// was last checked: a value written and written back within one batch wakes
@@ -31,7 +31,9 @@ fn changed<T: PartialEq + 'static>(value: &dyn std::any::Any) -> bool {
     let before = slot.before.take();
     // `T::eq` is app code run with the slot borrowed: a lend; and the old
     // value's drop (app code too) runs once the slot is let go.
-    let changed = crate::engine::lend(|| before.as_ref().is_none_or(|b| *b != slot.value));
+    let lent = crate::engine::UserCode::enter();
+    let changed = before.as_ref().is_none_or(|b| *b != slot.value);
+    drop(lent);
     drop(slot);
     drop(before);
     changed
@@ -148,17 +150,8 @@ impl<T: 'static> Signal<T> {
     pub(super) fn create(value: T, label: Option<&'static str>, created_at: &'static Location<'static>) -> Self {
         let cell: Rc<RefCell<Slot<T>>> = Rc::new(RefCell::new(Slot { value, before: None }));
         // Making a handle: the arena's own bookkeeping ([`crate::engine::allocating`]).
-        let id = crate::engine::allocating(|| {
-            runtime::with(|rt| {
-                let id = rt.alloc(Kind::Signal, flag::MUTABLE, created_at);
-                if let Some(n) = rt.live_mut(id) {
-                    n.value = Some(cell);
-                    n.label = label;
-                }
-                rt.adopt(id);
-                id
-            })
-        });
+        // Not a closure per `T` (GUI-MONO 2a, D264).
+        let id = runtime::make_signal(created_at, cell, label);
         Self {
             id,
             created_at,
@@ -187,7 +180,7 @@ impl<T: 'static> Signal<T> {
     /// Whether its scope still lives.
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        runtime::with(|rt| rt.live(self.id).is_some())
+        runtime::alive(self.id)
     }
 
     /// Where it was made.
@@ -200,10 +193,8 @@ impl<T: 'static> Signal<T> {
     /// checked. A Shared init reads none: [`runtime::with`] refuses it
     /// (ADR-0028, R4).
     fn slot(&self) -> (Rc<RefCell<Slot<T>>>, bool) {
-        let found = runtime::with(|rt| {
-            let value = rt.live(self.id)?.value.clone()?;
-            Some((value, runtime::is_dirty(rt, self.id.index)))
-        });
+        // Not a closure per `T` (GUI-MONO 2a, D264).
+        let found = runtime::slot_of(self.id);
         match found.map(|(v, dirty)| (Rc::downcast::<RefCell<Slot<T>>>(v), dirty)) {
             Some((Ok(cell), dirty)) => (cell, dirty),
             _ => runtime::disposed("signal", self.created_at),
@@ -218,10 +209,7 @@ impl<T: 'static> Signal<T> {
             runtime::settle_signal(i);
         }
         if track {
-            runtime::with(|rt| {
-                rt.track(i);
-                rt.record_read(i);
-            });
+            runtime::track_read(i);
         }
         cell
     }
@@ -232,6 +220,8 @@ impl<T: 'static> Signal<T> {
     /// value is borrowed.
     #[cfg_attr(debug_assertions, track_caller)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        // The prologue is per `T`; `f` is called here, directly, inside
+        // the guards (GUI-MONO 2a, D264, D269).
         let cell = self.read(true);
         let _batch = runtime::BatchGuard::new();
         let slot = borrow(&cell, self.created_at);
@@ -239,7 +229,8 @@ impl<T: 'static> Signal<T> {
         #[cfg(debug_assertions)]
         runtime::capture_at(self.id, Location::caller());
         // A lend to user code: no check opens inside it (ADR-0035, D4).
-        crate::engine::lend(|| f(&slot.value))
+        let _lent = crate::engine::UserCode::enter();
+        f(&slot.value)
     }
 
     /// Borrow the value without subscribing anything.
@@ -248,7 +239,8 @@ impl<T: 'static> Signal<T> {
         let _batch = runtime::BatchGuard::new();
         let slot = borrow(&cell, self.created_at);
         // A lend to user code: no check opens inside it (ADR-0035, D4).
-        crate::engine::lend(|| f(&slot.value))
+        let _lent = crate::engine::UserCode::enter();
+        f(&slot.value)
     }
 
     /// The value, subscribing the running reader.
@@ -305,7 +297,10 @@ impl<T: 'static> Signal<T> {
         let old = {
             let mut slot = borrow_mut(&cell, self.created_at);
             // `T::eq` is app code run with the slot borrowed: a lend.
-            if crate::engine::lend(|| slot.value == value) {
+            let lent = crate::engine::UserCode::enter();
+            let equal = slot.value == value;
+            drop(lent);
+            if equal {
                 return;
             }
             runtime::check_write(self.id);
@@ -316,12 +311,8 @@ impl<T: 'static> Signal<T> {
             if dirty { Some(old) } else { slot.before.replace(old) }
         };
         drop(old);
-        runtime::with(|rt| {
-            if let Some(n) = rt.live_mut(self.id) {
-                n.check = Some(changed::<T>);
-            }
-        });
-        self.notify();
+        runtime::set_check(self.id, changed::<T>);
+        notify(self.id);
     }
 
     /// Write `value` and run what read the signal, equal or not.
@@ -339,7 +330,7 @@ impl<T: 'static> Signal<T> {
             if dirty { Some(old) } else { slot.before.replace(old) }
         };
         drop(old);
-        self.notify_forced(true);
+        notify_forced(self.id, true);
     }
 
     /// Change the value in place; what read it runs, once `f` has returned
@@ -354,9 +345,10 @@ impl<T: 'static> Signal<T> {
         {
             let mut slot = borrow_mut(&cell, self.created_at);
             // A lend to user code: no check opens inside it (ADR-0035, D4).
-            crate::engine::lend(|| f(&mut slot.value));
+            let _lent = crate::engine::UserCode::enter();
+            f(&mut slot.value);
         }
-        self.notify_forced(false);
+        notify_forced(self.id, false);
     }
 
     /// Run what read the signal, as if it had changed.
@@ -368,7 +360,7 @@ impl<T: 'static> Signal<T> {
         let (cell, _) = self.slot();
         // Refused inside its own `with` or `update`, as a write is.
         drop(borrow_mut(&cell, self.created_at));
-        self.notify_forced(false);
+        notify_forced(self.id, false);
     }
 
     /// Whether a fork made it (tests).
@@ -397,34 +389,37 @@ impl<T: 'static> Signal<T> {
         runtime::with(|rt| rt.dispose(self.id));
         runtime::settle();
     }
+}
 
-    fn notify(&self) {
-        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
-        crate::testing::ui_written();
-        let i = self.id.index;
-        let flush = runtime::with(|rt| {
-            rt.record_write(i);
-            rt.wrote_signal(i)
-        });
-        if flush {
-            runtime::flush();
-        }
+// Not per `T` (GUI-MONO 2a, D264): what a write does once the value is in.
+
+/// After a write of signal `id` that changed it.
+fn notify(id: NodeId) {
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    crate::testing::ui_written();
+    let i = id.index;
+    let flush = runtime::with(|rt| {
+        rt.record_write(i);
+        rt.wrote_signal(i)
+    });
+    if flush {
+        runtime::flush();
     }
+}
 
-    /// After a forced write: what read the signal is dirty now, whatever it
-    /// holds; the signal's own check is left as it was, unless `written`
-    /// (`replace` recorded what it held before).
-    fn notify_forced(&self, written: bool) {
-        #[cfg(all(debug_assertions, any(test, feature = "testing")))]
-        crate::testing::ui_written();
-        let i = self.id.index;
-        let flush = runtime::with(|rt| {
-            rt.record_write(i);
-            rt.forced_signal(i, written)
-        });
-        if flush {
-            runtime::flush();
-        }
+/// After a forced write of signal `id`: what read the signal is dirty now,
+/// whatever it holds; the signal's own check is left as it was, unless
+/// `written` (`replace` recorded what it held before).
+fn notify_forced(id: NodeId, written: bool) {
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    crate::testing::ui_written();
+    let i = id.index;
+    let flush = runtime::with(|rt| {
+        rt.record_write(i);
+        rt.forced_signal(i, written)
+    });
+    if flush {
+        runtime::flush();
     }
 }
 

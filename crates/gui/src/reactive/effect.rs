@@ -38,16 +38,28 @@ impl Effect {
         // the handle names an effect already disposed.
         let Some(admitted) = crate::engine::admit().admitted() else {
             drop(f);
-            let id = runtime::make_bare(Kind::Effect, flag::WATCHING, created_at);
-            let effect = Self { id, created_at };
-            effect.dispose();
-            return effect;
+            return Self::refused(created_at);
         };
         // The runtime gates its runs by its own node (ADR-0036).
         let f = crate::engine::Stored::by_runtime(crate::engine::Site::Effect, f, admitted);
         let run: Run = Rc::new(move || {
             f.run(|f| f());
         });
+        // The rest is not per `f` (GUI-MONO 2a, D264).
+        Self::install(created_at, run)
+    }
+
+    /// The handle of an effect refused at once: made and disposed.
+    fn refused(created_at: &'static Location<'static>) -> Self {
+        let id = runtime::make_bare(Kind::Effect, flag::WATCHING, created_at);
+        let effect = Self { id, created_at };
+        effect.dispose();
+        effect
+    }
+
+    /// An effect running `run`, owned like any, run now or once the
+    /// running work lets it.
+    fn install(created_at: &'static Location<'static>, run: Run) -> Self {
         let owned = crate::reactive::has_owner();
         // Making a handle: the arena's own bookkeeping
         // ([`crate::engine::allocating`]); its run below is checked. Not a
@@ -66,7 +78,7 @@ impl Effect {
     /// Whether it still runs.
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        runtime::with(|rt| rt.live(self.id).is_some())
+        runtime::alive(self.id)
     }
 
     /// Where it was made.
@@ -98,11 +110,11 @@ pub fn watch<T: PartialEq + 'static>(
         if let Some(old) = &old
             && *old != new
         {
-            super::untracked(|| {
-                if let Ok(mut cb) = callback.try_borrow_mut() {
-                    cb(&new, old);
-                }
-            });
+            // `untracked` as a guard, not a closure per pair (GUI-MONO 2a).
+            let _untracked = runtime::OwnerGuard::enter(None, false);
+            if let Ok(mut cb) = callback.try_borrow_mut() {
+                cb(&new, old);
+            }
         }
         *last.borrow_mut() = Some(new);
     })

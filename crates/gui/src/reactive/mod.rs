@@ -174,7 +174,8 @@ pub(crate) fn owner_disposed() -> bool {
 /// Run `f` with `owner` (if still alive, and of this thread) owning what
 /// it makes, tracking nothing.
 pub(crate) fn run_owned<R>(owner: Option<OwnerId>, f: impl FnOnce() -> R) -> R {
-    let owner = owner.and_then(OwnerId::node).filter(|&o| runtime::alive(o));
+    // Not a closure per `f` (GUI-MONO 2a, D264).
+    let owner = runtime::live_owner(owner);
     let _guard = runtime::OwnerGuard::enter(owner, true);
     f()
 }

@@ -803,3 +803,245 @@ fn class_3_19_a_handler_disposes_what_it_reads_and_its_own_node() -> Result<(), 
     }
     Ok(())
 }
+
+// ── Batch 2a: reads and constructors of `Signal` and `Computed` ──────────
+//
+// A read is a per-value-type prologue (the slot, the link, the batch, the
+// borrow) and the caller's closure called directly inside a lend entered as
+// a guard; a computed's recompute is one closure per getter whose body calls
+// the getter and hands its value to one per-value-type step. These pin what
+// that must keep: the lend and the batch held for exactly the reader's call,
+// the borrow released however the reader ends, and the store step's faults.
+
+/// A reader closure given to `Computed::with` or `with_untracked` panics:
+/// its panic comes out, and the computed, the runtime and what reads it are
+/// free: it recomputes after a write and an effect over it runs.
+#[test]
+fn class_1_a_panicking_computed_reader_leaves_it_free() {
+    let scope = Scope::new();
+    let (s, seen) = (Signal::new(1_i32), Rc::new(Cell::new(0_i32)));
+    let k = Rc::clone(&seen);
+    let c = scope.run(|| {
+        let c = Computed::new(move || s.get() + 100);
+        Effect::new(move || k.set(c.get()));
+        c
+    });
+    assert_eq!(seen.get(), 101);
+    for untracked in [false, true] {
+        let out = catch_unwind(AssertUnwindSafe(|| {
+            let reader = |_: &i32| -> i32 { panic!("a computed's reader panicked") };
+            if untracked {
+                c.with_untracked(reader)
+            } else {
+                c.with(reader)
+            }
+        }));
+        let Err(payload) = out else {
+            panic!("the reader's panic came out");
+        };
+        assert_eq!(text(&*payload), "a computed's reader panicked");
+    }
+    s.set(5);
+    assert_eq!(seen.get(), 105, "the effect over the computed ran after the panics");
+    assert_eq!(c.with(|v| *v), 105);
+    assert_eq!(c.with_untracked(|v| *v), 105);
+    scope.dispose();
+}
+
+/// A reader closure given to `Signal::with_untracked` panics: the signal is
+/// free to write, and what read it runs.
+#[test]
+fn class_1_a_panicking_untracked_signal_reader_leaves_it_free() {
+    let scope = Scope::new();
+    let (s, runs) = (Signal::new(1_i32), Rc::new(Cell::new(0_u32)));
+    let r = Rc::clone(&runs);
+    scope.run(|| {
+        Effect::new(move || {
+            s.get();
+            r.set(r.get() + 1);
+        });
+    });
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        s.with_untracked(|_| -> i32 { panic!("an untracked reader panicked") })
+    }));
+    assert!(out.is_err());
+    s.set(2);
+    assert_eq!(runs.get(), 2, "the write after the panic ran the effect");
+    s.update(|v| *v += 1);
+    assert_eq!((s.get_untracked(), runs.get()), (3, 3));
+    scope.dispose();
+}
+
+/// Equal only while neither side is 7; comparing with a 7 panics (app code
+/// in `T::eq`, run by the recompute's store step).
+#[derive(Clone, Debug)]
+struct Touchy(i32);
+
+impl PartialEq for Touchy {
+    fn eq(&self, other: &Self) -> bool {
+        assert!(self.0 != 7 && other.0 != 7, "Touchy::eq panicked");
+        self.0 == other.0
+    }
+}
+
+/// The getter's value compared with the last one panics (`T::eq`): the read
+/// that recomputed it gets that panic, the computed keeps no half-stored
+/// value, and once its input moves on it computes and stores again.
+#[test]
+fn class_1_a_getter_whose_value_comparison_panics() {
+    let scope = Scope::new();
+    let s = Signal::new(1_i32);
+    let runs = Rc::new(Cell::new(0_u32));
+    let r = Rc::clone(&runs);
+    let c = scope.run(|| {
+        Computed::new(move || {
+            r.set(r.get() + 1);
+            Touchy(s.get())
+        })
+    });
+    assert_eq!(c.get(), Touchy(1));
+    s.set(7);
+    let out = catch_unwind(AssertUnwindSafe(|| c.get()));
+    let Err(payload) = out else {
+        panic!("the comparison's panic came out");
+    };
+    assert!(text(&*payload).contains("Touchy::eq panicked"), "{}", text(&*payload));
+    s.set(3);
+    assert_eq!(c.get(), Touchy(3), "it computes and stores again");
+    assert_eq!(c.with_untracked(Clone::clone), Touchy(3));
+    assert_eq!(runs.get(), 3);
+    scope.dispose();
+}
+
+/// Each reader closure runs as a lend of world state: a check opened inside
+/// one is refused (`InUserCode`), and one opened after it, however it
+/// ended, runs.
+#[cfg(debug_assertions)]
+#[test]
+fn class_2_every_reader_closure_is_a_lend_and_ends_with_its_call() {
+    use gui::engine::CheckReport;
+    let refused =
+        |r: &Result<i32, CheckReport>| matches!(r, Err(CheckReport::Skipped(why)) if why.contains("InUserCode"));
+    let scope = Scope::new();
+    let s = Signal::new(1_i32);
+    let c = scope.run(|| Computed::new(move || s.get() + 1));
+    let inside = [
+        s.with(|_| gui::testing::check(|| 1)),
+        s.with_untracked(|_| gui::testing::check(|| 1)),
+        c.with(|_| gui::testing::check(|| 1)),
+        c.with_untracked(|_| gui::testing::check(|| 1)),
+    ];
+    for (at, got) in inside.iter().enumerate() {
+        assert!(refused(got), "reader {at}: a check inside it was not refused: {got:?}");
+    }
+    let mut in_update = None;
+    s.update(|_| in_update = Some(gui::testing::check(|| 1)));
+    assert!(
+        in_update.as_ref().is_some_and(refused),
+        "inside `update`: {in_update:?}"
+    );
+    let panicked = [
+        catch_unwind(AssertUnwindSafe(|| c.with(|_| -> i32 { panic!("a reader panicked") }))).is_err(),
+        catch_unwind(AssertUnwindSafe(|| s.with(|_| -> i32 { panic!("a reader panicked") }))).is_err(),
+    ];
+    assert_eq!(panicked, [true, true]);
+    assert_eq!(
+        gui::testing::check(|| 2).ok(),
+        Some(2),
+        "the lends ended with their calls"
+    );
+    scope.dispose();
+}
+
+/// A write inside a computed's reader closure runs its effects once the
+/// read lets go, and the computed follows it then.
+#[test]
+fn class_2_a_write_inside_a_computed_reader_waits_for_the_read() {
+    let scope = Scope::new();
+    let (s, seen) = (Signal::new(1_i32), Rc::new(Cell::new(0_i32)));
+    let k = Rc::clone(&seen);
+    let c = scope.run(|| {
+        Effect::new(move || k.set(s.get()));
+        Computed::new(move || s.get() * 2)
+    });
+    for untracked in [false, true] {
+        let write = |v: &i32| {
+            s.set(*v + 1);
+            assert_eq!(seen.get(), *v / 2, "the effect waits until the read lets go");
+        };
+        if untracked {
+            c.with_untracked(write);
+        } else {
+            c.with(write);
+        }
+        assert_eq!(seen.get(), s.get_untracked(), "then it ran");
+        assert_eq!(c.get(), s.get_untracked() * 2, "and the computed follows");
+    }
+    scope.dispose();
+}
+
+/// A getter that reads its own computed: today's misuse fault with its
+/// text, and the runtime stays usable.
+#[test]
+fn class_2_a_getter_that_reads_itself_is_the_misuse_fault() {
+    let scope = Scope::new();
+    let me: Rc<Cell<Option<Computed<i32>>>> = Rc::new(Cell::new(None));
+    let m = Rc::clone(&me);
+    let c = scope.run(|| Computed::new(move || m.get().map_or(0, |c| c.get() + 1)));
+    me.set(Some(c));
+    let out = catch_unwind(AssertUnwindSafe(|| c.get()));
+    let Err(payload) = out else {
+        panic!("a getter reading itself is refused");
+    };
+    let message = text(&*payload);
+    assert!(
+        message.contains("the computed made at") && message.contains("itself"),
+        "the misuse text: {message}"
+    );
+    let s = Signal::new(4_i32);
+    assert_eq!(s.with(|v| *v), 4, "the runtime is usable");
+    me.set(None);
+    scope.dispose();
+}
+
+/// A reader closure disposes the node it reads: the call ends with the
+/// value it borrowed, the node is gone after it, and a later read is the
+/// disposed fault naming where it was made.
+#[test]
+fn class_3_a_node_disposed_inside_its_own_reader() {
+    let scope = Scope::new();
+    let s = scope.run(|| Signal::new(6_i32));
+    let c = scope.run(|| Computed::new(move || s.get() * 7));
+    assert_eq!(
+        c.with(|v| {
+            c.dispose();
+            *v
+        }),
+        42
+    );
+    assert!(!c.is_alive());
+    assert_eq!(
+        s.with(|v| {
+            s.dispose();
+            *v
+        }),
+        6
+    );
+    assert!(!s.is_alive());
+    type Read = Box<dyn Fn() -> i32>;
+    let reads: [(&str, Read); 2] = [
+        ("computed", Box::new(move || c.get())),
+        ("signal", Box::new(move || s.get())),
+    ];
+    for (what, read) in reads {
+        let Err(payload) = catch_unwind(AssertUnwindSafe(read)) else {
+            panic!("a read of a disposed {what} is refused");
+        };
+        let message = text(&*payload);
+        assert!(
+            message.contains(&format!("this {what} was disposed")) && message.contains("mono_erasure.rs"),
+            "{message}"
+        );
+    }
+    scope.dispose();
+}

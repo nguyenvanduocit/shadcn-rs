@@ -249,3 +249,59 @@ layout and a model. Broken variants, each run and reverted: `Mount::eval` cleari
 1 bound went red); `rebind` reusing the cell for any definition (the three class 6 tests and the generator, seed
 0 step 11, went red; the allocation test read 2 against 2); `reached` dropping the panic instead of raising it
 (class 1 gate went red). `dispatch_kinds` passes plain and cold.
+
+## Batch 2a (2026-12-09, task GUI-MONO-2A): `Signal` and `Computed` reads and constructors
+
+A read is a shell: a per-`T` prologue (`Signal::read`, `Computed::linked`/`current`, `borrow`/`borrowed`), the
+`BatchGuard`, the lend entered as the `UserCode` guard (form G), then `f` called directly. No `dyn` on a read and no
+closure per `f`. `Computed::new` builds the one `Update` closure it built before, with the body
+`Self::store(id, created_at, f())`: per-`T` `store` holds the old body, so a recompute gains a direct call, no
+indirect one. `Effect::new` keeps per `f` only the refusal's `drop(f)`, `Stored::by_runtime` and the `Run` closure;
+`refused` and `install` are not generic. Per-`T` closures handed to `runtime::with` moved to non-generic helpers
+(`make_signal`, `slot_of`, `track_read`, `set_check`, `live_owner`; `notify`/`notify_forced` are free fns).
+`watch` enters `untracked` as its guard. The read-while-computing fault is `#[cold] #[inline(never)]`. Statement
+order and guard drop order are unchanged (handoff invariant 1); no allocation was added.
+
+Same tree for before and after except these files (`reactive/{signal,computed,effect,mod,runtime}.rs`); other
+agents' chatcn and gui layout/list edits were dirty in both. Load 5.3 to 7.3, swap 2.7 of 4 GB. Stats in
+`/Volumes/Build/shadcn-rs/agents/GUI-MONO-2A/mono-{before,after-2a}/`; codegen stopped once they were written.
+
+### Compile (mono stats, same command)
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before (1b/1c tree) | 94,344 | 2,038,532 | 29,208,182 |
+| after 2a | 94,331 | 1,829,230 (0.897x) | 26,133,909 (0.895x, -10.5%) |
+| against phase 1 (41,516,807; 2,851,775) | | 0.641x | 0.629x (-37.1%) |
+
+Largest falls: `Computed::with_borrow` -0.48M (gone), the access chain under `runtime::with` (`LocalKey::try_with`
+-0.36M, `EngineKey::access` and its closure -0.35M, `Held::read` -0.19M, `gui_tls::with` and its closure -0.31M,
+`runtime::with` and its closure -0.33M: 47.3k → 26 instances of `runtime::with`), `engine::lend` -0.33M (28,955 →
+1,679 instances), `Computed::new::{closure}` -0.33M, `Signal::*::{closure}` -0.29M. New per-`T` code: `store`
++0.17M (1,394 instances), `linked`/`borrowed` +0.08M, `Signal::with_untracked`/`with` +0.11M (the lend inline).
+Batch 2's target (<= 24.9M, <= 1.7M instantiations) needs 2b.
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 after a warm-up; after taken twice)
+
+| case | instr before | after (run 1 / run 2) | delta |
+|---|---|---|---|
+| read | 846,102,811 | 858,103,365 / 858,106,627 | +1.42% |
+| recompute | 353,183,799 | 358,673,994 / 358,693,326 | +1.56% |
+| dispatch | 510,948,894 | 511,423,462 / 511,322,324 | +0.09% |
+| rebuild | 99,629,593 | 99,858,919 / 99,914,871 | +0.23% / +0.29% |
+
+All within +3.0%. Setups, unmounts, bindings, alloc and frame_alloc identical in every case; rebuild `bytes`
+19,838,212 → 19,838,204 / 19,838,220 (the 8-byte run-to-run jitter).
+
+### Tests
+
+`mono_erasure.rs` adds 7 tests (plain and `GUI_COLD_CHECK=1`): class 1 a panicking `Computed::with`/
+`with_untracked` reader, a panicking `Signal::with_untracked` reader, a getter whose `T::eq` panics in the store
+step; class 2 every reader closure is a lend that ends with its call (a check inside is `Skipped(InUserCode)`, one
+after a panicking reader runs), a write inside a computed's reader waits for the read, a getter reading itself is
+the misuse fault; class 3 a signal and a computed disposed inside their own reader. The `reactive_graph` generator's
+`ReadVia` gains readers that panic once they hold the value (`with`, `with_untracked`). All passed on the tree
+before the change (they pin behaviour). Broken variants, run and reverted: the lend guard dropped before `f` in
+`Signal::with` (the lend test went red), the batch guard dropped before `f` in `Computed::with` (the write-inside-
+a-reader test went red), `store` storing an equal value (the generator went red at step 2 and 3, "effect ran").
+Filtered `reactive::` unit tests pass plain and cold (122).

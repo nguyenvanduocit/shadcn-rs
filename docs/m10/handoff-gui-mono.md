@@ -283,6 +283,15 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
 - Not in 1c: `Here::run`/`run_in` and `Stored::run`/`call`/`call_once`/`run_once` stay generic over their
   closures (they call the erased gate through `reach`).
 
+## Status (2a, task GUI-MONO-2A)
+
+- Done for `Signal`, `Computed`, `Effect::new`, `watch` and `run_owned`. Size -10.5% on the 1b/1c tree (26.13M,
+  0.629x of phase 1), instantiations 1.83M. MONO_COST read +1.42%, recompute +1.56%, the others under +0.3%;
+  counts identical. Numbers in [measure](measure-gui-mono.md) "Batch 2a".
+- A recompute's store step is a direct per-`T` call (`Computed::store`), not `update_step(&f)`: the closure calls
+  `f()` and passes the value, so no indirect call was added.
+- Not in 2a: `selector.rs`, `collection.rs` and `scope.rs` had no closure-per-`f` left on the access chain.
+
 ## Revision D269: 1a is a hot/cold split, not a `dyn` chain
 
 Round 1 erased the chain behind `dyn` (D264 1a). Mono size fell 14.7%, but the release cost rose: read +37.7%,
