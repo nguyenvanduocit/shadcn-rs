@@ -42,8 +42,8 @@ impl Scope {
     /// subscribe nothing. A synchronous read while constructing a run-once
     /// body still belongs to that body for the debug stale-snapshot check.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
-        let alive = runtime::with(|rt| rt.live(self.id).is_some());
-        if !alive {
+        // Not a closure per `f` (GUI-MONO, D269).
+        if !runtime::alive(self.id) {
             runtime::disposed("scope", self.created_at);
         }
         let _guard = runtime::OwnerGuard::enter(Some(self.id), true);

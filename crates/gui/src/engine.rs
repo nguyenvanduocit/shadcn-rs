@@ -368,14 +368,29 @@ impl<T> Held<T> {
     /// `f` given the value: a piece unset is made before it is read
     /// ([`EngineKey::registered`]), so one is always there.
     #[cfg(debug_assertions)]
-    #[expect(clippy::panic, reason = "a piece read while unset is a bug in gui")]
+    #[inline]
     fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let value = self.value.borrow();
-        match value.as_ref() {
-            Some(v) => f(v),
-            None => panic!("engine state {} read while unset", std::any::type_name::<T>()),
+        f(&self.value())
+    }
+
+    /// The value, borrowed while it is read. Per `T`, out of the generic
+    /// `read` (GUI-MONO, D269).
+    #[cfg(debug_assertions)]
+    fn value(&self) -> std::cell::Ref<'_, T> {
+        match std::cell::Ref::filter_map(self.value.borrow(), Option::as_ref) {
+            Ok(v) => v,
+            Err(_) => unset(std::any::type_name::<T>()),
         }
     }
+}
+
+/// A piece read while unset ([`Held::read`]); cold and out of line (D269).
+#[cfg(debug_assertions)]
+#[cold]
+#[inline(never)]
+#[expect(clippy::panic, reason = "a piece read while unset is a bug in gui")]
+fn unset(name: &'static str) -> ! {
+    panic!("engine state {name} read while unset")
 }
 
 /// A piece of per-thread engine state ([`engine_local!`]): used as a
@@ -534,15 +549,28 @@ impl<T: 'static> EngineKey<T> {
         Some(held)
     }
 
-    #[expect(
-        clippy::panic,
-        reason = "more engine state than gui-tls holds, or a slot of another type: a bug in gui"
-    )]
+    /// The piece in `slot`: the found slot's path inline, its first touch
+    /// and the faults out of line and cold (GUI-MONO, D269).
+    #[inline]
     fn held<'a>(&'static self, slot: Option<&'a gui_tls::Slot>) -> &'a Held<T> {
         let Some(slot) = slot else {
-            panic!("more than {} pieces of engine state", gui_tls::CAPACITY);
+            past_capacity();
         };
-        let any = slot.get_or_init(|| {
+        let any = match slot.get() {
+            Some(any) => any,
+            None => self.first_touch(slot),
+        };
+        match any.downcast_ref::<Held<T>>() {
+            Some(held) => held,
+            None => other_type(),
+        }
+    }
+
+    /// A piece's first touch on this thread: its init, in the slot.
+    #[cold]
+    #[inline(never)]
+    fn first_touch<'a>(&'static self, slot: &'a gui_tls::Slot) -> &'a Box<dyn Any> {
+        slot.get_or_init(|| {
             gui_tls::initing(gui_tls::slot_of(&self.slot), || -> Box<dyn Any> {
                 // A registered piece's init: whether it read engine state.
                 #[cfg(debug_assertions)]
@@ -556,11 +584,7 @@ impl<T: 'static> EngineKey<T> {
                 Box::new(Held::new((self.init)()))
             })
             .unwrap_or_else(|| reaches_itself::<T>())
-        });
-        let Some(held) = any.downcast_ref::<Held<T>>() else {
-            panic!("an engine state slot holds another type");
-        };
-        held
+        })
     }
 
     /// A registered piece's first use registers it, and enters it into the
@@ -623,16 +647,36 @@ impl<T: 'static> EngineKey<T> {
         self.access(false, f)
     }
 
+    // The access chain stays generic over the caller's closure and inlines
+    // (GUI-MONO, D269): the release path is the TLS lookup, the found slot
+    // and the call. What is debug-only or cold sits out of line, per `T`
+    // ([`Self::resolve`], [`Self::first_touch`], [`unset`]) or not generic
+    // at all (`gui_tls`'s slot lookup, the faults).
     fn access<R>(&'static self, check: bool, f: impl FnOnce(&T) -> R) -> R {
-        gui_tls::with(gui_tls::slot_of(&self.slot), |slot| {
-            #[cfg(debug_assertions)]
-            if let Some(h) = self.stand_in(slot) {
-                return h.read(f);
-            }
-            let h = self.held(slot);
-            self.registered(h, check);
-            h.read(f)
-        })
+        gui_tls::with(gui_tls::slot_of(&self.slot), |slot| self.resolve(slot, check).read(f))
+    }
+
+    /// The piece to read: a fork's stand-in, or the piece, registered
+    /// (`check` as [`Self::registered`] takes it). Debug only, so out of
+    /// line, once per `T`.
+    #[cfg(debug_assertions)]
+    #[inline(never)]
+    fn resolve<'a>(&'static self, slot: Option<&'a gui_tls::Slot>, check: bool) -> Resolved<'a, T> {
+        if let Some(h) = self.stand_in(slot) {
+            return Resolved::StandIn(h);
+        }
+        let h = self.held(slot);
+        self.registered(h, check);
+        Resolved::Held(h)
+    }
+
+    /// The piece to read: the piece, as it is with no check.
+    #[cfg(not(debug_assertions))]
+    #[inline]
+    fn resolve<'a>(&'static self, slot: Option<&'a gui_tls::Slot>, check: bool) -> &'a Held<T> {
+        let h = self.held(slot);
+        self.registered(h, check);
+        h
     }
 
     /// [`Self::with`], unless the thread is ending.
@@ -667,16 +711,45 @@ impl<T: 'static> EngineKey<T> {
     }
 
     fn try_access<R>(&'static self, check: bool, f: impl FnOnce(&T) -> R) -> Result<R, std::thread::AccessError> {
-        gui_tls::try_with(gui_tls::slot_of(&self.slot), |slot| {
-            #[cfg(debug_assertions)]
-            if let Some(h) = self.stand_in(slot) {
-                return h.read(f);
-            }
-            let h = self.held(slot);
-            self.registered(h, check);
-            h.read(f)
-        })
+        gui_tls::try_with(gui_tls::slot_of(&self.slot), |slot| self.resolve(slot, check).read(f))
     }
+}
+
+/// What [`EngineKey::resolve`] gives in a debug build: the piece, or a
+/// fork's stand-in for it.
+#[cfg(debug_assertions)]
+enum Resolved<'a, T> {
+    Held(&'a Held<T>),
+    StandIn(std::rc::Rc<Held<T>>),
+}
+
+#[cfg(debug_assertions)]
+impl<T> std::ops::Deref for Resolved<'_, T> {
+    type Target = Held<T>;
+
+    #[inline]
+    fn deref(&self) -> &Held<T> {
+        match self {
+            Self::Held(h) => h,
+            Self::StandIn(h) => h,
+        }
+    }
+}
+
+/// More pieces of engine state than gui-tls holds; cold (D269).
+#[cold]
+#[inline(never)]
+#[expect(clippy::panic, reason = "more engine state than gui-tls holds: a bug in gui")]
+fn past_capacity() -> ! {
+    panic!("more than {} pieces of engine state", gui_tls::CAPACITY)
+}
+
+/// An engine state slot holding another piece's type; cold (D269).
+#[cold]
+#[inline(never)]
+#[expect(clippy::panic, reason = "a slot of another type: a bug in gui")]
+fn other_type() -> ! {
+    panic!("an engine state slot holds another type")
 }
 
 /// A registered piece's init read other engine state (ADR-0034, S8): an
@@ -2660,11 +2733,13 @@ impl<T: ForkValue> ForkSlab<T> {
 pub(crate) fn owned_by_scope(dispose: impl FnOnce() + 'static) {
     // Making a handle: the engine's own bookkeeping, which a Shared init
     // may reach; nothing read is given back ([`allocating`]).
-    allocating(|| {
-        if crate::reactive::has_owner() {
-            crate::reactive::on_release(dispose);
-        }
-    });
+    let _allocating = Allocating::enter();
+    if crate::reactive::has_owner() {
+        crate::reactive::on_release(dispose);
+    } else {
+        // Dropped inside the guard, as it was inside the closure.
+        drop(dispose);
+    }
 }
 
 /// A live obligation made now (a root's tree, a list's views and their
@@ -3535,9 +3610,26 @@ pub(crate) fn allocate<T: ForkValue>(slab: &'static LogKey<RefCell<ForkSlab<T>>>
 /// Shared init may reach. Every other read is checked where the state is
 /// read ([`no_forked_read`]). `f` runs no caller code.
 pub(crate) fn allocating<R>(f: impl FnOnce() -> R) -> R {
-    #[cfg(debug_assertions)]
-    let _allocating = making().is_some().then(|| Making::push(Mark::Engine));
+    let _allocating = Allocating::enter();
     f()
+}
+
+/// [`allocating`] as a guard: held, what runs is the engine's own
+/// bookkeeping, until it drops however the code ends. Generic code enters it
+/// so (GUI-MONO, D264 form G), as a closure would be one type per caller.
+pub(crate) struct Allocating {
+    #[cfg(debug_assertions)]
+    _making: Option<Making>,
+}
+
+impl Allocating {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        Self {
+            #[cfg(debug_assertions)]
+            _making: making().is_some().then(|| Making::push(Mark::Engine)),
+        }
+    }
 }
 
 /// A Shared piece's init ([`engine_local!`]), `name` the piece's: owned by
@@ -3551,15 +3643,14 @@ pub fn shared_init<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
     // recorded, undone if it panics) are outside the piece's making, and
     // the engine's own inside another's ([`allocating`]): only `f` is
     // checked ([`no_forked_read`]).
-    allocating(|| {
-        crate::reactive::detached(|| {
-            crate::reactive::making_shared(|| {
-                #[cfg(debug_assertions)]
-                let _making = Making::push(Mark::Piece(name));
-                #[cfg(not(debug_assertions))]
-                let _ = name;
-                f()
-            })
+    let _allocating = Allocating::enter();
+    crate::reactive::detached(|| {
+        crate::reactive::making_shared(|| {
+            #[cfg(debug_assertions)]
+            let _making = Making::push(Mark::Piece(name));
+            #[cfg(not(debug_assertions))]
+            let _ = name;
+            f()
         })
     })
 }

@@ -235,11 +235,9 @@ impl<T: 'static> Signal<T> {
         let cell = self.read(true);
         let _batch = runtime::BatchGuard::new();
         let slot = borrow(&cell, self.created_at);
+        // Out of line, not a closure per `f` (GUI-MONO, D269).
         #[cfg(debug_assertions)]
-        {
-            let site = Location::caller();
-            runtime::with(|rt| rt.capture(self.id, site));
-        }
+        runtime::capture_at(self.id, Location::caller());
         // A lend to user code: no check opens inside it (ADR-0035, D4).
         crate::engine::lend(|| f(&slot.value))
     }

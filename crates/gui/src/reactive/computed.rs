@@ -72,23 +72,13 @@ impl<T: PartialEq + 'static> Computed<T> {
         let created_at = Location::caller();
         let cell: Rc<Cell<T>> = Rc::new(RefCell::new(None));
         // Making a handle: the arena's own bookkeeping ([`crate::engine::allocating`]).
-        let id = crate::engine::allocating(|| {
-            runtime::with(|rt| {
-                let id = rt.alloc(Kind::Computed, flag::NONE, created_at);
-                if let Some(n) = rt.live_mut(id) {
-                    n.value = Some(cell);
-                }
-                rt.adopt(id);
-                id
-            })
-        });
+        // The runtime steps here are not generic over `f` (GUI-MONO, D269).
+        let id = runtime::make_node(Kind::Computed, flag::NONE, created_at, Some(cell), None);
         // The value is the node's, found as it computes: a cold frame's copy
         // of the node keeps its own ([`runtime::cold_owns`]).
         let update: Update = Rc::new(move || {
             let new = f();
-            let Some(Ok(store)) =
-                runtime::with(|rt| rt.live(id).and_then(|n| n.value.clone())).map(Rc::downcast::<Cell<T>>)
-            else {
+            let Some(Ok(store)) = runtime::value_of(id).map(Rc::downcast::<Cell<T>>) else {
                 runtime::disposed("computed", created_at);
             };
             let Ok(mut slot) = store.try_borrow_mut() else {
@@ -108,13 +98,7 @@ impl<T: PartialEq + 'static> Computed<T> {
             drop(old);
             true
         });
-        crate::engine::allocating(|| {
-            runtime::with(|rt| {
-                if let Some(n) = rt.live_mut(id) {
-                    n.update = Some(update);
-                }
-            });
-        });
+        runtime::set_update(id, update);
         Self {
             id,
             created_at,
@@ -149,13 +133,11 @@ impl<T: 'static> Computed<T> {
         let follow = FollowOnPanic(self.id);
         let (cell, batch) = self.fresh();
         drop(follow);
+        // Not closures per `f` (GUI-MONO, D269): the link inline, the
+        // debug capture out of line.
+        runtime::link(self.id);
         #[cfg(debug_assertions)]
-        let site = Location::caller();
-        runtime::with(|rt| {
-            rt.track(self.id.index);
-            #[cfg(debug_assertions)]
-            rt.capture(self.id, site);
-        });
+        runtime::capture_at(self.id, Location::caller());
         // Linked: what its computing queued runs now, and reaches this
         // reader if it changes the node again.
         drop(batch);

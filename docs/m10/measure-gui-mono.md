@@ -1,0 +1,199 @@
+# GUI-MONO phase 1: where chatcn's build cost comes from
+
+Task GUI-MONO, decision D262, brief [brief-gui-mono.md](brief-gui-mono.md). Measured 2026-12-09 on the tree as it
+stood then (master e56d1205 plus other agents' uncommitted chatcn and gui edits). The machine is 10 cores and 16 GB.
+Other engine builds were running, with load 4 to 6.
+
+## Commands
+
+| What | Command | Result |
+|---|---|---|
+| LLVM lines (as briefed) | `SHADCN_RS_AGENT=GUI-MONO cargo llvm-lines -p chatcn --lib --features gallery` | **PENDING.** It was killed twice in chatcn's rustc: first by a session restart, then by the supervisor after 23 min. The box was at 7.1 of 8 GB swap, and rustc was in U state with about 10 CPU-min done. Text IR for about 2.85M mono items does not fit beside the other builds. |
+| Mono stats (used instead) | `SHADCN_RS_AGENT=GUI-MONO RUSTC_BOOTSTRAP=1 cargo rustc -p chatcn --lib --features gallery -- -Zdump-mono-stats=docs/m10/gui-mono-stats -Zdump-mono-stats-format=json` | `docs/m10/gui-mono-stats/chatcn.mono_items.json` (13 MB, raw data, do not commit). It was written about 5 min after start. I then stopped the build's codegen myself, because swap had climbed to 5.9 GB. |
+| rlib size | `ls -l` of the newest debug chatcn rlib on the build volume | My own build did not reach the rlib (see above), so I read CHATCN-VERIFY's build of 2026-12-08 23:21: `libchatcn-ecaf8fcc37089cfd.rlib` = **3,200,532,232 bytes (3.20 GB)**. Builds from 2026-12-07 were 3.03 GB. |
+| Check after one edit | `touch crates/chatcn/src/lib.rs; time SHADCN_RS_AGENT=GUI-MONO cargo check -p chatcn --lib --features gallery` | **0.29 s wall.** Forge served the unit from its content store, because a touch does not change content. Forge reports the chatcn check unit as **23.8 s of rustc**, which is the check time after a real content edit. The warm first check took 46.6 s wall. A check runs no mono collection and no codegen, so the 7 CPU-min per edit is codegen: a `cargo build`/`test` does it and a check does not. |
+
+The `--features gallery` flag matches what the tests build: the dev-dependency enables it.
+
+## Totals (rustc mono stats; the size estimate is rustc's MIR-statement count, a proxy for LLVM lines)
+
+- **94,366** distinct mono items and **2,851,775** instantiations (D236 estimated about 2.1M closure monomorphizations).
+  690,756 of the instantiations are closures.
+- **Total size estimate: 41,516,807**. LLVM lines are PENDING (see above). LLVM lines scale with this estimate
+  for the same code, so the shares below carry over.
+- Share by the crate that defines the item:
+
+  | gui | std | core | hashbrown | gui_tls | alloc | chatcn's own modules | shadcn | primitives |
+  |---|---|---|---|---|---|---|---|---|
+  | 46.6% | 33.9% | 5.3% | 4.1% | 4.1% | 0.5% | about 3–4% | 0.1% | 0.04% |
+
+  chatcn's own code is about 4% of what chatcn compiles. The rest is generic code instantiated per chatcn type, and
+  almost all of it is gui generics: std's `LocalKey`, `Rc`, `Box` and `catch_unwind` rows have the same counts as the
+  gui rows that call them.
+
+## Top 40 items by size × instantiations (51.7% of the total)
+
+| # | total est. | share | instances | size | item |
+|---|---|---|---|---|---|
+| 1 | 1,752,957 | 4.22% | 56,547 | 31 | `gui::engine::Held::<T>::read` |
+| 2 | 1,696,410 | 4.09% | 56,547 | 30 | `std::thread::LocalKey::<T>::try_with` |
+| 3 | 1,639,805 | 3.95% | 56,545 | 29 | `gui::engine::EngineKey::<T>::access::{closure#0}` |
+| 4 | 1,049,792 | 2.53% | 22,336 | 47 | `<std::rc::Weak<T, A> as std::ops::Drop>::drop` |
+| 5 | 1,036,819 | 2.50% | 14,203 | 73 | `<std::slice::Iter<'a, T> as std::iter::Iterator>::fold` |
+| 6 | 1,017,810 | 2.45% | 56,545 | 18 | `gui_tls::with::{closure#0}` |
+| 7 | 827,695 | 1.99% | 15,049 | 55 | `gui::value::set` |
+| 8 | 756,960 | 1.82% | 47,310 | 16 | `gui::reactive::runtime::with::{closure#0}` |
+| 9 | 678,540 | 1.63% | 56,545 | 12 | `gui::engine::EngineKey::<T>::access` |
+| 10 | 678,540 | 1.63% | 56,545 | 12 | `gui_tls::with` |
+| 11 | 618,516 | 1.49% | 51,543 | 12 | `std::rc::Rc::<T>::new` |
+| 12 | 567,720 | 1.37% | 47,310 | 12 | `gui::reactive::runtime::with` |
+| 13 | 525,980 | 1.27% | 15,028 | 35 | `<gui::value::Mount<R, W> as gui::value::Mounted>::eval` |
+| 14 | 525,980 | 1.27% | 15,028 | 35 | `<gui::value::Mount<R, W> as gui::value::Mounted>::rebind` |
+| 15 | 486,605 | 1.17% | 69,515 | 7 | `std::boxed::Box::<T>::new` |
+| 16 | 478,120 | 1.15% | 11,953 | 40 | `gui::Computed::<T>::with_borrow` |
+| 17 | 423,959 | 1.02% | 18,433 | 23 | `std::rc::Rc::<(dyn std::any::Any + 'static), A>::downcast` |
+| 18 | 419,506 | 1.01% | 11,338 | 37 | `gui::Computed::<T>::with` |
+| 19 | 419,256 | 1.01% | 34,938 | 12 | `gui::engine::lend` |
+| 20 | 404,670 | 0.97% | 615 | 658 | `<gui::component::control::Rows<T, K> as gui::component::control::State>::referee` |
+| 21 | 401,652 | 0.97% | 22,314 | 18 | `<std::rc::Rc<T, A> as std::ops::Drop>::drop` |
+| 22 | 395,815 | 0.95% | 56,545 | 7 | `std::thread::LocalKey::<T>::with` |
+| 23 | 391,824 | 0.94% | 8,163 | 48 | `gui::engine::turn::dispatch` |
+| 24 | 380,070 | 0.92% | 615 | 618 | `<gui::component::control::Rows<T, K> as gui::component::control::State>::commit` |
+| 25 | 330,616 | 0.80% | 15,028 | 22 | `gui::value::setting` |
+| 26 | 321,516 | 0.77% | 2,748 | 117 | `gui::Computed::<T>::new::{closure#1}` |
+| 27 | 286,242 | 0.69% | 8,674 | 33 | `<hashbrown::map::HashMap<K, V, S, A> as std::iter::Extend<(K, V)>>::extend` |
+| 28 | 281,582 | 0.68% | 20,113 | 14 | `std::panic::catch_unwind` |
+| 29 | 281,430 | 0.68% | 18,762 | 15 | `std::rc::RcInnerPtr::inc_strong` |
+| 30 | 270,504 | 0.65% | 15,028 | 18 | `gui::value::source::watch` |
+| 31 | 245,454 | 0.59% | 22,314 | 11 | `std::rc::Rc::<T, A>::drop_slow` |
+| 32 | 240,448 | 0.58% | 15,028 | 16 | `<gui::value::Mount<R, W> as gui::value::Mounted>::write` |
+| 33 | 230,178 | 0.55% | 17,706 | 13 | `std::iter::adapters::map::map_fold::{closure#0}` |
+| 34 | 212,352 | 0.51% | 15,168 | 14 | `gui::reactive::runtime::bind_getter` |
+| 35 | 212,280 | 0.51% | 14,152 | 15 | `gui::engine::allocating` |
+| 36 | 211,120 | 0.51% | 2,639 | 80 | `<T as std::slice::<impl [T]>::to_vec_in::ConvertVec>::to_vec` |
+| 37 | 200,208 | 0.48% | 1,552 | 129 | `core::slice::sort::stable::quicksort::stable_partition` |
+| 38 | 195,008 | 0.47% | 17,728 | 11 | `std::option::Option::<T>::is_some_and` |
+| 39 | 193,248 | 0.47% | 5,368 | 36 | `gui::engine::turn::reach_owned` |
+| 40 | 186,128 | 0.45% | 23,266 | 8 | `core::bool::<impl bool>::then` |
+
+## Grouped by the gui fn they come from
+
+I grouped items by their def path with `{closure#N}` stripped. Items are then summed into the mechanism that
+instantiates them. A std row goes to a group only when its instance count matches that group's chain, for example
+`LocalKey::try_with` 56,547 = `Held::read` 56,547.
+
+| Group | Share | Instances | Source fns (file:line) |
+|---|---|---|---|
+| **A. Engine-local access chain:** each closure handed to an engine-local key instantiates about 10 fns (about 170 statements) | **23.0%** | 56,545 per link | `EngineKey::with` `crates/gui/src/engine.rs:615`, `with_arena` `:622`, `access` `:626` and its closure, `Held::read` `:372`, `gui_tls::with` `crates/gui-tls/src/lib.rs:154`, std `LocalKey::with`/`try_with`. The main entry is `reactive::runtime::with` `crates/gui/src/reactive/runtime.rs:624` (47,310 of the 56,545), plus `engine::allocating` `engine.rs:3537` and `component::with_tree` `component.rs:983`. |
+| **B. Bound style values** (`impl IntoValue` given a closure): one `Mount<R, W>` vtable per (closure, setter) pair | **11.0%** | 15,028 | `value::set` `crates/gui/src/value.rs:1414`, `setting` `:91`, `BoundWrite<R,W>` `:988-1022` (resolve, mount, apply), `Mount<R,W>: Mounted` `:1025-1094` (eval, rebind, write, snapshot, is, due, tracked, prepare), `source::watch` `value/source.rs:1109`, `bind_getter` `reactive/runtime.rs:2474`, `Node::attr` `element.rs:2129`, `Styled::*` setters, `text_bound`/`text_spans` `element.rs:3308,3316` |
+| **C. Reactive reads and constructors, generic over the reader closure** | **8.5%** | 11k–25k | `Computed::new` `reactive/computed.rs:71`, `Computed::with` `:148`, `with_borrow` `:172`, `Signal::with`/`with_untracked` `reactive/signal.rs:234,248`, `Signal::update` `:349`, `Effect::new` `reactive/effect.rs:24`, `watch` `effect.rs:98`, `untracked` `reactive/mod.rs:135`, `run_owned` `reactive/mod.rs:174`, `outside_body` `runtime.rs:2467` |
+| **D. Handler gate** (`on_click` and the like): every handler closure runs the whole gate | **6.7%** | 5k–35k | `in_owner` `crates/gui/src/element.rs:142` (17,435), `Node::answered`/`owned` `element.rs:2600-2619`, `Kept::call` `engine/turn.rs:541`, `call_out_of` `:568`, `reach_owned` `:591`, `in_turn` `:133`, `thread_turn` `:143`, `dispatch` `:180`, `dispatch_own` `:202`, `attempt` `:792`, `reached` `:605`, `engine::lend` `engine.rs:3663`, std `catch_unwind` |
+| **E. Keyed controls** (`each`/`show`): `Rows<T, K>` per row type, with very large bodies (about 1,300 statements per instance) | **5.1%** | 615 | `Rows<T,K>: State` `crates/gui/src/component/control.rs:767` (commit `:782`, referee `:1038`, cold, end_exits `:1012`, placement `:693`, shown_now `:650`), `mount_row` `:1321`, `show` `:219` |
+| primitives, shadcn (direct) | 0.15% | | `RadioGroup::item_bound`, `Roving::member_bound`, `Tabs::trigger`, `ButtonPaint::apply`, `Input::map`, `Button::on_click`. Their cost shows up in groups A–D. |
+| Rest: std/core/hashbrown not assigned to a group, chatcn's own code, other gui | 45.6% | | Largely downstream of A–E: `Rc::new`, `Weak::drop` and `Box::new` per closure type, plus slice folds. |
+
+### The `in_owner` hypothesis
+
+It holds, but it is the **fourth** cost, not the first. `in_owner` and the gate chain under it make up 6.7%. The
+largest single mechanism is the engine-local access chain (A, 23%): every generic gui fn that calls
+`runtime::with(|rt| ...)` or `KEY.with(|x| ...)` makes a new closure type for each instance. That one closure type
+pulls in about 10 more generic fns, from `runtime::with` down to `Held::read` and std `LocalKey::try_with`. The gate
+(D) and bound values (B) pay for chain A again on every call, so erasing A first shrinks B, C and D too.
+
+## Batch 1a: before and after (2026-12-09, phase 4, round 1)
+
+Same tree for both, except the 1a edits (`engine.rs`, `reactive/runtime.rs`, `reactive/mod.rs`, `component.rs`).
+Machine load 3.3 to 5.9 (10 cores). Mono stats are written to the agent's build dir
+(`/Volumes/Build/shadcn-rs/agents/GUI-MONO/mono-{before,after-1a}/`), not to the repo; codegen was stopped after
+the stats were written, as in phase 1.
+
+### Compile (mono stats, chatcn lib, `--features gallery`)
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before | 94,335 | 2,851,775 | 41,516,807 |
+| after 1a | 94,324 | 2,400,867 (0.842x) | 35,416,776 (0.853x, -14.7%) |
+
+The chain rows are gone (`Held::read`, `LocalKey::try_with`/`with`, `EngineKey::access` and its closure,
+`gui_tls::with` and its closure: -7.86M together). New per-closure cost is the shell itself: `runtime::with`
++1.04M, its thunk +0.59M, `Option::take` +0.21M, `with_tree` +0.23M. 1a alone does not meet the batch-1 target
+(<= 29.0M); 1b-1d were not part of this round.
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 rounds after a warm-up)
+
+Harness: `crates/gui/tests/mono_cost.rs`. Line for `tools/measures.txt` (FRAME-SLOT holds it; route through the EM):
+`SHADCN_RS_AGENT=GUI-MONO cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocapture --test-threads=1`
+
+| case | instr before | 1a, no inline | 1a + `#[inline]` on `access_dyn` (D265 fallback) | delta |
+|---|---|---|---|---|
+| read | 846,118,771 | 1,152,155,204 | 1,165,147,184 | **+37.7%** |
+| recompute | 350,296,337 | 515,337,430 | 519,571,189 | **+48.3%** |
+| dispatch | 495,228,444 | 567,054,949 | 570,421,887 | **+15.2%** |
+| rebuild | 97,047,615 | 105,093,949 | 105,548,457 | **+8.8%** |
+
+Counts are identical before and after in every run: read and recompute `setups 0 unmounts 0 bindings 0 alloc 0
+frame_alloc 0 bytes 0`; dispatch `alloc 100000 frame_alloc 0 bytes 3620000`; rebuild `unmounts 1 bindings 5000
+alloc 41463 frame_alloc 35261 bytes 21864660` (8 bytes of run-to-run jitter both before and after). Before-runs
+agree within 0.03% on read and recompute, 0.3% on rebuild.
+
+**The gate fails (read > +3% after the fallback). Per D265 the round stops here; 1a was not dropped.**
+
+Probe, not kept (reverted): `#[inline(always)]` on `access_dyn` changed nothing; adding `#[inline(always)]` on
+`gui_tls::with` brought read to 1,002,130,428 (+18.4%) and recompute to 431,579,768 (+23.2%); also forcing
+`EngineKey::held` inline changed nothing further. Reading: before erasure every chain fn was instantiated per
+closure with a single call site, so LLVM inlined the whole chain into each caller. Per-`T` fns have thousands of
+call sites, so the inliner stops at them and the thunk call is not devirtualized. A signal read makes several
+runtime accesses, so the cost is several calls plus lost cross-call optimisation per read, not one indirect call
+(the D265 estimate assumed one). Recovering it would need the chain force-inlined in release only, which
+invariant 6 (no cfg branch for erasure) rules out: the architect's call (D264 revisit clause).
+
+## Batch 1a-prime (D269): hot/cold split plus hoisting (2026-12-09, round 2)
+
+The `dyn` chain is gone: `Held::read`, `EngineKey::access`/`try_access`, `runtime::with`/`try_with` and
+`with_tree` are generic over the closure again. Out of line now: the unset fault, the first touch, the capacity
+and slot-type faults (`#[cold] #[inline(never)]`), the debug `resolve` (stand-in and registration, per `T`), and
+gui-tls's slot lookup (`slot_at`, not generic). Step 3 hoisted every closure handed to the chain out of the
+closure-generic fns into non-generic helpers in `runtime.rs` (`alive`, `make_node`, `make_bare`, `set_update`,
+`value_of`, `link`, `capture_at`, `running_owner`, `push_cleanup`, `building`, `render_run`, the `trigger_*`
+steps) and nested fns (`rendering`, `in_phase`, `making_shared`, `commit`). The release-path ones are
+`#[inline]` and the debug-only ones are `#[inline(never)]`. Callers: `Signal::with`, `Computed::new`/`with`,
+`Effect::new`, `register`, `Scope::run`, `Render::track`, `run_owned`, `body`, `track_render`, `trigger`,
+`commit`.
+
+Steps 2 and 3 were measured together, once, because other agents' edits kept breaking the shared tree between
+builds.
+
+### Compile (mono stats, same command)
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before | 94,366 | 2,851,775 | 41,516,807 |
+| 1a-prime | 94,355 | 2,396,034 (0.840x) | 34,043,223 (0.820x, -18.0%) |
+
+The chain rows fall from 56.5k to 21.2k instances (`Held::read` -1.41M, `access::{closure}` -1.28M, `LocalKey`
+-1.31M, `gui_tls::with` -1.15M). `runtime::with` falls from 47.3k to 11.9k instances (-0.99M), and
+`Computed::new::{closure#1}` is gone (-0.32M). The batch-1 target (<= 29.0M) still needs 1b-1d.
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 after a warm-up, two runs each)
+
+| case | instr before (pre-1a) | 1a-prime | delta |
+|---|---|---|---|
+| read | 846,118,771 | 846,133,294 | +0.00% |
+| recompute | 350,296,337 | 352,613,934 | +0.66% |
+| dispatch | 495,228,444 | 509,506,442 | +2.88% |
+| rebuild | 97,047,615 | 98,959,605 | +1.97% |
+
+All four cases are within +3.0%. Setups, unmounts and bindings are identical, and read, recompute and dispatch
+are identical in every count. Rebuild's alloc, frame_alloc and bytes moved (41,463/35,261/21,864,660 →
+41,439/35,249/19,766,164), and they moved again between two runs of this same code (41,441 → 41,439) as FRAME-SLOT's
+layout and frame edits landed in the shared tree. So those moves come from the tree, not from this change: no hoisted
+helper allocates, and `register` boxes the cleanup only for a live owner, as before. The "before" column is the
+pre-1a tree, and no same-tree baseline was possible without reverting files in the shared checkout. Dispatch's
++2.88% is therefore an upper bound that includes the other tasks' edits to input and focus.
+
+Claim 9, a behaviour change kept as a fix (coordinator decision, r2 review merge; reviewers' caveat: the dispatch
++2.88% baseline is not the same tree). At HEAD, an ownerless `on_cleanup` dropped its closure inside the
+runtime's borrow (`register`'s `?` inside `runtime::with`), so a capture whose `Drop` touched a signal hit a raw
+`RefCell already borrowed` panic. Now `register` and `runtime::push_cleanup` drop a refused cleanup after the
+borrow ends. Pinned by `mono_erasure.rs` `claim_9_*` (write and read on drop). Both tests went red when only
+`register` was reverted to HEAD, and green once it was restored.

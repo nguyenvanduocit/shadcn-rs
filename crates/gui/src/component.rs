@@ -338,7 +338,9 @@ struct BindGetter<T>(Rc<dyn Fn() -> T>);
 
 impl<T> BindGetter<T> {
     fn read(&self) -> T {
-        crate::reactive::bind_getter(|| (self.0)())
+        // A guard, not a closure per `T` (GUI-MONO, D264 form G).
+        let _getting = crate::reactive::BindGetting::enter();
+        (self.0)()
     }
 }
 

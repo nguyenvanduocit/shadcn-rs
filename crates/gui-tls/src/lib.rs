@@ -153,13 +153,20 @@ pub fn noting<R>(f: impl FnOnce() -> R) -> (R, bool) {
 /// Run `f` on slot `index` of this thread, `None` past [`CAPACITY`].
 pub fn with<R>(index: usize, f: impl FnOnce(Option<&Slot>) -> R) -> R {
     touch(index);
-    SLOTS.with(|s| f(s.get_or_init(new_slots).get(index)))
+    SLOTS.with(|s| f(slot_at(s, index)))
 }
 
 /// [`with`], unless the thread's slots are gone (it is ending).
 pub fn try_with<R>(index: usize, f: impl FnOnce(Option<&Slot>) -> R) -> Result<R, AccessError> {
     touch(index);
-    SLOTS.try_with(|s| f(s.get_or_init(new_slots).get(index)))
+    SLOTS.try_with(|s| f(slot_at(s, index)))
+}
+
+/// Slot `index` of `slots`, made on the thread's first use. Not generic, so
+/// each caller's closure above is one call (gui's GUI-MONO, D269).
+#[inline]
+fn slot_at(slots: &OnceCell<Box<[Slot]>>, index: usize) -> Option<&Slot> {
+    slots.get_or_init(new_slots).get(index)
 }
 
 /// [`try_with`], unnoted: the engine's own moves as a check switches back to

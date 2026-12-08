@@ -45,6 +45,29 @@ struct SpecG {
     /// Panics (app code that is wrong) when its value is this one.
     #[ephyra(gen = gens::frequency(vec![(5, gens::constant(None).boxed()), (1, gens::option(gens::int(0i64..=6)).boxed())]).boxed())]
     panic_on: Option<i64>,
+    /// How its body reads ([`Via`]): every tracked read entry.
+    #[ephyra(gen = gens::int(0u8..=255))]
+    via: u8,
+}
+
+/// How a body reads a node (GUI-MONO, D264): `get`, the borrowing `with`,
+/// or a `with` nested in another node's `with` (a re-entrant access of the
+/// runtime from inside a lend).
+#[derive(Clone, Copy, Debug)]
+enum Via {
+    Get,
+    With,
+    Nested,
+}
+
+impl Via {
+    fn of(n: u8) -> Self {
+        match n % 3 {
+            0 => Self::Get,
+            1 => Self::With,
+            _ => Self::Nested,
+        }
+    }
 }
 
 #[derive(Clone, Debug, ephyra::Arbitrary)]
@@ -82,6 +105,22 @@ enum Op {
         #[ephyra(gen = gens::int(0i64..=9))] i64,
     ),
     Dispose(#[ephyra(gen = gens::int(0u8..=255))] u8, bool),
+    /// Read a node through an erased entry outside any reader (GUI-MONO):
+    /// `with`, `with_untracked`, `untracked(get)`, or nested in another
+    /// node's `with`.
+    ReadVia(
+        #[ephyra(gen = gens::int(0u8..=255))] u8,
+        #[ephyra(gen = gens::int(0u8..=3))] u8,
+        #[ephyra(gen = gens::int(0u8..=255))] u8,
+    ),
+    /// `Signal::update` to a value; with `true` its closure first reads the
+    /// signal it changes (ordinary wrong app code, a re-entry): that is a
+    /// misuse fault, raised before anything is written.
+    Update(
+        #[ephyra(gen = gens::int(0u8..=255))] u8,
+        #[ephyra(gen = gens::int(0i64..=9))] i64,
+        bool,
+    ),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +128,7 @@ struct Spec {
     deps: [usize; 3],
     modulo: i64,
     panic_on: Option<i64>,
+    via: Via,
 }
 
 type Val = Result<i64, ()>;
@@ -124,6 +164,32 @@ impl Live {
         match self {
             Self::Signal(s) => s.get(),
             Self::Computed(c) => c.get(),
+        }
+    }
+
+    fn with(self) -> i64 {
+        match self {
+            Self::Signal(s) => s.with(|v| *v),
+            Self::Computed(c) => c.with(|v| *v),
+        }
+    }
+
+    fn with_untracked(self) -> i64 {
+        match self {
+            Self::Signal(s) => s.with_untracked(|v| *v),
+            Self::Computed(c) => c.with_untracked(|v| *v),
+        }
+    }
+
+    /// Read through `via`; `other` is the node a nested read borrows around it.
+    fn read_via(self, via: Via, other: Self) -> i64 {
+        match via {
+            Via::Get => self.get(),
+            Via::With => self.with(),
+            Via::Nested => match other {
+                Self::Signal(o) => o.with(|_| self.with()),
+                Self::Computed(o) => o.with(|_| self.with()),
+            },
         }
     }
 }
@@ -221,6 +287,7 @@ impl World {
             deps: [usize::from(g.a) % n, usize::from(g.b) % n, usize::from(g.c) % n],
             modulo: g.modulo,
             panic_on: g.panic_on.filter(|_| self.panics),
+            via: Via::of(g.via),
         }
     }
 
@@ -245,8 +312,23 @@ impl World {
 fn body(spec: Spec, live: &[Live]) -> impl Fn() -> i64 + 'static {
     let nodes = [live[spec.deps[0]], live[spec.deps[1]], live[spec.deps[2]]];
     move || {
-        let first = nodes[0].get();
-        let second = if first % 2 == 0 { nodes[1].get() } else { nodes[2].get() };
+        let pick = move |first: i64| if first % 2 == 0 { nodes[1] } else { nodes[2] };
+        // The same reads in the same order through each entry: a nested
+        // read happens inside the first node's borrow.
+        let (first, second) = match spec.via {
+            Via::Get => {
+                let first = nodes[0].get();
+                (first, pick(first).get())
+            }
+            Via::With => {
+                let first = nodes[0].with();
+                (first, pick(first).with())
+            }
+            Via::Nested => match nodes[0] {
+                Live::Signal(s) => s.with(|&first| (first, pick(first).with())),
+                Live::Computed(c) => c.with(|&first| (first, pick(first).with())),
+            },
+        };
         let v = (first + second).rem_euclid(spec.modulo);
         assert!(spec.panic_on != Some(v), "app code panicked on {v}");
         v
@@ -459,6 +541,56 @@ fn run_case(ops: &[Op], panics: bool) {
                 };
                 w.kinds.push(Kind::Mirror { src, add, value });
                 w.live.push(Live::Signal(m));
+            }
+            Op::ReadVia(n, how, o) => {
+                let n = usize::from(*n) % w.kinds.len();
+                let o = usize::from(*o) % w.kinds.len();
+                let (node, other) = (w.live[n], w.live[o]);
+                let got = catch_unwind(AssertUnwindSafe(|| match how {
+                    0 => node.with(),
+                    1 => node.with_untracked(),
+                    2 => gui::reactive::untracked(|| node.get()),
+                    _ => node.read_via(Via::Nested, other),
+                }))
+                .map_err(|_| ());
+                // A nested read fails first where the node around it does.
+                let want = if *how >= 3 && before[o].is_err() {
+                    Err(())
+                } else {
+                    before[n]
+                };
+                assert_eq!(got, want, "step {step} {op:?}: a read through an erased entry");
+            }
+            Op::Update(i, v, reenter) => {
+                let k = pick(*i);
+                if let (Live::Signal(s), Kind::Signal(old)) = (w.live[k], w.kinds[k]) {
+                    // Always a change, so the model's wakes hold.
+                    let new = (old + 1 + v.rem_euclid(9)).rem_euclid(10);
+                    let reenter = *reenter;
+                    let mut misuse = None;
+                    let panicked = catch_unwind(AssertUnwindSafe(|| {
+                        s.update(|x| {
+                            if reenter {
+                                let _read = s.get_untracked();
+                            }
+                            *x = new;
+                        });
+                    }));
+                    if let Err(payload) = panicked {
+                        misuse = payload
+                            .downcast_ref::<String>()
+                            .filter(|m| m.contains("was read while its own `update` changes it"))
+                            .cloned();
+                    }
+                    if reenter {
+                        assert!(
+                            misuse.is_some(),
+                            "step {step} {op:?}: a read inside its own update is the misuse fault"
+                        );
+                    } else {
+                        w.kinds[k] = Kind::Signal(new);
+                    }
+                }
             }
             Op::Dispose(i, by_scope) => {
                 if !w.watchers.is_empty() {

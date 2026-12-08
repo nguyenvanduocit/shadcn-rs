@@ -38,8 +38,7 @@ impl Effect {
         // the handle names an effect already disposed.
         let Some(admitted) = crate::engine::admit().admitted() else {
             drop(f);
-            let id =
-                crate::engine::allocating(|| runtime::with(|rt| rt.alloc(Kind::Effect, flag::WATCHING, created_at)));
+            let id = runtime::make_bare(Kind::Effect, flag::WATCHING, created_at);
             let effect = Self { id, created_at };
             effect.dispose();
             return effect;
@@ -51,17 +50,9 @@ impl Effect {
         });
         let owned = crate::reactive::has_owner();
         // Making a handle: the arena's own bookkeeping
-        // ([`crate::engine::allocating`]); its run below is checked.
-        let id = crate::engine::allocating(|| {
-            runtime::with(|rt| {
-                let id = rt.alloc(Kind::Effect, flag::WATCHING, created_at);
-                if let Some(n) = rt.live_mut(id) {
-                    n.run = Some(run);
-                }
-                rt.adopt(id);
-                id
-            })
-        });
+        // ([`crate::engine::allocating`]); its run below is checked. Not a
+        // closure per `f` (GUI-MONO, D269).
+        let id = runtime::make_node(Kind::Effect, flag::WATCHING, created_at, None, Some(run));
         let effect = Self { id, created_at };
         // One no scope owns is its window's: disposed as it closes. With
         // none current it is the thread's own, which never closes.
@@ -148,12 +139,16 @@ pub(crate) fn on_release(f: impl FnOnce() + 'static) {
 }
 
 fn register(at: &'static Location<'static>, f: impl FnOnce() + 'static) {
-    let registered = runtime::with(|rt| {
-        let owner = rt.active_owner?;
-        rt.live_mut(owner)?.cleanups.push(Box::new(f));
-        Some(())
-    });
-    if registered.is_none() {
+    // The runtime steps are not generic over `f` (GUI-MONO, D269); boxed
+    // only for a live owner, as before.
+    let registered = match runtime::running_owner() {
+        Some(owner) => runtime::push_cleanup(owner, Box::new(f)),
+        None => {
+            drop(f);
+            false
+        }
+    };
+    if !registered {
         eprintln!("gui: `on_cleanup` at {at} has no effect, computed or scope running; it will never run");
     }
 }

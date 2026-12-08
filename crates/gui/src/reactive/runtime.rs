@@ -637,6 +637,105 @@ pub(crate) fn try_with<R>(f: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
         .flatten()
 }
 
+// Steps of the runtime that fns generic over a caller's closure take
+// (GUI-MONO, D269 step 3): defined here, outside them, so the closure each
+// hands to [`with`] is one type, not one per caller's closure. The
+// release-path ones are `#[inline]`, so the release code is what the
+// closure inline was.
+
+/// Whether node `id` is alive.
+#[inline]
+pub(crate) fn alive(id: NodeId) -> bool {
+    with(|rt| rt.live(id).is_some())
+}
+
+/// A new node of `kind` made and adopted by the running owner, holding
+/// `value` or `run`: the arena's own bookkeeping
+/// ([`crate::engine::allocating`]).
+#[inline]
+pub(crate) fn make_node(
+    kind: Kind,
+    flags: u8,
+    created_at: &'static Location<'static>,
+    value: Option<Rc<dyn Any>>,
+    run: Option<Run>,
+) -> NodeId {
+    let _allocating = crate::engine::Allocating::enter();
+    with(|rt| {
+        let id = rt.alloc(kind, flags, created_at);
+        if let Some(n) = rt.live_mut(id) {
+            if value.is_some() {
+                n.value = value;
+            }
+            if run.is_some() {
+                n.run = run;
+            }
+        }
+        rt.adopt(id);
+        id
+    })
+}
+
+/// A node made and left unadopted (an effect refused at once).
+pub(crate) fn make_bare(kind: Kind, flags: u8, created_at: &'static Location<'static>) -> NodeId {
+    let _allocating = crate::engine::Allocating::enter();
+    with(|rt| rt.alloc(kind, flags, created_at))
+}
+
+/// Computed `id`'s recompute set: the arena's own bookkeeping.
+#[inline]
+pub(crate) fn set_update(id: NodeId, update: Update) {
+    let _allocating = crate::engine::Allocating::enter();
+    with(|rt| {
+        if let Some(n) = rt.live_mut(id) {
+            n.update = Some(update);
+        }
+    });
+}
+
+/// Node `id`'s value cell, if it is alive and has one.
+#[inline]
+pub(crate) fn value_of(id: NodeId) -> Option<Rc<dyn Any>> {
+    with(|rt| rt.live(id).and_then(|n| n.value.clone()))
+}
+
+/// The running reader linked to node `id`.
+#[inline]
+pub(crate) fn link(id: NodeId) {
+    with(|rt| rt.track(id.index));
+}
+
+/// The read of node `id` at `site`, captured for the stale-snapshot check;
+/// debug only, so out of line.
+#[cfg(debug_assertions)]
+#[inline(never)]
+pub(crate) fn capture_at(id: NodeId, site: &'static Location<'static>) {
+    with(|rt| rt.capture(id, site));
+}
+
+/// The running owner, if it is alive.
+#[inline]
+pub(crate) fn running_owner() -> Option<NodeId> {
+    with(|rt| rt.active_owner.filter(|&o| rt.live(o).is_some()))
+}
+
+/// `cleanup` added to `owner`'s; whether it was alive. One refused is
+/// dropped after the runtime is let go: its captures' destructors are app
+/// code, which may reach the runtime.
+#[inline]
+pub(crate) fn push_cleanup(owner: NodeId, cleanup: Box<dyn FnOnce()>) -> bool {
+    let refused = with(|rt| match rt.live_mut(owner) {
+        Some(n) => {
+            n.cleanups.push(cleanup);
+            None
+        }
+        None => Some(cleanup),
+    });
+    let registered = refused.is_none();
+    drop(refused);
+    registered
+}
+
 /// Run what left the graph: cleanups in the order they were queued (each may
 /// queue more), then drop what was let go.
 pub(crate) fn settle() {
@@ -2449,7 +2548,7 @@ pub(crate) fn body<R>(scope: super::Scope, name: &'static str, f: impl FnOnce() 
             #[cfg(debug_assertions)]
             {
                 guard.building = Some(scope.id());
-                with(|rt| rt.body = Some((scope.id(), name)));
+                building(scope.id(), name);
             }
             let result = f();
             #[cfg(debug_assertions)]
@@ -2462,18 +2561,47 @@ pub(crate) fn body<R>(scope: super::Scope, name: &'static str, f: impl FnOnce() 
     })
 }
 
+/// The body of `scope`'s component `name` being built ([`body`]); debug
+/// only, out of line and not generic (GUI-MONO, D269).
+#[cfg(debug_assertions)]
+#[inline(never)]
+fn building(scope: NodeId, name: &'static str) {
+    with(|rt| rt.body = Some((scope, name)));
+}
+
 /// A callback's reads belong to the callback, even when setup called it synchronously.
 #[cfg(debug_assertions)]
 pub(crate) fn outside_body<R>(f: impl FnOnce() -> R) -> R {
-    let in_body = crate::engine::allocating(|| with(|rt| rt.body.is_some() && rt.active_sub == NONE));
-    let _guard = in_body.then(|| OwnerGuard::enter(None, false));
+    // The read is not generic (GUI-MONO, D264 form G): one copy, whatever `f`.
+    let _guard = if in_body() {
+        Some(OwnerGuard::enter(None, false))
+    } else {
+        None
+    };
     f()
+}
+
+/// Whether a body is being built with no reader running.
+#[cfg(debug_assertions)]
+fn in_body() -> bool {
+    let _allocating = crate::engine::Allocating::enter();
+    with(|rt| rt.body.is_some() && rt.active_sub == NONE)
 }
 
 /// Run a bind getter in the current reader, permitting writes only to signals it creates.
 pub(crate) fn bind_getter<R>(f: impl FnOnce() -> R) -> R {
-    let _marked = Marked::enter(Some(Pure::BindGetter));
+    let _getting = BindGetting::enter();
     f()
+}
+
+/// [`bind_getter`] as a guard, for generic code (GUI-MONO, D264 form G):
+/// held, writes are refused but to signals made under it.
+pub(crate) struct BindGetting(#[expect(dead_code, reason = "held for its drop")] Marked);
+
+impl BindGetting {
+    pub(crate) fn enter() -> Self {
+        Self(Marked::enter(Some(Pure::BindGetter)))
+    }
 }
 
 /// The first run of new effect `id`: now, or once the render or setup making
@@ -3053,28 +3181,55 @@ impl Drop for BatchGuard {
 /// subscriber, then wake what depends on each thing it read, as if each had
 /// changed.
 pub(crate) fn trigger(f: impl FnOnce(), created_at: &'static Location<'static>) {
-    let temp = with(|rt| rt.alloc(Kind::Scope, flag::WATCHING | flag::RECURSED_CHECK, created_at));
+    // The steps around `f` are fns of their own, not generic over it
+    // (GUI-MONO, D269).
+    let temp = trigger_reader(created_at);
     // One batch around it all: a write inside `f` and the wake after it run
     // what depends on them once.
     let _batch = BatchGuard::new();
     let collected = crate::engine::attempt(|| {
-        let prev = with(|rt| std::mem::replace(&mut rt.active_sub, temp.index));
-        let _restore = RestoreSub(prev, crate::engine::UserCode::enter());
+        let _restore = trigger_reading(temp);
         f();
-        // Preflight the whole batch before unlinking a reader or delivering a notification.
-        let mut link = with(|rt| rt.node(temp.index).map_or(NONE, |n| n.deps));
-        while link != NONE {
-            let (dep, next) = with(|rt| (rt.id_of(rt.l(link).dep), rt.l(link).next_dep));
-            if let Some(dep) = dep {
-                check_write(dep);
-            }
-            link = next;
-        }
+        trigger_preflight(temp);
     });
     if let Err(failure) = collected {
-        with(|rt| rt.dispose(temp));
+        trigger_dispose(temp);
         failure.go_on();
     }
+    trigger_wake(temp);
+}
+
+/// [`trigger`]'s reader, made.
+fn trigger_reader(created_at: &'static Location<'static>) -> NodeId {
+    with(|rt| rt.alloc(Kind::Scope, flag::WATCHING | flag::RECURSED_CHECK, created_at))
+}
+
+/// [`trigger`]'s reader, gone after `f` failed.
+fn trigger_dispose(temp: NodeId) {
+    with(|rt| rt.dispose(temp));
+}
+
+/// [`trigger`]'s reader `temp` made the running subscriber, until dropped.
+fn trigger_reading(temp: NodeId) -> RestoreSub {
+    let prev = with(|rt| std::mem::replace(&mut rt.active_sub, temp.index));
+    RestoreSub(prev, crate::engine::UserCode::enter())
+}
+
+/// Preflight the whole batch [`trigger`]'s `temp` read before unlinking a
+/// reader or delivering a notification.
+fn trigger_preflight(temp: NodeId) {
+    let mut link = with(|rt| rt.node(temp.index).map_or(NONE, |n| n.deps));
+    while link != NONE {
+        let (dep, next) = with(|rt| (rt.id_of(rt.l(link).dep), rt.l(link).next_dep));
+        if let Some(dep) = dep {
+            check_write(dep);
+        }
+        link = next;
+    }
+}
+
+/// What [`trigger`]'s `temp` read woken, and `temp` gone.
+fn trigger_wake(temp: NodeId) {
     with(|rt| {
         rt.set_flags(temp.index, flag::NONE);
         let mut link = rt.node(temp.index).map_or(NONE, |n| n.deps);
@@ -3108,7 +3263,15 @@ impl Drop for RestoreSub {
 /// render depends on from now on. The owner is left as it is (a render
 /// creates no state of its own; ADR-0013).
 pub(crate) fn track_render<R>(i: usize, f: impl FnOnce() -> R) -> R {
-    let guard = with(|rt| {
+    let _guard = render_run(i);
+    f()
+}
+
+/// Render node `i`'s tracked run entered ([`track_render`]): not generic
+/// over the run (GUI-MONO, D269).
+#[inline]
+fn render_run(i: usize) -> RunGuard {
+    with(|rt| {
         if let Some(n) = rt.node_mut(i) {
             n.deps_tail = NONE;
             n.flags = flag::WATCHING | flag::RECURSED_CHECK;
@@ -3124,9 +3287,7 @@ pub(crate) fn track_render<R>(i: usize, f: impl FnOnce() -> R) -> R {
             recoveries_at: rt.recoveries,
             _user: crate::engine::UserCode::enter(),
         }
-    });
-    let _guard = guard;
-    f()
+    })
 }
 
 /// Whether node `i` read anything in its last run.
@@ -3174,12 +3335,17 @@ pub(crate) fn in_phase<R>(phase: Phase, settles: bool, f: impl FnOnce() -> R) ->
             });
         }
     }
-    let _restore = with(|rt| {
-        let r = Restore(rt.phase, rt.settles);
-        rt.phase = phase;
-        rt.settles = settles;
-        r
-    });
+    /// The phase entered: not generic over `f` (GUI-MONO, D269).
+    #[inline]
+    fn enter(phase: Phase, settles: bool) -> Restore {
+        with(|rt| {
+            let r = Restore(rt.phase, rt.settles);
+            rt.phase = phase;
+            rt.settles = settles;
+            r
+        })
+    }
+    let _restore = enter(phase, settles);
     f()
 }
 
@@ -3200,17 +3366,24 @@ pub(crate) fn rendering<R>(name: &'static str, f: impl FnOnce() -> R) -> R {
             });
         }
     }
-    let leave = with(|rt| {
-        rt.in_render = rt.in_render.saturating_add(1);
-        Leave(rt.deferred.len())
-    });
+    /// The render entered: not generic over `f` (GUI-MONO, D269).
+    #[inline]
+    fn enter() -> Leave {
+        with(|rt| {
+            rt.in_render = rt.in_render.saturating_add(1);
+            Leave(rt.deferred.len())
+        })
+    }
+    let leave = enter();
     // Debug render checks end before effects flush.
     let out = {
         let _field = crate::field::context(crate::engine::Site::Render, None, Some(name));
         #[cfg(debug_assertions)]
         let _marked = Marked::enter(Some(Pure::Render(name)));
-        // User code runs: no check opens inside it (ADR-0035, D4).
-        crate::engine::lend(f)
+        // User code runs: no check opens inside it (ADR-0035, D4). Held as
+        // a guard, not passed `f` (GUI-MONO, D264 form G).
+        let _lent = crate::engine::UserCode::enter();
+        f()
     };
     let mark = leave.0;
     drop(leave);
@@ -3735,11 +3908,18 @@ pub(crate) fn making_shared<R>(f: impl FnOnce() -> R) -> R {
             }
         }
     }
-    let mark = with(|rt| {
-        rt.making = rt.making.saturating_add(1);
-        rt.made.len()
-    });
-    let mut step = Step { mark, returned: false };
+    /// The step entered: not generic over `f` (GUI-MONO, D269).
+    #[inline]
+    fn enter() -> usize {
+        with(|rt| {
+            rt.making = rt.making.saturating_add(1);
+            rt.made.len()
+        })
+    }
+    let mut step = Step {
+        mark: enter(),
+        returned: false,
+    };
     let out = f();
     step.returned = true;
     out

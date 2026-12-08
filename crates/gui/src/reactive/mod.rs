@@ -90,6 +90,7 @@ pub(crate) fn in_phase<R>(phase: Phase, settles: bool, f: impl FnOnce() -> R) ->
 pub use computed::Computed;
 pub(crate) use effect::on_release;
 pub use effect::{Effect, on_cleanup, watch};
+pub(crate) use runtime::BindGetting;
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::arena;
 pub(crate) use runtime::bind_getter;
@@ -172,9 +173,7 @@ pub(crate) fn owner_disposed() -> bool {
 /// Run `f` with `owner` (if still alive, and of this thread) owning what
 /// it makes, tracking nothing.
 pub(crate) fn run_owned<R>(owner: Option<OwnerId>, f: impl FnOnce() -> R) -> R {
-    let owner = owner
-        .and_then(OwnerId::node)
-        .filter(|&o| runtime::with(|rt| rt.live(o).is_some()));
+    let owner = owner.and_then(OwnerId::node).filter(|&o| runtime::alive(o));
     let _guard = runtime::OwnerGuard::enter(owner, true);
     f()
 }
@@ -321,7 +320,7 @@ impl RenderNode {
 
     /// Run `f`, its reads becoming this render's dependencies.
     pub(crate) fn track<R>(self, f: impl FnOnce() -> R) -> R {
-        if runtime::with(|rt| rt.live(self.0).is_none()) {
+        if !runtime::alive(self.0) {
             // Untracked, still user code: counted as the tracked run is.
             return crate::engine::lend(f);
         }
