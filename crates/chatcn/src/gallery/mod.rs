@@ -24,6 +24,7 @@ pub mod data;
 pub mod evals;
 pub mod generative_ui;
 pub mod knowledge;
+pub mod marketing;
 pub mod observability;
 pub mod planning;
 pub mod playground;
@@ -183,6 +184,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Billing",
         pages: billing::PAGES,
+    },
+    Category {
+        title: "Marketing",
+        pages: marketing::PAGES,
     },
 ];
 

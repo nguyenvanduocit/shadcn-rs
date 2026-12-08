@@ -27,6 +27,7 @@ mod evals;
 mod gallery;
 mod generative_ui;
 mod knowledge;
+mod marketing;
 mod observability;
 mod planning;
 mod playground;
