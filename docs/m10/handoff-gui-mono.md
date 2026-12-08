@@ -274,6 +274,15 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
 - Steps 1-3 done. Size -18.0%, instantiations -16.0%. MONO_COST within +3.0% on every case. Numbers in
   [measure](measure-gui-mono.md) "Batch 1a-prime". Next: 1b, 1c, then 1d.
 
+## Status (1b and 1c, task GUI-MONO-1B)
+
+- Done. Size -14.3% on the 1a-prime tree (29.19M, 0.703x of phase 1), instantiations 2.04M. MONO_COST within
+  +0.5% on every case, counts identical, rebuild `bytes` +8 per mount (fat pointer). Numbers in
+  [measure](measure-gui-mono.md) "Batches 1b and 1c". Batch 1 needs 1d for its 29.0M / 2.0M target.
+- `reactive::runtime::bind_getter` is `#[cfg(test)]` now; the engine enters `BindGetting` as a guard.
+- Not in 1c: `Here::run`/`run_in` and `Stored::run`/`call`/`call_once`/`run_once` stay generic over their
+  closures (they call the erased gate through `reach`).
+
 ## Revision D269: 1a is a hot/cold split, not a `dyn` chain
 
 Round 1 erased the chain behind `dyn` (D264 1a). Mono size fell 14.7%, but the release cost rose: read +37.7%,

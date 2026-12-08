@@ -93,6 +93,7 @@ pub use effect::{Effect, on_cleanup, watch};
 pub(crate) use runtime::BindGetting;
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::arena;
+#[cfg(test)]
 pub(crate) use runtime::bind_getter;
 pub(crate) fn body<R: 'static>(scope: Scope, name: &'static str, f: impl FnOnce() -> R) -> R {
     runtime::body(scope, name, || {

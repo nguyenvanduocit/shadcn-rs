@@ -2589,12 +2589,14 @@ fn in_body() -> bool {
 }
 
 /// Run a bind getter in the current reader, permitting writes only to signals it creates.
+/// The engine enters it by its guard ([`BindGetting`]); the closure form is the tests'.
+#[cfg(test)]
 pub(crate) fn bind_getter<R>(f: impl FnOnce() -> R) -> R {
     let _getting = BindGetting::enter();
     f()
 }
 
-/// [`bind_getter`] as a guard, for generic code (GUI-MONO, D264 form G):
+/// A bind getter's scope as a guard, for generic code (GUI-MONO, D264 form G):
 /// held, writes are refused but to signals made under it.
 pub(crate) struct BindGetting(#[expect(dead_code, reason = "held for its drop")] Marked);
 

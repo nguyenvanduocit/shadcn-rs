@@ -8,11 +8,24 @@
 //! (class 2), an owner disposed while its code runs leaves the engine correct
 //! (class 3), and a cleanup refused for want of an owner is dropped outside
 //! the runtime's borrow, so its captures' destructors may use signals.
+//!
+//! Batch 1b (bound setters kept as one `Pair` per closure and setter, with
+//! everything stateful generic over the value type alone) and 1c (the gate
+//! behind one erased core) are pinned below them: a bound closure or a
+//! handler that panics, reaches the engine again or disposes what owns it,
+//! and a node rebuilt with mixed setters, whose cells are reused only for
+//! the same closure and setter (handoff invariant 3).
 
+use gui::layout::{Frame, LayoutTree, UiState};
+use gui::prelude::*;
 use gui::reactive::{Computed, Effect, Scope, Signal, on_cleanup};
+use gui::{Color, Element, Scenario, ScenarioError, div};
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
 
 gui::engine_local! {
     [Fresh] static FIRST: RefCell<u32> = RefCell::new(0);
@@ -334,4 +347,459 @@ fn claim_9_a_refused_cleanup_whose_capture_reads_on_drop() {
     assert!(out.is_ok(), "dropping a refused cleanup panicked");
     assert_eq!(seen.get(), 7, "the capture's destructor read the signal");
     s.dispose();
+}
+
+// ── Batch 1b: bound setters ───────────────────────────────────────────────
+
+/// A retained layout, laid out again with each root it is given (a node
+/// built again keeps its cells), and the cold layout of the same root, a
+/// tree of its own, that each step must equal.
+struct Retained {
+    tree: LayoutTree,
+    text: gui::text::TextSystem,
+}
+
+impl Retained {
+    fn new() -> Self {
+        Self {
+            tree: LayoutTree::new(),
+            text: gui::text::TextSystem::new(),
+        }
+    }
+
+    fn lay_out(&mut self, root: &Element) {
+        self.tree.layout(
+            root,
+            200.0,
+            100.0,
+            &UiState::default(),
+            &mut gui::Motion::default(),
+            &mut self.text,
+        );
+    }
+
+    /// Lay `root` out, and check it against a cold layout of it.
+    fn step(&mut self, root: &Element) -> Look {
+        self.lay_out(root);
+        let live = look(self.tree.frame());
+        let cold = look(&gui::layout::layout(
+            root,
+            200.0,
+            100.0,
+            &UiState::default(),
+            &mut gui::Motion::default(),
+            &mut gui::text::TextSystem::new(),
+        ));
+        assert_eq!(live, cold, "the retained layout equals a cold one");
+        live
+    }
+
+    /// The allocations of laying `root` out.
+    fn allocations(&mut self, root: &Element) -> u64 {
+        let ((), heap) = gui::heap::measure(|| self.lay_out(root));
+        heap.map_or(u64::MAX, |h| h.allocations)
+    }
+}
+
+/// What a bound setter wrote on the node named `n`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    background: Option<Color>,
+    border: Option<Color>,
+    opacity: f32,
+    width: f32,
+}
+
+#[expect(clippy::panic, reason = "a node missing from the frame fails the test")]
+fn look(frame: &Frame) -> Look {
+    let Some(n) = frame.walk().find(|n| n.name == Some("n")) else {
+        panic!("the node is laid out");
+    };
+    Look {
+        background: n.look.background,
+        border: n.look.border_color,
+        opacity: n.look.opacity,
+        width: n.bounds(gui::inspect::OUTSIDE).width,
+    }
+}
+
+const RED: Color = Color::BLACK;
+const BLUE: Color = Color::WHITE;
+
+/// One closure type, `A`, of a colour that follows `on`.
+fn shade_a(on: Signal<bool>) -> impl Fn() -> Option<Color> + 'static {
+    move || Some(if on.get() { RED } else { BLUE })
+}
+
+/// Another closure type, `B`, of the same value type.
+fn shade_b(on: Signal<bool>) -> impl Fn() -> Option<Color> + 'static {
+    move || Some(if on.get() { BLUE } else { RED })
+}
+
+fn node() -> gui::Div {
+    div().named("n").height(10.0).width(10.0)
+}
+
+fn root(n: gui::Div) -> Element {
+    div().child(n).into_element()
+}
+
+/// Class 6: a node built again and again with the same setter given a
+/// closure, then a value, then a closure of another type, then the first
+/// type again: each step writes what the setter was given last, follows its
+/// signal, and equals a cold layout.
+#[test]
+fn class_6_one_setter_given_closure_value_closure_and_the_first_again() {
+    let on = Signal::new(true);
+    let mut r = Retained::new();
+    let a = r.step(&root(node().background(shade_a(on))));
+    assert_eq!(a.background, Some(RED));
+    let v = r.step(&root(node().background(Color::TRANSPARENT)));
+    assert_eq!(v.background, Some(Color::TRANSPARENT), "a value after a closure");
+    let b = r.step(&root(node().background(shade_b(on))));
+    assert_eq!(b.background, Some(BLUE), "another closure type");
+    on.set(false);
+    let b = r.step(&root(node().background(shade_b(on))));
+    assert_eq!(b.background, Some(RED), "it follows its signal");
+    let a = r.step(&root(node().background(shade_a(on))));
+    assert_eq!(a.background, Some(BLUE), "the first closure type again");
+    on.set(true);
+    let a = r.step(&root(node().background(shade_a(on))));
+    assert_eq!(a.background, Some(RED));
+    on.dispose();
+}
+
+/// Class 6, invariant 3: a node's cell is reused only for the same closure
+/// on the same setter. The same closure type moved to another setter of the
+/// same value type (`background` to `border_color`) mounts anew, as another
+/// closure type on the same setter does; a new closure of the same type on
+/// the same setter reuses the cell (one allocation fewer).
+#[test]
+fn class_6_a_cell_is_reused_only_for_the_same_closure_and_setter() {
+    assert!(gui::heap::thread().is_some(), "the counting allocator is installed");
+    let on = Signal::new(true);
+    let first = || root(node().background(shade_a(on)));
+    let cost = |next: &dyn Fn() -> Element| {
+        // The least of three: an arena's growth falls on one now and then.
+        (0..3)
+            .map(|_| {
+                let mut r = Retained::new();
+                r.lay_out(&first());
+                r.lay_out(&first());
+                let next = next();
+                r.allocations(&next)
+            })
+            .min()
+            .unwrap_or(u64::MAX)
+    };
+    let same = cost(&|| root(node().background(shade_a(on))));
+    let other_closure = cost(&|| root(node().background(shade_b(on))));
+    let other_setter = cost(&|| root(node().border_color(shade_a(on))));
+    assert!(
+        other_closure > same,
+        "another closure type mounts anew: {other_closure} against {same}"
+    );
+    assert_eq!(
+        other_setter, other_closure,
+        "the same closure type on another setter mounts anew, as another closure does"
+    );
+    let mut r = Retained::new();
+    r.step(&first());
+    let moved = r.step(&root(node().border_color(shade_a(on))));
+    assert_eq!((moved.background, moved.border), (None, Some(RED)));
+    on.dispose();
+}
+
+/// Class 6 with sources: a signal, a signal's map and a closure on the same
+/// setter in turn, and two setters swapped: every step equals a cold layout
+/// and follows its signal.
+#[test]
+fn class_6_sources_and_closures_mixed_and_swapped() {
+    let (on, alpha) = (Signal::new(true), Signal::new(0.5_f32));
+    let mut r = Retained::new();
+    let s = r.step(&root(node().opacity(alpha).background(on.map(|o| o.then_some(RED)))));
+    assert_eq!((s.opacity, s.background), (0.5, Some(RED)));
+    let s = r.step(&root(node().opacity(move || alpha.get()).background(shade_a(on))));
+    assert_eq!((s.opacity, s.background), (0.5, Some(RED)));
+    alpha.set(0.25);
+    on.set(false);
+    let s = r.step(&root(node().background(shade_a(on)).opacity(alpha)));
+    assert_eq!((s.opacity, s.background), (0.25, Some(BLUE)), "swapped");
+    let s = r.step(&root(
+        node()
+            .background(on.map(|o| o.then_some(RED)))
+            .opacity(move || alpha.get()),
+    ));
+    assert_eq!((s.opacity, s.background), (0.25, None));
+    on.set(true);
+    let s = r.step(&root(
+        node()
+            .background(on.map(|o| o.then_some(RED)))
+            .opacity(move || alpha.get()),
+    ));
+    assert_eq!(s.background, Some(RED));
+    on.dispose();
+    alpha.dispose();
+}
+
+/// A scenario of the one node `n`.
+fn scene(build: impl FnOnce() -> gui::Div + Clone + 'static, cold: bool) -> Result<Scenario, ScenarioError> {
+    let mut s = Scenario::measuring(move || div().child(build()).into_element(), 100, 100, 1.0)?;
+    s.check_cold(cold);
+    s.settle()?;
+    Ok(s)
+}
+
+fn width(s: &Scenario) -> f32 {
+    look(s.last()).width
+}
+
+/// Class 1: a bound closure panics part-way through a frame: its panic
+/// reaches the caller, the node keeps what the closure last gave, and once
+/// its signal changes again it gives again. Plain and cold.
+#[test]
+fn class_1_a_bound_closure_that_panics_keeps_its_last_write() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let w = Signal::new(20.0_f32);
+        let mut s = scene(
+            move || {
+                node().width(move || {
+                    let v = w.get();
+                    assert!(v >= 0.0, "a bound width panicked");
+                    v
+                })
+            },
+            cold,
+        )?;
+        assert_eq!(width(&s), 20.0);
+        s.act("bad width", || w.set(-1.0));
+        let out = catch_unwind(AssertUnwindSafe(|| s.settle()));
+        let Err(payload) = out else {
+            panic!("the bound closure's panic reaches the caller");
+        };
+        assert!(
+            text(&*payload).contains("a bound width panicked"),
+            "{}",
+            text(&*payload)
+        );
+        s.settle()?;
+        assert_eq!(width(&s), 20.0, "the node keeps the last width it was given");
+        s.act("good width", || w.set(30.0));
+        s.settle()?;
+        assert_eq!(width(&s), 30.0, "it gives again");
+        w.dispose();
+    }
+    Ok(())
+}
+
+/// Class 2: a bound closure writes a signal it does not read while it runs
+/// (re-entry from a setter's read into the engine). Pinned as today: a
+/// binding's tracker is not a render, so the write lands, once, with no
+/// fault; the cold check names it ("a cold frame wrote live state"). The
+/// node goes on following its own signal after either. Plain and cold.
+#[test]
+fn class_2_a_bound_closure_that_writes_a_signal() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (w, other, write) = (Signal::new(20.0_f32), Signal::new(0_u32), Signal::new(false));
+        let mut s = scene(
+            move || {
+                node().width(move || {
+                    if write.get() {
+                        other.set(other.get_untracked() + 1);
+                    }
+                    w.get()
+                })
+            },
+            cold,
+        )?;
+        s.act("write in a bound read", || write.set(true));
+        if cold {
+            // The cold check names the misuse.
+            let out = catch_unwind(AssertUnwindSafe(|| s.settle()));
+            let Err(payload) = out else {
+                panic!("the cold check names a write inside a bound read");
+            };
+            assert!(
+                text(&*payload).contains("a cold frame wrote live state"),
+                "{}",
+                text(&*payload)
+            );
+        } else {
+            s.settle()?;
+            assert_eq!(other.get_untracked(), 1, "the write landed, once");
+            assert_eq!(width(&s), 20.0);
+        }
+        s.act("stop writing", || write.set(false));
+        s.act("new width", || w.set(40.0));
+        s.settle()?;
+        assert_eq!(width(&s), 40.0);
+        w.dispose();
+        other.dispose();
+        write.dispose();
+    }
+    Ok(())
+}
+
+/// Class 3: what owns the signal a bound closure reads is disposed while the
+/// node is laid out again (its closure rebound to a new one of the same type
+/// that reads it): the read gets the disposed-handle fault, and the engine
+/// lays the node out again once it is given a live signal. Plain and cold.
+#[test]
+fn class_3_a_bound_closure_whose_signal_is_disposed_mid_rebind() {
+    let mut r = Retained::new();
+    let owner = Scope::new();
+    let gone = owner.run(|| Signal::new(true));
+    r.step(&root(node().background(shade_a(gone))));
+    let next = root(node().background(shade_a(gone)));
+    owner.dispose();
+    let out = catch_unwind(AssertUnwindSafe(|| r.lay_out(&next)));
+    let Err(payload) = out else {
+        panic!("a read of a disposed signal is refused");
+    };
+    assert!(text(&*payload).contains("disposed"), "{}", text(&*payload));
+    let live = Signal::new(false);
+    let s = r.step(&root(node().background(shade_a(live))));
+    assert_eq!(s.background, Some(BLUE), "the engine lays it out again");
+    live.dispose();
+}
+
+// ── Batch 1c: the gate ────────────────────────────────────────────────────
+
+/// A scenario of one clickable node built by `node` under `owner`.
+fn clicked(owner: Scope, node: impl Fn() -> gui::Div + Clone + 'static, cold: bool) -> Result<Scenario, ScenarioError> {
+    let mut s = Scenario::measuring(
+        move || owner.run(|| div().child(node().named("n").width(40.0).height(40.0)).into_element()),
+        100,
+        100,
+        1.0,
+    )?;
+    s.check_cold(cold);
+    s.settle()?;
+    Ok(s)
+}
+
+/// Class 1: of three handlers of one click the middle one panics: the first
+/// and the third run, the panic reaches the caller, and the next click
+/// reaches all three again. Plain and cold.
+#[test]
+fn class_1_a_handler_that_panics_leaves_the_others_and_the_next_click() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (heard, fail) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(true)));
+        let (h1, h2, h3, f) = (
+            Rc::clone(&heard),
+            Rc::clone(&heard),
+            Rc::clone(&heard),
+            Rc::clone(&fail),
+        );
+        let owner = Scope::new();
+        let mut s = clicked(
+            owner,
+            move || {
+                let (h1, h2, h3, f) = (Rc::clone(&h1), Rc::clone(&h2), Rc::clone(&h3), Rc::clone(&f));
+                div()
+                    .on_click(move |_| h1.borrow_mut().push(1))
+                    .on_click(move |_| {
+                        h2.borrow_mut().push(2);
+                        assert!(!f.get(), "a handler panicked");
+                    })
+                    .on_click(move |_| h3.borrow_mut().push(3))
+            },
+            cold,
+        )?;
+        let out = catch_unwind(AssertUnwindSafe(|| s.click(20.0, 20.0)));
+        let Err(payload) = out else {
+            panic!("the handler's panic reaches the caller");
+        };
+        assert!(text(&*payload).contains("a handler panicked"), "{}", text(&*payload));
+        assert_eq!(*heard.borrow(), vec![1, 2, 3], "the handlers after it ran");
+        fail.set(false);
+        heard.borrow_mut().clear();
+        s.click(20.0, 20.0);
+        assert_eq!(*heard.borrow(), vec![1, 2, 3], "the next click reaches all three");
+        owner.dispose();
+    }
+    Ok(())
+}
+
+/// Class 2: a handler writes a signal an effect reads, and calls back into
+/// the gate (`call_out`) inside its own run: the nested call answers, and
+/// the effect runs once the handler is done. Plain and cold.
+#[test]
+fn class_2_a_handler_writes_and_reaches_the_gate_again() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (count, seen, nested) = (Signal::new(0_u32), Rc::new(Cell::new(0_u32)), Rc::new(Cell::new(None)));
+        let owner = Scope::new();
+        let s2 = Rc::clone(&seen);
+        owner.run(|| {
+            Effect::new(move || s2.set(count.get()));
+        });
+        let n = Rc::clone(&nested);
+        let mut s = clicked(
+            owner,
+            move || {
+                let n = Rc::clone(&n);
+                div().on_click(move |_| {
+                    count.set(count.get_untracked() + 1);
+                    n.set(gui::engine::call_out(gui::engine::Site::Click, || {
+                        count.get_untracked() * 10
+                    }));
+                })
+            },
+            cold,
+        )?;
+        s.click(20.0, 20.0);
+        s.settle()?;
+        assert_eq!(nested.get(), Some(10), "the nested call through the gate answered");
+        assert_eq!(seen.get(), 1, "the effect ran for the handler's write");
+        s.click(20.0, 20.0);
+        assert_eq!((nested.get(), seen.get()), (Some(20), 2));
+        owner.dispose();
+    }
+    Ok(())
+}
+
+/// Classes 3 and 19: a handler, while it runs, disposes the scope that owns
+/// a signal it read and hides its own node (the `show` that mounts it
+/// unmounts it, and that instance's scope with it): the rest of its run goes
+/// on, the node is gone at the next frame, and a later click there (a stray
+/// call into what was disposed) runs nothing. The gate's hold of a disposed
+/// handler owner itself is 1d's (`element.rs`), held by `dispatch_kinds`.
+/// Plain and cold.
+#[test]
+fn class_3_19_a_handler_disposes_what_it_reads_and_its_own_node() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (runs, after) = (Rc::new(Cell::new(0_u32)), Rc::new(Cell::new(0_u32)));
+        let (owner, shown) = (Scope::new(), Signal::new(true));
+        let read = owner.run(|| Signal::new(5_u32));
+        let (r, a) = (Rc::clone(&runs), Rc::clone(&after));
+        let mut s = clicked(
+            Scope::new(),
+            move || {
+                let (r, a) = (Rc::clone(&r), Rc::clone(&a));
+                div().child(gui::component::show(
+                    move || shown.get(),
+                    move || {
+                        let (r, a) = (Rc::clone(&r), Rc::clone(&a));
+                        div().named("hit").width(40.0).height(40.0).on_click(move |_| {
+                            r.set(r.get() + read.get_untracked());
+                            owner.dispose();
+                            shown.set(false);
+                            a.set(a.get() + 1);
+                        })
+                    },
+                ))
+            },
+            cold,
+        )?;
+        s.click(20.0, 20.0);
+        s.settle()?;
+        assert_eq!((runs.get(), after.get()), (5, 1), "the run went on past the disposals");
+        assert!(!owner.is_alive() && !read.is_alive());
+        assert!(s.last().walk().all(|n| n.name != Some("hit")), "the node is gone");
+        s.click(20.0, 20.0);
+        s.settle()?;
+        assert_eq!((runs.get(), after.get()), (5, 1), "nothing runs for a click there");
+        shown.dispose();
+    }
+    Ok(())
 }

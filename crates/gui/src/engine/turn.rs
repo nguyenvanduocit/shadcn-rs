@@ -96,7 +96,16 @@ pub(crate) fn turn<R>(window: &Rc<FocusRoot>, work: impl FnOnce(&Turn) -> R) -> 
         return None;
     }
     let _window = crate::focus::enter_window(window, &Entering(()));
-    dispatch(|| work(&Turn(())))
+    // The dispatch is compiled once (GUI-MONO, D264 form D): `out` stays
+    // `None` when `work` panics.
+    let mut work = Some(work);
+    let mut out = None;
+    dispatch(&mut || {
+        if let Some(work) = work.take() {
+            out = Some(work(&Turn(())));
+        }
+    });
+    out
 }
 
 /// [`turn`], its own first panic handed back rather than raised: a
@@ -134,15 +143,23 @@ pub(crate) fn in_turn<R>(work: impl FnOnce(&Turn) -> R) -> Option<R> {
     if dispatching() || super::forking() {
         return Some(work(&Turn(())));
     }
-    thread_turn(|| work(&Turn(())))
+    let mut work = Some(work);
+    let mut out = None;
+    thread_turn(&mut || {
+        if let Some(work) = work.take() {
+            out = Some(work(&Turn(())));
+        }
+    });
+    out
 }
 
 /// A turn of the thread's own window ([`in_turn`]): it is pushed on the
 /// window stack as any window is, so a turn of another window inside it
-/// pops back to it, and it makes no window's signals.
-fn thread_turn<R>(work: impl FnOnce() -> R) -> Option<R> {
+/// pops back to it, and it makes no window's signals. Whether `work` ran to
+/// its end is in what it wrote.
+fn thread_turn(work: &mut dyn FnMut()) {
     let _thread = crate::focus::enter_thread(&Entering(()));
-    dispatch(work)
+    dispatch(work);
 }
 
 /// The turn under way when it was taken ([`Self::now`]), held without
@@ -176,23 +193,19 @@ pub(crate) fn dispatching() -> bool {
     TELLING.try_with(|t| t.borrow().is_some()).unwrap_or(false)
 }
 
-/// One dispatch: see [`turn`], which alone opens one.
-fn dispatch<R>(work: impl FnOnce() -> R) -> Option<R> {
+/// One dispatch: see [`turn`], which alone opens one. Compiled once: what
+/// `work` answered is in what it wrote.
+fn dispatch(work: &mut dyn FnMut()) {
     if dispatching() {
         // Part of the outer one: whatever unwinds is one more panic of it.
-        return match attempt(work) {
-            Ok(out) => Some(out),
-            Err(failed) => {
-                failed.report();
-                None
-            }
-        };
+        if let Err(failed) = attempt(work) {
+            failed.report();
+        }
+        return;
     }
-    let (out, first) = dispatch_own(work);
-    if let Some(p) = first {
+    if let Some(p) = dispatch_erased(work) {
         resume_unwind(p.payload);
     }
-    out
 }
 
 /// [`dispatch`], its first panic handed back: at the top, the turn's;
@@ -566,13 +579,28 @@ pub fn call_out<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
 /// [`call_out`] for user code owned by `owner` (ADR-0036): the gate asks
 /// that owner as the code would run, and holds it ([`hold`]) instead.
 pub(crate) fn call_out_of<R>(site: Site, owner: Option<crate::reactive::OwnerId>, f: impl FnOnce() -> R) -> Option<R> {
+    // A shell over the gate compiled once (GUI-MONO, D264 form D): `out`
+    // stays `None` when `f` is not run or panics.
+    let mut f = Some(f);
+    let mut out = None;
+    called_out(site, owner, &mut || {
+        if let Some(f) = f.take() {
+            out = Some(f());
+        }
+    });
+    out
+}
+
+/// [`call_out_of`], compiled once.
+#[inline(never)]
+fn called_out(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn FnMut()) {
     if super::forking() || hold(site, owner).is_some() {
-        return None;
+        return;
     }
     // A callback entered synchronously during construction is its own read context.
     #[cfg(debug_assertions)]
-    let f = || crate::reactive::outside_body(f);
-    reach_owned(site, owner, f)
+    let f = &mut || crate::reactive::outside_body(&mut *f);
+    reach_erased(site, owner, f);
 }
 
 /// The gate for user code the reactive runtime runs of its own (an
@@ -589,27 +617,42 @@ pub(crate) fn reach<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
 }
 
 fn reach_owned<R>(site: Site, owner: Option<crate::reactive::OwnerId>, f: impl FnOnce() -> R) -> Option<R> {
-    let _context = crate::field::context(site, owner, None);
-    // User code runs: no check opens inside it (ADR-0035, D4).
-    let f = move || super::lend(f);
-    if !dispatching() {
-        if super::forking() {
-            return Some(f());
+    let mut f = Some(f);
+    let mut out = None;
+    reach_erased(site, owner, &mut || {
+        if let Some(f) = f.take() {
+            out = Some(f());
         }
-        return in_turn(|_| reached(f)).flatten();
-    }
-    reached(f)
+    });
+    out
 }
 
-/// Run `f`, user code inside a turn: its panic to the arbiter and `None`.
-fn reached<R>(f: impl FnOnce() -> R) -> Option<R> {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(r) => Some(r),
-        Err(p) => {
-            raise(p);
-            contained(crate::reactive::flush_unbatched);
-            None
+/// [`reach_owned`], compiled once: whether `f` ran to its end is in what
+/// it wrote.
+#[inline(never)]
+fn reach_erased(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn FnMut()) {
+    let _context = crate::field::context(site, owner, None);
+    // User code runs: no check opens inside it (ADR-0035, D4).
+    let mut f = || super::lend(&mut *f);
+    if !dispatching() {
+        if super::forking() {
+            f();
+            return;
         }
+        // `in_turn` of it: no turn runs and no fork, so a turn of the
+        // thread's own window.
+        thread_turn(&mut || reached(&mut f));
+        return;
+    }
+    reached(&mut f);
+}
+
+/// Run `f`, user code inside a turn: its panic to the arbiter, and whether
+/// it ran to its end in what it wrote.
+fn reached(f: &mut dyn FnMut()) {
+    if let Err(p) = catch_unwind(AssertUnwindSafe(f)) {
+        raise(p);
+        contained(crate::reactive::flush_unbatched);
     }
 }
 
@@ -790,7 +833,15 @@ pub(crate) fn go_on(p: Payload) -> ! {
 
 /// Run `f`, its panic given back to act on before it is reported.
 pub(crate) fn attempt<R>(f: impl FnOnce() -> R) -> Result<R, Failed> {
-    catch_unwind(AssertUnwindSafe(f)).map_err(|p| Failed(ToldPanic::capture(p)))
+    // Its panic path is compiled once (GUI-MONO, D269 hot/cold split).
+    catch_unwind(AssertUnwindSafe(f)).map_err(failed)
+}
+
+/// What [`attempt`] gives back of panic `p`.
+#[cold]
+#[inline(never)]
+fn failed(p: Payload) -> Failed {
+    Failed(ToldPanic::capture(p))
 }
 
 /// Run `f`, a teardown that goes on whatever: inside a turn, its panic
@@ -799,13 +850,20 @@ pub(crate) fn contained<R>(f: impl FnOnce() -> R) -> Option<R> {
     match catch_unwind(AssertUnwindSafe(f)) {
         Ok(r) => Some(r),
         Err(p) => {
-            if dispatching() {
-                raise(p);
-            } else {
-                drop_quietly(p);
-            }
+            uncontained(p);
             None
         }
+    }
+}
+
+/// [`contained`]'s panic `p`, compiled once.
+#[cold]
+#[inline(never)]
+fn uncontained(p: Payload) {
+    if dispatching() {
+        raise(p);
+    } else {
+        drop_quietly(p);
     }
 }
 
@@ -882,7 +940,14 @@ impl Here {
             // The thread's own: its turn, or, inside another window's
             // code, the thread's own entered on the window stack.
             if !dispatching() && !super::forking() {
-                return thread_turn(|| reach(site, f)).flatten();
+                let mut f = Some(f);
+                let mut out = None;
+                thread_turn(&mut || {
+                    if let Some(f) = f.take() {
+                        out = reach(site, f);
+                    }
+                });
+                return out;
             }
             let _thread = (!crate::focus::in_thread_window()).then(|| crate::focus::enter_thread(&Entering(())));
             return reach(site, f);
@@ -1097,9 +1162,15 @@ pub(crate) fn commit<R>(_turn: &Turn, f: impl FnOnce(&Commit) -> R) -> R {
             COMMITTING.try_with(|c| c.set(c.get().saturating_sub(1))).ok();
         }
     }
-    crate::reactive::batch(|| {
+    /// The step counted; not generic over `f`, so the closure it hands the
+    /// piece is one type (GUI-MONO, D269).
+    #[inline]
+    fn step() -> Step {
         COMMITTING.with(|c| c.set(c.get().saturating_add(1)));
-        let _step = Step;
+        Step
+    }
+    crate::reactive::batch(|| {
+        let _step = step();
         f(&Commit(()))
     })
 }

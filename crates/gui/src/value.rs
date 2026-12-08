@@ -40,7 +40,7 @@ pub mod source;
 #[cfg(test)]
 pub(crate) mod rebind_panic_tests;
 
-use source::{Closure, Read, Via};
+use source::{Closure, Read, Via, Wait, Watch};
 pub use source::{Group, Grouped, Mapped, Toggle};
 
 /// What a setter was given: a value, or a closure that gives one.
@@ -95,7 +95,7 @@ where
     W: Fn(&mut Style, R::Out) + Copy + 'static,
 {
     if keep {
-        Setting(Given::Bound(Rc::new(BoundWrite::new(read, write))))
+        Setting(Given::Bound(Rc::new(Pair::new(read, write))))
     } else {
         Setting(Given::Fixed(read.get()))
     }
@@ -920,11 +920,12 @@ enum Run {
 ///
 /// Where the types go: a setter keeps the type of what it was given and
 /// the setter's write `W` up to [`IntoValue::into_setting`], which makes the
-/// [`BoundWrite`] and erases it here, once per definition. A mount
-/// ([`Bound::mount`]) makes a [`Mount`] typed by the same read and write,
-/// erased once more behind [`Mounted`]: reading, comparing what it gave
-/// with what that mount last gave, and writing it are static calls inside
-/// one dynamic one, with no downcast.
+/// [`Pair`] and erases it here, once per definition. A mount
+/// ([`Bound::mount`]) makes a [`Mount`] typed by the value alone, erased
+/// once more behind [`Mounted`]: comparing what it gave with what that
+/// mount last gave is compiled once per value type, and reading and
+/// writing are one-line calls into the pair (GUI-MONO, D264 form P), with
+/// no downcast but to rebind.
 pub(crate) trait Bound: Any {
     /// Evaluate under a shared tracker's read and capture a fixed write.
     fn resolve(&self) -> Rc<dyn Captured>;
@@ -984,35 +985,36 @@ pub(crate) trait Mounted {
 }
 
 /// What a bound setter reads, `R`, and the setter's write `W` of what it
-/// gives.
-struct BoundWrite<R, W> {
+/// gives, in one allocation (GUI-MONO, D264 form P). Its code per closure
+/// and setter is the one-line methods of [`Bound`], [`BoundOf`] and
+/// [`Watch`]; everything with state is its [`Mount`]'s, per value type.
+struct Pair<R, W> {
     read: R,
     write: W,
 }
 
-impl<R: Read, W> BoundWrite<R, W> {
+impl<R: Read, W> Pair<R, W> {
     const fn new(read: R, write: W) -> Self {
         Self { read, write }
     }
 }
 
-impl<R, W> Bound for BoundWrite<R, W>
+impl<R, W> Bound for Pair<R, W>
 where
     R: Read,
     R::Out: Clone + PartialEq + 'static,
     W: Fn(&mut Style, R::Out) + Copy + 'static,
 {
     fn resolve(&self) -> Rc<dyn Captured> {
-        let value = crate::reactive::bind_getter(|| self.read.get());
+        let value = {
+            let _getting = crate::reactive::BindGetting::enter();
+            self.read.get()
+        };
         Rc::new(CapturedValue(value, self.write))
     }
 
     fn mount(self: Rc<Self>) -> Box<dyn Mounted> {
-        Box::new(Mount {
-            def: self,
-            last: None,
-            wait: None,
-        })
+        mount::<R::Out>(self)
     }
 
     fn apply(&self, style: &mut Style) {
@@ -1020,42 +1022,93 @@ where
     }
 }
 
-/// [`Mounted`] for a [`BoundWrite`]: the typed comparison cell, and a
-/// source's registration.
-struct Mount<R: Read, W> {
-    def: Rc<BoundWrite<R, W>>,
-    last: Option<R::Out>,
-    wait: Option<source::Wait>,
+/// A bound setter's definition as its [`Mount`] sees it: generic over the
+/// value it gives alone, whatever the closure and setter.
+trait BoundOf<T>: Watch {
+    /// [`Read::peek`].
+    fn peek(&self, solo: bool) -> T;
+    /// The setter's write of `value`.
+    fn write(&self, style: &mut Style, value: T);
+    /// `def` as a definition of this one's own type (the same closure, or
+    /// source, and the same setter); `None` for any other (invariant 3:
+    /// never by the value type alone).
+    fn retarget(&self, def: &Rc<dyn Bound>) -> Option<Rc<dyn BoundOf<T>>>;
 }
 
-impl<R, W> Mounted for Mount<R, W>
+impl<R, W> Watch for Pair<R, W>
+where
+    R: Read,
+{
+    fn tracked(&self) -> bool {
+        R::TRACKED
+    }
+
+    fn watch(&self, mark: &crate::reactive::Mark, wait: &mut Option<Wait>) {
+        self.read.watch(mark, wait);
+    }
+}
+
+impl<R, W> BoundOf<R::Out> for Pair<R, W>
 where
     R: Read,
     R::Out: Clone + PartialEq + 'static,
     W: Fn(&mut Style, R::Out) + Copy + 'static,
 {
+    fn peek(&self, solo: bool) -> R::Out {
+        self.read.peek(solo)
+    }
+
+    fn write(&self, style: &mut Style, value: R::Out) {
+        (self.write)(style, value);
+    }
+
+    fn retarget(&self, def: &Rc<dyn Bound>) -> Option<Rc<dyn BoundOf<R::Out>>> {
+        let any: Rc<dyn Any> = Rc::<dyn Bound>::clone(def);
+        let def: Rc<dyn BoundOf<R::Out>> = any.downcast::<Self>().ok()?;
+        Some(def)
+    }
+}
+
+/// A new mount of `def`, empty until its first run.
+fn mount<T: Clone + PartialEq + 'static>(def: Rc<dyn BoundOf<T>>) -> Box<dyn Mounted> {
+    Box::new(Mount {
+        def,
+        last: None,
+        wait: None,
+    })
+}
+
+/// [`Mounted`] for a [`Pair`]: the typed comparison cell, and a source's
+/// registration.
+struct Mount<T> {
+    def: Rc<dyn BoundOf<T>>,
+    last: Option<T>,
+    wait: Option<Wait>,
+}
+
+impl<T: Clone + PartialEq + 'static> Mounted for Mount<T> {
     fn is(&self, def: &Rc<dyn Bound>) -> bool {
         std::ptr::addr_eq(Rc::as_ptr(&self.def), Rc::as_ptr(def))
     }
 
     fn rebind(&mut self, def: &Rc<dyn Bound>) -> bool {
-        let any: Rc<dyn Any> = Rc::<dyn Bound>::clone(def);
-        match any.downcast::<BoundWrite<R, W>>() {
-            Ok(def) => {
+        match self.def.retarget(def) {
+            Some(def) => {
                 self.last = None;
                 self.def = def;
                 true
             }
-            Err(_) => false,
+            None => false,
         }
     }
 
     fn tracked(&self) -> bool {
-        R::TRACKED || self.wait.as_ref().is_some_and(|w| w.is_solo())
+        self.def.tracked() || self.wait.as_ref().is_some_and(|w| w.is_solo())
     }
 
     fn prepare(&mut self, mark: &crate::reactive::Mark) {
-        source::watch(&self.def.read, mark, &mut self.wait);
+        let read: &dyn Watch = &*self.def;
+        source::watch(read, mark, &mut self.wait);
     }
 
     fn due(&self) -> bool {
@@ -1064,7 +1117,7 @@ where
 
     fn eval(&mut self) -> bool {
         let solo = self.wait.as_ref().is_some_and(|w| w.is_solo());
-        let v = self.def.read.peek(solo);
+        let v = self.def.peek(solo);
         if self.last.as_ref() == Some(&v) {
             return false;
         }
@@ -1075,7 +1128,7 @@ where
     fn write(&self, style: &mut Style) -> bool {
         match &self.last {
             Some(v) => {
-                (self.def.write)(style, v.clone());
+                self.def.write(style, v.clone());
                 true
             }
             None => false,
@@ -1267,9 +1320,7 @@ impl Preset {
         let ops = bindings.0.unwrap_or_default();
         let fields = Fields(ops.iter().fold(0, |bits, op| bits | op.fields.0));
         let read = source::PresetRead::new(ops);
-        let bound = Rc::new(BoundWrite::new(read.clone(), |s: &mut Style, writes: Writes| {
-            writes.apply(s)
-        }));
+        let bound = Rc::new(Pair::new(read.clone(), |s: &mut Style, writes: Writes| writes.apply(s)));
         Self(Rc::new(PresetDef {
             fields,
             bound,
@@ -1421,7 +1472,20 @@ pub(crate) fn set<T, M, W>(
     T: Clone + PartialEq + 'static,
     W: Fn(&mut Style, T) + Copy + 'static,
 {
-    match value.into_setting(write, bindings.is_some()).0 {
+    // A shell (GUI-MONO, D264): what it was given is per caller; what is
+    // done with it is per setter ([`set_given`]) and, bound, compiled once
+    // ([`set_bound`]).
+    let given = value.into_setting(write, bindings.is_some()).0;
+    set_given(style, bindings, fields, given, write);
+}
+
+/// [`set`] of what the setter was given, per setter.
+fn set_given<T, W>(style: &mut Style, bindings: Option<&mut Bindings>, fields: Fields, given: Given<T>, write: W)
+where
+    T: Clone + 'static,
+    W: Fn(&mut Style, T) + Copy + 'static,
+{
+    match given {
         Given::Fixed(v) => {
             // Cloned only when a binding keeps a replay of it too (a
             // spilled list would allocate one for nothing).
@@ -1430,11 +1494,16 @@ pub(crate) fn set<T, M, W>(
             }
             write(style, v);
         }
-        Given::Bound(def) => match bindings {
-            Some(b) => b.bound(fields, def),
-            // Not made: `into_setting` without `keep` gives a value.
-            None => def.apply(style),
-        },
+        Given::Bound(def) => set_bound(style, bindings, fields, def),
+    }
+}
+
+/// [`set`] of a bound setter.
+fn set_bound(style: &mut Style, bindings: Option<&mut Bindings>, fields: Fields, def: Rc<dyn Bound>) {
+    match bindings {
+        Some(b) => b.bound(fields, def),
+        // Not made: `into_setting` without `keep` gives a value.
+        None => def.apply(style),
     }
 }
 

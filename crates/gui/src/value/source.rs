@@ -1104,10 +1104,20 @@ pub(crate) fn due(tracked: bool, wait: Option<&Wait>) -> bool {
     !tracked && wait.is_none_or(|w| w.woken())
 }
 
+/// What a mount registers through: a bound setter's definition, whatever
+/// it reads (GUI-MONO, D264 form P: one dynamic call, so [`watch`] is
+/// compiled once, not once per closure and setter).
+pub(crate) trait Watch {
+    /// Whether it runs under a tracker of the mount's own ([`Read::TRACKED`]).
+    fn tracked(&self) -> bool;
+    /// [`Read::watch`].
+    fn watch(&self, mark: &Mark, wait: &mut Option<Wait>);
+}
+
 /// A mount of a source is about to run: registered with what it reads
 /// (not in a cold build), and its wake taken.
-pub(crate) fn watch<R: Read>(read: &R, mark: &Mark, wait: &mut Option<Wait>) {
-    if R::TRACKED {
+pub(crate) fn watch(read: &dyn Watch, mark: &Mark, wait: &mut Option<Wait>) {
+    if read.tracked() {
         return;
     }
     if cold() {

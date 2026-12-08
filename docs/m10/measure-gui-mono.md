@@ -197,3 +197,55 @@ runtime's borrow (`register`'s `?` inside `runtime::with`), so a capture whose `
 `RefCell already borrowed` panic. Now `register` and `runtime::push_cleanup` drop a refused cleanup after the
 borrow ends. Pinned by `mono_erasure.rs` `claim_9_*` (write and read on drop). Both tests went red when only
 `register` was reverted to HEAD, and green once it was restored.
+
+## Batches 1b and 1c (2026-12-09, task GUI-MONO-1B)
+
+1b: a bound setter is one `Rc<Pair<R, W>>`; its per-(closure, setter) code is the one-liners of `Bound`
+(`resolve`, `mount`, `apply`), `BoundOf<T>` (`peek`, `write`, `retarget`) and `source::Watch` (`tracked`,
+`watch`). `Mount<T>` (eval, rebind, write, snapshot, is, due, tracked, prepare) is per value type; `set` is a
+shell over a per-setter `set_given` and a non-generic `set_bound`; `source::watch` is non-generic over
+`&dyn Watch`; `resolve` enters `BindGetting` as a guard (the closure form `bind_getter` is test-only now).
+`rebind` matches only the same `Pair<R, W>` (`retarget` downcasts to `Self`), so invariant 3 holds.
+1c: `call_out_of`, `reach_owned`, `in_turn` and `turn` are out-slot shells over `called_out`/`reach_erased`
+(`#[inline(never)]`, `&mut dyn FnMut()`), `thread_turn`, `dispatch` (now reusing `dispatch_erased`) and
+`reached` are non-generic; `attempt` and `contained` keep their generic catch and move their panic paths to
+`#[cold] #[inline(never)]` `failed`/`uncontained` (D269 split, not dyn).
+
+Before and after are the same tree apart from these files (`value.rs`, `value/source.rs`, `engine/turn.rs`,
+`reactive/runtime.rs`, `reactive/mod.rs`); other agents' chatcn edits were dirty in both. Load 4 to 7, swap
+2.8 to 2.9 of 4 GB. Stats in `/Volumes/Build/shadcn-rs/agents/GUI-MONO-1B/mono-{before,after-1b1c}/`.
+
+### Compile (mono stats, same command)
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before (1a-prime tree) | 94,354 | 2,396,032 | 34,043,227 |
+| after 1b + 1c | 94,342 | 2,039,082 (0.851x) | 29,191,511 (0.857x, -14.3%) |
+| against phase 1 (41,516,807; 2,851,775) | | 0.715x | 0.703x (-29.7%) |
+
+Largest falls: `Mount<R,W>` eval/rebind/write/snapshot -1.46M, `value::set` -0.51M, `turn::dispatch` -0.39M,
+`source::watch` -0.27M, `catch_unwind` -0.19M, `map_err` -0.18M, `bind_getter` -0.18M, `reach_owned` -0.17M.
+New per-pair one-liners add about +0.7M (`retarget` 0.21M, `resolve` 0.17M, `apply` 0.09M, `write` 0.06M,
+the rest about 0.05M each). Batch 1's target (<= 29.0M, instantiations <= 2.0M) is 0.19M and 39k short before 1d.
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 after a warm-up; after taken twice)
+
+| case | instr before | after (run 1 / run 2) | delta |
+|---|---|---|---|
+| read | 846,776,648 | 846,102,483 / 846,080,316 | -0.08% |
+| recompute | 352,680,921 | 353,190,562 / 353,188,351 | +0.14% |
+| dispatch | 511,711,807 | 511,257,374 / 511,277,840 | -0.09% |
+| rebuild | 99,687,831 | 99,862,296 / 100,151,613 | +0.18% / +0.47% |
+
+Counts identical in every case (setups, unmounts, bindings, alloc, frame_alloc). Rebuild `bytes` 19,774,164 ->
+19,814,172: +40,008 = 5,000 mounts x 8 bytes (`Mount<T>` holds a fat `Rc<dyn BoundOf<T>>` in place of a thin
+`Rc<BoundWrite<R, W>>`) plus the 8 bytes of run-to-run jitter seen before.
+
+### Tests
+
+`mono_erasure.rs` adds classes 1, 2, 3 and 6 for bound setters and 1, 2, 3/19 for the gate, plain and cold;
+`bound_setters_seeded.rs` (new, 64 seeds x 40 steps) judges every build and signal toggle against a cold
+layout and a model. Broken variants, each run and reverted: `Mount::eval` clearing `last` before the read (class
+1 bound went red); `rebind` reusing the cell for any definition (the three class 6 tests and the generator, seed
+0 step 11, went red; the allocation test read 2 against 2); `reached` dropping the panic instead of raising it
+(class 1 gate went red). `dispatch_kinds` passes plain and cold.
