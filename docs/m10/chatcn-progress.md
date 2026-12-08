@@ -1,7 +1,7 @@
 # chatcn progress
 
 Order: F, then batches in chatcn-batches.tsv order, at most 3 CHATCN tasks active (D184). Brief for all batches:
-[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 + 9 + 8 + 10 + 18 + 26 + 19 + 19 = 428 of 847 (plus the 3 primitives;
+[chatcn-batch-brief.md](chatcn-batch-brief.md). Elements committed: 3 + 14 + 9 + 19 + 16 + 29 + 19 + 10 + 15 + 17 + 8 + 7 + 8 + 17 + 19 + 20 + 19 + 14 + 20 + 9 + 27 + 9 + 8 + 10 + 18 + 26 + 19 + 19 + 10 + 21 + 12 + 18 + 18 + 18 = 525 of 847 (plus the 3 primitives;
 thinking-indicator counted once).
 
 | Task | Elements | Status | Commit |
@@ -34,6 +34,12 @@ thinking-indicator counted once).
 | CHATCN-B26 | Settings (26) | done (D252 coder, verifier wired and tested) | 2561ef84, 6d845da7 |
 | CHATCN-B27 | Shell (19) | done (D252 coder; verifier fixed menu item labels) | 25938263, 6d845da7 |
 | CHATCN-B32 | Voice (19) | done (D252 coder; audio via an app host) | d4d69a71, 6d845da7 |
+| CHATCN-B25 | Collaboration (10) | done (D252 coder; group-2 build, Codex review fixes, 215 clippy fixes) | e2cc464c |
+| CHATCN-B28 | Billing (21) | done (D252 coder; group-2 build) | ea29565c |
+| CHATCN-B29 | Marketing (12) | done (D252 coder; group-2 build) | c03bfe5b |
+| CHATCN-B30 | Apps SDK 1 (18) | done (D252 coder; group-2 build, committed with B31) | 9e333201 |
+| CHATCN-B31 | Apps SDK 2 (18) | done (D252 coder; group-2 build) | 9e333201 |
+| CHATCN-B33 | Voice 2 (18) | done (D252 coder; group-2 build; 155 scenarios pass plain and cold) | d2ecd94d |
 
 CHATCN-UNWORKAROUND done (1 round, D223): the GUI-SHOW-DEDUP workarounds are gone from agents, code, research and
 workspace; four were kept with reasons, and the `Latest` sweep (about 55 files) and the runs/repo_map leftovers are filed.
