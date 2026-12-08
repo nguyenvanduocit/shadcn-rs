@@ -11,6 +11,7 @@
 
 pub mod agents;
 pub mod app_builder;
+pub mod apps_sdk;
 pub mod billing;
 pub mod chat_layouts;
 pub mod code;
@@ -188,6 +189,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Marketing",
         pages: marketing::PAGES,
+    },
+    Category {
+        title: "Apps SDK",
+        pages: apps_sdk::PAGES,
     },
 ];
 

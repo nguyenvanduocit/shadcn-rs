@@ -12,6 +12,8 @@ mod support;
 
 mod agents;
 mod app_builder;
+mod apps_sdk;
+mod apps_sdk_batch31;
 mod billing;
 mod chat_layouts;
 mod code;
