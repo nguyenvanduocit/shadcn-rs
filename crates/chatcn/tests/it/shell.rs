@@ -35,6 +35,24 @@ fn chat_sidebar_scenario() {
     assert!(!shows(&s, "Shipping notes"));
 }
 
+/// A NaN minimum width is no bound: the expanded sidebar lays out instead of panicking in `f32::clamp`.
+#[test]
+fn chat_sidebar_nan_min_width_lays_out() {
+    let mut s = mount(|| {
+        chat_sidebar(
+            ChatSidebarProps::default()
+                .min_width(f32::NAN)
+                .threads(vec![ChatThread {
+                    id: "shipping".into(),
+                    title: "Shipping notes".into(),
+                    ..Default::default()
+                }]),
+        )
+    });
+    step(&mut s, 16);
+    assert!(shows(&s, "Shipping notes"));
+}
+
 #[test]
 fn thread_list_scenario() {
     let mut s = mount(|| {

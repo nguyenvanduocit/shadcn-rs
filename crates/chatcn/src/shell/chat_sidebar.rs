@@ -132,7 +132,9 @@ pub fn chat_sidebar(props: ChatSidebarProps) -> Element {
         let pending = Signal::new(Vec::<(String, TimerId)>::new());
         let (min_width, max_width) = (props.min_width.clone(), props.max_width.clone());
         let bounds = Computed::new(move || {
+            // A NaN bound would make `clamp` panic; a bound that is not a number is no bound.
             let min = read(&min_width);
+            let min = if min.is_nan() { 0.0 } else { min };
             (min, read(&max_width).max(min))
         });
         let cap = move |w: f32| {
