@@ -153,16 +153,43 @@ fn in_owner<E: ?Sized + 'static, R: Default + Clone + 'static>(
     // its panic goes on once the dispatch is done (the gate catches it).
     // Its owner gone or leaving, the gate answers as no handler would
     // (ADR-0036).
-    let kept = crate::engine::Kept::owned(site, owner);
-    let call = move |e: &E| match owner {
-        Some(owner) => crate::reactive::run_owned(Some(owner), || f(e)),
-        None => f(e),
+    // The one closure made per caller's closure, whose body is one call into
+    // the gate compiled per event and answer type, `f` behind `&dyn`
+    // (GUI-MONO 1d, D264 form D; GPUI's `listener`/`invoke_listener`,
+    // zed gpui app/context.rs:240-251, 931-938). Its one allocation, as
+    // before.
+    let gate = Gate {
+        kept: crate::engine::Kept::owned(site, owner),
+        owner,
+        fork,
     };
-    Rc::new(move |e| match kept.call(|| call(e)) {
-        Some(r) => r,
-        None if crate::engine::forking() => fork.answer(),
-        None => R::default(),
-    })
+    Rc::new(move |e: &E| gate.call(&f, e))
+}
+
+/// What a handler is asked through ([`in_owner`]): its kind and owner, kept
+/// for the gate, and what it answers in a fork.
+struct Gate<R> {
+    kept: crate::engine::Kept,
+    owner: Option<crate::reactive::OwnerId>,
+    fork: InFork<R>,
+}
+
+impl<R: Default + Clone + 'static> Gate<R> {
+    /// Call `f` with `e` through the gate, in the handler's owner; compiled
+    /// once per event and answer type, whatever `f`.
+    #[inline(never)]
+    fn call<E: ?Sized>(&self, f: &dyn Fn(&E) -> R, e: &E) -> R {
+        let owner = self.owner;
+        let ran = self.kept.call(|| match owner {
+            Some(owner) => crate::reactive::run_owned(Some(owner), || f(e)),
+            None => f(e),
+        });
+        match ran {
+            Some(r) => r,
+            None if crate::engine::forking() => self.fork.answer(),
+            None => R::default(),
+        }
+    }
 }
 
 /// What a handler answers when a fork dispatches to it, stated at each
@@ -973,10 +1000,16 @@ impl SpanActs {
 
     /// Run a click handler. The span is a focusable link unless given another role.
     #[must_use]
-    pub fn on_click(mut self, f: impl Fn(&ClickEvent) + 'static) -> Self {
-        let f = Rc::new(f);
-        self.listeners.push(Rc::new(move |node| {
-            let f = f.clone();
+    pub fn on_click(self, f: impl Fn(&ClickEvent) + 'static) -> Self {
+        self.on_click_rc(Rc::new(f))
+    }
+
+    /// [`Self::on_click`] of the handler made once, as it is given: the
+    /// listener and the node's handler are then one type, whatever `f`
+    /// (GUI-MONO 1d).
+    fn on_click_rc(mut self, f: Rc<dyn Fn(&ClickEvent)>) -> Self {
+        self.listeners.push(Rc::new(move |node: Div| {
+            let f = Rc::clone(&f);
             node.on_click(move |e| f(e))
         }));
         if self.implicit_link {
@@ -992,10 +1025,13 @@ impl SpanActs {
 
     /// Run when the pointer enters or leaves the span's text.
     #[must_use]
-    pub fn on_hover(mut self, f: impl Fn(bool) + 'static) -> Self {
-        let f = Rc::new(f);
-        self.listeners.push(Rc::new(move |node| {
-            let f = f.clone();
+    pub fn on_hover(self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_hover_rc(Rc::new(f))
+    }
+
+    fn on_hover_rc(mut self, f: Rc<dyn Fn(bool)>) -> Self {
+        self.listeners.push(Rc::new(move |node: Div| {
+            let f = Rc::clone(&f);
             node.on_hover(move |on| f(on))
         }));
         self
@@ -1003,10 +1039,13 @@ impl SpanActs {
 
     /// Run when the pointer moves over the span's text.
     #[must_use]
-    pub fn on_pointer_move(mut self, f: impl Fn(&crate::events::PointerEvent) + 'static) -> Self {
-        let f = Rc::new(f);
-        self.listeners.push(Rc::new(move |node| {
-            let f = f.clone();
+    pub fn on_pointer_move(self, f: impl Fn(&crate::events::PointerEvent) + 'static) -> Self {
+        self.on_pointer_move_rc(Rc::new(f))
+    }
+
+    fn on_pointer_move_rc(mut self, f: Rc<dyn Fn(&crate::events::PointerEvent)>) -> Self {
+        self.listeners.push(Rc::new(move |node: Div| {
+            let f = Rc::clone(&f);
             node.on_pointer_move(move |e| f(e))
         }));
         self
@@ -1014,10 +1053,13 @@ impl SpanActs {
 
     /// Run while the span has focus. Return true to consume the key.
     #[must_use]
-    pub fn on_key_down(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
-        let f = Rc::new(f);
-        self.listeners.push(Rc::new(move |node| {
-            let f = f.clone();
+    pub fn on_key_down(self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
+        self.on_key_down_rc(Rc::new(f))
+    }
+
+    fn on_key_down_rc(mut self, f: Rc<dyn Fn(&KeyEvent) -> bool>) -> Self {
+        self.listeners.push(Rc::new(move |node: Div| {
+            let f = Rc::clone(&f);
             node.on_key_down(move |e| f(e))
         }));
         self
@@ -2598,7 +2640,7 @@ impl<K> Node<K> {
     /// A handler with no answer: in a fork, not called, and the engine goes
     /// on as live does ([`InFork::Same`]).
     fn owned<E: ?Sized + 'static>(&mut self, site: Site, f: impl Fn(&E) + 'static) -> Rc<dyn Fn(&E)> {
-        self.answered(site, f, InFork::Same(()))
+        in_owner(site, self.handler_owner(), f, InFork::Same(()))
     }
 
     /// A handler whose answer the engine acts on, with what a fork takes
@@ -2609,13 +2651,19 @@ impl<K> Node<K> {
         f: impl Fn(&E) -> R + 'static,
         fork: InFork<R>,
     ) -> Rc<dyn Fn(&E) -> R> {
+        in_owner(site, self.handler_owner(), f, fork)
+    }
+
+    /// The owner of a handler given now, which the node records as its
+    /// own: the instance rendering now, or its span's. Not generic.
+    fn handler_owner(&mut self) -> Option<crate::reactive::OwnerId> {
         let owner = self
             .common
             .span
             .as_ref()
             .map_or_else(crate::component::handler_owner, |span| span.owner);
         self.common.handlers.owner = owner;
-        in_owner(site, owner, f, fork)
+        owner
     }
 
     /// Called on a click (press and release on this node); bubbles to the

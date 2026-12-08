@@ -640,12 +640,13 @@ fn class_2_a_bound_closure_that_writes_a_signal() -> Result<(), ScenarioError> {
     Ok(())
 }
 
-/// Class 3: what owns the signal a bound closure reads is disposed while the
-/// node is laid out again (its closure rebound to a new one of the same type
-/// that reads it): the read gets the disposed-handle fault, and the engine
-/// lays the node out again once it is given a live signal. Plain and cold.
+/// Class 3: what owns the signal a bound closure reads is disposed between
+/// two layouts, before the node is laid out again with its closure rebound
+/// to a new one of the same type that reads it: the read gets the
+/// disposed-handle fault, and the engine lays the node out again once it is
+/// given a live signal.
 #[test]
-fn class_3_a_bound_closure_whose_signal_is_disposed_mid_rebind() {
+fn class_3_a_bound_closure_whose_signal_was_disposed_before_the_relayout() {
     let mut r = Retained::new();
     let owner = Scope::new();
     let gone = owner.run(|| Signal::new(true));
@@ -661,6 +662,43 @@ fn class_3_a_bound_closure_whose_signal_is_disposed_mid_rebind() {
     let s = r.step(&root(node().background(shade_a(live))));
     assert_eq!(s.background, Some(BLUE), "the engine lays it out again");
     live.dispose();
+}
+
+/// Class 3: a bound closure, while it runs (its eval), disposes what owns a
+/// signal it has just read and tracked: the value it gives lands, the engine
+/// goes on with that dependency gone, and the node goes on following the
+/// signal it still reads. Plain and cold.
+#[test]
+fn class_3_a_bound_closure_disposes_its_signal_while_it_runs() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (kill, w) = (Signal::new(false), Signal::new(20.0_f32));
+        let owner = Scope::new();
+        let gone = owner.run(|| Signal::new(5.0_f32));
+        let mut s = scene(
+            move || {
+                node().width(move || {
+                    // What it gives does not hang on whether the owner
+                    // lives, so a cold frame (which never disposes) agrees.
+                    if owner.is_alive() && gone.get() > 0.0 && kill.get() {
+                        owner.dispose();
+                    }
+                    w.get()
+                })
+            },
+            cold,
+        )?;
+        assert_eq!(width(&s), 20.0);
+        s.act("dispose while it runs", || kill.set(true));
+        s.settle()?;
+        assert!(!owner.is_alive() && !gone.is_alive(), "disposed inside the eval");
+        assert_eq!(width(&s), 20.0, "the value it gave as it disposed lands");
+        s.act("new width", || w.set(40.0));
+        s.settle()?;
+        assert_eq!(width(&s), 40.0, "it follows the signal it still reads");
+        kill.dispose();
+        w.dispose();
+    }
+    Ok(())
 }
 
 // ── Batch 1c: the gate ────────────────────────────────────────────────────
@@ -722,37 +760,46 @@ fn class_1_a_handler_that_panics_leaves_the_others_and_the_next_click() -> Resul
 }
 
 /// Class 2: a handler writes a signal an effect reads, and calls back into
-/// the gate (`call_out`) inside its own run: the nested call answers, and
-/// the effect runs once the handler is done. Plain and cold.
+/// the gate (`call_out`) inside its own run. The order is pinned by one log
+/// the effect and the handler both write: a handler's write is not batched
+/// (the gate opens no batch around it), so the effect runs at the write,
+/// inside the handler and before the nested call; the nested call then
+/// answers inside the handler, which runs on to its end. Plain and cold.
 #[test]
 fn class_2_a_handler_writes_and_reaches_the_gate_again() -> Result<(), ScenarioError> {
     for cold in [false, true] {
-        let (count, seen, nested) = (Signal::new(0_u32), Rc::new(Cell::new(0_u32)), Rc::new(Cell::new(None)));
+        let (count, order) = (Signal::new(0_u32), Rc::new(RefCell::new(Vec::new())));
         let owner = Scope::new();
-        let s2 = Rc::clone(&seen);
+        let o = Rc::clone(&order);
         owner.run(|| {
-            Effect::new(move || s2.set(count.get()));
+            Effect::new(move || o.borrow_mut().push(format!("effect {}", count.get())));
         });
-        let n = Rc::clone(&nested);
+        let o = Rc::clone(&order);
         let mut s = clicked(
             owner,
             move || {
-                let n = Rc::clone(&n);
+                let o = Rc::clone(&o);
                 div().on_click(move |_| {
+                    o.borrow_mut().push("write".to_owned());
                     count.set(count.get_untracked() + 1);
-                    n.set(gui::engine::call_out(gui::engine::Site::Click, || {
-                        count.get_untracked() * 10
-                    }));
+                    let answer = gui::engine::call_out(gui::engine::Site::Click, || count.get_untracked() * 10);
+                    o.borrow_mut().push(format!("nested {answer:?}"));
+                    o.borrow_mut().push("end".to_owned());
                 })
             },
             cold,
         )?;
+        order.borrow_mut().clear();
         s.click(20.0, 20.0);
         s.settle()?;
-        assert_eq!(nested.get(), Some(10), "the nested call through the gate answered");
-        assert_eq!(seen.get(), 1, "the effect ran for the handler's write");
+        assert_eq!(
+            *order.borrow(),
+            ["write", "effect 1", "nested Some(10)", "end"],
+            "the effect ran at the write, inside the handler; the nested call answered after it"
+        );
+        order.borrow_mut().clear();
         s.click(20.0, 20.0);
-        assert_eq!((nested.get(), seen.get()), (Some(20), 2));
+        assert_eq!(*order.borrow(), ["write", "effect 2", "nested Some(20)", "end"]);
         owner.dispose();
     }
     Ok(())
@@ -800,6 +847,130 @@ fn class_3_19_a_handler_disposes_what_it_reads_and_its_own_node() -> Result<(), 
         s.settle()?;
         assert_eq!((runs.get(), after.get()), (5, 1), "nothing runs for a click there");
         shown.dispose();
+    }
+    Ok(())
+}
+
+// ── Batch 1d: the handler edge ────────────────────────────────────────────
+
+// A handler is one closure per caller's closure whose body is one call into
+// a gate per event and answer type, which runs the caller's closure behind
+// `&dyn` in its owner. These pin what that must keep: the answer a handler
+// gives when it panics or its owner is gone (the default, not the fork's),
+// the hold of its owner asked at each call, and the rest of a run that
+// disposes its own owner.
+
+/// `child` as a focusable node `n` inside a parent that counts in `parent`
+/// each key the node does not consume. The node is built by the caller,
+/// outside any component's render, so its handlers' owner is the scope the
+/// caller built it in (`component::handler_owner` falls back to it).
+fn keyed(child: gui::Div, parent: &Rc<Cell<u32>>, cold: bool) -> Result<Scenario, ScenarioError> {
+    let p = Rc::clone(parent);
+    let child = child.named("n").width(40.0).height(40.0).focusable().into_element();
+    let mut s = Scenario::measuring(
+        move || {
+            let p = Rc::clone(&p);
+            div()
+                .on_key_down(move |_| {
+                    p.set(p.get().saturating_add(1));
+                    true
+                })
+                .child(child)
+                .into_element()
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    s.check_cold(cold);
+    s.settle()?;
+    s.click(20.0, 20.0);
+    Ok(s)
+}
+
+/// Class 1: a key handler that consumes its keys panics: it answers as no
+/// handler would (not consumed), so its parent hears the key, and its panic
+/// reaches the caller; once it stops panicking it consumes again. Plain and
+/// cold.
+#[test]
+fn class_1_a_key_handler_that_panics_answers_unconsumed() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (parent, fail) = (Rc::new(Cell::new(0_u32)), Rc::new(Cell::new(true)));
+        let f = Rc::clone(&fail);
+        let mut s = keyed(
+            div().on_key_down(move |_| {
+                assert!(!f.get(), "a key handler panicked");
+                true
+            }),
+            &parent,
+            cold,
+        )?;
+        let out = catch_unwind(AssertUnwindSafe(|| {
+            s.press(gui::NamedKey::ArrowDown, gui::Modifiers::default());
+        }));
+        let Err(payload) = out else {
+            panic!("the key handler's panic reaches the caller");
+        };
+        assert!(
+            text(&*payload).contains("a key handler panicked"),
+            "{}",
+            text(&*payload)
+        );
+        assert_eq!(parent.get(), 1, "not consumed: the parent heard the key");
+        fail.set(false);
+        s.press(gui::NamedKey::ArrowDown, gui::Modifiers::default());
+        assert_eq!(parent.get(), 1, "consumed: the parent did not hear it");
+    }
+    Ok(())
+}
+
+/// Classes 3 and 19: the first of two click handlers of a node disposes the
+/// scope it was made in (its own handler owner) while it runs. A scope it
+/// made before (owned by its owner, so the owner is that scope) goes with
+/// it; the rest of its run goes on; the second handler, asked after, is held
+/// as gone and does not run. Later events to the node (a stray call into a
+/// disposed owner) run nothing and answer as no handler would: a click runs
+/// nothing, and a key its handler would consume goes on to the parent.
+/// Plain and cold.
+#[test]
+fn class_3_19_a_handler_disposes_its_own_owner() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (heard, parent) = (Rc::new(RefCell::new(Vec::new())), Rc::new(Cell::new(0_u32)));
+        let made = Rc::new(Cell::new(None::<Scope>));
+        let (h1, h2, h3, m) = (
+            Rc::clone(&heard),
+            Rc::clone(&heard),
+            Rc::clone(&heard),
+            Rc::clone(&made),
+        );
+        let mine = Scope::new();
+        let node = mine.run(|| {
+            div()
+                .on_click(move |_| {
+                    m.set(Some(Scope::new()));
+                    h1.borrow_mut().push(1);
+                    mine.dispose();
+                    h1.borrow_mut().push(10);
+                })
+                .on_click(move |_| h2.borrow_mut().push(2))
+                .on_key_down(move |_| {
+                    h3.borrow_mut().push(3);
+                    true
+                })
+        });
+        let mut s = keyed(node, &parent, cold)?;
+        // `keyed` clicked the node to focus it: that click disposed the owner.
+        let Some(child) = made.get() else {
+            panic!("the first handler ran");
+        };
+        assert!(!child.is_alive(), "what it made in its owner went with it");
+        assert_eq!(*heard.borrow(), vec![1, 10], "its run went on; the second was held");
+        s.click(20.0, 20.0);
+        s.settle()?;
+        assert_eq!(*heard.borrow(), vec![1, 10], "a later click runs nothing");
+        s.press(gui::NamedKey::ArrowDown, gui::Modifiers::default());
+        assert_eq!(*heard.borrow(), vec![1, 10], "a later key runs nothing");
+        assert_eq!(parent.get(), 1, "and goes on to the parent, not consumed");
     }
     Ok(())
 }

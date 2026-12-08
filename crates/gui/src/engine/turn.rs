@@ -597,10 +597,18 @@ fn called_out(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn F
     if super::forking() || hold(site, owner).is_some() {
         return;
     }
-    // A callback entered synchronously during construction is its own read context.
-    #[cfg(debug_assertions)]
-    let f = &mut || crate::reactive::outside_body(&mut *f);
-    reach_erased(site, owner, f);
+    reach_erased(site, owner, f, Reaching::Callback);
+}
+
+/// What kind of user code the gate reaches: what [`lent`] enters around it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reaching {
+    /// A caller's closure ([`call_out_of`]): in a debug build its reads are
+    /// its own, even when a body being built called it synchronously
+    /// ([`crate::reactive::outside_body`]).
+    Callback,
+    /// Code the runtime runs of its own ([`reach`]).
+    Runtime,
 }
 
 /// The gate for user code the reactive runtime runs of its own (an
@@ -619,41 +627,62 @@ pub(crate) fn reach<R>(site: Site, f: impl FnOnce() -> R) -> Option<R> {
 fn reach_owned<R>(site: Site, owner: Option<crate::reactive::OwnerId>, f: impl FnOnce() -> R) -> Option<R> {
     let mut f = Some(f);
     let mut out = None;
-    reach_erased(site, owner, &mut || {
-        if let Some(f) = f.take() {
-            out = Some(f());
-        }
-    });
+    reach_erased(
+        site,
+        owner,
+        &mut || {
+            if let Some(f) = f.take() {
+                out = Some(f());
+            }
+        },
+        Reaching::Runtime,
+    );
     out
 }
 
 /// [`reach_owned`], compiled once: whether `f` ran to its end is in what
 /// it wrote.
 #[inline(never)]
-fn reach_erased(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn FnMut()) {
+fn reach_erased(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn FnMut(), kind: Reaching) {
     let _context = crate::field::context(site, owner, None);
-    // User code runs: no check opens inside it (ADR-0035, D4).
-    let mut f = || super::lend(&mut *f);
     if !dispatching() {
         if super::forking() {
-            f();
+            lent(f, kind);
             return;
         }
         // `in_turn` of it: no turn runs and no fork, so a turn of the
         // thread's own window.
-        thread_turn(&mut || reached(&mut f));
+        thread_turn(&mut || reached(&mut *f, kind));
         return;
     }
-    reached(&mut f);
+    reached(f, kind);
 }
 
 /// Run `f`, user code inside a turn: its panic to the arbiter, and whether
 /// it ran to its end in what it wrote.
-fn reached(f: &mut dyn FnMut()) {
-    if let Err(p) = catch_unwind(AssertUnwindSafe(f)) {
+fn reached(f: &mut dyn FnMut(), kind: Reaching) {
+    if let Err(p) = catch_unwind(AssertUnwindSafe(|| lent(&mut *f, kind))) {
         raise(p);
         contained(crate::reactive::flush_unbatched);
     }
+}
+
+/// Run `f`, user code, as a lend of world state: no check opens inside it
+/// (ADR-0035, D4). The call of `f` is the one call through `dyn` the gate
+/// makes per user-code call (issue 733): the lend and, in a debug build, a
+/// callback's own read context are entered here as guards around it.
+#[inline]
+fn lent(f: &mut dyn FnMut(), kind: Reaching) {
+    super::lend(|| {
+        #[cfg(debug_assertions)]
+        if kind == Reaching::Callback {
+            crate::reactive::outside_body(&mut *f);
+            return;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = kind;
+        f();
+    });
 }
 
 /// The arbiter: a panic of user code (or the engine's) caught on its way.

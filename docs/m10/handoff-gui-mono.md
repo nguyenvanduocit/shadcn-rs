@@ -292,6 +292,15 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
   `f()` and passes the value, so no indirect call was added.
 - Not in 2a: `selector.rs`, `collection.rs` and `scope.rs` had no closure-per-`f` left on the access chain.
 
+## Status (1d, task GUI-MONO-1D)
+
+- Done: `in_owner` is one closure per handler over a per-`(E, R)` `Gate::call` taking `&dyn Fn`, `SpanActs::on_*`
+  go through non-generic `on_*_rc`, and `reached` calls the lend directly (issue 733: one `dyn` thunk call per
+  gated call). Size -1.6% on the 2a tree (25.72M, 0.620x of phase 1), instantiations 1.79M (0.628x); chatcn
+  debug rlib 2.35 GB. MONO_COST dispatch +0.14%, the rest within ±0.15%; counts identical. Numbers in
+  [measure](measure-gui-mono.md) "Batch 1d". Batch 1 is complete; batch 2's size, instantiation and rlib targets
+  need 2b.
+
 ## Revision D269: 1a is a hot/cold split, not a `dyn` chain
 
 Round 1 erased the chain behind `dyn` (D264 1a). Mono size fell 14.7%, but the release cost rose: read +37.7%,

@@ -305,3 +305,68 @@ before the change (they pin behaviour). Broken variants, run and reverted: the l
 `Signal::with` (the lend test went red), the batch guard dropped before `f` in `Computed::with` (the write-inside-
 a-reader test went red), `store` storing an equal value (the generator went red at step 2 and 3, "effect ran").
 Filtered `reactive::` unit tests pass plain and cold (122).
+
+## Batch 1d (2026-12-09, task GUI-MONO-1D): the handler edge
+
+`in_owner` builds the one `Rc` closure it built before, per caller's closure, with the body
+`gate.call(&f, e)`: `Gate<R>` (kept kind and owner, fork answer) and its `#[inline(never)] call<E>` over
+`&dyn Fn(&E) -> R` are compiled per event and answer type, so `call_out_of`, `Kept::call`, `run_owned` and their
+closures are no longer instantiated per handler. `Node::owned`/`answered` call `in_owner` directly with a
+non-generic `handler_owner`. `SpanActs::on_*` box `f` once (the allocation they made before) and hand it to a
+non-generic `on_*_rc`, so the listener and the `Div` handler it builds are one type. Issue 733 folded: `reached`
+catches over a concrete closure that calls the non-generic `lent` (the lend guard and, in debug, `outside_body`
+for a callback), so the gate makes one `dyn` call of the user thunk per gated call (two before, three in debug).
+A handler call now pays the thunk call and the `&dyn` call of `f`: the same count as before, the fold paying
+for the second. A `Span` handler pays one more (its `Rc<dyn>` inside the listener), as D264's 1d shape says.
+
+Tree: LIST-COORDS edited `gui` layout, list and compositor files between my mono-stats before (05:26) and after
+(05:49), and `rebuild`'s alloc moved (41,439 → 41,395) with no handler in it. So the runtime before was retaken
+on the after tree with the old `in_owner` and `reached` put back by Edit, then the 1d code restored. The mono
+diff by item shows only the 1d items moving (largest below). Load 4.8 to 7, swap 2.2 to 2.7 GB. Stats in
+`/Volumes/Build/shadcn-rs/agents/GUI-MONO-1D/mono-{before,after-1d}/`.
+
+### Compile (mono stats, same command)
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before (2a tree) | 94,331 | 1,829,230 | 26,133,909 |
+| after 1d | 94,324 | 1,791,302 (0.979x) | 25,722,109 (0.984x, -1.6%) |
+| against phase 1 (41,516,807; 2,851,775) | | 0.628x | 0.620x (-38.0%) |
+
+Batch 1's target (<= 29.0M, <= 2.0M instantiations) is met (it was met already after 2a). Largest falls, each
+3,487 instances fewer (one per handler closure in chatcn): `Option::map_or_else` -73k, `call_out_of::{closure}`
+-59k, `in_owner::{closure#1}` -56k, `answered` -55k, `call_out_of` -49k, `run_owned` -45k, `Kept::call` -14k,
+`Option::take` -14k; `in_owner` and `owned` grow by +3k and +22k statements (their bodies are the shells now).
+Batch 2's target (<= 24.9M, <= 1.7M) still needs 2b.
+
+**rlib:** the after build ran to its end: `libchatcn-8e281b36f079d58e.rlib` = **2,346,698,000 bytes (2.35 GB)**
+(3.20 GB at phase 1; batch 2 target <= 2.0 GB).
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 after a warm-up; each side taken twice, same tree)
+
+| case | instr before (run 1 / run 2) | after (run 1 / run 2) | delta |
+|---|---|---|---|
+| read | 858,125,721 / 858,104,365 | 858,087,030 / 858,108,042 | -0.00% |
+| recompute | 358,681,251 / 358,717,480 | 358,686,837 / 358,698,099 | +0.00% |
+| dispatch | 525,387,120 / 525,435,994 | 526,150,714 / 526,129,329 | +0.14% |
+| rebuild | 100,281,747 / 100,347,011 | 100,419,876 / 100,196,907 | +0.14% / -0.08% |
+
+All within +3.0%. Setups, unmounts, bindings, alloc and frame_alloc identical in every case (dispatch alloc
+100,000, rebuild 41,395 / 35,227); dispatch `bytes` 3,620,000 both sides, rebuild 19,837,756 → 19,837,756 /
+19,837,748 (jitter). (The 2a-tree before, taken at 05:26 before LIST-COORDS's edits, read dispatch 511,766,718;
+the +2.8% against it is the other task's, as the same-tree pair shows.)
+
+### Tests
+
+`mono_erasure.rs` adds (plain and `GUI_COLD_CHECK=1`): class 1 a key handler that panics answers unconsumed
+(its parent hears the key, the panic reaches the caller); classes 3 and 19 a handler disposes its own handler
+owner while it runs (what it made in the owner goes with it, its run goes on, the node's next handler is held,
+and a later click runs nothing and a later key goes on to the parent unconsumed); class 3 a bound closure that
+disposes its tracked signal's owner during its eval (issue 734). The gate re-entry test now proves its order with
+one log (issue 734): a handler's write is not batched, so the effect runs at the write inside the handler, before
+the nested `call_out`; the old comment ("the effect runs once the handler is done") was wrong, and the new
+assertion went red on it as written. The disposed-before-relayout test is renamed from `..._mid_rebind`. All
+passed on the tree before the change. Broken variants, run and reverted: `in_owner` keeping no owner for the
+gate (the class 3/19 test went red: the second handler ran after its owner was disposed); `in_owner` answering
+the fork answer outside a fork (the class 1 key test and the class 3/19 test went red: the parent did not hear
+the key). `dispatch_kinds` passes plain and cold.
