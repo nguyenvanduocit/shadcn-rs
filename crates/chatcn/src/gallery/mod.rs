@@ -13,6 +13,7 @@ pub mod agents;
 pub mod app_builder;
 pub mod chat_layouts;
 pub mod code;
+pub mod collaboration;
 pub mod commerce;
 pub mod composer;
 pub mod computer_use;
@@ -173,6 +174,10 @@ pub const PAGES: &[Category] = &[
     Category {
         title: "Voice",
         pages: voice::PAGES,
+    },
+    Category {
+        title: "Collaboration",
+        pages: collaboration::PAGES,
     },
 ];
 
