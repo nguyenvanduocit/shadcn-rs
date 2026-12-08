@@ -5,20 +5,49 @@ use taffy::AvailableSpace;
 
 use crate::element::{ElementKey, Positioning};
 use crate::geometry::{Bounds, NodeId, PathSeg};
-use crate::placement::{EDGE_MARGIN, fitted_height, over, placed, position};
-use crate::scroll::{PartAt, ScrollHandle, ScrollOwner};
+use crate::placement::{EDGE_MARGIN, OVER_MARGIN, fitted_height, over, placed, position};
+use crate::scroll::{PartAt, Room, ScrollHandle, ScrollOwner};
 use crate::text::TextSystem;
 
 use super::{BoxStyle, Frame, LayerTodo, LayoutTree, Len, Node, set_style};
+
+/// Each layer retains the two rebuilds for the current request on its own
+/// scroll handle. The owner can replace that request without replacing the layer.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct OverBudget {
+    layer: NodeId,
+    scroll: ScrollHandle,
+    revision: u64,
+    rebuilds: u8,
+    faulted: bool,
+}
+
+impl OverBudget {
+    fn reserve(&mut self) -> bool {
+        if self.rebuilds == 2 {
+            return false;
+        }
+        self.rebuilds = self.rebuilds.saturating_add(1);
+        true
+    }
+}
 
 pub(super) enum LayerScroll {
     Owned {
         owner: Rc<dyn ScrollOwner>,
         part: PartAt,
         y: f32,
-        exact: bool,
+        room: Room,
+    },
+    Extend {
+        owner: Rc<dyn ScrollOwner>,
+        part: PartAt,
+        width: f32,
+        more: (u64, u64),
     },
     Pixels(ScrollHandle, f32),
+    #[cfg(test)]
+    Realign(ScrollHandle, f32),
 }
 
 impl LayerScroll {
@@ -26,16 +55,22 @@ impl LayerScroll {
     /// container is placed and its normal after-layout hooks run.
     pub(super) fn apply(self) {
         crate::reactive::untracked(|| match self {
-            Self::Owned { owner, part, y, exact } => {
-                if exact || !owner.extend_alignment_window(part) {
-                    owner.align(part, y);
-                }
-            }
+            Self::Owned { owner, part, y, room } => owner.align(part, y, room),
+            Self::Extend {
+                owner,
+                part,
+                width,
+                more,
+            } => crate::reactive::in_phase(crate::reactive::Phase::Layout, true, || {
+                owner.extend_alignment_window(part, width, more);
+            }),
             Self::Pixels(handle, offset) => {
                 if handle.layout().is_none() {
                     handle.scroll_to((0.0, offset));
                 }
             }
+            #[cfg(test)]
+            Self::Realign(handle, offset) => handle.keep_at((0.0, offset), crate::scroll::Move::Jump),
         });
     }
 }
@@ -102,7 +137,7 @@ impl LayoutTree {
         node: &mut Node,
         placement: Positioning,
         anchor: Option<Bounds>,
-        alignment: (Option<Bounds>, Option<crate::NodeRef>),
+        alignment: (Option<Bounds>, Option<crate::NodeRef>, &mut Option<OverBudget>),
         viewport: Bounds,
         text: &mut TextSystem,
     ) -> ((f32, f32), Option<crate::placement::Placement>, Option<LayerScroll>) {
@@ -154,47 +189,179 @@ impl LayoutTree {
                 },
                 Some(a),
             ) => {
-                let (part_at, layer_part) = alignment;
-                let part_bounds = layer_part.and_then(|r| self.bounds_by_ref(node, r, (0.0, 0.0)));
+                let (part_at, layer_part, budget) = alignment;
                 let anchor_part = part_at.unwrap_or(a);
-                let part = part_bounds.unwrap_or_default();
-                let scroll = self.first_scroll(node);
+                let scroller = self.first_scroll(node);
+                let scroll = scroller.map(|(handle, _)| handle);
                 let owner = scroll.and_then(|h| h.owner());
-                let room = owner.as_ref().and_then(|owner| {
-                    let (handle, part, scroller) = self.scroll_part(node, layer_part?, (0.0, 0.0))?;
+                let opening = owner.as_ref().and_then(|o| o.opening());
+                let layer = self.extra(node.user).map(|e| e.id);
+                *budget = scroll
+                    .zip(opening.as_ref())
+                    .zip(layer)
+                    .map(|((scroll, opening), layer)| {
+                        (*budget)
+                            .filter(|b| b.layer == layer && b.scroll == scroll && b.revision == opening.revision)
+                            .unwrap_or(OverBudget {
+                                layer,
+                                scroll,
+                                revision: opening.revision,
+                                rebuilds: 0,
+                                faulted: false,
+                            })
+                    });
+                let rebuilds = budget.map_or(0, |b| b.rebuilds);
+                let bounds = |tree: &Self, node: &Node| {
+                    layer_part
+                        .and_then(|r| tree.bounds_by_ref(node, r, (0.0, 0.0)))
+                        .unwrap_or_default()
+                };
+                let mut part = bounds(self, node);
+                let natural = over(a, anchor_part, part, size, viewport, direction, min_height, None);
+                let width = opening
+                    .and_then(|o| o.width)
+                    .unwrap_or_else(|| natural.min_width.max(size.0));
+                let mut s = base;
+                s.min_size.width = Len::Px(width);
+                // The scan reads the width that the cut layout will use.
+                if owner.is_some() {
+                    s.size.width = Len::Px(width);
+                    if width != size.0 {
+                        size = lay(self, node, s.clone());
+                        part = bounds(self, node);
+                    }
+                }
+                let awake = self.extra(node.user).is_some_and(|e| !e.dormant && !e.invisible);
+                let scan = |tree: &Self, node: &Node, layer_height: f32| {
+                    let owner = owner.as_ref().filter(|_| awake && !tree.detached)?;
+                    let (handle, part, scroller, children) = tree.scroll_part(node, layer_part?, (0.0, 0.0))?;
                     if Some(handle) != scroll {
                         return None;
                     }
-                    let mut room = owner.room(part)?;
-                    room.above += f64::from(scroller.y + part.content_start);
-                    room.below += f64::from((size.1 - scroller.y - part.content_start - part.viewport).max(0.0));
-                    Some(room)
-                });
-                let o = over(a, anchor_part, part, size, viewport, direction, min_height, room);
-                let mut s = base;
-                s.min_size.width = Len::Px(o.min_width.max(size.0));
-                if let Some(h) = o.height {
-                    s.max_size.height = Len::Px(h);
+                    let top = f64::from(scroller.y + part.content_start);
+                    let bottom = f64::from((layer_height - scroller.y - part.content_start - part.viewport).max(0.0));
+                    let middle = f64::from(a.y + a.height / 2.0);
+                    let margin = f64::from(viewport.y + OVER_MARGIN);
+                    let limit = f64::from(viewport.bottom() - OVER_MARGIN);
+                    let available = (limit - margin).max(0.0);
+                    let needs = (
+                        (middle - margin - top - f64::from(part.in_row)).clamp(0.0, available),
+                        (available - top - bottom).max(0.0),
+                    );
+                    let mut fill = owner.fill(
+                        part,
+                        needs,
+                        &|index| children.get(index).map(|c| c.layout().size.height),
+                        rebuilds,
+                    )?;
+                    fill.room.above += top;
+                    fill.room.below += bottom;
+                    Some((part, fill))
+                };
+                let fill = scan(self, node, size.1);
+                let room = fill
+                    .as_ref()
+                    .map(|(_, f)| f.room)
+                    .or_else(|| owner.as_ref().and_then(|o| o.room()));
+                let decide = |part, room| over(a, anchor_part, part, size, viewport, direction, min_height, room);
+                let mut o = decide(part, room);
+                let mut cut = |tree: &mut Self, node: &mut Node, height, owned| {
+                    let mut style = s.clone();
+                    if let Some(h) = height {
+                        style.max_size.height = Len::Px(h);
+                        if owned {
+                            style.size.height = Len::Px(h);
+                        }
+                    }
+                    lay(tree, node, style);
+                };
+                cut(self, node, o.height, room.is_some());
+                // Rows hug their main axis at the fixed width. If a row
+                // nevertheless resized, decide once from the cut layout.
+                let target = |tree: &Self, node: &Node| {
+                    layer_part.and_then(|target| {
+                        tree.scroll_part(node, target, (0.0, 0.0))
+                            .map(|(_, part, scroller, _)| (part, scroller.y))
+                    })
+                };
+                let mut final_part = fill.as_ref().and_then(|_| target(self, node));
+                let mut room = room;
+                if let (Some((first, fill)), Some((part, _))) = (&fill, final_part)
+                    && fill.more == (0, 0)
+                    && (first.row_height, first.in_row) != (part.row_height, part.in_row)
+                    && let Some((_, measured)) = scan(self, node, node.layout().size.height)
+                {
+                    debug_assert_eq!(measured.more, (0, 0), "Over rows hug their main axis");
+                    let updated = decide(bounds(self, node), Some(measured.room));
+                    if updated.height != o.height {
+                        cut(self, node, updated.height, true);
+                        final_part = target(self, node);
+                    }
+                    o = updated;
+                    room = Some(measured.room);
                 }
-                lay(self, node, s);
-                let awake = self.extra(node.user).is_some_and(|e| !e.dormant && !e.invisible);
+                #[cfg(test)]
+                let already_aligned = fill.is_none() && room.is_some();
                 if !self.detached {
                     if let Some(owner) = owner {
-                        if awake
-                            && let (Some(room), Some(target)) = (room, layer_part)
-                            && owner.needs_alignment()
-                            && let Some((handle, part, scroller)) = self.scroll_part(node, target, (0.0, 0.0))
-                            && Some(handle) == scroll
-                        {
-                            scroll_on_open = Some(LayerScroll::Owned {
-                                owner,
-                                part,
-                                y: o.part_y - scroller.y,
-                                exact: room.exact,
-                            });
+                        if let Some((first, fill)) = fill {
+                            if fill.more != (0, 0) && budget.as_mut().is_some_and(OverBudget::reserve) {
+                                self.rebuild_over = true;
+                                scroll_on_open = Some(LayerScroll::Extend {
+                                    owner,
+                                    part: first,
+                                    width,
+                                    more: fill.more,
+                                });
+                            } else {
+                                if fill.more != (0, 0)
+                                    && let Some(budget) = budget.as_mut().filter(|b| !b.faulted)
+                                    && let Some((_, owner_id)) = scroller
+                                {
+                                    budget.faulted = true;
+                                    eprintln!(
+                                        "gui: over-alignment-rounds: scroll owner {owner_id} in layer {}",
+                                        budget.layer
+                                    );
+                                    crate::field::fault("over-alignment-rounds", "Positioning::Over", "layout");
+                                    #[cfg(test)]
+                                    {
+                                        self.over_alignment_round_fault = Some(owner_id);
+                                    }
+                                }
+                                if let Some((part, y)) = final_part {
+                                    scroll_on_open = Some(LayerScroll::Owned {
+                                        owner,
+                                        part,
+                                        y: o.part_y - y,
+                                        room: room.unwrap_or(fill.room),
+                                    });
+                                }
+                            }
                         }
                     } else if let Some(handle) = scroll {
                         scroll_on_open = Some(LayerScroll::Pixels(handle, o.scroll));
+                    }
+                }
+                #[cfg(test)]
+                if !self.detached
+                    && let Some(handle) = scroll
+                {
+                    match self.faults.over {
+                        Some(super::OverFault::WritesPixels)
+                            if matches!(scroll_on_open, Some(LayerScroll::Owned { .. })) =>
+                        {
+                            scroll_on_open = Some(LayerScroll::Pixels(handle, o.scroll));
+                        }
+                        Some(super::OverFault::Realigns) if already_aligned => {
+                            if let Some((part, y)) = target(self, node) {
+                                let local = f64::from(part.row_top) + f64::from(part.in_row) + f64::from(y)
+                                    - f64::from(o.part_y);
+                                scroll_on_open =
+                                    Some(LayerScroll::Realign(handle, crate::convert::f64_to_f32(local.max(0.0))));
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 o.origin
@@ -216,20 +383,22 @@ impl LayoutTree {
     }
 
     /// The first scroll handle in `node`'s subtree, in tree order.
-    fn first_scroll(&self, node: &Node) -> Option<ScrollHandle> {
-        if let Some(h) = self.extra(node.user).and_then(|e| e.behaviour.scroll) {
-            return Some(h);
+    fn first_scroll(&self, node: &Node) -> Option<(ScrollHandle, NodeId)> {
+        if let Some(extra) = self.extra(node.user)
+            && let Some(handle) = extra.behaviour.scroll
+        {
+            return Some((handle, extra.id));
         }
         node.children.iter().find_map(|c| self.first_scroll(c))
     }
 
     /// The part's measured position inside its direct scrolling child.
-    fn scroll_part(
+    fn scroll_part<'a>(
         &self,
-        node: &Node,
+        node: &'a Node,
         target: crate::NodeRef,
         at: (f32, f32),
-    ) -> Option<(ScrollHandle, PartAt, Bounds)> {
+    ) -> Option<(ScrollHandle, PartAt, Bounds, &'a [Node])> {
         let layout = node.layout();
         if let Some(handle) = self.extra(node.user).and_then(|e| e.behaviour.scroll) {
             let content_start = layout.border.top + layout.padding.top;
@@ -240,9 +409,14 @@ impl LayoutTree {
                 .filter(|c| c.style.position != taffy::Position::Absolute)
                 .map(|c| c.layout().location.y + c.layout().size.height)
                 .fold(content_start, f32::max);
-            let (child, row_top, in_row) = node.children.iter().enumerate().find_map(|(i, child)| {
+            let (child, row_top, row_height, in_row) = node.children.iter().enumerate().find_map(|(i, child)| {
                 let b = self.bounds_by_ref(child, target, (0.0, 0.0))?;
-                Some((i, child.layout().location.y, b.y + b.height / 2.0))
+                Some((
+                    i,
+                    child.layout().location.y,
+                    child.layout().size.height,
+                    b.y + b.height / 2.0,
+                ))
             })?;
             return Some((
                 handle,
@@ -250,6 +424,7 @@ impl LayoutTree {
                     child,
                     in_row,
                     row_top,
+                    row_height,
                     built_end,
                     content_start,
                     viewport,
@@ -260,6 +435,7 @@ impl LayoutTree {
                     width: layout.size.width,
                     height: layout.size.height,
                 },
+                &node.children,
             ));
         }
         node.children.iter().find_map(|child| {

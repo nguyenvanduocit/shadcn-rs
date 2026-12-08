@@ -62,7 +62,7 @@ impl Placement {
 /// Space kept between a placed layer and the window edge.
 pub(crate) const EDGE_MARGIN: f32 = 8.0;
 /// reka's `CONTENT_MARGIN`: the space an item-aligned layer keeps to the window edge.
-const OVER_MARGIN: f32 = 10.0;
+pub(crate) const OVER_MARGIN: f32 = 10.0;
 
 const fn opposite(side: Side) -> Side {
     match side {
@@ -287,16 +287,30 @@ pub(crate) fn over(
         .min(viewport.right() - OVER_MARGIN - width)
         .max(viewport.x + OVER_MARGIN);
     let half = f64::from(part.height) / 2.0;
-    let (above, full) = room.map_or_else(
-        || (f64::from(part.y) + half, f64::from(size.1)),
-        |r| (r.above, r.above + r.below),
-    );
     let middle = f64::from(anchor.y + anchor.height / 2.0);
-    let top = middle - above;
     let limit = f64::from(viewport.bottom() - OVER_MARGIN);
     let margin = f64::from(viewport.y + OVER_MARGIN);
+    let (above, full) = room.map_or_else(
+        || (f64::from(part.y) + half, f64::from(size.1)),
+        |r| {
+            use crate::scroll::Reach;
+            let above = if r.up == Reach::Enough {
+                (middle - margin).max(half)
+            } else {
+                r.above
+            };
+            let below = if r.down == Reach::Enough {
+                r.below.min((limit - margin).max(0.0))
+            } else {
+                r.below
+            };
+            (above, above + below)
+        },
+    );
+    let top = middle - above;
+    let overflow = top < margin || room.is_some_and(|r| r.up == crate::scroll::Reach::Enough);
     let mut y = top.max(margin);
-    let part_y = if top < margin {
+    let part_y = if overflow {
         if room.is_some() {
             // When the trigger is too close to an edge, keep the part whole.
             (middle - y).min(limit - y - half).max(half)
@@ -306,10 +320,10 @@ pub(crate) fn over(
     } else {
         above
     };
-    if top >= margin {
+    if !overflow {
         // Pinned to the bottom edge (`:144-164`): the least height and the
         // part shown whole are made up above.
-        let short = (f64::from(min_height.min(size.1)) - (limit - y)).max(y + above + half - limit);
+        let short = (f64::from(min_height).min(full) - (limit - y)).max(y + above + half - limit);
         if short > 0.0 {
             y = (y - short).max(margin);
         }
@@ -319,8 +333,12 @@ pub(crate) fn over(
     Over {
         origin: (x, crate::convert::f64_to_f32(y)),
         min_width,
-        height: (height < f64::from(size.1)).then(|| crate::convert::f64_to_f32(height.max(0.0))),
-        scroll: crate::convert::f64_to_f32(scroll),
+        height: (room.is_some() || height < f64::from(size.1)).then(|| crate::convert::f64_to_f32(height.max(0.0))),
+        scroll: if room.is_some() {
+            0.0
+        } else {
+            crate::convert::f64_to_f32(scroll)
+        },
         part_y: crate::convert::f64_to_f32(part_y),
     }
 }
@@ -357,7 +375,16 @@ fn list_anchor_over_geometry_uses_logical_room_at_both_ends() {
             Some(crate::scroll::Room {
                 above,
                 below,
-                exact: true,
+                up: if above >= 128.0 {
+                    crate::scroll::Reach::Enough
+                } else {
+                    crate::scroll::Reach::End
+                },
+                down: if below >= 280.0 {
+                    crate::scroll::Reach::Enough
+                } else {
+                    crate::scroll::Reach::End
+                },
             }),
         )
     };
@@ -377,7 +404,6 @@ fn list_anchor_over_geometry_uses_logical_room_at_both_ends() {
 
 #[cfg(test)]
 #[test]
-#[ignore = "681: the D254 result still exposes the unsaturated owned scroll distance"]
 fn list_anchor_enough_room_has_saturated_output() {
     let viewport = Bounds {
         width: 300.0,
@@ -408,15 +434,68 @@ fn list_anchor_enough_room_has_saturated_output() {
             Some(crate::scroll::Room {
                 above,
                 below,
-                exact: true,
+                up: crate::scroll::Reach::Enough,
+                down: crate::scroll::Reach::Enough,
             }),
         )
     };
-    let saturated = place(128.0, 152.0);
+    let saturated = place(128.0, 280.0);
     let mut rng = crate::testing::Rng::new(681);
     for _ in 0..16 {
         let x = crate::convert::u64_to_f64(rng.below(1_000_000_001));
-        assert_eq!(place(128.0 + x, 152.0), saturated);
-        assert_eq!(place(128.0, 152.0 + x), saturated);
+        assert_eq!(place(128.0 + x, 280.0), saturated);
+        assert_eq!(place(128.0, 280.0 + x), saturated);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn list_anchor_enough_room_stays_saturated_after_minimum_height_shift() {
+    let viewport = Bounds {
+        width: 300.0,
+        height: 300.0,
+        ..Bounds::default()
+    };
+    let trigger = Bounds {
+        x: 60.0,
+        y: 258.0,
+        width: 100.0,
+        height: 24.0,
+    };
+    let part = Bounds {
+        x: 4.0,
+        y: 10.0,
+        width: 80.0,
+        height: 16.0,
+    };
+    let place = |below| {
+        over(
+            trigger,
+            trigger,
+            part,
+            (140.0, 280.0),
+            viewport,
+            crate::Direction::Ltr,
+            48.0,
+            Some(crate::scroll::Room {
+                above: 18.0,
+                below,
+                up: crate::scroll::Reach::End,
+                down: if below >= 280.0 {
+                    crate::scroll::Reach::Enough
+                } else {
+                    crate::scroll::Reach::End
+                },
+            }),
+        )
+    };
+    let saturated = place(280.0);
+    let mut rng = crate::testing::Rng::new(681);
+    for _ in 0..16 {
+        let x = crate::convert::u64_to_f64(rng.below(1_000_000_001));
+        assert_eq!(place(280.0 + x), saturated);
+    }
+    assert_eq!(saturated.origin.1 + saturated.part_y, 260.0);
+    assert_eq!(saturated.height, Some(48.0));
+    assert_eq!(place(20.0).height, Some(38.0));
 }

@@ -132,3 +132,101 @@ and again with `GUI_COLD_CHECK=1`.
 
 The scoped `tools/check.sh` passed, including workspace compilation,
 formatting, GUI Clippy, and the scoreboard ratchets.
+
+### D257 implementation
+
+The owned Over layer now reads measured rows at the opening width. Each
+side stops at enough room, the data edge, or the 1 px-per-row counted
+budget. Both sides extend in the same reserved build. The second extension
+spends the remaining counted pixels, and a request after the two reserved
+builds emits `over-alignment-rounds` and uses the measured placement.
+The owner writes the anchor and local jump before scroll layout hooks run.
+The chosen room is available to the cold layout without another jump.
+
+The reviewer fixture opens row 9,000 after 150 two-pixel rows.
+
+| Rows in source | Rows built | Alignment passes | Setups | Mounts | Unmounts | Bindings | Presented frames |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 95 | 2 | 0 | 96 | 0 | 292 | 1 |
+| 1,000,000 | 95 | 2 | 0 | 96 | 0 | 292 | 1 |
+
+The short-to-zero run uses both extensions and builds 111 rows in one
+presented frame. The reported pass counts are the initial alignment and
+its reserved rebuilds. Ordinary post-layout settling can still run after
+the placement, with no further alignment or row mounts in these fixtures.
+
+The revised tests exercise the one-device-pixel bound at scales 1, 0.75 and
+2, plus the one-f32-step allowance with the 33,554,432 px row. The boundary
+test checks the row-relative write against the unrounded centre and
+demonstrates that an extra f32 sum would produce a different offset. The
+generator computes the first-frame origin and cut from row data, including
+tall rows near 2²². The lower-edge fixture retains y=260 and a 48 px layer.
+Wrapped rows are measured at the widened layer width.
+
+All 26 filtered `list_anchor_` tests passed plain and cold. The scoped
+`tools/check.sh` passed, including workspace compilation, Clippy, and
+the scoreboard ratchets.
+
+No commit was made.
+
+## r2 engineering report
+
+The retained Over layer owns its two reserved rebuilds. Its budget belongs
+to the layer root, scroll handle, and opening revision. The scan uses that
+budget's round to select its extension size. The frame loop only tracks
+whether any layer reserved another build, so layers can share a build
+without spending each other's reserves. A fourth pass request for the
+same opening emits `over-alignment-rounds` with the scroll owner and
+layer node IDs, and falls back to the measured room.
+
+- The two-list regression opens row 9,000 in two 10,000-row lists. The
+  first uses both rebuilds before its `on_layout` starts the second. The
+  test requires the second viewport at y=10, both parts at the trigger,
+  three reserved rebuilds across the two layers, and one presented frame.
+- The seeded batch test opens two to five lists in two waves, including
+  from `on_layout`. It compares each first-frame origin and cut to the
+  independent data referee and checks the aggregate rebuild bound.
+- Fault variants exercise Over writing pixels through the non-owner
+  entry point, reapplying the jump after a reader scroll, and presenting
+  before the reserved rebuild. Each test first exercises the healthy
+  path, then requires the presentation or cold referee to reject the
+  broken path.
+
+The regression was written before the fix. Its red run was blocked by
+build-volume I/O errors, so the reviewer’s confirmed red remains the
+runtime evidence. Rustfmt and the scoped diff whitespace check passed.
+
+### Internal-disk verification retry
+
+`tools/bin/target-dir` resolved to the internal LIST-ALIGN directory.
+The GUI-only filtered Cargo invocation stalled before compilation and
+left an uninterruptible process holding the package-cache lock. Isolating
+the Cargo cache bypassed that lock, but Cargo stalled again while unpacking
+dependencies. Unpacking checksum-verified archives outside Cargo also
+stalled in filesystem I/O. The plain run yielded no verdict and the cold
+run remains pending.
+
+The scoped `tools/check.sh` invocation was restricted to its static
+checks. Formatting and `git diff --check` passed. Compilation and Clippy
+were blocked, and the source scoreboard scan stalled in filesystem I/O.
+The multi-crate stages were skipped to honor the GUI-only build limit.
+No commit was made.
+
+### Restored SSD verification
+
+All 31 filtered `list_anchor_` tests passed on the restored SSD, both
+plain and with `GUI_COLD_CHECK=1`. The two-list regression used three
+reserved rebuilds across the two owners, presented once, and put the
+second viewport at y=10. The batch generator also passed. The plain
+referee rejected all three injected faults. The cold referee detected
+the pixel writer and deferred rebuild as frame mismatches, and the
+reader-scroll assertion caught repeated alignment.
+
+The scoped `tools/check.sh` passed the motion referee, doctests,
+workspace compilation, formatting, and scoreboard ratchets. It exited
+1 on the GUI-TEXT-RANGE API snapshot and closed-value checks, as well
+as that task's dead code and disallowed `std::thread_local` diagnostics.
+These shared-tree failures are recorded as issue 699, owned by
+GUI-TEXT-RANGE. A GUI all-target Clippy rerun with only dead code and
+disallowed macros kept at warning level exited 0, with no diagnostics
+in the LIST-ALIGN files. No commit was made.

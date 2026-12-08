@@ -541,15 +541,23 @@ impl LayoutTree {
                         && m.layer_part == layer_part
                         && m.viewport == (width, height)
                 });
-                let (origin, opened) = match reuse {
-                    Some(m) => (m.origin, m.placed),
+                let mut over_budget = memo.and_then(|m| m.over_budget);
+                let (origin, opened, extending) = match reuse {
+                    Some(m) => (m.origin, m.placed, false),
                     None => {
-                        let (origin, opened, scroll) =
-                            self.place_layer(node, placement, anchor, (part_at, layer_part), viewport, text);
+                        let (origin, opened, scroll) = self.place_layer(
+                            node,
+                            placement,
+                            anchor,
+                            (part_at, layer_part, &mut over_budget),
+                            viewport,
+                            text,
+                        );
+                        let extending = matches!(scroll, Some(super::layers::LayerScroll::Extend { .. }));
                         if let Some(scroll) = scroll {
                             scroll.apply();
                         }
-                        (origin, opened)
+                        (origin, opened, extending)
                     }
                 };
                 // A layer that is new, or at another place in the order, or
@@ -622,7 +630,7 @@ impl LayoutTree {
                     .is_none_or(|n| !n.look.dormant && !n.look.invisible);
                 self.join_lists(&frame);
                 // What a look in the layer reads: how it was placed.
-                if let Some(report) = t.deferred.placed.filter(|_| !self.detached) {
+                if let Some(report) = t.deferred.placed.filter(|_| !self.detached && !extending) {
                     crate::reactive::untracked(|| report.set(opened));
                 }
                 placed.push(id);
@@ -634,6 +642,7 @@ impl LayoutTree {
                     viewport: (width, height),
                     origin,
                     placed: opened,
+                    over_budget,
                 })
             });
             let memo = laid.as_ref().ok().copied().flatten();

@@ -749,6 +749,7 @@ struct LayerMemo {
     viewport: (f32, f32),
     origin: (f32, f32),
     placed: Option<crate::placement::Placement>,
+    over_budget: Option<layers::OverBudget>,
 }
 
 /// The layout tree kept across frames (ADR-0014): the window's root and each
@@ -768,6 +769,12 @@ pub struct LayoutTree {
     ids: crate::geometry::Ids,
     /// Passes laid out.
     passes: u64,
+    /// Whether any owned Over layer reserved another build in this pass.
+    pub(crate) rebuild_over: bool,
+    #[cfg(test)]
+    pub(crate) over_alignment_rebuilds: u8,
+    #[cfg(test)]
+    pub(crate) over_alignment_round_fault: Option<NodeId>,
     /// Nodes built at a path another node of the tree holds (duplicate
     /// keys): each took an id of its own.
     duplicates: u64,
@@ -922,6 +929,15 @@ pub(crate) struct Faults {
     /// (h) Each keyed node is written into the frame with segment
     /// `Index(0)`: caught by the referee's check D alone.
     pub(crate) misplaced_segment: bool,
+    pub(crate) over: Option<OverFault>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OverFault {
+    WritesPixels,
+    Realigns,
+    DefersRebuild,
 }
 
 #[cfg(test)]
@@ -1042,6 +1058,11 @@ impl LayoutTree {
                 crate::geometry::Domain::Live
             }),
             passes: 0,
+            rebuild_over: false,
+            #[cfg(test)]
+            over_alignment_rebuilds: 0,
+            #[cfg(test)]
+            over_alignment_round_fault: None,
             duplicates: 0,
             schedule,
             stats: Stats::default(),

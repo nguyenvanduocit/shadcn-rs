@@ -127,8 +127,6 @@ fn list_anchor_removing_the_anchor_keeps_the_next_row_in_place() {
 
 #[test]
 fn list_anchor_reader_scroll_cancels_unused_alignment() {
-    use crate::scroll::ScrollOwner;
-
     let state = ListState::new(24.0);
     let mut s = scenario(move || {
         virtual_each(&state, || 1_000, std::convert::identity, |_| div().height(24.0))
@@ -138,7 +136,7 @@ fn list_anchor_reader_scroll_cancels_unused_alignment() {
     for (row, wheel, delta) in [(400, true, 12.0), (400, false, 12.0), (0, true, -12.0)] {
         s.act("centre without an Over layer", || state.scroll_to_row_centred(row));
         s.settle().unwrap();
-        assert!(state.needs_alignment());
+        assert_eq!(state.peek(|s| s.alignment.is_some()), Some(true));
         s.act("reader scrolls", || {
             let scroll = state.scroll().unwrap();
             let delta = (0, crate::compositor::motion::units(delta));
@@ -149,7 +147,11 @@ fn list_anchor_reader_scroll_cancels_unused_alignment() {
             }
         });
         s.settle().unwrap();
-        assert!(!state.needs_alignment(), "row {row}, wheel {wheel}");
+        assert_eq!(
+            state.peek(|s| s.alignment.is_some()),
+            Some(false),
+            "row {row}, wheel {wheel}"
+        );
     }
 }
 
@@ -317,7 +319,7 @@ fn aligned_list(
     reduced: bool,
     settled_hooks: impl Into<Option<u32>>,
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
-    aligned_list_at(rows, row, height, reduced, settled_hooks, 138.0)
+    aligned_list_at(rows, row, height, reduced, settled_hooks, (138.0, 1.0))
 }
 
 fn aligned_list_at(
@@ -326,63 +328,137 @@ fn aligned_list_at(
     height: impl Fn(u64) -> f32 + Copy + 'static,
     reduced: bool,
     settled_hooks: impl Into<Option<u32>>,
-    middle: f32,
+    (middle, scale): (f32, f32),
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
-    let state = ListState::new(24.0);
-    state.fit_rows(Some(600.0));
-    state.hide_scrollbar(true);
-    let open = Signal::new(false);
-    let part = crate::NodeRef::new();
-    let value = crate::NodeRef::new();
-    let mut s = Scenario::measuring(
-        move || {
-            div().child(
-                div()
-                    .position(Position::Absolute)
-                    .top(middle - 12.0)
-                    .left(60.0)
-                    .width(100.0)
-                    .height(24.0)
-                    .node_ref(value)
-                    .child(crate::text("trigger"))
-                    .child(crate::component::show(
-                        move || open.get(),
-                        move || {
-                            crate::deferred(
-                                crate::Positioning::Over {
-                                    part,
-                                    anchor_part: value,
-                                    direction: crate::Direction::Ltr,
-                                    min_height: 48.0,
-                                },
-                                virtual_each_in(
-                                    &state,
-                                    move || rows,
-                                    std::convert::identity,
-                                    move |r| {
-                                        div()
-                                            .height(height(r.key()))
-                                            .justify_content(crate::Justify::Center)
-                                            .display(Display::Flex)
-                                            .flex_direction(FlexDirection::Column)
-                                            .child(
-                                                div()
-                                                    .height(16.0)
-                                                    .named("selected-part")
-                                                    .node_ref((r.key() == row).then_some(part)),
-                                            )
-                                    },
-                                    |viewport| viewport.padding(6.0),
-                                )
-                                .width(140.0),
-                            )
+    aligned_list_fixture(
+        rows,
+        row,
+        height,
+        reduced,
+        settled_hooks,
+        (middle, scale),
+        OpeningFixture::Regular,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum OpeningFixture {
+    Regular,
+    LowerEdge,
+    Wrapping { trigger_width: f32 },
+    BrokenOwner,
+}
+
+#[derive(Clone, Copy)]
+struct AlignedOpening {
+    state: ListState,
+    open: Signal<bool>,
+    part: crate::NodeRef,
+    value: crate::NodeRef,
+    row: u64,
+}
+
+impl AlignedOpening {
+    fn new(row: u64) -> Self {
+        let state = ListState::new(24.0);
+        state.fit_rows(Some(600.0));
+        state.hide_scrollbar(true);
+        Self {
+            state,
+            open: Signal::new(false),
+            part: crate::NodeRef::new(),
+            value: crate::NodeRef::new(),
+            row,
+        }
+    }
+
+    fn start(self) {
+        self.state.set_active(Some(self.row));
+        self.state.scroll_to_row_centred(self.row);
+        self.open.set(true);
+    }
+
+    fn trigger(
+        self,
+        rows: u64,
+        height: impl Fn(u64) -> f32 + Copy + 'static,
+        middle: f32,
+        fixture: OpeningFixture,
+    ) -> Div {
+        let Self {
+            state,
+            open,
+            part,
+            value,
+            row,
+        } = self;
+        let width = match fixture {
+            OpeningFixture::Wrapping { trigger_width } => trigger_width,
+            _ => 100.0,
+        };
+        div()
+            .position(Position::Absolute)
+            .top(middle - 12.0)
+            .left(60.0)
+            .width(width)
+            .height(24.0)
+            .node_ref(value)
+            .child(crate::text("trigger"))
+            .child(crate::component::show(
+                move || open.get(),
+                move || {
+                    crate::deferred(
+                        crate::Positioning::Over {
+                            part,
+                            anchor_part: value,
+                            direction: crate::Direction::Ltr,
+                            min_height: 48.0,
                         },
-                    )),
-            )
-        },
+                        virtual_each_in(
+                            &state,
+                            move || rows,
+                            std::convert::identity,
+                            move |r| {
+                                if matches!(fixture, OpeningFixture::Wrapping { .. }) && r.key() != row {
+                                    return div().child(crate::text("words wrap inside the narrower viewport"));
+                                }
+                                div()
+                                    .height(height(r.key()))
+                                    .justify_content(crate::Justify::Center)
+                                    .display(Display::Flex)
+                                    .flex_direction(FlexDirection::Column)
+                                    .child(
+                                        div()
+                                            .height(16.0)
+                                            .named("selected-part")
+                                            .node_ref((r.key() == row).then_some(part)),
+                                    )
+                            },
+                            |viewport| viewport.padding(6.0),
+                        )
+                        .width(140.0),
+                    )
+                },
+            ))
+    }
+}
+
+fn aligned_list_fixture(
+    rows: u64,
+    row: u64,
+    height: impl Fn(u64) -> f32 + Copy + 'static,
+    reduced: bool,
+    settled_hooks: impl Into<Option<u32>>,
+    (middle, scale): (f32, f32),
+    fixture: OpeningFixture,
+) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
+    let opening = AlignedOpening::new(row);
+    let AlignedOpening { state, open, part, .. } = opening;
+    let mut s = Scenario::measuring(
+        move || div().child(opening.trigger(rows, height, middle, fixture)),
         300,
         300,
-        1.0,
+        scale,
     )
     .unwrap();
     s.pipeline_mut().motion().set_reduced(reduced);
@@ -396,24 +472,41 @@ fn aligned_list_at(
             observed.set(observed.get().saturating_add(1));
             false
         });
-        state.set_active(Some(row));
-        state.scroll_to_row_centred(row);
-        open.set(true);
+        if matches!(fixture, OpeningFixture::BrokenOwner) {
+            state.scroll().unwrap().set_owner(NeverEnough(state));
+        }
+        opening.start();
     });
     s.frame("open frame 0").unwrap();
     let y = part_centre(&s, part);
+    let expected = if matches!(fixture, OpeningFixture::LowerEdge) {
+        260.0
+    } else {
+        middle
+    };
+    let local = s.read(|| state.scroll().unwrap().offset().1);
+    let ulp = if local >= 4_194_304.0 {
+        local.next_up() - local
+    } else {
+        0.0
+    };
     assert!(
-        (y - middle).abs() <= 0.5,
-        "part centre at {y}, trigger at {middle}; viewport y {}, local scroll {}",
+        (y - expected).abs() < scale.recip() + ulp,
+        "part centre at {y}, expected {expected}; viewport y {}, local scroll {}",
         s.read(|| state.scroll().unwrap().layout().unwrap().bounds.y),
-        s.read(|| state.scroll().unwrap().offset().1)
+        local
     );
     let stats = since(before);
     let reports = s.take_reports();
     let setups: usize = reports.iter().map(|r| r.setups.len()).sum();
     let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
+    let passes = s.over_alignment_rebuilds().saturating_add(1);
+    let built = state.peek(|s| s.built.keys.len()).unwrap();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(stats.unmounts, 0, "the opening window should cover alignment");
+    assert!(passes <= 3);
     eprintln!(
-        "LIST-ANCHOR-MEASURE open rows={rows} row={row}: setups={setups} mounts={} unmounts={} bindings={bindings} settled_hooks={}",
+        "LIST-ANCHOR-MEASURE open rows={rows} row={row}: built={built} passes={passes} setups={setups} mounts={} unmounts={} bindings={bindings} settled_hooks={}",
         stats.mounts,
         stats.unmounts,
         hooks.get()
@@ -430,8 +523,292 @@ fn aligned_list_at(
     (s, state, open, part)
 }
 
+#[derive(Clone, Copy)]
+enum OpeningRows {
+    Tall,
+    Short,
+    ShortThenZero,
+}
+
+impl OpeningRows {
+    fn height(self, row: u64, k: u64) -> f32 {
+        match (self, row.checked_sub(k)) {
+            (_, Some(0)) => 24.0,
+            (Self::Short, Some(1..=150)) | (Self::ShortThenZero, Some(1..=39)) => 2.0,
+            (Self::ShortThenZero, Some(40..=200)) => 0.0,
+            _ => 48.0,
+        }
+    }
+}
+
+const OPENING_ROWS: u64 = 10_000;
+
+fn aligned_batch(lists: &[(AlignedOpening, OpeningRows)], initial: usize) -> Scenario {
+    let view = lists.to_vec();
+    let mut s = Scenario::measuring(
+        move || {
+            view.iter().copied().fold(div(), |root, (list, rows)| {
+                root.child(list.trigger(
+                    OPENING_ROWS,
+                    move |k| rows.height(list.row, k),
+                    138.0,
+                    OpeningFixture::Regular,
+                ))
+            })
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.frame("closed").unwrap();
+    s.take_reports();
+    let first = lists.first().unwrap().0;
+    let from_hook: Vec<_> = lists.iter().skip(initial).map(|(list, _)| *list).collect();
+    s.act("open initial lists", || {
+        first.state.on_layout(move |_| {
+            let mut opened = false;
+            for list in &from_hook {
+                if !list.open.get_untracked() {
+                    list.start();
+                    opened = true;
+                }
+            }
+            opened
+        });
+        for (list, _) in lists.iter().take(initial) {
+            list.start();
+        }
+    });
+    s.frame("all aligned on frame 0").unwrap();
+    s
+}
+
 #[test]
-#[ignore = "681: opening-frame repro awaiting a bounded exact-clamp rule"]
+fn list_anchor_layout_hook_opens_a_second_list_with_its_own_budget() {
+    let first = AlignedOpening::new(9_000);
+    let second = AlignedOpening::new(9_000);
+    let mut s = aligned_batch(&[(first, OpeningRows::ShortThenZero), (second, OpeningRows::Short)], 1);
+    let second_top = second.state.scroll().unwrap().layout().unwrap().bounds.y;
+    assert_eq!(second_top, 10.0, "the second list can measure enough room above");
+    assert_eq!(s.over_alignment_round_fault(), None);
+    assert_eq!(s.over_alignment_rebuilds(), 3);
+    assert_eq!(s.take_reports().len(), 1);
+    assert_aligned(&s, first.part);
+    assert_aligned(&s, second.part);
+}
+
+#[test]
+fn list_anchor_seeded_batch_opens_from_an_action_and_from_layout() {
+    crate::testing::run_seeded(6, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let count = usize::try_from(rng.below(4)).unwrap().saturating_add(2);
+        let mut lists = Vec::with_capacity(count);
+        lists.push((
+            AlignedOpening::new(8_500_u64.saturating_add(rng.below(500))),
+            OpeningRows::ShortThenZero,
+        ));
+        for _ in 1..count {
+            let run = [OpeningRows::Short, OpeningRows::ShortThenZero, OpeningRows::Tall];
+            let rows = *run.get(usize::try_from(rng.below(3)).unwrap()).unwrap();
+            lists.push((AlignedOpening::new(8_500_u64.saturating_add(rng.below(500))), rows));
+        }
+        let initial = usize::try_from(rng.below(u64::try_from(count.saturating_sub(1)).unwrap()))
+            .unwrap()
+            .saturating_add(1);
+        let mut s = aligned_batch(&lists, initial);
+        assert_eq!(s.take_reports().len(), 1);
+        assert_eq!(s.over_alignment_round_fault(), None, "seed {seed}");
+        assert!(usize::from(s.over_alignment_rebuilds()) <= count.saturating_mul(2));
+        for (list, rows) in lists {
+            assert_aligned(&s, list.part);
+            let expected = expected_open_viewport(OPENING_ROWS, list.row, |k| rows.height(list.row, k));
+            let bounds = list.state.scroll().unwrap().layout().unwrap().bounds;
+            assert_eq!(
+                (f64::from(bounds.y), f64::from(bounds.height)),
+                expected,
+                "seed {seed}, row {}",
+                list.row
+            );
+        }
+    });
+}
+
+fn check_broken_over(
+    fault: crate::layout::OverFault,
+    exercise: impl Fn(Option<crate::layout::OverFault>),
+    oracle: &str,
+) {
+    exercise(None);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(Some(fault))));
+    assert!(outcome.is_err(), "the Over referee accepted a broken variant");
+    let Err(err) = outcome else { return };
+    let why = err
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| err.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+    assert!(why.contains(oracle) || why.contains("differs from a cold one"), "{why}");
+}
+
+fn over_fault_scenario(fault: Option<crate::layout::OverFault>, rows: OpeningRows) -> (Scenario, AlignedOpening) {
+    let list = AlignedOpening::new(9_000);
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(list.trigger(
+                OPENING_ROWS,
+                move |k| rows.height(list.row, k),
+                138.0,
+                OpeningFixture::Regular,
+            ))
+        },
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.frame("closed").unwrap();
+    s.set_over_fault(fault);
+    s.act("open", || list.start());
+    s.frame("frame 0").unwrap();
+    (s, list)
+}
+
+#[test]
+fn list_anchor_referee_catches_over_writing_pixels() {
+    check_broken_over(
+        crate::layout::OverFault::WritesPixels,
+        |fault| {
+            let (s, list) = over_fault_scenario(fault, OpeningRows::Tall);
+            assert!((part_centre(&s, list.part) - 138.0).abs() < 1.0, "owned Over centre");
+        },
+        "owned Over centre",
+    );
+}
+
+#[test]
+fn list_anchor_referee_catches_over_realigning_after_reader_scroll() {
+    check_broken_over(
+        crate::layout::OverFault::Realigns,
+        |fault| {
+            let (mut s, list) = over_fault_scenario(None, OpeningRows::Tall);
+            assert_aligned(&s, list.part);
+            s.set_over_fault(fault);
+            s.hover(75.0, 138.0);
+            assert!(s.wheel(24.0));
+            s.frame("after reader scroll").unwrap();
+            assert!(
+                (part_centre(&s, list.part) - 114.0).abs() < 1.0,
+                "reader scroll must persist"
+            );
+        },
+        "reader scroll must persist",
+    );
+}
+
+#[test]
+fn list_anchor_referee_catches_over_deferring_widening() {
+    check_broken_over(
+        crate::layout::OverFault::DefersRebuild,
+        |fault| {
+            let (s, list) = over_fault_scenario(fault, OpeningRows::Short);
+            let bounds = list.state.scroll().unwrap().layout().unwrap().bounds;
+            assert_eq!(bounds.y, 10.0, "owned Over top on frame 0");
+            assert_aligned(&s, list.part);
+        },
+        "owned Over top on frame 0",
+    );
+}
+
+struct NeverEnough(ListState);
+
+impl crate::scroll::ScrollOwner for NeverEnough {
+    fn room(&self) -> Option<crate::scroll::Room> {
+        self.0.room()
+    }
+
+    fn opening(&self) -> Option<crate::scroll::OverOpening> {
+        self.0.opening()
+    }
+
+    fn fill(
+        &self,
+        part: crate::scroll::PartAt,
+        needs: (f64, f64),
+        height: &dyn Fn(usize) -> Option<f32>,
+        rebuilds: u8,
+    ) -> Option<crate::scroll::Fill> {
+        let mut measured = self.0.fill(part, needs, height, rebuilds)?;
+        measured.more = (1, 0);
+        Some(measured)
+    }
+
+    fn align(&self, part: crate::scroll::PartAt, y: f32, room: crate::scroll::Room) {
+        self.0.align(part, y, room);
+    }
+
+    fn extend_alignment_window(&self, part: crate::scroll::PartAt, width: f32, more: (u64, u64)) {
+        self.0.extend_alignment_window(part, width, more);
+    }
+}
+
+#[test]
+fn list_anchor_alignment_round_cap_recovers_from_a_broken_owner() {
+    let (s, state, _, part) = aligned_list_fixture(
+        10_000,
+        9_000,
+        |_| 24.0,
+        false,
+        None,
+        (138.0, 1.0),
+        OpeningFixture::BrokenOwner,
+    );
+    assert_eq!(s.over_alignment_rebuilds(), 2);
+    assert_eq!(
+        s.over_alignment_round_fault(),
+        Some(state.scroll().unwrap().layout().unwrap().id)
+    );
+    assert_eq!(state.anchor().row, 9_000);
+    assert_aligned(&s, part);
+}
+
+#[test]
+fn list_anchor_alignment_measures_wrapping_rows_at_the_final_width() {
+    let open = |trigger_width| {
+        aligned_list_fixture(
+            10_000,
+            9_000,
+            |_| 24.0,
+            false,
+            None,
+            (138.0, 1.0),
+            OpeningFixture::Wrapping { trigger_width },
+        )
+    };
+    let (_, state, _, _) = open(100.0);
+    let narrow = state.scroll().unwrap().layout().unwrap();
+    let (_, state, _, _) = open(210.0);
+    let wide = state.scroll().unwrap().layout().unwrap();
+    assert!(wide.bounds.width > narrow.bounds.width);
+    assert!(wide.children[0].bounds.height < narrow.children[0].bounds.height);
+}
+
+#[test]
+fn list_anchor_lower_edge_reads_measured_room_for_the_minimum_height() {
+    let (_, state, _, _) = aligned_list_fixture(
+        10_000,
+        0,
+        |k| if k == 0 { 24.0 } else { 2.0 },
+        false,
+        None,
+        (270.0, 1.0),
+        OpeningFixture::LowerEdge,
+    );
+    let viewport = state.scroll().unwrap().layout().unwrap().bounds;
+    assert_eq!((viewport.y, viewport.height), (242.0, 48.0));
+}
+
+#[test]
 fn list_anchor_short_run_before_deep_row_aligns_on_open_frame_zero() {
     let row = 9_000;
     let height = move |k| match k {
@@ -439,7 +816,10 @@ fn list_anchor_short_run_before_deep_row_aligns_on_open_frame_zero() {
         k if (row - 150..row).contains(&k) => 2.0,
         _ => 48.0,
     };
-    aligned_list(1_000_000, row, height, false, None);
+    for rows in [10_000, 1_000_000] {
+        let (s, _, _, _) = aligned_list(rows, row, height, false, None);
+        assert_eq!(s.over_alignment_rebuilds(), 1);
+    }
 }
 
 #[test]
@@ -463,6 +843,27 @@ fn list_anchor_forty_short_rows_then_tall_rows_align_on_frame_zero() {
 }
 
 #[test]
+fn list_anchor_second_extension_spends_only_remaining_counted_pixels() {
+    let (s, state, _, part) = aligned_list(
+        1_000_000,
+        9_000,
+        |k| match k {
+            8_800..8_961 => 0.0,
+            8_961..9_000 => 2.0,
+            9_000 => 24.0,
+            _ => 48.0,
+        },
+        false,
+        None,
+    );
+    assert_eq!(s.over_alignment_rebuilds(), 2);
+    let (window, room) = state.peek(|s| (s.window, s.aligned.unwrap().room)).unwrap();
+    assert!(window.last - window.first <= 78 + 110);
+    assert_eq!(room.up, crate::scroll::Reach::Capped);
+    assert_aligned(&s, part);
+}
+
+#[test]
 fn list_anchor_real_short_prefix_uses_the_measured_start() {
     let (s, state, _, part) = aligned_list(10_000, 3, |k| if k < 3 { 2.0 } else { 24.0 }, false, None);
     assert_aligned(&s, part);
@@ -472,10 +873,9 @@ fn list_anchor_real_short_prefix_uses_the_measured_start() {
 }
 
 #[test]
-#[ignore = "681: D255 zero-height cap is pending"]
 fn list_anchor_zero_height_runs_align_on_frame_zero() {
     for above in [true, false] {
-        let (s, _, _, part) = aligned_list(
+        let (s, state, _, part) = aligned_list(
             10_000,
             5_000,
             move |k| {
@@ -489,6 +889,10 @@ fn list_anchor_zero_height_runs_align_on_frame_zero() {
             None,
         );
         assert_aligned(&s, part);
+        let scroller = state.scroll().unwrap().layout().unwrap();
+        assert_eq!(scroller.bounds.height, if above { 170.0 } else { 146.0 });
+        let room = state.peek(|s| s.aligned.unwrap().room).unwrap();
+        assert_eq!(if above { room.up } else { room.down }, crate::scroll::Reach::Capped);
     }
 }
 
@@ -510,9 +914,8 @@ fn list_anchor_tall_row_beyond_the_short_run_aligns_on_frame_zero() {
 }
 
 #[test]
-#[ignore = "681: D255 retains the D254 offset path, which loses pixels after a very tall row"]
 fn list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre() {
-    aligned_list_at(
+    let (_, state, _, _) = aligned_list_at(
         10_000,
         9_000,
         |k| {
@@ -520,8 +923,43 @@ fn list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre() 
         },
         false,
         None,
-        139.0,
+        (139.0, 1.0),
     );
+    assert_eq!(state.anchor().row, 9_000);
+    assert!(state.scroll().unwrap().offset().1 >= 33_554_432.0);
+}
+
+#[test]
+fn list_anchor_alignment_below_the_local_extent_boundary() {
+    for scale in [1.0, 0.75, 2.0] {
+        let (_, state, _, _) = aligned_list_at(
+            10_000,
+            9_000,
+            |k| match k {
+                8_999 => 4_193_000.0,
+                9_000 => 24.25,
+                _ => 24.0,
+            },
+            false,
+            None,
+            (138.25, scale),
+        );
+        let local = state.scroll().unwrap().offset().1;
+        assert!((4_193_000.0..4_194_304.0).contains(&local));
+        let first = state.peek(|s| s.window.first).unwrap();
+        let row_top = 4_193_006.0 + crate::convert::u64_to_f64(8_999 - first) * 24.0;
+        let want = crate::convert::f64_to_f32(row_top + 12.125 - 128.25);
+        assert_eq!(local, want);
+        // Rounding the unscrolled centre first changes the offset even
+        // though the exact offset itself fits the supported coordinate.
+        let broken = crate::convert::f64_to_f32(row_top) + 12.125 - 128.25;
+        assert_ne!(broken, want);
+    }
+}
+
+#[test]
+fn list_anchor_alignment_between_device_scroll_offsets() {
+    aligned_list_at(10_000, 9_000, |_| 24.0, false, None, (138.0, 0.75));
 }
 
 #[test]
@@ -595,22 +1033,57 @@ fn list_anchor_seeded_opens_with_mixed_heights() {
     crate::testing::run_seeded(3, &[], |seed| {
         let mut rng = crate::testing::Rng::new(seed);
         let rows = 256;
-        for row in [rng.below(4), 4 + rng.below(rows - 8), rows - 1 - rng.below(4)] {
+        for (sample, row) in [rng.below(4), 4 + rng.below(rows - 8), rows - 1 - rng.below(4)]
+            .into_iter()
+            .enumerate()
+        {
             let short_run = 4 + rng.below(12);
             let short_height = [0.0, 1.0, 2.0][usize::try_from(rng.below(3)).unwrap()];
+            let tall = 4_192_000.0 + f32::from(u16::try_from(rng.below(500)).unwrap());
             let height = move |k: u64| {
-                if (row.saturating_sub(short_run)..row).contains(&k) {
+                if sample == 1 && k + 1 == row {
+                    tall
+                } else if (row.saturating_sub(short_run)..row).contains(&k) {
                     short_height
                 } else if k == row || (k + seed).is_multiple_of(3) {
                     24.0
+                } else if (k + seed).is_multiple_of(7) {
+                    400.0
                 } else {
                     48.0
                 }
             };
-            let (s, _, _, part) = aligned_list(rows, row, height, false, 1);
+            let (s, state, _, part) = aligned_list(rows, row, height, false, 1);
             assert_aligned(&s, part);
+            let (y, cut) = expected_open_viewport(rows, row, height);
+            let viewport = state.scroll().unwrap().layout().unwrap().bounds;
+            assert_eq!(f64::from(viewport.y), y, "seed {seed}, row {row}");
+            assert_eq!(f64::from(viewport.height), cut, "seed {seed}, row {row}");
         }
     });
+}
+
+/// Room from the data, independent of the live window, the estimates and
+/// the choice of extension rounds.
+fn expected_open_viewport(rows: u64, row: u64, height: impl Fn(u64) -> f32) -> (f64, f64) {
+    let measure = |indices: &mut dyn Iterator<Item = u64>, budget: f64| {
+        let mut measured = 0.0;
+        let mut counted = 0.0;
+        for k in indices {
+            if counted >= budget {
+                break;
+            }
+            let h = f64::from(height(k));
+            measured += h;
+            counted += h.max(1.0);
+        }
+        measured
+    };
+    let above = measure(&mut (0..row).rev(), 110.0) + 18.0;
+    let below = measure(&mut (row.saturating_add(1)..rows), 268.0) + 18.0;
+    let y = (138.0 - above).max(10.0);
+    let cut = (below + above.min(128.0)).min(290.0 - y);
+    (y, cut)
 }
 
 #[test]

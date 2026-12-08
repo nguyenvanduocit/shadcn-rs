@@ -68,6 +68,7 @@ pub(crate) struct PartAt {
     pub child: usize,
     pub in_row: f32,
     pub row_top: f32,
+    pub row_height: f32,
     pub built_end: f32,
     pub content_start: f32,
     pub viewport: f32,
@@ -78,16 +79,42 @@ pub(crate) struct PartAt {
 pub(crate) struct Room {
     pub above: f64,
     pub below: f64,
-    /// Any side short enough to clamp is backed by measured geometry.
-    pub exact: bool,
+    pub up: Reach,
+    pub down: Reach,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    Enough,
+    End,
+    Capped,
+}
+
+/// A scan's measured room, and how many more rows each unfinished side needs.
+pub(crate) struct Fill {
+    pub room: Room,
+    pub more: (u64, u64),
+}
+
+/// The pending request on an owned Over layer.
+pub(crate) struct OverOpening {
+    pub revision: u64,
+    pub width: Option<f32>,
 }
 
 /// Interprets a virtual scroller's local coordinates for layer placement.
 pub(crate) trait ScrollOwner {
-    fn room(&self, part: PartAt) -> Option<Room>;
-    fn align(&self, part: PartAt, y: f32);
-    fn needs_alignment(&self) -> bool;
-    fn extend_alignment_window(&self, part: PartAt) -> bool;
+    fn room(&self) -> Option<Room>;
+    fn opening(&self) -> Option<OverOpening>;
+    fn fill(
+        &self,
+        part: PartAt,
+        needs: (f64, f64),
+        height: &dyn Fn(usize) -> Option<f32>,
+        rebuilds: u8,
+    ) -> Option<Fill>;
+    fn align(&self, part: PartAt, y: f32, room: Room);
+    fn extend_alignment_window(&self, part: PartAt, width: f32, more: (u64, u64));
 }
 
 /// The two kinds of UI write to a scroll offset (ADR-0032). Every write

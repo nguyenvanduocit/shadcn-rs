@@ -1043,11 +1043,22 @@ impl Pipeline {
     /// `Self::lay_out`, once.
     fn lay_out_once(&mut self) -> Timings {
         let mut timings = Timings::default();
-        let mut again = self.pass(&mut timings, 0);
+        #[cfg(test)]
+        {
+            self.tree.over_alignment_rebuilds = 0;
+            self.tree.over_alignment_round_fault = None;
+        }
+        let mut again = self.pass_aligned(&mut timings, 0);
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
         for pass in 1..LAYOUT_PASSES {
+            #[cfg(test)]
+            if self.tree.rebuild_over {
+                // The deferred-widening variant leaves the partial frame
+                // in place until the next presentation.
+                return timings;
+            }
             // The pass found focus elsewhere than it was built over (the
             // focused node moved in its render): its flags are of where
             // focus was, and one more pass, over where it is, settles them.
@@ -1072,7 +1083,7 @@ impl Pipeline {
             if lost {
                 self.input_state.sync_focus(&self.tree);
             }
-            again = self.pass(&mut timings, pass);
+            again = self.pass_aligned(&mut timings, pass);
         }
         // Out of passes: the last one's lost focus goes all the same, and
         // where focus is now is what the next frame is built over.
@@ -1081,6 +1092,27 @@ impl Pipeline {
             self.input_state.sync_focus(&self.tree);
         }
         timings
+    }
+
+    /// A measured Over layer can need two more builds before the regular
+    /// post-layout hooks run. Each layer reserves its own builds and layers
+    /// that extend in the same pass share the ensuing build.
+    fn pass_aligned(&mut self, timings: &mut Timings, pass: usize) -> bool {
+        loop {
+            self.tree.rebuild_over = false;
+            let again = self.pass(timings, pass);
+            if !self.tree.rebuild_over {
+                return again;
+            }
+            #[cfg(test)]
+            if self.tree.faults.over == Some(crate::layout::OverFault::DefersRebuild) {
+                return again;
+            }
+            #[cfg(test)]
+            {
+                self.tree.over_alignment_rebuilds = self.tree.over_alignment_rebuilds.saturating_add(1);
+            }
+        }
     }
 
     /// Build and lay out once (pass `pass` of the frame), adding the time
@@ -1137,7 +1169,7 @@ impl Pipeline {
                 // The layout's counts are per layout: the first's are kept
                 // before the repeat starts its own, and the frame reports
                 // both.
-                if reactive::untracked(|| take_built(tree.frame())) {
+                if !tree.rebuild_over && reactive::untracked(|| take_built(tree.frame())) {
                     let first = (tree.stats(), tree.visits());
                     tree.layout(&root, size.0, size.1, state, motion, text);
                     Some(first)
@@ -2930,6 +2962,24 @@ impl Scenario {
         self.trace.push_str(&format!("── {stem}\n{report}\n\n"));
         std::fs::write(dir.join("trace.txt"), &self.trace)?;
         Ok(report)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn over_alignment_rebuilds(&self) -> u8 {
+        self.pipeline.tree.over_alignment_rebuilds
+    }
+
+    #[cfg(test)]
+    pub(crate) fn over_alignment_round_fault(&self) -> Option<crate::geometry::NodeId> {
+        self.pipeline.tree.over_alignment_round_fault
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_over_fault(&mut self, fault: Option<crate::layout::OverFault>) {
+        if self.pipeline.tree.faults.over != fault {
+            self.pipeline.tree.faults.over = fault;
+            self.pipeline.tree.invalidate_all();
+        }
     }
 
     /// The last frame read back from the GPU, the overlay over it when `overlay`.
