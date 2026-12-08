@@ -1315,6 +1315,7 @@ dependencies = [
  "gui-tls",
  "icu_casemap",
  "icu_locale_core",
+ "icu_segmenter",
  "insta",
  "libproc",
  "memory-stats",

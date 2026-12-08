@@ -116,6 +116,48 @@ struct Resolved {
     hidden: bool,
 }
 
+/// Place the actionable subset beside the paragraph's own inline nodes.
+/// Its logical ranges come from the same pinned input value as paint.
+fn acting_mark_children(
+    content: &Pending,
+    source: &crate::element::MarkSource,
+    marks: &[crate::TextMark],
+    value: Option<&crate::edit::RangeValue>,
+    inline_objects: usize,
+) -> Vec<Element> {
+    let mut keys = foldhash::HashSet::default();
+    marks
+        .iter()
+        .filter_map(|mark| {
+            mark.acts.as_ref()?;
+            let range = match content {
+                Pending::Input(input) => {
+                    let value = value?;
+                    value.shown_range(value.map(mark.range, source.site)?, &input.shown)?
+                }
+                Pending::Text { content, .. } => {
+                    let len = content
+                        .len()
+                        .saturating_sub(inline_objects.saturating_mul(crate::text::OBJECT.len_utf8()));
+                    mark.range.validate(len, source.site)?
+                }
+                _ => return None,
+            };
+            if !keys.insert(mark.key) {
+                crate::field::text_range_fault("duplicate-text-mark", source.site);
+                return None;
+            }
+            mark.acting_node(range, source.owner)
+        })
+        .collect()
+}
+
+fn is_mark_child(el: &Element) -> bool {
+    el.common()
+        .and_then(|c| c.span.as_ref())
+        .is_some_and(|span| span.mark.is_some())
+}
+
 impl LayoutTree {
     /// Patch the root held in `slot` (the window's, or a layer's held by
     /// its declaring node) into what `el` (at `path`) now is, patched in
@@ -292,7 +334,9 @@ impl LayoutTree {
         let was_hidden = ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant;
         let was_index = ex.behaviour.semantics.row_index;
         let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
-            self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
+            crate::TextRef::during_layout(common.text_ref, || {
+                self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
+            })
         });
         ex.resolve = tracker;
         let visibility_changed = offstage != r.hidden
@@ -995,6 +1039,14 @@ impl LayoutTree {
         }
         let hidden = style.display == Display::None;
         let quiet = hidden || hid;
+        if common.marks.is_some() || common.text_ref.is_some() {
+            let annotations = ex.annotations.get_or_insert_with(Box::default);
+            if annotations.write.is_some() && annotations.mark_write().is_none() {
+                annotations.write = None;
+            }
+        } else {
+            ex.annotations = None;
+        }
         if !quiet {
             if !common.joins.is_empty() {
                 self.joining.push(u);
@@ -1185,8 +1237,9 @@ impl LayoutTree {
                     )
             };
             if ex.paragraph_children.as_ref().is_none_or(|previous| {
-                children().count() != previous.len()
-                    || !children().zip(previous.iter()).all(|((new, cursor), old)| {
+                let ordinary = || previous.iter().take_while(|el| !is_mark_child(el));
+                children().count() != ordinary().count()
+                    || !children().zip(ordinary()).all(|((new, cursor), old)| {
                         let Some(cursor) = cursor else { return new.ptr_eq(old) };
                         new.common().zip(old.common()).is_some_and(|(new_common, old_common)| {
                             new_common
@@ -1251,7 +1304,7 @@ impl LayoutTree {
                 .collect()
         };
         ex.span_styles = bound_spans;
-        let (content, leaf) = match el {
+        let (mut content, mut leaf) = match el {
             Element::Text(n) => {
                 let bound = bound_text.map(|t| t.content);
                 let source = bound.as_deref().unwrap_or(&n.kind.content);
@@ -1322,7 +1375,8 @@ impl LayoutTree {
                     &self.marks,
                     u,
                 );
-                if focused && !mode.composes() && n.kind.field.edit.with_untracked(|e| e.preedit().is_some()) {
+                let alive = n.kind.field.is_alive();
+                if alive && focused && !mode.composes() && n.kind.field.edit.with_untracked(|e| e.preedit().is_some()) {
                     n.kind.field.edit.update(crate::edit::TextEdit::end_composition);
                 }
                 // Its value read (not its scroll, which placing reads), and
@@ -1332,7 +1386,25 @@ impl LayoutTree {
                     Pending::Input(p) => Some(&p.shown),
                     _ => None,
                 };
-                let (shown, preedit) = n.kind.field.edit.with(|e| mode.shown(e, last));
+                let sample = |e: &crate::edit::TextEdit| {
+                    let written = self.held.get(&ex.path).and_then(|h| h.mark_write.as_deref());
+                    if let Some(mark) = written.or_else(|| ex.annotations.as_deref()?.mark_write()).cloned() {
+                        if let Some(annotations) = &mut ex.annotations {
+                            annotations.value = Some(mark.value);
+                        }
+                        return (mark.shown, mark.preedit);
+                    }
+                    let (shown, preedit) = mode.shown(e, last);
+                    if let Some(annotations) = &mut ex.annotations {
+                        annotations.value = Some(e.range_value(&shown, annotations.value.as_ref()));
+                    }
+                    (shown, preedit)
+                };
+                let (shown, preedit) = if alive {
+                    n.kind.field.edit.with(sample)
+                } else {
+                    Default::default()
+                };
                 let content = Arc::clone(&shown.text);
                 (
                     Pending::Input(Box::new(PendingInput {
@@ -1380,6 +1452,94 @@ impl LayoutTree {
             }
             _ => (Pending::None, None),
         };
+        let field_alive = !matches!(&content, Pending::Input(input) if !input.field.is_alive());
+        let mut actors: Option<Rc<[Element]>> = match (&mut ex.annotations, common.marks.as_deref()) {
+            (Some(annotations), Some(source)) if !quiet && field_alive => {
+                let held = self.held.get(&ex.path).and_then(|h| h.marks.as_ref());
+                if annotations.mark_write().is_none() {
+                    annotations.marks = super::binding::resolve_marks(
+                        &mut annotations.binding,
+                        source,
+                        held,
+                        annotations.marks.as_ref(),
+                        &self.marks,
+                        u,
+                    );
+                }
+                // In particular, the initial resolve has not yet attached
+                // its field reader. A write by the mark getter can miss it.
+                if !self.detached
+                    && let (Pending::Input(input), Some(value)) = (&content, &annotations.value)
+                    && input.field.is_alive()
+                    && input.field.edit.with_untracked(crate::edit::TextEdit::revision) != value.revision()
+                {
+                    if annotations.write.is_none() && crate::reactive::phase() == crate::reactive::Phase::Layout {
+                        annotations.write = Some(Box::new(super::MarkWrite {
+                            frame: crate::reactive::frame_number(),
+                            shown: input.shown.clone(),
+                            preedit: input.preedit,
+                            value: value.clone(),
+                        }));
+                    }
+                    self.marks.try_with_mut(|marks| marks.push((u, need::RESOLVE)));
+                    crate::clock::request_frame();
+                }
+                annotations.marks.as_ref().and_then(|marks| {
+                    let inline_objects = match el {
+                        Element::Text(text) => text.kind.objects.len(),
+                        _ => 0,
+                    };
+                    let children =
+                        acting_mark_children(&content, source, marks, annotations.value.as_ref(), inline_objects);
+                    (!children.is_empty()).then(|| children.into())
+                })
+            }
+            (Some(annotations), None) => {
+                annotations.binding = None;
+                annotations.marks = None;
+                None
+            }
+            _ => None,
+        };
+        // A getter may dispose the input as it runs. The stale declaration
+        // keeps a field box until its owner removes it, with no live input.
+        if let Pending::Input(input) = &mut content
+            && !input.field.is_alive()
+        {
+            input.shown = crate::edit::Shown::default();
+            input.preedit = None;
+            if let Some(Leaf::Input { content, .. }) = &mut leaf {
+                *content = input.shown.text.clone();
+            }
+            ex.annotations = None;
+            actors = None;
+        }
+        if actors.is_some()
+            || ex
+                .paragraph_children
+                .as_ref()
+                .and_then(|kids| kids.last())
+                .is_some_and(is_mark_child)
+        {
+            let children = ex
+                .paragraph_children
+                .as_deref()
+                .or_else(|| el.kids())
+                .unwrap_or_default();
+            let combined: Rc<[Element]> = children
+                .iter()
+                .take_while(|el| !is_mark_child(el))
+                .cloned()
+                .chain(actors.as_deref().unwrap_or_default().iter().cloned())
+                .collect();
+            ex.paragraph_children = (!combined.is_empty()).then_some(combined);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(referee) = self.referee.as_deref_mut()
+            && (common.marks.is_some() || ex.element.common().is_some_and(|previous| previous.marks.is_some()))
+        {
+            referee.acting_marks(&ex.path, actors.as_ref());
+        }
         let keep = runs.len().max(ex.last_spans);
         ex.last_spans = runs.len();
         trim_scratch(&mut runs, keep);
@@ -1401,7 +1561,7 @@ impl LayoutTree {
             node.leaf = leaf;
         }
         let field = match &content {
-            Pending::Input(i) => Some(i.field),
+            Pending::Input(i) if i.field.is_alive() => Some(i.field),
             _ => None,
         };
         let inert = inherit.inert || own_inert;
@@ -1409,7 +1569,7 @@ impl LayoutTree {
         let pass_through = common.pass_through || inert || passes;
         // An inert node keeps its focus id: it holds no focus as one not
         // shown ([`Frame::shown`]), and focus asked for it is refused.
-        let focus = focus.filter(|_| !disabled);
+        let focus = focus.filter(|_| !disabled && (!matches!(&content, Pending::Input(_)) || field.is_some()));
         let focus_id = focus.map(|h| h.id());
         // Patched to another focus handle (a field shown with another
         // `TextField`): the old one is no longer found here.
@@ -1421,6 +1581,7 @@ impl LayoutTree {
         ex.focus_id = focus_id;
         if !same
             || ex.behaviour.focus != focus
+            || ex.behaviour.field != field
             || ex.behaviour.inert != inert
             || ex.behaviour.disabled != disabled
             || ex.behaviour.pass_through != pass_through
@@ -1460,10 +1621,7 @@ impl LayoutTree {
         ex.invisible = invisible;
         ex.dormant = dormant;
         ex.content = content;
-        let shows = match &ex.content {
-            Pending::Input(p) => Some(p.field.focus.id()),
-            _ => None,
-        };
+        let shows = field.map(|field| field.focus.id());
         if !quiet && ex.claim != shows {
             // Patched to show another handle (or none): it gives up the
             // old claim, and claims the new one once the frame is whole.

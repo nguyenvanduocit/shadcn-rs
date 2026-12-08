@@ -175,6 +175,7 @@ impl PartialEq for Moving {
 pub struct FrameNode {
     pub(crate) span: Option<FrameSpan>,
     pub(crate) acting_text: bool,
+    pub(crate) text_marks: Option<Rc<crate::text::PlacedMarks>>,
     /// Who it is across frames (ADR-0026, "Node identity").
     pub id: NodeId,
     /// Its last step in the tree: its key, or its place among its
@@ -323,6 +324,7 @@ impl FrameNode {
         Self {
             span: self.span.clone(),
             acting_text: self.acting_text,
+            text_marks: self.text_marks.clone(),
             id: self.id,
             seg: self.seg,
             name: self.name,
@@ -349,6 +351,7 @@ impl FrameNode {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrameSpan {
     pub(crate) range: std::ops::Range<usize>,
+    pub(crate) mark: Option<crate::MarkKey>,
     /// Line boxes relative to the union's top-left corner.
     pub(crate) fragments: std::sync::Arc<[Bounds]>,
 }
@@ -680,8 +683,10 @@ impl Frame {
 
     pub(crate) fn span_text(&self, i: usize) -> Option<&str> {
         let n = self.nodes.get(i)?;
-        let Content::Text { content, .. } = &self.nodes.get(n.parent?)?.content else {
-            return None;
+        let content = match &self.nodes.get(n.parent?)?.content {
+            Content::Text { content, .. } => content,
+            Content::Input { edit, .. } => &edit.text,
+            _ => return None,
         };
         content.get(n.span.as_ref()?.range.clone())
     }

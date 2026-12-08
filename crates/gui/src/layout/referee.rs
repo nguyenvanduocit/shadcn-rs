@@ -72,6 +72,7 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
     // A static place is the index the element had before a range came
     // beside it: one position, either way.
     let at = match (c.span.as_ref(), c.component_key, c.key, c.place) {
+        (Some(span), _, _, _) if let Some(mark) = span.mark => PathSeg::MarkKey(mark),
         (Some(_), _, Some(k), _) => PathSeg::SpanKey(k),
         (Some(span), _, None, _) => PathSeg::SpanIndex(span.index),
         (None, Some(k), key, _) => PathSeg::Component(k, key),
@@ -90,21 +91,32 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
     ))
 }
 
-type BoundSpans = HashMap<Vec<PathSeg>, std::rc::Rc<[crate::element::SpanSpec]>>;
+#[derive(Default)]
+struct DeclaredText {
+    spans: HashMap<Vec<PathSeg>, std::rc::Rc<[crate::element::SpanSpec]>>,
+    marks: HashMap<Vec<PathSeg>, std::rc::Rc<[Element]>>,
+}
 
 fn declared_children<'a>(
     el: &'a Element,
-    bound: &'a BoundSpans,
+    text: &'a DeclaredText,
     path: &[PathSeg],
 ) -> impl Iterator<Item = &'a Element> + use<'a> {
     let spans = match el {
-        Element::Text(t) if t.kind.bound.is_some() => bound.get(path).map_or(&[][..], |s| s.as_ref()),
+        Element::Text(t) if t.kind.bound.is_some() => text.spans.get(path).map_or(&[][..], |s| s.as_ref()),
         _ => &[],
     };
     el.kids()
         .unwrap_or_default()
         .iter()
         .chain(spans.iter().filter_map(|s| s.node.as_ref()))
+        .chain(
+            el.common()
+                .filter(|common| common.marks.is_some())
+                .and_then(|_| text.marks.get(path))
+                .into_iter()
+                .flat_map(|marks| marks.iter()),
+        )
 }
 
 fn chain_of(parent: u64, seg: &Seg) -> u64 {
@@ -131,7 +143,7 @@ fn shows(el: &Element, content: &Content) -> bool {
 /// The referee's account, kept across frames.
 #[derive(Default)]
 pub(crate) struct Referee {
-    bound_spans: BoundSpans,
+    text: DeclaredText,
     path: Vec<PathSeg>,
     /// Each chain declared since it was last shown, with the id it had.
     last: HashMap<u64, NodeId>,
@@ -156,7 +168,7 @@ pub(crate) struct Referee {
 /// One frame's walk: each element's chain, and each frame node's.
 struct Walk<'f> {
     frame: &'f Frame,
-    bound_spans: &'f BoundSpans,
+    text: &'f DeclaredText,
     /// Each node's in-flow children, in order.
     children: Vec<Vec<usize>>,
     /// The roots of the layers each node declares.
@@ -171,7 +183,7 @@ impl Walk<'_> {
     /// Walk `el`'s elements below it, whose chain is `chain`, laid out as
     /// frame node `at` (`None`: not shown).
     fn below(&mut self, el: &Element, at: Option<usize>, chain: u64, twice: bool, path: &mut Vec<PathSeg>) {
-        let kids: Vec<_> = declared_children(el, self.bound_spans, path).collect();
+        let kids: Vec<_> = declared_children(el, self.text, path).collect();
         let segs: Vec<Option<(Seg, &Element)>> = kids.iter().enumerate().map(|(i, k)| seg_of(k, i)).collect();
         let mut count: HashMap<Seg, u32> = HashMap::new();
         for (s, _) in segs.iter().flatten() {
@@ -233,13 +245,13 @@ impl Walk<'_> {
 }
 
 /// Every chain `el`'s elements below it declare, its own chain `chain`.
-fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>, bound: &BoundSpans, path: &mut Vec<PathSeg>) {
-    for (i, k) in declared_children(el, bound, path).enumerate() {
+fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>, text: &DeclaredText, path: &mut Vec<PathSeg>) {
+    for (i, k) in declared_children(el, text, path).enumerate() {
         if let Some((seg, e)) = seg_of(k, i) {
             let h = chain_of(chain, &seg);
             into.insert(h);
             path.push(seg.at);
-            declared_below(e, h, into, bound, path);
+            declared_below(e, h, into, text, path);
             path.pop();
         }
     }
@@ -254,19 +266,29 @@ impl Referee {
     ) {
         if let Some(spans) = spans.filter(|spans| spans.iter().any(|s| s.node.is_some())) {
             if self
-                .bound_spans
+                .text
+                .spans
                 .get(&*path.0)
                 .is_none_or(|old| !std::rc::Rc::ptr_eq(old, spans))
             {
-                self.bound_spans.insert(path.0.to_vec(), spans.clone());
+                self.text.spans.insert(path.0.to_vec(), spans.clone());
             }
         } else {
-            self.bound_spans.remove(&*path.0);
+            self.text.spans.remove(&*path.0);
+        }
+    }
+
+    /// Record the acting annotation declarations before matching children.
+    pub(super) fn acting_marks(&mut self, path: &crate::geometry::NodePath, marks: Option<&std::rc::Rc<[Element]>>) {
+        if let Some(marks) = marks.filter(|m| !m.is_empty()) {
+            self.text.marks.insert(path.0.to_vec(), marks.clone());
+        } else {
+            self.text.marks.remove(&*path.0);
         }
     }
 
     pub(super) fn has_bound_spans(&self) -> bool {
-        !self.bound_spans.is_empty()
+        !self.text.spans.is_empty() || !self.text.marks.is_empty()
     }
 
     /// See the element tree a layout pass lays out from, shown or not (a
@@ -282,7 +304,7 @@ impl Referee {
             let h = chain_of(0, &seg);
             declared.insert(h);
             self.path.push(seg.at);
-            declared_below(el, h, &mut declared, &self.bound_spans, &mut self.path);
+            declared_below(el, h, &mut declared, &self.text, &mut self.path);
             self.path.pop();
         }
         self.last.retain(|c, _| declared.contains(c));
@@ -307,7 +329,7 @@ impl Referee {
         }
         let mut walk = Walk {
             frame,
-            bound_spans: &self.bound_spans,
+            text: &self.text,
             children,
             layers,
             declared: HashMap::new(),

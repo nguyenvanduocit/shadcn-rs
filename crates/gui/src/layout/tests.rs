@@ -25,6 +25,296 @@ fn find<'a>(f: &'a Frame, name: &str) -> &'a FrameNode {
     f.nodes.iter().find(|n| n.name == Some(name)).expect("node")
 }
 
+// D258 classes 3, 9, 11 and 32: layout publishes only visible geometry, with
+// source offsets, and a handle ceases to query its former node after removal.
+#[test]
+fn text_range_geometry_tracks_wrapping_case_and_unmount() {
+    use crate::{TextRange, TextRef};
+
+    let reference = TextRef::new();
+    let source = "ß A 👩‍💻 abc def ghi jkl mno pqr";
+    let whole = TextRange::new(0..source.len());
+    let root = text(source)
+        .text_ref(&reference)
+        .text_case(crate::style::TextCase::Upper)
+        .into_element();
+    let mut tree = LayoutTree::new();
+    let (mut motion, mut text) = (Motion::default(), TextSystem::new());
+    let state = UiState::default();
+    tree.layout(&root, 400.0, 300.0, &state, &mut motion, &mut text);
+    let wide = reference.lines(whole);
+    assert_eq!(wide.len(), 1);
+    assert!(
+        !reference.rects(TextRange::new(1..2)).is_empty(),
+        "the inside of ß maps to SS"
+    );
+    assert!(reference.rects(TextRange::new(0..source.len() + 1)).is_empty());
+    tree.layout(&root, 60.0, 300.0, &state, &mut motion, &mut text);
+    assert!(reference.lines(whole).len() > wide.len());
+    tree.layout(&div().into_element(), 60.0, 300.0, &state, &mut motion, &mut text);
+    assert!(reference.rects(whole).is_empty());
+    assert_eq!(reference.map(whole), None);
+}
+
+#[test]
+fn text_range_mark_setters_resolve_last_and_drop_invalid_updates() {
+    use crate::{MarkMeaning, TextMark, TextRange};
+    let end = crate::Signal::new(4_usize);
+    let root = text("some text")
+        .marks(vec![
+            TextMark::new(1, TextRange::new(5..9)).meaning(MarkMeaning::Grammar),
+        ])
+        .marks(move || vec![TextMark::new(2, TextRange::new(0..end.get())).meaning(MarkMeaning::Spelling)])
+        .into_element();
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    let marked = |frame: &Frame, text: &mut TextSystem| {
+        crate::access::tree(frame, None, 1.0, "marks", text)
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| node.is_spelling_error().then(|| node.value().unwrap_or("").to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        marked(lay(&mut tree, &root, &mut motion, &mut text), &mut text),
+        ["some"]
+    );
+    end.set(99);
+    assert!(marked(lay(&mut tree, &root, &mut motion, &mut text), &mut text).is_empty());
+    end.set(2);
+    assert_eq!(marked(lay(&mut tree, &root, &mut motion, &mut text), &mut text), ["so"]);
+}
+
+#[test]
+fn text_range_marked_access_merges_back_to_the_same_inline_tree() {
+    use crate::{MarkMeaning, TextMark, TextRange};
+    use accesskit::{NodeId, Role, TreeUpdate};
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct ReadingNode {
+        id: NodeId,
+        role: Role,
+        value: String,
+        label: Option<String>,
+        children: Vec<Self>,
+    }
+
+    fn merged(tree: &TreeUpdate, id: NodeId) -> ReadingNode {
+        let (_, node) = tree.nodes.iter().find(|(key, _)| *key == id).expect("accessible child");
+        let mut children: Vec<ReadingNode> = Vec::new();
+        for &id in node.children() {
+            let child = merged(tree, id);
+            if child.children.is_empty()
+                && matches!(child.role, Role::Label | Role::TextRun)
+                && let Some(last) = children.last_mut()
+                && last.children.is_empty()
+                && last.role == child.role
+            {
+                last.value.push_str(&child.value);
+            } else {
+                children.push(child);
+            }
+        }
+        ReadingNode {
+            id,
+            role: node.role(),
+            value: node.value().unwrap_or_default().to_owned(),
+            label: node.label().map(str::to_owned),
+            children,
+        }
+    }
+
+    let highlighted = crate::Signal::new(None);
+    let root = text("before ")
+        .span(span("linked").on_click(|_| {}))
+        .span(" after")
+        .marks(move || {
+            highlighted
+                .get()
+                .map(|range| TextMark::new(1, range).meaning(MarkMeaning::Spelling))
+                .into_iter()
+                .collect::<Vec<_>>()
+        })
+        .into_element();
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    let mut access = crate::access::Accessibility::default();
+    let bare = access.update(
+        lay(&mut tree, &root, &mut motion, &mut text),
+        None,
+        1.0,
+        "marks",
+        &mut text,
+    );
+    let root_id = bare.tree.as_ref().expect("access tree").root;
+    let expected = merged(&bare, root_id);
+    for (mark, word) in [
+        (Some(TextRange::new(2..4)), Some("fo")),
+        (Some(TextRange::new(9..11)), Some("nk")),
+        (None, None),
+    ] {
+        highlighted.set(mark);
+        access.update(
+            lay(&mut tree, &root, &mut motion, &mut text),
+            None,
+            1.0,
+            "marks",
+            &mut text,
+        );
+        let cold = layout_carrying(
+            &root,
+            400.0,
+            300.0,
+            &UiState::default(),
+            &mut motion,
+            &mut text,
+            Some(&tree),
+        );
+        let mut cold_access = crate::access::Accessibility::default();
+        let cold = cold_access.update(&cold, None, 1.0, "marks", &mut text);
+        let flagged: Vec<_> = cold
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.is_spelling_error().then(|| node.value()).flatten())
+            .collect();
+        assert_eq!(flagged, word.into_iter().collect::<Vec<_>>());
+        assert_eq!(merged(&cold, root_id), expected);
+        assert_eq!(access.differs_from(&cold_access), None);
+    }
+}
+
+#[test]
+fn text_range_marks_binding_panic_holds_last_value() {
+    use crate::{TextMark, TextRange};
+    let fail = crate::Signal::new(false);
+    let root = text("some text")
+        .marks(move || {
+            assert!(!fail.get(), "test panic in the marks closure");
+            vec![TextMark::new(7, TextRange::new(0..4)).fill(crate::Color::BLACK)]
+        })
+        .into_element();
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    let keep = lay(&mut tree, &root, &mut motion, &mut text)
+        .nodes
+        .first()
+        .and_then(|n| n.text_marks.clone());
+    assert!(keep.is_some());
+    fail.set(true);
+    let result = crate::engine::turn_own(&crate::focus::FocusRoot::new(), |_| {
+        lay(&mut tree, &root, &mut motion, &mut text);
+    });
+    assert!(matches!(result, Err(Some(_))));
+    assert_eq!(tree.frame().nodes.first().and_then(|n| n.text_marks.clone()), keep);
+    fail.set(false);
+    assert_eq!(
+        lay(&mut tree, &root, &mut motion, &mut text)
+            .nodes
+            .first()
+            .and_then(|n| n.text_marks.clone()),
+        keep
+    );
+}
+
+#[test]
+fn text_range_queued_marks_drop_with_their_owner() {
+    let owner = crate::reactive::Scope::new();
+    let changed = crate::Signal::new(0_u64);
+    let calls = Rc::new(std::cell::Cell::new(0_u64));
+    let seen = calls.clone();
+    let root = owner.run(|| {
+        text("owned annotation")
+            .marks(move || {
+                seen.set(seen.get().saturating_add(1));
+                vec![crate::TextMark::new(changed.get(), crate::TextRange::new(0..5)).fill(crate::Color::BLACK)]
+            })
+            .into_element()
+    });
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    lay(&mut tree, &root, &mut motion, &mut text);
+    assert_eq!(calls.get(), 1);
+    changed.set(1);
+    owner.dispose();
+    let frame = lay(&mut tree, &root, &mut motion, &mut text);
+    assert!(frame.nodes.first().and_then(|node| node.text_marks.as_ref()).is_none());
+    assert_eq!(calls.get(), 1, "the queued binding cannot call a disposed owner");
+}
+
+#[test]
+fn text_range_drops_marks_when_the_getter_disposes_the_field() {
+    use crate::{TextMark, TextRange, TextRef};
+    let scope = crate::reactive::Scope::new();
+    let field = scope.run(|| crate::TextField::new("disposed before placement"));
+    let revision = field.revision();
+    let reference = TextRef::new();
+    let range = TextRange::at(revision, 0..4);
+    let root = crate::text_input(&field)
+        .text_ref(&reference)
+        .marks(move || {
+            scope.dispose();
+            vec![TextMark::new(5, range).fill(crate::Color::BLACK)]
+        })
+        .into_element();
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    let frame = lay(&mut tree, &root, &mut motion, &mut text);
+    assert!(!field.is_alive());
+    assert!(reference.rects(range).is_empty());
+    assert!(frame.nodes.first().is_some_and(|node| node.text_marks.is_none()));
+    assert!(frame.behaviour(0).is_some_and(|b| b.field.is_none()));
+}
+
+#[test]
+fn text_range_a_mark_write_cannot_move_a_late_answer_onto_new_text() {
+    use crate::{TextMark, TextRange};
+    let field = crate::TextField::new("some text");
+    let revision = field.revision();
+    let root = crate::text_input(&field)
+        .marks(move || {
+            field.set_text("else text");
+            vec![TextMark::new(5, TextRange::at(revision, 0..4)).fill(crate::Color::BLACK)]
+        })
+        .into_element();
+    let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+    let first = lay(&mut tree, &root, &mut motion, &mut text);
+    let first = first.nodes.first().expect("first field");
+    assert!(matches!(&first.content, Content::Input { edit, .. } if edit.text.as_ref() == "some text"));
+    assert!(first.text_marks.as_ref().is_some_and(|m| !m.fragments.is_empty()));
+    assert_eq!(field.text(), "else text", "the mark getter wrote a new live value");
+    let next = lay(&mut tree, &root, &mut motion, &mut text);
+    let next = next.nodes.first().expect("next field");
+    assert!(matches!(&next.content, Content::Input { edit, .. } if edit.text.as_ref() == "else text"));
+    assert!(next.text_marks.as_ref().is_none_or(|m| m.fragments.is_empty()));
+}
+
+#[test]
+fn text_range_mark_writes_take_effect_in_the_next_presentation() -> Result<(), crate::ScenarioError> {
+    use crate::{TextMark, TextRange};
+    let field = crate::TextField::new("some text");
+    let revision = field.revision();
+    let write = crate::Signal::new(false);
+    let mut scenario = crate::Scenario::measuring(
+        move || {
+            crate::text_input(&field).marks(move || {
+                if write.get() {
+                    field.set_text("else text");
+                }
+                vec![TextMark::new(5, TextRange::at(revision, 0..4)).fill(crate::Color::BLACK)]
+            })
+        },
+        160,
+        40,
+        1.0,
+    )?;
+    scenario.frame("mount")?;
+    write.set(true);
+    scenario.frame("write from marks")?;
+    let first = scenario.last().nodes.first().expect("field");
+    assert!(matches!(&first.content, Content::Input { edit, .. } if edit.text.as_ref() == "some text"));
+    assert!(first.text_marks.as_ref().is_some_and(|m| !m.fragments.is_empty()));
+    scenario.frame("next presentation")?;
+    let next = scenario.last().nodes.first().expect("field");
+    assert!(matches!(&next.content, Content::Input { edit, .. } if edit.text.as_ref() == "else text"));
+    assert!(next.text_marks.as_ref().is_none_or(|m| m.fragments.is_empty()));
+    Ok(())
+}
+
 #[test]
 fn gui_span_click_creates_a_focusable_link_node() {
     let f = frame(text("before ").span(span("link").on_click(|_| {})).span(" after"));
@@ -1299,6 +1589,195 @@ fn patched_trees_lay_out_as_cold_ones() {
     for seed in 0..60 {
         check(seed, Schedule::default());
     }
+}
+
+#[test]
+fn text_range_seeded_field_edits_match_cold_layout_and_access() {
+    use crate::{MarkMeaning, TextMark, TextRange, TextRef};
+    for seed in 0..12 {
+        let mut rng = Rng(seed);
+        let field = crate::TextField::new("aa target zz\nß 👩‍💻 אבג ffi\nmore words to wrap\nlines below");
+        let target = TextRange::at(field.revision(), 3..9);
+        let mark = crate::Signal::new(target);
+        let reference = TextRef::new();
+        let root = crate::text_input(&field)
+            .multiline()
+            .height(35.0)
+            .text_case(if seed % 2 == 0 {
+                crate::style::TextCase::Upper
+            } else {
+                crate::style::TextCase::None
+            })
+            .text_ref(&reference)
+            .marks(move || {
+                vec![
+                    TextMark::new(9, mark.get())
+                        .meaning(MarkMeaning::Spelling)
+                        .fill(crate::Color::BLACK),
+                ]
+            })
+            .into_element();
+        let (mut tree, mut motion, mut text) = (LayoutTree::new(), Motion::default(), TextSystem::new());
+        let (mut cold_motion, mut cold_text) = (Motion::default(), TextSystem::new());
+        let state = UiState::default();
+        let mut width = 145.0;
+        for step in 0..35 {
+            if step != 0 {
+                match rng.below(8) {
+                    0..=3 => {
+                        let at = match rng.below(4) {
+                            0 => 0,
+                            1 => 3,
+                            2 => 5,
+                            _ => field.with_value(str::len),
+                        };
+                        field.edit.update(|edit| {
+                            edit.place(at, false);
+                            edit.insert("x");
+                        });
+                    }
+                    4 => width = [65.0, 110.0, 145.0].get(rng.below(3)).copied().unwrap_or(145.0),
+                    5 => field.scroll_to((0.0, if rng.below(2) == 0 { 0.0 } else { 33.0 })),
+                    6 => field.edit.update(|edit| {
+                        edit.place(3, false);
+                        edit.compose(crate::Preedit {
+                            text: "字".into(),
+                            cursor: None,
+                        });
+                    }),
+                    _ => {
+                        if field.edit.with_untracked(|e| e.preedit().is_some()) {
+                            field.edit.update(|edit| edit.commit("字"));
+                        } else {
+                            mark.set(if rng.below(2) == 0 {
+                                target
+                            } else {
+                                TextRange::new(3..9)
+                            });
+                        }
+                    }
+                }
+            }
+            tree.layout(&root, width, 300.0, &state, &mut motion, &mut text);
+            cold_text.forget_shaped();
+            let cold = layout_carrying(
+                &root,
+                width,
+                300.0,
+                &state,
+                &mut cold_motion,
+                &mut cold_text,
+                Some(&tree),
+            );
+            let warm_marks = tree.frame().nodes.first().and_then(|n| n.text_marks.as_deref());
+            let cold_marks = cold.nodes.first().and_then(|n| n.text_marks.as_deref());
+            if step == 0 {
+                assert!(
+                    warm_marks.is_some_and(|m| !m.fragments.is_empty()),
+                    "seed {seed}: the starting mark must paint"
+                );
+            }
+            assert_eq!(warm_marks, cold_marks, "seed {seed}, step {step}");
+            let node = tree.frame().nodes.first().expect("initial input");
+            let Content::Input {
+                edit: shown,
+                text: style,
+                ..
+            } = &node.content
+            else {
+                panic!("field content");
+            };
+            let range = mark.get();
+            let value = field.edit.with_untracked(|edit| edit.range_value(shown, None));
+            let actual = reference.rects(range);
+            if let Some(bytes) = value
+                .map(range, std::panic::Location::caller())
+                .and_then(|mapped| value.shown_range(mapped, shown))
+            {
+                let runs = text.text_runs(&shown.text, style, Some(node.content_box.width));
+                assert!(
+                    crate::text::range_rects_agree_with_text_runs(&runs, bytes.clone(), &actual),
+                    "seed {seed}, step {step}, shown range {bytes:?}: {actual:?}"
+                );
+            } else {
+                assert!(actual.is_empty(), "seed {seed}, step {step}: stale range has geometry");
+            }
+            let warm_access = crate::access::tree(tree.frame(), None, 1.0, "marks", &mut text);
+            let cold_access = crate::access::tree(&cold, None, 1.0, "marks", &mut cold_text);
+            assert_eq!(warm_access.nodes, cold_access.nodes, "seed {seed}, step {step}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "deterministic D258 workload counters"]
+fn text_range_measure() -> Result<(), crate::ScenarioError> {
+    use crate::{TextMark, TextRange};
+    let line = "a line with mispelled words\n";
+    let field = crate::TextField::new(line.repeat(10_000));
+    let mut scenario = crate::Scenario::measuring(
+        move || {
+            crate::text_input(&field)
+                .multiline()
+                .height(160.0)
+                .width(420.0)
+                .marks(move || -> Vec<TextMark> {
+                    let revision = field.revision();
+                    (0..2_000)
+                        .map(|i: u64| {
+                            let at = usize::try_from(i)
+                                .unwrap_or(0)
+                                .saturating_mul(5)
+                                .saturating_mul(line.len());
+                            TextMark::new(i, TextRange::at(revision, at..at.saturating_add(6)))
+                                .fill(crate::Color::BLACK)
+                        })
+                        .collect()
+                })
+        },
+        420,
+        160,
+        1.0,
+    )?;
+    scenario.frame("mount")?;
+    scenario.click(10.0, 10.0);
+    scenario.frame("focus")?;
+    crate::text::take_mark_boxes();
+    let stable = scenario.frame("steady")?;
+    assert_eq!(stable.bindings, 0);
+    assert!(stable.setups.is_empty());
+    assert_eq!(crate::text::take_mark_boxes(), 0);
+    println!("TEXT-RANGE-MEASURE steady: setups 0 unmounts 0 bindings 0 mark_boxes 0");
+    scenario.wait(std::time::Duration::from_millis(600));
+    let blink = scenario.frame("blink")?;
+    assert_eq!(blink.bindings, 0);
+    assert!(blink.setups.is_empty());
+    assert_eq!(crate::text::take_mark_boxes(), 0);
+    println!("TEXT-RANGE-MEASURE blink: setups 0 unmounts 0 bindings 0 mark_boxes 0");
+    field.edit.update(|edit| {
+        edit.place(edit.text().len(), false);
+        edit.insert("x");
+    });
+    crate::paint::take_mark_fills();
+    let edit = scenario.frame("edit outside marks")?;
+    assert_eq!(edit.bindings, 1);
+    assert!(edit.setups.is_empty());
+    assert!(
+        edit.shaped <= 1,
+        "only the touched piece may shape, got {}",
+        edit.shaped
+    );
+    let boxes = crate::text::take_mark_boxes();
+    let fills = crate::paint::take_mark_fills();
+    assert!(
+        (1..=100).contains(&fills),
+        "only the paint cull region may record marks, got {fills}"
+    );
+    println!(
+        "TEXT-RANGE-MEASURE edit: setups 0 unmounts 0 bindings 1 mark_boxes {boxes} mark_fills {fills} shaped {}",
+        edit.shaped
+    );
+    Ok(())
 }
 
 #[test]

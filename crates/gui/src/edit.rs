@@ -2,11 +2,208 @@
 //! keyboard makes. Pure; [`TextField`] is the reactive state a text input
 //! element binds to.
 
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::panic::Location;
+use std::sync::Arc;
+
 use crate::focus::FocusHandle;
 use crate::reactive::Signal;
 
 /// What a password field shows for each character of its value.
 const BULLET: char = '\u{2022}';
+
+mod text_range {
+    use super::{Location, Range};
+
+    /// A range of UTF-8 bytes tied to the text revision it was computed against.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct TextRange {
+        /// First byte of the range.
+        pub start: usize,
+        /// Byte immediately after the range.
+        pub end: usize,
+        /// Field value revision, or `None` to address the current text.
+        pub revision: Option<u64>,
+    }
+
+    impl TextRange {
+        /// Address bytes in the current text.
+        #[must_use]
+        pub fn new(r: Range<usize>) -> Self {
+            Self {
+                start: r.start,
+                end: r.end,
+                revision: None,
+            }
+        }
+
+        /// Address bytes in the field value at `revision`.
+        #[must_use]
+        pub fn at(revision: u64, r: Range<usize>) -> Self {
+            Self {
+                start: r.start,
+                end: r.end,
+                revision: Some(revision),
+            }
+        }
+
+        /// Convert Unicode scalar indices in `text` to byte offsets.
+        #[must_use]
+        pub fn from_chars(text: &str, r: Range<usize>) -> Self {
+            Self::from_units(text, r, |_| 1)
+        }
+
+        /// Convert UTF-16 code unit offsets in `text` to byte offsets.
+        /// An offset inside a surrogate pair remains inside the equivalent scalar.
+        #[must_use]
+        pub fn from_utf16(text: &str, r: Range<usize>) -> Self {
+            Self::from_units(text, r, char::len_utf16)
+        }
+
+        fn from_units(text: &str, r: Range<usize>, units: impl Fn(char) -> usize) -> Self {
+            let byte = |offset: usize| {
+                let mut from = 0_usize;
+                for (at, c) in text.char_indices() {
+                    let to = from.saturating_add(units(c));
+                    if offset < to {
+                        return at.saturating_add(offset.saturating_sub(from));
+                    }
+                    from = to;
+                }
+                if offset == from { text.len() } else { usize::MAX }
+            };
+            let (start, end) = (byte(r.start), byte(r.end));
+            if r.start > r.end && start == end {
+                return Self::new(usize::MAX..usize::MAX);
+            }
+            Self::new(start..end)
+        }
+
+        pub(crate) fn validate(self, len: usize, site: &'static Location<'static>) -> Option<Range<usize>> {
+            if self.end < self.start || self.end > len {
+                crate::field::text_range_fault("text-range-out-of-bounds", site);
+                return None;
+            }
+            Some(self.start..self.end)
+        }
+    }
+}
+
+pub use text_range::TextRange;
+
+const RANGE_HISTORY: usize = 256;
+
+/// One value edit, expressed in bytes of the value it replaced.
+#[derive(Clone, Copy, Debug)]
+struct Change {
+    revision: u64,
+    len: usize,
+    at: usize,
+    removed: usize,
+    inserted: usize,
+}
+
+/// The value state of the frame that displays an input. In particular,
+/// resolving an annotation may write the live field while this is held.
+#[derive(Clone)]
+pub(crate) struct RangeValue {
+    rev: u64,
+    len: usize,
+    history: Option<Arc<VecDeque<Change>>>,
+    // Kept only for masked fields that need a value-to-mask offset mapping.
+    masked: Option<Arc<MaskedRanges>>,
+}
+
+/// A password field's frame retains offsets, without retaining its value.
+struct MaskedRanges {
+    chars: Vec<usize>,
+    graphemes: Vec<usize>,
+}
+
+impl MaskedRanges {
+    fn new(value: &str) -> Self {
+        let mut analysis = parley_engine::Analysis::new();
+        parley_engine::Analyzer::new().analyze(
+            value,
+            &parley_engine::AnalysisOptions::default(),
+            &mut analysis,
+            &parley_engine::AnalysisDataSources::new(None),
+        );
+        let (mut chars, mut graphemes) = (Vec::new(), Vec::new());
+        for ((at, _), info) in value.char_indices().zip(analysis.char_info()) {
+            chars.push(at);
+            if info.is_grapheme_start() {
+                graphemes.push(at);
+            }
+        }
+        graphemes.push(value.len());
+        Self { chars, graphemes }
+    }
+
+    fn shown(&self, range: Range<usize>) -> Range<usize> {
+        let start = self.graphemes.partition_point(|&at| at <= range.start);
+        let start = self.graphemes.get(start.saturating_sub(1)).copied().unwrap_or(0);
+        let end = if range.is_empty() {
+            start
+        } else {
+            let i = self.graphemes.partition_point(|&at| at < range.end);
+            self.graphemes.get(i).copied().unwrap_or(range.end)
+        };
+        let bullets = |at| {
+            self.chars
+                .partition_point(|&byte| byte < at)
+                .saturating_mul(BULLET.len_utf8())
+        };
+        bullets(start)..bullets(end)
+    }
+}
+
+impl RangeValue {
+    pub(crate) fn revision(&self) -> u64 {
+        self.rev
+    }
+
+    pub(crate) fn map(&self, range: TextRange, site: &'static Location<'static>) -> Option<TextRange> {
+        map_range(self.rev, self.len, self.history.as_deref(), range, site)
+    }
+
+    pub(crate) fn shown_range(&self, range: TextRange, shown: &Shown) -> Option<Range<usize>> {
+        if range.revision != Some(self.rev) || shown.source.rev != self.rev {
+            return None;
+        }
+        shown_range(range.start..range.end, shown, self.len, self.masked.as_deref())
+    }
+}
+
+fn map_range(
+    rev: u64,
+    len: usize,
+    history: Option<&VecDeque<Change>>,
+    mut range: TextRange,
+    site: &'static Location<'static>,
+) -> Option<TextRange> {
+    if let Some(revision) = range.revision
+        && revision != rev
+    {
+        let history = history?;
+        let first = history.iter().rposition(|c| c.revision == revision)?;
+        if range.end < range.start || range.end > history.get(first)?.len {
+            return None;
+        }
+        for c in history.iter().skip(first) {
+            if c.at.saturating_add(c.removed) < range.start {
+                range.start = range.start.saturating_sub(c.removed).saturating_add(c.inserted);
+                range.end = range.end.saturating_sub(c.removed).saturating_add(c.inserted);
+            } else if c.at <= range.end {
+                return None;
+            }
+        }
+    }
+    range.validate(len, site)?;
+    range.revision = Some(rev);
+    Some(range)
+}
 
 /// Text with a caret and a selection anchor, both byte offsets on char boundaries.
 ///
@@ -18,6 +215,8 @@ pub struct TextEdit {
     text: String,
     /// Its text's content revision ([`revision`]); 0 is the empty text's.
     rev: u64,
+    /// Immutable across adopted snapshots until either value is edited.
+    changes: Option<Arc<VecDeque<Change>>>,
     /// Where typing goes.
     pub caret: usize,
     /// The other end of the selection; equal to `caret` when nothing is selected.
@@ -34,6 +233,7 @@ impl Clone for TextEdit {
         Self {
             text: copied(&self.text),
             rev: self.rev,
+            changes: self.changes.clone(),
             caret: self.caret,
             anchor: self.anchor,
             preedit: self.preedit.clone(),
@@ -87,6 +287,10 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub(crate) fn same_source(&self, other: &Self) -> bool {
+        self.source == other.source
+    }
+
     /// How an offset in this text falls in the value it shows
     /// ([`Offsets`]), `preedit` the range a composition takes in it.
     #[must_use]
@@ -103,6 +307,29 @@ impl Shown {
             _ => Offsets::Plain,
         }
     }
+}
+
+fn shown_range(
+    mut range: Range<usize>,
+    shown: &Shown,
+    value_len: usize,
+    masked: Option<&MaskedRanges>,
+) -> Option<Range<usize>> {
+    if let Some(masked) = masked {
+        return Some(masked.shown(range));
+    }
+    if let Some((_, a, b)) = shown.source.composing {
+        if a <= range.end && range.start <= b {
+            return None;
+        }
+        if b < range.start {
+            let removed = b.saturating_sub(a);
+            let inserted = shown.text.len().checked_sub(value_len.checked_sub(removed)?)?;
+            range.start = range.start.checked_sub(removed)?.checked_add(inserted)?;
+            range.end = range.end.checked_sub(removed)?.checked_add(inserted)?;
+        }
+    }
+    Some(range)
 }
 
 /// How an offset in what a field showed falls in its value: the one map
@@ -248,6 +475,7 @@ impl TextEdit {
         Self {
             text,
             rev: revision(),
+            changes: None,
             caret: end,
             anchor: end,
             preedit: None,
@@ -282,6 +510,7 @@ impl TextEdit {
         if text != self.text {
             self.text = text;
             self.rev = revision();
+            self.changes = None;
         }
         self.preedit = None;
         let (caret, anchor) = (self.boundary(self.caret), self.boundary(self.anchor));
@@ -297,9 +526,44 @@ impl TextEdit {
         at
     }
 
-    /// Its text changed: a new revision.
-    fn changed(&mut self) {
+    /// Record one replacement under the old revision, then give the new value a revision.
+    fn changed(&mut self, at: usize, removed: usize, inserted: usize) {
+        let history = Arc::make_mut(self.changes.get_or_insert_with(|| Arc::new(VecDeque::new())));
+        if history.len() == RANGE_HISTORY {
+            history.pop_front();
+        }
+        history.push_back(Change {
+            revision: self.rev,
+            len: self.text.len().saturating_sub(inserted).saturating_add(removed),
+            at,
+            removed,
+            inserted,
+        });
         self.rev = revision();
+    }
+
+    /// Map a byte range through edits made since its revision. Edits touching
+    /// the range, or replacing the whole value, make an older answer stale.
+    #[track_caller]
+    #[cfg(test)]
+    fn map_range(&self, range: TextRange) -> Option<TextRange> {
+        self.map_range_at(range, Location::caller())
+    }
+
+    fn map_range_at(&self, range: TextRange, site: &'static Location<'static>) -> Option<TextRange> {
+        map_range(self.rev, self.text.len(), self.changes.as_deref(), range, site)
+    }
+
+    pub(crate) fn range_value(&self, shown: &Shown, previous: Option<&RangeValue>) -> RangeValue {
+        if let Some(previous) = previous.filter(|p| p.rev == self.rev && p.masked.is_some() == shown.source.masked) {
+            return previous.clone();
+        }
+        RangeValue {
+            rev: self.rev,
+            len: self.text.len(),
+            history: self.changes.clone(),
+            masked: shown.source.masked.then(|| Arc::new(MaskedRanges::new(&self.text))),
+        }
     }
 
     /// The selected byte range, ordered.
@@ -321,24 +585,15 @@ impl TextEdit {
         self.text.get(a..b).unwrap_or("")
     }
 
-    fn delete_selection(&mut self) {
-        let (a, b) = self.selection();
-        if a != b {
-            self.text.replace_range(a..b, "");
-            self.changed();
-        }
-        self.caret = a;
-        self.anchor = a;
-    }
-
     /// Replace the selection with `s` and put the caret after it.
     pub fn insert(&mut self, s: &str) {
-        self.delete_selection();
-        if !s.is_empty() {
-            self.text.insert_str(self.caret, s);
-            self.changed();
+        let (a, b) = self.selection();
+        let (a, b) = (self.boundary(a), self.boundary(b));
+        if a != b || !s.is_empty() {
+            self.text.replace_range(a..b, s);
+            self.changed(a, b.saturating_sub(a), s.len());
         }
-        self.caret = self.caret.saturating_add(s.len());
+        self.caret = a.saturating_add(s.len());
         self.anchor = self.caret;
     }
 
@@ -348,7 +603,7 @@ impl TextEdit {
         if !self.has_selection() {
             self.place(at, true);
         }
-        self.delete_selection();
+        self.insert("");
     }
 
     fn move_to(&mut self, at: usize, extend: bool) {
@@ -536,6 +791,14 @@ impl TextField {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.value.get()
+    }
+
+    pub(crate) fn map_range(&self, range: TextRange, site: &'static Location<'static>) -> Option<TextRange> {
+        if !self.is_alive() {
+            return None;
+        }
+        self.value.with(|_| ());
+        self.edit.with_untracked(|edit| edit.map_range_at(range, site))
     }
 
     /// Read its value (reactive: only as the value changes, not its caret,
@@ -731,6 +994,88 @@ impl FieldView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // D258 classes 9, 13 and 19: invalid current offsets, bounded history,
+    // and late answers through insertions, replacements and whole-value sets.
+    #[test]
+    fn text_range_history_maps_late_answers_and_rejects_touched_ranges() {
+        let mut edit = TextEdit::new("aa target zz");
+        let revision = edit.revision();
+        let range = crate::TextRange::at(revision, 3..9);
+        edit.place(1, false);
+        edit.place(2, true);
+        edit.insert("new");
+        assert_eq!(
+            edit.map_range(range),
+            Some(crate::TextRange::at(edit.revision(), 5..11))
+        );
+        edit.place(edit.text().len(), false);
+        edit.insert("!");
+        assert_eq!(
+            edit.map_range(range),
+            Some(crate::TextRange::at(edit.revision(), 5..11))
+        );
+        for at in [5, 7, 11] {
+            let mut changed = edit.clone();
+            changed.place(at, false);
+            changed.insert("x");
+            assert_eq!(changed.map_range(range), None, "touch at {at}");
+        }
+        assert_eq!(edit.map_range(crate::TextRange::new(0..usize::MAX)), None);
+        assert_eq!(
+            edit.map_range(crate::TextRange {
+                start: 2,
+                end: 1,
+                revision: None
+            }),
+            None
+        );
+        edit.set_text("aa target zz");
+        assert_eq!(edit.map_range(range), None, "setting the whole value is a barrier");
+    }
+
+    #[test]
+    fn text_range_history_retains_256_edits_and_ignores_other_fields() {
+        let mut edit = TextEdit::new("target ");
+        let original = crate::TextRange::at(edit.revision(), 0..6);
+        let other = TextEdit::new("target ");
+        for _ in 0..256 {
+            edit.insert("!");
+        }
+        assert_eq!(
+            edit.map_range(original),
+            Some(crate::TextRange::at(edit.revision(), 0..6))
+        );
+        assert_eq!(edit.map_range(crate::TextRange::at(other.revision(), 0..6)), None);
+        edit.insert("!");
+        assert_eq!(edit.map_range(original), None);
+    }
+
+    #[test]
+    fn text_range_offsets_cover_utf16_and_composition() {
+        let text = "a👩‍💻z";
+        assert_eq!(crate::TextRange::from_chars(text, 1..4), crate::TextRange::new(1..12));
+        assert_eq!(crate::TextRange::from_utf16(text, 1..6), crate::TextRange::new(1..12));
+        assert_eq!(crate::TextRange::from_utf16(text, 2..3), crate::TextRange::new(2..5));
+        let mut edit = TextEdit::new("aa target zz");
+        let old = crate::TextRange::at(edit.revision(), 3..9);
+        edit.place(1, false);
+        edit.compose(Preedit {
+            text: "日本".into(),
+            cursor: None,
+        });
+        let (shown, _) = edit.composed(None);
+        assert_eq!(edit.range_value(&shown, None).shown_range(old, &shown), Some(9..15));
+        edit.place(3, false);
+        let (shown, _) = edit.composed(None);
+        assert_eq!(edit.range_value(&shown, None).shown_range(old, &shown), None);
+        edit.commit("日本");
+        assert_eq!(edit.map_range(old), None);
+        let edit = TextEdit::new(text);
+        let masked = edit.masked(None);
+        let range = crate::TextRange::at(edit.revision(), 2..3);
+        assert_eq!(edit.range_value(&masked, None).shown_range(range, &masked), Some(3..12));
+    }
 
     #[test]
     fn typing_replaces_the_selection_and_deleting_keeps_char_boundaries() {

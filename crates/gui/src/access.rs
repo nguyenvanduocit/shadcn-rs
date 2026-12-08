@@ -62,7 +62,7 @@ use crate::focus::FocusId;
 use crate::geometry::Bounds;
 use crate::layout::{Behaviour, Changed, Content, Frame, FrameNode, ReadAt, Since, input_text};
 use crate::style::ResolvedText;
-use crate::text::{TextRun, TextSystem};
+use crate::text::{MarkAttribute, MarkedRun, PlacedMarks, TextRun, TextSystem, mark_runs, mark_style};
 
 mod announcement;
 pub(crate) use announcement::Speech;
@@ -207,6 +207,15 @@ fn run_id(parent: NodeId, index: usize) -> NodeId {
     NodeId((h.finish() & ((1 << 62) - 1)) | (2 << 62))
 }
 
+fn marked_run_id(parent: NodeId, run: &MarkedRun) -> NodeId {
+    if run.part == 0 {
+        return run_id(parent, run.original);
+    }
+    let mut h = hasher();
+    (parent.0, run.original, run.part, "marked run").hash(&mut h);
+    NodeId((h.finish() & ((1 << 62) - 1)) | (2 << 62))
+}
+
 /// The node an action from assistive technology names, in `frame`: none
 /// when the tree leaves it out (it or an ancestor hidden, inert or not
 /// rendered), so an action queued for a node since dropped does nothing.
@@ -275,6 +284,7 @@ struct Field {
     multiline: bool,
     /// Being edited: its text is never cut short.
     focused: bool,
+    marks: Option<Rc<PlacedMarks>>,
 }
 
 /// Everything a node's AccessKit node is built from (its children aside).
@@ -610,9 +620,26 @@ impl Accessibility {
                 runs_built = runs_built.saturating_add(runs.len());
                 // A run's id is its index ([`run_id`]): each compared with
                 // the one sent at its index alone.
+                let mut old_by_id = None;
                 for (i, (rid, run)) in runs.iter().enumerate() {
                     compared = compared.saturating_add(1);
-                    if k.runs.get(i).is_none_or(|(kid, kn)| kid != rid || kn != run) {
+                    let before = k
+                        .runs
+                        .get(i)
+                        .filter(|(kid, _)| kid == rid)
+                        .map(|(_, node)| node)
+                        .or_else(|| {
+                            old_by_id
+                                .get_or_insert_with(|| {
+                                    k.runs
+                                        .iter()
+                                        .map(|(id, node)| (*id, node))
+                                        .collect::<foldhash::HashMap<_, _>>()
+                                })
+                                .get(rid)
+                                .copied()
+                        });
+                    if before != Some(run) {
                         nodes.push((*rid, run.clone()));
                     }
                 }
@@ -1109,6 +1136,49 @@ impl Accessibility {
         };
         if let Some(value) = frame.span_text(i).filter(|value| !value.is_empty()) {
             let id = run_id(slot.id, 0);
+            let span_text = frame
+                .nodes
+                .get(i)
+                .and_then(|node| Some((node.span.as_ref()?, frame.nodes.get(node.parent?)?)));
+            if let Some((span, parent)) = span_text
+                && let Content::Text {
+                    content,
+                    text: style,
+                    runs,
+                    boxes,
+                } = &parent.content
+                && let Some(marks) = parent.text_marks.as_ref()
+                && marks.attributes.iter().any(|mark| overlaps(&mark.range, &span.range))
+            {
+                let area = parent.content_box(SIGHT);
+                let selecting = text.selecting(
+                    crate::text::Paragraph { content, runs, boxes },
+                    style,
+                    crate::layout::text_width(style, &area),
+                );
+                let mut next = InlineChildren {
+                    order: Vec::new(),
+                    runs: Vec::new(),
+                };
+                inline_labels(
+                    &mut next,
+                    id,
+                    content,
+                    span.range.clone(),
+                    kept.inputs.lang.as_deref(),
+                    &marks.attributes,
+                    |part| {
+                        if part == span.range {
+                            kept.inputs.bounds
+                        } else {
+                            inline_bounds(&selecting, part, area, slot.space)
+                        }
+                    },
+                );
+                next.order.extend(&kept.children);
+                next.runs.sort_unstable_by_key(|(id, _)| id.0);
+                return Self::keep_inline(kept, next, &mut self.runs, emit);
+            }
             let mut run = Node::new(Role::Label);
             run.set_value(crate::text::readable(value).into_owned());
             run.set_bounds(rect(kept.inputs.bounds));
@@ -1127,7 +1197,7 @@ impl Accessibility {
                 emit,
             );
         }
-        let Some(n) = frame.nodes.get(i).filter(|n| n.acting_text) else {
+        let Some(n) = frame.nodes.get(i).filter(|n| n.acting_text || has_mark_attributes(n)) else {
             if let Some(previous) = kept.inline.take() {
                 self.runs = self.runs.saturating_sub(previous.runs.len());
                 return true;
@@ -1143,6 +1213,27 @@ impl Accessibility {
         else {
             return false;
         };
+        let marks = n.text_marks.as_ref().map_or(&[][..], |m| m.attributes.as_slice());
+        if !n.acting_text {
+            let area = n.content_box(SIGHT);
+            let para = crate::text::Paragraph { content, runs, boxes };
+            let width = crate::layout::text_width(style, &area);
+            let runs = text.paragraph_runs(para, style, width);
+            let offset = (area.x - n.bounds(SIGHT).x, area.y - n.bounds(SIGHT).y);
+            let base = (kept.inputs.bounds.x + offset.0, kept.inputs.bounds.y + offset.1);
+            let runs = runs
+                .into_iter()
+                .map(|mut run| {
+                    run.bounds = run.bounds.translated(base.0, base.1);
+                    run
+                })
+                .collect();
+            let mut runs = accessible_runs(slot.id, content, kept.inputs.lang.as_deref(), mark_runs(runs, marks));
+            let mut order: Vec<_> = runs.iter().map(|(id, _)| *id).collect();
+            order.extend(&kept.children);
+            runs.sort_unstable_by_key(|(id, _)| id.0);
+            return Self::keep_inline(kept, InlineChildren { order, runs }, &mut self.runs, emit);
+        }
         let kids = self.kids.get(i).map(Vec::as_slice).unwrap_or_default();
         let mut inlines = boxes
             .iter()
@@ -1170,23 +1261,15 @@ impl Accessibility {
         };
         let mut start = 0;
         let plain = |next: &mut InlineChildren, before, start, end| {
-            let Some(value) = content.get(start..end).filter(|s| !s.is_empty()) else {
-                return;
-            };
-            let bounds = selecting(start..end)
-                .into_iter()
-                .filter(|b| !b.is_empty())
-                .reduce(|a, b| a.union(&b))
-                .unwrap_or_default();
-            let id = run_id(before, usize::MAX);
-            let mut run = Node::new(Role::Label);
-            run.set_value(crate::text::readable(value).into_owned());
-            run.set_bounds(rect(local(bounds.translated(area.x, area.y), slot.space)));
-            if let Some(lang) = &kept.inputs.lang {
-                run.set_language(&**lang);
-            }
-            next.order.push(id);
-            next.runs.push((id, run));
+            inline_labels(
+                next,
+                run_id(before, usize::MAX),
+                content,
+                start..end,
+                kept.inputs.lang.as_deref(),
+                marks,
+                |part| inline_bounds(&selecting, part, area, slot.space),
+            );
         };
         for (range, id, visible) in ranges {
             plain(&mut next, id, start, range.start);
@@ -1323,7 +1406,9 @@ fn inputs_of<'f>(
     };
     match &n.content {
         // Its atomic inlines are nodes of their own: their places are not read.
-        Content::Text { content, .. } if !n.acting_text => inputs.value = Some(crate::text::readable(content)),
+        Content::Text { content, .. } if !n.acting_text && !has_mark_attributes(n) => {
+            inputs.value = Some(crate::text::readable(content));
+        }
         Content::Input {
             edit,
             placeholder,
@@ -1348,6 +1433,7 @@ fn inputs_of<'f>(
                 text: text.clone(),
                 multiline: *multiline,
                 focused: *focused,
+                marks: n.text_marks.clone().filter(|m| !m.attributes.is_empty()),
             });
         }
         _ => {}
@@ -1552,18 +1638,148 @@ fn run_nodes(
     lang: Option<&str>,
     text: &mut TextSystem,
 ) -> Vec<(NodeId, Node)> {
-    let runs = field_runs(value, field, text);
+    let runs = mark_runs(field_runs(value, field, text), attributes(field));
+    accessible_runs(parent, value, lang, runs)
+}
+
+fn has_mark_attributes(node: &FrameNode) -> bool {
+    node.text_marks.as_ref().is_some_and(|m| !m.attributes.is_empty())
+}
+
+fn attributes(field: &Field) -> &[crate::text::MarkAttribute] {
+    field.marks.as_ref().map_or(&[], |m| m.attributes.as_slice())
+}
+
+fn overlaps(a: &std::ops::Range<usize>, b: &std::ops::Range<usize>) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+fn inline_bounds(
+    selecting: impl Fn(std::ops::Range<usize>) -> Vec<Bounds>,
+    source: std::ops::Range<usize>,
+    area: Bounds,
+    space: (f32, f32),
+) -> Bounds {
+    let bounds = selecting(source)
+        .into_iter()
+        .filter(|b| !b.is_empty())
+        .reduce(|a, b| a.union(&b))
+        .unwrap_or_default();
+    local(bounds.translated(area.x, area.y), space)
+}
+
+/// Split one reading-order label. The first part keeps the unmarked id.
+/// A semantic child stays between the same labels as before.
+fn inline_labels(
+    next: &mut InlineChildren,
+    id: NodeId,
+    content: &str,
+    range: std::ops::Range<usize>,
+    lang: Option<&str>,
+    marks: &[MarkAttribute],
+    bounds: impl Fn(std::ops::Range<usize>) -> Bounds,
+) {
+    if range.is_empty() {
+        return;
+    }
+    let mut edges = smallvec::SmallVec::<[usize; 4]>::new();
+    for mark in marks.iter().filter(|m| overlaps(&m.range, &range)) {
+        edges.extend(
+            [mark.range.start, mark.range.end]
+                .into_iter()
+                .filter(|&at| range.start < at && at < range.end),
+        );
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    let mut start = range.start;
+    for end in edges.into_iter().chain([range.end]) {
+        let part = start..end;
+        if let Some(value) = content.get(part.clone()) {
+            let key = if start == range.start {
+                id
+            } else {
+                run_id(id, start.saturating_sub(range.start))
+            };
+            let mut label = Node::new(Role::Label);
+            label.set_value(crate::text::readable(value).into_owned());
+            let bounds = bounds(part.clone());
+            label.set_bounds(rect(bounds));
+            if let Some(lang) = lang {
+                label.set_language(lang);
+            }
+            if !bounds.is_empty() {
+                let (meaning, underline) = mark_style(marks.iter().filter(|mark| overlaps(&mark.range, &part)));
+                apply_mark_style(&mut label, meaning, underline);
+            }
+            next.order.push(key);
+            next.runs.push((key, label));
+        }
+        start = end;
+    }
+}
+
+fn apply_mark_style(
+    node: &mut Node,
+    [spelling, grammar, suggestion, search]: [bool; 4],
+    underline: Option<crate::style::TextDecoration>,
+) {
+    if spelling {
+        node.set_is_spelling_error();
+    }
+    if grammar {
+        node.set_is_grammar_error();
+    }
+    if suggestion {
+        node.set_is_suggestion();
+    }
+    if search {
+        node.set_is_search_match();
+    }
+    if let Some(underline) = underline {
+        use crate::style::DecorationStyle;
+        use accesskit::TextDecorationStyle;
+        let style = match underline.style {
+            DecorationStyle::Solid => TextDecorationStyle::Solid,
+            DecorationStyle::Dotted => TextDecorationStyle::Dotted,
+            DecorationStyle::Dashed => TextDecorationStyle::Dashed,
+            DecorationStyle::Wavy => TextDecorationStyle::Wavy,
+        };
+        let [red, green, blue, alpha] = underline.color.to_rgba8();
+        node.set_underline(accesskit::TextDecoration {
+            style,
+            color: accesskit::Color {
+                red,
+                green,
+                blue,
+                alpha,
+            },
+        });
+    }
+}
+
+fn accessible_runs(parent: NodeId, value: &str, lang: Option<&str>, runs: Vec<MarkedRun>) -> Vec<(NodeId, Node)> {
     // Runs on one visual line are linked on it.
-    let lines: Vec<usize> = runs.iter().map(|r| r.line).collect();
+    let lines: Vec<_> = runs.iter().map(|r| (r.run.line, marked_run_id(parent, r))).collect();
     runs.into_iter()
         .enumerate()
-        .map(|(i, r)| {
+        .map(|(i, marked)| {
+            let id = marked_run_id(parent, &marked);
+            let r = marked.run;
             let mut node = Node::new(Role::TextRun);
-            if let Some(before) = i.checked_sub(1).filter(|&b| lines.get(b) == Some(&r.line)) {
-                node.set_previous_on_line(run_id(parent, before));
+            if let Some((_, before)) = i
+                .checked_sub(1)
+                .and_then(|b| lines.get(b))
+                .filter(|(line, _)| *line == r.line)
+            {
+                node.set_previous_on_line(*before);
             }
-            if let Some(after) = i.checked_add(1).filter(|&a| lines.get(a) == Some(&r.line)) {
-                node.set_next_on_line(run_id(parent, after));
+            if let Some((_, after)) = i
+                .checked_add(1)
+                .and_then(|a| lines.get(a))
+                .filter(|(line, _)| *line == r.line)
+            {
+                node.set_next_on_line(*after);
             }
             node.set_bounds(rect(r.bounds));
             node.set_value(value.get(r.range.clone()).unwrap_or(""));
@@ -1579,7 +1795,8 @@ fn run_nodes(
             if let Some(lang) = lang {
                 node.set_language(lang);
             }
-            (run_id(parent, i), node)
+            apply_mark_style(&mut node, marked.meaning, marked.underline);
+            (id, node)
         })
         .collect()
 }
@@ -1644,14 +1861,14 @@ pub(crate) fn selection_in(
         text: t.clone(),
         multiline: *multiline,
         focused: *focused,
+        marks: n.text_marks.clone().filter(|m| !m.attributes.is_empty()),
     };
     let parent = id_of(n.id);
-    let runs = field_runs(&edit.text, &field, text);
+    let runs = mark_runs(field_runs(&edit.text, &field, text), attributes(&field));
     let byte = |p: &TextPosition| {
         runs.iter()
-            .enumerate()
-            .find(|(k, _)| run_id(parent, *k) == p.node)
-            .map(|(_, r)| r.byte_of(p.character_index).min(r.range.end))
+            .find(|r| marked_run_id(parent, r) == p.node)
+            .map(|r| r.run.byte_of(p.character_index).min(r.run.range.end))
     };
     Some((byte(&selection.anchor)?, byte(&selection.focus)?))
 }
@@ -1701,8 +1918,11 @@ fn text_within(frame: &Frame, i: usize) -> String {
 /// The role a node's content implies when it sets none: text is a label, a
 /// text box an input of its kind, a box that takes clicks a button.
 fn implied_role(n: &FrameNode, b: &Behaviour, s: &Semantics) -> Option<Role> {
+    if n.span.as_ref().is_some_and(|span| span.mark.is_some()) {
+        return None;
+    }
     match &n.content {
-        Content::Text { .. } if n.acting_text => Some(Role::Paragraph),
+        Content::Text { .. } if n.acting_text || has_mark_attributes(n) => Some(Role::Paragraph),
         Content::Text { .. } => Some(Role::Label),
         Content::Input { mode, multiline, .. } => Some(match (mode.input_type, multiline) {
             (InputType::Password, _) => Role::PasswordInput,

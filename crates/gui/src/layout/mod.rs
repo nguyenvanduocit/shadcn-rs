@@ -207,6 +207,16 @@ struct PendingInput {
     mode: InputMode,
 }
 
+/// A field value changed by a mark getter after the frame sampled it.
+/// Later passes of the same presentation and its cold rebuild use this input.
+#[derive(Clone)]
+struct MarkWrite {
+    frame: u32,
+    shown: crate::edit::Shown,
+    preedit: Option<(usize, usize)>,
+    value: crate::edit::RangeValue,
+}
+
 /// What a retained node needs before the frame is right again (ADR-0013's
 /// phases on the retained tree): its own, and as a summary of its subtree,
 /// so a pass walks only the paths that lead to work.
@@ -258,6 +268,8 @@ struct Extra {
     span_styles: Vec<Option<Style>>,
     /// Atomic inlines and acting spans of the resolved paragraph, in text order.
     paragraph_children: Option<Rc<[Element]>>,
+    /// Retained mark binding and unscrolled range geometry, when requested.
+    annotations: Option<Box<place::Annotations>>,
     /// The runs its last resolve made, kept for the buffer
     /// ([`trim_scratch`]).
     runs: Vec<Run>,
@@ -382,6 +394,7 @@ impl Extra {
             span_bindings: Vec::new(),
             span_styles: Vec::new(),
             paragraph_children: None,
+            annotations: None,
             opacity: 1.0,
             invisible: false,
             dormant: false,
@@ -995,12 +1008,20 @@ impl LayoutTree {
                 );
                 let tab_after = ex.tab_binding.as_deref().and_then(binding::TabBinding::held_target);
                 let input = ex.input_bindings.as_deref().and_then(binding::InputBindings::held);
-                if held.is_none() && tab_after.is_none() && input.is_none() {
+                let marks = ex.annotations.as_deref().and_then(place::Annotations::held_marks);
+                let mark_write = ex
+                    .annotations
+                    .as_deref()
+                    .and_then(place::Annotations::mark_write)
+                    .cloned();
+                if held.is_none() && tab_after.is_none() && input.is_none() && marks.is_none() && mark_write.is_none() {
                     return None;
                 }
                 let mut held = held.unwrap_or_default();
                 held.tab_after = tab_after;
                 held.input = input;
+                held.marks = marks;
+                held.mark_write = mark_write.map(Box::new);
                 Some((ex.path.clone(), held))
             })
             .collect();
@@ -1393,6 +1414,9 @@ impl LayoutTree {
         nominees: &mut foldhash::HashSet<crate::reactive::OwnerId>,
     ) {
         if let Some(e) = self.extra(node.user) {
+            if let Some(annotations) = &e.annotations {
+                annotations.leave_frame();
+            }
             if let Some(f) = e.interaction.flags() {
                 f.leave_frame();
             }

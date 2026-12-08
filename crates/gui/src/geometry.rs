@@ -365,6 +365,8 @@ pub enum PathSeg {
     SpanIndex(usize),
     /// Select an acting span by its application-supplied key.
     SpanKey(ElementKey),
+    /// Select an acting text mark by its application-supplied key.
+    MarkKey(crate::MarkKey),
 }
 
 impl PathSeg {
@@ -372,7 +374,7 @@ impl PathSeg {
     #[must_use]
     pub fn element_key(self) -> Option<ElementKey> {
         match self {
-            Self::Key(k) | Self::SpanKey(k) => Some(k),
+            Self::Key(k) | Self::SpanKey(k) | Self::MarkKey(k) => Some(k),
             Self::Component(_, own) => own,
             Self::Index(_) | Self::SpanIndex(_) => None,
         }
@@ -463,6 +465,7 @@ impl fmt::Display for NodePath {
                 PathSeg::Component(c, Some(k)) => write!(f, "c{c}k{k}")?,
                 PathSeg::SpanIndex(n) => write!(f, "s{n}")?,
                 PathSeg::SpanKey(k) => write!(f, "sk{k}")?,
+                PathSeg::MarkKey(k) => write!(f, "mk{k}")?,
             }
         }
         Ok(())

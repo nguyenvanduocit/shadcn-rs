@@ -2348,9 +2348,14 @@ impl Painter {
             (true, Content::Input { .. }, Some(s)) => s.applied,
             _ => (0.0, 0.0),
         };
-        let visible = node
-            .clip(SIGHT)
-            .map(|c| c.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
+        let mut clip = node.clip(SIGHT);
+        if overlay && matches!(node.content, Content::Input { .. }) && node.text_marks.is_some() {
+            // An input clips its own content even when no ancestor clips it.
+            let field = crate::clip::clip_box(node);
+            clip = Some(clip.map_or(field, |ancestor| ancestor.intersect(&field)));
+        }
+        let visible =
+            clip.map(|c| c.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
         let moved = Moved::of(node);
         if let Some(r) = self.chunks.get_mut(&id)
             && let Input::Node {
@@ -2371,7 +2376,7 @@ impl Painter {
                 && (boxed || *c == caret)
                 && *k == scale
                 && *g == generation
-                && (boxed || was.content == node.content)
+                && (boxed || (was.content == node.content && was.text_marks == node.text_marks))
                 && was.span == node.span
                 && same_look(&was.look, &node.look);
             let within = match (cull, visible) {
@@ -3313,6 +3318,7 @@ pub(crate) fn record_overlay(target: &mut Target<'_>, node: &FrameNode) {
 
 /// Record what the node holds.
 fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSystem, caret_shown: bool) {
+    let marks = node.text_marks.as_ref().map_or(&[][..], |m| m.fragments.as_slice());
     match &node.content {
         Content::None => {}
         Content::Figures(shapes) => {
@@ -3346,10 +3352,19 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
         } => {
             let area = &node.content_box(SIGHT);
             let p = Paragraph { content, runs, boxes };
+            record_mark_fills(target, marks, *area);
             if node.look.decoration.background_clip == BackgroundClip::Text {
                 effects::record_text_through(target, node, text, p, t, text_width(t, area));
             } else {
-                text.draw(target, p, t, text_width(t, area), (area.x, area.y), 1.0);
+                text.draw_with_marks(
+                    target,
+                    p,
+                    t,
+                    text_width(t, area),
+                    (area.x, area.y),
+                    1.0,
+                    (marks, area.x, None),
+                );
             }
         }
         Content::Icon {
@@ -3385,6 +3400,7 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
             let it = input_text(text, &edit.text, t, *area, *multiline, *focused, (0.0, 0.0));
             let (line_t, width, origin) = (it.t, it.width, it.origin);
             let caret = text.caret(&edit.text, &line_t, width, edit.caret);
+            record_mark_fills(target, marks, *area);
             if *focused && edit.has_selection() {
                 let (from, to) = edit.selection();
                 for r in text.selection(&*edit.text, &line_t, width, from, to) {
@@ -3409,7 +3425,15 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                     1.0,
                 );
             } else {
-                text.draw(target, &*edit.text, &line_t, width, origin, 1.0);
+                text.draw_with_marks(
+                    target,
+                    (&*edit.text).into(),
+                    &line_t,
+                    width,
+                    origin,
+                    1.0,
+                    (marks, area.x, None),
+                );
             }
             // What an input method is composing is underlined, as a
             // browser marks a composition, until it is committed.
@@ -3439,6 +3463,35 @@ fn record_content(target: &mut Target<'_>, node: &FrameNode, text: &mut TextSyst
                 };
                 target.fill_rect(b, t.color);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    [Fork] static MARK_FILLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_mark_fills() -> u64 {
+    MARK_FILLS.with(|count| count.replace(0))
+}
+
+fn record_mark_fills(target: &mut Target<'_>, marks: &[crate::text::MarkFragment], area: Bounds) {
+    let cull = target.cull;
+    let first = cull.map_or(0, |cull| {
+        marks.partition_point(|mark| area.y + mark.rect.bounds.bottom() <= cull.y)
+    });
+    let visible = marks
+        .get(first..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|mark| cull.is_none_or(|cull| area.y + mark.rect.bounds.y < cull.bottom()));
+    for mark in visible {
+        if let Some(color) = mark.fill {
+            #[cfg(test)]
+            MARK_FILLS.with(|count| count.set(count.get().saturating_add(1)));
+            target.fill_rect(mark.rect.bounds.translated(area.x, area.y), color);
         }
     }
 }
@@ -3740,6 +3793,112 @@ mod tests {
         let inactive = CaretClock { active: false, ..c };
         assert!(!inactive.shows(100.0));
         assert_eq!(inactive.next_change(100.0), None);
+    }
+
+    #[test]
+    fn text_range_mark_fill_and_wave_share_the_text_chunk_in_layer_order() {
+        use crate::element::IntoElement;
+        use crate::style::{DecorationLines, DecorationStyle, TextDecoration};
+        use crate::styled::Styled;
+        use crate::{TextMark, TextRange};
+        let field = crate::TextField::new("marked text");
+        field.edit.update(|edit| {
+            edit.place(1, false);
+            edit.place(4, true);
+        });
+        let fill = Color::hex(0x00ff_dd00);
+        let select = Color::hex(0x0000_44ff);
+        let wave = TextDecoration::new(&ResolvedText::root(Color::hex(0x00ee_1122)))
+            .lines(DecorationLines::UNDERLINE)
+            .style(DecorationStyle::Wavy);
+        let field_node = crate::text_input(&field)
+            .width(160.0)
+            .selection_color(Some(select))
+            .marks(vec![TextMark::new(1, TextRange::new(0..6)).fill(fill).line(wave)])
+            .into_element();
+        let mut text = TextSystem::new();
+        let state = crate::layout::UiState {
+            focused: Some(field.focus.id()),
+            ..Default::default()
+        };
+        let frame = crate::layout::layout(
+            &field_node,
+            160.0,
+            40.0,
+            &state,
+            &mut crate::motion::Motion::default(),
+            &mut text,
+        );
+        let scene = Painter::fresh(&frame, &mut text, (160, 40), 1.0);
+        let content = scene
+            .chunks
+            .iter()
+            .find(|chunk| {
+                chunk
+                    .display
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::Glyph { .. }))
+            })
+            .expect("field content chunk");
+        let items = &content.display.items;
+        let rect = |of| {
+            items
+                .iter()
+                .position(|item| matches!(item, Item::Rect { color, .. } if *color == of))
+        };
+        let under = rect(fill).expect("mark fill is in the field content chunk");
+        let selection = rect(select).expect("selection fill is in the same chunk");
+        let glyph = items
+            .iter()
+            .position(|item| matches!(item, Item::Glyph { .. }))
+            .expect("glyph");
+        let wave = items
+            .iter()
+            .position(|item| matches!(item, Item::Path { .. }))
+            .expect("wavy underline");
+        assert!(under < selection && selection < glyph && glyph < wave);
+    }
+
+    #[test]
+    fn text_range_mark_line_paints_over_background_clipped_text() {
+        use crate::element::IntoElement;
+        use crate::style::{DecorationLines, DecorationStyle, TextDecoration};
+        use crate::styled::Styled;
+        use crate::{TextMark, TextRange};
+
+        let wave = TextDecoration::new(&ResolvedText::root(Color::BLACK))
+            .lines(DecorationLines::UNDERLINE)
+            .style(DecorationStyle::Wavy);
+        let paragraph = crate::text("marked text")
+            .background(Color::WHITE)
+            .background_clip(BackgroundClip::Text)
+            .marks(vec![TextMark::new(1, TextRange::new(0..6)).line(wave)])
+            .into_element();
+        let mut text = TextSystem::new();
+        let frame = crate::layout::layout(
+            &paragraph,
+            160.0,
+            40.0,
+            &crate::layout::UiState::default(),
+            &mut crate::motion::Motion::default(),
+            &mut text,
+        );
+        let scene = Painter::fresh(&frame, &mut text, (160, 40), 1.0);
+        let items = scene
+            .chunks
+            .iter()
+            .flat_map(|chunk| &chunk.display.items)
+            .collect::<Vec<_>>();
+        let glyphs = items
+            .iter()
+            .position(|item| matches!(item, Item::TextThrough { .. }))
+            .expect("glyph mask");
+        let wave = items
+            .iter()
+            .position(|item| matches!(item, Item::Path { .. }))
+            .expect("mark line");
+        assert!(glyphs < wave);
     }
 
     /// A caret blinks the same at 262,144 s of uptime (three days, where an

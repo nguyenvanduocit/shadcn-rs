@@ -183,6 +183,10 @@ impl !core::marker::Send for gui::Effect
 impl !core::marker::Send for gui::Effect
 impl !core::marker::Send for gui::Scope
 impl !core::marker::Send for gui::Scope
+impl !core::marker::Send for gui::TextMark
+impl !core::marker::Send for gui::TextMark
+impl !core::marker::Send for gui::TextRef
+impl !core::marker::Send for gui::TextRef
 impl !core::marker::Send for gui::access::Accessibility
 impl !core::marker::Send for gui::access::Announcement
 impl !core::marker::Send for gui::app::Pipeline
@@ -258,6 +262,10 @@ impl !core::marker::Sync for gui::Effect
 impl !core::marker::Sync for gui::Effect
 impl !core::marker::Sync for gui::Scope
 impl !core::marker::Sync for gui::Scope
+impl !core::marker::Sync for gui::TextMark
+impl !core::marker::Sync for gui::TextMark
+impl !core::marker::Sync for gui::TextRef
+impl !core::marker::Sync for gui::TextRef
 impl !core::marker::Sync for gui::access::Accessibility
 impl !core::marker::Sync for gui::access::Announcement
 impl !core::marker::Sync for gui::app::Pipeline
@@ -331,6 +339,8 @@ impl !core::marker::Sync for gui::value::Bindings
 impl !core::marker::Sync for gui::value::Preset
 impl !core::marker::Sync for gui::value::Preset
 impl !core::marker::Sync for gui::value::PresetStyle
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::TextMark
+impl !core::panic::unwind_safe::RefUnwindSafe for gui::TextMark
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::access::Accessibility
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::access::Announcement
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::app::Pipeline
@@ -392,6 +402,8 @@ impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::Preset
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::Preset
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::value::PresetStyle
 impl !core::panic::unwind_safe::RefUnwindSafe for gui::window::Offscreen
+impl !core::panic::unwind_safe::UnwindSafe for gui::TextMark
+impl !core::panic::unwind_safe::UnwindSafe for gui::TextMark
 impl !core::panic::unwind_safe::UnwindSafe for gui::access::Accessibility
 impl !core::panic::unwind_safe::UnwindSafe for gui::access::Announcement
 impl !core::panic::unwind_safe::UnwindSafe for gui::app::Pipeline
@@ -453,8 +465,20 @@ impl !core::panic::unwind_safe::UnwindSafe for gui::value::PresetStyle
 impl !core::panic::unwind_safe::UnwindSafe for gui::window::Offscreen
 impl core::clone::Clone for gui::Effect
 impl core::clone::Clone for gui::Effect
+impl core::clone::Clone for gui::LineBox
+impl core::clone::Clone for gui::LineBox
+impl core::clone::Clone for gui::MarkMeaning
+impl core::clone::Clone for gui::MarkMeaning
+impl core::clone::Clone for gui::RangeRect
+impl core::clone::Clone for gui::RangeRect
 impl core::clone::Clone for gui::Scope
 impl core::clone::Clone for gui::Scope
+impl core::clone::Clone for gui::TextMark
+impl core::clone::Clone for gui::TextMark
+impl core::clone::Clone for gui::TextRange
+impl core::clone::Clone for gui::TextRange
+impl core::clone::Clone for gui::TextRef
+impl core::clone::Clone for gui::TextRef
 impl core::clone::Clone for gui::access::AccessStats
 impl core::clone::Clone for gui::access::Live
 impl core::clone::Clone for gui::access::NodeRef
@@ -950,8 +974,18 @@ impl core::clone::Clone for gui::window::decoration::WindowAction
 impl core::clone::Clone for gui::window::decoration::WindowAction
 impl core::clone::TrivialClone for gui::Effect
 impl core::clone::TrivialClone for gui::Effect
+impl core::clone::TrivialClone for gui::LineBox
+impl core::clone::TrivialClone for gui::LineBox
+impl core::clone::TrivialClone for gui::MarkMeaning
+impl core::clone::TrivialClone for gui::MarkMeaning
+impl core::clone::TrivialClone for gui::RangeRect
+impl core::clone::TrivialClone for gui::RangeRect
 impl core::clone::TrivialClone for gui::Scope
 impl core::clone::TrivialClone for gui::Scope
+impl core::clone::TrivialClone for gui::TextRange
+impl core::clone::TrivialClone for gui::TextRange
+impl core::clone::TrivialClone for gui::TextRef
+impl core::clone::TrivialClone for gui::TextRef
 impl core::clone::TrivialClone for gui::access::AccessStats
 impl core::clone::TrivialClone for gui::access::Live
 impl core::clone::TrivialClone for gui::access::NodeRef
@@ -1286,8 +1320,14 @@ impl core::clone::TrivialClone for gui::window::decoration::WindowAction
 impl core::clone::TrivialClone for gui::window::decoration::WindowAction
 impl core::cmp::Eq for gui::Effect
 impl core::cmp::Eq for gui::Effect
+impl core::cmp::Eq for gui::MarkMeaning
+impl core::cmp::Eq for gui::MarkMeaning
 impl core::cmp::Eq for gui::Scope
 impl core::cmp::Eq for gui::Scope
+impl core::cmp::Eq for gui::TextRange
+impl core::cmp::Eq for gui::TextRange
+impl core::cmp::Eq for gui::TextRef
+impl core::cmp::Eq for gui::TextRef
 impl core::cmp::Eq for gui::access::AccessStats
 impl core::cmp::Eq for gui::access::Live
 impl core::cmp::Eq for gui::access::NodeRef
@@ -1551,8 +1591,18 @@ impl core::cmp::Ord for gui::reactive::Phase
 impl core::cmp::Ord for gui::scene::ChunkId
 impl core::cmp::PartialEq for gui::Effect
 impl core::cmp::PartialEq for gui::Effect
+impl core::cmp::PartialEq for gui::LineBox
+impl core::cmp::PartialEq for gui::LineBox
+impl core::cmp::PartialEq for gui::MarkMeaning
+impl core::cmp::PartialEq for gui::MarkMeaning
+impl core::cmp::PartialEq for gui::RangeRect
+impl core::cmp::PartialEq for gui::RangeRect
 impl core::cmp::PartialEq for gui::Scope
 impl core::cmp::PartialEq for gui::Scope
+impl core::cmp::PartialEq for gui::TextRange
+impl core::cmp::PartialEq for gui::TextRange
+impl core::cmp::PartialEq for gui::TextRef
+impl core::cmp::PartialEq for gui::TextRef
 impl core::cmp::PartialEq for gui::access::AccessStats
 impl core::cmp::PartialEq for gui::access::Live
 impl core::cmp::PartialEq for gui::access::NodeRef
@@ -2034,6 +2084,8 @@ impl core::convert::From<gui::style::LinearGradient> for gui::style::BackgroundI
 impl core::convert::From<gui::style::LinearGradient> for gui::style::BackgroundImage
 impl core::convert::From<gui::style::LinearGradient> for gui::style::BackgroundImage
 impl core::convert::From<gui::style::LinearGradient> for gui::style::BackgroundImage
+impl core::default::Default for gui::TextRef
+impl core::default::Default for gui::TextRef
 impl core::default::Default for gui::access::AccessStats
 impl core::default::Default for gui::access::Accessibility
 impl core::default::Default for gui::access::NodeRef
@@ -2270,8 +2322,18 @@ impl core::error::Error for gui::mailbox::Closed
 impl core::error::Error for gui::mailbox::Closed
 impl core::fmt::Debug for gui::Effect
 impl core::fmt::Debug for gui::Effect
+impl core::fmt::Debug for gui::LineBox
+impl core::fmt::Debug for gui::LineBox
+impl core::fmt::Debug for gui::MarkMeaning
+impl core::fmt::Debug for gui::MarkMeaning
+impl core::fmt::Debug for gui::RangeRect
+impl core::fmt::Debug for gui::RangeRect
 impl core::fmt::Debug for gui::Scope
 impl core::fmt::Debug for gui::Scope
+impl core::fmt::Debug for gui::TextRange
+impl core::fmt::Debug for gui::TextRange
+impl core::fmt::Debug for gui::TextRef
+impl core::fmt::Debug for gui::TextRef
 impl core::fmt::Debug for gui::access::AccessStats
 impl core::fmt::Debug for gui::access::Live
 impl core::fmt::Debug for gui::access::NodeRef
@@ -2789,6 +2851,8 @@ impl core::fmt::Display for gui::reactive::LateWrite
 impl core::fmt::Display for gui::reactive::Phase
 impl core::fmt::Display for gui::reactive::SignalRef
 impl core::fmt::Display for gui::scene::Drawn
+impl core::hash::Hash for gui::TextRange
+impl core::hash::Hash for gui::TextRange
 impl core::hash::Hash for gui::access::NodeRef
 impl core::hash::Hash for gui::access::NodeRef
 impl core::hash::Hash for gui::canvas::ObjectId
@@ -2884,8 +2948,18 @@ impl core::hash::Hash for gui::text::GlyphKey
 impl core::hash::Hash for gui::text::settings::Subpixel
 impl core::marker::Copy for gui::Effect
 impl core::marker::Copy for gui::Effect
+impl core::marker::Copy for gui::LineBox
+impl core::marker::Copy for gui::LineBox
+impl core::marker::Copy for gui::MarkMeaning
+impl core::marker::Copy for gui::MarkMeaning
+impl core::marker::Copy for gui::RangeRect
+impl core::marker::Copy for gui::RangeRect
 impl core::marker::Copy for gui::Scope
 impl core::marker::Copy for gui::Scope
+impl core::marker::Copy for gui::TextRange
+impl core::marker::Copy for gui::TextRange
+impl core::marker::Copy for gui::TextRef
+impl core::marker::Copy for gui::TextRef
 impl core::marker::Copy for gui::access::AccessStats
 impl core::marker::Copy for gui::access::Live
 impl core::marker::Copy for gui::access::NodeRef
@@ -3220,8 +3294,20 @@ impl core::marker::Copy for gui::window::decoration::WindowAction
 impl core::marker::Copy for gui::window::decoration::WindowAction
 impl core::marker::Freeze for gui::Effect
 impl core::marker::Freeze for gui::Effect
+impl core::marker::Freeze for gui::LineBox
+impl core::marker::Freeze for gui::LineBox
+impl core::marker::Freeze for gui::MarkMeaning
+impl core::marker::Freeze for gui::MarkMeaning
+impl core::marker::Freeze for gui::RangeRect
+impl core::marker::Freeze for gui::RangeRect
 impl core::marker::Freeze for gui::Scope
 impl core::marker::Freeze for gui::Scope
+impl core::marker::Freeze for gui::TextMark
+impl core::marker::Freeze for gui::TextMark
+impl core::marker::Freeze for gui::TextRange
+impl core::marker::Freeze for gui::TextRange
+impl core::marker::Freeze for gui::TextRef
+impl core::marker::Freeze for gui::TextRef
 impl core::marker::Freeze for gui::access::AccessStats
 impl core::marker::Freeze for gui::access::Accessibility
 impl core::marker::Freeze for gui::access::Announcement
@@ -3755,6 +3841,14 @@ impl core::marker::Freeze for gui::window::decoration::Edge
 impl core::marker::Freeze for gui::window::decoration::Edge
 impl core::marker::Freeze for gui::window::decoration::WindowAction
 impl core::marker::Freeze for gui::window::decoration::WindowAction
+impl core::marker::Send for gui::LineBox
+impl core::marker::Send for gui::LineBox
+impl core::marker::Send for gui::MarkMeaning
+impl core::marker::Send for gui::MarkMeaning
+impl core::marker::Send for gui::RangeRect
+impl core::marker::Send for gui::RangeRect
+impl core::marker::Send for gui::TextRange
+impl core::marker::Send for gui::TextRange
 impl core::marker::Send for gui::access::AccessStats
 impl core::marker::Send for gui::access::Live
 impl core::marker::Send for gui::access::NodeRef
@@ -4233,8 +4327,18 @@ impl core::marker::Send for gui::window::decoration::WindowAction
 impl core::marker::Send for gui::window::decoration::WindowAction
 impl core::marker::StructuralPartialEq for gui::Effect
 impl core::marker::StructuralPartialEq for gui::Effect
+impl core::marker::StructuralPartialEq for gui::LineBox
+impl core::marker::StructuralPartialEq for gui::LineBox
+impl core::marker::StructuralPartialEq for gui::MarkMeaning
+impl core::marker::StructuralPartialEq for gui::MarkMeaning
+impl core::marker::StructuralPartialEq for gui::RangeRect
+impl core::marker::StructuralPartialEq for gui::RangeRect
 impl core::marker::StructuralPartialEq for gui::Scope
 impl core::marker::StructuralPartialEq for gui::Scope
+impl core::marker::StructuralPartialEq for gui::TextRange
+impl core::marker::StructuralPartialEq for gui::TextRange
+impl core::marker::StructuralPartialEq for gui::TextRef
+impl core::marker::StructuralPartialEq for gui::TextRef
 impl core::marker::StructuralPartialEq for gui::access::AccessStats
 impl core::marker::StructuralPartialEq for gui::access::Live
 impl core::marker::StructuralPartialEq for gui::access::NodeRef
@@ -4662,6 +4766,14 @@ impl core::marker::StructuralPartialEq for gui::window::decoration::Edge
 impl core::marker::StructuralPartialEq for gui::window::decoration::Edge
 impl core::marker::StructuralPartialEq for gui::window::decoration::WindowAction
 impl core::marker::StructuralPartialEq for gui::window::decoration::WindowAction
+impl core::marker::Sync for gui::LineBox
+impl core::marker::Sync for gui::LineBox
+impl core::marker::Sync for gui::MarkMeaning
+impl core::marker::Sync for gui::MarkMeaning
+impl core::marker::Sync for gui::RangeRect
+impl core::marker::Sync for gui::RangeRect
+impl core::marker::Sync for gui::TextRange
+impl core::marker::Sync for gui::TextRange
 impl core::marker::Sync for gui::access::AccessStats
 impl core::marker::Sync for gui::access::Live
 impl core::marker::Sync for gui::access::NodeRef
@@ -5138,8 +5250,20 @@ impl core::marker::Sync for gui::window::decoration::WindowAction
 impl core::marker::Sync for gui::window::decoration::WindowAction
 impl core::marker::Unpin for gui::Effect
 impl core::marker::Unpin for gui::Effect
+impl core::marker::Unpin for gui::LineBox
+impl core::marker::Unpin for gui::LineBox
+impl core::marker::Unpin for gui::MarkMeaning
+impl core::marker::Unpin for gui::MarkMeaning
+impl core::marker::Unpin for gui::RangeRect
+impl core::marker::Unpin for gui::RangeRect
 impl core::marker::Unpin for gui::Scope
 impl core::marker::Unpin for gui::Scope
+impl core::marker::Unpin for gui::TextMark
+impl core::marker::Unpin for gui::TextMark
+impl core::marker::Unpin for gui::TextRange
+impl core::marker::Unpin for gui::TextRange
+impl core::marker::Unpin for gui::TextRef
+impl core::marker::Unpin for gui::TextRef
 impl core::marker::Unpin for gui::access::AccessStats
 impl core::marker::Unpin for gui::access::Accessibility
 impl core::marker::Unpin for gui::access::Announcement
@@ -5689,8 +5813,20 @@ impl core::marker::Unpin for gui::window::decoration::WindowAction
 impl core::marker::Unpin for gui::window::decoration::WindowAction
 impl core::marker::UnsafeUnpin for gui::Effect
 impl core::marker::UnsafeUnpin for gui::Effect
+impl core::marker::UnsafeUnpin for gui::LineBox
+impl core::marker::UnsafeUnpin for gui::LineBox
+impl core::marker::UnsafeUnpin for gui::MarkMeaning
+impl core::marker::UnsafeUnpin for gui::MarkMeaning
+impl core::marker::UnsafeUnpin for gui::RangeRect
+impl core::marker::UnsafeUnpin for gui::RangeRect
 impl core::marker::UnsafeUnpin for gui::Scope
 impl core::marker::UnsafeUnpin for gui::Scope
+impl core::marker::UnsafeUnpin for gui::TextMark
+impl core::marker::UnsafeUnpin for gui::TextMark
+impl core::marker::UnsafeUnpin for gui::TextRange
+impl core::marker::UnsafeUnpin for gui::TextRange
+impl core::marker::UnsafeUnpin for gui::TextRef
+impl core::marker::UnsafeUnpin for gui::TextRef
 impl core::marker::UnsafeUnpin for gui::access::AccessStats
 impl core::marker::UnsafeUnpin for gui::access::Accessibility
 impl core::marker::UnsafeUnpin for gui::access::Announcement
@@ -6245,8 +6381,18 @@ impl core::ops::drop::Drop for gui::focus::Entered
 impl core::ops::drop::Drop for gui::window::Offscreen
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Effect
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Effect
+impl core::panic::unwind_safe::RefUnwindSafe for gui::LineBox
+impl core::panic::unwind_safe::RefUnwindSafe for gui::LineBox
+impl core::panic::unwind_safe::RefUnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::RefUnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::RefUnwindSafe for gui::RangeRect
+impl core::panic::unwind_safe::RefUnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Scope
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Scope
+impl core::panic::unwind_safe::RefUnwindSafe for gui::TextRange
+impl core::panic::unwind_safe::RefUnwindSafe for gui::TextRange
+impl core::panic::unwind_safe::RefUnwindSafe for gui::TextRef
+impl core::panic::unwind_safe::RefUnwindSafe for gui::TextRef
 impl core::panic::unwind_safe::RefUnwindSafe for gui::access::AccessStats
 impl core::panic::unwind_safe::RefUnwindSafe for gui::access::Live
 impl core::panic::unwind_safe::RefUnwindSafe for gui::access::NodeRef
@@ -6735,8 +6881,18 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::window::decoration::Window
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::decoration::WindowAction
 impl core::panic::unwind_safe::UnwindSafe for gui::Effect
 impl core::panic::unwind_safe::UnwindSafe for gui::Effect
+impl core::panic::unwind_safe::UnwindSafe for gui::LineBox
+impl core::panic::unwind_safe::UnwindSafe for gui::LineBox
+impl core::panic::unwind_safe::UnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::UnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::UnwindSafe for gui::RangeRect
+impl core::panic::unwind_safe::UnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::UnwindSafe for gui::Scope
 impl core::panic::unwind_safe::UnwindSafe for gui::Scope
+impl core::panic::unwind_safe::UnwindSafe for gui::TextRange
+impl core::panic::unwind_safe::UnwindSafe for gui::TextRange
+impl core::panic::unwind_safe::UnwindSafe for gui::TextRef
+impl core::panic::unwind_safe::UnwindSafe for gui::TextRef
 impl core::panic::unwind_safe::UnwindSafe for gui::access::AccessStats
 impl core::panic::unwind_safe::UnwindSafe for gui::access::Live
 impl core::panic::unwind_safe::UnwindSafe for gui::access::NodeRef
@@ -7229,6 +7385,12 @@ impl gui::Effect
 impl gui::Effect
 impl gui::Scope
 impl gui::Scope
+impl gui::TextMark
+impl gui::TextMark
+impl gui::TextRange
+impl gui::TextRange
+impl gui::TextRef
+impl gui::TextRef
 impl gui::access::Accessibility
 impl gui::access::Announcement
 impl gui::access::NodeRef
@@ -9449,6 +9611,7 @@ pub enum gui::Join
 pub enum gui::Justify
 pub enum gui::Length
 pub enum gui::LineHeight
+pub enum gui::MarkMeaning
 pub enum gui::MaskImage
 pub enum gui::Modality
 pub enum gui::Origin
@@ -9484,6 +9647,7 @@ pub enum gui::compositor::WheelPhase
 pub enum gui::edit::Offsets
 pub enum gui::element::Element
 pub enum gui::element::InputType
+pub enum gui::element::MarkMeaning
 pub enum gui::element::Positioning
 pub enum gui::element::Side
 pub enum gui::element::SideAlign
@@ -9800,6 +9964,26 @@ pub fn gui::Effect::new(impl core::ops::function::Fn() + 'static) -> Self
 pub fn gui::Fluent::when(self, bool, impl core::ops::function::FnOnce(Self) -> Self) -> Self
 pub fn gui::Fluent::when_some<T>(self, core::option::Option<T>, impl core::ops::function::FnOnce(Self, T) -> Self) -> Self
 pub fn gui::IntoElement::into_element(self) -> gui::element::Element
+pub fn gui::LineBox::clone(&self) -> gui::LineBox
+pub fn gui::LineBox::clone(&self) -> gui::LineBox
+pub fn gui::LineBox::eq(&self, &gui::LineBox) -> bool
+pub fn gui::LineBox::eq(&self, &gui::LineBox) -> bool
+pub fn gui::LineBox::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::LineBox::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::MarkMeaning::assert_fields_are_eq(&self)
+pub fn gui::MarkMeaning::assert_fields_are_eq(&self)
+pub fn gui::MarkMeaning::clone(&self) -> gui::MarkMeaning
+pub fn gui::MarkMeaning::clone(&self) -> gui::MarkMeaning
+pub fn gui::MarkMeaning::eq(&self, &gui::MarkMeaning) -> bool
+pub fn gui::MarkMeaning::eq(&self, &gui::MarkMeaning) -> bool
+pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
+pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
+pub fn gui::RangeRect::eq(&self, &gui::RangeRect) -> bool
+pub fn gui::RangeRect::eq(&self, &gui::RangeRect) -> bool
+pub fn gui::RangeRect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::RangeRect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::Reverse::reverse(self) -> Self
 pub fn gui::Scope::assert_fields_are_eq(&self)
 pub fn gui::Scope::assert_fields_are_eq(&self)
@@ -10009,6 +10193,54 @@ pub fn gui::Styled::truncate<M>(self, impl gui::value::IntoValue<bool, M>) -> Se
 pub fn gui::Styled::underline<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::Styled::underline_offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::Styled::width<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::TextMark::acts(self, impl core::ops::function::FnOnce(gui::element::SpanActs) -> gui::element::SpanActs) -> Self
+pub fn gui::TextMark::acts(self, impl core::ops::function::FnOnce(gui::element::SpanActs) -> gui::element::SpanActs) -> Self
+pub fn gui::TextMark::clone(&self) -> gui::TextMark
+pub fn gui::TextMark::clone(&self) -> gui::TextMark
+pub fn gui::TextMark::fill(self, gui::color::Color) -> Self
+pub fn gui::TextMark::fill(self, gui::color::Color) -> Self
+pub fn gui::TextMark::line(self, gui::style::TextDecoration) -> Self
+pub fn gui::TextMark::line(self, gui::style::TextDecoration) -> Self
+pub fn gui::TextMark::meaning(self, gui::MarkMeaning) -> Self
+pub fn gui::TextMark::meaning(self, gui::MarkMeaning) -> Self
+pub fn gui::TextMark::new(gui::MarkKey, gui::TextRange) -> Self
+pub fn gui::TextMark::new(gui::MarkKey, gui::TextRange) -> Self
+pub fn gui::TextRange::assert_fields_are_eq(&self)
+pub fn gui::TextRange::assert_fields_are_eq(&self)
+pub fn gui::TextRange::at(u64, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::at(u64, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::clone(&self) -> gui::TextRange
+pub fn gui::TextRange::clone(&self) -> gui::TextRange
+pub fn gui::TextRange::eq(&self, &gui::TextRange) -> bool
+pub fn gui::TextRange::eq(&self, &gui::TextRange) -> bool
+pub fn gui::TextRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::TextRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::TextRange::from_chars(&str, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::from_chars(&str, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::from_utf16(&str, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::from_utf16(&str, core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::TextRange::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::TextRange::new(core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRange::new(core::ops::range::Range<usize>) -> Self
+pub fn gui::TextRef::assert_fields_are_eq(&self)
+pub fn gui::TextRef::assert_fields_are_eq(&self)
+pub fn gui::TextRef::clone(&self) -> gui::TextRef
+pub fn gui::TextRef::clone(&self) -> gui::TextRef
+pub fn gui::TextRef::default() -> gui::TextRef
+pub fn gui::TextRef::default() -> gui::TextRef
+pub fn gui::TextRef::eq(&self, &gui::TextRef) -> bool
+pub fn gui::TextRef::eq(&self, &gui::TextRef) -> bool
+pub fn gui::TextRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::TextRef::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::TextRef::lines(&self, gui::TextRange) -> alloc::vec::Vec<gui::LineBox>
+pub fn gui::TextRef::lines(&self, gui::TextRange) -> alloc::vec::Vec<gui::LineBox>
+pub fn gui::TextRef::map(&self, gui::TextRange) -> core::option::Option<gui::TextRange>
+pub fn gui::TextRef::map(&self, gui::TextRange) -> core::option::Option<gui::TextRange>
+pub fn gui::TextRef::new() -> Self
+pub fn gui::TextRef::new() -> Self
+pub fn gui::TextRef::rects(&self, gui::TextRange) -> alloc::vec::Vec<gui::RangeRect>
+pub fn gui::TextRef::rects(&self, gui::TextRange) -> alloc::vec::Vec<gui::RangeRect>
 pub fn gui::View::render(&self) -> gui::element::Element
 pub fn gui::access::AccessStats::assert_fields_are_eq(&self)
 pub fn gui::access::AccessStats::clone(&self) -> gui::access::AccessStats
@@ -11775,16 +12007,20 @@ pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::child(self, i
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::track_scroll(self, &gui::scroll::ScrollHandle) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::input_type<M>(self, impl gui::value::IntoValue<gui::element::InputType, M>) -> Self
+pub fn gui::element::Node<gui::element::InputSpec>::marks<M>(self, impl gui::value::IntoValue<alloc::vec::Vec<gui::TextMark>, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::multiline(self) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::multiline_when<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::placeholder<M>(self, impl gui::value::IntoValue<alloc::string::String, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::placeholder_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::read_only<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::selection_color<M>(self, impl gui::value::IntoValue<core::option::Option<gui::color::Color>, M>) -> Self
+pub fn gui::element::Node<gui::element::InputSpec>::text_ref(self, &gui::TextRef) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::child(self, impl gui::element::IntoElement) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
+pub fn gui::element::Node<gui::element::TextSpec>::marks<M>(self, impl gui::value::IntoValue<alloc::vec::Vec<gui::TextMark>, M>) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::span(self, impl core::convert::Into<gui::element::Span>) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::spans<S: core::convert::Into<gui::element::Span>>(self, impl core::iter::traits::collect::IntoIterator<Item = S>) -> Self
+pub fn gui::element::Node<gui::element::TextSpec>::text_ref(self, &gui::TextRef) -> Self
 pub fn gui::element::Node<gui::element::icon_payload::IconSpec>::stroke_width<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Positioning::clone(&self) -> gui::element::Positioning
 pub fn gui::element::Positioning::clone(&self) -> gui::element::Positioning
@@ -17084,10 +17320,18 @@ pub gui::Length::Calc::px: f32
 pub gui::Length::FitContent
 pub gui::Length::Fraction(f32)
 pub gui::Length::Px(f32)
+pub gui::LineBox::baseline: f32
+pub gui::LineBox::height: f32
+pub gui::LineBox::line: u32
+pub gui::LineBox::top: f32
 pub gui::LineHeight::Px(f32)
 pub gui::LineHeight::Relative(f32)
 pub gui::LinearGradient::angle: f32
 pub gui::LinearGradient::stops: gui::style::Stops
+pub gui::MarkMeaning::Grammar
+pub gui::MarkMeaning::SearchMatch
+pub gui::MarkMeaning::Spelling
+pub gui::MarkMeaning::Suggestion
 pub gui::MaskImage::Linear(gui::style::LinearGradient)
 pub gui::MaskImage::ScrollFade(gui::style::ScrollFade)
 pub gui::Modality::Keyboard
@@ -17149,6 +17393,9 @@ pub gui::Positioning::Over::min_height: f32
 pub gui::Positioning::Over::part: gui::access::NodeRef
 pub gui::Preedit::cursor: core::option::Option<(usize, usize)>
 pub gui::Preedit::text: alloc::string::String
+pub gui::RangeRect::bounds: gui::geometry::Bounds
+pub gui::RangeRect::line: u32
+pub gui::RangeRect::rtl: bool
 pub gui::Relations::active_descendant: core::option::Option<gui::access::NodeRef>
 pub gui::Relations::controls: alloc::vec::Vec<gui::access::NodeRef>
 pub gui::Relations::described_by: alloc::vec::Vec<gui::access::NodeRef>
@@ -17305,6 +17552,9 @@ pub gui::TextEdit::anchor: usize
 pub gui::TextEdit::caret: usize
 pub gui::TextField::edit: gui::Signal<gui::edit::TextEdit>
 pub gui::TextField::focus: gui::focus::FocusHandle
+pub gui::TextRange::end: usize
+pub gui::TextRange::revision: core::option::Option<u64>
+pub gui::TextRange::start: usize
 pub gui::TextStyle::align: core::option::Option<gui::style::TextAlign>
 pub gui::TextStyle::case: core::option::Option<gui::style::TextCase>
 pub gui::TextStyle::family: core::option::Option<gui::style::FontFamily>
@@ -17514,6 +17764,9 @@ pub gui::edit::TextEdit::anchor: usize
 pub gui::edit::TextEdit::caret: usize
 pub gui::edit::TextField::edit: gui::Signal<gui::edit::TextEdit>
 pub gui::edit::TextField::focus: gui::focus::FocusHandle
+pub gui::edit::TextRange::end: usize
+pub gui::edit::TextRange::revision: core::option::Option<u64>
+pub gui::edit::TextRange::start: usize
 pub gui::element::Announce::auto_complete: core::option::Option<accesskit::AutoComplete>
 pub gui::element::Announce::busy: bool
 pub gui::element::Announce::current: core::option::Option<accesskit::AriaCurrent>
@@ -17543,6 +17796,10 @@ pub gui::element::InputMode::input_type: gui::element::InputType
 pub gui::element::InputMode::read_only: bool
 pub gui::element::InputType::Password
 pub gui::element::InputType::Text
+pub gui::element::MarkMeaning::Grammar
+pub gui::element::MarkMeaning::SearchMatch
+pub gui::element::MarkMeaning::Spelling
+pub gui::element::MarkMeaning::Suggestion
 pub gui::element::Positioning::Anchored
 pub gui::element::Positioning::Anchored::align: gui::element::SideAlign
 pub gui::element::Positioning::Anchored::fit_height: bool
@@ -17761,6 +18018,7 @@ pub gui::geometry::Domain::Synthetic
 pub gui::geometry::PathSeg::Component(gui::element::ElementKey, core::option::Option<gui::element::ElementKey>)
 pub gui::geometry::PathSeg::Index(usize)
 pub gui::geometry::PathSeg::Key(gui::element::ElementKey)
+pub gui::geometry::PathSeg::MarkKey(gui::MarkKey)
 pub gui::geometry::PathSeg::SpanIndex(usize)
 pub gui::geometry::PathSeg::SpanKey(gui::element::ElementKey)
 pub gui::gesture::Gesture::Done
@@ -18928,6 +19186,13 @@ pub gui::text::Coverage::Lcd(gui::text::settings::Subpixel)
 pub gui::text::GlyphContent::Color
 pub gui::text::GlyphContent::Lcd
 pub gui::text::GlyphContent::Mask
+pub gui::text::LineBox::baseline: f32
+pub gui::text::LineBox::height: f32
+pub gui::text::LineBox::line: u32
+pub gui::text::LineBox::top: f32
+pub gui::text::RangeRect::bounds: gui::geometry::Bounds
+pub gui::text::RangeRect::line: u32
+pub gui::text::RangeRect::rtl: bool
 pub gui::text::Step::DeleteBack
 pub gui::text::Step::DeleteForward
 pub gui::text::Step::DeleteWordBack
@@ -19242,6 +19507,7 @@ pub struct gui::Interaction(_)
 pub struct gui::Keyed<K: 'static, V: 'static>
 pub struct gui::Layer
 pub struct gui::LayerHandle(_)
+pub struct gui::LineBox
 pub struct gui::ListState(_)
 pub struct gui::Members<T>(_)
 pub struct gui::Model<T: 'static>
@@ -19256,6 +19522,7 @@ pub struct gui::Place
 pub struct gui::Port<M: 'static>
 pub struct gui::Preset(_)
 pub struct gui::Properties(_)
+pub struct gui::RangeRect
 pub struct gui::Registration(_)
 pub struct gui::Registry<T: 'static>
 pub struct gui::Root
@@ -19274,6 +19541,9 @@ pub struct gui::SvgIcon
 pub struct gui::Task
 pub struct gui::TextEdit
 pub struct gui::TextField
+pub struct gui::TextMark
+pub struct gui::TextRange
+pub struct gui::TextRef
 pub struct gui::UseModel<T: 'static>
 pub struct gui::access::Accessibility
 pub struct gui::access::Announcement(_)
@@ -19340,6 +19610,7 @@ pub struct gui::devtools::Session
 pub struct gui::edit::Shown
 pub struct gui::edit::TextEdit
 pub struct gui::edit::TextField
+pub struct gui::edit::TextRange
 pub struct gui::element::Common
 pub struct gui::element::Deferred
 pub struct gui::element::DrawSpec
@@ -19348,6 +19619,7 @@ pub struct gui::element::InputSpec
 pub struct gui::element::Node<K>
 pub struct gui::element::Span
 pub struct gui::element::SpanActs
+pub struct gui::element::TextMark
 pub struct gui::element::TextSpec
 pub struct gui::engine::AppHandle<T: ?core::marker::Sized + 'static>(_)
 pub struct gui::engine::EngineKey<T: 'static>
@@ -19480,6 +19752,9 @@ pub struct gui::style::TextDecorations(_)
 pub struct gui::text::GlyphKey
 pub struct gui::text::GlyphUpdate
 pub struct gui::text::Glyphs
+pub struct gui::text::LineBox
+pub struct gui::text::RangeRect
+pub struct gui::text::TextRef
 pub struct gui::text::TextSystem
 pub struct gui::value::Bindings(_)
 pub struct gui::value::Fields(_)
@@ -19546,6 +19821,7 @@ pub type gui::Filters = gui::value::Inline<gui::style::Filter, 2>
 pub type gui::IconElement = gui::element::Node<gui::element::icon_payload::IconSpec>
 pub type gui::Image = gui::element::Node<gui::image::ImageSource>
 pub type gui::Lay<C> = gui::layout::engine::Lay<C, gui::layout::lay::Entry>
+pub type gui::MarkKey = gui::element::ElementKey
 pub type gui::Shadows = gui::value::Inline<gui::style::Shadow, 2>
 pub type gui::Stops = gui::value::Inline<gui::style::Stop, 4>
 pub type gui::Text = gui::element::Node<gui::element::TextSpec>
@@ -19588,6 +19864,7 @@ pub type gui::element::Handler<E> = alloc::rc::Rc<dyn core::ops::function::Fn(&E
 pub type gui::element::IconElement = gui::element::Node<gui::element::icon_payload::IconSpec>
 pub type gui::element::Image = gui::element::Node<gui::image::ImageSource>
 pub type gui::element::KeyHandler = alloc::rc::Rc<dyn core::ops::function::Fn(&gui::events::KeyEvent) -> bool>
+pub type gui::element::MarkKey = gui::element::ElementKey
 pub type gui::element::PressFocus = alloc::rc::Rc<dyn core::ops::function::Fn(&gui::events::Modifiers) -> bool>
 pub type gui::element::PressFocuses = alloc::rc::Rc<dyn core::ops::function::Fn() -> core::option::Option<gui::focus::FocusHandle>>
 pub type gui::element::Targets = alloc::vec::Vec<gui::access::NodeRef>
@@ -19632,6 +19909,7 @@ pub use gui::element::SortDirection
 pub use gui::element::Toggled
 pub use gui::events::Key
 pub use gui::events::NamedKey
+shape enum gui::MarkMeaning exhaustive
 shape enum gui::access::Live exhaustive
 shape enum gui::app::ScenarioError exhaustive
 shape enum gui::chunk::Bind exhaustive
@@ -19737,9 +20015,14 @@ shape enum gui::window::decoration::WindowAction exhaustive
 shape struct gui::Collection opaque private_fields
 shape struct gui::Computed opaque private_fields
 shape struct gui::Effect opaque private_fields
+shape struct gui::LineBox literal
+shape struct gui::RangeRect literal
 shape struct gui::Scope opaque private_fields
 shape struct gui::Selector opaque private_fields
 shape struct gui::Signal opaque private_fields
+shape struct gui::TextMark opaque private_fields
+shape struct gui::TextRange literal
+shape struct gui::TextRef opaque private_fields
 shape struct gui::access::AccessStats non_exhaustive
 shape struct gui::access::Accessibility opaque private_fields
 shape struct gui::access::Announcement opaque private_fields
@@ -20031,6 +20314,10 @@ shape struct gui::window::PointerResampler opaque private_fields
 shape struct gui::window::Wake non_exhaustive
 shape struct gui::window::decoration::Caption opaque private_fields
 shape struct gui::window::decoration::Chrome non_exhaustive
+shape variant gui::MarkMeaning::Grammar exhaustive plain
+shape variant gui::MarkMeaning::SearchMatch exhaustive plain
+shape variant gui::MarkMeaning::Spelling exhaustive plain
+shape variant gui::MarkMeaning::Suggestion exhaustive plain
 shape variant gui::access::Live::Assertive exhaustive plain
 shape variant gui::access::Live::Polite exhaustive plain
 shape variant gui::app::ScenarioError::Gpu exhaustive tuple 0:public
@@ -20198,6 +20485,7 @@ shape variant gui::geometry::Domain::Synthetic exhaustive plain
 shape variant gui::geometry::PathSeg::Component exhaustive tuple 0:public 1:public
 shape variant gui::geometry::PathSeg::Index exhaustive tuple 0:public
 shape variant gui::geometry::PathSeg::Key exhaustive tuple 0:public
+shape variant gui::geometry::PathSeg::MarkKey exhaustive tuple 0:public
 shape variant gui::geometry::PathSeg::SpanIndex exhaustive tuple 0:public
 shape variant gui::geometry::PathSeg::SpanKey exhaustive tuple 0:public
 shape variant gui::gesture::Gesture::Done exhaustive plain

@@ -5,6 +5,7 @@
 //! `TextRun` nodes are built from these, as Parley's editor example builds
 //! them from a `PlainEditor` (`references/parley/examples/editor/src/accessibility.rs`).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::geometry::Bounds;
@@ -71,6 +72,132 @@ impl TextRun {
             .take(index)
             .fold(self.range.start, |at, len| at.saturating_add(usize::from(*len)))
     }
+
+    fn slice(&self, chars: Range<usize>) -> Self {
+        let lengths = self.lengths.get(chars.clone()).unwrap_or_default().to_vec();
+        let mut positions = self.positions.get(chars.clone()).unwrap_or_default().to_vec();
+        let widths = self.widths.get(chars.clone()).unwrap_or_default().to_vec();
+        let from = positions.iter().copied().reduce(f32::min).unwrap_or(0.0);
+        let to = positions
+            .iter()
+            .zip(&widths)
+            .map(|(x, width)| x + width)
+            .reduce(f32::max)
+            .unwrap_or(from);
+        for x in &mut positions {
+            *x -= from;
+        }
+        let mut bounds = self.bounds;
+        bounds.x += if self.rtl { bounds.width - to } else { from };
+        bounds.width = (to - from).max(0.0);
+        let word_starts = self
+            .word_starts
+            .iter()
+            .copied()
+            .filter_map(|i| {
+                let i = usize::from(i);
+                chars
+                    .contains(&i)
+                    .then(|| u8::try_from(i.saturating_sub(chars.start)).unwrap_or(u8::MAX))
+            })
+            .collect();
+        Self {
+            range: self.byte_of(chars.start)..self.byte_of(chars.end),
+            bounds,
+            rtl: self.rtl,
+            lengths,
+            positions,
+            widths,
+            word_starts,
+            line: self.line,
+            hidden: self.hidden,
+        }
+    }
+}
+
+/// A split's stable source run and its starting character within that run.
+pub(crate) struct MarkedRun {
+    pub(crate) original: usize,
+    pub(crate) part: usize,
+    pub(crate) run: TextRun,
+    pub(crate) meaning: [bool; 4],
+    pub(crate) underline: Option<crate::style::TextDecoration>,
+}
+
+impl MarkedRun {
+    fn new(
+        original: usize,
+        part: usize,
+        run: TextRun,
+        marks: &[super::MarkAttribute],
+        active: &BTreeSet<usize>,
+    ) -> Self {
+        let (meaning, underline) = mark_style(active.iter().filter_map(|&i| marks.get(i)).filter(|_| !run.hidden));
+        Self {
+            original,
+            part,
+            run,
+            meaning,
+            underline,
+        }
+    }
+}
+
+pub(crate) fn mark_style<'a>(
+    marks: impl Iterator<Item = &'a super::MarkAttribute>,
+) -> ([bool; 4], Option<crate::style::TextDecoration>) {
+    use crate::element::MarkMeaning;
+    let mut meaning = [false; 4];
+    let mut underline = None;
+    for mark in marks {
+        match mark.meaning {
+            Some(MarkMeaning::Spelling) => meaning[0] = true,
+            Some(MarkMeaning::Grammar) => meaning[1] = true,
+            Some(MarkMeaning::Suggestion) => meaning[2] = true,
+            Some(MarkMeaning::SearchMatch) => meaning[3] = true,
+            None => {}
+        }
+        if let Some(line) = mark.line.filter(|line| line.lines.underline()) {
+            underline = Some(line);
+        }
+    }
+    (meaning, underline)
+}
+
+/// Split runs at annotation boundaries, retaining each original run's id
+/// for its first part. A mark cannot re-number unrelated text runs.
+pub(crate) fn mark_runs(runs: Vec<TextRun>, marks: &[super::MarkAttribute]) -> Vec<MarkedRun> {
+    let mut events: Vec<_> = marks
+        .iter()
+        .enumerate()
+        .flat_map(|(i, mark)| [(mark.range.start, true, i), (mark.range.end, false, i)])
+        .collect();
+    events.sort_unstable();
+    let mut events = events.into_iter().peekable();
+    let mut active = BTreeSet::new();
+    let mut next = Vec::with_capacity(runs.len());
+    for (original, run) in runs.into_iter().enumerate() {
+        let mut from = 0;
+        while let Some((byte, adding, mark)) = events.next_if(|event| event.0 < run.range.end) {
+            let at = run.character_at(byte);
+            if from < at && !run.hidden {
+                next.push(MarkedRun::new(original, from, run.slice(from..at), marks, &active));
+                from = at;
+            }
+            if adding {
+                active.insert(mark);
+            } else {
+                active.remove(&mark);
+            }
+        }
+        let tail = if from == 0 {
+            run
+        } else {
+            run.slice(from..run.lengths.len())
+        };
+        next.push(MarkedRun::new(original, from, tail, marks, &active));
+    }
+    next
 }
 
 /// The byte lengths a character `len` bytes long is told in: AccessKit
@@ -485,10 +612,19 @@ impl TextSystem {
     /// what is hidden there too (the whole value stays readable) but zero
     /// wide at the ellipsis, where the caret stands at a hidden offset.
     pub fn text_runs(&mut self, content: &str, t: &ResolvedText, width: Option<f32>) -> Vec<TextRun> {
-        let source = content;
-        let display = self.cases.get(content.into(), t.case, self.frame);
-        let content = display.as_ref().map_or(source, |d| d.content.as_str());
-        let p = super::Paragraph::from(content);
+        self.paragraph_runs(content.into(), t, width)
+    }
+
+    pub(crate) fn paragraph_runs(
+        &mut self,
+        p: super::Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+    ) -> Vec<TextRun> {
+        let source = p.content;
+        let display = self.cases.get(p, t.case, self.frame);
+        let p = display.as_ref().map_or(p, |d| d.paragraph());
+        let content = p.content;
         let laid = self.laid_out(p, t, width);
         let cut = self.cut(p, &laid, t, width);
         // Where what a cut hides sits: zero wide at the ellipsis, on the cut line.

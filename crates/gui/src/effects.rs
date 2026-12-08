@@ -167,7 +167,12 @@ pub(crate) fn record_text_through(
         ..t.clone()
     };
     let mut mask = Vec::new();
-    text.draw(
+    let mut mark_lines = Vec::new();
+    let marks = node
+        .text_marks
+        .as_ref()
+        .map_or(&[][..], |marks| marks.fragments.as_slice());
+    text.draw_with_marks(
         &mut Target {
             items: &mut mask,
             scale,
@@ -180,6 +185,7 @@ pub(crate) fn record_text_through(
         width,
         (area.x, area.y),
         1.0,
+        (marks, area.x, Some(&mut mark_lines)),
     );
     let fill = node.look.effects.background_image.as_ref().and_then(|img| {
         let ch = ch(text, t);
@@ -196,6 +202,7 @@ pub(crate) fn record_text_through(
             .map(|c| (node.bounds(SIGHT), c)),
         fill,
     });
+    target.items.extend(mark_lines);
 }
 
 /// The mask over `node`'s painting this frame, a scroll fade resolved

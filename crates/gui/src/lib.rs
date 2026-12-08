@@ -135,8 +135,8 @@ pub mod text {
 
     #[cfg(not(any(test, feature = "testing")))]
     pub use crate::text_engine::{
-        Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, OBJECT, Step, TextSystem, logical, physical,
-        physical_pos, readable, settings,
+        Coverage, GlyphContent, GlyphKey, GlyphUpdate, Glyphs, LineBox, OBJECT, RangeRect, Step, TextRef, TextSystem,
+        logical, physical, physical_pos, readable, settings,
     };
 
     #[cfg(not(any(test, feature = "testing")))]
@@ -154,6 +154,7 @@ pub use component::{
     Bind, Callback, ComponentElement, Derive, Model, Owner, Root, Shared, UseModel, after_layout, component,
     on_mounted, on_unmounted, once, provide, use_context, use_model,
 };
+pub use edit::TextRange;
 pub use edit::{Preedit, TextEdit, TextField};
 pub use element::{
     Announce, AriaCurrent, AutoComplete, Deferred, Div, Drawn, Element, ElementKey, Figures, HasPopup, IconElement,
@@ -161,6 +162,7 @@ pub use element::{
     SpanActs, Text, TextInput, Toggled, ValueRange, View, deferred, deferred_at, div, drawing, figures, icon, image,
     key_of, span, text, text_bound, text_input, text_spans,
 };
+pub use element::{MarkKey, MarkMeaning, TextMark};
 pub use events::{
     CaptureGroup, ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, Modifiers, NamedKey, PointerEvent,
     PointerId, TouchEvent, TouchPhase, WheelEvent,
@@ -196,6 +198,7 @@ pub use style::{
     Shadows, Stop, StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
 };
 pub use styled::{Fluent, Styled};
+pub use text::{LineBox, RangeRect, TextRef};
 pub use value::Preset;
 
 /// The traits a component file needs in scope, and the values its setters take.

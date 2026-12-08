@@ -74,6 +74,8 @@ parley = { version = "=0.13.0", features = ["complex-scripts"] }
 parley_engine = "0.13"
 icu_casemap = "2"
 icu_locale_core = "2"
+# Use the same grapheme segmentation data as Parley for source offsets.
+icu_segmenter = { version = "~2.3.0", default-features = false, features = ["compiled_data"] }
 skrifa = "0.49"
 # Colour glyphs (COLRv0/v1 emoji) are painted by vello_cpu, which has
 # every gradient COLRv1 needs (sweep included) and blend modes.

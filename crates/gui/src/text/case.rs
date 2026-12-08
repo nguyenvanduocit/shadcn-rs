@@ -66,6 +66,7 @@ pub(super) struct DisplayText {
     /// Multi-scalar source graphemes whose display spelling changed.
     /// Run styling still uses scalar offsets within these graphemes.
     graphemes: Vec<CaseEdit>,
+    pub(super) source_graphemes: std::sync::OnceLock<super::ranges::GraphemeCheckpoints>,
     runs: Vec<Run>,
     boxes: Vec<InlineSlot>,
 }
@@ -148,6 +149,7 @@ impl DisplayText {
             content,
             edits,
             graphemes,
+            source_graphemes: std::sync::OnceLock::new(),
             runs: p.runs.to_vec(),
             boxes: p.boxes.to_vec(),
         };

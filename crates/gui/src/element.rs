@@ -12,7 +12,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::edit::{TextEdit, TextField};
+use crate::edit::{TextEdit, TextField, TextRange};
 use crate::engine::Site;
 use crate::events::{ClickEvent, DragEvent, KeyEvent};
 use crate::figure::Figure;
@@ -231,6 +231,9 @@ impl TabStop {
 /// What every node kind has.
 #[derive(Clone, Default)]
 pub struct Common {
+    pub(crate) text_ref: Option<crate::TextRef>,
+    pub(crate) text_ref_site: Option<&'static std::panic::Location<'static>>,
+    pub(crate) marks: Option<Rc<MarkSource>>,
     /// An acting span, placed by its paragraph.
     pub(crate) span: Option<Rc<SpanNode>>,
     /// Layout's in-flow projection of a deferred declaration.
@@ -735,6 +738,150 @@ pub type IconElement = Node<IconSpec>;
 /// value if its closure panics. Before its first success it uses the last
 /// fixed setting, or the default (editable, single-line text with no placeholder).
 pub type TextInput = Node<InputSpec>;
+
+mod text_marks {
+    use super::{Color, Element, ElementKey, IntoElement, Range, Rc, SpanActs, SpanNode, TextRange};
+
+    /// Stable identity of an annotation within its text node.
+    pub type MarkKey = ElementKey;
+
+    /// The meaning a mark adds to accessible text.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MarkMeaning {
+        /// A spelling problem.
+        Spelling,
+        /// A grammar problem.
+        Grammar,
+        /// A suggested change.
+        Suggestion,
+        /// A match for the current search.
+        SearchMatch,
+    }
+
+    /// Paint and optional behaviour over a logical text range.
+    #[derive(Clone)]
+    pub struct TextMark {
+        pub(crate) key: MarkKey,
+        pub(crate) range: TextRange,
+        pub(crate) line: Option<crate::style::TextDecoration>,
+        pub(crate) fill: Option<Color>,
+        pub(crate) meaning: Option<MarkMeaning>,
+        pub(crate) acts: Option<SpanActs>,
+    }
+
+    impl TextMark {
+        /// Make an annotation over `range` with a stable key.
+        #[must_use]
+        pub fn new(key: MarkKey, range: TextRange) -> Self {
+            Self {
+                key,
+                range,
+                line: None,
+                fill: None,
+                meaning: None,
+                acts: None,
+            }
+        }
+
+        /// Draw a decoration line over the marked text.
+        #[must_use]
+        pub fn line(mut self, line: crate::style::TextDecoration) -> Self {
+            self.line = Some(line);
+            self
+        }
+
+        /// Fill the marked fragments behind their glyphs.
+        #[must_use]
+        pub fn fill(mut self, color: Color) -> Self {
+            self.fill = Some(color);
+            self
+        }
+
+        /// Set the accessible meaning of the marked range.
+        #[must_use]
+        pub fn meaning(mut self, meaning: MarkMeaning) -> Self {
+            self.meaning = Some(meaning);
+            self
+        }
+
+        /// Attach handlers and deferred children to the marked fragments.
+        #[must_use]
+        pub fn acts(mut self, f: impl FnOnce(SpanActs) -> SpanActs) -> Self {
+            let acts = self.acts.take().unwrap_or_else(|| SpanActs {
+                implicit_link: false,
+                ..SpanActs::new()
+            });
+            self.acts = Some(f(acts));
+            self
+        }
+
+        pub(crate) fn acting_node(
+            &self,
+            range: Range<usize>,
+            owner: Option<crate::reactive::OwnerId>,
+        ) -> Option<Element> {
+            let acts = self.acts.as_ref()?;
+            let mut node = acts.node.clone();
+            node.common.span = Some(Rc::new(SpanNode {
+                index: 0,
+                range,
+                owner,
+                mark: Some(self.key),
+            }));
+            node.common.key = Some(self.key);
+            node.common.handlers.owner = owner;
+            Some(
+                acts.listeners
+                    .iter()
+                    .fold(node, |node, install| install(node))
+                    .into_element(),
+            )
+        }
+    }
+}
+
+pub use text_marks::{MarkKey, MarkMeaning, TextMark};
+
+pub(crate) struct MarkSource {
+    pub(crate) value: MarkValue,
+    pub(crate) owner: Option<crate::reactive::OwnerId>,
+    pub(crate) site: &'static std::panic::Location<'static>,
+}
+
+pub(crate) enum MarkValue {
+    Fixed(Rc<[TextMark]>),
+    Bound(Rc<dyn Fn() -> Vec<TextMark>>),
+}
+
+macro_rules! text_annotations {
+    () => {
+        /// Attach a reactive reference to this node's laid-out text.
+        #[must_use]
+        #[track_caller]
+        pub fn text_ref(mut self, reference: &crate::TextRef) -> Self {
+            reference.declared();
+            self.common.text_ref = Some(*reference);
+            self.common.text_ref_site = Some(std::panic::Location::caller());
+            self
+        }
+
+        /// Supply paint marks for this text. The last setter wins.
+        #[must_use]
+        #[track_caller]
+        pub fn marks<M>(mut self, marks: impl crate::value::IntoValue<Vec<TextMark>, M>) -> Self {
+            let value = match marks.into_value() {
+                crate::value::Value::Fixed(marks) => MarkValue::Fixed(marks.into()),
+                crate::value::Value::Bound(read) => MarkValue::Bound(read),
+            };
+            self.common.marks = Some(Rc::new(MarkSource {
+                value,
+                owner: crate::component::handler_owner(),
+                site: std::panic::Location::caller(),
+            }));
+            self
+        }
+    };
+}
 /// Vector figures drawn in the node's box.
 pub type Figures = Node<Vec<Figure>>;
 /// A raster image covering the node's box.
@@ -810,6 +957,7 @@ pub struct Span {
 pub struct SpanActs {
     node: Div,
     listeners: Vec<Rc<dyn Fn(Div) -> Div>>,
+    implicit_link: bool,
 }
 
 impl SpanActs {
@@ -817,6 +965,7 @@ impl SpanActs {
         Self {
             node: div(),
             listeners: Vec::new(),
+            implicit_link: true,
         }
     }
 
@@ -828,12 +977,14 @@ impl SpanActs {
             let f = f.clone();
             node.on_click(move |e| f(e))
         }));
-        if self.node.common.attrs.semantics.role.is_none()
-            && !self.node.common.bound_attrs.iter().any(|op| op.name == ROLE)
-        {
-            self.node = self.node.role(Role::Link);
+        if self.implicit_link {
+            if self.node.common.attrs.semantics.role.is_none()
+                && !self.node.common.bound_attrs.iter().any(|op| op.name == ROLE)
+            {
+                self.node = self.node.role(Role::Link);
+            }
+            self.node = self.node.focusable();
         }
-        self.node = self.node.focusable();
         self
     }
 
@@ -1195,6 +1346,7 @@ pub(crate) struct SpanNode {
     pub(crate) index: usize,
     pub(crate) range: Range<usize>,
     owner: Option<crate::reactive::OwnerId>,
+    pub(crate) mark: Option<MarkKey>,
 }
 
 /// A bound paragraph commits its string and corresponding byte ranges together.
@@ -1252,11 +1404,14 @@ impl Span {
         content.push_str(&self.content);
         let range = start..content.len();
         let node = self.acts.map(|acts| {
-            let SpanActs { mut node, listeners } = *acts;
+            let SpanActs {
+                mut node, listeners, ..
+            } = *acts;
             node.common.span = Some(Rc::new(SpanNode {
                 index,
                 range: range.clone(),
                 owner,
+                mark: None,
             }));
             node.common.key = self.key;
             node.common.style.cursor = self.style.cursor;
@@ -1664,6 +1819,7 @@ impl Element {
             return d.child.seg(index);
         }
         match self.common() {
+            Some(Common { span: Some(span), .. }) if let Some(mark) = span.mark => PathSeg::MarkKey(mark),
             Some(Common {
                 span: Some(span), key, ..
             }) => key.map_or(PathSeg::SpanIndex(span.index), PathSeg::SpanKey),
@@ -2958,6 +3114,8 @@ impl Div {
 }
 
 impl Text {
+    text_annotations!();
+
     fn check_static_spans(&self) {
         if self.kind.bound.is_some() {
             crate::engine::go_on(Box::new(String::from(
@@ -3032,6 +3190,8 @@ impl IconElement {
 }
 
 impl TextInput {
+    text_annotations!();
+
     /// Supply the placeholder displayed while the field is empty.
     #[must_use]
     pub fn placeholder<M>(mut self, text: impl crate::value::IntoValue<String, M>) -> Self {

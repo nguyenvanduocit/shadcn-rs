@@ -1,4 +1,4 @@
-use crate::element::BoundText;
+use crate::element::{BoundText, MarkSource, MarkValue, TextMark};
 use std::rc::Rc;
 
 use crate::style::Style;
@@ -120,7 +120,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
     /// What it holds over a run that panicked in a turn, for a cold build
     /// to reuse as it is ([`HeldNode`]): `None` when it holds nothing;
     /// `Some(None)` when it holds what it gave before it ever gave.
-    fn held(&self) -> Option<Option<T>> {
+    pub(super) fn held(&self) -> Option<Option<T>> {
         (self.held || self.frozen).then(|| self.value.clone())
     }
 }
@@ -149,6 +149,59 @@ impl<K: ?Sized, T: Clone> Tracked<K, T> {
     /// before ([`HeldNode`]).
     pub(super) fn is_held(&self) -> bool {
         self.held || self.frozen
+    }
+}
+
+pub(super) type MarkBinding = Tracked<dyn Fn() -> Vec<TextMark>, Rc<[TextMark]>>;
+
+/// Resolve marks under a node's tracker with the same panic and leave
+/// handling as other retained bindings. A cold frame takes held values.
+pub(super) fn resolve_marks(
+    slot: &mut Option<Box<MarkBinding>>,
+    source: &MarkSource,
+    held: Option<&Option<Rc<[TextMark]>>>,
+    previous: Option<&Rc<[TextMark]>>,
+    marks: &Marks,
+    u: u32,
+) -> Option<Rc<[TextMark]>> {
+    let MarkValue::Bound(read) = &source.value else {
+        *slot = None;
+        return match &source.value {
+            MarkValue::Fixed(marks) => Some(marks.clone()),
+            MarkValue::Bound(_) => None,
+        };
+    };
+    if let Some(held) = held {
+        return held.clone();
+    }
+    let value = slot.get_or_insert_with(|| Box::new(Tracked::new(marks, u)));
+    match crate::engine::hold(crate::engine::Site::Binding, source.owner) {
+        Some(crate::engine::Hold::Gone) => {
+            *slot = None;
+            None
+        }
+        Some(_) => {
+            value.frozen = true;
+            previous.cloned()
+        }
+        None => {
+            let marks = crate::reactive::run_owned(source.owner, || {
+                value.get(read, || match crate::engine::attempt(|| read()) {
+                    Ok(marks) => Rc::from(marks),
+                    Err(failed) => failed
+                        .contextualize(format_args!("gui: text marks at {}", source.site))
+                        .go_on(),
+                })
+            });
+            if matches!(
+                crate::engine::hold(crate::engine::Site::Binding, source.owner),
+                Some(crate::engine::Hold::Gone)
+            ) {
+                *slot = None;
+                return None;
+            }
+            marks.or_else(|| value.is_held().then_some(previous).flatten().cloned())
+        }
     }
 }
 
@@ -462,6 +515,9 @@ pub(super) struct HeldNode {
     pub(super) text: Option<Option<BoundText>>,
     /// The drawing (`None` inside: it never drew).
     pub(super) draw: Option<Option<crate::chunk::Drawing>>,
+    pub(super) marks: Option<Option<Rc<[TextMark]>>>,
+    /// What a field was showing when its mark getter wrote its next value.
+    pub(super) mark_write: Option<Box<super::MarkWrite>>,
     /// Its held bound attributes ([`super::attrs::AttrBinding`]).
     pub(super) attrs: Vec<super::attrs::HeldAttr>,
 }
@@ -493,6 +549,8 @@ impl HeldNode {
                 .collect(),
             text: text.and_then(Tracked::held),
             draw: draw.and_then(Tracked::held),
+            marks: None,
+            mark_write: None,
             attrs: attrs.map(super::attrs::AttrBinding::held).unwrap_or_default(),
         };
         (!held.style.is_empty()

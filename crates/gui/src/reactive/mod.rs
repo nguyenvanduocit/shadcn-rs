@@ -39,6 +39,11 @@ pub(crate) fn begin_frame() {
     runtime::begin_frame();
 }
 
+/// Identity shared by the layout passes and cold rebuild of one frame.
+pub(crate) fn frame_number() -> u32 {
+    runtime::with(|rt| rt.frame)
+}
+
 /// The phase of the frame running now.
 pub(crate) fn phase() -> Phase {
     runtime::with(|rt| rt.phase)
@@ -88,7 +93,18 @@ pub use effect::{Effect, on_cleanup, watch};
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::arena;
 pub(crate) use runtime::bind_getter;
-pub(crate) use runtime::body;
+pub(crate) fn body<R: 'static>(scope: Scope, name: &'static str, f: impl FnOnce() -> R) -> R {
+    runtime::body(scope, name, || {
+        crate::TextRef::during_build(|| {
+            let result = f();
+            let output: &dyn std::any::Any = &result;
+            if let Some(element) = output.downcast_ref::<crate::Element>() {
+                crate::TextRef::built(element);
+            }
+            result
+        })
+    })
+}
 #[cfg(all(debug_assertions, test))]
 pub(crate) use runtime::cold_steps;
 #[cfg(debug_assertions)]
@@ -309,6 +325,10 @@ impl RenderNode {
             // Untracked, still user code: counted as the tracked run is.
             return crate::engine::lend(f);
         }
-        runtime::track_render(self.0.index, f)
+        if phase() == Phase::Render {
+            runtime::track_render(self.0.index, || crate::TextRef::during_build(f))
+        } else {
+            runtime::track_render(self.0.index, f)
+        }
     }
 }

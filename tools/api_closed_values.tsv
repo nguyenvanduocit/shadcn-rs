@@ -1,4 +1,7 @@
 # Fully qualified rustdoc path, then a tab and the reason its fields are a closed contract.
+gui::LineBox	D258 defines a visual line by its index, top, height and baseline.
+gui::RangeRect	D258 defines a visual fragment by its bounds, line and reading direction.
+gui::TextRange	D258 defines a logical range by its two byte offsets and optional value revision.
 gui::color::Color	Red, green, blue and alpha channels define the colour.
 gui::geometry::Bounds	Origin and extents define an axis-aligned rectangle.
 gui::layout::engine::typed::Anchor	The horizontal and vertical edges identify an anchor.

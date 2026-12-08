@@ -1,0 +1,7 @@
+# Range geometry and annotation research
+
+Chromium collects spelling, grammar and custom markers for each text fragment's DOM offsets and paints the marks in the text painter (`references/chromium/third_party/blink/renderer/core/paint/highlight_painter.cc:458-491,723-803`). The overlay stack puts these effects in a deterministic order (`references/chromium/third_party/blink/renderer/core/paint/highlight_overlay.h:28-35`). D258 adopts fragment-local painting and invalidates content-dependent marks on touch.
+
+Flutter describes multiple boxes for bidirectional text and drops a partially selected glyph (`references/flutter/packages/flutter/lib/src/painting/text_painter.dart:1700-1735`). Its spell-check code restyles inline spans and tries to match late results against the current text (`references/flutter/packages/flutter/lib/src/widgets/spell_check.dart:122-135,206-222`). Restyling may reflow text. Matching by string can bind an answer to a different occurrence, so shadcn-rs maps by edit history and discards overlaps.
+
+Parley walks visual clusters on the first and last selected lines (`references/parley/parley/src/editing/selection.rs:491-565`). It supplies the selection geometry shared with editing. AccessKit derives boxes from independent per-character positions (`references/accesskit/accesskit_consumer/src/text.rs:776-830`), which gives the referee a separate source of geometry. The cost target is proportional to the selected lines, with steady frames and caret blinks reusing the resolved geometry.

@@ -8,7 +8,7 @@ use crate::geometry::Bounds;
 use crate::motion::Motion;
 use crate::scroll::{ScrollChild, ScrollLayout};
 use crate::style::{Corners, Direction, Display, Edges, Overflow, Position, ResolvedText};
-use crate::text::{InlineSlot, Paragraph, TextSystem};
+use crate::text::{InlineSlot, Paragraph, PlacedMarks, RangeGeometry, Run, TextMount, TextSystem};
 
 use super::write::Write;
 use super::{
@@ -76,6 +76,180 @@ struct From<'p> {
     parent: Option<&'p Placed>,
     origin: (f32, f32),
     opened: Option<crate::placement::Placement>,
+}
+
+/// The inputs to text geometry in a text box starting at (0, 0).
+/// A field's viewport offset is deliberately absent.
+struct TextGeometryInput {
+    source: Arc<str>,
+    runs: Option<Rc<[Run]>>,
+    boxes: Vec<InlineSlot>,
+    text: ResolvedText,
+    width: Option<f32>,
+    origin: (f32, f32),
+}
+
+impl TextGeometryInput {
+    fn new(node: &FrameNode, text: &mut TextSystem) -> Option<Self> {
+        let area = Bounds {
+            x: 0.0,
+            y: 0.0,
+            ..node.content_box
+        };
+        match &node.content {
+            Content::Text {
+                content,
+                text,
+                runs,
+                boxes,
+            } => Some(Self {
+                source: content.clone(),
+                runs: Some(runs.clone()),
+                boxes: boxes.clone(),
+                text: text.clone().shape(),
+                width: text_width(text, &area),
+                origin: (0.0, 0.0),
+            }),
+            Content::Input {
+                edit,
+                text: style,
+                multiline,
+                focused,
+                ..
+            } => {
+                let input = super::input_text(text, &edit.text, style, area, *multiline, *focused, (0.0, 0.0));
+                Some(Self {
+                    source: edit.text.clone(),
+                    runs: None,
+                    boxes: Vec::new(),
+                    text: input.t.shape(),
+                    width: input.width,
+                    origin: input.origin,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.source, &other.source)
+            && self.text == other.text
+            && self.width == other.width
+            && self.origin == other.origin
+            && self.boxes == other.boxes
+            && match (&self.runs, &other.runs) {
+                (Some(a), Some(b)) => {
+                    Rc::ptr_eq(a, b)
+                        || (a.len() == b.len()
+                            && a.iter()
+                                .zip(b.iter())
+                                .all(|(a, b)| Leaf::measuring_run(a) == Leaf::measuring_run(b)))
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    fn geometry(&self, text: &mut TextSystem) -> Rc<RangeGeometry> {
+        let p = Paragraph {
+            content: &self.source,
+            runs: self.runs.as_deref().unwrap_or_default(),
+            boxes: &self.boxes,
+        };
+        Rc::new(text.range_geometry(self.source.clone(), p, &self.text, self.width, self.origin))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Annotations {
+    pub(super) binding: Option<Box<super::binding::MarkBinding>>,
+    pub(super) value: Option<crate::edit::RangeValue>,
+    pub(super) marks: Option<Rc<[crate::TextMark]>>,
+    pub(super) write: Option<Box<super::MarkWrite>>,
+    reference: Option<TextMount>,
+    geometry: Option<(TextGeometryInput, Rc<RangeGeometry>)>,
+    placed: Option<(Rc<[crate::TextMark]>, Rc<PlacedMarks>)>,
+}
+
+impl Annotations {
+    pub(super) fn held_marks(&self) -> Option<Option<Rc<[crate::TextMark]>>> {
+        (self.mark_write().is_some() || self.binding.as_ref().is_some_and(|binding| binding.is_held()))
+            .then(|| self.marks.clone())
+    }
+
+    pub(super) fn mark_write(&self) -> Option<&super::MarkWrite> {
+        self.write
+            .as_deref()
+            .filter(|write| write.frame == crate::reactive::frame_number())
+    }
+
+    pub(super) fn leave_frame(&self) {
+        if let Some(reference) = &self.reference {
+            reference.unpublish();
+        }
+    }
+
+    pub(super) fn place(
+        &mut self,
+        node: &mut FrameNode,
+        common: &crate::element::Common,
+        field: Option<crate::TextField>,
+        text: &mut TextSystem,
+        detached: bool,
+    ) {
+        let Some(key) = TextGeometryInput::new(node, text) else {
+            return;
+        };
+        let remap = self.geometry.as_ref().is_none_or(|(old, _)| !old.same(&key));
+        if remap {
+            let geometry = key.geometry(text);
+            self.geometry = Some((key, geometry));
+        }
+        let Some((_, geometry)) = &self.geometry else { return };
+        let shown = match &node.content {
+            Content::Input { edit, .. } => Some(edit),
+            _ => None,
+        };
+        let input = field.zip(self.value.as_ref());
+        if !detached {
+            let reference = common.text_ref.filter(|_| !node.look.invisible);
+            if self.reference.as_ref().map(|r| r.reference) != reference {
+                self.reference = reference
+                    .zip(common.text_ref_site)
+                    .map(|(r, site)| r.mount(node.id, site));
+            }
+            if let Some(reference) = &self.reference {
+                reference.publish(
+                    input
+                        .zip(shown)
+                        .map(|((field, value), shown)| (field, shown.clone(), value.clone())),
+                    geometry.clone(),
+                );
+            }
+        }
+        let Some((marks, source)) = self.marks.as_ref().zip(common.marks.as_deref()) else {
+            self.placed = None;
+            return;
+        };
+        if remap || self.placed.as_ref().is_none_or(|(m, _)| !Rc::ptr_eq(m, marks)) {
+            let mut cache = PlacedMarks::default();
+            for mark in marks.iter() {
+                let bytes = if let Some(((_, value), shown)) = input.zip(shown) {
+                    value
+                        .map(mark.range, source.site)
+                        .and_then(|range| value.shown_range(range, shown))
+                } else {
+                    mark.range.validate(geometry.len(), source.site)
+                };
+                if let Some(bytes) = bytes {
+                    cache.push(geometry, mark, bytes);
+                }
+            }
+            cache.sort_by_line();
+            self.placed = Some((marks.clone(), Rc::new(cache)));
+        }
+        node.text_marks = self.placed.as_ref().map(|(_, cache)| Rc::clone(cache));
+    }
 }
 
 impl LayoutTree {
@@ -163,12 +337,21 @@ impl LayoutTree {
                 {
                     return Some((old.bounds, geometry.clone()));
                 }
-                span_geometry(frame, from.parent?, &span.range, text, fragments)
+                span_geometry(frame, from.parent?, span, text, fragments)
             });
-            let (fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
-                self.frame_node(&ex, node, from, index, state, boxes, text, span)
+            let (mut fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
+                crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
+                    self.frame_node(&ex, node, from, index, state, boxes, text, span)
+                })
             });
             ex.place = tracker;
+            if let (Some(annotations), Some(common)) = (&mut ex.annotations, ex.element.common()) {
+                let field = match &ex.content {
+                    Pending::Input(input) => Some(input.field),
+                    _ => None,
+                };
+                annotations.place(&mut fresh, common, field, text, self.detached);
+            }
             if ex.measures {
                 motion.natural(ex.id, fresh.bounds.height);
             }
@@ -197,15 +380,22 @@ impl LayoutTree {
                     let mut changed = false;
                     // Its spans lie where they did unless its text or
                     // where it lies changed: a colour changing finds none.
-                    text_moved = !lays_text_alike(slot, &fresh);
+                    text_moved = !lays_text_alike(slot, &fresh)
+                        || match (&slot.text_marks, &fresh.text_marks) {
+                            (Some(old), Some(new)) => !Rc::ptr_eq(old, new) && old.actions != new.actions,
+                            (Some(marks), None) | (None, Some(marks)) => !marks.actions.is_empty(),
+                            (None, None) => false,
+                        };
                     let relocate = fresh_behaviour || text_moved;
                     if *slot == fresh {
                         if let Content::Text { boxes, .. } = fresh.content {
                             ex.spare_boxes = boxes;
                         }
                     } else {
-                        let repainted =
-                            slot.look != fresh.look || slot.content != fresh.content || slot.span != fresh.span;
+                        let repainted = slot.look != fresh.look
+                            || slot.content != fresh.content
+                            || slot.span != fresh.span
+                            || slot.text_marks != fresh.text_marks;
                         frame.changes.log.push(Changed {
                             index: u32::try_from(index).unwrap_or(u32::MAX),
                             before: slot.bounds,
@@ -526,7 +716,9 @@ impl LayoutTree {
         // a scroll container does: its offset is the window's state, as far
         // as its text reaches past its content box (`field_reach`), with no
         // scrollbar; paint draws its text under the offset, clipped.
-        if let Pending::Input(input) = &ex.content {
+        if let Pending::Input(input) = &ex.content
+            && input.field.is_alive()
+        {
             // A text field's scroll has one owner, its field's view: a text
             // input takes no scroll handle ([`crate::Div::track_scroll`]).
             let edit = &input.shown;
@@ -544,7 +736,9 @@ impl LayoutTree {
             // Exactly, as a scroll container's ([`crate::compositor::motion`]).
             let end = crate::compositor::motion::units2(max);
             let mut pos = crate::compositor::motion::clamp2(want, end);
-            let reveal = asked != applied;
+            let reveal = asked != applied
+                && ex.annotations.as_deref().and_then(Annotations::mark_write).is_none()
+                && self.held.get(&ex.path).is_none_or(|h| h.mark_write.is_none());
             if reveal && !self.detached {
                 let t = &ex.text;
                 let reveal = (crate::compositor::motion::px2(pos), max);
@@ -593,23 +787,24 @@ impl LayoutTree {
         if let Some(s) = &mut scroll {
             s.applied = applied;
         }
-        let (child_clip, child_radius, child_curve, child_clipper) = if ex.style.clips() {
-            let r = ex.style.shape.used(bounds.width, bounds.height);
-            let inner = Corners {
-                top_left: (r.top_left - l.border.top.max(l.border.left)).max(0.0),
-                top_right: (r.top_right - l.border.top.max(l.border.right)).max(0.0),
-                bottom_right: (r.bottom_right - l.border.bottom.max(l.border.right)).max(0.0),
-                bottom_left: (r.bottom_left - l.border.bottom.max(l.border.left)).max(0.0),
+        let (child_clip, child_radius, child_curve, child_clipper) =
+            if ex.style.clips() || matches!(ex.content, Pending::Input(_)) {
+                let r = ex.style.shape.used(bounds.width, bounds.height);
+                let inner = Corners {
+                    top_left: (r.top_left - l.border.top.max(l.border.left)).max(0.0),
+                    top_right: (r.top_right - l.border.top.max(l.border.right)).max(0.0),
+                    bottom_right: (r.bottom_right - l.border.bottom.max(l.border.right)).max(0.0),
+                    bottom_left: (r.bottom_left - l.border.bottom.max(l.border.left)).max(0.0),
+                };
+                (
+                    Some(clip.map_or(padding_box, |c| c.intersect(&padding_box))),
+                    inner,
+                    ex.style.shape.curve(),
+                    Some(index),
+                )
+            } else {
+                (clip, clip_radius, clip_curve, clipper)
             };
-            (
-                Some(clip.map_or(padding_box, |c| c.intersect(&padding_box))),
-                inner,
-                ex.style.shape.curve(),
-                Some(index),
-            )
-        } else {
-            (clip, clip_radius, clip_curve, clipper)
-        };
 
         let content = match &ex.content {
             Pending::None => Content::None,
@@ -657,9 +852,13 @@ impl LayoutTree {
         } else {
             seg
         };
+        let marked_empty = span
+            .as_ref()
+            .is_some_and(|(_, span)| span.mark.is_some() && span.fragments.is_empty());
         let fresh = FrameNode {
             span: span.map(|(_, s)| s),
             acting_text: ex.paragraph_children.is_some(),
+            text_marks: None,
             id: ex.id,
             seg,
             name: ex.name,
@@ -700,7 +899,7 @@ impl LayoutTree {
                 decoration: ex.style.decoration.clone(),
                 hit_slop: ex.style.hit_slop,
                 opacity: ex.opacity,
-                invisible: ex.invisible || hidden || ex.dormant,
+                invisible: ex.invisible || hidden || ex.dormant || marked_empty,
                 dormant: ex.dormant && !ex.invisible && !hidden,
                 effects: ex.style.effects.clone(),
                 transform: ex.style.transform.painted(bounds, opened),
@@ -734,26 +933,35 @@ impl LayoutTree {
 fn span_geometry(
     frame: &Frame,
     parent: &Placed,
-    range: &std::ops::Range<usize>,
+    span: &crate::element::SpanNode,
     text: &mut TextSystem,
     fragments: Option<Vec<Bounds>>,
 ) -> Option<(Bounds, super::frame::FrameSpan)> {
+    let mut range = span.range.clone();
     let node = frame.nodes.get(parent.index)?;
-    let Content::Text {
-        content,
-        text: style,
-        runs,
-        boxes,
-    } = &node.content
-    else {
-        return None;
-    };
     let area = node.content_box;
-    let mut fragments = if let Some(fragments) = fragments {
+    let mut fragments = if let Some(mark) = span.mark {
+        node.text_marks
+            .as_ref()
+            .and_then(|m| m.actions.get(&mark))
+            .map_or_else(Vec::new, |a| {
+                range.clone_from(&a.range);
+                a.fragments.clone()
+            })
+    } else if let Some(fragments) = fragments {
         fragments
     } else if range.is_empty() {
         Vec::new()
     } else {
+        let Content::Text {
+            content,
+            text: style,
+            runs,
+            boxes,
+        } = &node.content
+        else {
+            return None;
+        };
         text.selection(
             Paragraph { content, runs, boxes },
             style,
@@ -774,7 +982,8 @@ fn span_geometry(
     Some((
         bounds,
         super::frame::FrameSpan {
-            range: range.clone(),
+            range,
+            mark: span.mark,
             fragments: fragments.into(),
         },
     ))
@@ -819,6 +1028,27 @@ fn lays_text_alike(a: &FrameNode, b: &FrameNode) -> bool {
                                 .iter()
                                 .zip(r1.iter())
                                 .all(|(x, y)| Leaf::measuring_run(x) == Leaf::measuring_run(y))))
+            }
+            (
+                Content::Input {
+                    edit: a,
+                    text: a_text,
+                    focused: a_focused,
+                    multiline: a_multiline,
+                    ..
+                },
+                Content::Input {
+                    edit: b,
+                    text: b_text,
+                    focused: b_focused,
+                    multiline: b_multiline,
+                    ..
+                },
+            ) => {
+                a.same_source(b)
+                    && a_focused == b_focused
+                    && a_multiline == b_multiline
+                    && ResolvedText::shape(a_text.clone()) == ResolvedText::shape(b_text.clone())
             }
             _ => false,
         }

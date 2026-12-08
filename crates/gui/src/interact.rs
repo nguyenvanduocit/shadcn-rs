@@ -2522,6 +2522,14 @@ impl InputState {
         // A press inside a disabled subtree moves no focus and places no
         // caret; its gestures pass the subtree by (`Reach::Gesture`).
         let disabled = h.is_some_and(|h| disabled(frame, h));
+        let mark_click = chain.iter().any(|&i| {
+            frame
+                .nodes
+                .get(i)
+                .and_then(|node| node.span.as_ref())
+                .is_some_and(|span| span.mark.is_some())
+                && frame.behaviour(i).is_some_and(|b| b.handlers.click.is_some())
+        });
         self.apply_press_focus(frame, &chain);
         let Some(p) = self.pointers.iter_mut().find(|p| p.id == id) else {
             return out;
@@ -2535,6 +2543,7 @@ impl InputState {
         let kind = p.kind;
         self.write_pressed(frame);
         if !disabled
+            && !mark_click
             && let Some(i) = chain
                 .iter()
                 .copied()
@@ -6042,6 +6051,94 @@ mod tests {
         ui.mouse_down(&doubled, &mut text, x, y);
         ui.mouse_up(&doubled, x, y);
         assert_eq!(taken(&log), ["b"], "the span A showed under the click");
+    }
+
+    #[test]
+    fn text_range_acting_mark_scrolls_with_the_field_and_preserves_its_key() {
+        crate::testing::run_seeded(6, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let target_y = rng.pick(&[12.0, 16.0, 20.0, 24.0]).copied().unwrap_or(14.0);
+            let into_mark = rng.pick(&[2.0, 5.0, 8.0, 12.0]).copied().unwrap_or(2.0);
+            check_acting_mark_scroll(target_y, into_mark).expect("acting mark dispatch scenario");
+        });
+    }
+
+    fn check_acting_mark_scroll(target_y: f32, into_mark: f32) -> Result<(), crate::ScenarioError> {
+        use crate::{TextMark, TextRange, TextRef};
+        let value = "first line\nsecond line\nlook at this mark\nfourth line\nfifth line\nsixth line\nlast line";
+        let field = TextField::new(value);
+        let start = value.find("this mark").expect("marked text");
+        let end = start.saturating_add("this mark".len());
+        let marked = TextRange::at(field.revision(), start..end);
+        let reference = TextRef::new();
+        let hover = crate::Signal::new(false);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                text_input(&field)
+                    .multiline()
+                    .width(180.0)
+                    .height(45.0)
+                    .text_ref(&reference)
+                    .marks(vec![
+                        TextMark::new(1, marked).acts(|a| a.on_hover(move |on| hover.set(on))),
+                    ])
+            },
+            180,
+            45,
+            1.0,
+        )?;
+        s.frame("mount")?;
+        let (field_node, mark_id) = {
+            let field_node = s.last().nodes.first().expect("field").id;
+            let mark_id = s
+                .last()
+                .nodes
+                .iter()
+                .find(|node| node.span.as_ref().is_some_and(|span| span.mark == Some(1)))
+                .expect("mark attached")
+                .id;
+            (field_node, mark_id)
+        };
+        let b = reference.rects(marked).first().expect("fragment").bounds;
+        let x = b.x + into_mark;
+        let y = b.y + b.height / 2.0;
+        s.hover(x, 12.0);
+        assert!(!hover.get());
+        assert!(s.wheel(y - target_y));
+        let crate::compositor::Shown::Frame(shown) = s.shown() else {
+            panic!("the compositor presented the scroll")
+        };
+        let scroll = shown
+            .scroll
+            .iter()
+            .find(|scroll| scroll.key == crate::compositor::NodeKey::of(field_node))
+            .expect("field was scrolled by compositor")
+            .applied
+            .1;
+        s.hover(x, y + scroll);
+        assert!(hover.get(), "hover routes against the compositor's scroll");
+        s.click(x, y + scroll);
+        let caret = field.edit.with_untracked(|edit| edit.caret);
+        assert!(
+            (start..end).contains(&caret),
+            "a hover-only mark passes presses to the field"
+        );
+        field.edit.update(|edit| {
+            edit.place(0, false);
+            edit.insert("ok ");
+        });
+        s.frame("shift the mark")?;
+        assert!(
+            s.last().index_of(mark_id).is_some(),
+            "the same key retained the acting node"
+        );
+        field.edit.update(|edit| {
+            edit.place(start.saturating_add(3), false);
+            edit.insert("x");
+        });
+        s.frame("touch the mark")?;
+        assert!(s.last().index_of(mark_id).is_none(), "touch makes the mark stale");
+        Ok(())
     }
 
     /// A keyed button of 100 by 40 at the top, scaled by `scale` about its

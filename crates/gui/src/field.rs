@@ -1190,6 +1190,19 @@ pub(crate) fn fault(kind: &'static str, site: &'static str, phase: &'static str)
     with_live(|live| live.incident(Incident::new(kind, site, phase, None, [None; 3], live.frame)));
 }
 
+pub(crate) fn text_range_fault(kind: &'static str, site: &'static std::panic::Location<'static>) {
+    with_live(|live| {
+        live.incident(Incident::new(
+            kind,
+            "text-range",
+            "layout",
+            Some((site.file().to_owned(), site.line())),
+            [None; 3],
+            live.frame,
+        ));
+    });
+}
+
 pub(crate) fn row_role_fault(source: crate::access::RowFault) {
     with_live(|live| {
         live.incident(Incident::new(
@@ -1435,6 +1448,44 @@ mod tests {
             source: String::new(),
         };
         (FieldConfig::new(dir, app!()), header)
+    }
+
+    #[test]
+    fn text_range_self_read_during_component_build_reports_the_query_site() {
+        let (config, header) = fixture("text-range-self-read");
+        let session = Session::start(config.clone(), &header).expect("session");
+        enter_ui(Some(session.sender.clone()));
+        let reference = crate::TextRef::new();
+        let site = std::cell::Cell::new(0_u32);
+        let recorded_site = std::rc::Rc::new(site);
+        let read_site = recorded_site.clone();
+        let paragraph = crate::IntoElement::into_element(crate::text("self read").text_ref(&reference));
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                read_site.set(line!().saturating_add(1));
+                let measured = reference.rects(crate::TextRange::new(0..4));
+                assert!(measured.is_empty());
+                crate::div().child(paragraph)
+            },
+            80,
+            60,
+            1.0,
+        )
+        .expect("scenario");
+        begin_frame(None);
+        let report = scenario.frame("own text geometry").expect("frame");
+        finish_frame(0, Some(&report));
+        LIVE.with_borrow_mut(Option::take);
+        session.finish();
+        let site = format!("{}:{}", file!(), recorded_site.get());
+        let reports = logs(&config.directory);
+        assert!(
+            reports.iter().any(|report| report
+                .lines()
+                .any(|line| { line.contains(" incident text-geometry-self-read ") && line.contains(&site) })),
+            "fault at {site}: {reports:?}"
+        );
+        fs::remove_dir_all(config.directory).expect("remove fixture");
     }
 
     #[test]

@@ -19,12 +19,14 @@ mod color_glyph;
 mod fonts;
 pub mod gamma;
 mod ink;
+mod ranges;
 mod raster;
 pub mod settings;
 
 use foldhash::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::sync::Arc;
 
 use parley::{
     Affinity, Alignment, AlignmentOptions, BaseDirection, BreakLines, BreakReason, BreakerState,
@@ -34,12 +36,18 @@ use parley::{
 };
 
 pub use self::access::TextRun;
+pub(crate) use self::access::{MarkedRun, mark_runs, mark_style};
 pub(crate) use self::fonts::CURVE_EM;
 pub use self::fonts::GlyphKey;
 pub use self::fonts::{Coverage, GlyphContent, Glyphs};
 use self::fonts::{Fonts, InkKey};
 pub(crate) use self::fonts::{MONO, SANS};
 use self::gamma::{GammaParams, MaskGamma};
+pub use self::ranges::TextRef;
+pub use self::ranges::{LineBox, RangeRect};
+pub(crate) use self::ranges::{MarkAttribute, MarkFragment, PlacedMarks, RangeGeometry, TextMount};
+#[cfg(test)]
+pub(crate) use self::ranges::{range_rects_agree_with_text_runs, take_mark_boxes};
 use self::settings::TextSettings;
 use crate::color::Color;
 use crate::convert::{f32_to_i32, f32_to_u32, i32_to_f32};
@@ -363,11 +371,12 @@ impl Breaking {
 struct Shaped {
     content: String,
     key: ShapeKey,
-    layout: Layout<u32>,
+    layout: Arc<Layout<u32>>,
+    graphemes: std::sync::OnceLock<Arc<ranges::GraphemeCheckpoints>>,
     /// How its lines are broken now, and how far right they then sit.
     broken: Option<Breaking>,
     /// Its lines' boxes as so broken, by Blink's rules ([`rows`]).
-    rows: Vec<Row>,
+    rows: Arc<Vec<Row>>,
     shift: f32,
     /// Where `pretty` and `balance` settled its lines, by how they were asked.
     settled: Vec<(Breaking, Fit)>,
@@ -390,8 +399,8 @@ struct Shaped {
 /// A piece's lines as broken once, kept aside: its layout, rows and shift.
 struct Broken {
     how: Breaking,
-    layout: Layout<u32>,
-    rows: Vec<Row>,
+    layout: Arc<Layout<u32>>,
+    rows: Arc<Vec<Row>>,
     shift: f32,
 }
 
@@ -926,9 +935,10 @@ impl TextSystem {
             Shaped {
                 content,
                 key,
-                layout,
+                layout: Arc::new(layout),
+                graphemes: std::sync::OnceLock::new(),
                 broken: None,
-                rows: Vec::new(),
+                rows: Arc::new(Vec::new()),
                 shift: 0.0,
                 settled: Vec::new(),
                 lines: Vec::new(),
@@ -1095,15 +1105,16 @@ impl TextSystem {
             TextAlign::Right => 1.0,
             TextAlign::Left | TextAlign::Start | TextAlign::End => 0.0,
         };
-        s.layout.set_alignment(align, AlignmentOptions::default());
+        let layout = Arc::make_mut(&mut s.layout);
+        layout.set_alignment(align, AlignmentOptions::default());
         let width = how.width();
         s.shift = 0.0;
         if how.nowrap || width.is_none() {
-            s.layout.break_all_lines(None);
+            layout.break_all_lines(None);
             if let Some(w) = width {
                 // CSS Text §7.1: a line too long for its box is start
                 // aligned, overflowing its end edge (the left in RTL).
-                let room = w - s.layout.width();
+                let room = w - layout.width();
                 s.shift = if room >= 0.0 {
                     room * factor
                 } else if s.key.rtl {
@@ -1122,13 +1133,13 @@ impl TextSystem {
                 .lines
                 .map_or(usize::MAX, |m| usize::try_from(m).unwrap_or(usize::MAX));
             if let Some((_, fit)) = s.settled.iter().find(|(b, _)| *b == how) {
-                break_fit(&mut s.layout, w, fit, most);
+                break_fit(layout, w, fit, most);
             } else {
                 let size = f32::from_bits(s.key.base.size);
                 let fit = match how.wrap_style {
                     WrapStyle::Auto => {
                         let whole = Fit::default();
-                        break_fit(&mut s.layout, w, &whole, most);
+                        break_fit(layout, w, &whole, most);
                         whole
                     }
                     WrapStyle::Pretty => {
@@ -1136,9 +1147,9 @@ impl TextSystem {
                             lines: &mut self.lines_broken,
                             visits: &mut self.scores_visited,
                         };
-                        pretty(&mut s.layout, w, size, most, work)
+                        pretty(layout, w, size, most, work)
                     }
-                    WrapStyle::Balance => balance(&mut s.layout, w, most, &mut self.lines_broken),
+                    WrapStyle::Balance => balance(layout, w, most, &mut self.lines_broken),
                 };
                 if s.settled.len() >= 8 {
                     s.settled.clear();
@@ -1146,7 +1157,7 @@ impl TextSystem {
                 s.settled.push((how, fit));
             }
         }
-        rows(&s.layout, &s.key, &mut s.rows);
+        rows(layout, &s.key, Arc::make_mut(&mut s.rows));
         s.broken = Some(how);
         self.lines_broken = self
             .lines_broken
@@ -1683,7 +1694,7 @@ impl TextSystem {
                     let lines = s
                         .layout
                         .lines()
-                        .zip(&s.rows)
+                        .zip(s.rows.iter())
                         .map(|(l, r)| {
                             let m = l.metrics();
                             LineSize {
@@ -1752,7 +1763,7 @@ impl TextSystem {
                 }
                 continue;
             }
-            for (j, (line, r)) in s.layout.lines().zip(&s.rows).enumerate() {
+            for (j, (line, r)) in s.layout.lines().zip(s.rows.iter()).enumerate() {
                 let m = line.metrics();
                 let w = match cut {
                     Some(c) if c.piece == i && c.line == j => c.kept + c.ellipsis,
@@ -2085,30 +2096,11 @@ impl TextSystem {
                 }
                 continue;
             }
-            let sel = Selection::new(
-                ParleyCursor::from_byte_index(&s.layout, a, Affinity::Downstream),
-                ParleyCursor::from_byte_index(&s.layout, b, Affinity::Upstream),
-            );
-            for (bb, _) in sel.geometry(&s.layout) {
-                let (y0, y1) = (crate::convert::f64_to_f32(bb.y0), crate::convert::f64_to_f32(bb.y1));
-                let line = s.rows.partition_point(|r| r.parley_top <= y0 + 0.01).saturating_sub(1);
-                if cut_line.is_some_and(|c| line >= c) {
-                    continue;
-                }
-                // Our line's box where Parley covers its whole line.
-                let (y0, y1) = match s.rows.get(line) {
-                    Some(r) if (y0 - r.parley_top).abs() < 0.01 && (y1 - y0 - r.parley_height).abs() < 0.01 => {
-                        (r.top, r.top + r.height)
-                    }
-                    Some(r) => (r.place(y0), r.place(y1)),
-                    None => (y0, y1),
-                };
-                boxes.push(Bounds {
-                    x: crate::convert::f64_to_f32(bb.x0) + s.shift,
-                    y: top + y0,
-                    width: crate::convert::f64_to_f32(bb.x1 - bb.x0).max(1.0),
-                    height: y1 - y0,
-                });
+            let start = ranges::selection_line(&s.layout, a);
+            let end = ranges::selection_line(&s.layout, b.saturating_sub(1)).saturating_add(1);
+            for i in start..end.min(cut_line.unwrap_or(s.rows.len())) {
+                let Some(row) = s.rows.get(i) else { continue };
+                selection_line_boxes(&mut boxes, &s.layout, i, a..b, (s.shift, top + row.top, row.height));
             }
             if let Some(c) = cut.filter(|c| c.piece == pi) {
                 self.select_cut(s, c, *top, (a, b), (from, to), &mut boxes);
@@ -2139,41 +2131,13 @@ impl TextSystem {
                 return;
             }
             let at = |i: usize| i.saturating_sub(k.start).saturating_add(ks.key.lead);
-            let sel = Selection::new(
-                ParleyCursor::from_byte_index(&ks.layout, at(a), Affinity::Downstream),
-                ParleyCursor::from_byte_index(&ks.layout, at(b), Affinity::Upstream),
-            );
-            for (bb, _) in sel.geometry(&ks.layout) {
-                boxes.push(Bounds {
-                    x: crate::convert::f64_to_f32(bb.x0) + c.dx,
-                    y,
-                    width: crate::convert::f64_to_f32(bb.x1 - bb.x0).max(1.0),
-                    height,
-                });
-            }
+            selection_line_boxes(boxes, &ks.layout, 0, at(a)..at(b), (c.dx, y, height));
             return;
         }
         let first = boxes.len();
-        let x_of = |i: usize| {
-            let g = ParleyCursor::from_byte_index(&s.layout, i, Affinity::Downstream).geometry(&s.layout, 1.0);
-            crate::convert::f64_to_f32(g.x0)
-        };
         placed_units(s, c, &self.trims, |bx, shown, px, advance, range| {
-            let (a, b) = (range.0.max(local.0), range.1.min(local.1));
-            if a >= b {
+            let Some((from, to)) = unit_selection(&s.layout, local, range, (px, advance, shown)) else {
                 return;
-            }
-            // Part of a unit (a letter of a ligature): its share, between
-            // where Parley puts carets inside it (from its start edge: its
-            // left, or its right when right to left).
-            let (from, to) = if (a, b) == range {
-                (0.0, shown)
-            } else {
-                let start = x_of(range.0) - px;
-                let end = if start < advance * 0.5 { advance } else { 0.0 };
-                let xa = if a == range.0 { start } else { x_of(a) - px };
-                let xb = if b == range.1 { end } else { x_of(b) - px };
-                (xa.min(xb).clamp(0.0, shown), xa.max(xb).clamp(0.0, shown))
             };
             let (x0, x1) = (bx + from, bx + to);
             // Next to the last box: one box.
@@ -2225,7 +2189,7 @@ impl TextSystem {
                 lines = lines.saturating_add(1);
                 continue;
             }
-            for (li, (line, row)) in s.layout.lines().zip(&s.rows).enumerate() {
+            for (li, (line, row)) in s.layout.lines().zip(s.rows.iter()).enumerate() {
                 let line_shown = clamp.is_none_or(|c| lines < c);
                 lines = lines.saturating_add(1);
                 let cut_line = cut.filter(|c| c.piece == pi && c.line == li);
@@ -2478,7 +2442,23 @@ impl TextSystem {
         origin: (f32, f32),
         opacity: f32,
     ) {
-        let p = p.into();
+        self.draw_with_marks(target, p.into(), t, width, origin, opacity, (&[], 0.0, None));
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "draw's inputs and the cached annotation fragments"
+    )]
+    pub(crate) fn draw_with_marks(
+        &mut self,
+        target: &mut Target<'_>,
+        p: Paragraph<'_>,
+        t: &ResolvedText,
+        width: Option<f32>,
+        origin: (f32, f32),
+        opacity: f32,
+        mut marks: (&[MarkFragment], f32, Option<&mut Vec<Item>>),
+    ) {
         let mut sc = std::mem::take(&mut self.scratch);
         let display = self.cases.get(p, t.case, self.frame);
         let p = display.as_deref().map_or(p, DisplayText::paragraph);
@@ -2515,7 +2495,7 @@ impl TextSystem {
             t.line_clamp.map(usize::from)
         };
         // Whether any line has a background or a decoration to find.
-        let decorates = !t.decorations.is_empty()
+        let styled = !t.decorations.is_empty()
             || runs
                 .iter()
                 .any(|r| r.background.is_some() || !r.text.decorations.is_empty());
@@ -2555,7 +2535,7 @@ impl TextSystem {
                 shown = shown.saturating_add(1);
                 continue;
             }
-            for (li, (line, row)) in layout.lines().zip(&s.rows).enumerate() {
+            for (li, (line, row)) in layout.lines().zip(s.rows.iter()).enumerate() {
                 if clamp.is_some_and(|c| shown >= c) {
                     break 'pieces;
                 }
@@ -2590,6 +2570,14 @@ impl TextSystem {
                 let base = device / scale;
                 // A cut line is placed with its ellipsis (css-overflow-4).
                 let x0 = origin.0 + cut_line.map_or(s.shift, |c| c.dx);
+                let index = u32::try_from(shown.saturating_sub(1)).unwrap_or(u32::MAX);
+                let at = marks.0.partition_point(|m| m.rect.line < index);
+                let mark_line = marks.0.get(at..).unwrap_or_default();
+                let mark_line = mark_line
+                    .get(..mark_line.partition_point(|m| m.rect.line == index))
+                    .unwrap_or_default();
+                let mark_underlines = mark_line.iter().any(|m| m.line.is_some_and(|d| d.lines.underline()));
+                let decorates = styled || mark_line.iter().any(|m| m.line.is_some());
                 // Chrome paints a line's run backgrounds, then its
                 // underlines, under its glyphs, and its line-throughs over
                 // them: the backgrounds and lines are found first, from the
@@ -2619,7 +2607,9 @@ impl TextSystem {
                                 let mut whole_run = true;
                                 // Under a line: the paragraph's (which no run
                                 // takes off) or the run's own.
-                                let skips = paragraph_underline || own.is_some_and(|r| r.text.decorations.underline());
+                                let skips = paragraph_underline
+                                    || mark_underlines
+                                    || own.is_some_and(|r| r.text.decorations.underline());
                                 let skew = run.run().synthesis().skew().map_or(0.0, |d| d.to_radians().tan());
                                 let ink_from = inked.len();
                                 // The left edge of its first cluster kept.
@@ -2954,6 +2944,45 @@ impl TextSystem {
                 }
                 if decorates {
                     sc.through.record(target);
+                    sc.under.clear();
+                    sc.through.clear();
+                    let mut lines = Decorator {
+                        fonts: &mut self.fonts,
+                        inked: &sc.inked.buf,
+                        cuts: &mut sc.cuts,
+                        pieces: &mut sc.segments,
+                        under: &mut sc.under,
+                        through: &mut sc.through,
+                        base: line_base,
+                        scale,
+                    };
+                    // Text backed by a glyph mask paints mark lines over
+                    // the finished mask, in their own colours.
+                    let mut annotation_target = Target {
+                        items: marks.2.as_deref_mut().unwrap_or(&mut *target.items),
+                        scale,
+                        size: target.size,
+                        cull: target.cull,
+                        snap: target.snap,
+                    };
+                    for mark in mark_line {
+                        let Some(d) = mark.line else { continue };
+                        let x = marks.1 + mark.rect.bounds.x;
+                        let width = mark.rect.bounds.width;
+                        let pattern = DecorationPattern::fit(&d, x, x + width, x, scale);
+                        let groups = 0..sc.groups.buf.len();
+                        if d.lines.underline() {
+                            lines.underline(groups, &d, opacity, (x, width), pattern);
+                        }
+                        if d.lines.line_through() {
+                            let ascent = layout.root_span_metrics().map_or(t.size, |m| m.ascent);
+                            lines.line_through(ascent, ascent, &d, opacity, (x, width), pattern);
+                        }
+                        lines.under.record(&mut annotation_target);
+                        lines.through.record(&mut annotation_target);
+                        lines.under.clear();
+                        lines.through.clear();
+                    }
                 }
             }
         }
@@ -3460,6 +3489,64 @@ fn word_fit(prefixes: &[Prefix], room: f32, mut alone: impl FnMut(usize) -> f32)
         return 1;
     }
     words
+}
+
+/// Native selection paints touching fragments as one band, even when the
+/// reading direction changes. Range queries preserve the separate fragments.
+fn selection_line_boxes(
+    boxes: &mut Vec<Bounds>,
+    layout: &Layout<u32>,
+    line: usize,
+    bytes: Range<usize>,
+    (shift, y, height): (f32, f32, f32),
+) {
+    let start = boxes.len();
+    ranges::visual_selection(layout, line, bytes, |left, right, _| {
+        if left >= right {
+            return;
+        }
+        let (x, end) = (left + shift, right + shift);
+        if boxes.len() > start
+            && let Some(last) = boxes.last_mut()
+            && (last.x + last.width - x).abs() <= noise(x)
+        {
+            last.width = end - last.x;
+        } else {
+            boxes.push(Bounds {
+                x,
+                y,
+                width: (end - x).max(1.0),
+                height,
+            });
+        }
+    });
+}
+
+/// The part of a retained truncation unit covered by a selection. A selected
+/// letter within a ligature takes the space between its two Parley carets.
+fn unit_selection(
+    layout: &Layout<u32>,
+    selected: (usize, usize),
+    unit: (usize, usize),
+    (x, advance, shown): (f32, f32, f32),
+) -> Option<(f32, f32)> {
+    let (a, b) = (unit.0.max(selected.0), unit.1.min(selected.1));
+    if a >= b {
+        return None;
+    }
+    if (a, b) == unit {
+        return Some((0.0, shown));
+    }
+    let x_of = |i: usize| {
+        let caret = ParleyCursor::from_byte_index(layout, i, Affinity::Downstream);
+        crate::convert::f64_to_f32(caret.geometry(layout, 1.0).x0) - x
+    };
+    let start = x_of(unit.0);
+    let end = if start < advance * 0.5 { advance } else { 0.0 };
+    let xa = if a == unit.0 { start } else { x_of(a) };
+    let xb = if b == unit.1 { end } else { x_of(b) };
+    let shown = shown.max(0.0);
+    Some((xa.min(xb).clamp(0.0, shown), xa.max(xb).clamp(0.0, shown)))
 }
 
 /// Float noise in comparing sums of advances (or x found by the same
