@@ -154,7 +154,10 @@ struct Press {
 struct Parts {
     list_box: WorldCell<Option<Bounds>>,
     viewport_box: WorldCell<Option<Bounds>>,
+    scroll_up_box: WorldCell<Option<Bounds>>,
+    scroll_down_box: WorldCell<Option<Bounds>>,
     rows: WorldRefCell<Vec<RowLayout>>,
+    pending_reveal: WorldCell<bool>,
     stepping: WorldCell<Option<TimerId>>,
     by_keyboard: WorldCell<bool>,
 }
@@ -234,6 +237,8 @@ impl<T> PartialEq for OptionsSnapshot<T> {
 pub struct Select<T: 'static, M: Choice<T>> {
     value_part: gui::NodeRef,
     alignment: gui::Keyed<T, gui::NodeRef>,
+    /// The value and its current alignment part, resolved when the layer opens.
+    alignment_target: Signal<Option<(T, gui::NodeRef)>>,
     option_nodes: gui::Keyed<T, gui::NodeRef>,
     window: gui::Holder<Window<T>>,
     value: Bound<M>,
@@ -244,9 +249,6 @@ pub struct Select<T: 'static, M: Choice<T>> {
     press: Signal<Option<Press>>,
     /// The scroll buttons changed: a render of the content reads it.
     buttons: Signal<(bool, bool)>,
-    /// The alignment pass has seen the anchor's measured row height.
-    placed: Signal<bool>,
-    aligning: Signal<bool>,
     parts: Signal<Rc<Parts>>,
     trigger: FocusHandle,
     content: FocusHandle,
@@ -318,6 +320,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         let select = Self {
             value_part: gui::NodeRef::new(),
             alignment: gui::Keyed::new(),
+            alignment_target: Signal::new(None),
             option_nodes: gui::Keyed::new(),
             window: gui::Holder::new(),
             value,
@@ -330,12 +333,13 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             parts: Signal::new(Rc::new(Parts {
                 list_box: WorldCell::new("a select's list box", None),
                 viewport_box: WorldCell::new("a select's viewport", None),
+                scroll_up_box: WorldCell::new("a select's up button", None),
+                scroll_down_box: WorldCell::new("a select's down button", None),
                 rows: WorldRefCell::new("a select's visible rows", Vec::new()),
+                pending_reveal: WorldCell::new("a select's pending keyboard reveal", false),
                 stepping: WorldCell::new("a select's scroll step timer", None),
                 by_keyboard: WorldCell::new("whether a select opens from the keyboard", false),
             })),
-            placed: Signal::new(false),
-            aligning: Signal::new(false),
             trigger: FocusHandle::new(),
             content: FocusHandle::new(),
             linked: Linked::new(Points::Controls),
@@ -355,6 +359,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 } else {
                     select.stop_scrolling();
                     select.press.set(None);
+                    select.parts().pending_reveal.set(false);
                     select.list.typeahead().reset();
                 }
             },
@@ -389,9 +394,12 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         state.active_from(move || {
             let options = self.options()?;
             let at = self.list.index_tracked(&*options).or_else(|| {
-                (aligned && self.aligning.get())
-                    .then(|| anchor_of(&*options, &self.value.get(), first_focusable.get()))
-                    .flatten()
+                if aligned && self.is_open() {
+                    self.alignment_target
+                        .with(|target| options.position(&target.as_ref()?.0))
+                } else {
+                    None
+                }
             })?;
             display_row(&*options, at)
         });
@@ -413,6 +421,9 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         self.later(move || {
             if self.open.get_untracked() {
                 self.opened();
+            } else if aligned && let Some(row) = self.anchor_row() {
+                // Prepare the dormant window around its initial choice after the list's first layout.
+                state.scroll_to_row_centred(row);
             }
         });
     }
@@ -421,30 +432,30 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         self.list.typeahead().reset();
         let by_keyboard = self.parts().by_keyboard.replace(false);
         let opts = gui::untracked(|| self.options());
-        if self.window.with_untracked(|w| w.is_some_and(|w| w.aligned)) {
-            self.aligning.set(true);
-            self.placed.set(false);
-        }
+        let aligned = self.window.with_untracked(|w| w.filter(|w| w.aligned).map(|w| w.state));
         if let Some(o) = opts.as_deref() {
-            if let Some(i) =
-                anchor_of(o, &self.value.get_untracked(), self.first_focusable()).filter(|&i| o.focusable(i))
-            {
+            let anchor = anchor_of(o, &self.value.get_untracked(), self.first_focusable());
+            if let Some(i) = anchor.filter(|&i| o.focusable(i)) {
                 self.list.highlight(o, i, by_keyboard);
             } else {
                 self.list.clear();
+            }
+            if let Some(state) = aligned {
+                let target = anchor.and_then(|i| o.value(i)).map(|value| {
+                    let part = self.alignment.get(&value, gui::NodeRef::new);
+                    (value, part)
+                });
+                self.alignment_target.set(target);
+                if let Some(row) = anchor.and_then(|i| display_row(o, i)) {
+                    state.scroll_to_row_centred(row);
+                }
             }
         }
         self.later(move || {
             if self.is_open() {
                 gui::focus::set_focus(Some(self.content.id()), by_keyboard);
-                if self.aligning.get_untracked() {
-                    if let Some(state) = self.state()
-                        && let Some(row) = self.anchor_row()
-                    {
-                        state.scroll_into_view(row);
-                    }
-                } else {
-                    self.reveal();
+                if aligned.is_none() {
+                    self.reveal(false);
                 }
             }
         });
@@ -457,20 +468,17 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         );
         let parts = self.parts();
         parts.rows.with_mut(|rows| rows.clone_from(&layout.rows));
-        let changed = self.buttons.get_untracked() != shows;
+        let changed = (!aligned || self.open.get_untracked()) && self.buttons.get_untracked() != shows;
         if changed {
             self.buttons.set(shows);
-        }
-        if aligned
-            && self.is_open()
-            && !self.placed.get_untracked()
-            && let Some(row) = self.anchor_row()
-            && state.is_measured(row)
-        {
-            self.placed.set(true);
             return true;
         }
-        changed
+        // An in-flow button can change the viewport height during the jump.
+        // Check the keyboard target once after the buttons and row heights settle.
+        parts.pending_reveal.take()
+            && self
+                .highlighted_row()
+                .is_some_and(|row| self.reveal_row(state, row, layout.top, layout.viewport))
     }
 
     /// Whether it can be used (its `disabled`; a field's).
@@ -599,10 +607,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
 
     fn anchor_row(self) -> Option<u64> {
         let options = self.options()?;
-        display_row(
-            &*options,
-            anchor_of(&*options, &self.value.get(), self.first_focusable())?,
-        )
+        let at = self
+            .alignment_target
+            .with(|target| options.position(&target.as_ref()?.0))
+            .or_else(|| anchor_of(&*options, &self.value.get(), self.first_focusable()));
+        display_row(&*options, at?)
     }
 
     fn first_focusable(self) -> Option<usize> {
@@ -714,13 +723,61 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         ListKey::Chose(index)
     }
 
-    fn reveal(self) {
-        if let Some(state) = self.state()
-            && let Some(o) = self.options()
-            && let Some(row) = self.list.index_in(&*o).and_then(|i| display_row(&*o, i))
-        {
-            state.scroll_into_view(row);
+    fn reveal(self, keyboard: bool) {
+        let (Some(state), Some(row)) = (self.state(), self.highlighted_row()) else {
+            return;
+        };
+        let moved = self.reveal_row(state, row, state.view_top(), state.viewport_height());
+        if keyboard {
+            self.parts().pending_reveal.set(moved);
         }
+    }
+
+    fn highlighted_row(self) -> Option<u64> {
+        let options = self.options()?;
+        display_row(&*options, self.list.index_in(&*options)?)
+    }
+
+    fn reveal_row(self, state: ListState, row: u64, view: f64, viewport: f32) -> bool {
+        if row >= state.len() {
+            return false;
+        }
+        let (up, down) = self.scroll_insets();
+        let top = state.offset_of(row);
+        let next = row.saturating_add(1);
+        let bottom = state.offset_of(next);
+        if top < view + f64::from(up) || bottom - top > f64::from(viewport - up - down) {
+            state.scroll_to(gui::list::Anchor::default().row(row).offset(-up));
+        } else if bottom > view + f64::from(viewport - down) {
+            if next == state.len() {
+                state.scroll_to_row(row);
+            } else {
+                // The next row's top is this row's bottom, even as its height is measured.
+                state.scroll_to(gui::list::Anchor::default().row(next).offset(down - viewport));
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn scroll_insets(self) -> (f32, f32) {
+        let parts = self.parts();
+        let Some(viewport) = parts.viewport_box.get() else {
+            return (0.0, 0.0);
+        };
+        let (up, down) = self.buttons.get_untracked();
+        let top = if up && let Some(button) = parts.scroll_up_box.get() {
+            (button.bottom() - viewport.y).clamp(0.0, viewport.height)
+        } else {
+            0.0
+        };
+        let bottom = if down && let Some(button) = parts.scroll_down_box.get() {
+            (viewport.bottom() - button.y).clamp(0.0, viewport.height)
+        } else {
+            0.0
+        };
+        (top, bottom)
     }
 
     /// The trigger's keys.
@@ -734,7 +791,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                     let current = self.list.index_in(&*o);
                     if let Some(i) = typeahead.find(&typed, &*o, current) {
                         self.list.highlight(&*o, i, true);
-                        self.reveal();
+                        self.reveal(true);
                     }
                 }
             } else if !M::MULTIPLE {
@@ -790,6 +847,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         if let Some(viewport) = parts.viewport_box.get().filter(|b| b.contains(ev.x, ev.y))
             && let Some(o) = self.options()
         {
+            let (up, down) = self.buttons.get_untracked();
+            let hit = |b: Option<Bounds>| b.is_some_and(|b| b.contains(ev.x, ev.y));
+            if (up && hit(parts.scroll_up_box.get())) || (down && hit(parts.scroll_down_box.get())) {
+                return;
+            }
             let y = ev.y - viewport.y;
             let row = parts
                 .rows
@@ -809,7 +871,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         let Some(o) = self.options() else { return false };
         let key = self.list.key_with::<M, _>(ev, &*o, None, |i| self.pick(&*o, i, true));
         if matches!(key, ListKey::Highlighted(_)) {
-            self.reveal();
+            self.reveal(true);
         }
         key.consumed()
     }
@@ -828,14 +890,24 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     /// highlighted.
     #[must_use]
     pub fn scroll_button(self, d: Div, up: bool) -> Div {
-        d.aria_hidden(true).on_hover(move |inside| {
-            if inside {
-                self.list.clear();
-                self.step(up);
-            } else {
-                self.stop_scrolling();
-            }
-        })
+        let parts = self.parts();
+        d.aria_hidden(true)
+            .on_measured(move |bounds| {
+                let button = if up {
+                    &parts.scroll_up_box
+                } else {
+                    &parts.scroll_down_box
+                };
+                button.set(Some(*bounds));
+            })
+            .on_hover(move |inside| {
+                if inside {
+                    self.list.clear();
+                    self.step(up);
+                } else {
+                    self.stop_scrolling();
+                }
+            })
     }
 
     /// The anchor option's height, the step a scroll button scrolls by.
@@ -1028,9 +1100,12 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             if !aligned {
                 return popper;
             }
-            let Some(anchor) = self.anchor() else { return popper };
-            let _ = self.placed.get();
-            let part = self.alignment.get(&anchor, gui::NodeRef::new);
+            let Some(part) = self
+                .alignment_target
+                .with(|target| target.as_ref().map(|(_, part)| *part))
+            else {
+                return popper;
+            };
             crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height())
         }
     }

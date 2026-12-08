@@ -30,6 +30,7 @@ use std::rc::Rc;
 
 use gui::Color;
 use gui::component::{once, show};
+use gui::layout::engine::typed::{Anchor, Edge, Offset};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{Bind, Div, Element, Icon, Style, div, icon, text_bound};
@@ -555,6 +556,32 @@ fn popup_window<M: SelectModel>(
     .min_height(0.0)
     .flex_shrink(1.0)
     .role(gui::Role::GenericContainer);
+    let viewport = if position == SelectPosition::ItemAligned {
+        gui::column(|lay| {
+            lay.fit(1.0, list);
+            for up in [true, false] {
+                let y = if up {
+                    Edge::Start(Offset::ZERO)
+                } else {
+                    Edge::End(Offset::ZERO)
+                };
+                let button = scroll_button(select, up)
+                    .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
+                    .dormant(move || {
+                        if up {
+                            !select.can_scroll().0
+                        } else {
+                            !select.can_scroll().1
+                        }
+                    });
+                lay.overlay(Anchor { y, ..Anchor::FILL }, button);
+            }
+        })
+        .min_height(0.0)
+        .flex_shrink(1.0)
+    } else {
+        list
+    };
     div()
         .display(Display::Flex)
         .flex_direction(FlexDirection::Column)
@@ -562,26 +589,29 @@ fn popup_window<M: SelectModel>(
         .provide_content(theme.bind_text(move || design.text().item))
         .min_height(0.0)
         .flex_shrink(1.0)
-        .child(list)
+        .child(viewport)
 }
 
 fn content_tree<M: SelectModel>(s: &SelectHandle<M>, root: Div, items: Div, aligned: bool) -> Element {
     let s = *s;
-    let control = |up| {
-        show(
-            move || s.is_open() && if up { s.can_scroll().0 } else { s.can_scroll().1 },
-            move || scroll_button(s, if up { Icon::ChevronUp } else { Icon::ChevronDown }, up),
-        )
+    let root = if aligned {
+        root.child(items)
+    } else {
+        let control = |up| {
+            show(
+                move || s.is_open() && if up { s.can_scroll().0 } else { s.can_scroll().1 },
+                move || scroll_button(s, up),
+            )
+        };
+        root.child(control(true)).child(items).child(control(false))
     };
-    let root = root.child(control(true)).child(items).child(control(false));
     let popper = primitives::select::POPPER.side_offset(4.0).positioning();
     s.content_bound(root, s.positioning(aligned, popper)).into_element()
 }
 
-/// `<SelectScrollUpButton>` (or down): `flex cursor-default items-center
-/// justify-center py-1` around a `size-4` chevron; while the pointer is on
-/// it the list scrolls an item at a time.
-fn scroll_button<M: SelectModel>(s: Select<String, M>, chevron: Icon, up: bool) -> Div {
+/// Hovering the scroll control scrolls the list an item at a time.
+fn scroll_button<M: SelectModel>(s: Select<String, M>, up: bool) -> Div {
+    let chevron = if up { Icon::ChevronUp } else { Icon::ChevronDown };
     let d = div()
         .named("select-scroll-button")
         .display(Display::Flex)
@@ -1239,8 +1269,9 @@ mod tests {
     }
 
     #[test]
-    fn item_aligned_select_follows_the_mounted_option_text() {
+    fn item_aligned_select_reopen_follows_the_new_value() {
         let selected = Signal::new(Some(String::from("b")));
+        let open = Signal::new(true);
         let mut s = Scenario::measuring(
             move || {
                 div()
@@ -1260,7 +1291,7 @@ mod tests {
                                 .finish(),
                             ]
                         })
-                        .default_open(true)
+                        .open(open)
                         .width(180.0),
                     )
                     .into_element()
@@ -1270,9 +1301,7 @@ mod tests {
             1.0,
         )
         .expect("scenario");
-        for (v, ordinal) in [("b", 1), ("a", 0)] {
-            s.act("select", || selected.set(Some(v.to_owned())));
-            s.settle().expect("placed");
+        let assert_aligned = |s: &Scenario, ordinal| {
             let bounds = |name, at| {
                 s.last()
                     .nodes
@@ -1284,12 +1313,27 @@ mod tests {
             };
             let item = bounds("select-item-text", ordinal);
             let trigger = bounds("select-trigger", 0);
-            assert!((item.x - bounds("select-value", 0).x).abs() < 0.5, "{v} left edge");
+            assert!(
+                (item.x - bounds("select-value", 0).x).abs() < 0.5,
+                "option {ordinal} left edge"
+            );
             assert!(
                 (item.y + item.height / 2.0 - trigger.y - trigger.height / 2.0).abs() < 0.5,
-                "{v} vertical centre"
+                "option {ordinal} vertical centre"
             );
-        }
+        };
+        s.settle().expect("open on b");
+        assert_aligned(&s, 1);
+        s.act("change value while the list is open", || {
+            selected.set(Some("a".to_owned()))
+        });
+        s.settle().expect("keep the open position");
+        assert_aligned(&s, 1);
+        s.act("close", || open.set(false));
+        s.settle().expect("closed");
+        s.act("reopen", || open.set(true));
+        s.frame("first frame with a aligned").expect("reopened");
+        assert_aligned(&s, 0);
     }
 
     #[test]
@@ -1601,6 +1645,56 @@ mod tests {
     }
 
     #[test]
+    fn releasing_the_opening_press_on_a_scroll_overlay_keeps_the_select_open() {
+        use gui::window::Input;
+
+        let open = Signal::new(false);
+        let mut scene = Scenario::measuring(
+            move || {
+                div()
+                    .padding_top(100.0)
+                    .child(
+                        select(Bind::<Option<String>>::default(), |cx| {
+                            vec![
+                                cx.value("Choose"),
+                                cx.content(|c| {
+                                    (0..100)
+                                        .map(|i| c.item(format!("v{i}"), format!("Option {i}")).finish())
+                                        .collect()
+                                })
+                                .position(SelectPosition::ItemAligned)
+                                .finish(),
+                            ]
+                        })
+                        .open(open)
+                        .width(180.0),
+                    )
+                    .into_element()
+            },
+            400,
+            400,
+            1.0,
+        )
+        .expect("select");
+        scene.settle().expect("closed");
+        let trigger = visible_select_bounds(&scene, "select-trigger");
+        let (x, y) = (trigger.x + trigger.width / 2.0, trigger.y + trigger.height / 2.0);
+        scene.hover(x, y);
+        scene.send(Input::MouseDown { x, y });
+        scene.frame("open at the list start").expect("open");
+        let viewport = visible_select_bounds(&scene, "select-viewport");
+        assert!(viewport.height > 24.0, "the viewport contains options");
+        let down = visible_select_bounds(&scene, "select-scroll-button");
+        assert_eq!(down.y + down.height, viewport.y + viewport.height);
+        let (x, y) = (down.x + down.width / 2.0, down.y + down.height / 2.0);
+        scene.hover(x, y);
+        scene.send(Input::MouseUp { x, y });
+        scene.settle().expect("released over the scroll button");
+        assert!(open.get_untracked(), "the covered option was not picked");
+        assert_eq!(visible_select_bounds(&scene, "select-viewport"), viewport);
+    }
+
+    #[test]
     fn select_rejects_a_pick_answer_after_the_data_changes_mid_key() {
         use gui::events::NamedKey;
         use primitives::listbox::{Pick, options_fn};
@@ -1781,71 +1875,277 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 681, LIST-ANCHOR"]
     fn item_aligned_select_lines_up_row_nine_thousand() {
         for grouped in [false, true] {
-            let mut scene = Scenario::measuring(
-                move || {
-                    let selected = Bind::default_value(Some("v9000".to_owned()));
-                    div()
-                        .padding_top(120.0)
-                        .padding_left(60.0)
-                        .child(
-                            select(selected, move |cx| {
-                                vec![
-                                    cx.value("Choose"),
-                                    cx.content_layout(move |c, slots| {
-                                        if grouped {
-                                            slots.push(c.group("Options", |c, slots| {
-                                                for i in 0..10_000 {
-                                                    slots.push(c.item(format!("v{i}"), format!("Option {i}")).finish());
-                                                }
-                                            }));
-                                        } else {
-                                            for i in 0..10_000 {
-                                                slots.push(c.item(format!("v{i}"), format!("Option {i}")).finish());
-                                            }
-                                        }
-                                    })
-                                    .position(SelectPosition::ItemAligned)
-                                    .finish(),
-                                ]
-                            })
-                            .default_open(true)
-                            .width(180.0),
-                        )
-                        .into_element()
-                },
-                480,
-                360,
-                1.0,
-            )
-            .expect("select");
-            scene.settle().expect("placed");
-            let nodes = &scene.last().nodes;
-            let trigger = nodes
-                .iter()
-                .find(|n| n.name == Some("select-trigger"))
-                .expect("trigger");
-            let item = nodes
-                .iter()
-                .filter(|n| n.name == Some("select-item-text"))
-                .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), "Option 9000").is_some())
-                .expect("built anchor");
-            let trigger = trigger.bounds(gui::inspect::OUTSIDE);
-            let item = item.bounds(gui::inspect::OUTSIDE);
+            assert_item_aligned_on_open(9000, grouped, false, 1.0);
+        }
+    }
+
+    #[test]
+    fn item_aligned_select_lines_up_first_and_last_at_frame_zero() {
+        for row in [0, 9999] {
+            assert_item_aligned_on_open(row, false, false, 1.0);
+        }
+    }
+
+    #[test]
+    fn item_aligned_select_measures_mixed_heights_at_frame_zero() {
+        for scale in [0.75, 1.0, 2.0] {
+            assert_item_aligned_on_open(9000, false, true, scale);
+        }
+    }
+
+    fn keyboard_select(position: SelectPosition, open: Signal<bool>) -> Scenario {
+        Scenario::measuring(
+            move || {
+                div()
+                    .padding_top(100.0)
+                    .padding_left(60.0)
+                    .child(
+                        select(Bind::default_value(Some("v500".to_owned())), move |cx| {
+                            vec![
+                                cx.value("Choose"),
+                                cx.content(|c| {
+                                    (0..1000)
+                                        .map(|i| {
+                                            let label = if i == 900 {
+                                                "Zebra".to_owned()
+                                            } else {
+                                                format!("Option {i}")
+                                            };
+                                            c.item(format!("v{i}"), label).finish()
+                                        })
+                                        .collect()
+                                })
+                                .position(position)
+                                .finish(),
+                            ]
+                        })
+                        .open(open)
+                        .width(180.0),
+                    )
+                    .into_element()
+            },
+            480,
+            360,
+            1.0,
+        )
+        .expect("select")
+    }
+
+    fn open_keyboard_select(scene: &mut Scenario, open: Signal<bool>) {
+        scene.settle().expect("closed");
+        scene.act("open", || open.set(true));
+        scene.frame("first open frame").expect("open");
+    }
+
+    #[test]
+    fn item_aligned_select_reopens_at_its_value_after_end() {
+        let open = Signal::new(false);
+        let mut scene = keyboard_select(SelectPosition::ItemAligned, open);
+        open_keyboard_select(&mut scene, open);
+        scene.press(gui::events::NamedKey::End, Default::default());
+        scene.settle().expect("at the end");
+        assert_keyboard_option_visible(&scene, "Option 999");
+        assert!(!scene.last().nodes.iter().any(|node| {
+            node.name == Some("select-item-text")
+                && gui::inspect::find_text(std::slice::from_ref(node), "Option 500").is_some()
+        }));
+        scene.act("close", || open.set(false));
+        scene.settle().expect("closed");
+        scene.act("reopen at the same selection", || open.set(true));
+        scene.frame("first reopened frame").expect("reopened");
+        let item = aligned_option_bounds(&scene, 500);
+        let value = visible_select_bounds(&scene, "select-value");
+        assert!(
+            (item.y + item.height / 2.0 - value.y - value.height / 2.0).abs() < 1.0,
+            "{item:?} vs {value:?}"
+        );
+    }
+
+    fn assert_typeahead_reveals_the_option(position: SelectPosition) {
+        use gui::events::NamedKey;
+
+        let open = Signal::new(false);
+        let mut scene = keyboard_select(position, open);
+        open_keyboard_select(&mut scene, open);
+        scene.type_text("z");
+        scene.settle().expect("typeahead moved the highlight");
+        assert_keyboard_option_visible(&scene, "Zebra");
+        scene.press(NamedKey::ArrowDown, Default::default());
+        scene.settle().expect("moved down");
+        assert_keyboard_option_visible(&scene, "Option 901");
+        scene.press(NamedKey::PageDown, Default::default());
+        scene.settle().expect("at the end");
+        assert_keyboard_option_visible(&scene, "Option 999");
+
+        scene.wait(std::time::Duration::from_millis(1001));
+        scene.type_text("z");
+        scene.settle().expect("typeahead moved up");
+        assert_keyboard_option_visible(&scene, "Zebra");
+        scene.press(NamedKey::ArrowUp, Default::default());
+        scene.settle().expect("moved up");
+        assert_keyboard_option_visible(&scene, "Option 899");
+        scene.press(NamedKey::PageUp, Default::default());
+        scene.settle().expect("at the start");
+        assert_keyboard_option_visible(&scene, "Option 0");
+
+        scene.wait(std::time::Duration::from_millis(1001));
+        scene.type_text("z");
+        scene.settle().expect("typeahead from the start");
+        assert_keyboard_option_visible(&scene, "Zebra");
+    }
+
+    fn assert_keyboard_option_visible(scene: &Scenario, label: &str) {
+        let item = scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
+            .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), label).is_some())
+            .expect("built highlighted option")
+            .bounds(gui::inspect::OUTSIDE);
+        let viewport = visible_select_bounds(scene, "select-viewport");
+        assert!(
+            item.y >= viewport.y && item.bottom() <= viewport.bottom(),
+            "{label} at {item:?}, viewport {viewport:?}"
+        );
+        for button in scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("select-scroll-button") && !n.look.invisible)
+        {
+            let button = button.bounds(gui::inspect::OUTSIDE);
             assert!(
-                (item.y + item.height / 2.0 - trigger.y - trigger.height / 2.0).abs() < 0.5,
-                "grouped={grouped}, trigger={trigger:?}, anchor={item:?}, popup={:?}, viewport={:?}",
-                nodes
-                    .iter()
-                    .find(|n| n.name == Some("select-content"))
-                    .map(|n| n.bounds(gui::inspect::OUTSIDE)),
-                nodes
-                    .iter()
-                    .find(|n| n.name == Some("select-viewport"))
-                    .map(|n| n.bounds(gui::inspect::OUTSIDE))
+                item.y >= button.bottom() || item.bottom() <= button.y,
+                "{label} at {item:?} under {button:?}"
             );
         }
+    }
+
+    #[test]
+    fn select_typeahead_reveals_the_popper_option() {
+        assert_typeahead_reveals_the_option(SelectPosition::Popper);
+    }
+
+    #[test]
+    fn select_typeahead_reveals_the_item_aligned_option() {
+        assert_typeahead_reveals_the_option(SelectPosition::ItemAligned);
+    }
+
+    #[test]
+    #[ignore = "issue 708, LIST-ALIGN-EDGE"]
+    fn item_aligned_select_scrolls_when_hovering_the_up_button() {
+        let open = Signal::new(false);
+        let mut scene = keyboard_select(SelectPosition::ItemAligned, open);
+        open_keyboard_select(&mut scene, open);
+        let item = aligned_option_bounds(&scene, 500);
+        let up = visible_select_bounds(&scene, "select-scroll-button");
+        scene.hover(up.x + up.width / 2.0, up.y + up.height / 2.0);
+        scene.settle().expect("hover scroll");
+        scene.wait(std::time::Duration::from_millis(55));
+        scene.settle().expect("hover timer ran");
+        assert!(aligned_option_bounds(&scene, 500).y > item.y);
+    }
+
+    #[test]
+    #[ignore = "issue 700, LIST-ALIGN-EDGE"]
+    fn item_aligned_select_keeps_the_anchor_clear_of_the_top_scroll_overlay() {
+        let scene = item_aligned_opening(9000, false, false, 1.0, 0.0);
+        let item = aligned_option_bounds(&scene, 9000);
+        let up = visible_select_bounds(&scene, "select-scroll-button");
+        assert!(
+            item.y >= up.y + up.height,
+            "anchor {item:?} under scroll overlay {up:?}"
+        );
+    }
+
+    fn visible_select_bounds(scene: &Scenario, name: &str) -> gui::Bounds {
+        scene
+            .last()
+            .nodes
+            .iter()
+            .find(|n| n.name == Some(name) && !n.look.invisible)
+            .expect("visible select part")
+            .bounds(gui::inspect::OUTSIDE)
+    }
+
+    fn aligned_option_bounds(scene: &Scenario, row: usize) -> gui::Bounds {
+        let label = format!("Option {row}");
+        scene
+            .last()
+            .nodes
+            .iter()
+            .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
+            .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), &label).is_some())
+            .expect("visible anchor in the opening frame")
+            .bounds(gui::inspect::OUTSIDE)
+    }
+
+    fn assert_item_aligned_on_open(row: usize, grouped: bool, mixed: bool, scale: f32) {
+        let scene = item_aligned_opening(row, grouped, mixed, scale, 120.0);
+        let item = aligned_option_bounds(&scene, row);
+        let value = visible_select_bounds(&scene, "select-value");
+        let viewport = visible_select_bounds(&scene, "select-viewport");
+        assert!(item.y >= viewport.y && item.y + item.height <= viewport.y + viewport.height);
+        assert!(
+            (item.y + item.height / 2.0 - value.y - value.height / 2.0).abs() < 1.0 / scale,
+            "row={row}, grouped={grouped}, mixed={mixed}, scale={scale}, value={value:?}, anchor={item:?}, viewport={viewport:?}"
+        );
+    }
+
+    fn item_aligned_opening(row: usize, grouped: bool, mixed: bool, scale: f32, top: f32) -> Scenario {
+        fn options<'s>(c: ContentCx<'s, Option<String>>, slots: &mut SelectSlots<'_, 's, Option<String>>, mixed: bool) {
+            for i in 0..10_000 {
+                let mut item = c.item(format!("v{i}"), format!("Option {i}"));
+                if mixed {
+                    let height = match i {
+                        8850..9000 => 2.0,
+                        9000 => 24.0,
+                        _ => 48.0,
+                    };
+                    item = item.class(move |d| d.height(height).padding_y(0.0));
+                }
+                slots.push(item.finish());
+            }
+        }
+
+        let open = Signal::new(false);
+        let mut scene = Scenario::measuring(
+            move || {
+                let selected = Bind::default_value(Some(format!("v{row}")));
+                div()
+                    .padding_top(top)
+                    .padding_left(60.0)
+                    .child(
+                        select(selected, move |cx| {
+                            vec![
+                                cx.value("Choose"),
+                                cx.content_layout(move |c, slots| {
+                                    if grouped {
+                                        slots.push(c.group("Options", |c, slots| options(c, slots, mixed)));
+                                    } else {
+                                        options(c, slots, mixed);
+                                    }
+                                })
+                                .position(SelectPosition::ItemAligned)
+                                .finish(),
+                            ]
+                        })
+                        .open(open)
+                        .width(180.0),
+                    )
+                    .into_element()
+            },
+            480,
+            360,
+            scale,
+        )
+        .expect("select");
+        scene.settle().expect("closed");
+        scene.act("open", || open.set(true));
+        scene.frame("first open frame").expect("placed");
+        scene
     }
 }

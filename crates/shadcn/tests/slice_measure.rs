@@ -138,13 +138,22 @@ fn tab_change(n: usize, keep: bool) -> Sample {
 }
 
 /// A select of `n` options, its open state kept by the caller.
-fn select_page(n: usize, open: Signal<bool>) -> Element {
+fn select_page(n: usize, open: Signal<bool>, aligned: Option<usize>) -> Element {
+    let position = if aligned.is_some() {
+        shadcn::SelectPosition::ItemAligned
+    } else {
+        shadcn::SelectPosition::Popper
+    };
+    let chosen = gui::Bind::default_value(aligned.map(|row| format!("o{row}")));
     div()
+        .when(aligned.is_some(), |d| d.padding_top(120.0))
         .child(
-            select(gui::Bind::<Option<String>>::default(), move |cx| {
+            select(chosen, move |cx| {
                 vec![
                     cx.value("Pick"),
-                    cx.content_indexed(option_source(n), |_| Vec::new()).finish(),
+                    cx.content_indexed(option_source(n), |_| Vec::new())
+                        .position(position)
+                        .finish(),
                 ]
             })
             .open(open)
@@ -163,11 +172,13 @@ fn option_source(n: usize) -> impl Fn() -> Rc<dyn Options<String>> {
     move || Rc::clone(&source)
 }
 
-fn select_open_close(n: usize) -> (Sample, Sample) {
+fn select_open_close(n: usize, aligned: Option<usize>) -> (Sample, Sample, Sample) {
     let open = Signal::new(false);
-    let mut s = Scenario::measuring(move || select_page(n, open), 800, 600, 1.0).expect("a scenario");
+    let mut s = Scenario::measuring(move || select_page(n, open, aligned), 800, 600, 1.0).expect("a scenario");
     s.settle().expect("settled");
-    for up in [true, false, true, false] {
+    let first = measure(&mut s, || open.set(true));
+    s.settle().expect("settled");
+    for up in [false, true, false] {
         s.act("warm", || open.set(up));
         s.settle().expect("settled");
     }
@@ -178,7 +189,7 @@ fn select_open_close(n: usize) -> (Sample, Sample) {
         closes.push(measure(&mut s, || open.set(false)));
         s.settle().expect("settled");
     }
-    (summary(&opens), summary(&closes))
+    (first, summary(&opens), summary(&closes))
 }
 
 fn counted_select_open(n: usize, disabled_prefix: bool) -> (Sample, (usize, usize)) {
@@ -249,6 +260,13 @@ fn select_open_reads_only_the_window() {
             .all(|(small, large)| small == large && small.0 <= 512 && small.1 <= 512),
         "1k and 10k reads (availability, value), disabled prefix then far selection: {reads:?}"
     );
+}
+
+#[test]
+fn select_first_open_keeps_its_binding_budget() {
+    let bindings =
+        [1000, 10000].map(|n| [true, false].map(|disabled_prefix| counted_select_open(n, disabled_prefix).0.bindings));
+    assert_eq!(bindings, [[474, 475], [474, 475]]);
 }
 
 #[test]
@@ -336,9 +354,31 @@ fn slice_tab_change() {
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn slice_select_open_close() {
     for n in [10, 1000, 10000] {
-        let (open, close) = select_open_close(n);
+        let (_, open, close) = select_open_close(n, None);
         print(&format!("select open n={n}"), open);
         print(&format!("select close n={n}"), close);
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run in release with --ignored --nocapture"]
+fn slice_item_aligned_select_open_close() {
+    let mut first_open_cost = None;
+    for (n, deep) in [(1000, 900), (10000, 9000)] {
+        for row in [0, deep] {
+            let (first, open, close) = select_open_close(n, Some(row));
+            print(&format!("select aligned first open n={n} row={row}"), first);
+            print(&format!("select aligned open n={n} row={row}"), open);
+            print(&format!("select aligned close n={n} row={row}"), close);
+            let cost = (first.bindings, first.setups);
+            assert_eq!(
+                cost,
+                *first_open_cost.get_or_insert(cost),
+                "first open n={n}, row={row}"
+            );
+            assert_eq!((open.bindings, close.bindings), (3, 3), "n={n}, row={row}");
+            assert_eq!((open.setups, open.unmounts), (0, 0), "n={n}, row={row}");
+        }
     }
 }
 
