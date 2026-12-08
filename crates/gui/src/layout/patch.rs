@@ -16,6 +16,10 @@ use super::{
     Pass, Pending, PendingInput, SpanTarget, UiState, engine, leaf, need, trim_scratch, writable,
 };
 
+fn list_column(common: &Common) -> Option<&crate::list::virtual_list::Windowed> {
+    common.scroll_built.as_deref()?.downcast_ref()
+}
+
 /// The homes of the nodes a children patch moves (ADR-0026, "As built
 /// (K4e)": a pass never leaves a retained node homeless, even while it
 /// unwinds): the old children, in flow and offstage, and the new lists,
@@ -339,6 +343,9 @@ impl LayoutTree {
         let was_hidden = ex.behaviour.inert || ex.behaviour.semantics.hidden || ex.invisible || ex.dormant;
         let was_index = ex.behaviour.semantics.row_index;
         let r = tracker.run(probe, &marks, u, need::RESOLVE, || {
+            if let Some(list) = list_column(common) {
+                list.watch_plan();
+            }
             crate::TextRef::during_layout(common.text_ref, || {
                 self.resolve_own(pass, node, el, common, inherit, layer, &mut ex, hid, policy)
             })
@@ -430,13 +437,30 @@ impl LayoutTree {
         }
         let objects = self.lay_objects(node, el);
         self.sum_below(node);
-        let content = r.leaf_changed || structure || objects;
+        let list_changed = self.place_list_origin(node, common);
+        let content = r.leaf_changed || structure || objects || list_changed;
         let change = if quiet {
             node.settle_unlaid(r.style_changed, content, children)
         } else {
             node.settle(r.style_changed, content, children)
         };
         (!r.hidden).then_some(change)
+    }
+
+    fn place_list_origin(&self, node: &mut Node, common: &Common) -> bool {
+        let origin = list_column(common).map(|list| {
+            let children = node.children.iter().enumerate().filter_map(|(i, child)| {
+                let extra = self.extra(child.user)?;
+                if matches!(child.item.slot, engine::Slot::Overlay(_)) {
+                    return None;
+                }
+                Some((i, extra.seg().element_key()?))
+            });
+            crate::reactive::untracked(|| list.layout_origin(children, self.detached))
+        });
+        let changed = node.list_origin != origin;
+        node.list_origin = origin;
+        changed
     }
 
     /// Set which of a paragraph's atomic inlines took space (are its
@@ -895,7 +919,8 @@ impl LayoutTree {
             self.rehome(node, kids.iter());
         }
         let objects = self.lay_objects(node, el);
-        if moved || objects {
+        let list_changed = self.place_list_origin(node, common);
+        if moved || objects || list_changed {
             self.extra_mut(node.user)?.patch_slots = index;
             self.sum_below(node);
             return Some(node.settle(false, true, reach));
@@ -929,7 +954,8 @@ impl LayoutTree {
             let (structure, reach) = self.patch_children(pass, node, all, &path, &mine, layer, false, false);
             let objects = self.lay_objects(node, el);
             self.sum_below(node);
-            return Some(node.settle(false, structure || objects, reach));
+            let list_changed = self.place_list_origin(node, common);
+            return Some(node.settle(false, structure || objects || list_changed, reach));
         }
         if declares || self.extra(node.user).is_some_and(|e| !e.layers.is_empty()) {
             // Walked, so shown and placed: its layers are declared.
@@ -960,7 +986,8 @@ impl LayoutTree {
         if moved {
             self.rehome(node, all);
         }
-        let structure = self.lay_objects(node, el) || moved;
+        let list_changed = self.place_list_origin(node, common);
+        let structure = self.lay_objects(node, el) || moved || list_changed;
         self.sum_below(node);
         if !structure && reach == engine::Change::None {
             return Some(engine::Change::None);
@@ -1094,7 +1121,11 @@ impl LayoutTree {
         }
         // Its typed container and its slot in a typed parent (ADR-0027):
         // what its parent reads of it beside its style, so a change is one.
-        let item = common.slot.unwrap_or_default();
+        let item = if common.virtual_row.is_some() && b.position == taffy::Position::Absolute {
+            engine::Item::of(engine::Slot::Overlay(engine::Anchor::FILL))
+        } else {
+            common.slot.unwrap_or_default()
+        };
         let typed_changed = node.typed != common.typed || node.item != item;
         if typed_changed {
             node.typed = common.typed;

@@ -638,6 +638,9 @@ pub struct Node<S: NodeStyle, L> {
     /// A typed container (ADR-0027): laid out by [`typed`] and only by it,
     /// whatever its style's `display`. A change to it is a change of style.
     pub typed: Option<Typed>,
+    /// Actual child of a list column selected by its planned pivot key,
+    /// and its content coordinate in extent units.
+    pub(crate) list_origin: Option<(usize, i64)>,
     /// Its slot in its parent, when the parent is typed: written by the
     /// parent's [`typed::Lay`] only. A change to it is a change of style.
     pub item: Item,
@@ -958,6 +961,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             offstage: Vec::new(),
             user: 0,
             typed: None,
+            list_origin: None,
             item: Item::default(),
             cells: Vec::new(),
             overflow_union: overflow::Union::default(),

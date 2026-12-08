@@ -1085,13 +1085,22 @@ impl Accessibility {
         let unavailable = b.semantics.unavailable || parent.is_some_and(|s| s.unavailable);
         let outer = parent.map_or((0.0, 0.0), |s| s.space);
         let space = n.scroll(SIGHT).map_or(outer, |sc| {
-            let rtl = n.look.text.direction == crate::style::Direction::Rtl;
-            let x = if rtl {
-                n.bounds(SIGHT).x + sc.offset.0
+            let bounds = n.bounds(SIGHT);
+            if b.scroll_built
+                .as_ref()
+                .is_some_and(|built| built.is::<crate::list::virtual_list::Windowed>())
+            {
+                // List boxes describe the painted, device-snapped origin.
+                (bounds.x + sc.applied.0, bounds.y + sc.applied.1)
             } else {
-                n.bounds(SIGHT).x - sc.offset.0
-            };
-            (x, n.bounds(SIGHT).y - sc.offset.1)
+                let rtl = n.look.text.direction == crate::style::Direction::Rtl;
+                let x = if rtl {
+                    bounds.x + sc.offset.0
+                } else {
+                    bounds.x - sc.offset.0
+                };
+                (x, bounds.y - sc.offset.1)
+            }
         });
         let hidden = n.parent.is_none() && frame.layer_number(n) < self.floor;
         let Some(mut inputs) = inputs_of(frame, i, b, set, scrolls, unavailable, outer, space, hidden, self.floor)

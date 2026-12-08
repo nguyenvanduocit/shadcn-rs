@@ -1037,6 +1037,16 @@ fn run<S: NodeStyle, L: Measure>(
     };
     let x = typed.kind != Kind::Column;
     gather(view, x, &f, cells);
+    if let Some((pivot, y)) = view.node.list_origin
+        && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
+    {
+        let size = Size { width, height };
+        if q != Q::Layout {
+            return LayoutOutput::from_outer_size(size);
+        }
+        list_column(view, &f, size, cells, pivot, y);
+        return finish(view, &f, size, cells);
+    }
     let size = match typed.kind {
         Kind::Stack => stack(view, &f, q, cells),
         Kind::Row | Kind::Column => line(view, x, typed.reverse, &f, q, cells),
@@ -1045,7 +1055,58 @@ fn run<S: NodeStyle, L: Measure>(
         return LayoutOutput::from_outer_size(size);
     }
     overlays(view, &f, size, cells);
+    if let Some((pivot, y)) = view.node.list_origin {
+        list_offsets(&f, cells, pivot, y);
+    }
     finish(view, &f, size, cells)
+}
+
+/// Rows are laid out once at the final width. Then an integer prefix
+/// on either side of the pivot gives them their final positions.
+fn list_column<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    f: &Frame,
+    size: Size<f32>,
+    cells: &mut [Member],
+    pivot: usize,
+    y: i64,
+) {
+    let width = (size.width - f.pb.width).max(0.0);
+    let height = (size.height - f.pb.height).max(0.0);
+    let parent = Size {
+        width: Some(width),
+        height: Some(height),
+    };
+    let limits = |c: &Member| (Limit::Exact(c.clamp_cross(width)), Limit::Unbounded);
+    batch(view, cells, parent, |c| Some((limits(c), Q::Layout)));
+    let left = f.border.left + f.padding.left;
+    for (i, c) in cells.iter_mut().enumerate().filter(|(_, c)| !c.hidden) {
+        let mut out = ask(view, i, limits(c), parent, Q::Layout);
+        c.size = out.size;
+        c.keep(&mut out);
+        c.pos.x = left;
+    }
+    list_offsets(f, cells, pivot, y);
+}
+
+fn list_offsets(f: &Frame, cells: &mut [Member], pivot: usize, y: i64) {
+    use crate::list::extent_tree::{UNITS, units};
+
+    let top = f.border.top + f.padding.top;
+    for c in cells.iter_mut().filter(|c| matches!(c.item.slot, Slot::Overlay(_))) {
+        c.pos.y = top - c.size.height;
+    }
+    let (above, below) = cells.split_at_mut(pivot.min(cells.len()));
+    let mut at = y;
+    for c in above.iter_mut().rev().filter(|c| c.in_line()) {
+        at = at.saturating_sub(i64::from(units(c.size.height)));
+        c.pos.y = top + f64_to_f32(crate::convert::i64_to_f64(at) / f64::from(UNITS));
+    }
+    let mut at = y;
+    for c in below.iter_mut().filter(|c| c.in_line()) {
+        c.pos.y = top + f64_to_f32(crate::convert::i64_to_f64(at) / f64::from(UNITS));
+        at = at.saturating_add(i64::from(units(c.size.height)));
+    }
 }
 
 /// Read each child's style into its cell.

@@ -67,7 +67,9 @@ fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
         applied: (0.0, -offset),
         max: (0.0, max),
         pos: y(offset),
+        start: (0, 0),
         end: y(max),
+        built_y: None,
         rtl: false,
         generation: 0,
         thumb: None,
@@ -3406,6 +3408,92 @@ fn fling_frames(s: &mut Scenario, state: crate::list::ListState, t0: f32, frames
             state.anchor().row
         })
         .collect()
+}
+
+#[test]
+fn list_coords_late_commit_keeps_the_fling_target_past_the_built_edge() {
+    let list = crate::list::ListState::new(24.0);
+    let (mut s, t0) = flung_list(list, Signal::new((1_000_000, 0, 0)), 500_000);
+    clock::advance_to(Duration::from_secs_f32(t0 + 0.25));
+    let target = |c: &Compositor| {
+        let node = &c.committed().compositing.scrollers[0];
+        c.scrolls.pos(node, 0)
+    };
+    let mut late_motion = (0, 0);
+    s.frame_granted(|s| {
+        let c = s.compositor();
+        let before_tick = target(c);
+        c.tick(t0 + 0.25);
+        let after_tick = target(c);
+        late_motion = motion::sub2(after_tick, before_tick);
+        assert!(
+            motion::px2(after_tick).1 > downs(c)[0],
+            "the target passed the built edge"
+        );
+    })
+    .expect("late commit");
+    let late_delta = {
+        let c = s.compositor();
+        let node = &c.committed().compositing.scrollers[0];
+        motion::sub2(c.scrolls.pos(node, 0), node.pos)
+    };
+    assert!(late_delta.1 > 0);
+    assert_eq!(late_delta, late_motion, "the late commit kept the exact pending delta");
+    let before = s.read(|| list.view_top());
+    s.settle().expect("take the outstanding motion");
+    let after = s.read(|| list.view_top());
+    let expected = f64::from(motion::px2(late_delta).1);
+    assert!(
+        (after - before - expected).abs() <= 1.0 / 64.0,
+        "the owner took the late motion once"
+    );
+}
+
+#[test]
+fn list_coords_disposed_during_fling_drops_outstanding_motion() {
+    let visible = Signal::new(true);
+    let list = crate::list::ListState::new(24.0);
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(crate::component::show(
+                move || visible.get(),
+                move || crate::list::virtual_each(&list, || 1_000_000, |i| i, |_| div().height(24.0)).height(100.0),
+            ))
+        },
+        100,
+        100,
+        1.0,
+    )
+    .expect("scenario");
+    s.check_cold(true);
+    s.settle().expect("mount");
+    s.act("interior", || list.scroll_to_row(500_000));
+    s.settle().expect("interior");
+    let c = s.compositor();
+    c.set_flings(true);
+    let seen = c.present_last();
+    for (k, at) in [0.016_f32, 0.032, 0.048, 0.064].into_iter().enumerate() {
+        c.wheel_input(WheelInput {
+            point: (50.0, 20.0),
+            delta: (0.0, -60.0),
+            time: clock::nanos_of(at),
+            precise: true,
+            phase: phase_of(k == 0, k == 3),
+            seen,
+        });
+        c.tick(at);
+    }
+    c.tick(0.1);
+    s.act("dispose", || {
+        visible.set(false);
+        list.dispose();
+    });
+    s.frame_granted(|s| s.compositor().tick(0.2))
+        .expect("dispose with a late tick");
+    let c = s.compositor();
+    c.tick(0.3);
+    assert!(c.committed().compositing.scrollers.is_empty());
+    assert!(c.pull().deltas.is_empty(), "disposed scroller left outstanding input");
 }
 
 /// A fling over a virtual list whose owner, from its layout hook, flushes

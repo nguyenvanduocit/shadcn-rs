@@ -34,8 +34,11 @@ pub struct ScrollLayout {
     pub max: (f32, f32),
     /// The children, in order.
     pub children: Vec<ScrollChild>,
-    /// The offset exactly ([`crate::compositor::motion`]).
+    /// The target exactly ([`crate::compositor::motion`]), before the
+    /// owned list's display clamp.
     pub(crate) pos: Exact,
+    /// The first logical offset exactly.
+    pub(crate) start: Exact,
     /// The largest offset exactly.
     pub(crate) end: Exact,
 }
@@ -60,6 +63,24 @@ pub(crate) type Built = Rc<dyn std::any::Any>;
 type Hook = Rc<dyn Fn(&ScrollLayout, Option<&Built>) -> bool>;
 type Reveal = Rc<dyn Fn(ElementKey) -> bool>;
 type Take = Rc<dyn Fn(&Built) -> bool>;
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    [Shared("test instrumentation counts live scroll assignments on this thread")]
+    static OFFSET_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn offset_writes() -> u64 {
+    OFFSET_WRITES.get()
+}
+
+#[cfg(test)]
+fn counted_offset_write() {
+    if !crate::engine::forking() {
+        OFFSET_WRITES.set(OFFSET_WRITES.get().saturating_add(1));
+    }
+}
 type Wheeled = Rc<dyn Fn()>;
 
 /// A referenced part measured inside a direct child of the scroll container.
@@ -452,11 +473,14 @@ impl ScrollHandle {
     #[track_caller]
     pub fn offset(&self) -> (f32, f32) {
         self.used();
-        let Some((version, pos)) = self.read(|s| (s.version, s.pos)) else {
+        let Some((version, offset)) = self.read(|s| {
+            let shown = s.laid.as_ref().filter(|l| l.pos == s.pos);
+            (s.version, shown.map_or_else(|| motion::px2(s.pos), |l| l.offset))
+        }) else {
             return (0.0, 0.0);
         };
         version.with(|_| ());
-        motion::px2(pos)
+        offset
     }
 
     /// Scroll to `offset`; the next layout clamps it to what the content
@@ -594,6 +618,10 @@ impl ScrollHandle {
             if kind == Move::Jump {
                 Self::jumped(s);
             }
+            #[cfg(test)]
+            if s.pos != pos {
+                counted_offset_write();
+            }
             s.pos = pos;
             s.end = (false, false);
             s.added = (0, 0);
@@ -613,6 +641,38 @@ impl ScrollHandle {
         s.glide = None;
         s.generation = s.generation.wrapping_add(1);
         s.added = (0, 0);
+    }
+
+    /// Start a jump that will be assigned when the new list band is laid out.
+    pub(crate) fn retire_motion(&self) {
+        self.write(Self::jumped);
+        self.moved();
+    }
+
+    /// Stop the motion of the presented generation at the held edge. The
+    /// list owner still needs the net displacement since it last read it.
+    pub(crate) fn stop_at_drawn(&self, pos: Exact, generation: u64) -> bool {
+        let stopped = self.write(|s| {
+            if s.generation != generation {
+                return false;
+            }
+            let from = Self::pos_now(s);
+            let added = motion::add2(s.added, motion::sub2(pos, from));
+            Self::jumped(s);
+            #[cfg(test)]
+            if s.pos != pos {
+                counted_offset_write();
+            }
+            s.pos = pos;
+            s.end = (false, false);
+            s.added = added;
+            true
+        });
+        if stopped == Some(true) {
+            self.moved();
+            return true;
+        }
+        false
     }
 
     /// What the reader's scroll added since the offset was last put or
@@ -644,14 +704,27 @@ impl ScrollHandle {
             return false;
         }
         let moved = self.write(|s| {
-            let end = s.laid.as_ref().map_or((i64::MAX, i64::MAX), |l| l.end);
+            let range = s.laid.as_ref().map_or(
+                motion::Range {
+                    start: (0, 0),
+                    end: (i64::MAX, i64::MAX),
+                },
+                |l| motion::Range {
+                    start: l.start,
+                    end: l.end,
+                },
+            );
             let from = Self::pos_now(s);
-            let to = motion::clamp2(motion::add2(from, delta), end);
+            let to = range.clamp(motion::add2(from, delta));
             // What moved it, clamped first (Opus r9 nit): a push past an
             // edge adds nothing to what a list lays on its anchor.
             s.added = motion::add2(s.added, motion::sub2(to, from));
             if to == s.pos && s.end == (false, false) {
                 return false;
+            }
+            #[cfg(test)]
+            if s.pos != to {
+                counted_offset_write();
             }
             s.pos = to;
             s.end = (false, false);
@@ -820,6 +893,10 @@ impl ScrollHandle {
             let attachment = Attachment::Mounted(NodeKey::of(layout.id));
             if s.window != window || s.attachment != attachment {
                 s.glide = None;
+            }
+            #[cfg(test)]
+            if s.pos != layout.pos {
+                counted_offset_write();
             }
             s.pos = layout.pos;
             s.window = window;

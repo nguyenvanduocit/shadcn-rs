@@ -76,10 +76,16 @@ The fixture is the 1M-row interior shift 512..517 → 513..518 (FRAME-MEASURE).
 3. **The scroll offset is V.** `place` writes `keep_at((0, V))`. On a non-rebasing window shift V does not
    change, so the shift writes no offset. A wheel scroll changes V as today. `Move::Rebase` keeps its meaning for
    a gesture or fling in flight, and it is now issued only at a rebase or a followed anchor.
-4. **Only the owner scrolls (D254, unchanged).** List space has blank lead space above `y(first)` when
-   `first > 0`. A non-owner write to an owned handle is already a fault, so a generic `scroll_into_view` cannot
-   clamp to 0 and expose blank space. The window covers the compositor's reach (ADR-0015), so a fling reaches
-   built rows before it reaches lead space.
+4. **The target can lead the painted window (D270).** The owned list commits the drawn range
+   `[y(first), y(end of built) - viewport]`. The compositor clamps the input target to the logical
+   range from the start of the data to its end in band coordinates. The start can be negative
+   after a rebase. The compositor clamps the drawn offset to the built range. Hit testing uses that same drawn
+   offset. The list owner takes the target motion through ADR-0032 and plans from it, so the next
+   commit can draw the newly built rows. An impulse after rest or a fling during a late commit can
+   hold the old frame at a built edge while keeping the full input delta. Predicted reach still
+   reduces those holds. A press on the held scroller stops the impulse at the drawn offset before
+   dispatch refreshes the list. That press is consumed, and the next press can activate the painted
+   row (D274). D254 continues to prevent generic writes from taking over the owned handle.
 5. **Scope.** `virtual_each` and `virtual_each_in` only. The legacy virtual-list render path
    (`take` returns `Some(false)` for non-`Windowed` builds) keeps compacting under the bridge rule (owner K8).
    `columns.rs` rides on the rows and needs no change. Horizontal virtualization is not in the workspace and is

@@ -26,6 +26,22 @@ pub(crate) const PER_PX: i64 = 1 << 20;
 /// A position or a motion on each axis, in units.
 pub type Exact = (i64, i64);
 
+/// The logical scroll range in the container's current coordinate space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Range {
+    pub start: Exact,
+    pub end: Exact,
+}
+
+impl Range {
+    pub(crate) fn clamp(self, p: Exact) -> Exact {
+        (
+            p.0.clamp(self.start.0, self.end.0.max(self.start.0)),
+            p.1.clamp(self.start.1, self.end.1.max(self.start.1)),
+        )
+    }
+}
+
 /// `v` pixels in units, to the nearest (exact for a delta the router
 /// handed on). A NaN is 0.
 #[must_use]
@@ -54,7 +70,7 @@ pub(crate) fn px2(u: Exact) -> (f32, f32) {
 /// `p` within `0..=end` on each axis.
 #[must_use]
 pub(crate) fn clamp2(p: Exact, end: Exact) -> Exact {
-    (p.0.clamp(0, end.0.max(0)), p.1.clamp(0, end.1.max(0)))
+    Range { start: (0, 0), end }.clamp(p)
 }
 
 /// `a + b` on each axis, saturating.

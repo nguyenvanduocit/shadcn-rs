@@ -80,7 +80,7 @@ pub(super) fn row_of(r: RowOf) -> u64 {
 
 /// What a windowed list's scroll container hands its layout hook: the
 /// plan is the one the list's state keeps ([`super::State::planned`]).
-pub(super) struct Windowed;
+pub(crate) struct Windowed(pub(super) ListState);
 
 /// A row of a [`virtual_each`], handed to its view once, when its key comes
 /// into the window: a `Copy` handle.
@@ -307,6 +307,7 @@ pub fn virtual_each_in<E: IntoElement>(
         // Its owner ended: it holds no rows.
         return div().named("virtual-list");
     };
+    LISTS.with_borrow(|lists| lists.write(s.0, |st| st.windowed = true));
     let rows: Rc<dyn ListRows> = Rc::new(rows);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(key);
     #[cfg(debug_assertions)]
@@ -322,18 +323,16 @@ pub fn virtual_each_in<E: IntoElement>(
         Slot::End { .. } => end(r),
     });
     let scroller = viewport(
-        div()
+        crate::column(|_| {})
             .named("virtual-list-viewport")
             .position(Position::Absolute)
             .inset(0.0)
-            .display(Display::Flex)
-            .flex_direction(FlexDirection::Column)
             .overflow_y(Overflow::Scroll)
             .overflow_x(Overflow::Hidden)
             .scrollbar_hidden(true),
     )
     .child(built)
-    .track_scroll_built(&scroll, Rc::new(Windowed));
+    .track_scroll_built(&scroll, Rc::new(Windowed(s)));
     let count = Rc::clone(&rows);
     let hidden = move || s.peek(|st| st.no_scrollbar).is_none_or(|n| n.get());
     let list = div()
@@ -386,7 +385,6 @@ fn placed<E: IntoElement>(
     row_wrapper(wrapper, built, source)
         .flex(Flex::NONE)
         .width(pct(100.0))
-        .left(0.0)
         .position(move || {
             if pinned() {
                 Position::Absolute
@@ -394,7 +392,6 @@ fn placed<E: IntoElement>(
                 Position::Relative
             }
         })
-        .bottom(move || if pinned() { Length::Fraction(1.0) } else { Length::Auto })
         .into_element()
 }
 

@@ -496,7 +496,7 @@ pub enum Content {
 /// Scroll state of a scroll container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroll {
-    /// The offset as laid out and drawn: `Self::pos` in pixels.
+    /// The offset as laid out and drawn, within the built bounds.
     pub offset: (f32, f32),
     /// What the offset moves its children by, in whole device pixels
     /// (ADR-0020): their paint space is the container's, this applied as a
@@ -507,14 +507,27 @@ pub struct Scroll {
     /// The offset exactly ([`crate::compositor::motion`]): what motion
     /// moves it from, on the UI's side and the compositor's.
     pub(crate) pos: crate::compositor::motion::Exact,
+    /// Smallest logical offset on each axis.
+    pub(crate) start: crate::compositor::motion::Exact,
     /// The largest offset exactly: [`Self::max`] on the grid.
     pub(crate) end: crate::compositor::motion::Exact,
+    /// The owned list's drawn range on y, in motion units.
+    pub(crate) built_y: Option<(i64, i64)>,
     /// Colour of the scrollbar thumb: the container's text colour, faded.
     pub thumb: Color,
     /// How many times the UI jumped the offset (`crate::scroll::Move`):
     /// another in a commit stops what the compositor moves by itself there
     /// (a fling), never the reader's input (ADR-0032, I4).
     pub generation: u64,
+}
+
+impl Scroll {
+    pub(crate) fn range(self) -> crate::compositor::motion::Range {
+        crate::compositor::motion::Range {
+            start: self.start,
+            end: self.end,
+        }
+    }
 }
 
 /// A node whose opacity and transform the compositor moves (ADR-0015):

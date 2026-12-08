@@ -178,3 +178,9 @@ Each class names the question to ask and where it bit us.
     floods the queue from inside the handler, so the queue never empties.
     *ENGINE-FAULT (issues 19, 20): after the render thread failed, the UI's own frame ran only once the
     input channel was empty, so an input flood held the frame back with no bound.*
+34. **A clamp in a relocatable frame.** When coordinates are rebased into a band, does every clamp
+    on input or a target still use the logical range? Compare one large impulse, several impulses
+    delivered before a commit, and small steps across a band boundary against a model in data
+    coordinates. Drawing can separately clamp to the built range.
+    *LIST-COORDS r1: band coordinate zero clipped upward input from the middle of a million-row
+    list even though the logical start of the data lay much farther above the viewport.*

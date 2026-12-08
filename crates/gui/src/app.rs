@@ -860,6 +860,10 @@ impl Pipeline {
     /// Route `input` to the last frame's nodes where the screen is known
     /// to show them.
     fn route(&mut self, input: Input) -> Outcome {
+        if let Some(outcome) = self.input_state.cancel_held_scroll(self.tree.frame(), &input) {
+            self.dirty = true;
+            return outcome;
+        }
         self.refresh();
         let (f, t) = (self.tree.frame(), &mut self.text);
         let mut out = match input {
@@ -2902,8 +2906,9 @@ impl Scenario {
 
     /// A frame granted, `between` run before the UI answers it (ADR-0032:
     /// input on both sides of a grant's cut).
-    #[cfg(test)]
-    pub(crate) fn frame_granted(&mut self, between: impl FnOnce(&mut Self)) -> Result<FrameReport, ScenarioError> {
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    pub fn frame_granted(&mut self, between: impl FnOnce(&mut Self)) -> Result<FrameReport, ScenarioError> {
         self.render_granted(between)
     }
 

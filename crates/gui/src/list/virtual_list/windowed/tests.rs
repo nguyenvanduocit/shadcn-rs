@@ -976,7 +976,7 @@ fn list_anchor_alignment_below_the_local_extent_boundary() {
             10_000,
             9_000,
             |k| match k {
-                8_999 => 4_193_000.0,
+                8_999 => 4_160_000.0,
                 9_000 => 24.25,
                 _ => 24.0,
             },
@@ -986,8 +986,10 @@ fn list_anchor_alignment_below_the_local_extent_boundary() {
         );
         let local = state.scroll().unwrap().offset().1;
         assert!((4_193_000.0..4_194_304.0).contains(&local));
-        let first = state.peek(|s| s.window.first).unwrap();
-        let row_top = 4_193_006.0 + crate::convert::u64_to_f64(8_999 - first) * 24.0;
+        let window = state.peek(|s| s.window).unwrap();
+        let row_top = 4_160_006.0
+            + crate::convert::i64_to_f64(window.top) / 64.0
+            + crate::convert::u64_to_f64(8_999 - window.first) * 24.0;
         let want = crate::convert::f64_to_f32(row_top + 12.125 - 128.25);
         assert_eq!(local, want);
         // Rounding the unscrolled centre first changes the offset even
@@ -1000,6 +1002,17 @@ fn list_anchor_alignment_below_the_local_extent_boundary() {
 #[test]
 fn list_anchor_alignment_between_device_scroll_offsets() {
     aligned_list_at(10_000, 9_000, |_| 24.0, false, None, (138.0, 0.75));
+}
+
+#[test]
+fn list_coords_item_alignment_uses_the_same_screen_position_after_a_fresh_rebase() {
+    for scale in [1.0_f32, 0.75, 2.0] {
+        let open = |fixture| {
+            let (s, _, _, part) = aligned_list_fixture(10_000, 9_000, |_| 24.0, false, None, (138.0, scale), fixture);
+            part_centre(&s, part)
+        };
+        assert!((open(OpeningFixture::Regular) - open(OpeningFixture::Prepared(9_000))).abs() < scale.recip());
+    }
 }
 
 #[test]
@@ -1231,7 +1244,10 @@ fn list_anchor_over_places_first_and_last_rows_in_a_short_viewport() {
         let (s, state, _, part) = aligned_list(count, row, |_| 24.0, false, 1);
         assert_aligned(&s, part);
         let y = state.scroll().unwrap().offset().1;
-        assert!(y < 2_000.0, "a million-row list still scrolls locally: {y}");
+        assert!(
+            (0.0..=2.0 * super::super::list_pixels(super::super::LIST_BAND)).contains(&y),
+            "a million-row list remains in its bounded coordinate band: {y}"
+        );
         if row < 2 {
             assert_eq!(y, 0.0);
         }

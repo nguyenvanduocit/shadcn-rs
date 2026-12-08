@@ -33,11 +33,19 @@ use gui::{Signal, div, text_bound};
 #[derive(Clone, Debug, ephyra::Arbitrary)]
 enum Op {
     Wheel(#[ephyra(gen = gens::int(-600i32..=600))] i32),
+    FirstImpulse(#[ephyra(gen = gens::int(-900i32..=900))] i32),
+    FlingLate(bool),
+    OpenAligned(#[ephyra(gen = gens::int(0u16..=300))] u16),
     Fraction(#[ephyra(gen = gens::int(0u8..=10))] u8),
     ToRow(#[ephyra(gen = gens::int(0usize..=200))] usize),
     IntoView(#[ephyra(gen = gens::int(0usize..=200))] usize),
     ToEnd,
     Resize(#[ephyra(gen = gens::int(60u32..=400))] u32),
+    ResizeWidth(#[ephyra(gen = gens::int(120u32..=400))] u32),
+    Prefetch(#[ephyra(gen = gens::int(0u16..=400))] u16),
+    GrowFirst,
+    RemoveAnchor,
+    SwapAnchor,
     Insert(
         #[ephyra(gen = gens::int(0usize..=200))] usize,
         #[ephyra(gen = gens::int(1usize..=20))] usize,
@@ -50,18 +58,116 @@ enum Op {
 
 const WIDTH: u32 = 240;
 
-fn height(id: u64) -> f32 {
-    16.0 + (id % 4) as f32 * 8.0
+fn fling_late(s: &mut Scenario, width: u32, up: bool) {
+    use gui::compositor::{WheelInput, WheelPhase};
+    let seen = gui::compositor::Seen::Frame(s.presented().frame);
+    let t0 = gui::clock::current_seconds();
+    let c = s.compositor();
+    c.set_flings(true);
+    for (i, phase) in [
+        WheelPhase::Began,
+        WheelPhase::Changed,
+        WheelPhase::Changed,
+        WheelPhase::Ended,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = t0 + i as f32 * 0.016;
+        c.wheel_input(WheelInput {
+            point: (width as f32 / 2.0, 10.0),
+            delta: (0.0, if up { -60.0 } else { 60.0 }),
+            time: gui::clock::nanos_of(time),
+            precise: true,
+            phase,
+            seen,
+        });
+        c.tick(time);
+    }
+    gui::clock::advance_to(std::time::Duration::from_secs_f32(t0 + 0.18));
+    s.frame_granted(|s| s.compositor().tick(t0 + 0.18)).expect("late grant");
+    s.wait(std::time::Duration::from_secs(2));
+    s.compositor().tick(t0 + 2.0);
+}
+
+fn open_aligned(row: u16) {
+    let row = 50_000 + u64::from(row);
+    let state = ListState::new(24.0);
+    let open = Signal::new(false);
+    let anchor = gui::NodeRef::new();
+    let part = gui::NodeRef::new();
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(
+                div()
+                    .position(Position::Absolute)
+                    .top(126.0)
+                    .left(40.0)
+                    .size(24.0)
+                    .node_ref(anchor)
+                    .child(gui::component::show(
+                        move || open.get(),
+                        move || {
+                            gui::deferred(
+                                gui::Positioning::Over {
+                                    part,
+                                    anchor_part: anchor,
+                                    direction: gui::Direction::Ltr,
+                                    min_height: 48.0,
+                                },
+                                virtual_each(
+                                    &state,
+                                    || 1_000_000,
+                                    |i| i,
+                                    move |r| {
+                                        div()
+                                            .height(24.0)
+                                            .node_ref((r.key() == row).then_some(part))
+                                            .named(if r.key() == row { "aligned part" } else { "row" })
+                                    },
+                                )
+                                .width(100.0)
+                                .height(240.0),
+                            )
+                        },
+                    )),
+            )
+        },
+        WIDTH,
+        300,
+        1.0,
+    )
+    .expect("aligned scenario");
+    s.check_cold(true);
+    s.settle().expect("closed");
+    s.act("open aligned on an interior row", || {
+        state.scroll_to_row_centred(row);
+        open.set(true);
+    });
+    s.settle().expect("aligned opening");
+    let part = s
+        .last()
+        .walk()
+        .find(|n| n.name == Some("aligned part"))
+        .expect("aligned row")
+        .bounds(gui::inspect::OUTSIDE);
+    assert!((part.y + part.height / 2.0 - 138.0).abs() <= 1.0);
+}
+
+fn height(id: u64, grown: Option<u64>) -> f32 {
+    20.3 + (id % 4) as f32 * 8.0 + if grown == Some(id) { 13.7 } else { 0.0 }
 }
 
 /// The rows shown: (text, top) in frame order.
-fn shown(s: &Scenario) -> Vec<(String, f32)> {
+fn shown(s: &Scenario) -> Vec<(String, f32, f32)> {
     s.last()
         .walk()
         .filter_map(|n| match &n.content {
-            Content::Text { content, .. } if content.starts_with('r') => {
-                Some((content.to_string(), n.bounds(gui::inspect::OUTSIDE).y))
-            }
+            Content::Text { content, .. } if content.starts_with('r') => Some((
+                content.to_string(),
+                n.bounds(gui::inspect::OUTSIDE).y,
+                n.space(gui::inspect::OUTSIDE).y,
+            )),
             _ => None,
         })
         .collect()
@@ -77,8 +183,49 @@ fn viewport(s: &Scenario) -> (f32, f32) {
     (b.y, b.y + b.height)
 }
 
+/// Check a retained coordinate when no surviving pivot could require a rebase.
+/// The model knows the actual advances. Reserve one maximum row height for
+/// every new row that the plan could still have estimated.
+fn stable_boxes(previous: &[(u64, f32)], current: &[(u64, f32)], grown: Option<u64>, op: &Op) {
+    let mut advance = 0.0;
+    let mut uncertain = 0.0;
+    let mut candidates = Vec::new();
+    for &(key, top) in current {
+        if let Some(&(_, old)) = previous.iter().find(|&&(id, _)| id == key) {
+            candidates.push((key, old, top, old - advance, uncertain));
+        } else {
+            uncertain += 64.0;
+        }
+        advance += (height(key, grown) * 64.0).round() / 64.0;
+    }
+    if candidates.is_empty()
+        || candidates
+            .iter()
+            .any(|&(_, _, _, first, error)| first <= error || first + advance + uncertain > 131_072.0)
+    {
+        return;
+    }
+    let new_origin = current[0].1;
+    assert!(
+        candidates
+            .iter()
+            .any(|&(_, old, top, _, _)| old.to_bits() == top.to_bits()),
+        "{op:?}: every retained coordinate moved without needing a rebase"
+    );
+    for &(key, old, top, first, _) in &candidates {
+        if candidates.iter().all(|&(_, _, _, other, _)| other == first) {
+            assert_eq!(
+                top.to_bits(),
+                old.to_bits(),
+                "{op:?}: retained row {key} moved at {new_origin}"
+            );
+        }
+    }
+}
+
 fn run_case(start: usize, ops: &[Op]) {
     let data: Signal<Vec<u64>> = Signal::new((0..start as u64).collect());
+    let grown = Signal::new(None);
     let state = ListState::new(20.0);
     let mut s = Scenario::measuring(
         move || {
@@ -86,10 +233,10 @@ fn run_case(start: usize, ops: &[Op]) {
                 &state,
                 move || data.with(|d| d.len() as u64),
                 move |i| data.with(|d| d.get(i as usize).copied().unwrap_or(u64::MAX)),
-                |r| {
+                move |r| {
                     let key = r.key();
                     div()
-                        .height(height(key))
+                        .height(move || height(key, grown.get()))
                         .child(text_bound(move || format!("r{key} i{}", r.index())))
                 },
             )
@@ -105,13 +252,29 @@ fn run_case(start: usize, ops: &[Op]) {
     s.check_cold(true);
     s.settle().expect("the first frame matches a cold build");
     let mut next_id = start as u64;
+    let (mut width, mut viewport_height) = (WIDTH, 200);
     for (step, op) in ops.iter().enumerate() {
         let len = data.with_untracked(Vec::len);
+        let before = state.window();
+        let previous = shown(&s);
+        let previous_keys = data.with_untracked(|d| d[before.start as usize..before.end as usize].to_vec());
         let mut jumped: Option<(usize, bool)> = None;
         match *op {
             Op::Wheel(dy) => {
-                s.hover(WIDTH as f32 / 2.0, 10.0);
+                s.hover(width as f32 / 2.0, 10.0);
                 s.wheel(dy as f32);
+            }
+            Op::FirstImpulse(dy) => {
+                s.rest(std::time::Duration::from_secs(2)).expect("rest");
+                s.hover(width as f32 / 2.0, 10.0);
+                s.wheel(dy as f32);
+            }
+            Op::FlingLate(up) => fling_late(&mut s, width, up),
+            Op::OpenAligned(row) => {
+                // A new Scenario starts its own script at zero.
+                let at = gui::clock::current_nanos().max(s.presented().present_at);
+                open_aligned(row);
+                s.at(at);
             }
             Op::Fraction(f) => s.act("fraction", || state.scroll_to_fraction(f64::from(f) / 10.0)),
             Op::ToRow(r) if len > 0 => {
@@ -126,7 +289,50 @@ fn run_case(start: usize, ops: &[Op]) {
             }
             Op::ToRow(_) | Op::IntoView(_) => {}
             Op::ToEnd => s.act("to end", || state.scroll_to_end()),
-            Op::Resize(h) => s.resize(WIDTH, h).expect("a resize"),
+            Op::Resize(h) => {
+                viewport_height = h;
+                s.resize(width, h).expect("a resize");
+            }
+            Op::ResizeWidth(w) => {
+                width = w;
+                s.resize(w, viewport_height).expect("a width resize");
+            }
+            Op::Prefetch(px) => s.act("prefetch", || state.set_prefetch(f32::from(px))),
+            Op::GrowFirst => {
+                let first = state.window().start as usize;
+                s.act("grow first built row", || {
+                    grown.set(data.with(|d| d.get(first).copied()))
+                });
+            }
+            Op::RemoveAnchor => {
+                let at = state.anchor().row as usize;
+                if at < len {
+                    s.act("remove the anchor", || {
+                        data.update(|d| {
+                            d.remove(at);
+                        });
+                        state.splice(at as u64, 1, 0);
+                    });
+                }
+            }
+            Op::SwapAnchor => {
+                let a = state.anchor().row as usize;
+                let b = a + 1;
+                if b < len {
+                    s.act("swap the anchor and the following row", || {
+                        data.update(|d| d.swap(a, b));
+                        assert!(state.reorder(len as u64, |i| {
+                            Some(if i == a as u64 {
+                                b as u64
+                            } else if i == b as u64 {
+                                a as u64
+                            } else {
+                                i
+                            })
+                        }));
+                    });
+                }
+            }
             Op::Insert(at, n) => {
                 let at = at.min(len);
                 let ids: Vec<u64> = (next_id..next_id + n as u64).collect();
@@ -163,16 +369,25 @@ fn run_case(start: usize, ops: &[Op]) {
         let want: Vec<String> = (window.start..window.end)
             .map(|i| format!("r{} i{i}", d[i as usize]))
             .collect();
-        let texts: Vec<&str> = rows.iter().map(|(t, _)| t.as_str()).collect();
+        let texts: Vec<&str> = rows.iter().map(|(t, _, _)| t.as_str()).collect();
         assert_eq!(texts, want, "step {step} {op:?}: the rows built are the window's");
+        if window.start > 0 && !matches!(op, Op::GrowFirst | Op::Resize(_) | Op::ResizeWidth(_)) {
+            let old: Vec<_> = previous_keys.into_iter().zip(previous.iter().map(|r| r.2)).collect();
+            let current: Vec<_> = d[window.start as usize..window.end as usize]
+                .iter()
+                .copied()
+                .zip(rows.iter().map(|r| r.2))
+                .collect();
+            stable_boxes(&old, &current, grown.get_untracked(), op);
+        }
         // Edge to edge, covering the viewport unless the data ends.
+        let measured_height = |id| height(id, grown.get_untracked());
         for (i, pair) in rows.windows(2).enumerate() {
             let id = d[window.start as usize + i];
-            assert!(
-                (pair[1].1 - pair[0].1 - height(id)).abs() < 0.5,
-                "step {step} {op:?}: rows {} and {} are not edge to edge: {rows:?}",
-                window.start as usize + i,
-                window.start as usize + i + 1
+            assert_eq!(
+                pair[1].2 - pair[0].2,
+                (measured_height(id) * 64.0).round() / 64.0,
+                "step {step} {op:?}: adjacent rows disagree with the quantized prefix sum: {rows:?}",
             );
         }
         if !d.is_empty() {
@@ -182,7 +397,13 @@ fn run_case(start: usize, ops: &[Op]) {
                 "step {step} {op:?}: a gap above the first row built: {rows:?}"
             );
             let last = rows.len() - 1;
-            let end = rows[last].1 + height(d[window.start as usize + last]);
+            let end = rows[last].1 + measured_height(d[window.start as usize + last]);
+            let content_top = rows[0].2 - top;
+            assert!(content_top >= 0.0);
+            if window.start == 0 {
+                assert_eq!(content_top, 0.0);
+            }
+            assert!(rows[last].2 - top + measured_height(d[window.start as usize + last]) <= 131_072.0);
             assert!(
                 end >= bottom - 0.5 || window.end == d.len() as u64,
                 "step {step} {op:?}: a gap below the last row built ({end} < {bottom})"
@@ -193,8 +414,12 @@ fn run_case(start: usize, ops: &[Op]) {
                 .checked_sub(window.start)
                 .filter(|&i| i < window.end - window.start)
         {
-            let row_top = rows[i as usize].1;
-            let row_bottom = row_top + height(d[r]);
+            let scroll = s.last().walk().find_map(|n| n.scroll(gui::inspect::OUTSIDE));
+            // Alignment is in logical space. Bounds have the floored device
+            // translation applied, which can differ by almost one device pixel.
+            let snap = scroll.map_or(0.0, |scroll| scroll.offset.1 + scroll.applied.1);
+            let row_top = rows[i as usize].1 - snap;
+            let row_bottom = row_top + measured_height(d[r]);
             if whole {
                 assert!(
                     row_top >= top - 0.5 && (row_bottom <= bottom + 0.5 || row_bottom - row_top > bottom - top),
@@ -205,11 +430,12 @@ fn run_case(start: usize, ops: &[Op]) {
                 // or every row shown from the top when they all fit.
                 let at_end = window.end == d.len() as u64 && {
                     let l = rows.len() - 1;
-                    let end = rows[l].1 + height(d[window.start as usize + l]);
-                    (end - bottom).abs() < 0.5 || (window.start == 0 && (rows[0].1 - top).abs() < 0.5 && end <= bottom)
+                    let end = rows[l].1 - snap + measured_height(d[window.start as usize + l]);
+                    (end - bottom).abs() <= 0.5
+                        || (window.start == 0 && (rows[0].1 - snap - top).abs() <= 0.5 && end <= bottom)
                 };
                 assert!(
-                    (row_top - top).abs() < 0.5 || at_end,
+                    (row_top - top).abs() <= 0.5 || at_end,
                     "step {step} {op:?}: row {r}'s top at {row_top}, the viewport's at {top}"
                 );
             }
@@ -217,6 +443,46 @@ fn run_case(start: usize, ops: &[Op]) {
             panic!("step {step} {op:?}: row {r} asked for is not built (window {window:?})");
         }
     }
+}
+
+#[test]
+fn million_row_rebases_keep_the_whole_upward_impulse() {
+    let config = Config::default().name("virtual_list_band").tests(16);
+    common::done(&check(
+        &config,
+        (
+            gens::int(400_000u64..=600_000),
+            gens::vec((gens::int(33_000u32..=70_000), gens::int(1u8..=8), ephyra::any::<bool>())).len(2..=4),
+        ),
+        |(start, impulses): (u64, Vec<(u32, u8, bool)>)| {
+            let list = ListState::new(24.0);
+            let mut s = Scenario::measuring(
+                move || virtual_each(&list, || 1_000_000, |i| i, |_| div().height(24.0)),
+                200,
+                200,
+                1.0,
+            )
+            .expect("scenario");
+            s.check_cold(true);
+            s.settle().expect("initial list");
+            s.act("jump into the list", || list.scroll_to_row(start));
+            s.settle().expect("interior band");
+            s.hover(8.0, 8.0);
+            let mut expected = s.read(|| list.view_top());
+            for (distance, steps, settle_each) in impulses {
+                let steps = u32::from(steps);
+                for i in 0..steps {
+                    let part = distance / steps + u32::from(i < distance % steps);
+                    assert!(s.wheel(-(part as f32)));
+                    expected -= f64::from(part);
+                    if settle_each || i + 1 == steps {
+                        s.settle().expect("advance through a band floor");
+                        assert_eq!(s.read(|| list.view_top()), expected);
+                    }
+                }
+            }
+        },
+    ));
 }
 
 #[test]

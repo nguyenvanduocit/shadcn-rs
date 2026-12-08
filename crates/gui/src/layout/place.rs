@@ -607,8 +607,9 @@ impl LayoutTree {
             .inset(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
         let rtl = ex.text.direction == Direction::Rtl;
         // A paragraph's children are where its lines put them.
-        let rtl_block = (ex.style.display == Display::Block && rtl && node.leaf.is_none())
-            .then_some(l.size.width - l.padding.right - l.border.right);
+        let rtl_block =
+            (ex.style.display == Display::Block && rtl && node.leaf.is_none() && node.list_origin.is_none())
+                .then_some(l.size.width - l.padding.right - l.border.right);
 
         let scrolls = ex.style.overflow_x == Overflow::Scroll || ex.style.overflow_y == Overflow::Scroll;
         let mut scroll: Option<Scroll> = None;
@@ -617,10 +618,14 @@ impl LayoutTree {
             // limits, and where they lie for a scroll handle.
             let mut e = Reach::default();
             let mut tracked = Vec::new();
+            let mut first_list_row = None;
             for c in &node.children {
                 let Some(ce) = self.extra(c.user) else { continue };
                 let cl = c.layout();
                 let (cx, cy) = location(rtl_block, ce.style.position, cl);
+                if node.list_origin.is_some() && !matches!(c.item.slot, super::engine::Slot::Overlay(_)) {
+                    first_list_row.get_or_insert(cy);
+                }
                 e.left = e.left.min(cx - cl.margin.left);
                 e.right = e.right.max(cx + cl.size.width + cl.margin.right);
                 e.down = e.down.max(cy + cl.size.height + cl.margin.bottom);
@@ -643,13 +648,14 @@ impl LayoutTree {
             scroll = scrolls.then(|| {
                 // Offsets run from the inline start: right to left content
                 // overflows to the left, and scrolls that way from 0.
+                let built_bottom = e.down + l.padding.bottom + l.border.bottom - l.size.height;
                 let max = (
                     if rtl {
                         (l.border.left + l.padding.left - e.left).max(0.0)
                     } else {
                         (e.right + l.padding.right + l.border.right - l.size.width).max(0.0)
                     },
-                    (e.down + l.padding.bottom + l.border.bottom - l.size.height).max(0.0),
+                    built_bottom.max(0.0),
                 );
                 let id = || ex.id;
                 // Exactly ([`crate::compositor::motion`]): the place held,
@@ -663,14 +669,32 @@ impl LayoutTree {
                     Some(h) => h.generation(),
                     None => state.scroll_generation.get(&id()).copied().unwrap_or_default(),
                 };
-                let end = crate::compositor::motion::units2(max);
-                let pos = crate::compositor::motion::clamp2(want, end);
+                use crate::compositor::{motion, scroll_within_built};
+                let mut start = (0, 0);
+                let mut end = motion::units2(max);
+                let built_y = ex
+                    .behaviour
+                    .scroll_built
+                    .as_deref()
+                    .and_then(|b| b.downcast_ref::<crate::list::virtual_list::Windowed>())
+                    .map(|list| {
+                        let (head, tail) = list.outside_motion_units();
+                        let first = first_list_row.map_or(0, |y| motion::units(y - l.padding.top - l.border.top));
+                        start.1 = first.saturating_sub(head);
+                        let first = first.max(0);
+                        let last = end.1.max(first);
+                        end.1 = motion::units(built_bottom).saturating_add(tail).max(last);
+                        (first, last)
+                    });
+                let pos = motion::Range { start, end }.clamp(want);
                 Scroll {
-                    offset: crate::compositor::motion::px2(pos),
+                    offset: motion::px2(scroll_within_built(pos, built_y)),
                     applied: (0.0, 0.0),
-                    max,
+                    max: if built_y.is_some() { motion::px2(end) } else { max },
                     pos,
+                    start,
                     end,
+                    built_y,
                     generation,
                     thumb: if ex.style.scrollbar_hidden {
                         Color::TRANSPARENT
@@ -694,6 +718,7 @@ impl LayoutTree {
                     max: s.max,
                     children: tracked,
                     pos: s.pos,
+                    start: s.start,
                     end: s.end,
                 };
                 if !self.detached {
@@ -765,7 +790,9 @@ impl LayoutTree {
                 applied: (0.0, 0.0),
                 max,
                 pos,
+                start: (0, 0),
                 end,
+                built_y: None,
                 // Its view's own: what the UI wrote, each write a new one.
                 generation,
                 thumb: Color::TRANSPARENT,

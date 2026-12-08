@@ -391,12 +391,12 @@ fn can_scroll_toward(frame: &Frame, i: usize, pan: (f32, f32)) -> bool {
     let Some(s) = frame.node(i).and_then(laid_scroll) else {
         return false;
     };
-    let (d, offset, max) = if pan.1.abs() >= pan.0.abs() {
-        (pan.1, s.offset.1, s.max.1)
+    let (d, pos, start, end) = if pan.1.abs() >= pan.0.abs() {
+        (pan.1, s.pos.1, s.start.1, s.end.1)
     } else {
-        (pan.0, s.offset.0, s.max.0)
+        (pan.0, s.pos.0, s.start.0, s.end.0)
     };
-    max > 0.0 && ((d > 0.0 && offset < max) || (d < 0.0 && offset > 0.0))
+    end > start && ((d > 0.0 && pos < end) || (d < 0.0 && pos > start))
 }
 
 /// A flag, tracked; off once its node has gone.
@@ -1486,7 +1486,7 @@ impl<'f> Holder<'f> {
     /// ([`crate::compositor::motion`]): what is added is what it moves,
     /// up to the range's end.
     fn add(&self, state: &mut UiState, laid: crate::layout::Scroll, delta: motion::Exact, wheel: bool) -> bool {
-        let clamp = |at: motion::Exact| motion::clamp2(motion::add2(at, delta), laid.end);
+        let clamp = |at: motion::Exact| laid.range().clamp(motion::add2(at, delta));
         match self {
             Self::Handle(h) if wheel => h.wheel(delta),
             Self::Handle(h) => h.add(delta),
@@ -1709,6 +1709,36 @@ impl InputState {
     #[must_use]
     pub(crate) fn presented(&self) -> Option<&crate::compositor::Presented> {
         self.shown.as_deref()
+    }
+
+    /// A press at a held edge cancels the scroll before refreshing the live
+    /// tree, so the target cannot retire the row visible at the press.
+    pub(crate) fn cancel_held_scroll(&mut self, frame: &Frame, input: &crate::window::Input) -> Option<Outcome> {
+        use crate::window::Input;
+        let (point, pointer) = match input {
+            Input::MouseDown { x, y } => ((*x, *y), Some(PointerId::Mouse)),
+            Input::ButtonDown { x, y, .. } => ((*x, *y), None),
+            Input::Touch(ev) if ev.phase == TouchPhase::Started => ((ev.x, ev.y), Some(PointerId::Contact(ev.id))),
+            _ => return None,
+        };
+        let (node, drawn) = self.shown.as_deref()?.held_scroll_at(point)?;
+        self.scrollers.refresh(frame);
+        let i = self.scrollers.find(frame, node.key, node.owner)?;
+        let laid = frame.node(i).and_then(laid_scroll)?;
+        let Holder::Handle(handle) = Holder::of(frame, i)? else {
+            return None;
+        };
+        // A frame laid out since the presentation can use a different band.
+        let in_band = motion::add2(drawn, motion::sub2(laid.start, node.start));
+        if !handle.stop_at_drawn(laid.range().clamp(in_band), node.generation) {
+            return None;
+        }
+        acts_by(Modality::Pointer);
+        if !matches!(input, Input::Touch(_)) {
+            self.pointer_at(point.0, point.1);
+        }
+        let out = pointer.map_or_else(Outcome::default, |id| self.let_go(frame, |p| p.id == id));
+        Some(out.merge(Outcome::redraw()))
     }
 
     /// How far each container moving may scroll before the commit after
@@ -2909,13 +2939,15 @@ impl InputState {
         };
         let can_scroll = |i: usize| {
             frame.node(i).is_some_and(|n| {
-                laid_scroll(n)
-                    .is_some_and(|s| crate::compositor::wheel_moves(s.pos, s.end, motion::units2((along_of(n), dy))))
+                laid_scroll(n).is_some_and(|s| {
+                    crate::compositor::wheel_moves(s.pos, s.range(), motion::units2((along_of(n), dy)))
+                })
             })
         };
         let takes = |i: usize| {
             frame.node(i).is_some_and(|n| {
-                laid_scroll(n).is_some_and(|s| crate::compositor::wheel_takes(s.end, motion::units2((along_of(n), dy))))
+                laid_scroll(n)
+                    .is_some_and(|s| crate::compositor::wheel_takes(s.range(), motion::units2((along_of(n), dy))))
             })
         };
         // The innermost container under it: moved onto another, a notched
@@ -3018,7 +3050,7 @@ impl InputState {
         // Exactly ([`crate::compositor::motion`]): the router handed the
         // step on in whole units.
         let step = motion::units2((along, dy));
-        let next = motion::clamp2(motion::add2(scroll.pos, step), scroll.end);
+        let next = scroll.range().clamp(motion::add2(scroll.pos, step));
         if next == scroll.pos {
             // Against its edge: along an axis it scrolls it took the wheel
             // all the same, so a handle's overlay scrollbar shows, but
@@ -3792,8 +3824,10 @@ impl InputState {
         };
         // At its limit every way it is pulled: no wakeup until something
         // moves, from the first tick on.
-        let room = |d: f32, o: i64, end: i64| (d > 0.0 && o < end) || (d < 0.0 && o > 0);
-        if !room(along, scroll.pos.0, scroll.end.0) && !room(dy, scroll.pos.1, scroll.end.1) {
+        let room = |d: f32, o: i64, start: i64, end: i64| (d > 0.0 && o < end) || (d < 0.0 && o > start);
+        if !room(along, scroll.pos.0, scroll.start.0, scroll.end.0)
+            && !room(dy, scroll.pos.1, scroll.start.1, scroll.end.1)
+        {
             self.stop_autoscroll();
             return false;
         }
@@ -3809,10 +3843,9 @@ impl InputState {
         };
         let step = |d: f32| sign(d) * (AUTOSCROLL_BASE + d.abs() * AUTOSCROLL_PER_PX) * dt;
         // Exactly ([`crate::compositor::motion`]), on the grid.
-        let next = motion::clamp2(
-            motion::add2(scroll.pos, motion::units2((step(along), step(dy)))),
-            scroll.end,
-        );
+        let next = scroll
+            .range()
+            .clamp(motion::add2(scroll.pos, motion::units2((step(along), step(dy)))));
         if next == scroll.pos {
             // At its limit that way: no wakeup until something moves.
             if let Some(t) = self.autoscroll_timer.take() {
@@ -4214,7 +4247,7 @@ impl InputState {
                 delta(c.x, c.right(), b.x, b.right()),
                 delta(c.y, c.bottom(), b.y, b.bottom()),
             ));
-            let next = motion::clamp2(motion::add2(scroll.pos, by), scroll.end);
+            let next = scroll.range().clamp(motion::add2(scroll.pos, by));
             if next != scroll.pos {
                 self.scroll_by(frame, a, motion::sub2(next, scroll.pos));
                 scrolled = true;

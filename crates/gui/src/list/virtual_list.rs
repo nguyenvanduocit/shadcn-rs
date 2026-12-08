@@ -6,8 +6,8 @@
 //!   measured height, and offset to row is O(log n).
 //! - **Scroll position** is an [`Anchor`]: a row, its key, and how far its
 //!   top lies above the viewport's (below it when negative). It is never an
-//!   absolute `y`: the rows built are laid out from the first of them, so
-//!   every `f32` is local to the window, and a list ten million rows long
+//!   absolute `y`: the windowed column places rows around a retained
+//!   pivot in bounded list coordinates, so a list ten million rows long
 //!   scrolls as exactly as a short one. A row above the anchor measured
 //!   taller does not move what is in view; data inserted above it finds it
 //!   again by its key.
@@ -19,7 +19,7 @@
 //!   and the viewport last laid out ([`virtual_each`],
 //!   ADR-0026: a moved window mounts and disposes rows and runs nothing
 //!   else). The rows are the children of a scroll
-//!   container whose offset is local to the window; after each layout the
+//!   container whose offset is in list coordinates; after each layout the
 //!   list measures them, moves its anchor to where the wheel left the
 //!   viewport, and asks for another pass when the window must move (the
 //!   same frame shows it: [`ScrollHandle::on_layout`]). Its owner may then
@@ -64,6 +64,7 @@ use crate::style::{BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 mod pins;
 mod windowed;
 
+pub(crate) use windowed::Windowed;
 pub use windowed::{ListRow, ListRows, virtual_each, virtual_each_in};
 
 /// The viewport height a list assumes before its first layout.
@@ -118,6 +119,157 @@ struct Window {
     first: u64,
     last: u64,
     local: f32,
+    /// Top of the first ordinary row in list space. Zero in the legacy column.
+    top: i64,
+}
+
+impl Window {
+    fn offset(self) -> f32 {
+        list_pixels(self.top) + self.local
+    }
+}
+
+const LIST_BAND: i64 = 1 << 22;
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    [Shared("test instrumentation counts live list rebases on this thread")]
+    pub(crate) static REBASES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn list_pixels(units: i64) -> f32 {
+    crate::convert::f64_to_f32(crate::convert::i64_to_f64(units) / f64::from(UNITS))
+}
+
+fn extent_delta(ext: &ExtentTree, from: u64, to: u64) -> i64 {
+    let (from, to) = (ext.offset_of(from), ext.offset_of(to));
+    let delta = i64::try_from(from.abs_diff(to)).unwrap_or(i64::MAX);
+    if from <= to { delta } else { delta.saturating_neg() }
+}
+
+fn rebased_top(extents: &ExtentTree, first: u64) -> i64 {
+    i64::try_from(extents.offset_of(first))
+        .unwrap_or(i64::MAX)
+        .min(LIST_BAND / 2)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pivot {
+    key: ElementKey,
+    row: u64,
+    y: i64,
+}
+
+impl Pivot {
+    fn at(self, extents: &ExtentTree, row: u64) -> i64 {
+        self.y.saturating_add(extent_delta(extents, self.row, row))
+    }
+}
+
+/// Geometry of the last laid-out window. The snapshot survives a splice
+/// or reorder so the next plan can recover a retained key's old position.
+#[derive(Clone)]
+struct Coordinates {
+    pivot: Pivot,
+    plan: Rc<Plan>,
+    extents: ExtentTree,
+}
+
+impl Coordinates {
+    fn find(&self, row: u64, key: ElementKey) -> Option<u64> {
+        let first = self.plan.window.first;
+        let keys = &self.plan.keys;
+        if row.checked_sub(first).and_then(|i| keys.get(usize::try_from(i).ok()?)) == Some(&key) {
+            return Some(row);
+        }
+        keys.iter()
+            .position(|&old| old == key)
+            .map(|i| first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX)))
+    }
+
+    fn nearest(&self, first: u64, keys: &[ElementKey], row: u64) -> Option<(u64, u64)> {
+        let previous: foldhash::HashMap<_, _> = self
+            .plan
+            .keys
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, key)| {
+                (
+                    key,
+                    self.plan
+                        .window
+                        .first
+                        .saturating_add(u64::try_from(i).unwrap_or(u64::MAX)),
+                )
+            })
+            .collect();
+        keys.iter()
+            .enumerate()
+            .filter_map(|(i, key)| Some((first.saturating_add(u64::try_from(i).ok()?), *previous.get(key)?)))
+            .min_by_key(|&(next, _)| next.abs_diff(row))
+    }
+}
+
+fn fits_list_band(window: Window, extents: &ExtentTree) -> bool {
+    window.top >= 0
+        && (window.first != 0 || window.top == 0)
+        && window
+            .top
+            .saturating_add(extent_delta(extents, window.first, window.last))
+            <= LIST_BAND * 2
+}
+
+fn window_pivot(
+    old: Option<&Coordinates>,
+    window: &mut Window,
+    extents: &ExtentTree,
+    keys: &[ElementKey],
+    anchor: Anchor,
+) -> (Option<Pivot>, bool) {
+    let row = anchor
+        .row
+        .clamp(window.first, window.last.saturating_sub(1).max(window.first));
+    let Some(&key) = usize::try_from(row.saturating_sub(window.first))
+        .ok()
+        .and_then(|i| keys.get(i))
+    else {
+        return (None, false);
+    };
+    let retained = old.and_then(|old| {
+        let at = |i: usize| window.first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX));
+        let retained = old
+            .find(row, key)
+            .map(|previous| (row, previous))
+            .or_else(|| old.nearest(window.first, keys, row))?;
+        let matched = keys
+            .iter()
+            .position(|&k| k == old.pivot.key)
+            .map(|i| (at(i), old.pivot.row));
+        let (next, previous) = matched.unwrap_or(retained);
+        let top = old
+            .pivot
+            .at(&old.extents, previous)
+            .saturating_add(extent_delta(extents, next, window.first));
+        Some((top, retained.0))
+    });
+    window.top = retained.map_or(0, |(top, _)| top);
+    let fresh = rebased_top(extents, window.first);
+    let rebased = retained.is_none() || (!fits_list_band(*window, extents) && window.top != fresh);
+    if rebased {
+        window.top = fresh;
+    }
+    let row = if rebased {
+        row
+    } else {
+        retained.map_or(row, |(_, row)| row)
+    };
+    let key = keys
+        .get(usize::try_from(row.saturating_sub(window.first)).unwrap_or(usize::MAX))
+        .copied()
+        .unwrap_or(key);
+    let y = window.top.saturating_add(extent_delta(extents, window.first, row));
+    (Some(Pivot { key, row, y }), rebased)
 }
 
 /// What a render built the rows from: worked out from the list's state and
@@ -146,6 +298,8 @@ struct Plan {
     /// `None`: it stays.
     followed: Option<Anchor>,
     window: Window,
+    pivot: Option<Pivot>,
+    rebased: bool,
     /// The keys of the window's rows, in order.
     keys: Vec<ElementKey>,
     /// The rows built outside the window, in order, and how many come before it.
@@ -155,9 +309,14 @@ struct Plan {
     focus: Option<(u64, ElementKey)>,
     /// The rows' extent and the end space, in units, over `rows` rows.
     total: u64,
+    /// Estimated extent before the window, in extent units.
+    head: u64,
+    /// Estimated extent of the rows after this window, in extent units.
+    tail: u64,
     /// The scroll request revision it was built against: a request made
     /// since (an effect that ran after the render) wins over its anchor.
     rev: u64,
+    shape: u64,
     /// What it pinned from that its own signals tell, not the version.
     read: Signalled,
 }
@@ -349,6 +508,8 @@ struct State {
     aligned: Option<Aligned>,
     alignment_overlay_insets: (f32, f32),
     window: Window,
+    windowed: bool,
+    coordinates: Option<Coordinates>,
     /// The keys of the window's rows and the rows pinned, as the last
     /// render built them: a check's copy shares them ([`Built::set`]).
     built: Rc<Built>,
@@ -561,6 +722,8 @@ impl crate::engine::Parts for State {
             aligned,
             alignment_overlay_insets,
             window,
+            windowed,
+            coordinates,
             built,
             viewport,
             top,
@@ -597,6 +760,7 @@ impl crate::engine::Parts for State {
         planned.map(|(_, plan)| plan).parts(out);
         // The engine's own: memory, a box each where it has drop glue.
         whole(extents, out);
+        whole(coordinates, out);
         whole(since_lent, out);
         whole(viewport_path, out);
         // Data: nothing to drop.
@@ -612,6 +776,7 @@ impl crate::engine::Parts for State {
             aligned,
             alignment_overlay_insets,
             window,
+            windowed,
             viewport,
             top,
             scroll,
@@ -665,6 +830,8 @@ impl crate::engine::ForkClone for State {
             aligned,
             alignment_overlay_insets,
             window,
+            windowed,
+            coordinates,
             built,
             viewport,
             top,
@@ -708,6 +875,8 @@ impl crate::engine::ForkClone for State {
             aligned: *aligned,
             alignment_overlay_insets: *alignment_overlay_insets,
             window: *window,
+            windowed: *windowed,
+            coordinates: coordinates.clone(),
             built: Rc::clone(built),
             viewport: *viewport,
             top: *top,
@@ -1142,13 +1311,25 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     let rows_end = ext.extent();
     let top = top_units_at(s, ext, anchor);
     let over = u64::from(units(s.prefetch.unwrap_or(vp_px)));
-    if let Some(w) = s
-        .alignment
-        .and_then(|a| a.extension.map(|(w, _)| w))
-        .or_else(|| s.aligned.filter(|a| a.rev == Some(s.requests)).map(|a| a.window))
-        && w.last <= len
+    if let Some((mut window, _)) = s.alignment.and_then(|a| a.extension)
+        && window.last <= len
     {
-        return w;
+        if s.windowed {
+            window.local = crate::convert::f64_to_f32(pixels(top.saturating_sub(ext.offset_of(window.first))));
+        }
+        return window;
+    }
+    if let Some(mut aligned) = s.aligned.filter(|a| a.rev == Some(s.requests))
+        && aligned.window.last <= len
+    {
+        if s.windowed {
+            // Alignment holds the measured part's offset from its row.
+            // Recover the viewport in whatever coordinate band is used
+            // after measuring or extending the window.
+            let relative = extent_delta(ext, aligned.window.first, anchor.row);
+            aligned.window.local = list_pixels(relative) + anchor.offset;
+        }
+        return aligned.window;
     }
     let open_margin = if s.alignment.is_some() {
         over.max(vp).saturating_add(u64::from(ext.estimate()))
@@ -1213,6 +1394,7 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
         first,
         last,
         local: crate::convert::f64_to_f32(pixels(top.saturating_sub(origin))),
+        top: 0,
     }
 }
 
@@ -1265,12 +1447,27 @@ fn row_of_child(first: u64, built: &Built, j: usize) -> Option<KeyedRow> {
 /// Find the visible row in the geometry the scroll offset was applied to.
 /// Restore height changes in the prefix while retaining the actual gaps
 /// and the sizes of rows being laid out for the first time.
-fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32) -> Option<Anchor> {
-    let mut previous_shift = 0.0;
+fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32, padding: f32) -> Option<Anchor> {
+    let mut previous_shift = if let Some(coords) = &s.coordinates {
+        let first = children.first()?.bounds.y;
+        let previous = padding + list_pixels(coords.pivot.at(&coords.extents, s.window.first));
+        if y < previous {
+            // A compositor scroll can reveal space before the old window.
+            // Keep the delta already absorbed by poke so the plan covers it.
+            return None;
+        }
+        previous - first
+    } else {
+        0.0
+    };
     let mut anchor = None;
     for (j, child) in children.iter().enumerate() {
         let row = s.window.first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX));
-        let height = child.bounds.height;
+        let height = if s.windowed {
+            list_pixels(i64::from(units(child.bounds.height)))
+        } else {
+            child.bounds.height
+        };
         let previous_height = s
             .extents
             .measured_height(row)
@@ -1330,10 +1527,11 @@ fn thumb_geometry(s: &State, local: f32, viewport: f32) -> Option<(f32, f32)> {
     (viewport > 0.0 && total > vp.saturating_add(32)).then(|| {
         let height = thumb_height(viewport, pixels(total));
         let room = total.saturating_sub(vp);
+        let local = i64::from(units(local)).saturating_sub(s.window.top);
         let top = s
             .extents
             .offset_of(s.window.first)
-            .saturating_add(u64::from(units(local)))
+            .saturating_add_signed(local)
             .min(room);
         let fraction = if room == 0 {
             0.0
@@ -1375,6 +1573,8 @@ impl ListState {
             aligned: None,
             alignment_overlay_insets: (0.0, 0.0),
             window: Window::default(),
+            windowed: false,
+            coordinates: None,
             built: Rc::default(),
             viewport: (0.0, 0.0),
             top: 0.0,
@@ -2440,7 +2640,31 @@ impl ListState {
     /// under the place shown, a window built again, a list held at its
     /// end are rebases, which a gesture and its fling go on through.
     fn moved(&self, kind: Move) {
-        self.place(self.compute(), kind);
+        let mut window = self.compute();
+        let placement = self.peek(|s| {
+            if !s.windowed {
+                return Some(window);
+            }
+            let coords = s.coordinates.as_ref()?;
+            // A nearby request can assign its new offset in the existing
+            // space before the source changes the window. A fresh space
+            // is assigned only once its plan has selected an origin.
+            if kind != Move::Jump || s.shape != coords.plan.shape {
+                return None;
+            }
+            window.top = coords.pivot.at(&s.extents, window.first);
+            let overlaps = window.first < coords.plan.window.last && window.last > coords.plan.window.first;
+            (overlaps && fits_list_band(window, &s.extents)).then_some(window)
+        });
+        if let Some(window) = placement.flatten() {
+            self.place(window, kind);
+        } else if kind == Move::Jump
+            && let Some(scroll) = self.peek(|s| s.scroll)
+        {
+            // The compositor must retire the old gesture even while the
+            // jump waits for the new window's coordinate band.
+            scroll.retire_motion();
+        }
         self.bump();
     }
 
@@ -2451,7 +2675,7 @@ impl ListState {
         let Some((end, scroll)) = self.read(|s| (wants_end(s), s.scroll)) else {
             return;
         };
-        let local = if end { f32::MAX } else { w.local };
+        let local = if end { f32::MAX } else { w.offset() };
         scroll.keep_at((0.0, local), kind);
     }
 
@@ -2490,7 +2714,8 @@ impl ListState {
         // not shown yet; the reader's scroll since it was asked is on top
         // of it already ([`Self::poke`], ADR-0032 I5: a jump is an
         // assignment, the reader's scroll after it adds to it).
-        let y = l.offset.1 + l.padding.top;
+        let target = crate::compositor::motion::px2(l.pos).1;
+        let y = target + l.padding.top;
         let measured = self.write(|s| {
             let (old_width, _) = s.viewport;
             s.viewport = (width, height);
@@ -2521,7 +2746,7 @@ impl ListState {
             if asked.is_none()
                 && !unpinned
                 && !s.aligned.is_some_and(|a| a.rev == Some(s.requests))
-                && let Some(anchor) = layout_anchor(s, children, y)
+                && let Some(anchor) = layout_anchor(s, children, y, l.padding.top)
             {
                 s.anchor = anchor;
             }
@@ -2534,20 +2759,30 @@ impl ListState {
             // heights keep themselves ([`ExtentTree::estimate`]). Every
             // laid-out row contributes, including pins outside the window.
             for (j, child) in l.children.iter().enumerate() {
-                let Some((row, _)) = row_of_child(w.first, &s.built, j) else {
-                    // The trailing end space is not a row.
-                    break;
+                let item = row_of_child(w.first, &s.built, j);
+                let Some(row) = (if !s.windowed || item.map(|(_, key)| key) == child.key {
+                    item.map(|(row, _)| row)
+                } else {
+                    child
+                        .key
+                        .and_then(|key| row_keyed(w.first, &s.built.keys, &s.built.pins, key))
+                }) else {
+                    continue;
                 };
                 let height = units(child.bounds.height);
                 if s.extents.set(row, height) {
                     note_measured(s, row, height);
                 }
             }
+            if let Some(coords) = &mut s.coordinates {
+                coords.extents = s.extents.clone();
+                s.window.top = coords.pivot.at(&s.extents, w.first);
+            }
             if unpinned {
                 return Measured::Unpinned;
             }
             Measured::Rows {
-                w,
+                w: s.window,
                 asked,
                 rows,
                 refocused: focus != held,
@@ -2587,10 +2822,11 @@ impl ListState {
             if at_end {
                 s.to_end = false;
             }
-            Settled {
-                next: compute_at(s, &s.extents, s.anchor, reach),
-                ..settled
+            let mut next = compute_at(s, &s.extents, s.anchor, reach);
+            if let Some(coords) = &s.coordinates {
+                next.top = coords.pivot.at(&s.extents, next.first);
             }
+            Settled { next, ..settled }
         }) else {
             return false;
         };
@@ -2608,12 +2844,26 @@ impl ListState {
         let placed = if wants_end {
             at_end
         } else {
-            (next.local - l.offset.1).abs() <= PLACED
+            (next.offset() - target).abs() <= PLACED
         };
+        if self.peek(|s| s.windowed) == Some(true) {
+            let rewindow = next.first != w.first || next.last != w.last;
+            let needs_origin = self.peek(|s| {
+                s.coordinates.is_some()
+                    && !fits_list_band(next, &s.extents)
+                    && next.top != rebased_top(&s.extents, next.first)
+            }) == Some(true);
+            if rewindow || needs_origin {
+                self.bump();
+                return true;
+            }
+        }
         if next.first != w.first || next.last != w.last || !placed {
             // The next render builds this window, put where it shows the
             // viewport.
-            self.write(|s| s.window = next);
+            if self.peek(|s| !s.windowed) == Some(true) {
+                self.write(|s| s.window = next);
+            }
             self.place(next, Move::Rebase);
             self.bump();
             return true;
@@ -2637,7 +2887,7 @@ impl ListState {
                     s.request = None;
                 }
                 let f = s.hook.clone()?;
-                let top = pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1);
+                let top = pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1) - f64::from(list_pixels(w.top));
                 let laid_out = l
                     .children
                     .iter()
@@ -2746,7 +2996,7 @@ impl ListState {
     fn plan(&self, rows: u64, key: &dyn Fn(u64) -> ElementKey) -> Plan {
         let followed = self.followed(rows, key);
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        let (window, total, focus_row, rev) = self
+        let (mut window, total, focus_row, rev, shape, ext, coordinates, anchor) = self
             .read(|s| {
                 // The heights as the data has them: rows added or removed at the end.
                 let resized = (s.extents.len() != rows).then(|| {
@@ -2756,63 +3006,96 @@ impl ListState {
                 });
                 let ext = resized.as_ref().unwrap_or(&s.extents);
                 let window = compute_at(s, ext, followed.unwrap_or(s.anchor), reach);
-                (window, total(s, ext), s.pins.focus_row(), s.requests)
+                (
+                    window,
+                    total(s, ext),
+                    s.pins.focus_row(),
+                    s.requests,
+                    s.shape,
+                    Some(ext.clone()),
+                    s.coordinates.clone(),
+                    followed.unwrap_or(s.anchor),
+                )
             })
             .unwrap_or_default();
         let keys: Vec<ElementKey> = (window.first..window.last).map(key).collect();
+        let (pivot, rebased) = ext.as_ref().map_or((None, false), |ext| {
+            window_pivot(coordinates.as_ref(), &mut window, ext, &keys, anchor)
+        });
         let focus = self.noted_focus(window, &keys).or(focus_row);
         let (focus, pins, read) = self.pins_for(focus, window, rows, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
+        let tail = ext
+            .as_ref()
+            .filter(|_| window.last < rows)
+            .map_or(0, |ext| total.saturating_sub(ext.offset_of(window.last)));
+        let head = ext.as_ref().map_or(0, |ext| ext.offset_of(window.first));
         Plan {
             rows,
             followed,
             window,
+            pivot,
+            rebased,
+            shape,
             keys,
             pins,
             pins_before,
             focus,
             total,
+            head,
+            tail,
             rev,
             read,
         }
     }
 
-    /// Apply the windowed control's current plan. Returns whether the
-    /// scroll offset moved, or `None` when those boxes have no live plan.
+    /// The typed column takes its plan at reconciliation, before laying
+    /// out the rows. A later hook can only use geometry from that plan.
     fn take(&self, built: &crate::scroll::Built) -> Option<bool> {
-        if !built.is::<windowed::Windowed>() {
-            return Some(false);
+        if built.is::<Windowed>() {
+            let took = self.peek(|s| s.planned.as_ref().is_some_and(|(n, _)| s.taken == Some(*n)))?;
+            return took.then_some(false);
         }
+        Some(false)
+    }
+
+    fn take_window(&self, pivot: Option<Pivot>) -> Option<()> {
         let (number, p) = self.peek(|s| s.planned.clone()).flatten()?;
-        if self.write(|s| s.taken.replace(number)) == Some(Some(number)) {
-            return Some(false);
+        let (taken, current) = self.peek(|s| (s.taken, s.requests == p.rev && s.shape == p.shape))?;
+        if taken == Some(number) {
+            return Some(());
         }
-        let scroll = self.scroll()?;
-        let was = scroll.offset();
+        // A row view can issue a newer request while the children mount.
+        if !current {
+            return None;
+        }
         self.sync_len(p.rows);
-        // A scroll asked for since the render (a later effect's) is newer
-        // than the anchor the plan followed: it wins, and the list renders
-        // again for it.
-        let current = self.read(|s| s.requests == p.rev).unwrap_or(false);
-        if let Some(a) = p.followed.filter(|_| current) {
-            // The reader's row moved to another index under them: the
-            // container goes where the plan put that row, and the anchor
-            // holds until the viewport shows it there (the hook reads no
-            // other row from a layout at the old offset).
-            self.write(|s| {
+        #[cfg(test)]
+        if p.rebased && !crate::engine::forking() {
+            REBASES.set(REBASES.get().saturating_add(1));
+        }
+        let kind = self.poke(|s| {
+            s.taken = Some(number);
+            if let Some(a) = p.followed {
                 s.anchor = a;
                 ask(s, None);
-            });
-            self.place(p.window, Move::Rebase);
-        } else if current && self.read(|s| s.request.is_some_and(|r| r.centred)) == Some(true) {
-            self.place(p.window, Move::Rebase);
-        }
-        self.write(|s| {
+            }
             s.window = p.window;
+            s.coordinates = pivot.map(|pivot| Coordinates {
+                pivot,
+                plan: Rc::clone(&p),
+                extents: s.extents.clone(),
+            });
             Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read);
             s.pins.adopt_focus_row(p.focus);
-        });
-        Some(scroll.offset() != was)
+            p.rebased || p.followed.is_some() || s.request.is_some() || wants_end(s)
+        })?;
+        if kind {
+            // Scroll requests already in the old coordinate band were
+            // assigned by moved(). Equal offsets do not cause a write.
+            self.place(p.window, Move::Rebase);
+        }
+        Some(())
     }
 
     /// Show the thumb, and hide it [`THUMB_SHOWN_MS`] after the last call:
@@ -2887,6 +3170,58 @@ impl ListState {
     }
 }
 
+impl Windowed {
+    pub(crate) fn outside_motion_units(&self) -> (i64, i64) {
+        let per_unit = crate::compositor::motion::PER_PX
+            .checked_div(i64::from(units(1.0)))
+            .unwrap_or(0);
+        let motion = |n| i64::try_from(n).unwrap_or(i64::MAX).saturating_mul(per_unit);
+        self.0
+            .peek(|s| s.planned.as_ref().map(|(_, p)| (motion(p.head), motion(p.tail))))
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn watch_plan(&self) {
+        if let Some(version) = self.0.peek(|s| s.version) {
+            version.with(|_| ());
+        }
+    }
+
+    /// Resolve a pivot against mounted, in-flow children before the
+    /// solver asks the column for its final layout.
+    pub(crate) fn layout_origin(
+        &self,
+        children: impl Iterator<Item = (usize, ElementKey)>,
+        detached: bool,
+    ) -> (usize, i64) {
+        let origin = self
+            .0
+            .peek(|s| {
+                let p = &s.planned.as_ref()?.1;
+                let pivot = p.pivot?;
+                let mut first = None;
+                for (index, key) in children {
+                    if key == pivot.key {
+                        return Some((index, pivot));
+                    }
+                    first = first.or(Some((index, key)));
+                }
+                // A panicking view is absent. Use a mounted key's position
+                // as described by the same plan.
+                let (index, key) = first?;
+                let row = row_keyed(p.window.first, &p.keys, &[], key)?;
+                let y = pivot.at(&s.extents, row);
+                Some((index, Pivot { key, row, y }))
+            })
+            .flatten();
+        if !detached {
+            self.0.take_window(origin.map(|(_, pivot)| pivot));
+        }
+        origin.map_or((0, 0), |(index, pivot)| (index, pivot.y))
+    }
+}
+
 fn planned_part(s: &State, part: PartAt) -> Option<(&Plan, KeyedRow)> {
     let plan = s.planned.as_ref()?.1.as_ref();
     let row = match part.child.checked_sub(plan.pins_before) {
@@ -2920,11 +3255,12 @@ impl ScrollOwner for ListState {
                 let missing = row.saturating_sub(ext.len()).saturating_mul(u64::from(ext.estimate()));
                 ext.offset_of(row.min(ext.len())).saturating_add(missing)
             };
-            let top = if top > 0.0 && pixels(at(plan.window.first)) + local > 0.5 {
-                top
-            } else {
-                0.0
-            };
+            let top =
+                if top > 0.0 && pixels(at(plan.window.first)) + local - f64::from(list_pixels(plan.window.top)) > 0.5 {
+                    top
+                } else {
+                    0.0
+                };
             let bottom =
                 if bottom > 0.0 && pixels(at(plan.rows).saturating_sub(at(plan.window.last))) + (max - local) > 0.5 {
                     bottom
@@ -3019,7 +3355,10 @@ impl ScrollOwner for ListState {
                     return None;
                 }
                 let local = crate::convert::f64_to_f32(part.scroll_at(y).0);
-                let window = Window { local, ..plan.window };
+                let window = Window {
+                    local: local - list_pixels(plan.window.top),
+                    ..plan.window
+                };
                 s.anchor = Anchor {
                     row,
                     key: Some(key),
@@ -3058,7 +3397,7 @@ impl ScrollOwner for ListState {
                         Window {
                             first: w.first.saturating_sub(more.0),
                             last: w.last.saturating_add(more.1).min(plan.rows),
-                            local: w.local,
+                            ..w
                         },
                         width,
                     )),
@@ -3225,6 +3564,82 @@ mod tests {
     use std::cell::Cell;
 
     const ROWS: u64 = 10_000_000;
+
+    #[test]
+    fn list_coords_plan_cannot_publish_a_pivot_after_a_request_or_disposal() {
+        let list = ListState::new(24.0);
+        list.sync_len(1_000);
+        let marker = Windowed(list);
+        let plan = list.plan(1_000, &|i| i);
+        let pivot = plan.pivot.expect("plan pivot");
+        LISTS.with_borrow(|lists| {
+            lists.write(list.0, |s| {
+                s.planned = Some((1, Rc::new(plan)));
+            })
+        });
+        list.scroll_to_row(500);
+        let _ = marker.layout_origin([(0, pivot.key)].into_iter(), false);
+        assert!(list.peek(|s| s.coordinates.is_none() && s.taken.is_none()).unwrap());
+        assert_eq!(list.anchor().row, 500);
+
+        list.dispose();
+        assert_eq!(marker.layout_origin([(0, pivot.key)].into_iter(), false), (0, 0));
+        assert!(list.take_window(Some(pivot)).is_none());
+    }
+
+    #[test]
+    fn list_coords_a_panicking_view_cannot_be_the_mounted_pivot() {
+        let list = ListState::new(24.0);
+        let mut s = Scenario::measuring(
+            move || {
+                virtual_each(
+                    &list,
+                    || 10_000,
+                    |i| i,
+                    |row| {
+                        assert_ne!(row.key(), 500, "row view panicked");
+                        div().height(24.0)
+                    },
+                )
+            },
+            96,
+            96,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        s.act("jump onto the panicking row", || list.scroll_to_row(500));
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()));
+        assert!(failed.is_err(), "the test pipeline reports the contained view panic");
+        let pivot = s
+            .read(|| list.peek(|s| s.coordinates.as_ref().map(|c| c.pivot)).flatten())
+            .expect("another mounted row is the pivot");
+        assert_ne!(pivot.key, 500);
+        s.act("scroll again after the fault", || list.scroll_to_row(8_000));
+        s.check_cold(true);
+        s.settle().unwrap();
+        assert_eq!(s.read(|| list.anchor().row), 8_000);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn list_coords_cold_plan_leaves_the_live_pivot_untouched() {
+        let list = ListState::new(24.0);
+        let mut s = Scenario::measuring(
+            move || virtual_each(&list, || 1_000, |i| i, |_| div().height(24.0)),
+            96,
+            96,
+            1.0,
+        )
+        .unwrap();
+        s.settle().unwrap();
+        s.act("interior", || list.scroll_to_row(500));
+        s.settle().unwrap();
+        let pivot = || list.peek(|s| s.coordinates.as_ref().map(|c| c.pivot)).flatten();
+        let live = s.read(pivot).expect("live pivot");
+        s.check_now();
+        assert_eq!(s.read(pivot), Some(live));
+    }
 
     fn list(state: &ListState) -> Element {
         div()

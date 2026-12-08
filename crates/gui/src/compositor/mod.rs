@@ -97,8 +97,7 @@ pub struct ScrollNode {
     pub instance: u64,
     /// The transform its children paint under: the scroll offset is its offset.
     pub content: u32,
-    /// The offset as laid out, within `0..=max`, as drawn: `Self::pos`
-    /// in pixels.
+    /// The committed offset as drawn, in pixels and within the built bounds.
     pub offset: (f32, f32),
     /// What the offset moved the children by, in whole device pixels and
     /// signed as paint applies it (ADR-0020).
@@ -107,8 +106,13 @@ pub struct ScrollNode {
     pub max: (f32, f32),
     /// The offset exactly ([`motion`]): what the compositor moves it from.
     pub(crate) pos: motion::Exact,
+    /// Smallest logical offset on each axis, which can be negative in list space.
+    pub(crate) start: motion::Exact,
     /// The largest offset exactly: [`Self::max`] on the grid.
     pub(crate) end: motion::Exact,
+    /// The vertical offsets that the current commit can draw without
+    /// exposing unbuilt list content. The input target can pass this edge.
+    pub(crate) built_y: Option<(i64, i64)>,
     /// Its offsets run from the right.
     pub rtl: bool,
     /// Bumped by each jump the program made (`crate::scroll::Move::Jump`):
@@ -127,6 +131,20 @@ pub struct ScrollNode {
     /// It is below the top modal layer: no wheel reaches it, a gesture
     /// latched to it before that layer opened included (the UI's rule).
     pub below_modal: bool,
+}
+
+impl ScrollNode {
+    pub(crate) fn range(&self) -> motion::Range {
+        motion::Range {
+            start: self.start,
+            end: self.end,
+        }
+    }
+}
+
+pub(crate) fn scroll_within_built(pos: motion::Exact, built_y: Option<(i64, i64)>) -> motion::Exact {
+    let y = built_y.map_or(pos.1, |(first, last)| pos.1.max(first).min(last));
+    (pos.0, y)
 }
 
 gui_api! {
@@ -1043,6 +1061,23 @@ impl Presented {
         self.scroll.get(i).map(|s| s.pos)
     }
 
+    /// The nearest scroller whose target was held at the built edge under a press.
+    pub(crate) fn held_scroll_at(&self, point: (f32, f32)) -> Option<(&ScrollNode, motion::Exact)> {
+        let hit = crate::clip::HitView::of(self, None).hit(point, |hit| !hit.below_modal)?;
+        let mut next = hit.scroller;
+        while let Some(i) = next {
+            let i = usize::try_from(i).ok()?;
+            let node = self.scrollers.get(i)?;
+            let pos = self.scroll.get(i)?.pos;
+            let drawn = scroll_within_built(pos, node.built_y);
+            if drawn != pos {
+                return Some((node, drawn));
+            }
+            next = node.parent;
+        }
+        None
+    }
+
     /// Tests: frame `frame`, shown from `present_at`, of a 64 px window
     /// whose one box that takes the pointer, node `key`, lies at `rect`
     /// (or none).
@@ -1515,7 +1550,7 @@ pub struct ShownScroll {
     pub key: NodeKey,
     /// With `key`, which container it is (its [`ScrollNode`]'s owner).
     pub(crate) owner: Option<crate::reactive::OwnerId>,
-    /// The logical offset before rounding pixels for drawing.
+    /// The logical target before the display clamp and device rounding.
     pub(crate) pos: motion::Exact,
     /// Scroll offset on both axes in the presented frame.
     pub offset: (f32, f32),
@@ -2189,7 +2224,7 @@ impl Compositor {
         };
         scroll::wheel_moves(
             self.scrolls.wheel_origin(now, stamp),
-            now.end,
+            now.range(),
             motion::units2((along, delta.1)),
         )
     }
@@ -2198,7 +2233,7 @@ impl Compositor {
     /// against its edge ([`scroll::wheel_takes`]).
     fn takes_wheel(node: &ScrollNode, delta: (f32, f32)) -> bool {
         let along = if node.rtl { -delta.0 } else { delta.0 };
-        scroll::wheel_takes(node.end, motion::units2((along, delta.1)))
+        scroll::wheel_takes(node.range(), motion::units2((along, delta.1)))
     }
 
     /// Where a wheel at `at` moving `delta` that starts a gesture goes, in
