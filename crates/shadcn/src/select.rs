@@ -557,6 +557,10 @@ fn popup_window<M: SelectModel>(
     .flex_shrink(1.0)
     .role(gui::Role::GenericContainer);
     let viewport = if position == SelectPosition::ItemAligned {
+        let depths = Rc::new(gui::engine::WorldCell::new(
+            "a select's scroll overlay depths",
+            (0.0, 0.0),
+        ));
         gui::column(|lay| {
             lay.fit(1.0, list);
             for up in [true, false] {
@@ -565,8 +569,23 @@ fn popup_window<M: SelectModel>(
                 } else {
                     Edge::End(Offset::ZERO)
                 };
+                let depths = Rc::clone(&depths);
                 let button = scroll_button(select, up)
                     .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
+                    .on_measured(move |bounds| {
+                        let (top, bottom) = depths.get();
+                        let next = if up {
+                            (bounds.height, bottom)
+                        } else {
+                            (top, bounds.height)
+                        };
+                        if next != (top, bottom) {
+                            depths.set(next);
+                            // Dormant buttons still lay out. During alignment the list
+                            // uses zero for an edge without scroll room.
+                            state.set_alignment_overlay_insets(next.0, next.1);
+                        }
+                    })
                     .dormant(move || {
                         if up {
                             !select.can_scroll().0
@@ -2035,7 +2054,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 708, LIST-ALIGN-EDGE"]
     fn item_aligned_select_scrolls_when_hovering_the_up_button() {
         let open = Signal::new(false);
         let mut scene = keyboard_select(SelectPosition::ItemAligned, open);
@@ -2050,7 +2068,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 700, LIST-ALIGN-EDGE"]
     fn item_aligned_select_keeps_the_anchor_clear_of_the_top_scroll_overlay() {
         let scene = item_aligned_opening(9000, false, false, 1.0, 0.0);
         let item = aligned_option_bounds(&scene, 9000);
@@ -2059,6 +2076,40 @@ mod tests {
             item.y >= up.y + up.height,
             "anchor {item:?} under scroll overlay {up:?}"
         );
+    }
+
+    #[test]
+    fn item_aligned_select_keeps_the_anchor_clear_of_the_bottom_scroll_overlay() {
+        let scene = item_aligned_opening(9000, false, false, 1.0, 324.0);
+        let item = aligned_option_bounds(&scene, 9000);
+        let viewport = visible_select_bounds(&scene, "select-viewport");
+        let down = scene
+            .last()
+            .nodes
+            .iter()
+            .rfind(|n| n.name == Some("select-scroll-button") && !n.look.invisible)
+            .expect("visible down button")
+            .bounds(gui::inspect::OUTSIDE);
+        assert_eq!(down.bottom(), viewport.bottom());
+        assert!(item.bottom() <= down.y, "anchor {item:?} under scroll overlay {down:?}");
+    }
+
+    #[test]
+    #[ignore = "issue 720"]
+    fn item_aligned_select_clears_the_resized_overlay_on_opening() {
+        let open = Signal::new(false);
+        let icon_size = Signal::new(16.0);
+        let mut scene = item_aligned_scene(9000, false, false, 1.0, 0.0, open, Some(icon_size));
+        scene.settle().expect("closed");
+        scene.act("resize the icon and open", || {
+            icon_size.set(44.0);
+            open.set(true);
+        });
+        scene.frame("first open frame").expect("placed");
+        let item = aligned_option_bounds(&scene, 9000);
+        let up = visible_select_bounds(&scene, "select-scroll-button");
+        assert_eq!(up.height, 52.0);
+        assert!(item.y >= up.bottom(), "anchor {item:?} under scroll overlay {up:?}");
     }
 
     fn visible_select_bounds(scene: &Scenario, name: &str) -> gui::Bounds {
@@ -2096,6 +2147,23 @@ mod tests {
     }
 
     fn item_aligned_opening(row: usize, grouped: bool, mixed: bool, scale: f32, top: f32) -> Scenario {
+        let open = Signal::new(false);
+        let mut scene = item_aligned_scene(row, grouped, mixed, scale, top, open, None);
+        scene.settle().expect("closed");
+        scene.act("open", || open.set(true));
+        scene.frame("first open frame").expect("placed");
+        scene
+    }
+
+    fn item_aligned_scene(
+        row: usize,
+        grouped: bool,
+        mixed: bool,
+        scale: f32,
+        top: f32,
+        open: Signal<bool>,
+        icon_size: Option<Signal<f32>>,
+    ) -> Scenario {
         fn options<'s>(c: ContentCx<'s, Option<String>>, slots: &mut SelectSlots<'_, 's, Option<String>>, mixed: bool) {
             for i in 0..10_000 {
                 let mut item = c.item(format!("v{i}"), format!("Option {i}"));
@@ -2111,8 +2179,7 @@ mod tests {
             }
         }
 
-        let open = Signal::new(false);
-        let mut scene = Scenario::measuring(
+        Scenario::measuring(
             move || {
                 let selected = Bind::default_value(Some(format!("v{row}")));
                 div()
@@ -2130,6 +2197,7 @@ mod tests {
                                     }
                                 })
                                 .position(SelectPosition::ItemAligned)
+                                .when_some(icon_size, |content, size| content.icon_size(size))
                                 .finish(),
                             ]
                         })
@@ -2142,10 +2210,6 @@ mod tests {
             360,
             scale,
         )
-        .expect("select");
-        scene.settle().expect("closed");
-        scene.act("open", || open.set(true));
-        scene.frame("first open frame").expect("placed");
-        scene
+        .expect("select")
     }
 }
