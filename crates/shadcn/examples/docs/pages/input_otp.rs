@@ -168,3 +168,29 @@ pub fn script(s: &mut Shot) -> Result<(), ScenarioError> {
     s.frame("form invalid")?;
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn intrinsic_flags_otp_form_matches_chrome_width() -> Result<(), ScenarioError> {
+    let mut scene = Shot::measuring(
+        || {
+            let lifted = crate::docs::lift::lift(render());
+            let form = lifted
+                .demos
+                .into_iter()
+                .find(|(name, _)| *name == "InputOTPFormDemo.vue")
+                .expect("OTP form demo")
+                .1;
+            crate::gallery_canvas().child(form)
+        },
+        1280,
+        900,
+        2.0,
+    )?;
+    for design in [shadcn::design::MIRA, shadcn::design::NOVA] {
+        scene.act("change OTP form style", || shadcn::use_design().set(design));
+        scene.settle()?;
+        assert_eq!(super::form::verdict_bounds(&scene, "card")?.width, 352.0);
+    }
+    Ok(())
+}

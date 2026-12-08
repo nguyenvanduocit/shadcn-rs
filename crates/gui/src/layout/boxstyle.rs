@@ -97,6 +97,8 @@ gui_api! {
     pub struct BoxStyle {
         /// Algorithm used to arrange children of this box.
         pub display: ts::Display,
+        /// Whether content contributes zero to intrinsic widths.
+        pub(crate) width_ignores_content: bool,
         /// Inline reading direction inherited for layout.
         pub direction: ts::Direction,
         /// Whether the node participates in normal flow.
@@ -203,6 +205,10 @@ impl NodeStyle for BoxStyle {
 
     fn display(&self) -> ts::Display {
         self.display
+    }
+
+    fn width_ignores_content(&self) -> bool {
+        self.width_ignores_content
     }
 
     fn reads_parent(&self) -> Size<bool> {

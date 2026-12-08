@@ -94,6 +94,10 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     fn view(&self) -> Self::Ref<'_>;
     /// Which algorithm lays its children out.
     fn display(&self) -> Display;
+    /// Whether an intrinsic width treats this node's content as empty.
+    fn width_ignores_content(&self) -> bool {
+        false
+    }
     /// Which axes of its parent's size its own percentages read.
     fn reads_parent(&self) -> Size<bool>;
     /// Whether, as a container, it aligns its children on their baselines,
@@ -229,10 +233,9 @@ pub struct MeasureReads {
     /// Its width reads the height it is given, known or available (an
     /// image keeps its ratio).
     pub width_reads_height: bool,
-    /// Its whole answer is a function of the width it is given alone: the
-    /// known width, else the available one, the two read alike. The leaf
-    /// then measures once per width (a size probe at a width and the final
-    /// layout at it ask the same), [`cache::NodeCache::measured`].
+    /// Its whole answer is a function of width. The leaf measures once
+    /// per width, with a distinct key for known widths if it
+    /// [`reads them differently`](Measure::reads_known_width).
     pub width_alone: bool,
 }
 
@@ -250,9 +253,7 @@ impl MeasureReads {
         width_reads_height: false,
         width_alone: false,
     };
-    /// Text: it breaks lines in the width it is given, and that is all. A
-    /// known width and a definite available one are the same to it, and it
-    /// reads no height at all, known or available.
+    /// Text: it breaks lines in the width it is given and reads no height.
     pub const TEXT: Self = Self {
         available_height: false,
         width_reads_height: false,
@@ -294,6 +295,11 @@ pub trait Measure: Send {
     /// A replaced element (an image): a size its aspect ratio decides is
     /// not made larger by its content.
     fn replaced(&self) -> bool {
+        false
+    }
+
+    /// Whether a known width and the same available width can measure differently.
+    fn reads_known_width(&self) -> bool {
         false
     }
 
@@ -1012,13 +1018,22 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// max-content), and a width it is asked alone is the same at any
     /// height unless its width reads one. Whether a known size is definite
     /// it does not read. So the CSS intrinsic probes that differ only there
-    /// are one question, answered once. Any other node: `input` itself.
+    /// are one question, answered once. Inline containment gives every
+    /// content-based width question the same width before either path.
     #[inline(always)]
-    fn asked(&self, input: LayoutInput) -> LayoutInput {
-        if self.typed.is_none() || self.children.is_empty() || self.style.display() == Display::None {
-            return input;
+    fn asked(&self, mut input: LayoutInput) -> LayoutInput {
+        if input.known_dimensions.width.is_none()
+            && self.style.width_ignores_content()
+            && self.style.display() != Display::None
+        {
+            input.known_dimensions.width = Some(sizing::width_without_content(&self.style.view(), &input, S::calc));
+            input.known_dimensions_are_definite.width = true;
         }
-        self.asked_typed(input)
+        if self.typed.is_some() && !self.children.is_empty() && self.style.display() != Display::None {
+            self.asked_typed(input)
+        } else {
+            input
+        }
     }
 
     /// [`Node::asked`] for a typed container.
@@ -2076,13 +2091,14 @@ fn run<S: NodeStyle, L: Measure>(
                 |known, available| match leaf {
                     Some(leaf) => {
                         let width = known.width.map_or(available.width, AvailableSpace::Definite);
-                        if alone && let Some(m) = cache.measured(width) {
+                        let exact = known.width.is_some() && leaf.reads_known_width();
+                        if alone && let Some(m) = cache.measured(width, exact) {
                             return m;
                         }
                         stats.measures = stats.measures.saturating_add(1);
                         let m = leaf.measure(cx, known, available);
                         if alone {
-                            cache.keep_measured(width, m);
+                            cache.keep_measured(width, exact, m);
                         }
                         m
                     }
@@ -2236,6 +2252,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let width = |i: &LayoutInput| (i.known_dimensions.width.is_none()).then_some(i.available_space.width);
         if !c.children.is_empty()
             || !leaf.reads().width_alone
+            || c.style.width_ignores_content()
             || c.style.display() == Display::None
             || sizing::ratio_of(&style).is_some()
             || width(max) != Some(AvailableSpace::MaxContent)
@@ -2246,15 +2263,15 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let reads = c.reads();
         if c.cache.has(max, reads)
             || c.cache.has(min, reads)
-            || c.cache.measured(AvailableSpace::MaxContent).is_some()
-            || c.cache.measured(AvailableSpace::MinContent).is_some()
+            || c.cache.measured(AvailableSpace::MaxContent, false).is_some()
+            || c.cache.measured(AvailableSpace::MinContent, false).is_some()
         {
             return;
         }
         let ([a, b], passes) = leaf.measure_pair(cx, max.known_dimensions, max.available_space, min.available_space);
         stats.measures = stats.measures.saturating_add(passes);
-        c.cache.keep_measured(AvailableSpace::MaxContent, a);
-        c.cache.keep_measured(AvailableSpace::MinContent, b);
+        c.cache.keep_measured(AvailableSpace::MaxContent, false, a);
+        c.cache.keep_measured(AvailableSpace::MinContent, false, b);
     }
 
     fn child_layout(&mut self, id: NodeId, input: LayoutInput, block: Option<&mut BlockContext<'_>>) -> LayoutOutput {
@@ -2300,7 +2317,8 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let Some(c) = self.node.children.get_mut(i) else {
             return LayoutOutput::HIDDEN;
         };
-        let input = c.asked(input);
+        let parent_input = input;
+        let input = c.asked(parent_input);
         // A CSS parent's min-content question to a typed child (ADR-0027,
         // "The bridge"): counted apart.
         #[cfg(any(test, debug_assertions))]
@@ -2317,6 +2335,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         // its size.
         let fixed = input.run_mode == RunMode::PerformLayout
             && input.known_dimensions.width.is_some()
+            && (parent_input.known_dimensions.width.is_some() || !c.style.width_ignores_content())
             && input.known_dimensions.height.is_some()
             && !input.vertical_margins_are_collapsible.start
             && !input.vertical_margins_are_collapsible.end
@@ -2324,7 +2343,9 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             && !c.style.baseline();
         c.parent_use.record(fixed);
         if input.run_mode == RunMode::PerformLayout {
-            c.input = Some(input);
+            // A width supplied by containment is still an answer the
+            // parent depends on, so it cannot make a relayout boundary.
+            c.input = Some(if fixed { input } else { parent_input });
             c.placed_in = run;
         }
         // Whether the child's cache was just found not to hold the answer

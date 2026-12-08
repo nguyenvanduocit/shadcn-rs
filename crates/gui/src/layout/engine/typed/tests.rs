@@ -8,7 +8,7 @@
     reason = "a seeded test: small numbers"
 )]
 
-use taffy::prelude::{auto, length, percent};
+use taffy::prelude::{TaffyMaxContent, auto, length, percent};
 use taffy::{
     AvailableSpace, BoxSizing, LayoutInput, LengthPercentage, Line, Rect, RequestedAxis, RunMode, Size, SizingMode,
 };
@@ -17,6 +17,163 @@ use super::frame;
 use crate::layout::engine::{Measure, Measured, Node, NodeStyle};
 
 type Style = taffy::Style<String>;
+
+fn intrinsic_width_query() -> LayoutInput {
+    LayoutInput {
+        run_mode: RunMode::ComputeSize,
+        sizing_mode: SizingMode::ContentSize,
+        axis: RequestedAxis::Horizontal,
+        known_dimensions: Size::NONE,
+        known_dimensions_are_definite: Size {
+            width: true,
+            height: true,
+        },
+        parent_size: Size::NONE,
+        available_space: Size::MAX_CONTENT,
+        vertical_margins_are_collapsible: Line::FALSE,
+    }
+}
+
+#[test]
+fn intrinsic_flags_normalize_before_typed_limits() {
+    use crate::layout::BoxStyle;
+    use crate::layout::boxstyle::Len;
+
+    let mut style = BoxStyle {
+        width_ignores_content: true,
+        ..BoxStyle::default()
+    };
+    style.size.width = Len::Px(90.0);
+    style.min_size.width = Len::Px(20.0);
+    style.padding.left = 6.0;
+    style.padding.right = 4.0;
+    let node = Node::row(style, |row| {
+        row.hug(Node::new(BoxStyle::default(), Some(Fixed)));
+    });
+    let mut input = intrinsic_width_query();
+    assert_eq!(node.asked(input).known_dimensions.width, Some(10.0));
+    input.sizing_mode = SizingMode::InherentSize;
+    assert_eq!(node.asked(input).known_dimensions.width, Some(90.0));
+}
+
+#[test]
+fn intrinsic_flags_resolve_ratio_transfers_and_leave_hidden_boxes_alone() {
+    use crate::layout::{BoxStyle, boxstyle::Len};
+
+    let mut node = Node::<_, Fixed>::new(
+        BoxStyle {
+            aspect_ratio: Some(2.0),
+            width_ignores_content: true,
+            ..BoxStyle::default()
+        },
+        None,
+    );
+    let mut input = intrinsic_width_query();
+    input.known_dimensions.height = Some(50.0);
+    assert_eq!(node.asked(input).known_dimensions.width, Some(100.0));
+
+    input.sizing_mode = SizingMode::InherentSize;
+    input.known_dimensions.height = None;
+    node.style.size.height = Len::Px(50.0);
+    assert_eq!(node.asked(input).known_dimensions.width, Some(100.0));
+
+    node.style.size.height = Len::Auto;
+    node.style.min_size.height = Len::Px(20.0);
+    node.style.min_size.width = Len::Px(10.0);
+    assert_eq!(node.asked(input).known_dimensions.width, Some(40.0));
+    node.style.max_size.width = Len::Px(30.0);
+    assert_eq!(node.asked(input).known_dimensions.width, Some(30.0));
+
+    node.style.display = taffy::Display::None;
+    assert_eq!(node.asked(input), input);
+}
+
+#[test]
+fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
+    use super::super::{Schedule, Stats, View};
+    use crate::layout::BoxStyle;
+    use crate::text::TextSystem;
+
+    let leaf = Node::new(
+        BoxStyle {
+            width_ignores_content: true,
+            ..BoxStyle::default()
+        },
+        Some(rounding_leaf()),
+    );
+    let mut parent = Node::new(BoxStyle::default(), None);
+    parent.children.push(leaf);
+    let max = intrinsic_width_query();
+    let min = LayoutInput {
+        available_space: Size {
+            width: AvailableSpace::MinContent,
+            ..max.available_space
+        },
+        ..max
+    };
+    let mut stats = Stats::default();
+    let mut text = TextSystem::new();
+    let mut view = View {
+        node: &mut parent,
+        cx: &mut text,
+        schedule: Schedule::default(),
+        stats: &mut stats,
+        placing_root: false,
+    };
+    view.prime_pair(0, &max, &min);
+    assert_eq!(view.stats.measures, 0);
+    view.node
+        .children
+        .first_mut()
+        .expect("marked leaf")
+        .style
+        .width_ignores_content = false;
+    view.prime_pair(0, &max, &min);
+    assert_eq!(view.stats.measures, 1);
+}
+
+fn rounding_leaf() -> crate::layout::Leaf {
+    use crate::Color;
+    use crate::layout::Leaf;
+    use crate::style::ResolvedText;
+
+    Leaf::Text {
+        content: "Invalid".into(),
+        text: ResolvedText {
+            tracking: 0.013,
+            nowrap: true,
+            ..ResolvedText::root(Color::BLACK)
+        },
+        runs: [].into(),
+        objects: Vec::new(),
+        width_rounds_up: true,
+    }
+}
+
+#[test]
+fn intrinsic_flags_distinguish_known_and_available_widths_in_the_leaf_cache() {
+    use super::super::{Schedule, Stats, compute};
+    use crate::layout::BoxStyle;
+    use crate::text::TextSystem;
+
+    let leaf = rounding_leaf();
+    let mut text = TextSystem::new();
+    let mut input = intrinsic_width_query();
+    input.available_space.width = AvailableSpace::Definite(100.0);
+    let expected = leaf.measure(&mut text, Size::NONE, input.available_space).size.width;
+    let mut node = Node::new(BoxStyle::default(), Some(leaf));
+    let schedule = Schedule::default();
+    let mut stats = Stats::default();
+    let mut layout = |input| {
+        compute(&mut node, input, None, &mut text, schedule, &mut stats)
+            .size
+            .width
+    };
+    let mut known = input;
+    known.known_dimensions.width = Some(100.0);
+    assert_eq!(layout(known), 100.0);
+    assert_eq!(layout(input), expected);
+}
 
 #[derive(Debug)]
 struct Fixed;

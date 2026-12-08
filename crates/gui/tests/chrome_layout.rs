@@ -756,6 +756,7 @@ fn engine_tree(r: &Read, enclosing: &ResolvedText, parent_block: bool) -> Engine
     }
     let leaf = r.text.as_ref().map(|t| {
         Leaf::Text {
+            width_rounds_up: false,
             content: std::sync::Arc::from(t.as_str()),
             text: resolved.clone(),
             runs: std::sync::Arc::from(Vec::<gui::text::Run>::new()),

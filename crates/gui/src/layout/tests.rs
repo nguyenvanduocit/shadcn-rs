@@ -812,6 +812,138 @@ fn widths<const N: usize>(tree: &mut LayoutTree, root: &Element, names: [&str; N
     names.map(|n| find(f, n).bounds.width)
 }
 
+#[test]
+fn intrinsic_flags_invalidate_the_warm_ancestors() {
+    let mut tree = LayoutTree::new();
+    for mark in [false, true, false] {
+        let label = text("Invalid").tracking(0.013).named("label");
+        let label = if mark { label.width_rounds_up() } else { label };
+        let header = div().padding_x(3.0).child(div().width(210.0));
+        let header = if mark { header.width_ignores_content() } else { header };
+        let element = div()
+            .child(div().named("select").width(Length::FitContent).child(label))
+            .child(
+                div()
+                    .named("card")
+                    .width(Length::FitContent)
+                    .display(Display::Flex)
+                    .flex_direction(FlexDirection::Column)
+                    .child(header)
+                    .child(div().width(120.0)),
+            )
+            .into_element();
+        let warm = widths(&mut tree, &element, ["select", "card"]);
+        let cold = widths(&mut LayoutTree::new(), &element, ["select", "card"]);
+        assert_eq!(warm, cold, "mark {mark}");
+        assert_eq!(warm[1], if mark { 120.0 } else { 216.0 });
+        if mark {
+            assert_eq!(warm[0], warm[0].ceil());
+        } else {
+            assert_ne!(warm[0], warm[0].ceil());
+        }
+    }
+}
+
+#[test]
+fn intrinsic_flags_keep_block_stretch_and_typed_fill() {
+    let child = || {
+        div()
+            .width_ignores_content()
+            .padding_x(5.0)
+            .child(div().width(pct(100.0)).height(30.0).named("inside"))
+    };
+    for root in [
+        div().width(110.0).child(child().named("contained")),
+        crate::column(|lay| {
+            lay.fill(1.0, child().named("contained"));
+        })
+        .width(110.0)
+        .height(90.0),
+    ] {
+        let frame = frame(div().child(root));
+        assert_eq!(find(&frame, "contained").bounds.width, 110.0);
+        assert_eq!(find(&frame, "inside").bounds.width, 100.0);
+        assert_eq!(find(&frame, "inside").bounds.height, 30.0);
+    }
+    for root in [
+        div().width(Length::FitContent).child(child().child(div().width(90.0))),
+        crate::row(|lay| {
+            lay.hug(child().child(div().width(90.0)));
+        })
+        .width(Length::FitContent),
+    ] {
+        let frame = frame(div().child(root.named("fit")));
+        assert_eq!(find(&frame, "fit").bounds.width, 10.0);
+    }
+}
+
+#[test]
+fn intrinsic_flags_apply_to_atomic_inlines() {
+    let paragraph = text(" ")
+        .child(
+            div()
+                .width_ignores_content()
+                .padding_x(5.0)
+                .border(2.0)
+                .named("contained")
+                .child(div().width(90.0).height(12.0)),
+        )
+        .width(Length::FitContent);
+    let frame = frame(div().child(paragraph));
+    let bounds = find(&frame, "contained").bounds;
+    assert_eq!((bounds.width, bounds.height), (14.0, 16.0));
+}
+
+#[test]
+fn intrinsic_flags_keep_the_width_transferred_from_a_definite_height() -> Result<(), crate::ScenarioError> {
+    let mut scene = crate::Scenario::measuring(
+        || {
+            div().child(
+                text(" ").child(
+                    div()
+                        .named("contained")
+                        .width_ignores_content()
+                        .height(20.0)
+                        .aspect_ratio(2.0)
+                        .child(div().width(120.0)),
+                ),
+            )
+        },
+        400,
+        120,
+        1.0,
+    )?;
+    scene.settle()?;
+    assert_eq!(find(scene.last(), "contained").bounds.width, 40.0);
+    Ok(())
+}
+
+#[test]
+fn intrinsic_flags_keep_width_constraints_transferred_from_height_limits() -> Result<(), crate::ScenarioError> {
+    let mut scene = crate::Scenario::measuring(
+        || {
+            div().child(
+                text(" ").child(
+                    div()
+                        .named("contained")
+                        .display(Display::Flex)
+                        .width_ignores_content()
+                        .min_height(20.0)
+                        .max_height(20.0)
+                        .aspect_ratio(2.0)
+                        .child(div().width(120.0)),
+                ),
+            )
+        },
+        400,
+        120,
+        1.0,
+    )?;
+    scene.settle()?;
+    assert_eq!(find(scene.last(), "contained").bounds.width, 40.0);
+    Ok(())
+}
+
 /// Two nodes, one bound setter: one width closure cloned onto both.
 fn twins(w: crate::reactive::Signal<f32>) -> Element {
     let bound = div().height(10.0).width(move || w.get());
@@ -1415,6 +1547,7 @@ impl Rng {
 struct Spec {
     case: Option<crate::style::TextCase>,
     look: u8,
+    width_ignores_content: bool,
     key: Option<u64>,
     text: Option<String>,
     kids: Vec<Spec>,
@@ -1435,6 +1568,7 @@ fn spec(r: &mut Rng, depth: usize) -> Spec {
         let inline = if depth > 0 && r.below(3) == 0 { r.below(3) } else { 0 };
         return Spec {
             case: None,
+            width_ignores_content: false,
             look: u8::try_from(r.below(8)).unwrap(),
             key: None,
             text: Some(words(r)),
@@ -1443,6 +1577,7 @@ fn spec(r: &mut Rng, depth: usize) -> Spec {
     }
     Spec {
         case: None,
+        width_ignores_content: false,
         look: u8::try_from(r.below(64)).unwrap(),
         key: (r.below(3) == 0).then(|| r.next() % 5),
         text: None,
@@ -1452,19 +1587,24 @@ fn spec(r: &mut Rng, depth: usize) -> Spec {
 
 /// Siblings' keys are unique (a repeated key is the caller's error).
 fn element(s: &Spec) -> Element {
-    built(s, true)
+    built(s, true, false)
 }
 
-fn built(s: &Spec, keyed: bool) -> Element {
+fn built(s: &Spec, keyed: bool, emptied: bool) -> Element {
     let mut content = crate::style::ContentStyle::default();
     content.text.case = s.case;
     if let Some(t) = &s.text {
         let mut seen = HashSet::new();
         let p = s.kids.iter().fold(text(t.clone()), |p, k| {
-            p.child(built(k, k.key.is_none_or(|key| seen.insert(key))))
+            p.child(built(k, k.key.is_none_or(|key| seen.insert(key)), emptied))
                 .span(" and more")
         });
-        let d = div().provide_content(content).child(p);
+        let d = div().provide_content(content);
+        let d = if s.width_ignores_content {
+            if emptied { d } else { d.width_ignores_content().child(p) }
+        } else {
+            d.child(p)
+        };
         return match s.look % 4 {
             0 => d.width(50.0),
             1 => d.flex(Flex::grow(1.0)),
@@ -1504,12 +1644,18 @@ fn built(s: &Spec, keyed: bool) -> Element {
     if let (Some(k), true) = (s.key, keyed) {
         d = d.key(k);
     }
+    if s.width_ignores_content {
+        if emptied {
+            return d.provide_content(content).into_element();
+        }
+        d = d.width_ignores_content();
+    }
     let mut seen = HashSet::new();
     d.provide_content(content)
         .children(
             s.kids
                 .iter()
-                .map(|k| built(k, k.key.is_none_or(|key| seen.insert(key)))),
+                .map(|k| built(k, k.key.is_none_or(|key| seen.insert(key)), emptied)),
         )
         .into_element()
 }
@@ -1546,8 +1692,100 @@ fn mutate(s: &mut Spec, r: &mut Rng) {
             s.kids.swap(0, last);
         }
         5 if s.text.is_none() => s.key = (r.below(2) == 0).then(|| r.next() % 5),
+        6 => s.width_ignores_content = !s.width_ignores_content,
         _ => s.kids.reverse(),
     }
+}
+
+fn intrinsic_widths(element: Element, text: &mut TextSystem) -> [f32; 2] {
+    use taffy::{AvailableSpace, Size};
+
+    let mut tree = LayoutTree::new();
+    lay(
+        &mut tree,
+        &div().child(element).into_element(),
+        &mut Motion::default(),
+        text,
+    );
+    // The wrapper keeps the fixture's own style away from viewport overrides.
+    let mut node = tree.root.take().expect("viewport").children.remove(0);
+    [AvailableSpace::MinContent, AvailableSpace::MaxContent].map(|width| {
+        node.compute_root(
+            Size {
+                width,
+                height: AvailableSpace::MaxContent,
+            },
+            text,
+            Schedule::default(),
+        );
+        node.layout().size.width
+    })
+}
+
+#[test]
+fn intrinsic_flags_emptied_twin_detects_a_missing_containment_rule() {
+    let root = |marked, full| {
+        let header = div().padding_x(5.0);
+        let header = if full {
+            header.child(text("A wide title that wraps"))
+        } else {
+            header
+        };
+        let header = if marked { header.width_ignores_content() } else { header };
+        div()
+            .display(Display::Flex)
+            .child(header)
+            .child(div().width(12.0))
+            .into_element()
+    };
+    let mut text = TextSystem::new();
+    let expected = intrinsic_widths(root(false, false), &mut text);
+    assert_ne!(intrinsic_widths(root(false, true), &mut text), expected);
+    assert_eq!(intrinsic_widths(root(true, true), &mut text), expected);
+}
+
+fn check_intrinsic_twins(spec: &Spec, text: &mut TextSystem, seed: u64, step: usize) -> bool {
+    // The layout tree omits display:none children entirely.
+    if spec.text.is_none() && spec.look >= 60 {
+        return false;
+    }
+    let mut marked = spec.width_ignores_content;
+    for child in &spec.kids {
+        marked |= check_intrinsic_twins(child, text, seed, step);
+    }
+    if marked {
+        // This generator has no ratio or column-wrap ancestor, so widths
+        // depend only on inline contributions. The twin has no marks.
+        assert_eq!(
+            intrinsic_widths(element(spec), text),
+            intrinsic_widths(built(spec, true, true), text),
+            "emptied twin at seed {seed} step {step}: {spec:#?}",
+        );
+    }
+    marked
+}
+
+fn check_intrinsic_ratio_twins(content: Element, text_system: &mut TextSystem, seed: u64, step: usize) {
+    // A paragraph asks an atomic inline for width without assigning it a
+    // height. A flex column could give the two twins different post-flex
+    // heights, which would legitimately transfer into different widths.
+    let box_style = div().display(Display::Flex).padding_x(5.0).aspect_ratio(2.0);
+    let empty = match step % 3 {
+        0 => box_style.height(20.0),
+        1 => box_style.min_height(20.0).max_height(20.0),
+        _ => box_style,
+    };
+    let full = empty
+        .clone()
+        .width_ignores_content()
+        .child(div().width(120.0))
+        .child(content);
+    let paragraph = |child| text(" ").child(child).into_element();
+    assert_eq!(
+        intrinsic_widths(paragraph(full), text_system),
+        intrinsic_widths(paragraph(empty), text_system),
+        "ratio emptied twin at seed {seed} step {step}",
+    );
 }
 
 fn check(seed: u64, schedule: Schedule) {
@@ -1580,6 +1818,8 @@ fn check(seed: u64, schedule: Schedule) {
             d.is_empty() && warm.nodes.len() == cold.nodes.len(),
             "seed {seed} step {step}: the retained tree differs from a cold layout:\n{d}\n{s:#?}"
         );
+        check_intrinsic_twins(&s, &mut cold_text, seed, step);
+        check_intrinsic_ratio_twins(element(&s), &mut cold_text, seed, step);
         mutate(&mut s, &mut r);
     }
 }
@@ -2519,6 +2759,7 @@ mod asks {
 
     fn text_leaf(content: &str, t: ResolvedText, runs: Vec<Run>) -> Leaf {
         Leaf::Text {
+            width_rounds_up: false,
             content: content.into(),
             text: t,
             runs: runs.into(),
@@ -2532,6 +2773,82 @@ mod asks {
             text: plain(),
             multiline,
         }
+    }
+
+    #[test]
+    fn intrinsic_flags_round_only_shaped_answers_in_both_paths() {
+        use super::engine::Measure;
+        use crate::style::FontFamily;
+        use taffy::prelude::{TaffyMaxContent, TaffyMinContent};
+
+        let mut rng = Rng(261);
+        let mut text = TextSystem::new();
+        let max = Size::MAX_CONTENT;
+        let min = Size::MIN_CONTENT;
+        let mut pair_caught_missing_ceil = false;
+        let mut inline_caught_missing_ceil = false;
+        for _ in 0..64 {
+            let settings = ResolvedText {
+                family: [FontFamily::INTER, FontFamily::GEIST_MONO][rng.below(2)],
+                tracking: [0.0, 0.013, -0.019][rng.below(3)],
+                nowrap: true,
+                ..plain()
+            };
+            let content = words(&mut rng);
+            let unmarked = text_leaf(&content, settings, Vec::new());
+            let mut marked = unmarked.clone();
+            if let Leaf::Text { width_rounds_up, .. } = &mut marked {
+                *width_rounds_up = true;
+            }
+            let rounds = |unmarked: super::engine::Measured, marked: super::engine::Measured| {
+                marked.size.width == unmarked.size.width.ceil()
+                    && marked.size.height == unmarked.size.height
+                    && marked.baselines == unmarked.baselines
+            };
+            let (a, _) = unmarked.measure_pair(&mut text, Size::NONE, max, min);
+            let (b, _) = marked.measure_pair(&mut text, Size::NONE, max, min);
+            for (a, b) in a.into_iter().zip(b) {
+                assert!(rounds(a, b), "paired measurement of {content}: {a:?} -> {b:?}");
+                pair_caught_missing_ceil |= !rounds(a, a);
+            }
+            for space in [
+                min,
+                max,
+                Size {
+                    width: AvailableSpace::Definite(800.5),
+                    ..max
+                },
+            ] {
+                let a = unmarked.measure(&mut text, Size::NONE, space);
+                let b = marked.measure(&mut text, Size::NONE, space);
+                assert!(rounds(a, b), "inline measurement of {content}: {a:?} -> {b:?}");
+                inline_caught_missing_ceil |= !rounds(a, a);
+                let known = Size {
+                    width: Some(800.5),
+                    height: None,
+                };
+                assert_eq!(
+                    marked.measure(&mut text, known, space).size,
+                    unmarked.measure(&mut text, known, space).size,
+                );
+            }
+        }
+        assert!(pair_caught_missing_ceil);
+        assert!(inline_caught_missing_ceil);
+
+        let mut wrapped = text_leaf("Several words on separate lines", plain(), Vec::new());
+        let space = Size {
+            width: AvailableSpace::Definite(55.25),
+            ..max
+        };
+        let before = wrapped.measure(&mut text, Size::NONE, space);
+        if let Leaf::Text { width_rounds_up, .. } = &mut wrapped {
+            *width_rounds_up = true;
+        }
+        assert_eq!(before.size.width, 55.25);
+        assert_eq!(wrapped.measure(&mut text, Size::NONE, space).size, before.size);
+        let (pair, _) = wrapped.measure_pair(&mut text, Size::NONE, max, min);
+        assert_eq!(pair[1].size, wrapped.measure(&mut text, Size::NONE, min).size);
     }
 
     /// What `measure_pair` answers, each with its own text system, and what

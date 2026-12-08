@@ -236,6 +236,7 @@ fn render(p: &NativeSelect) -> Div {
             let (key, _) = row.key();
             let hidden = gui::Computed::new(move || selected.with(|v| v.as_ref() != Some(&key)));
             text_bound(move || row.with_item(|(_, label)| label.clone()))
+                .width_rounds_up()
                 .grid_column_start(1)
                 .grid_row_start(1)
                 .nowrap(true)
@@ -324,4 +325,48 @@ impl crate::form::FormControl for NativeSelect {
     fn invalid<K>(self, invalid: impl gui::value::IntoValue<bool, K>) -> Self {
         self.invalid(invalid)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn intrinsic_flags_invalid_native_select_matches_chrome_widths() -> Result<(), gui::ScenarioError> {
+    let mut scene = gui::Scenario::measuring(
+        || {
+            div().child(
+                div().width(Length::FitContent).child(
+                    native_select(vec![
+                        native_select_option("", "Error state"),
+                        native_select_option("apple", "Apple"),
+                        native_select_option("banana", "Banana"),
+                        native_select_option("blueberry", "Blueberry"),
+                    ])
+                    .invalid(true),
+                ),
+            )
+        },
+        400,
+        120,
+        1.0,
+    )?;
+    for (design, expected) in [
+        (crate::design::MIRA, 94.0),
+        (crate::design::NOVA, 114.0),
+        (crate::VEGA, 114.0),
+        (crate::design::LYRA, 104.0),
+        (crate::design::MAIA, 116.0),
+        (crate::design::LUMA, 116.0),
+        (crate::design::RHEA, 114.0),
+        (crate::design::SERA, 104.0),
+    ] {
+        scene.act("change native select style", || use_design().set(design));
+        scene.settle()?;
+        let field = scene
+            .last()
+            .nodes
+            .iter()
+            .find(|node| node.name == Some("native-select"))
+            .expect("native-select");
+        assert_eq!(field.bounds(gui::inspect::OUTSIDE).width, expected);
+    }
+    Ok(())
 }

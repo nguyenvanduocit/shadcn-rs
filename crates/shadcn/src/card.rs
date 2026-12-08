@@ -48,6 +48,7 @@ fn card_header() -> Div {
     let design = use_design();
     div()
         .named("card-header")
+        .width_ignores_content()
         .display(Display::Grid)
         .grid_auto_rows(Track::MinContent)
         // A mounted action starts in column two and creates its implicit auto track.
@@ -309,6 +310,48 @@ impl Parts<'_, CardHeaderScope> {
 mod tests {
     use super::*;
     use gui::{Scenario, Signal};
+
+    #[test]
+    fn intrinsic_flags_card_header_wraps_at_the_body_width() -> Result<(), gui::ScenarioError> {
+        let mut scene = Scenario::measuring(
+            || {
+                div().child(
+                    card(|c| {
+                        c.header(|h| {
+                            h.title("Verify your login").description(
+                                "Enter the verification code we sent to your email address: m@example.com.",
+                            )
+                        })
+                        .content(|body| body.child(div().width(144.0).height(20.0)))
+                    })
+                    .width(Length::FitContent),
+                )
+            },
+            480,
+            240,
+            1.0,
+        )?;
+        for design in [crate::design::MIRA, crate::design::NOVA] {
+            let width = 144.0 + design.parts.card.spacing * 2.0;
+            scene.act("change card style", || use_design().set(design));
+            scene.settle()?;
+            let bounds = |name| {
+                scene
+                    .last()
+                    .nodes
+                    .iter()
+                    .find(|n| n.name == Some(name))
+                    .expect("card part")
+                    .bounds(gui::inspect::OUTSIDE)
+            };
+            let content = bounds("card-content");
+            let header = bounds("card-header");
+            assert_eq!(bounds("card").width, width);
+            assert_eq!(header.width, content.width);
+            assert!(bounds("card-description").height > 24.0);
+        }
+        Ok(())
+    }
 
     #[test]
     fn header_uses_the_action_track_only_while_the_action_is_mounted() -> Result<(), gui::ScenarioError> {

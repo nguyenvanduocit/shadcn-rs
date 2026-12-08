@@ -231,6 +231,7 @@ impl TabStop {
 /// What every node kind has.
 #[derive(Clone, Default)]
 pub struct Common {
+    pub(crate) width_ignores_content: bool,
     pub(crate) text_ref: Option<crate::TextRef>,
     pub(crate) text_ref_site: Option<&'static std::panic::Location<'static>>,
     pub(crate) marks: Option<Rc<MarkSource>>,
@@ -910,6 +911,7 @@ pub struct DrawSpec {
 /// A paragraph's text and the spans styled inside it.
 #[derive(Clone, Default)]
 pub struct TextSpec {
+    pub(crate) width_rounds_up: bool,
     pub(crate) content: String,
     /// Content bound to signals, read when laid out (see [`text_bound`]).
     pub(crate) bound: Option<Rc<dyn Fn() -> Vec<Span>>>,
@@ -1963,6 +1965,7 @@ impl Element {
             Self::Text(n) => Self::Text(Rc::new(Node {
                 common: n.common.clone(),
                 kind: TextSpec {
+                    width_rounds_up: n.kind.width_rounds_up,
                     content: n.kind.content.clone(),
                     bound: n.kind.bound.clone(),
                     bound_owner: n.kind.bound_owner,
@@ -3072,6 +3075,14 @@ impl<K> Node<K> {
 }
 
 impl Div {
+    /// Compute intrinsic widths as if this box had no children.
+    /// Its children still lay out at the box's used width and determine its content height.
+    #[must_use]
+    pub fn width_ignores_content(mut self) -> Self {
+        self.common.width_ignores_content = true;
+        self
+    }
+
     /// Keep this scroll container's offset in `handle`, which reads its
     /// layout and moves it. A box of children only: a text input's offset
     /// has one owner, its field ([`crate::TextField`]), so it has no such
@@ -3115,6 +3126,14 @@ impl Div {
 
 impl Text {
     text_annotations!();
+
+    /// Round the paragraph's intrinsic shaped width up to a whole logical pixel.
+    /// Supplied widths and line metrics stay unchanged.
+    #[must_use]
+    pub fn width_rounds_up(mut self) -> Self {
+        self.kind.width_rounds_up = true;
+        self
+    }
 
     fn check_static_spans(&self) {
         if self.kind.bound.is_some() {
@@ -3268,6 +3287,7 @@ pub fn div() -> Div {
 pub fn text(content: impl Into<String>) -> Text {
     Node::new(
         TextSpec {
+            width_rounds_up: false,
             content: content.into(),
             bound: None,
             bound_owner: None,

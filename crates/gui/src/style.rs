@@ -2362,6 +2362,7 @@ impl Style {
         use crate::layout::boxstyle::Len;
         let len = |l: Length| Len::from(l);
         crate::layout::BoxStyle {
+            width_ignores_content: false,
             direction: match direction {
                 Direction::Ltr => ts::Direction::Ltr,
                 Direction::Rtl => ts::Direction::Rtl,

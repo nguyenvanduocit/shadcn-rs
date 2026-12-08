@@ -19,6 +19,8 @@ use crate::text::{InlineSlot, Paragraph, Run, TextMetrics, TextSystem};
 pub enum Leaf {
     /// Measure a paragraph using its shaped runs and inline objects.
     Text {
+        /// Round an intrinsic shaped width up in logical pixels.
+        width_rounds_up: bool,
         /// Shared with the frame node that shows it.
         content: std::sync::Arc<str>,
         /// Resolved font and paragraph settings used for measurement.
@@ -53,11 +55,13 @@ impl Leaf {
         let shape = ResolvedText::shape;
         match self {
             Self::Text {
+                width_rounds_up,
                 content,
                 text,
                 runs,
                 objects,
             } => Self::Text {
+                width_rounds_up,
                 content,
                 objects,
                 text: shape(text),
@@ -90,18 +94,20 @@ impl Leaf {
         match (a, b) {
             (
                 Some(Self::Text {
+                    width_rounds_up: w0,
                     content: c0,
                     text: t0,
                     runs: r0,
                     ..
                 }),
                 Some(Self::Text {
+                    width_rounds_up: w1,
                     content: c1,
                     text: t1,
                     runs: r1,
                     ..
                 }),
-            ) => c0 == c1 && t0 == t1 && r0 == r1,
+            ) => w0 == w1 && c0 == c1 && t0 == t1 && r0 == r1,
             (
                 Some(Self::Input {
                     content: c0,
@@ -265,6 +271,16 @@ impl Measure for Leaf {
         matches!(self, Self::Image(_))
     }
 
+    fn reads_known_width(&self) -> bool {
+        matches!(
+            self,
+            Self::Text {
+                width_rounds_up: true,
+                ..
+            }
+        )
+    }
+
     fn place_inline(&self, text: &mut TextSystem, width: f32, boxes: &[InlineBox]) -> Vec<(taffy::Point<f32>, bool)> {
         self.placed(text, width, boxes)
     }
@@ -289,6 +305,7 @@ impl Measure for Leaf {
             text: t,
             runs,
             objects,
+            width_rounds_up,
         } = self
         else {
             return twice(text);
@@ -304,14 +321,15 @@ impl Measure for Leaf {
         };
         // As `measure_inline` with no width: one line, as wide as it is.
         let free = text.metrics(p, t, None);
-        let at_max = measured(free.width, free.height, free);
+        let intrinsic = |width: f32| if *width_rounds_up { width.ceil() } else { width };
+        let at_max = measured(intrinsic(free.width), free.height, free);
         // As `measure_inline` at the min-content width.
         let given = text.min_content(p, t);
         let m = text.metrics(p, t, wrap_width(t, given));
         let w = if m.height > t.line_height && !t.nowrap && free.width > given {
             given
         } else {
-            m.width
+            intrinsic(m.width)
         };
         ([at_max, measured(w, m.height, m)], 1)
     }
@@ -329,6 +347,7 @@ impl Measure for Leaf {
                 text: t,
                 runs,
                 objects,
+                width_rounds_up,
             } => {
                 let boxes: Vec<InlineSlot> = slots(objects, boxes).collect();
                 let p = Paragraph {
@@ -343,14 +362,19 @@ impl Measure for Leaf {
                     (None, AvailableSpace::MaxContent) => None,
                 };
                 let m = text.metrics(p, t, width.and_then(|w| wrap_width(t, w)));
+                let intrinsic = if *width_rounds_up && known.width.is_none() {
+                    m.width.ceil()
+                } else {
+                    m.width
+                };
                 // Text wrapped because it did not fit takes all the width it
                 // was given, as a CSS block does, not just its longest line.
                 let w = match width {
                     Some(given) if m.height > t.line_height && !t.nowrap => {
                         let (free, _) = text.measure(p, t, None);
-                        if free > given { given } else { m.width }
+                        if free > given { given } else { intrinsic }
                     }
-                    _ => m.width,
+                    _ => intrinsic,
                 };
                 measured(w, m.height, m)
             }
@@ -400,6 +424,7 @@ impl Leaf {
             text: t,
             runs,
             objects,
+            ..
         } = self
         else {
             return at;

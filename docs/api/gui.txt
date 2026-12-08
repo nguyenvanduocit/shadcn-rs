@@ -12006,6 +12006,7 @@ pub fn gui::element::Node<K>::with_interaction(self, impl core::ops::function::F
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::child(self, impl gui::element::IntoElement) -> Self
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::children<E: gui::element::IntoElement>(self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> Self
 pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::track_scroll(self, &gui::scroll::ScrollHandle) -> Self
+pub fn gui::element::Node<alloc::vec::Vec<gui::element::Element>>::width_ignores_content(self) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::input_type<M>(self, impl gui::value::IntoValue<gui::element::InputType, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::marks<M>(self, impl gui::value::IntoValue<alloc::vec::Vec<gui::TextMark>, M>) -> Self
 pub fn gui::element::Node<gui::element::InputSpec>::multiline(self) -> Self
@@ -12021,6 +12022,7 @@ pub fn gui::element::Node<gui::element::TextSpec>::marks<M>(self, impl gui::valu
 pub fn gui::element::Node<gui::element::TextSpec>::span(self, impl core::convert::Into<gui::element::Span>) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::spans<S: core::convert::Into<gui::element::Span>>(self, impl core::iter::traits::collect::IntoIterator<Item = S>) -> Self
 pub fn gui::element::Node<gui::element::TextSpec>::text_ref(self, &gui::TextRef) -> Self
+pub fn gui::element::Node<gui::element::TextSpec>::width_rounds_up(self) -> Self
 pub fn gui::element::Node<gui::element::icon_payload::IconSpec>::stroke_width<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Positioning::clone(&self) -> gui::element::Positioning
 pub fn gui::element::Positioning::clone(&self) -> gui::element::Positioning
@@ -18350,6 +18352,7 @@ pub gui::layout::Leaf::Text::content: alloc::sync::Arc<str>
 pub gui::layout::Leaf::Text::objects: alloc::vec::Vec<gui::layout::leaf::Object>
 pub gui::layout::Leaf::Text::runs: alloc::sync::Arc<[gui::text_engine::Run]>
 pub gui::layout::Leaf::Text::text: gui::style::ResolvedText
+pub gui::layout::Leaf::Text::width_rounds_up: bool
 pub gui::layout::Len::Auto
 pub gui::layout::Len::Calc(usize)
 pub gui::layout::Len::FitContent
@@ -20668,7 +20671,7 @@ shape variant gui::layout::Content::None exhaustive plain
 shape variant gui::layout::Content::Text exhaustive struct content:public text:public runs:public boxes:public
 shape variant gui::layout::Leaf::Image exhaustive tuple 0:public
 shape variant gui::layout::Leaf::Input exhaustive struct content:public text:public multiline:public
-shape variant gui::layout::Leaf::Text exhaustive struct content:public text:public runs:public objects:public
+shape variant gui::layout::Leaf::Text exhaustive struct width_rounds_up:public content:public text:public runs:public objects:public
 shape variant gui::layout::Len::Auto exhaustive plain
 shape variant gui::layout::Len::Calc exhaustive tuple 0:public
 shape variant gui::layout::Len::FitContent exhaustive plain

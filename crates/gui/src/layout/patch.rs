@@ -1073,6 +1073,7 @@ impl LayoutTree {
             style.cursor = Some(Cursor::Text);
         }
         let mut b = style.box_style(text.direction);
+        b.width_ignores_content = common.width_ignores_content;
         b.border_style = crate::style::BorderStyle::Solid;
         if matches!(el, Element::Icon(_)) {
             let size = Len::Px(text.icon_size);
@@ -1351,6 +1352,7 @@ impl LayoutTree {
                         runs: runs_shown,
                     },
                     Some(Leaf::Text {
+                        width_rounds_up: n.kind.width_rounds_up,
                         content,
                         text: text.clone(),
                         runs: measured,

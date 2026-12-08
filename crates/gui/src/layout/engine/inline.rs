@@ -317,6 +317,7 @@ fn lay<S: NodeStyle, L: Measure>(
         c.input = Some(input);
         c.placed_in = run;
     }
+    let input = c.asked(input);
     if let Some(out) = c.cache.get(&input, c.reads()) {
         c.in_flow = false;
         stats.calls = stats.calls.saturating_add(1);

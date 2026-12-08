@@ -42,8 +42,10 @@ That is a NIT under the sub-visible rule and is accepted.
 
 **Referee.** A unit oracle in the leaf tests checks, for seeded strings, fonts and tracking, that
 `flagged(min|max) == ceil(unflagged(min|max))` through both paths. Broken variants: drop the ceil from
-`measure_pair`, and drop it from `measure_inline`. Each must fail. The scenario checks NativeSelect Invalid in
-Mira, Vega and Lyra against Chrome (94/107/105 px unringed per 712), plain and `GUI_COLD_CHECK=1`.
+`measure_pair`, and drop it from `measure_inline`. Each must fail. The NativeSelect Invalid scenario
+checks unringed widths of 94 px in Mira, 114 px in Vega and 104 px in Lyra, plain and
+`GUI_COLD_CHECK=1`. The pinned Chrome verdict measures painted widths of 98, 120 and 106 px,
+including 2, 3 and 1 px of ring on each side respectively. See the r1 handoff and issue #713.
 
 ## B. A box whose width ignores its content (311 → 397/711)
 
@@ -57,19 +59,20 @@ where we give 448 px, and 325.2 px for MessageScrollerAnimation (Mira), where we
 **Rule.** For a node marked `width_ignores_content`, when `Node::asked` (`engine/mod.rs:1017`) receives a
 query with `known_dimensions.width == None`, it sets the known width before the cache lookup and before the
 node's algorithm runs. The width it sets is:
-- `SizingMode::ContentSize`: `pb`, the horizontal padding plus border. The parent applies the node's own
-  size, min and max, as Taffy's flex basis does.
-- `SizingMode::InherentSize`: its own `width` if that resolves. Otherwise `pb`. Then clamp by min/max width,
-  floor at `pb`, and respect `box-sizing`.
-- Do nothing when the width transfers from a known height through `aspect_ratio`, because that width is not
-  content-derived, or when `display: none`.
+- `SizingMode::ContentSize`: the width transferred by `aspect_ratio` from a known height, or `pb`,
+  the horizontal padding plus border. The parent applies the node's own size, min and max.
+- `SizingMode::InherentSize`: its resolved preferred width, a width transferred from a definite height,
+  or `pb`. Apply transferred min/max height constraints and then explicit min/max width constraints.
+  Respect `box-sizing` and floor the width at `pb`.
+- Leave known widths and `display: none` queries alone.
 
 This holds because our engine follows Taffy's convention that an unknown width is always a content-based
 question. Stretch and `fill` arrive as a known width: block children get a stretched known width, flex and
 grid stretch pass it, and `Lay::fill` passes it. With content treated as empty, min-content = max-content =
-fit-content = `pb`. Every intrinsic query (flex base size, automatic min size, grid track contributions,
-`hug`/`fit` slots, abspos shrink-to-fit) therefore gets the as-if-empty answer, and the final layout still
-runs the node's own algorithm at its real width. All content-based queries also fold into one cache key, so
+fit-content, at `pb` before preferred sizing or an aspect-ratio transfer. Every intrinsic query (flex base
+size, automatic min size, grid track contributions, `hug`/`fit` slots, abspos shrink-to-fit) therefore gets
+the as-if-empty answer, and the final layout still runs the node's own algorithm at its real width.
+Content-based queries at the same height and style also fold into one cache key, so
 nothing below the node is probed for an intrinsic width. That is the performance purpose of CSS containment,
 kept.
 
@@ -91,15 +94,19 @@ cached answer directly. (2) A block or `fill` child arrives with an unknown widt
 cure is a known width from the parent, never an exception in the rule. (3) A toggle leaves a stale ancestor
 intrinsic cache. (4) `asked_typed` clamps after the injection and changes it. (5) The answer depends on
 whether the node has children. An empty marked node and a full one must give the same intrinsic answer.
+(6) Descendants grow the width transferred from a definite height, or a zero content contribution
+hides a min/max height transfer. The transfer and its constraints still contribute to the answer.
 
 **Referee (independent of the live path).** The **emptied twin**: for a tree with marked nodes, build a
 second tree in which each marked node keeps its style and has no children. Every ancestor's min-content and
 max-content width (the root laid out at MinContent and MaxContent available) must equal the twin's. The twin
 uses no containment code at all. A broken variant, where `asked` ignores the flag, must fail. Excluded:
-ancestors whose intrinsic width reads descendant heights (column wrap, aspect ratio), where the twin
-legitimately differs. **Generator edit:** the seeded layout generator (`crates/gui/src/layout/tests.rs`,
-`Spec::look` / `mutate`, `check` at 1553) gains a mark bit that `mutate` toggles. Every step is judged
-against a cold rebuild, and the twin oracle runs on the generated trees. **Scenarios:** InputOTPForm and
+ancestors whose intrinsic width reads descendant heights, such as a wrapping column. The ratio referee
+puts generated content in an atomic inline so its incoming width query has no assigned height. It checks
+a definite height, equal min/max heights and an auto height. **Generator edit:**
+the seeded layout generator (`crates/gui/src/layout/tests.rs`, `Spec` and `mutate`) toggles the mark
+and generates all three ratio cases. Every step is judged against a cold rebuild, and the twin oracle runs
+on the generated trees. **Scenarios:** InputOTPForm and
 MessageScrollerAnimation cards match the Chrome widths above in Mira and Nova, plain and cold.
 
 ## Peers

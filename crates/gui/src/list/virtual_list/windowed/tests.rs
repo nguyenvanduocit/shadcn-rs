@@ -1171,7 +1171,8 @@ fn list_align_edge_overlay_extends_through_subpixel_suffix() {
 }
 
 fn assert_subpixel_overlay(rows: u64, row: u64, prefix: u64, short: f32) {
-    let height = move |k| if (row - prefix..row).contains(&k) { short } else { 16.0 };
+    let start = row.checked_sub(prefix).expect("prefix fits before the anchor");
+    let height = move |k| if (start..row).contains(&k) { short } else { 16.0 };
     let (_, before) = open_overlay_list(rows, row, height, 12.0, (0.0, 0.0));
     let (y, after) = open_overlay_list(rows, row, height, 12.0, (24.0, 0.0));
     assert_eq!(before, after);

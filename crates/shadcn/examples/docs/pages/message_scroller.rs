@@ -571,6 +571,36 @@ const PRESETS: [(&str, &str); 7] = [
     ("scale-fade", "Scale Fade"),
 ];
 
+#[cfg(test)]
+#[test]
+fn intrinsic_flags_message_scroller_animation_matches_chrome_width() -> Result<(), ScenarioError> {
+    let mut scene = Shot::measuring(
+        || {
+            let lifted = crate::docs::lift::lift(render());
+            let animation = lifted
+                .demos
+                .into_iter()
+                .find(|(name, _)| *name == "MessageScrollerAnimationDemo.vue")
+                .expect("animation demo")
+                .1;
+            crate::gallery_canvas().child(animation)
+        },
+        1280,
+        900,
+        2.0,
+    )?;
+    for (design, expected, tolerance) in [
+        (shadcn::design::MIRA, 325.203_13, 0.1),
+        (shadcn::design::NOVA, 371.390_63, 1.0),
+    ] {
+        scene.act("change animation demo style", || shadcn::use_design().set(design));
+        scene.settle()?;
+        let card = super::form::verdict_bounds(&scene, "card")?;
+        assert!((card.width - expected).abs() < tolerance, "card width: {}", card.width);
+    }
+    Ok(())
+}
+
 /// A scripted chat with a choice of entrance animation for user turns.
 struct Animation {
     chat: DemoChat,

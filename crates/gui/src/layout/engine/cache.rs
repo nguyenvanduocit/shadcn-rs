@@ -673,12 +673,13 @@ impl Passes {
 }
 
 /// A width given, as [`NodeCache::measured`] keys it.
-fn width_key(width: AvailableSpace) -> u64 {
-    match width {
+fn width_key(width: AvailableSpace, exact: bool) -> u64 {
+    let key = match width {
         AvailableSpace::Definite(w) => u64::from(w.to_bits()),
         AvailableSpace::MinContent => 1 << 32,
         AvailableSpace::MaxContent => 2 << 32,
-    }
+    };
+    key | (u64::from(exact) << 34)
 }
 
 impl NodeCache {
@@ -742,15 +743,15 @@ impl NodeCache {
     }
 
     /// What its leaf measured at `width` since the last clear.
-    pub fn measured(&self, width: AvailableSpace) -> Option<Measured> {
-        let key = width_key(width);
+    pub fn measured(&self, width: AvailableSpace, exact: bool) -> Option<Measured> {
+        let key = width_key(width, exact);
         self.measures.iter().flatten().find(|(k, _)| *k == key).map(|&(_, m)| m)
     }
 
     /// Keep what its leaf measured at `width` (the older of the two goes).
-    pub fn keep_measured(&mut self, width: AvailableSpace, m: Measured) {
+    pub fn keep_measured(&mut self, width: AvailableSpace, exact: bool, m: Measured) {
         let [_, newer] = self.measures;
-        self.measures = [newer, Some((width_key(width), m))];
+        self.measures = [newer, Some((width_key(width, exact), m))];
     }
 
     /// What its own algorithm ran since the last clear.

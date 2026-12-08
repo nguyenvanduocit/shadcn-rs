@@ -32,9 +32,11 @@
 //! grows the box).
 
 use taffy::{
-    AbsoluteAxis, AvailableSpace, CompactLength, CoreStyle, Dimension, LayoutInput, LayoutOutput, MaybeMath,
-    RequestedAxis, RunMode, Size,
+    AbsoluteAxis, AvailableSpace, BoxSizing, CompactLength, CoreStyle, Dimension, LayoutInput, LayoutOutput, MaybeMath,
+    MaybeResolve, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode,
 };
+
+use super::axes::rect_add;
 
 /// What a sizing keyword resolves to (Taffy's `SizingKeywordResolution`).
 pub(super) enum Keyword {
@@ -72,6 +74,70 @@ pub(super) fn keyword(
 /// A usable ratio (finite, positive).
 pub(super) fn ratio_of(style: &impl CoreStyle) -> Option<f32> {
     style.aspect_ratio().filter(|r| r.is_finite() && *r > 0.0)
+}
+
+/// Contained intrinsic width, in border-box coordinates. Only the width
+/// contributed by children is zero. Resolve preferred sizes and transfers
+/// before making that width known to the box's algorithm.
+pub(super) fn width_without_content(
+    style: &impl CoreStyle,
+    input: &LayoutInput,
+    calc: fn(*const (), f32) -> f32,
+) -> f32 {
+    let parent = input.parent_size;
+    let padding = style.padding().resolve_or_zero(parent.width, calc);
+    let border = style.border().resolve_or_zero(parent.width, calc);
+    let pb = rect_add(padding, border).sum_axes();
+    let adjustment = if style.box_sizing() == BoxSizing::ContentBox {
+        pb
+    } else {
+        Size::ZERO
+    };
+    let size_style = style.size();
+    let (preferred, min, max) = if input.sizing_mode == SizingMode::InherentSize {
+        (
+            size_style.maybe_resolve(parent, calc),
+            style.min_size().maybe_resolve(parent, calc),
+            style.max_size().maybe_resolve(parent, calc),
+        )
+    } else {
+        (Size::NONE, Size::NONE, Size::NONE)
+    };
+    let ratio = ratio_of(style);
+    let width = preferred.width.maybe_add(adjustment.width).or_else(|| {
+        let height = input
+            .known_dimensions
+            .height
+            .or(preferred.height.maybe_add(adjustment.height))
+            .maybe_clamp(
+                min.height.maybe_add(adjustment.height),
+                max.height.maybe_add(adjustment.height),
+            )
+            .maybe_max(pb.height);
+        ratio
+            .zip(height)
+            .map(|(ratio, height)| width_from_height(height, ratio, adjustment))
+    });
+    // Apply height limits transferred into an auto width before applying
+    // explicit width limits. Both sets of limits can affect the same box.
+    let transferred_width = |bound: Size<Option<f32>>| {
+        transfer(bound.map_width(|_| None), ratio, size_style)
+            .width
+            .maybe_add(adjustment.width)
+    };
+    width
+        .unwrap_or(pb.width)
+        .maybe_clamp(transferred_width(min), transferred_width(max))
+        .maybe_clamp(
+            min.width.maybe_add(adjustment.width),
+            max.width.maybe_add(adjustment.width),
+        )
+        .max(pb.width)
+}
+
+/// Transfer a border-box height into a border-box width.
+fn width_from_height(height: f32, ratio: f32, adjustment: Size<f32>) -> f32 {
+    (height - adjustment.height) * ratio + adjustment.width
 }
 
 /// `v` (a min or a max) with each `None` axis whose preferred size is
@@ -125,10 +191,7 @@ impl Ratio {
                 AbsoluteAxis::Vertical,
                 (width - adjustment.width) / r + adjustment.height,
             ),
-            (None, Some(height)) => (
-                AbsoluteAxis::Horizontal,
-                (height - adjustment.height) * r + adjustment.width,
-            ),
+            (None, Some(height)) => (AbsoluteAxis::Horizontal, width_from_height(height, r, adjustment)),
             _ => return None,
         };
         let (min, max, floor) = match axis {
