@@ -87,10 +87,14 @@ impl UiTime {
         UI_TIMES.iter().position(|t| *t == self).unwrap_or(0)
     }
 
-    /// Whether it is time the UI spent working: every time but the
-    /// forgiven wait, and shape, which layout already holds.
+    /// Sum outer phases. Shape runs inside layout, bindings inside build or layout,
+    /// and effect callbacks inside the phase that runs them. Paint excludes commit.
+    /// Forgiven waits are reported separately.
     pub(crate) fn is_work(self) -> bool {
-        !matches!(self, Self::Forgiven | Self::Shape)
+        matches!(
+            self,
+            Self::Input | Self::TimersMail | Self::Build | Self::Layout | Self::Paint | Self::Commit
+        )
     }
 }
 
@@ -397,7 +401,7 @@ impl FrameRecord {
         self.saturate(clipped);
     }
 
-    /// The UI thread's working time: every UI time but the forgiven wait (class 25).
+    /// Total of the disjoint UI work intervals (see [`UiTime::is_work`]).
     pub(crate) fn ui_work_ns(&self) -> u64 {
         UI_TIMES
             .iter()
@@ -614,6 +618,8 @@ impl PresentRecord {
     pub(crate) const WITHOUT_UI: u8 = 1;
     /// A renewed present of the same commit.
     pub(crate) const RENEWED: u8 = 2;
+    /// The completed gesture crossed its input-to-shown floor (D319).
+    pub(crate) const GESTURE_LATENCY: u8 = 64;
     /// A value did not fit its field and was clipped.
     pub(crate) const SATURATED: u8 = 4;
     /// Shown-by was predicted from the fitted vsync (the first vblank after

@@ -12,6 +12,8 @@
 //! what is left of it while they are held (D313). A failed send arms no timer; it is tried again at the next wake,
 //! or the next run.
 
+pub(crate) mod join;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,9 +25,9 @@ use serde_json::{Map, Value};
 use crate::encode::{self, hard_stop};
 use crate::incidents::Incidents;
 use crate::rum::{Request, Rum, SOURCE, uuid};
-use crate::spool::{Kind, Spool};
+use crate::spool::{Claim, Kind, Spool};
 use crate::volume::{BATCH_BYTES, BATCH_LOGS};
-use crate::window::{Collector, Windows};
+use crate::window::{Closed, Collector, Windows};
 use crate::{Config, epoch_millis};
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -56,10 +58,14 @@ pub(crate) struct Counters {
     unreadable: AtomicU64,
     /// Frames the engine's pool had no room for, given back by a lost window log (`frames_dropped`).
     frames_dropped: AtomicU64,
+    presents_dropped: AtomicU64,
+    gpu_times_lost: AtomicU64,
+    lost_presents: AtomicU64,
+    rum: AtomicU64,
 }
 
 /// The `dropped.<key>` counts, in the order a window log carries them.
-const DROPPED: [&str; 8] = [
+const DROPPED: [&str; 10] = [
     "spool",
     "cut",
     "messages",
@@ -68,7 +74,10 @@ const DROPPED: [&str; 8] = [
     "rejected",
     "lost_frames",
     "unreadable",
+    "lost_presents",
+    "rum",
 ];
+const FEED_LOSSES: [&str; 3] = ["frames_dropped", "presents_dropped", "gpu_times_lost"];
 
 /// Why logs were lost: the count of logs, and the count of their frames, they go to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +100,10 @@ impl Counters {
             "lost_frames" => &self.lost_frames,
             "unreadable" => &self.unreadable,
             "frames_dropped" => &self.frames_dropped,
+            "presents_dropped" => &self.presents_dropped,
+            "gpu_times_lost" => &self.gpu_times_lost,
+            "lost_presents" => &self.lost_presents,
+            "rum" => &self.rum,
             _ => return None,
         })
     }
@@ -110,13 +123,13 @@ impl Counters {
     }
 
     /// Every `dropped.*` count, reset: a window log carries them.
-    pub(crate) fn taken(&self) -> [(&'static str, u64); 8] {
-        DROPPED.map(|key| (key, self.counter(key).map_or(0, |c| c.swap(0, Ordering::Relaxed))))
+    pub(crate) fn taken(&self) -> impl Iterator<Item = (&'static str, u64)> {
+        DROPPED.into_iter().map(|key| (key, self.take_count(key)))
     }
 
     /// The pool's dropped frames a lost window log gave back, reset.
-    pub(crate) fn take_frames_dropped(&self) -> u64 {
-        self.frames_dropped.swap(0, Ordering::Relaxed)
+    pub(crate) fn take_count(&self, key: &str) -> u64 {
+        self.counter(key).map_or(0, |c| c.swap(0, Ordering::Relaxed))
     }
 
     /// Give back the counts `log` carried: it is gone for good, so the next window carries them.
@@ -127,16 +140,15 @@ impl Counters {
                 log.get(&format!("dropped.{key}")).and_then(Value::as_u64).unwrap_or(0),
             );
         }
-        self.add(
-            "frames_dropped",
-            log.get("frames_dropped").and_then(Value::as_u64).unwrap_or(0),
-        );
+        for key in FEED_LOSSES {
+            self.add(key, log.get(key).and_then(Value::as_u64).unwrap_or(0));
+        }
     }
 
     /// Every count as `key count` lines, reset: what a stopping worker keeps for the next run.
     fn carry(&self) -> String {
         let mut lines = Vec::new();
-        for key in DROPPED.iter().copied().chain(["frames_dropped"]) {
+        for key in DROPPED.into_iter().chain(FEED_LOSSES) {
             let n = self.counter(key).map_or(0, |c| c.swap(0, Ordering::Relaxed));
             if n > 0 {
                 lines.push(format!("{key} {n}\n"));
@@ -162,7 +174,7 @@ pub(crate) enum Message {
     Directory(PathBuf),
     Event(Map<String, Value>),
     /// What the user did, and when.
-    Input(u64, gui::observe::InputSeen),
+    Input(u64, bool, gui::observe::InputSeen),
     /// The window's record pool: the worker waits on it from now on.
     Feed(gui::profile::Feed),
     Stop,
@@ -214,6 +226,8 @@ struct Batch {
     body: Vec<u8>,
     logs: usize,
     parts: Vec<Part>,
+    /// Completed groups awaiting acknowledgement. The group still being read has its own guard.
+    claims: Vec<Claim>,
 }
 
 /// The lines of one spooled group a request holds: its lines `to` on are not in it.
@@ -278,6 +292,7 @@ pub(crate) struct Worker {
     spool: Spool,
     /// App events since the last send.
     events: Vec<Map<String, Value>>,
+    windows: Vec<Closed>,
     incidents: Option<Incidents>,
     /// `None` when the app gave no RUM application.
     rum: Option<Rum>,
@@ -301,10 +316,15 @@ impl Worker {
             .timeout_global(Some(SEND_TIMEOUT))
             .build()
             .into();
-        let rum = config
-            .rum_application
-            .clone()
-            .map(|application| Rum::new(application, config.app.name, config.app.version, session.clone()));
+        let rum = config.rum_application.clone().map(|application| {
+            Rum::new(
+                application,
+                config.app.name,
+                config.app.version,
+                session.clone(),
+                mono0_epoch_ms,
+            )
+        });
         let tag = session.chars().filter(char::is_ascii_hexdigit).take(8).collect();
         let mut spool = Spool::in_folder(&config.directory, tag);
         // What an earlier run could not send on, and what a crash left half written, the next window carries.
@@ -319,6 +339,7 @@ impl Worker {
             agent,
             spool,
             events: Vec::new(),
+            windows: Vec::new(),
             incidents: None,
             collector: None,
             mono0_epoch_ms,
@@ -373,11 +394,11 @@ impl Worker {
             return false;
         };
         // Held RUM or app events bound the wait to their deadline, as on the queue; nothing held, no timer (D313).
-        collector.wait(self.deadline.map(|at| at.saturating_duration_since(Instant::now())));
+        collector.wait(self.deadline);
         // Every return from the feed's wait, whichever side woke it or the deadline: an app event while idle stays
         // visible.
         self.wakes.fetch_add(1, Ordering::Relaxed);
-        let gone = collector.drain();
+        let gone = collector.drain(self.rum.as_mut());
         let mut now = self.deliver(&mut collector);
         if !gone {
             self.collector = Some(collector);
@@ -425,21 +446,25 @@ impl Worker {
         false
     }
 
-    /// The windows `collector` closed, spooled, and its long tasks given to RUM: whether to send now.
+    /// Stage closed windows and hand their long tasks to RUM. Whether to send now.
     fn deliver(&mut self, collector: &mut Collector) -> bool {
         let (ready, long_tasks) = collector.take();
-        for (at, took) in long_tasks {
-            if let Some(rum) = &mut self.rum {
-                rum.long_task(at, took);
+        let errors = collector.take_perf();
+        if let Some(rum) = &mut self.rum {
+            for (head, at, took) in long_tasks {
+                rum.long_task(head, at, took);
+            }
+            for (at, detector, context) in errors {
+                rum.error(at, detector, context);
+            }
+            if rum.has_events() {
                 self.arm();
             }
         }
         if ready.is_empty() {
             return false;
         }
-        for closed in ready {
-            self.spool_logs(Kind::Window, closed.logs);
-        }
+        self.windows.extend(ready);
         // The recorder's incidents of the run are looked for as windows close, while frames flow.
         self.collect_incidents();
         true
@@ -448,7 +473,7 @@ impl Worker {
     /// The app dropped telemetry: the pool drained once more and its open window closed, then what is left sent.
     fn finish(&mut self) {
         if let Some(mut collector) = self.collector.take() {
-            collector.stop();
+            collector.stop(self.rum.as_mut());
             self.deliver(&mut collector);
         }
         self.collect_incidents();
@@ -472,9 +497,9 @@ impl Worker {
                 self.arm();
                 false
             }
-            Message::Input(at, seen) => {
+            Message::Input(at, profiled, seen) => {
                 if let Some(rum) = &mut self.rum {
-                    rum.input(at, &seen);
+                    rum.input(at, profiled, seen);
                     self.arm();
                 }
                 false
@@ -509,7 +534,7 @@ impl Worker {
                 && let Some(rum) = &mut self.rum
             {
                 let message = log.get("message").and_then(Value::as_str).unwrap_or("incident");
-                rum.error(message, Value::Object(log.clone()));
+                rum.error(gui::clock::nanos(Instant::now()), message, Value::Object(log.clone()));
             }
             keys.push(key);
             logs.push(log);
@@ -532,7 +557,12 @@ impl Worker {
         let now = epoch_millis();
         let mut lines = Vec::with_capacity(logs.len());
         let mut window_lost: Option<(Loss, Vec<String>)> = None;
-        for log in logs {
+        for mut log in logs {
+            if kind == Kind::Window && log.get("kind").is_some_and(|kind| kind == "window") {
+                let previous = log.get("dropped.rum").and_then(Value::as_u64).unwrap_or_default();
+                let dropped = previous.saturating_add(self.counters.take_count("rum"));
+                log.insert("dropped.rum".to_owned(), dropped.into());
+            }
             let mut log = self.decorate(log);
             let cut = hard_stop(&mut log);
             let Ok(line) = serde_json::to_string(&log) else {
@@ -591,8 +621,12 @@ impl Worker {
                 Some("window") => {
                     self.counters.give_back(&log);
                     self.counters.add(frames_key, count("frames_unsent"));
+                    self.counters.add("lost_presents", count("presents_unsent"));
                 }
-                Some("frames") => self.counters.add(frames_key, count("frames")),
+                Some("frames") => {
+                    self.counters.add(frames_key, count("frames"));
+                    self.counters.add("lost_presents", count("presents"));
+                }
                 _ => {}
             }
         }
@@ -604,7 +638,15 @@ impl Worker {
 
     /// Send what waits: the app's events (spooled first), RUM, then the spool, oldest first. What fails stays.
     fn send(&mut self, last: bool) {
-        self.deadline = None;
+        let deadline = self.deadline.take();
+        let due = deadline.is_some_and(|at| Instant::now() >= at);
+        if let Some(rum) = &mut self.rum {
+            rum.prepare(last, due);
+            self.counters.add("rum", rum.take_dropped());
+        }
+        for closed in std::mem::take(&mut self.windows) {
+            self.spool_logs(Kind::Window, closed.logs);
+        }
         if !self.events.is_empty() {
             let events = std::mem::take(&mut self.events);
             self.spool_logs(Kind::Other, events);
@@ -612,11 +654,17 @@ impl Worker {
         let (agent, config) = (&self.agent, &self.config);
         if let Some(rum) = &mut self.rum {
             let token = config.rum_token.as_deref().unwrap_or(&config.token);
-            rum.send(last, |request| {
-                post(agent, &config.endpoint, token, request) != Outcome::Retry
+            let mut outcome = Outcome::Sent;
+            rum.send(|request| {
+                outcome = post(agent, &config.endpoint, token, request);
+                outcome == Outcome::Sent
             });
-            // Typing still going on ends once paused: look again then.
-            if !last && rum.typing() {
+            if outcome == Outcome::Rejected || last {
+                rum.discard_events();
+            }
+            self.counters.add("rum", rum.take_dropped());
+            if !last && rum.pending() {
+                self.deadline = deadline;
                 self.arm();
             }
         }
@@ -627,7 +675,7 @@ impl Worker {
     fn send_spool(&mut self) {
         let mut batch = Batch::default();
         for item in self.spool.items() {
-            let Some(lines) = self.spool.read(&item.name) else {
+            let Some((claim, lines)) = self.spool.claim(&item.name) else {
                 continue;
             };
             if lines.is_empty() {
@@ -644,6 +692,7 @@ impl Worker {
                 }
                 batch.push(&item.name, at, line);
             }
+            batch.claims.extend(claim);
         }
         if batch.logs > 0 {
             self.flush(&mut batch, None);
@@ -664,6 +713,7 @@ impl Worker {
             body: encode::zlib(&body),
         };
         let outcome = post(&self.agent, &self.config.endpoint, &self.config.token, request);
+        let _claims = std::mem::take(&mut batch.claims);
         batch.logs = 0;
         let parts = std::mem::take(&mut batch.parts);
         if outcome == Outcome::Retry {

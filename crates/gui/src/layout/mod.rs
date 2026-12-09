@@ -264,6 +264,7 @@ struct Extra {
     /// The component path that made it (ADR-0051 §3.1): its instance's
     /// site, else its parent's. Where its layout and paint ops are charged.
     site: crate::profile::site::Site,
+    row_stamp: engine::attr::RowStamp,
     /// What a write marked it for in pass `cause_pass` (§3.2: the first
     /// mark wins), spent by the resolve or placing that mark asked for:
     /// read in that pass only, so one no phase spent is never a later
@@ -398,6 +399,7 @@ impl Extra {
             ev,
             name: None,
             site: crate::profile::site::Site::ROOT,
+            row_stamp: Default::default(),
             cause: crate::profile::Cause::UNKNOWN,
             cause_pass: 0,
             style: PaintStyle::default(),

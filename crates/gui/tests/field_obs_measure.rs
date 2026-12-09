@@ -269,7 +269,7 @@ fn run(c: Case, on: bool) -> Result<Run, ScenarioError> {
     let mut consume = |feed: &mut gui::profile::Feed| {
         if feed.wakes() != woken {
             woken = feed.wakes();
-            feed.drain(|_| {});
+            feed.drain(|_, _| {});
             feed.names(|_| {});
         }
     };
@@ -298,7 +298,7 @@ fn run(c: Case, on: bool) -> Result<Run, ScenarioError> {
         out.bindings = report.bindings;
     }
     // The idle after: steady frames, the consumer asleep.
-    feed.drain(|_| {});
+    feed.drain(|_, _| {});
     let before = feed.wakes();
     for _ in 0..IDLE_FRAMES {
         let report = s.frame("idle")?;
@@ -316,6 +316,28 @@ fn run(c: Case, on: bool) -> Result<Run, ScenarioError> {
     drop(s);
     gui::profile::enable(true);
     Ok(out)
+}
+
+/// The headless docs workloads use the same frame-end bits the worker reads.
+#[test]
+fn field_detect_class20_docs_workloads() -> Result<(), ScenarioError> {
+    for c in [
+        Case::SteadyIdle,
+        Case::ScrollOneRow,
+        Case::Keystroke,
+        Case::Scroll10k,
+        Case::AppData,
+    ] {
+        let (mut s, mut step) = case(c)?;
+        s.settle()?;
+        for i in 0..8 {
+            step(&mut s, i);
+            let report = s.frame("ordinary interaction")?;
+            let bytes = report.record.encode();
+            assert_eq!(&bytes[256..260], &[0; 4], "{} step {i}", c.name());
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -428,12 +450,12 @@ fn live_frames_reach_an_attached_pool() -> Result<(), ScenarioError> {
     let (sink, mut feed) = gui::profile::pool();
     sink.attach();
     let mut s = Scenario::measuring(|| div().width(100.0).child(text("hi")).into_element(), 100, 100, 1.0)?;
-    feed.drain(|_| {});
+    feed.drain(|_, _| {});
     for _ in 0..5 {
         s.frame("frame")?;
     }
     assert!(!feed.is_closed());
-    assert_eq!(feed.drain(|_| {}), 5, "one block per live frame");
+    assert_eq!(feed.drain(|_, _| {}), 5, "one block per live frame");
     Ok(())
 }
 
@@ -448,6 +470,6 @@ fn live_frames_reach_a_pool_attached_late() -> Result<(), ScenarioError> {
         s.frame("frame")?;
     }
     assert!(!feed.is_closed());
-    assert_eq!(feed.drain(|_| {}), 5, "one block per live frame");
+    assert_eq!(feed.drain(|_, _| {}), 5, "one block per live frame");
     Ok(())
 }

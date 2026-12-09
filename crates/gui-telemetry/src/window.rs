@@ -9,21 +9,23 @@
 //! Every UI frame travels (D310): its record and attribution block go in the window's `frames` logs, after the window
 //! log, as long as the window's share of the active minute holds ([`crate::volume`]). Past it the frames go in order
 //! of interest: a detector bit, then jank (a missed vblank or a jank class), then input to shown over budget, then
-//! one baseline frame a second, then the rest; what does not fit is counted as `frames_unsent`. Perf incidents (§5)
-//! are FIELD-SEND-B's: a record with a detector bit is seen in [`Windows::block`], where they hook in.
+//! one baseline frame a second, then the rest; what does not fit is counted as `frames_unsent`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gui::profile::{Feed, NameDelta, PageLabel, SignalName, WindowProfile};
 use serde_json::{Map, Value, json};
 
-use crate::encode::{self, Head, JANK, UI_FIELDS};
+use crate::encode::{self, Head, JANK, Present, UI_FIELDS};
+use crate::incidents::{Perf, PerfIncident};
+use crate::rum::Rum;
 use crate::volume::{
     FRAMES_LOG_TARGET, LATENCY_BUDGET_US, LOG_CEILING, LONG_TASK, MAX_HELD_BYTES, NAME_BYTES, PROFILE_SHARE, WINDOW_NS,
     window_bytes,
 };
+use crate::worker::join::Frames;
 use crate::worker::{Counters, base};
 
 /// Values kept per page and field for the spreads; past them a window's spreads are of its first frames.
@@ -34,7 +36,7 @@ const PAGE_OTHER: u16 = 0xFFFF;
 /// Site 0 is the root (§4.4).
 const ROOT_SITE: u32 = 0;
 /// What a window log takes after its names: `frames_sent`, `frames_unsent` and the `dropped.*` counts.
-const WINDOW_TAIL: usize = 400;
+const WINDOW_TAIL: usize = 500;
 /// Below this much of the share left, names wait for the next window's rather than open a log for a few.
 const MIN_NAMES_ROOM: usize = 1_024;
 
@@ -151,11 +153,12 @@ impl PageStats {
 
 /// The interners' tables, as the deltas built them, and what is not sent yet (§4.4).
 #[derive(Default)]
-struct Names {
+pub(crate) struct Names {
     sites: HashMap<u32, (u32, &'static str)>,
     pages: HashMap<u16, PageLabel>,
+    signals: HashMap<u32, String>,
     sites_new: Vec<(u32, u32, &'static str)>,
-    names_new: Vec<(u32, String)>,
+    names_new: Vec<u32>,
     pages_new: Vec<u16>,
 }
 
@@ -172,7 +175,8 @@ impl Names {
                     SignalName::At(at) => format!("{}:{}:{}", at.file(), at.line(), at.column()),
                     _ => format!("signal#{id}"),
                 };
-                self.names_new.push((id, text));
+                self.signals.insert(id, text);
+                self.names_new.push(id);
             }
             NameDelta::Page { id, name } => {
                 self.pages.insert(id, name);
@@ -183,7 +187,7 @@ impl Names {
     }
 
     /// A site's path, its parent chain to the root joined by `>`, as the investigator writes it.
-    fn path(&self, site: u32) -> String {
+    pub(crate) fn path(&self, site: u32) -> String {
         let mut parts = Vec::new();
         let mut at = site;
         while at != ROOT_SITE && parts.len() < 256 {
@@ -199,8 +203,12 @@ impl Names {
     }
 
     /// A page's name as sent: cut to [`NAME_BYTES`].
-    fn page(&self, id: u16) -> String {
+    pub(crate) fn page(&self, id: u16) -> String {
         clip(self.page_name(id)).0
+    }
+
+    pub(crate) fn signal(&self, id: u32) -> String {
+        self.signals.get(&id).cloned().unwrap_or_else(|| format!("name#{id}"))
     }
 
     /// A page's name: what the app set, or the path of the panel that names it.
@@ -265,14 +273,14 @@ impl Names {
         self.sites_new = keep_sites;
         let mut names = Vec::new();
         let mut keep_names = Vec::new();
-        for (id, text) in std::mem::take(&mut self.names_new) {
-            let (sent, was) = clip(text.clone());
+        for id in std::mem::take(&mut self.names_new) {
+            let (sent, was) = clip(self.signal(id));
             let entry = json!([id, sent]);
             if keep_names.is_empty() && fits(&entry, taken > 0, was) {
                 names.push(entry);
                 taken = taken.saturating_add(1);
             } else {
-                keep_names.push((id, text));
+                keep_names.push(id);
             }
         }
         self.names_new = keep_names;
@@ -310,6 +318,7 @@ struct Open {
     kept: Vec<Kept>,
     /// Frames not held: plain frames past [`MAX_HELD_BYTES`].
     unsent: u64,
+    incidents: Vec<PerfIncident>,
 }
 
 impl Open {
@@ -322,6 +331,7 @@ impl Open {
             held: Vec::new(),
             kept: Vec::new(),
             unsent: 0,
+            incidents: Vec::new(),
         }
     }
 
@@ -358,6 +368,14 @@ pub(crate) struct Windows {
     second: Option<u64>,
     /// The pool's drop count at the last close.
     dropped_seen: u64,
+    presents_dropped: u64,
+    gpu_times_lost: u64,
+    presents: BTreeMap<u64, Vec<Arc<Present>>>,
+    window: u16,
+    last_closed: Option<u64>,
+    perf: Perf,
+    rum_errors: Vec<(u64, &'static str, Value)>,
+    shown_pages: BTreeMap<(u64, u64), u16>,
     mono0_epoch_ms: u64,
     counters: Arc<Counters>,
     /// The bytes the worker's decoration adds to every log, charged to the window's share.
@@ -365,7 +383,7 @@ pub(crate) struct Windows {
     /// What closed and waits to be handed on.
     ready: Vec<Closed>,
     /// RUM long tasks seen: when (epoch ms) and how long.
-    long_tasks: Vec<(u64, Duration)>,
+    long_tasks: Vec<(Head, u64, Duration)>,
 }
 
 impl Windows {
@@ -377,6 +395,14 @@ impl Windows {
             open: None,
             second: None,
             dropped_seen: 0,
+            presents_dropped: 0,
+            gpu_times_lost: 0,
+            presents: BTreeMap::new(),
+            window: 0,
+            last_closed: None,
+            perf: Perf::default(),
+            rum_errors: Vec::new(),
+            shown_pages: BTreeMap::new(),
             mono0_epoch_ms,
             counters,
             decoration,
@@ -389,6 +415,47 @@ impl Windows {
         self.names.take(delta);
     }
 
+    fn stage_present(&mut self, present: Arc<Present>) {
+        let index = present
+            .drawing_ns()
+            .saturating_div(WINDOW_NS)
+            .max(self.last_closed.map_or(0, |at| at.saturating_add(1)));
+        self.presents.entry(index).or_default().push(present);
+    }
+
+    fn shown_page(&self, at: u64) -> u16 {
+        self.shown_pages
+            .range(..=(at, u64::MAX))
+            .next_back()
+            .map_or(0, |(_, page)| *page)
+    }
+
+    fn close_gesture(&mut self, gesture: &gui::observe::ScrollGesture, at: u64) {
+        let page = self.names.page(self.shown_page(at));
+        if let Some(incident) = self.perf.gesture(self.window, page, at, gesture, None) {
+            self.rum_errors.push(incident.rum());
+            let index = at.saturating_div(WINDOW_NS);
+            self.open
+                .get_or_insert_with(|| Open::new(index))
+                .incidents
+                .push(incident);
+        }
+    }
+
+    /// Advance through present-only windows up to the oldest unfinished UI frame.
+    fn advance(&mut self, index: u64, dropped: u64) {
+        if self.open.as_ref().is_some_and(|open| open.index < index) {
+            self.close(None, dropped);
+        }
+        while let Some((&at, _)) = self.presents.first_key_value() {
+            if at >= index || self.open.is_some() {
+                break;
+            }
+            self.open = Some(Open::new(at));
+            self.close(None, dropped);
+        }
+    }
+
     /// Fold one frame's block in; a frame of a later window closes the open one first. `dropped` is the pool's
     /// drop count so far.
     pub(crate) fn block(&mut self, block: &[u8], dropped: u64) {
@@ -399,9 +466,15 @@ impl Windows {
         let index = head.t0_ns.checked_div(WINDOW_NS).unwrap_or(0);
         // A frame never reopens a window: one that started a moment before the open window's start (`t0` is the
         // later of the grant and the first invalidation) is the open window's.
-        if self.open.as_ref().is_some_and(|o| index > o.index) {
-            self.close(None, dropped);
+        self.window = head.window;
+        if head.shown_ns != 0 {
+            let shown = head.t0_ns.saturating_add(u64::from(head.shown_ns));
+            self.shown_pages.insert((shown, head.frame), head.page);
+            if self.shown_pages.len() > 4096 {
+                self.shown_pages.pop_first();
+            }
         }
+        self.advance(index, dropped);
         let open = self.open.get_or_insert_with(|| Open::new(index));
         open.frames = open.frames.saturating_add(1);
         open.last_t0_ns = open.last_t0_ns.max(head.t0_ns);
@@ -409,7 +482,10 @@ impl Windows {
             self.counters.unreadable();
         }
         open.pages.entry(head.page).or_default().add(&head, block);
-        // FIELD-SEND-B: a record with a detector bit is where a perf incident (§5) is built.
+        if let Some(incident) = self.perf.frame(head, block, &self.names) {
+            self.rum_errors.push(incident.rum());
+            open.incidents.push(incident);
+        }
         let second = head.t0_ns.checked_div(1_000_000_000).unwrap_or(0);
         let baseline = self.second != Some(second);
         if baseline {
@@ -432,14 +508,15 @@ impl Windows {
             let at = self
                 .mono0_epoch_ms
                 .saturating_add(head.t0_ns.checked_div(1_000_000).unwrap_or(0));
-            self.long_tasks.push((at, took));
+            self.long_tasks.push((head, at, took));
         }
     }
 
     /// Close the open window, if any: `end_ns` is where the session's time stands when it closes because frames
     /// stopped (the UI side went away), `None` when a later window started.
     pub(crate) fn close(&mut self, end_ns: Option<u64>, dropped: u64) {
-        let Some(open) = self.open.take() else { return };
+        let Some(mut open) = self.open.take() else { return };
+        self.last_closed = Some(open.index);
         let t0 = open.index.saturating_mul(WINDOW_NS);
         let dur = end_ns.map_or(WINDOW_NS, |end| {
             end.max(open.last_t0_ns.saturating_add(1))
@@ -472,7 +549,7 @@ impl Windows {
         // The pool's drops since the last close, and those a lost window log gave back.
         let frames_dropped = dropped
             .saturating_sub(self.dropped_seen)
-            .saturating_add(self.counters.take_frames_dropped());
+            .saturating_add(self.counters.take_count("frames_dropped"));
         self.dropped_seen = dropped;
         let mut window = base("window", "window profile");
         window.insert("window_index".to_owned(), Value::from(open.index));
@@ -480,6 +557,12 @@ impl Windows {
         window.insert("dur_ns".to_owned(), Value::from(dur));
         window.insert("frames".to_owned(), Value::from(open.frames));
         window.insert("frames_dropped".to_owned(), Value::from(frames_dropped));
+        let presents_dropped =
+            std::mem::take(&mut self.presents_dropped).saturating_add(self.counters.take_count("presents_dropped"));
+        let gpu_times_lost =
+            std::mem::take(&mut self.gpu_times_lost).saturating_add(self.counters.take_count("gpu_times_lost"));
+        window.insert("presents_dropped".to_owned(), presents_dropped.into());
+        window.insert("gpu_times_lost".to_owned(), gpu_times_lost.into());
         window.insert("profile_folded".to_owned(), Value::from(folded));
         window.insert("pages".to_owned(), Value::Object(pages));
         window.insert("profile".to_owned(), Value::from(encode::blob(&profile)));
@@ -511,7 +594,8 @@ impl Windows {
         // Names past the window log go on in `frames` logs with no record, which the investigator merges like any
         // delta, as far as the share goes; the rest wait for the next window's share. The last window sends them all.
         let last = end_ns.is_some();
-        let spill_keys = encode::json_len(&frames_log(open.index, &[])).saturating_add(self.decoration);
+        let spill_keys =
+            encode::json_len(&frames_log(open.index, &[], self.window, &[])).saturating_add(self.decoration);
         while self.names.pending() {
             let room = if last {
                 LOG_CEILING
@@ -521,7 +605,7 @@ impl Windows {
             if !last && room < MIN_NAMES_ROOM {
                 break;
             }
-            let mut spill = frames_log(open.index, &[]);
+            let mut spill = frames_log(open.index, &[], self.window, &[]);
             let (names, cut) = self.names.delta(room);
             spill.insert("names".to_owned(), names);
             if cut > 0 {
@@ -530,12 +614,41 @@ impl Windows {
             left = left.saturating_sub(encode::json_len(&spill).saturating_add(self.decoration));
             logs.push(spill);
         }
-        let chosen = choose(&open, left, spill_keys);
+        let mut presents = Vec::new();
+        while self.presents.first_key_value().is_some_and(|(at, _)| *at <= open.index) {
+            if let Some((_, batch)) = self.presents.pop_first() {
+                presents.extend(batch);
+            }
+        }
+        for present in &presents {
+            if let Some(gesture) = present.slow_gesture() {
+                let at = present.shown_ns();
+                let page = self.names.page(self.shown_page(at));
+                if let Some(incident) = self.perf.gesture(self.window, page, at, &gesture, Some(present)) {
+                    self.rum_errors.push(incident.rum());
+                    open.incidents.push(incident);
+                }
+            }
+        }
+        let mut incidents_unsent = 0u64;
+        for incident in std::mem::take(&mut open.incidents) {
+            let bytes = encode::json_len(&incident.log).saturating_add(self.decoration);
+            if bytes > left {
+                incidents_unsent = incidents_unsent.saturating_add(1);
+                continue;
+            }
+            left = left.saturating_sub(bytes);
+            logs.push(incident.log);
+        }
+        let chosen = choose(&open, &presents, self.window, left, self.decoration);
         logs.extend(chosen.logs);
         let unsent = chosen.unsent.saturating_add(open.unsent);
         if let Some(window) = logs.first_mut() {
             window.insert("frames_sent".to_owned(), Value::from(chosen.sent));
             window.insert("frames_unsent".to_owned(), Value::from(unsent));
+            window.insert("presents_sent".to_owned(), chosen.presents_sent.into());
+            window.insert("presents_unsent".to_owned(), chosen.presents_unsent.into());
+            window.insert("incidents_unsent".to_owned(), incidents_unsent.into());
             for (key, counter) in self.counters.taken() {
                 window.insert(format!("dropped.{key}"), Value::from(counter));
             }
@@ -544,23 +657,25 @@ impl Windows {
     }
 
     /// What closed since the last call, and the long tasks seen.
-    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(u64, Duration)>) {
+    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, u64, Duration)>) {
         (std::mem::take(&mut self.ready), std::mem::take(&mut self.long_tasks))
     }
 }
 
 /// A `frames` log of window `index` holding `blocks`.
-fn frames_log(index: u64, blocks: &[&[u8]]) -> Map<String, Value> {
+fn frames_log(index: u64, blocks: &[&[u8]], window: u16, presents: &[&Present]) -> Map<String, Value> {
     let mut log = base("frames", "frame records");
     log.insert("window_index".to_owned(), Value::from(index));
     log.insert(
         "frames".to_owned(),
         Value::from(u64::try_from(blocks.len()).unwrap_or(u64::MAX)),
     );
-    // Present records (§4.3) join here once FIELD-PRESENT writes them.
+    if !presents.is_empty() {
+        log.insert("presents".to_owned(), presents.len().into());
+    }
     log.insert(
         "blob".to_owned(),
-        Value::from(encode::blob(&encode::frames_blob(blocks, &[]))),
+        Value::from(encode::blob(&encode::frames_blob(blocks, window, presents))),
     );
     log
 }
@@ -570,6 +685,8 @@ struct Chosen {
     logs: Vec<Map<String, Value>>,
     sent: u64,
     unsent: u64,
+    presents_sent: u64,
+    presents_unsent: u64,
 }
 
 /// The base64 length of `n` bytes.
@@ -583,37 +700,90 @@ fn base64_len(n: usize) -> usize {
 /// A frame's size is estimated as its block deflated alone, scaled by what the logs finished so far actually took
 /// against their estimate (deflate over a log's many alike records does better than over one): each block is
 /// deflated once, and each log once.
-fn choose(open: &Open, budget: usize, per_log: usize) -> Chosen {
-    let mut order: Vec<&Kept> = open.kept.iter().collect();
-    order.sort_by_key(|k| (k.rank, k.t0_ns));
-    let block = |k: &Kept| open.held.get(k.start..k.end).unwrap_or(&[]);
+fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, decoration: usize) -> Chosen {
+    #[derive(Clone, Copy)]
+    enum Record<'a> {
+        Frame(&'a [u8]),
+        Present(&'a Present),
+    }
+    let mut order: Vec<_> = open
+        .kept
+        .iter()
+        .filter_map(|k| Some((k.rank, k.t0_ns, Record::Frame(open.held.get(k.start..k.end)?))))
+        .collect();
+    order.extend(presents.iter().map(|present| {
+        let rank = if present.members.is_empty() {
+            Rank::Rest
+        } else {
+            Rank::Latency
+        };
+        (rank, present.drawing_ns(), Record::Present(present))
+    }));
+    order.sort_by_key(|(rank, at, _)| (*rank, *at));
     let mut chosen = Chosen {
         logs: Vec::new(),
         sent: 0,
         unsent: 0,
+        presents_sent: 0,
+        presents_unsent: 0,
     };
-    let mut current: Vec<&[u8]> = Vec::new();
+    let mut current = Vec::new();
+    let per_log = encode::json_len(&frames_log(open.index, &[], window, &[])).saturating_add(decoration);
     // The current log's estimate (scaled), and its raw estimate.
     let (mut estimate, mut raw) = (0usize, 0usize);
     // Actual and raw estimates of the finished logs: the scale.
     let (mut actual_all, mut raw_all) = (0usize, 0usize);
     let mut spent = 0usize;
-    let mut finish = |current: &mut Vec<&[u8]>, raw: usize, logs: &mut Vec<Map<String, Value>>| {
-        let log = frames_log(open.index, current);
-        let bytes = encode::json_len(&log);
+    let mut finish = |current: &mut Vec<Record<'_>>, raw: usize, left: usize, chosen: &mut Chosen| {
+        let mut frames = Vec::new();
+        let mut presents = Vec::new();
+        let mut bytes = 0;
+        while !current.is_empty() {
+            frames.clear();
+            presents.clear();
+            for record in current.iter() {
+                match record {
+                    Record::Frame(block) => frames.push(*block),
+                    Record::Present(present) => presents.push(*present),
+                }
+            }
+            presents.sort_by_key(|present| present.sequence());
+            let log = frames_log(open.index, &frames, window, &presents);
+            let size = encode::json_len(&log).saturating_add(decoration);
+            if size <= left.min(LOG_CEILING) {
+                bytes = size;
+                chosen.sent = chosen
+                    .sent
+                    .saturating_add(u64::try_from(frames.len()).unwrap_or(u64::MAX));
+                chosen.presents_sent = chosen
+                    .presents_sent
+                    .saturating_add(u64::try_from(presents.len()).unwrap_or(u64::MAX));
+                chosen.logs.push(log);
+                break;
+            }
+            // The scaled estimate can be optimistic. Remove whole records from the end.
+            current.truncate(current.len().saturating_sub(1));
+        }
         actual_all = actual_all.saturating_add(bytes);
         raw_all = raw_all.saturating_add(raw).saturating_add(per_log);
-        logs.push(log);
         current.clear();
         (bytes, actual_all, raw_all)
     };
     let mut scale = (1usize, 1usize);
-    for k in order {
-        let b = block(k);
-        let alone = base64_len(encode::zlib(b).len());
+    let mut scratch = Vec::new();
+    for (_, _, record) in order {
+        let bytes = match record {
+            Record::Frame(block) => block,
+            Record::Present(present) => {
+                scratch.clear();
+                present.write(&mut scratch);
+                &scratch
+            }
+        };
+        let alone = base64_len(encode::zlib(bytes).len());
         let scaled = alone.saturating_mul(scale.0).checked_div(scale.1).unwrap_or(alone);
         if !current.is_empty() && estimate.saturating_add(scaled).saturating_add(per_log) > FRAMES_LOG_TARGET {
-            let (bytes, actual, raws) = finish(&mut current, raw, &mut chosen.logs);
+            let (bytes, actual, raws) = finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
             spent = spent.saturating_add(bytes);
             scale = (actual.max(1), raws.max(1));
             estimate = 0;
@@ -625,17 +795,21 @@ fn choose(open: &Open, budget: usize, per_log: usize) -> Chosen {
             .saturating_add(per_log);
         // No frame past the share, the first included (X6): the names before it may have taken it all.
         if after > budget {
-            chosen.unsent = chosen.unsent.saturating_add(1);
             continue;
         }
-        current.push(b);
+        current.push(record);
         estimate = estimate.saturating_add(scaled);
         raw = raw.saturating_add(alone);
-        chosen.sent = chosen.sent.saturating_add(1);
     }
     if !current.is_empty() {
-        finish(&mut current, raw, &mut chosen.logs);
+        finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
     }
+    chosen.unsent = u64::try_from(open.kept.len())
+        .unwrap_or(u64::MAX)
+        .saturating_sub(chosen.sent);
+    chosen.presents_unsent = u64::try_from(presents.len())
+        .unwrap_or(u64::MAX)
+        .saturating_sub(chosen.presents_sent);
     chosen
 }
 
@@ -643,9 +817,11 @@ fn choose(open: &Open, budget: usize, per_log: usize) -> Chosen {
 pub(crate) struct Collector {
     feed: Feed,
     windows: Windows,
-    /// The blocks of one drain, and where each ends: the pool's blocks go back to it as they are copied.
-    staged: Vec<u8>,
-    ends: Vec<usize>,
+    frames: Frames,
+    /// The feed belongs to one OS window. Its identity comes from the first valid UI block.
+    identified: bool,
+    presents_dropped_seen: u64,
+    gpu_times_lost_seen: u64,
 }
 
 impl Collector {
@@ -653,66 +829,133 @@ impl Collector {
         Self {
             feed,
             windows,
-            staged: Vec::new(),
-            ends: Vec::new(),
+            frames: Frames::default(),
+            identified: false,
+            presents_dropped_seen: 0,
+            gpu_times_lost_seen: 0,
         }
     }
 
     /// Wait until the UI side or a [`gui::profile::FeedWaker`] wakes the worker (D311): with no timer when `timeout`
     /// is `None`, else at most once for `timeout` (D313: only while the worker holds what must go by a deadline).
-    pub(crate) fn wait(&self, timeout: Option<Duration>) {
+    pub(crate) fn wait(&self, deadline: Option<Instant>) {
+        let deadline = match (deadline, self.frames.deadline()) {
+            (Some(work), Some(join)) => Some(work.min(join)),
+            (work, join) => work.or(join),
+        };
         // `false` is a timeout, an early return, or the UI side gone with its last wake taken: the caller's
         // deadline and the drain after it tell which.
-        let _ = match timeout {
-            Some(timeout) => self.feed.wait_timeout(timeout),
+        let _ = match deadline {
+            Some(at) => self.feed.wait_timeout(at.saturating_duration_since(Instant::now())),
             None => self.feed.wait(),
         };
     }
 
     /// Fold in what the pool holds: `true` once the UI side is gone and its last window closed.
-    pub(crate) fn drain(&mut self) -> bool {
+    pub(crate) fn drain(&mut self, rum: Option<&mut Rum>) -> bool {
+        self.drain_to(false, rum)
+    }
+
+    fn drain_to(&mut self, stop: bool, mut rum: Option<&mut Rum>) -> bool {
         // Seen before the drain, so the drain after it takes every block written.
-        let closed = self.feed.is_closed();
-        self.staged.clear();
-        self.ends.clear();
-        let (staged, ends) = (&mut self.staged, &mut self.ends);
-        self.feed.drain(|block| {
-            staged.extend_from_slice(block);
-            ends.push(staged.len());
+        let closed = stop || self.feed.is_closed();
+        let windows = &mut self.windows;
+        let frames = &mut self.frames;
+        let mut observed = Vec::new();
+        self.feed.drain(|block, handled| {
+            if let Some(head) = Head::read(block) {
+                self.identified = true;
+                windows.window = head.window;
+                frames.push(head, block, handled);
+                if rum.is_some() {
+                    observed.push(head);
+                }
+            } else {
+                windows.counters.unreadable();
+            }
         });
         // After the blocks: every name a drained block holds was sent before it.
-        let windows = &mut self.windows;
         self.feed.names(|delta| windows.name(delta));
-        let dropped = self.feed.dropped();
-        let mut start = 0usize;
-        for end in &self.ends {
-            if let Some(block) = self.staged.get(start..*end) {
-                self.windows.block(block, dropped);
+        if let Some(rum) = rum.as_deref_mut() {
+            for head in observed {
+                rum.frame(head, || windows.names.page(head.page));
             }
-            start = *end;
+        }
+        self.feed.presents(|header, shows| {
+            if let Some(present) = Present::read(header, shows) {
+                let present = frames.present(present, shows);
+                if let Some(rum) = rum.as_deref_mut() {
+                    rum.present(&present);
+                }
+                windows.stage_present(present);
+            } else {
+                windows.presents_dropped = windows.presents_dropped.saturating_add(1);
+            }
+        });
+        let mut slow_gestures = Vec::new();
+        frames.gestures(&mut self.feed, &mut slow_gestures);
+        let lost = self.feed.presents_dropped();
+        windows.presents_dropped = windows
+            .presents_dropped
+            .saturating_add(lost.saturating_sub(self.presents_dropped_seen));
+        self.presents_dropped_seen = lost;
+        let lost = self.feed.gpu_times_lost();
+        windows.gpu_times_lost = windows
+            .gpu_times_lost
+            .saturating_add(lost.saturating_sub(self.gpu_times_lost_seen));
+        self.gpu_times_lost_seen = lost;
+        let dropped = self.feed.dropped();
+        let now = gui::clock::nanos(Instant::now());
+        for block in frames.finish(now, closed) {
+            windows.block(&block, dropped);
+        }
+        if closed && !self.identified {
+            // The feed has no OS window ID of its own. Never publish scoped
+            // identities when even the first UI record was unavailable.
+            for (_, batch) in std::mem::take(&mut windows.presents) {
+                windows.presents_dropped = windows
+                    .presents_dropped
+                    .saturating_add(u64::try_from(batch.len()).unwrap_or(u64::MAX));
+            }
+        }
+        if let Some((&latest, _)) = windows.presents.last_key_value() {
+            let through = frames
+                .oldest()
+                .map_or(latest, |t0| latest.min(t0.saturating_div(WINDOW_NS)));
+            if self.identified || closed {
+                windows.advance(through, dropped);
+                windows.open.get_or_insert_with(|| Open::new(through));
+            }
         }
         if closed {
-            self.close();
+            frames.gestures(&mut self.feed, &mut slow_gestures);
+        }
+        if self.identified {
+            for gesture in slow_gestures {
+                windows.close_gesture(&gesture, now);
+            }
+        }
+        if closed {
+            if windows.open.is_none() && (windows.presents_dropped != 0 || windows.gpu_times_lost != 0) {
+                windows.open = Some(Open::new(now.saturating_div(WINDOW_NS)));
+            }
+            windows.close(Some(now), dropped);
         }
         closed
     }
 
     /// Telemetry stops while the UI side may still draw: what it wrote is folded in and the open window closed.
-    pub(crate) fn stop(&mut self) {
-        if !self.drain() {
-            self.close();
-        }
-    }
-
-    fn close(&mut self) {
-        let dropped = self.feed.dropped();
-        self.windows
-            .close(Some(gui::clock::nanos(std::time::Instant::now())), dropped);
+    pub(crate) fn stop(&mut self, rum: Option<&mut Rum>) {
+        self.drain_to(true, rum);
     }
 
     /// What closed since the last call, and the long tasks seen.
-    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(u64, Duration)>) {
+    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, u64, Duration)>) {
         self.windows.take()
+    }
+
+    pub(crate) fn take_perf(&mut self) -> Vec<(u64, &'static str, Value)> {
+        std::mem::take(&mut self.windows.rum_errors)
     }
 }
 
@@ -915,6 +1158,150 @@ mod tests {
         assert_eq!(home["waste"]["waste_ns"], Value::from(1_500u64));
         assert_eq!(pages["-"]["missed_vblanks"], Value::from(1u64));
         assert_eq!(logs[0]["names"]["pages"], json!([[1, "Home"]]));
+    }
+
+    #[test]
+    fn field_send_b_perf_incidents_are_deduplicated_per_minute() {
+        let mut w = windows();
+        w.name(NameDelta::Page {
+            id: 7,
+            name: PageLabel::Named("Settings"),
+        });
+        for (frame, at) in [1_u64, 2, 3, 4, 60_000_000_001].into_iter().enumerate() {
+            let mut bytes = block(at, 7, 0, 1);
+            bytes[8..16].copy_from_slice(&u64::try_from(frame + 1).unwrap().to_le_bytes());
+            if frame >= 2 {
+                bytes[256..260].copy_from_slice(&4_u32.to_le_bytes());
+            }
+            w.block(&bytes, 0);
+        }
+        w.close(Some(60_000_000_010), 0);
+        let logs = closed(&mut w);
+        let incidents: Vec<_> = logs.iter().flatten().filter(|l| l["kind"] == "incident").collect();
+        assert_eq!(incidents.len(), 2);
+        assert_eq!(incidents[0]["incident.detector"], "remount");
+        assert_eq!(incidents[0]["incident.signature"], incidents[1]["incident.signature"]);
+        assert_eq!(incidents[0]["page"], "Settings");
+        let raw =
+            miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(incidents[0]["blob"].as_str().unwrap())).unwrap();
+        assert_eq!(encode::get_varint(&raw, &mut 1usize), Some(3));
+        assert!(raw.len() <= 32 * 1024);
+    }
+
+    #[test]
+    fn field_send_b_scroll_incident_points_to_present() {
+        let mut w = windows();
+        w.name(NameDelta::Page {
+            id: 1,
+            name: PageLabel::Named("Shown"),
+        });
+        w.name(NameDelta::Page {
+            id: 2,
+            name: PageLabel::Named("Later"),
+        });
+        for (page, shown) in [(1, 5_000_000_u32), (2, 25_000_000_u32)] {
+            let mut frame = block(1000, page, 0, 0);
+            frame[80..84].copy_from_slice(&shown.to_le_bytes());
+            frame[8..16].copy_from_slice(&u64::from(page).to_le_bytes());
+            frame[16..24].copy_from_slice(&u64::from(page).to_le_bytes());
+            w.block(&frame, 0);
+        }
+        let mut header = [0; encode::PRESENT_BYTES];
+        header[0] = 2;
+        header[1] = 64;
+        header[48..56].copy_from_slice(&20_000_000_u64.to_le_bytes());
+        header[56..60].copy_from_slice(&9_u32.to_le_bytes());
+        let mut gesture = gui::observe::ScrollGesture::default();
+        gesture.first_input_seq = 41;
+        gesture.latency_p95_us = 64_000;
+        w.stage_present(Arc::new(Present {
+            header,
+            members: Vec::new(),
+            interval_ns: 16_000_000,
+            gesture: Some(gesture),
+        }));
+        w.presents_dropped = 3;
+        w.gpu_times_lost = 2;
+        w.close(Some(25_000_000), 0);
+        let logs = &closed(&mut w)[0];
+        assert_eq!(logs[0]["presents_dropped"], 3);
+        assert_eq!(logs[0]["gpu_times_lost"], 2);
+        assert_eq!(logs[0]["presents_sent"], 1);
+        let incident = logs.iter().find(|l| l["kind"] == "incident").unwrap();
+        assert_eq!(incident["incident.detector"], "input-latency");
+        assert_eq!(incident["present_seq"], 9);
+        assert_eq!(incident["input_seq"], 41);
+        assert_eq!(incident["page"], "Shown");
+        assert!(incident.get("frame").is_none());
+        let (_, _, context) = w.rum_errors.pop().unwrap();
+        assert_eq!(context["present_seq"], 9);
+        assert_eq!(context["signature"], incident["incident.signature"]);
+    }
+
+    #[test]
+    fn field_send_b_close_gesture_incident_has_no_present_sequence() {
+        let mut w = windows();
+        let mut frame = block(1000, 1, 0, 0);
+        frame[2..4].copy_from_slice(&7_u16.to_le_bytes());
+        frame[80..84].copy_from_slice(&5_000_000_u32.to_le_bytes());
+        w.name(NameDelta::Page {
+            id: 1,
+            name: PageLabel::Named("Home"),
+        });
+        w.block(&frame, 0);
+        let mut gesture = gui::observe::ScrollGesture::default();
+        gesture.first_input_seq = 41;
+        gesture.latency_p95_us = 64_000;
+        assert!(gui::profile::Joiner::default().gesture(&gesture));
+        w.close_gesture(&gesture, 20_000_000);
+        w.close(Some(20_000_000), 0);
+        let logs = &closed(&mut w)[0];
+        let incident = logs
+            .iter()
+            .find(|log| {
+                log.get("incident.detector")
+                    .is_some_and(|detector| detector == "input-latency")
+            })
+            .unwrap();
+        assert_eq!(incident["window"], 7);
+        assert_eq!(incident["page"], "Home");
+        assert_eq!(incident["input_seq"], 41);
+        assert!(incident.get("present_seq").is_none());
+        assert_eq!(logs[0]["presents_sent"], 0);
+        let (_, _, context) = w.rum_errors.pop().unwrap();
+        assert_eq!(context["input_seq"], 41);
+        assert!(context.get("present_seq").is_none());
+    }
+
+    #[test]
+    fn field_send_b_shutdown_names_have_a_finite_escaped_bound() {
+        let mut w = windows();
+        for id in 1..=600_u16 {
+            let text = Box::leak(format!("{id}{}", "\u{0}".repeat(1000)).into_boxed_str());
+            w.name(NameDelta::Page {
+                id,
+                name: PageLabel::Named(text),
+            });
+        }
+        w.block(&block(1000, 1, 0, 0), 0);
+        w.close(Some(2000), 0);
+        let logs = &closed(&mut w)[0];
+        let pages = logs
+            .iter()
+            .filter_map(|log| log.get("names"))
+            .filter_map(|names| names["pages"].as_array())
+            .map(Vec::len)
+            .sum::<usize>();
+        let bytes = logs.iter().map(encode::json_len).sum::<usize>();
+        assert_eq!(pages, 600);
+        assert!(bytes > window_bytes());
+        let envelopes = logs.len().saturating_mul(512);
+        assert!(
+            bytes
+                <= window_bytes()
+                    .saturating_add(pages.saturating_mul(1552))
+                    .saturating_add(envelopes)
+        );
     }
 
     /// A names delta past the log ceiling goes on in further logs of the window: nothing is lost, every entry once.

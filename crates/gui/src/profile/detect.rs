@@ -4,11 +4,313 @@
 //! `score.py --measure` reads (class 26), and each has a floor that keeps
 //! ordinary operation silent (class 20). Rules that need several frames
 //! find them by frame number and by time, never by position (class 24).
-//! FIELD-DETECT wires [`evaluate`] at frame end.
+//! [`frame_end`] runs before publication. [`Joiner`] runs on the worker.
 
 use super::record::{Count, FrameRecord, Jank, UiTime};
 use super::tally::Entry;
 use super::{CauseKind, Op, RESIDENT};
+
+/// Finishes the field records of one OS window on the telemetry worker.
+#[derive(Debug, Default)]
+pub struct Joiner {
+    history: History,
+    unjudged: u64,
+}
+
+impl Joiner {
+    /// Finish a drained frame on the first successful present covering its commit.
+    pub fn join(
+        &mut self,
+        frame: &mut [u8],
+        present: &[u8],
+        shows: &super::Shows<'_>,
+        handled: &super::Handled<'_>,
+    ) -> Option<u32> {
+        use crate::observe::InputKind;
+        let p = super::record::PresentRecord::decode(present).ok()?;
+        let mut r = FrameRecord::decode(frame).ok()?;
+        if r.commit == 0 || p.commit < r.commit || p.shown_ns == 0 {
+            return None;
+        }
+        let bytes = frame.get_mut(..super::record::FRAME_RECORD_BYTES)?.try_into().ok()?;
+        if handled.truncated {
+            self.count_unretained(r.inputs, handled.seqs.len());
+        }
+        let mut latency_ns = 0;
+        let mut eligible_ns = 0;
+        for m in shows.members {
+            if handled.seqs.contains(&m.input_seq) {
+                let elapsed = p.shown_ns.saturating_sub(m.arrival_ns);
+                latency_ns = latency_ns.max(elapsed);
+                if matches!(m.kind, InputKind::Click | InputKind::Key | InputKind::Text) {
+                    eligible_ns = eligible_ns.max(elapsed);
+                }
+            }
+        }
+        let missed = crate::compositor::present::missed(p.shown_ns, p.target_ns, shows.interval_ns);
+        let render = p.submitted_ns.saturating_sub(p.drawing_ns);
+        let gpu = u64::from(p.gpu_ns);
+        let jank = if missed == 0 {
+            Jank::None
+        } else if r.t0_ns.saturating_add(r.ui_work_ns()) > p.target_ns {
+            Jank::UiCpu
+        } else if p.drawing_ns <= p.target_ns && p.submitted_ns > p.target_ns {
+            Jank::RenderCpu
+        } else if gpu != 0 && p.submitted_ns <= p.target_ns && p.submitted_ns.saturating_add(gpu) > p.target_ns {
+            Jank::Gpu
+        } else if u64::from(r.time(UiTime::Forgiven)) >= shows.interval_ns && shows.interval_ns > 0 {
+            Jank::Stuffing
+        } else {
+            Jank::Compositor
+        };
+        r.set_joined(p.shown_ns.saturating_sub(r.t0_ns), gpu, render, latency_ns / 1_000);
+        r.set_missed(u64::from(missed), jank);
+        let verdict = joined(&self.history, &r, late_input(eligible_ns, shows.interval_ns));
+        r.detectors |= verdict.fired;
+        self.history.push(&r, verdict.met);
+        r.encode(bytes);
+        Some(r.detectors)
+    }
+
+    fn count_unretained(&mut self, inputs: u32, retained: usize) {
+        let count = u64::from(inputs).saturating_sub(u64::try_from(retained).unwrap_or(u64::MAX));
+        self.unjudged = self.unjudged.saturating_add(count);
+    }
+
+    /// Number of UI inputs beyond the retained set on finished frames.
+    #[must_use]
+    pub fn unjudged_inputs(&self) -> u64 {
+        self.unjudged
+    }
+
+    /// Check the latency of a completed gesture delivered without a present.
+    pub fn gesture(&mut self, g: &crate::observe::ScrollGesture) -> bool {
+        gesture_latency(g.latency_p95_us.saturating_mul(1_000), g.interval_ns)
+    }
+
+    /// Mark the present when its completed scroll gesture exceeds the latency floor.
+    pub fn shown(&mut self, present: &mut [u8], shows: &super::Shows<'_>) -> bool {
+        if super::record::PresentRecord::decode(present).is_err()
+            || !shows
+                .gesture
+                .is_some_and(|g| gesture_latency(g.latency_p95_us.saturating_mul(1_000), shows.interval_ns))
+        {
+            return false;
+        }
+        if let Some(flags) = present.get_mut(1) {
+            *flags |= super::record::PresentRecord::GESTURE_LATENCY;
+            return true;
+        }
+        false
+    }
+
+    /// Finish a frame using UI work alone after the worker stops waiting for a present.
+    pub fn unshown(&mut self, frame: &mut [u8]) -> u32 {
+        let Ok(mut r) = FrameRecord::decode(frame) else {
+            return 0;
+        };
+        let Some(bytes) = frame
+            .get_mut(..super::record::FRAME_RECORD_BYTES)
+            .and_then(|b| b.try_into().ok())
+        else {
+            return 0;
+        };
+        self.count_unretained(r.inputs, super::pool::HANDLED_MAX);
+        if long_frame(&r) {
+            r.detectors |= Detector::OverBudget.bit();
+        }
+        r.encode(bytes);
+        self.history.push(&r, 0);
+        r.detectors
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+    use crate::observe::{InputKind, PresentInput};
+    use crate::profile::Shows;
+    use crate::profile::record::{FRAME_RECORD_BYTES, PRESENT_RECORD_BYTES, PresentRecord};
+
+    #[test]
+    fn field_detect_join_classifies_misses_and_uses_window_history() {
+        let mut joiner = Joiner::default();
+        let shows = Shows {
+            members: &[],
+            interval_ns: 16_000_000,
+            gesture: None,
+        };
+        for (i, expected) in [
+            Jank::Compositor,
+            Jank::UiCpu,
+            Jank::Stuffing,
+            Jank::Gpu,
+            Jank::RenderCpu,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let seq = u32::try_from(i + 1).unwrap();
+            let t0 = u64::from(seq) * 100_000_000;
+            let mut r = FrameRecord {
+                commit: 11,
+                frame: u64::from(seq),
+                t0_ns: t0,
+                ..FrameRecord::default()
+            };
+            let mut p = PresentRecord {
+                commit: 11,
+                present_seq: seq,
+                target_ns: t0 + 16_000_000,
+                drawing_ns: t0 + 8_000_000,
+                submitted_ns: t0 + 10_000_000,
+                shown_ns: t0 + 32_000_000,
+                ..PresentRecord::default()
+            };
+            match expected {
+                Jank::UiCpu => r.set_time(UiTime::Build, 18_000_000),
+                Jank::Stuffing => r.set_time(UiTime::Forgiven, 20_000_000),
+                Jank::Gpu => p.gpu_ns = 8_000_000,
+                Jank::RenderCpu => p.submitted_ns += 8_000_000,
+                _ => {}
+            }
+            let mut frame = [0; FRAME_RECORD_BYTES];
+            let mut header = [0; PRESENT_RECORD_BYTES];
+            r.encode(&mut frame);
+            p.encode(&mut header);
+            assert_eq!(
+                joiner.join(&mut frame, &header, &shows, &crate::profile::Handled::default()),
+                Some(if i == 4 { 8 } else { 0 })
+            );
+            let got = FrameRecord::decode(&frame).unwrap();
+            assert_eq!((got.jank, got.missed_vblanks), (expected, 1));
+        }
+    }
+
+    #[test]
+    fn field_detect_unshown_and_gesture_thresholds_are_independent() {
+        let mut joiner = Joiner::default();
+        for (ns, bits) in [(49_999_999, 1), (50_000_000, 9)] {
+            let mut r = FrameRecord {
+                detectors: 1,
+                ..FrameRecord::default()
+            };
+            r.set_time(UiTime::Layout, ns);
+            let mut frame = [0; FRAME_RECORD_BYTES];
+            r.encode(&mut frame);
+            assert_eq!(joiner.unshown(&mut frame), bits);
+            assert_eq!(FrameRecord::decode(&frame).unwrap().detectors, bits);
+        }
+        let p = PresentRecord {
+            present_seq: 7,
+            shown_ns: 1,
+            flags: PresentRecord::WITHOUT_UI,
+            ..PresentRecord::default()
+        };
+        for (us, late) in [(40_000, false), (40_001, true)] {
+            let shows = Shows {
+                members: &[],
+                interval_ns: 16_000_000,
+                gesture: Some(crate::observe::ScrollGesture {
+                    first_input_seq: 8,
+                    latency_p95_us: us,
+                    interval_ns: 16_000_000,
+                    ..Default::default()
+                }),
+            };
+            let mut bytes = [0; PRESENT_RECORD_BYTES];
+            p.encode(&mut bytes);
+            assert_eq!(joiner.shown(&mut bytes, &shows), late);
+            assert_eq!(joiner.gesture(shows.gesture.as_ref().unwrap()), late);
+            assert_eq!(
+                PresentRecord::decode(&bytes).unwrap().flags,
+                1 | if late { 64 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn field_detect_join_matches_commit_and_only_eligible_members() {
+        let r = FrameRecord {
+            commit: 4,
+            frame: 9,
+            t0_ns: 2_000_000,
+            first_input_seq: 2,
+            inputs: 3,
+            detectors: 4,
+            ..FrameRecord::default()
+        };
+        let mut bytes = [0; FRAME_RECORD_BYTES];
+        r.encode(&mut bytes);
+        let original = bytes;
+        let mut p = PresentRecord {
+            commit: 3,
+            shown_ns: 91_000_000,
+            target_ns: 91_000_000,
+            ..PresentRecord::default()
+        };
+        let mut header = [0; PRESENT_RECORD_BYTES];
+        p.encode(&mut header);
+        let members = [
+            PresentInput {
+                input_seq: 1,
+                arrival_ns: 1,
+                kind: InputKind::Key,
+            },
+            PresentInput {
+                input_seq: 2,
+                arrival_ns: 2,
+                kind: InputKind::Scroll,
+            },
+            PresentInput {
+                input_seq: 4,
+                arrival_ns: 31_000_000,
+                kind: InputKind::Text,
+            },
+        ];
+        let shows = Shows {
+            members: &members,
+            interval_ns: 10_000_000,
+            gesture: None,
+        };
+        let mut joiner = Joiner::default();
+        assert_eq!(
+            joiner.join(
+                &mut bytes,
+                &header,
+                &shows,
+                &crate::profile::Handled::new(&[2, 3, 4], false)
+            ),
+            None
+        );
+        assert_eq!(bytes, original);
+        p.commit = 5;
+        p.encode(&mut header);
+        assert_eq!(
+            joiner.join(
+                &mut bytes,
+                &header,
+                &shows,
+                &crate::profile::Handled::new(&[2, 3, 4], false)
+            ),
+            Some(4 | 16)
+        );
+        let joined = FrameRecord::decode(&bytes).unwrap();
+        assert_eq!((joined.shown_ns, joined.input_to_shown_us), (89_000_000, 90_999));
+        let scroll_only = Shows::new(&members[..2], shows.interval_ns, None);
+        bytes = original;
+        assert_eq!(
+            joiner.join(
+                &mut bytes,
+                &header,
+                &scroll_only,
+                &crate::profile::Handled::new(&[2, 3, 4], false)
+            ),
+            Some(4)
+        );
+        assert_eq!(FrameRecord::decode(&bytes).unwrap().input_to_shown_us, 90_999);
+    }
+}
 
 /// A detector (§3.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +457,31 @@ pub(crate) struct Verdict {
 
 /// Judge a frame: its record, its attribution entries and the history
 /// before it. The caller pushes the frame into the history afterwards.
+#[cfg(test)]
 pub(crate) fn evaluate(history: &History, record: &FrameRecord, entries: &[Entry], cx: &Context) -> Verdict {
+    let ui = frame_end(history, record, entries, cx.window_px);
+    let shown = joined(history, record, input_latency(record, cx.interval_ns));
+    Verdict {
+        met: ui.met | shown.met,
+        fired: ui.fired | shown.fired,
+    }
+}
+
+fn joined(history: &History, record: &FrameRecord, late: bool) -> Verdict {
+    let missed = over_budget_miss(record);
+    let latency = if late { Detector::InputLatency.bit() } else { 0 };
+    Verdict {
+        met: latency | if missed { Detector::OverBudget.bit() } else { 0 },
+        fired: latency
+            | if over_budget(history, record, missed) {
+                Detector::OverBudget.bit()
+            } else {
+                0
+            },
+    }
+}
+
+pub(crate) fn frame_end(history: &History, record: &FrameRecord, entries: &[Entry], window_px: u64) -> Verdict {
     let mut v = Verdict::default();
     let mut set = |d: Detector, met: bool, fired: bool| {
         if met {
@@ -171,15 +497,11 @@ pub(crate) fn evaluate(history: &History, record: &FrameRecord, entries: &[Entry
     set(Detector::ScrollRowWork, rows, rows && scroll_row_work(history, record));
     let remounted = remount(record);
     set(Detector::Remount, remounted, remounted);
-    let missed = over_budget_miss(record);
-    set(Detector::OverBudget, missed, over_budget(history, record, missed));
-    let late = input_latency(record, cx.interval_ns);
-    set(Detector::InputLatency, late, late);
     let wasted = waste_met(record);
     set(
         Detector::Waste,
         wasted,
-        waste(history, record, wasted) || upload_waste(record, cx.window_px),
+        waste(history, record, wasted) || upload_waste(record, window_px),
     );
     v
 }
@@ -233,16 +555,9 @@ pub(crate) fn over_budget_miss(r: &FrameRecord) -> bool {
     r.missed_vblanks > 0 && r.jank.is_app()
 }
 
-/// A frame whose work took [`LONG_FRAME_NS`] or more: shown-by less the
-/// forgiven wait once joined, else the UI's own work (a forgiven wait is
-/// never charged as work, class 25).
+/// A long UI, render or GPU work interval. The stages can overlap.
 pub(crate) fn long_frame(r: &FrameRecord) -> bool {
-    let forgiven = u64::from(r.time(UiTime::Forgiven));
-    let work = if r.shown_ns > 0 {
-        u64::from(r.shown_ns).saturating_sub(forgiven)
-    } else {
-        r.ui_work_ns()
-    };
+    let work = r.ui_work_ns().max(u64::from(r.render_ns)).max(u64::from(r.gpu_ns));
     work >= LONG_FRAME_NS && (r.jank.is_app() || r.jank == Jank::None)
 }
 
@@ -254,9 +569,13 @@ pub(crate) fn over_budget(history: &History, r: &FrameRecord, missed: bool) -> b
 
 /// `input-latency`: the oldest input (a click, key or text; the wiring
 /// joins only those) was shown more than max(3 intervals, 50 ms) after it came.
+#[cfg(test)]
 pub(crate) fn input_latency(r: &FrameRecord, interval_ns: u64) -> bool {
-    let floor = interval_ns.saturating_mul(3).max(LATENCY_FLOOR_NS);
-    r.inputs > 0 && u64::from(r.input_to_shown_us).saturating_mul(1_000) > floor
+    r.inputs > 0 && late_input(u64::from(r.input_to_shown_us).saturating_mul(1_000), interval_ns)
+}
+
+fn late_input(eligible_ns: u64, interval_ns: u64) -> bool {
+    eligible_ns > interval_ns.saturating_mul(3).max(LATENCY_FLOOR_NS)
 }
 
 /// `input-latency` for a compositor scroll gesture: its p95 input-to-shown

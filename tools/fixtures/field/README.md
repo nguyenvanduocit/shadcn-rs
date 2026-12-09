@@ -66,6 +66,12 @@ decoding, so their order does not matter.
 
 ## RUM
 
+New sender keys: `presents_dropped`, `gpu_times_lost`, `presents_sent`,
+`presents_unsent`, `incidents_unsent`, `dropped.lost_presents`, and `dropped.rum` (RUM events discarded before
+delivery) on window logs. A frames log
+with presents includes their count in `presents`. A slow-scroll incident includes `present_seq` and `input_seq`
+in place of a UI frame identity. RUM actions carry `context.window` and `context.present_seq`.
+
 - `view`: one per page visit. `view.name` = page, `view.url` = `app://<service>/<page>`, `view.time_spent` in ns.
 - `action`: `action.type` (`click`, `scroll`, or `custom` for keys); `action.target.name` = component path;
   `context: {frame, input_seq, mono_ns, shown_ns, latency_ms, components, input_kind}`. A scroll action is one per

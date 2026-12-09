@@ -40,6 +40,7 @@ struct Acc {
     writes: u64,
     inputs: u32,
     first_input_seq: u32,
+    seqs: [u32; super::pool::HANDLED_MAX],
     cause_bits: u16,
     input_ns: u64,
     /// When the first invalidation since the last frame was made.
@@ -55,6 +56,7 @@ impl Default for Acc {
             writes: 0,
             inputs: 0,
             first_input_seq: 0,
+            seqs: [0; super::pool::HANDLED_MAX],
             cause_bits: 0,
             input_ns: 0,
             first_mark_ns: None,
@@ -65,6 +67,11 @@ impl Default for Acc {
 }
 
 impl Acc {
+    fn handled(&self) -> super::Handled<'_> {
+        let count = usize::try_from(self.inputs).unwrap_or(usize::MAX);
+        super::Handled::new(self.seqs.get(..count).unwrap_or(&self.seqs), count > self.seqs.len())
+    }
+
     fn wrote(&mut self, name: NameId) {
         self.writes = self.writes.saturating_add(1);
         self.named(name, 1);
@@ -78,6 +85,11 @@ impl Acc {
         }
         if self.inputs == 0 {
             self.first_input_seq = other.first_input_seq;
+        }
+        if let Some(space) = self.seqs.get_mut(usize::try_from(self.inputs).unwrap_or(usize::MAX)..) {
+            for (slot, seq) in space.iter_mut().zip(other.handled().seqs) {
+                *slot = *seq;
+            }
         }
         self.inputs = self.inputs.saturating_add(other.inputs);
         self.cause_bits |= other.cause_bits;
@@ -177,6 +189,7 @@ impl PageSlots {
 /// and its [`Acc`], set aside until its code runs again (class 16), and
 /// its pages (D315).
 struct Parked {
+    detectors: Box<WindowDetectors>,
     recording: crate::layout::engine::attr::Attr,
     binding: Option<(Site, Cause)>,
     /// Its window's salt (`focus::window_id`; 0, no window's turn).
@@ -188,6 +201,7 @@ struct Parked {
     input: Option<Cause>,
     handler: bool,
     site: Site,
+    row_flags: u16,
     cause: Cause,
     last_body: Cause,
 }
@@ -205,6 +219,7 @@ struct Parked {
 /// window's turn (the thread's own, salt 0: a test's top level) is folded
 /// into the next record drawn on the thread, once.
 pub(crate) struct Field {
+    detectors: RefCell<Box<WindowDetectors>>,
     pub(crate) recording: RefCell<crate::layout::engine::attr::Attr>,
     #[cfg(test)]
     drop_record_cause: Cell<bool>,
@@ -217,6 +232,7 @@ pub(crate) struct Field {
     pub(super) sites: RefCell<Sites>,
     pub(super) names: RefCell<Names>,
     pub(super) pages: RefCell<Pages>,
+    row_flags: Cell<u16>,
     site: Cell<Site>,
     cause: Cell<Cause>,
     /// The input being routed: a handler reached under it is an op.
@@ -247,6 +263,7 @@ impl crate::engine::FreshValue for Field {}
 impl Field {
     fn new() -> Self {
         Self {
+            detectors: RefCell::new(Box::default()),
             recording: RefCell::new(crate::layout::engine::attr::Attr::new()),
             #[cfg(test)]
             drop_record_cause: Cell::new(false),
@@ -257,6 +274,7 @@ impl Field {
             sites: RefCell::new(Sites::new()),
             names: RefCell::new(Names::default()),
             pages: RefCell::new(Pages::default()),
+            row_flags: Cell::new(0),
             site: Cell::new(Site::ROOT),
             cause: Cell::new(Cause::UNKNOWN),
             input: Cell::new(None),
@@ -310,11 +328,12 @@ impl Field {
             self.window.set(salt);
             return;
         }
-        let (Ok(mut parked), Ok(mut acc), Ok(mut pages), Ok(mut recording)) = (
+        let (Ok(mut parked), Ok(mut acc), Ok(mut pages), Ok(mut recording), Ok(mut detectors)) = (
             self.parked.try_borrow_mut(),
             self.acc.try_borrow_mut(),
             self.pages_now.try_borrow_mut(),
             self.recording.try_borrow_mut(),
+            self.detectors.try_borrow_mut(),
         ) else {
             return;
         };
@@ -322,6 +341,7 @@ impl Field {
             Some(at) => at,
             None => {
                 parked.push(Parked {
+                    detectors: Box::default(),
                     salt,
                     recording: crate::layout::engine::attr::Attr::new(),
                     binding: None,
@@ -332,6 +352,7 @@ impl Field {
                     input: None,
                     handler: false,
                     site: Site::ROOT,
+                    row_flags: 0,
                     cause: Cause::UNKNOWN,
                     last_body: Cause::UNKNOWN,
                 });
@@ -345,11 +366,13 @@ impl Field {
         recording.swap_window(&mut slot.recording);
         slot.binding = self.binding.replace(slot.binding);
         std::mem::swap(&mut *acc, &mut slot.acc);
+        std::mem::swap(&mut *detectors, &mut slot.detectors);
         std::mem::swap(&mut *pages, &mut slot.pages);
         slot.seq = self.seq.replace(slot.seq);
         slot.input = self.input.replace(slot.input);
         slot.handler = self.handler.replace(slot.handler);
         slot.site = self.site.replace(slot.site);
+        slot.row_flags = self.row_flags.replace(slot.row_flags);
         slot.cause = self.cause.replace(slot.cause);
         slot.last_body = self.last_body.replace(slot.last_body);
         self.page.set(pages.shown);
@@ -428,6 +451,9 @@ impl Field {
 
     /// Drop everything gathered, live and parked (buffers kept).
     fn clear(&self) {
+        if let Ok(mut d) = self.detectors.try_borrow_mut() {
+            d.clear();
+        }
         self.binding.set(None);
         self.profiler.reset();
         if let Ok(mut acc) = self.acc.try_borrow_mut() {
@@ -435,6 +461,7 @@ impl Field {
         }
         if let Ok(mut parked) = self.parked.try_borrow_mut() {
             for p in parked.iter_mut() {
+                p.detectors.clear();
                 p.held.clear();
                 *p.acc = Acc::default();
                 // A claim made before the switch would outlive its token,
@@ -467,6 +494,10 @@ macro_rules! on {
             .flatten()
     };
 }
+
+mod detectors;
+use detectors::WindowDetectors;
+pub(crate) use detectors::{mounted, remember_row, row_epoch, unmounted};
 
 /// The session's real clock, nanoseconds: what spans and the frame's
 /// work start read (never the frame clock a UI turn pins).
@@ -730,6 +761,7 @@ pub(crate) struct Within {
     prev_site: Site,
     prev_cause: Cause,
     prev_handler: bool,
+    prev_row_flags: u16,
     token: Option<Token>,
     entered: bool,
 }
@@ -740,6 +772,7 @@ impl Within {
         prev_site: Site::ROOT,
         prev_cause: Cause::UNKNOWN,
         prev_handler: false,
+        prev_row_flags: 0,
         token: None,
         entered: false,
     };
@@ -762,6 +795,7 @@ impl Within {
                 f.site.set(self.prev_site);
                 f.cause.set(self.prev_cause);
                 f.handler.set(self.prev_handler);
+                f.row_flags.set(self.prev_row_flags);
                 end
             })
             .ok()
@@ -784,7 +818,12 @@ fn enter_after(f: &Field, site: Site, cause: Cause, op: Option<(Phase, Op)>, bou
         prev_site: f.site.replace(site),
         prev_cause: f.cause.replace(cause),
         prev_handler: f.handler.get(),
-        token: op.map(|(phase, op)| f.profiler.open_after(Key::new(site, cause, phase, op), boundary)),
+        prev_row_flags: f.row_flags.get(),
+        token: op.map(|(phase, op)| {
+            let mut token = f.profiler.open_after(Key::new(site, cause, phase, op), boundary);
+            token.flag(f.row_flags.get());
+            token
+        }),
         entered: true,
     };
     if op.is_some_and(|(_, op)| op == Op::Body) {
@@ -799,6 +838,18 @@ pub(crate) fn enter(site: Site, cause: Cause) -> Within {
     on!(|f| {
         let cause = if cause == Cause::UNKNOWN { f.cause.get() } else { cause };
         enter_with(f, site, cause, None)
+    })
+    .unwrap_or(Within::NONE)
+}
+
+/// Enter the node being resolved, so its bindings have the node's row age.
+pub(crate) fn enter_node(site: Site, cause: Cause, row: crate::layout::engine::attr::RowStamp) -> Within {
+    on!(|f| {
+        let cause = if cause == Cause::UNKNOWN { f.cause.get() } else { cause };
+        let within = enter_with(f, site, cause, None);
+        f.row_flags
+            .set(row.flags(f.detectors.try_borrow().map_or(0, |d| d.finished)));
+        within
     })
     .unwrap_or(Within::NONE)
 }
@@ -881,12 +932,16 @@ pub(crate) fn charge_ran(ran: &[crate::layout::engine::attr::Ran]) {
         for r in ran {
             #[cfg(test)]
             if r.op == Op::Record && f.drop_record_cause.get() {
-                f.profiler
-                    .charge_timed(Key::new(r.site, Cause::UNKNOWN, r.phase, r.op), r.ticks, r.unchanged);
+                f.profiler.charge_timed(
+                    Key::new(r.site, Cause::UNKNOWN, r.phase, r.op),
+                    r.ticks,
+                    r.unchanged,
+                    r.flags,
+                );
                 continue;
             }
             f.profiler
-                .charge_timed(Key::new(r.site, r.cause, r.phase, r.op), r.ticks, r.unchanged);
+                .charge_timed(Key::new(r.site, r.cause, r.phase, r.op), r.ticks, r.unchanged, r.flags);
         }
     });
 }
@@ -936,6 +991,10 @@ pub(crate) fn input(kind: InputKind) -> Routing {
         if let Ok(mut acc) = f.acc.try_borrow_mut() {
             if acc.inputs == 0 {
                 acc.first_input_seq = seq;
+            }
+            let index = usize::try_from(acc.inputs).unwrap_or(usize::MAX);
+            if let Some(slot) = acc.seqs.get_mut(index) {
+                *slot = seq;
             }
             acc.inputs = acc.inputs.saturating_add(1);
         }
@@ -1006,10 +1065,6 @@ pub(crate) fn mail(site: Site) -> Within {
 
 /// A due timer owned by `owner` runs (`clock::run_timer`, inside its
 /// window): named by its owner's site.
-#[expect(
-    dead_code,
-    reason = "issue 844: clock::run_timer (REPLAY-TURN's file) is the one hook that covers every path"
-)]
 pub(crate) fn timer(owner: Option<crate::reactive::OwnerId>) -> Within {
     on!(|f| {
         let site = owner.map_or(Site::ROOT, crate::reactive::OwnerId::site);
@@ -1021,6 +1076,7 @@ pub(crate) fn timer(owner: Option<crate::reactive::OwnerId>) -> Within {
 /// What `app` knows of a frame as it ends, for its record.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrameEnd {
+    pub(crate) window_px: u64,
     pub(crate) window: u16,
     pub(crate) frame: u64,
     pub(crate) commit: u64,
@@ -1041,6 +1097,7 @@ pub(crate) struct FrameEnd {
 impl Default for FrameEnd {
     fn default() -> Self {
         Self {
+            window_px: 0,
             window: 0,
             frame: 0,
             commit: 0,
@@ -1158,6 +1215,9 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
         for (t, ns) in times {
             record.set_time(t, ns);
         }
+        if let Ok(mut d) = f.detectors.try_borrow_mut() {
+            d.finish(&mut record, &frame.entries, end.window_px);
+        }
         frame.record = record;
         frame.timed = f.profiler.timed();
         frame.shared = f.profiler.shared();
@@ -1165,7 +1225,10 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
         frame.folded = f.profiler.folded();
         let detach = match (f.out.try_borrow_mut(), f.scratch.try_borrow_mut()) {
             (Ok(mut out), Ok(mut scratch)) => match out.as_mut() {
-                Some(o) => !o.write(&record, &frame.entries, &mut scratch, record.t0_ns),
+                Some(o) => f
+                    .acc
+                    .try_borrow()
+                    .is_ok_and(|acc| !o.write(&record, &frame.entries, &mut scratch, &acc.handled(), record.t0_ns)),
                 None => false,
             },
             _ => false,

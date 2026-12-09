@@ -57,6 +57,52 @@ pub(crate) mod span;
 pub(crate) mod tally;
 pub(crate) mod wire;
 
+pub use detect::Joiner;
+
+/// Exact UI input identities retained with one frame, in routing order.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct Handled<'a> {
+    /// UI sequences explicitly observed for this frame, up to 128.
+    pub seqs: &'a [u32],
+    /// More inputs were routed than fit in the retained set.
+    pub truncated: bool,
+}
+
+impl<'a> Handled<'a> {
+    /// Borrow the saved membership of a frame retained by the worker.
+    #[must_use]
+    pub fn new(seqs: &'a [u32], truncated: bool) -> Self {
+        Self { seqs, truncated }
+    }
+}
+
+/// In-process facts delivered with one window's serialized present.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Shows<'a> {
+    /// Inputs first shown by this present.
+    pub members: &'a [crate::observe::PresentInput],
+    /// Display interval when the draw was made, in nanoseconds.
+    pub interval_ns: u64,
+    /// The scroll gesture whose end this present reports.
+    pub gesture: Option<crate::observe::ScrollGesture>,
+}
+impl<'a> Shows<'a> {
+    /// Borrow the members of a retained present with its original draw interval and gesture.
+    #[must_use]
+    pub fn new(
+        members: &'a [crate::observe::PresentInput],
+        interval_ns: u64,
+        gesture: Option<crate::observe::ScrollGesture>,
+    ) -> Self {
+        Self {
+            members,
+            interval_ns,
+            gesture,
+        }
+    }
+}
 pub use pool::{Feed, FeedWaker, NameDelta, PageLabel, SignalName, Sink, pool};
 use site::{NameId, Site};
 
@@ -816,10 +862,8 @@ impl Key {
 }
 
 /// Entry flags (§4.2): the op ran on a node mounted before this frame.
-#[cfg_attr(not(test), expect(dead_code, reason = "a node's age is FIELD-ATTR's to flag"))]
 pub(crate) const RESIDENT: u16 = 1;
 /// Entry flags: the op ran on a node new this frame.
-#[cfg_attr(not(test), expect(dead_code, reason = "a node's age is FIELD-ATTR's to flag"))]
 pub(crate) const ENTERING: u16 = 2;
 /// Entry flags: a value did not fit its field and was clipped to the field's maximum.
 pub(crate) const SATURATED: u16 = 4;

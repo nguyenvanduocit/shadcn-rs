@@ -751,6 +751,7 @@ pub struct Node<S: NodeStyle, L> {
     /// The component path that made it (ADR-0051 §3.1): where its layout
     /// runs are charged. Written once, by its owner.
     pub(crate) site: crate::profile::site::Site,
+    pub(crate) row_stamp: attr::RowStamp,
     /// What marked it this pass ([`Node::mark_cause`]): valid for pass
     /// `cause_pass` alone (class 37).
     cause: crate::profile::Cause,
@@ -1039,6 +1040,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             width_reads_height: true,
             free_answer: false,
             site: crate::profile::site::Site::ROOT,
+            row_stamp: attr::RowStamp::default(),
             cause: crate::profile::Cause::UNKNOWN,
             cause_pass: 0,
             shape_key: None,
@@ -2142,11 +2144,12 @@ fn run<S: NodeStyle, L: Measure>(
     view.stats.misses = view.stats.misses.saturating_add(1);
     // The op (ADR-0051 §3.3): charged at the node's site, for its mark
     // this pass or the cause of the run that asked it.
-    let mut op = attr::open(
+    let mut op = attr::open_row(
         crate::profile::Op::LayoutRun,
         view.node.site,
         view.node.cause,
         view.node.cause_pass,
+        view.node.row_stamp,
     );
     // What its answer is compared with: the answer being checked, else
     // (a final layout) the size it was last placed at.

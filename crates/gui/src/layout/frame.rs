@@ -631,6 +631,7 @@ impl PartialEq for Moving {
 /// is layout's to write and read only through a `Sight`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameNode {
+    pub(crate) row_stamp: super::engine::attr::RowStamp,
     pub(crate) span: Option<FrameSpan>,
     pub(crate) acting_text: bool,
     pub(crate) text_marks: Option<Rc<crate::text::PlacedMarks>>,
@@ -822,6 +823,7 @@ impl FrameNode {
         Self {
             span: self.span.clone(),
             charged: self.charged.clone(),
+            row_stamp: self.row_stamp,
             acting_text: self.acting_text,
             text_marks: self.text_marks.clone(),
             id: self.id,

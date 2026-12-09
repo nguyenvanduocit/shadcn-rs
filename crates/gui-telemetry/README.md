@@ -40,7 +40,10 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   while frames flow, never while idle):
   - `window_index` (session time over 10 s, a plain integer), `t0_ns`, `dur_ns`, `frames` (every frame drawn),
     `frames_dropped` (frames the engine's record pool had no room for), `frames_sent` (frames in the window's
-    `frames` logs) and `frames_unsent` (frames left out by the volume share);
+    `frames` logs) and `frames_unsent` (frames left out by the volume share). `presents_sent` and `presents_unsent` count
+    whole presents sent and left out by the share. `presents_dropped` counts whole presents lost by the feed,
+    and `gpu_times_lost` counts GPU timings lost by the engine. `incidents_unsent` counts perf incidents left out
+    by the window share;
   - `profile`: what ran in the window, as stacks of page, cause (a signal's name, an input kind and sequence, a
     scroll, a resize, a mount, …), phase, component path and op, each with its count, unchanged count, self time and
     worst time; at most 10 KB before deflate, the stacks with the least self time folded first and counted in
@@ -58,7 +61,8 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
     could not be kept under the hard stop), `dropped.messages` (inputs or events lost to a full queue),
     `dropped.volume` (logs past the daily cap) and `dropped.volume_frames` (the frames those held), `dropped.rejected`
     (logs the intake refused for good), `dropped.lost_frames` (the frames of logs lost to the spool, a cut or a
-    refusal), `dropped.unreadable` (records that did not decode). A count leaves these counters only when the log
+    refusal), `dropped.lost_presents` (presents accounted for by a discarded log), `dropped.rum` (RUM events
+    discarded before delivery), and `dropped.unreadable` (records that did not decode). A count leaves these counters only when the log
     carrying it is delivered: a window log lost for good gives its counts back, and the next window log carries them,
     so every drawn frame is counted exactly once, as sent, `frames_unsent`, `dropped.volume_frames` or
     `dropped.lost_frames`. Counts not yet sent at the stop are kept in `<folder>/spool/carry` for the next run.
@@ -67,13 +71,20 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   bit, then jank (a missed vblank or a jank class), then input to shown over 50 ms, then one baseline frame a second,
   then the rest, earliest first within each; the rest are counted in `frames_unsent`. Per frame its 384-byte record (ids, page, causes, input sequence, the 10 UI phase times, shown, GPU and render time,
   input-to-shown, missed vblanks, jank, 38 work counts, detectors and the 8 most written signals' ids) and its
-  attribution (up to 256 entries: component, cause, phase, op, counts and times).
+  attribution (up to 256 entries: component, cause, phase, op, counts and times). The worker waits up to 64 frames
+  or 1 s to join the UI measurements (D318 and D319). Each v2 blob scopes its present section to one OS window.
+  Each present includes its 64-byte header and the exact input sequence and arrival pairs (D316). Late presents
+  can travel in a subsequent window's log.
 - `incident`: what the field recorder wrote (panic, abort, hang, fault, slow input, duplicate key): kind, signature,
   phase, component names, source file and line of the toolkit or app, the last frame's numbers, and a hash of the
-  installed fonts.
+  installed fonts. Perf incidents carry the detector, signature, page, frame or present identity, resolved
+  attribution, and a blob up to 32 KB with up to eight frames. The worker sends one per signature per session
+  minute. A slow scroll gesture points to the present that ended it and the gesture's first input sequence.
+  A gesture that ends without a present carries its window and first input sequence.
 - `event`: what the app passes to `Telemetry::event`, under `app.<key>`.
-- RUM (a separate Datadog product, billed apart): one session and view per run, frames whose UI and render time reach
-  50 ms as long tasks, incidents as errors, and input (below).
+- RUM (a separate Datadog product, billed apart): one session per run, one view per page visit, frames whose UI
+  and render time reach 50 ms as long tasks, incidents as errors, and input (below). The view uses the page name
+  and URL `app://<service>/<page>`. The RUM session ID equals the log session ID.
 
 Blobs (`profile`, `blob`) are zlib then base64, one string each. Nothing here holds typed text, window titles,
 clipboard text or panic messages; component, signal and page names are static names from the code. Input, typed text
@@ -85,14 +96,14 @@ sender's IP address, as any server does.
 Every number is in `src/volume.rs` (D310 for the caps, D304 for the intake's limits):
 
 - At most 500 KB (512,000 bytes) of logs per active minute, names and the attributes every log carries included: a
-  window and its `frames` logs take at most a sixth of it, about 85 KB, the window log first (its profile within 10 KB
-  before deflate), then its names, then frames in what is left. Nothing while idle: a window goes only when frames ran
-  in it.
+  window and its records take at most a sixth of it, about 85 KB. The window log comes first (its profile within
+  10 KB before deflate), followed by its names, perf incidents, and frame and present records in the remaining
+  space. A window log goes out only if the worker has records or losses to report.
 - At most 125 MB of logs per install per day, every kind counted; past it they are dropped and counted
   (`dropped.volume`, `dropped.volume_frames`). A window log refused takes its `frames` logs with it. The day's ledger
   (`<folder>/spool/volume`) is read just before each log is admitted and written just after, so apps of one install
-  share the cap; two running at once can still overspend it when their admissions race, by at most one window's share
-  per extra app.
+  share the cap. Admission uses a nonblocking OS lock and an atomic ledger replacement. Contention or a ledger
+  I/O failure denies admission and counts the log under `dropped.volume`.
 - Measured (`cargo test -p gui-telemetry --lib measure -- --nocapture`, a minute at 120 Hz replaying 120 distinct
   frames the engine recorded, logs as sent; the frames' own times vary between runs): frames drawn with no change,
   about 293 KB, every frame sent; a 10,000-row list scrolling every frame, 500 KB, about 6,500 of 7,200 frames sent; a
@@ -106,12 +117,12 @@ Every number is in `src/volume.rs` (D310 for the caps, D304 for the intake's lim
 ### Delivery
 
 Every log is written to `<folder>/spool/` before it is sent (to a `.tmp` file, then renamed) and deleted once the
-intake answers 2xx; only a 2xx takes a log. A refusal for good (400, 413) drops it, counted; any other answer, or none,
-leaves it for the next send. When a request takes the first logs of a spooled file, the file is rewritten with only
-the rest, so no log is sent twice. What is left goes out with the next send or the next run, so a run that ends before
-it sent, or while it sent, loses nothing it had spooled. The spool holds 50 MB, `.tmp` files in flight included; the
-oldest windows go first, counted. A `.tmp` file left by a run that ended mid-write is removed at the next start and
-its logs counted in `dropped.spool`.
+intake answers 2xx. A refusal for good (400, 413) drops it, counted. Any other answer leaves it for the next send.
+An OS file lock on each group's sidecar gives one live worker the claim while it sends and rewrites the group.
+Process exit releases the claim. If the intake accepted a request but the sender died before recording its
+acknowledgement, the next send can repeat it. The spool holds 50 MB including `.tmp` files in flight. It evicts
+the oldest unclaimed windows first and counts what it evicts. The next start removes stale `.tmp` files and counts
+lost groups in `dropped.spool`.
 
 Telemetry runs one thread, which wakes only for work (D311): while the window's record pool is open, when the engine
 wakes it (at most 4 times an active second, D300) or an app event or the stop does; otherwise for an event, an input
@@ -125,7 +136,12 @@ lock-free write into the pool.
 
 On by default whenever a RUM application is set; `Config::record_input(false)` turns it off. It sends, **unmasked**,
 as RUM actions: each click with the components and text under it and its position, each drag with where it started
-and ended, each hover of half a second or more with how long it lasted, scrolls, and every key and committed text.
+and ended, each hover of half a second or more with how long it lasted, one action per scroll gesture, and every key
+and committed text. The component path is the target. The action carries `input_kind`, `window`, `input_seq`,
+`mono_ns`, `frame`, `present_seq`, `shown_ns` and `latency_ms`. A missing join leaves its unavailable fields null.
+Scroll actions carry the first input's identity, gesture frame and missed-vblank counts, distance and p95 latency.
+Under RUM queue pressure the oldest view snapshots yield to actions, errors and long tasks. View history retains
+the most recent 4,096 visits for late input attribution. Input received before the first frame waits for its view.
 Only password fields are left out: their typing appears as bullets. This is your users' content. Tell them, and get
 their consent where the law requires it, or switch it off.
 
@@ -138,10 +154,10 @@ Telemetry turns on the [field recorder](../../docs/field.md), so reports are als
 - An app that gives its own `RunOptions::profile` keeps its pool: telemetry then sends no window or frames log.
   Telemetry serves one pool: the first `attach` gets it, a later one runs without records.
 - A panic on a thread of the app's own is not recorded.
-- Two apps running at once on one telemetry folder can each send the other's spooled logs, so a log may arrive twice
-  (issue 862).
 - The last window, at the stop, sends every name still waiting, past its share if it must, since frames cannot be
-  decoded without them. The excess is at most 256 B per name made since the previous window closed (issue 864).
+  decoded without them. The excess grows with the pending interner entries, including any carried from an earlier
+  window. Each name is clipped to 256 UTF-8 bytes, at most 1,536 bytes after JSON escaping, plus its ID, separators
+  and the decorated log envelopes. All three interners bound their entry counts (issue 864).
 
 ## The token
 

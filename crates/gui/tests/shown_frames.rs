@@ -1362,7 +1362,13 @@ mod field_present_recovery {
         drop(w);
         wait(|| feed.is_closed());
         let mut ids = Vec::new();
-        feed.presents(|_, members| ids.extend(members.iter().map(|m| m.input_seq)));
+        feed.presents(|_, shows| {
+            assert!(shows.interval_ns > 0);
+            for m in shows.members {
+                assert_eq!(m.kind, gui::observe::InputKind::Click);
+                ids.push(m.input_seq);
+            }
+        });
         assert_eq!(feed.presents_dropped(), 0);
         assert_eq!(ids, [1, 2, 3, 4]);
     }

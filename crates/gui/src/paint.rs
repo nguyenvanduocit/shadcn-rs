@@ -2969,11 +2969,12 @@ impl Painter {
             }
         }
         self.stats.recorded = self.stats.recorded.saturating_add(1);
-        let mut op = crate::layout::engine::attr::open(
+        let mut op = crate::layout::engine::attr::open_row(
             crate::profile::Op::Record,
             node.charged.site,
             node.charged.record(self.frame),
             crate::layout::engine::attr::pass(),
+            node.row_stamp,
         );
         self.painted.push(Repaint {
             bounds: node.bounds(SIGHT),

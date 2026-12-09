@@ -138,6 +138,8 @@
 #[non_exhaustive] pub struct gui::prelude::TextStyle
 #[non_exhaustive] pub struct gui::priority::Applied
 #[non_exhaustive] pub struct gui::process::Usage
+#[non_exhaustive] pub struct gui::profile::Handled<'a>
+#[non_exhaustive] pub struct gui::profile::Shows<'a>
 #[non_exhaustive] pub struct gui::reactive::Graph
 #[non_exhaustive] pub struct gui::reactive::LateWrite
 #[non_exhaustive] pub struct gui::reactive::ReactiveTrace
@@ -2278,6 +2280,7 @@ impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::process::CpuMeter
 impl core::default::Default for gui::profile::Frame
+impl core::default::Default for gui::profile::Joiner
 impl core::default::Default for gui::profile::WindowProfile
 impl core::default::Default for gui::reactive::Graph
 impl core::default::Default for gui::reactive::Phase
@@ -2724,6 +2727,7 @@ impl core::fmt::Debug for gui::profile::AutoPage
 impl core::fmt::Debug for gui::profile::Feed
 impl core::fmt::Debug for gui::profile::FeedWaker
 impl core::fmt::Debug for gui::profile::Frame
+impl core::fmt::Debug for gui::profile::Joiner
 impl core::fmt::Debug for gui::profile::NameDelta
 impl core::fmt::Debug for gui::profile::PageLabel
 impl core::fmt::Debug for gui::profile::PageSite
@@ -3769,6 +3773,7 @@ impl core::marker::Freeze for gui::profile::AutoPage
 impl core::marker::Freeze for gui::profile::Feed
 impl core::marker::Freeze for gui::profile::FeedWaker
 impl core::marker::Freeze for gui::profile::Frame
+impl core::marker::Freeze for gui::profile::Joiner
 impl core::marker::Freeze for gui::profile::NameDelta
 impl core::marker::Freeze for gui::profile::PageLabel
 impl core::marker::Freeze for gui::profile::PageSite
@@ -4280,6 +4285,7 @@ impl core::marker::Send for gui::process::Usage
 impl core::marker::Send for gui::profile::Feed
 impl core::marker::Send for gui::profile::FeedWaker
 impl core::marker::Send for gui::profile::Frame
+impl core::marker::Send for gui::profile::Joiner
 impl core::marker::Send for gui::profile::NameDelta
 impl core::marker::Send for gui::profile::PageLabel
 impl core::marker::Send for gui::profile::PageSite
@@ -5234,6 +5240,7 @@ impl core::marker::Sync for gui::process::CpuMeter
 impl core::marker::Sync for gui::process::Usage
 impl core::marker::Sync for gui::profile::FeedWaker
 impl core::marker::Sync for gui::profile::Frame
+impl core::marker::Sync for gui::profile::Joiner
 impl core::marker::Sync for gui::profile::NameDelta
 impl core::marker::Sync for gui::profile::PageLabel
 impl core::marker::Sync for gui::profile::PageSite
@@ -5806,6 +5813,7 @@ impl core::marker::Unpin for gui::profile::AutoPage
 impl core::marker::Unpin for gui::profile::Feed
 impl core::marker::Unpin for gui::profile::FeedWaker
 impl core::marker::Unpin for gui::profile::Frame
+impl core::marker::Unpin for gui::profile::Joiner
 impl core::marker::Unpin for gui::profile::NameDelta
 impl core::marker::Unpin for gui::profile::PageLabel
 impl core::marker::Unpin for gui::profile::PageSite
@@ -6388,6 +6396,7 @@ impl core::marker::UnsafeUnpin for gui::profile::AutoPage
 impl core::marker::UnsafeUnpin for gui::profile::Feed
 impl core::marker::UnsafeUnpin for gui::profile::FeedWaker
 impl core::marker::UnsafeUnpin for gui::profile::Frame
+impl core::marker::UnsafeUnpin for gui::profile::Joiner
 impl core::marker::UnsafeUnpin for gui::profile::NameDelta
 impl core::marker::UnsafeUnpin for gui::profile::PageLabel
 impl core::marker::UnsafeUnpin for gui::profile::PageSite
@@ -6924,6 +6933,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::AutoPage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Frame
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Joiner
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageLabel
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageSite
@@ -7445,6 +7455,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::profile::AutoPage
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Frame
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::Joiner
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageLabel
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageSite
@@ -8056,6 +8067,7 @@ impl gui::profile::AutoPage
 impl gui::profile::Feed
 impl gui::profile::FeedWaker
 impl gui::profile::Frame
+impl gui::profile::Joiner
 impl gui::profile::Sink
 impl gui::profile::WindowProfile
 impl gui::scene::GpuPasses
@@ -8292,11 +8304,17 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for gui::chunk::PipelineBuilder<'
 impl<'a> !core::panic::unwind_safe::UnwindSafe for gui::layout::engine::SlotMut<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for gui::layout::engine::SlotMut<'a>
 impl<'a> core::clone::Clone for gui::chunk::SeriesPages<'a>
+impl<'a> core::clone::Clone for gui::profile::Handled<'a>
 impl<'a> core::clone::TrivialClone for gui::chunk::SeriesPages<'a>
+impl<'a> core::clone::TrivialClone for gui::profile::Handled<'a>
+impl<'a> core::default::Default for gui::profile::Handled<'a>
 impl<'a> core::fmt::Debug for gui::chunk::SeriesPages<'a>
 impl<'a> core::fmt::Debug for gui::layout::engine::SlotMut<'a>
 impl<'a> core::fmt::Debug for gui::layout::engine::SlotMut<'a>
+impl<'a> core::fmt::Debug for gui::profile::Handled<'a>
+impl<'a> core::fmt::Debug for gui::profile::Shows<'a>
 impl<'a> core::marker::Copy for gui::chunk::SeriesPages<'a>
+impl<'a> core::marker::Copy for gui::profile::Handled<'a>
 impl<'a> core::marker::Freeze for gui::chunk::ChunkCompute<'a>
 impl<'a> core::marker::Freeze for gui::chunk::ChunkDraw<'a>
 impl<'a> core::marker::Freeze for gui::chunk::ChunkUpload<'a>
@@ -8304,6 +8322,8 @@ impl<'a> core::marker::Freeze for gui::chunk::PipelineBuilder<'a>
 impl<'a> core::marker::Freeze for gui::chunk::SeriesPages<'a>
 impl<'a> core::marker::Freeze for gui::layout::engine::SlotMut<'a>
 impl<'a> core::marker::Freeze for gui::layout::engine::SlotMut<'a>
+impl<'a> core::marker::Freeze for gui::profile::Handled<'a>
+impl<'a> core::marker::Freeze for gui::profile::Shows<'a>
 impl<'a> core::marker::Send for gui::chunk::ChunkCompute<'a>
 impl<'a> core::marker::Send for gui::chunk::ChunkDraw<'a>
 impl<'a> core::marker::Send for gui::chunk::ChunkUpload<'a>
@@ -8311,6 +8331,8 @@ impl<'a> core::marker::Send for gui::chunk::PipelineBuilder<'a>
 impl<'a> core::marker::Send for gui::chunk::SeriesPages<'a>
 impl<'a> core::marker::Send for gui::layout::engine::SlotMut<'a>
 impl<'a> core::marker::Send for gui::layout::engine::SlotMut<'a>
+impl<'a> core::marker::Send for gui::profile::Handled<'a>
+impl<'a> core::marker::Send for gui::profile::Shows<'a>
 impl<'a> core::marker::Sync for gui::chunk::ChunkCompute<'a>
 impl<'a> core::marker::Sync for gui::chunk::ChunkDraw<'a>
 impl<'a> core::marker::Sync for gui::chunk::ChunkUpload<'a>
@@ -8318,6 +8340,8 @@ impl<'a> core::marker::Sync for gui::chunk::PipelineBuilder<'a>
 impl<'a> core::marker::Sync for gui::chunk::SeriesPages<'a>
 impl<'a> core::marker::Sync for gui::layout::engine::SlotMut<'a>
 impl<'a> core::marker::Sync for gui::layout::engine::SlotMut<'a>
+impl<'a> core::marker::Sync for gui::profile::Handled<'a>
+impl<'a> core::marker::Sync for gui::profile::Shows<'a>
 impl<'a> core::marker::Unpin for gui::chunk::ChunkCompute<'a>
 impl<'a> core::marker::Unpin for gui::chunk::ChunkDraw<'a>
 impl<'a> core::marker::Unpin for gui::chunk::ChunkUpload<'a>
@@ -8325,6 +8349,8 @@ impl<'a> core::marker::Unpin for gui::chunk::PipelineBuilder<'a>
 impl<'a> core::marker::Unpin for gui::chunk::SeriesPages<'a>
 impl<'a> core::marker::Unpin for gui::layout::engine::SlotMut<'a>
 impl<'a> core::marker::Unpin for gui::layout::engine::SlotMut<'a>
+impl<'a> core::marker::Unpin for gui::profile::Handled<'a>
+impl<'a> core::marker::Unpin for gui::profile::Shows<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::chunk::ChunkCompute<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::chunk::ChunkDraw<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::chunk::ChunkUpload<'a>
@@ -8332,11 +8358,19 @@ impl<'a> core::marker::UnsafeUnpin for gui::chunk::PipelineBuilder<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::chunk::SeriesPages<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::layout::engine::SlotMut<'a>
 impl<'a> core::marker::UnsafeUnpin for gui::layout::engine::SlotMut<'a>
+impl<'a> core::marker::UnsafeUnpin for gui::profile::Handled<'a>
+impl<'a> core::marker::UnsafeUnpin for gui::profile::Shows<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::chunk::ChunkCompute<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::chunk::SeriesPages<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::SlotMut<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::SlotMut<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::profile::Handled<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for gui::profile::Shows<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for gui::chunk::SeriesPages<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for gui::profile::Handled<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for gui::profile::Shows<'a>
+impl<'a> gui::profile::Handled<'a>
+impl<'a> gui::profile::Shows<'a>
 impl<A, R> !core::marker::Send for gui::component::Callback<A, R>
 impl<A, R> !core::marker::Send for gui::component::Callback<A, R>
 impl<A, R> !core::marker::Send for gui::component::Derive<A, R>
@@ -15215,15 +15249,16 @@ pub fn gui::profile::AutoPage::drop(&mut self)
 pub fn gui::profile::AutoPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::profile::AutoPage::name(&self, &'static str)
 pub fn gui::profile::AutoPage::site(&self, gui::profile::PageSite)
-pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8])) -> usize
+pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8], &gui::profile::Handled<'_>)) -> usize
 pub fn gui::profile::Feed::drop(&mut self)
 pub fn gui::profile::Feed::dropped(&self) -> u64
 pub fn gui::profile::Feed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Feed::gestures(&mut self, impl core::ops::function::FnMut(&gui::observe::ScrollGesture))
 pub fn gui::profile::Feed::gpu_times_lost(&self) -> u64
 pub fn gui::profile::Feed::is_closed(&self) -> bool
 pub fn gui::profile::Feed::names(&mut self, impl core::ops::function::FnMut(gui::profile::NameDelta)) -> usize
 pub fn gui::profile::Feed::pending(&self) -> usize
-pub fn gui::profile::Feed::presents(&mut self, impl core::ops::function::FnMut(&[u8], &[gui::observe::PresentInput])) -> usize
+pub fn gui::profile::Feed::presents(&mut self, impl core::ops::function::FnMut(&[u8], &gui::profile::Shows<'_>)) -> usize
 pub fn gui::profile::Feed::presents_dropped(&self) -> u64
 pub fn gui::profile::Feed::wait(&self) -> bool
 pub fn gui::profile::Feed::wait_timeout(&self, core::time::Duration) -> bool
@@ -15243,6 +15278,17 @@ pub fn gui::profile::Frame::ops(&self) -> u64
 pub fn gui::profile::Frame::tally_touches(&self) -> u64
 pub fn gui::profile::Frame::timed_ops(&self) -> u64
 pub fn gui::profile::Frame::writes(&self) -> u64
+pub fn gui::profile::Handled<'a>::clone(&self) -> gui::profile::Handled<'a>
+pub fn gui::profile::Handled<'a>::default() -> gui::profile::Handled<'a>
+pub fn gui::profile::Handled<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Handled<'a>::new(&'a [u32], bool) -> Self
+pub fn gui::profile::Joiner::default() -> gui::profile::Joiner
+pub fn gui::profile::Joiner::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Joiner::gesture(&mut self, &gui::observe::ScrollGesture) -> bool
+pub fn gui::profile::Joiner::join(&mut self, &mut [u8], &[u8], &gui::profile::Shows<'_>, &gui::profile::Handled<'_>) -> core::option::Option<u32>
+pub fn gui::profile::Joiner::shown(&mut self, &mut [u8], &gui::profile::Shows<'_>) -> bool
+pub fn gui::profile::Joiner::unjudged_inputs(&self) -> u64
+pub fn gui::profile::Joiner::unshown(&mut self, &mut [u8]) -> u32
 pub fn gui::profile::NameDelta::assert_fields_are_eq(&self)
 pub fn gui::profile::NameDelta::clone(&self) -> gui::profile::NameDelta
 pub fn gui::profile::NameDelta::eq(&self, &gui::profile::NameDelta) -> bool
@@ -15255,6 +15301,8 @@ pub fn gui::profile::PageSite::assert_fields_are_eq(&self)
 pub fn gui::profile::PageSite::clone(&self) -> gui::profile::PageSite
 pub fn gui::profile::PageSite::eq(&self, &gui::profile::PageSite) -> bool
 pub fn gui::profile::PageSite::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Shows<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Shows<'a>::new(&'a [gui::observe::PresentInput], u64, core::option::Option<gui::observe::ScrollGesture>) -> Self
 pub fn gui::profile::SignalName::assert_fields_are_eq(&self)
 pub fn gui::profile::SignalName::clone(&self) -> gui::profile::SignalName
 pub fn gui::profile::SignalName::eq(&self, &gui::profile::SignalName) -> bool
@@ -18959,6 +19007,7 @@ pub gui::observe::InputKind::Click
 pub gui::observe::InputKind::Drag
 pub gui::observe::InputKind::Hover
 pub gui::observe::InputKind::Key
+pub gui::observe::InputKind::Other
 pub gui::observe::InputKind::Scroll
 pub gui::observe::InputKind::SecondaryClick
 pub gui::observe::InputKind::Text
@@ -18977,6 +19026,7 @@ pub gui::observe::InputSeen::to_path: alloc::vec::Vec<&'static str>
 pub gui::observe::InputSeen::took: core::option::Option<core::time::Duration>
 pub gui::observe::PresentInput::arrival_ns: u64
 pub gui::observe::PresentInput::input_seq: u32
+pub gui::observe::PresentInput::kind: gui::observe::InputKind
 pub gui::observe::ScrollGesture::began_ns: u64
 pub gui::observe::ScrollGesture::distance: f32
 pub gui::observe::ScrollGesture::first_input_seq: u32
@@ -19190,6 +19240,8 @@ pub gui::priority::ThreadType::Render
 pub gui::priority::ThreadType::Ui
 pub gui::process::Usage::cpu: core::option::Option<core::time::Duration>
 pub gui::process::Usage::resident: core::option::Option<u64>
+pub gui::profile::Handled::seqs: &'a [u32]
+pub gui::profile::Handled::truncated: bool
 pub gui::profile::NameDelta::Page
 pub gui::profile::NameDelta::Page::id: u16
 pub gui::profile::NameDelta::Page::name: gui::profile::PageLabel
@@ -19202,6 +19254,9 @@ pub gui::profile::NameDelta::Site::name: &'static str
 pub gui::profile::NameDelta::Site::parent: u32
 pub gui::profile::PageLabel::Named(&'static str)
 pub gui::profile::PageLabel::Site(u32)
+pub gui::profile::Shows::gesture: core::option::Option<gui::observe::ScrollGesture>
+pub gui::profile::Shows::interval_ns: u64
+pub gui::profile::Shows::members: &'a [gui::observe::PresentInput]
 pub gui::profile::SignalName::At(&'static core::panic::location::Location<'static>)
 pub gui::profile::SignalName::Label(&'static str)
 pub gui::reactive::Change::Move
@@ -20217,6 +20272,7 @@ pub struct gui::profile::AutoPage
 pub struct gui::profile::Feed
 pub struct gui::profile::FeedWaker(_)
 pub struct gui::profile::Frame
+pub struct gui::profile::Joiner
 pub struct gui::profile::PageSite(_)
 pub struct gui::profile::Sink(_)
 pub struct gui::profile::WindowProfile(_)
@@ -20744,7 +20800,7 @@ shape struct gui::motion::StageReport non_exhaustive
 shape struct gui::observe::InputObserver opaque private_fields
 shape struct gui::observe::InputSeen non_exhaustive
 shape struct gui::observe::PresentInput non_exhaustive
-shape struct gui::observe::ScrollGesture non_exhaustive
+shape struct gui::observe::ScrollGesture non_exhaustive private_fields
 shape struct gui::paint::Painter opaque private_fields
 shape struct gui::place::Place opaque private_fields
 shape struct gui::placement::Placement non_exhaustive
@@ -20758,7 +20814,10 @@ shape struct gui::profile::AutoPage opaque private_fields
 shape struct gui::profile::Feed opaque private_fields
 shape struct gui::profile::FeedWaker opaque private_fields
 shape struct gui::profile::Frame opaque private_fields
+shape struct gui::profile::Handled non_exhaustive
+shape struct gui::profile::Joiner opaque private_fields
 shape struct gui::profile::PageSite opaque private_fields
+shape struct gui::profile::Shows non_exhaustive
 shape struct gui::profile::Sink opaque private_fields
 shape struct gui::profile::WindowProfile opaque private_fields
 shape struct gui::reactive::Graph non_exhaustive
@@ -21217,6 +21276,7 @@ shape variant gui::observe::InputKind::Click exhaustive plain
 shape variant gui::observe::InputKind::Drag exhaustive plain
 shape variant gui::observe::InputKind::Hover exhaustive plain
 shape variant gui::observe::InputKind::Key exhaustive plain
+shape variant gui::observe::InputKind::Other exhaustive plain
 shape variant gui::observe::InputKind::Scroll exhaustive plain
 shape variant gui::observe::InputKind::SecondaryClick exhaustive plain
 shape variant gui::observe::InputKind::Text exhaustive plain

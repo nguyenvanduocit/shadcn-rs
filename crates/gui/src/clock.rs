@@ -58,7 +58,10 @@ struct Timer {
 fn run_timer(timer: &Timer, all: &mut crate::engine::Gather) {
     all.run(|| {
         // The gate asks its owner as it runs (ADR-0036).
-        timer.run.call(|f| crate::reactive::run_owned(timer.owner, f));
+        timer.run.call(|f| {
+            let _cause = crate::profile::wire::timer(timer.owner);
+            crate::reactive::run_owned(timer.owner, f)
+        });
     });
 }
 

@@ -48,7 +48,11 @@ impl Ledger {
 }
 
 fn member(input_seq: u32, arrival_ns: u64) -> PresentInput {
-    PresentInput { input_seq, arrival_ns }
+    PresentInput {
+        input_seq,
+        arrival_ns,
+        kind: crate::observe::InputKind::Other,
+    }
 }
 
 fn pairs(group: &[PresentInput]) -> Vec<(u32, u64)> {
@@ -78,6 +82,8 @@ fn presents_after_the_feed_is_gone_are_dropped_not_blocked() {
             present_seq: 1,
             ..Default::default()
         },
+        interval_ns: 0,
+        gesture: None,
         members: Some(&[member(1, 42)]),
     });
     assert_eq!(sink.counts.dropped.load(std::sync::atomic::Ordering::Relaxed), 1);
@@ -110,10 +116,13 @@ fn only_the_attached_windows_render_thread_writes_presents() {
             inputs: 1,
             ..Default::default()
         },
+        interval_ns: 0,
+        gesture: None,
         members: Some(&[member(3, 42)]),
     });
     assert_eq!(
-        feed.presents(|bytes, members| {
+        feed.presents(|bytes, shows| {
+            let members = shows.members;
             assert_eq!(PresentRecord::decode(bytes).unwrap().commit, 71);
             assert_eq!(members, &[member(3, 42)]);
         }),
@@ -129,7 +138,7 @@ fn steady_present_bookkeeping_allocates_nothing() {
     let mut l = Ledger::recording();
     let (_, allocations) = crate::heap::allocations(|| {
         for k in 1..=512 {
-            l.input(k);
+            l.input(k, crate::observe::InputKind::Other);
             l.granted(k);
             let frame = draw(k, Some(k), k * 16 * MS, Outcome::Presented, Some(k));
             l.drawn(frame, &mut |r| sink.send(r));
@@ -138,7 +147,8 @@ fn steady_present_bookkeeping_allocates_nothing() {
         }
     });
     assert_eq!(
-        feed.drain(&mut |bytes, members| {
+        feed.drain(&mut |bytes, shows| {
+            let members = shows.members;
             let r = PresentRecord::decode(bytes).unwrap();
             assert_eq!(members, &[member(r.present_seq, r.commit)]);
         }),
@@ -192,9 +202,9 @@ fn sink(out: &mut Vec<PresentRecord>) -> impl FnMut(&Delivery<'_>) + '_ {
 fn a_superseded_commit_leaves_its_inputs_to_the_one_drawn() {
     let mut l = Ledger::recording();
     let mut out = Vec::new();
-    let a = l.input(100 * MS);
+    let a = l.input(100 * MS, crate::observe::InputKind::Other);
     l.granted(1);
-    let b = l.input(105 * MS);
+    let b = l.input(105 * MS, crate::observe::InputKind::Other);
     l.granted(2);
     l.drawn(
         draw(7, Some(2), 130 * MS, Outcome::Presented, None),
@@ -220,7 +230,7 @@ fn a_superseded_commit_leaves_its_inputs_to_the_one_drawn() {
 fn a_failed_present_hands_its_inputs_to_the_next() {
     let mut l = Ledger::recording();
     let mut out = Vec::new();
-    l.input(10 * MS);
+    l.input(10 * MS, crate::observe::InputKind::Other);
     l.granted(1);
     l.drawn(draw(1, Some(1), 30 * MS, Outcome::Failed, None), &mut sink(&mut out));
     l.drawn(draw(1, None, 46 * MS, Outcome::Presented, None), &mut sink(&mut out));
@@ -287,7 +297,7 @@ fn the_acquire_wait_is_not_render_time() {
 fn going_idle_predicts_shown_by_and_flags_it() {
     let mut l = Ledger::recording();
     let mut out = Vec::new();
-    l.input(10 * MS);
+    l.input(10 * MS, crate::observe::InputKind::Other);
     l.granted(1);
     l.drawn(draw(1, Some(1), 32 * MS, Outcome::Presented, None), &mut sink(&mut out));
     l.idle(&|submitted, target| target.max(submitted), &mut sink(&mut out));
@@ -341,9 +351,94 @@ fn an_unphased_gesture_ends_when_the_latch_expires() {
     assert!(l.take_gesture().is_none());
     assert!(!l.test_latch.expire(502 * MS), "500 ms is inclusive");
     assert!(l.test_latch.expire(502 * MS + 1));
+    assert!(
+        out.is_empty(),
+        "last shown gesture present waits for the latch deadline"
+    );
     l.close_gesture();
+    let mut delivered = None;
+    l.emit(&mut |d| delivered = d.gesture);
     let g = l.take_gesture().unwrap_or_default();
+    assert_eq!(delivered, Some(g));
     assert_eq!((g.inputs, g.frames), (2, 1));
+}
+
+#[test]
+fn a_failed_draw_leaves_the_last_shown_gesture_present_held() {
+    let mut ledger = Ledger::recording();
+    ledger.wheel(MS, WheelPhase::None, (0.0, 1.0), WheelTo::Compositor);
+    let mut out = Vec::new();
+    let mut collect = |d: &Delivery<'_>| out.push((d.record.present_seq, d.gesture));
+    ledger.drawn(draw(1, None, 16 * MS, Outcome::Same, None), &mut collect);
+    ledger.drawn(draw(1, None, 32 * MS, Outcome::Failed, None), &mut collect);
+    ledger.close_gesture();
+    ledger.emit(&mut collect);
+    let done = ledger.take_gesture().unwrap();
+    assert_eq!(out, [(1, Some(done)), (2, None)]);
+}
+
+#[test]
+fn failed_draw_pressure_preserves_the_held_gesture_and_counts_drops() {
+    let mut ledger = Ledger::recording();
+    use crate::compositor::thread::ToRender;
+    use std::sync::{Arc, mpsc::channel};
+    let (tx, rx) = channel();
+    let tx = Arc::new(tx);
+    super::serve(Arc::downgrade(&tx));
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let ToRender::Presents(mut sender) = rx.try_recv().unwrap() else {
+        panic!("expected present sink");
+    };
+    let mut send = |d: &Delivery<'_>| sender.send(d);
+    ledger.wheel(MS, WheelPhase::None, (0.0, 1.0), WheelTo::Compositor);
+    ledger.drawn(draw(1, None, 16 * MS, Outcome::Same, None), &mut send);
+    for _ in 0..PENDING + 2 {
+        ledger.drawn(draw(1, None, 32 * MS, Outcome::Failed, None), &mut send);
+        assert!(ledger.len <= PENDING);
+    }
+    assert_eq!(feed.presents_dropped(), 3);
+    assert_eq!(feed.presents(|_, _| {}), 0);
+    assert!(ledger.test_latch.expire(501 * MS + 1));
+    ledger.close_gesture();
+    ledger.emit(&mut send);
+    let done = ledger.take_gesture().unwrap();
+    let mut seq = 0;
+    assert_eq!(
+        feed.presents(|bytes, shows| {
+            seq += 1;
+            assert_eq!(PresentRecord::decode(bytes).unwrap().present_seq, seq);
+            assert_eq!(shows.gesture, (seq == 1).then_some(done));
+        }),
+        PENDING
+    );
+    assert_eq!(feed.presents_dropped(), 3);
+}
+
+#[test]
+fn field_detect_r2_close_reports_a_gesture_without_pending_draws() {
+    let mut l = Ledger::recording();
+    use crate::compositor::thread::ToRender;
+    use std::sync::{Arc, mpsc::channel};
+    let (tx, rx) = channel();
+    let tx = Arc::new(tx);
+    super::serve(Arc::downgrade(&tx));
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let ToRender::Presents(mut sender) = rx.try_recv().unwrap() else {
+        panic!("expected present sink")
+    };
+    let first = l.wheel(MS, WheelPhase::None, (0., 1.), WheelTo::Ui);
+    if let Some(g) = l.finish(&mut |d| sender.send(d)) {
+        sender.final_gesture(g);
+    }
+    let mut gestures = Vec::new();
+    feed.gestures(|g| gestures.push(*g));
+    feed.gestures(|_| panic!("duplicate gesture"));
+    assert_eq!(feed.presents(|_, _| {}), 0);
+    let observed = l.take_gesture().unwrap();
+    assert_eq!(observed.first_input_seq, first);
+    assert_eq!(gestures, [observed]);
 }
 
 /// What one draw should hand on, worked out by the referee alone.
@@ -447,7 +542,7 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
         match roll {
             25..=49 => {
                 seq += 1;
-                if l.input(now) != seq {
+                if l.input(now, crate::observe::InputKind::Other) != seq {
                     return Err(format!("seed {seed}: expected UI input {seq}"));
                 }
                 taken.push(Taken {
@@ -539,7 +634,7 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
     {
         d.shown = Some((predict(d.d.submitted_ns, d.d.target_ns), true));
     }
-    l.gpu_gone(&mut send);
+    l.finish(&mut send);
     for (j, _) in gpu_out.drain(..) {
         drew[j].gpu = Some(0);
     }
@@ -587,7 +682,8 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
         .collect();
     let mut out = Vec::new();
     let mut groups = Vec::new();
-    feed.drain(&mut |bytes, members| {
+    feed.drain(&mut |bytes, shows| {
+        let members = shows.members;
         out.push(PresentRecord::decode(bytes).unwrap());
         groups.push(pairs(members));
     });
@@ -685,7 +781,8 @@ fn generated_recovery(seed: u64) {
     let mut expected = [vec![], vec![], vec![], held[cut..].to_vec()];
     expected[1 + usize::from(failed)] = held[..cut].to_vec();
     let mut actual = Vec::new();
-    feed.drain(&mut |b, members| {
+    feed.drain(&mut |b, shows| {
+        let members = shows.members;
         let r = PresentRecord::decode(b).unwrap();
         assert_eq!(usize::try_from(r.present_seq).unwrap(), actual.len() + 1);
         actual.push(members.to_vec());
@@ -772,15 +869,17 @@ fn seeded_exact_input_membership_from_the_wire() {
 fn interleaved_ui_and_compositor_inputs_keep_their_own_present() {
     let mut ledger = Ledger::recording();
     let (mut sender, mut feed) = super::present_channel(std::sync::Arc::new(|_| {}));
-    assert_eq!(ledger.input(10), 1);
+    assert_eq!(ledger.input(10, crate::observe::InputKind::Other), 1);
     assert_eq!(ledger.wheel(20, WheelPhase::Changed, (0., 1.), WheelTo::Compositor), 2);
-    assert_eq!(ledger.input(30), 3);
+    assert_eq!(ledger.input(30, crate::observe::InputKind::Other), 3);
     ledger.granted(1);
     for answer in [None, Some(1), Some(1)] {
         ledger.drawn(draw(1, answer, MS, Outcome::Same, None), &mut |d| sender.send(d));
     }
+    ledger.finish(&mut |d| sender.send(d));
     let mut seen = Vec::new();
-    feed.drain(&mut |header, members| {
+    feed.drain(&mut |header, shows| {
+        let members = shows.members;
         seen.push((PresentRecord::decode(header).unwrap().present_seq, pairs(members)));
     });
     assert_eq!(seen, [(1, vec![(2, 20)]), (2, vec![(1, 10), (3, 30)]), (3, vec![])]);
@@ -790,7 +889,7 @@ fn interleaved_ui_and_compositor_inputs_keep_their_own_present() {
 fn partial_answers_after_a_burst_of_grants_keep_every_boundary() {
     let mut ledger = Ledger::recording();
     for token in 1..=16 {
-        ledger.input(token);
+        ledger.input(token, crate::observe::InputKind::Other);
         ledger.granted(token);
     }
     for token in 1..=16 {
@@ -808,21 +907,22 @@ fn membership_pressure_drops_whole_presents_and_recovers() {
     let cap = u64::try_from(super::members::CAPACITY).unwrap();
     // One oversized UI group, followed by one that fits the entire member channel.
     for at in 0..=cap {
-        ledger.input(at);
+        ledger.input(at, crate::observe::InputKind::Other);
     }
     ledger.granted(1);
     ledger.drawn(draw(1, Some(1), MS, Outcome::Same, None), &mut send);
     for at in 0..cap {
-        ledger.input(at);
+        ledger.input(at, crate::observe::InputKind::Other);
     }
     ledger.granted(2);
     ledger.drawn(draw(2, Some(2), MS, Outcome::Same, None), &mut send);
-    ledger.input(12);
+    ledger.input(12, crate::observe::InputKind::Other);
     ledger.granted(3);
     ledger.drawn(draw(3, Some(3), MS, Outcome::Same, None), &mut send);
     assert_eq!(feed.dropped(), 2);
     assert_eq!(
-        feed.drain(&mut |bytes, members| {
+        feed.drain(&mut |bytes, shows| {
+            let members = shows.members;
             assert_eq!(PresentRecord::decode(bytes).unwrap().present_seq, 2);
             assert_eq!(members.len(), super::members::CAPACITY);
             for (i, m) in members.iter().enumerate() {
@@ -833,10 +933,13 @@ fn membership_pressure_drops_whole_presents_and_recovers() {
         }),
         1
     );
-    let seq = ledger.input(42);
+    let seq = ledger.input(42, crate::observe::InputKind::Other);
     ledger.granted(4);
     ledger.drawn(draw(4, Some(4), MS, Outcome::Same, None), &mut send);
-    assert_eq!(feed.drain(&mut |_, members| assert_eq!(members, &[member(seq, 42)])), 1);
+    assert_eq!(
+        feed.drain(&mut |_, shows| assert_eq!(shows.members, &[member(seq, 42)])),
+        1
+    );
 }
 
 #[test]
@@ -848,7 +951,7 @@ fn exhausted_window_ids_never_reappear_in_the_feed() {
     let (mut sender, mut feed) = super::present_channel(std::sync::Arc::new(|_| {}));
     let mut send = |d: &Delivery<'_>| sender.send(d);
     for token in 1..=2 {
-        ledger.input(token);
+        ledger.input(token, crate::observe::InputKind::Other);
         ledger.granted(token);
         ledger.drawn(draw(token, Some(token), MS, Outcome::Same, None), &mut send);
     }
@@ -857,7 +960,8 @@ fn exhausted_window_ids_never_reappear_in_the_feed() {
         ledger.drawn(draw(2, None, MS, Outcome::Same, None), &mut send);
     }
     let mut seen = Vec::new();
-    feed.drain(&mut |bytes, members| {
+    feed.drain(&mut |bytes, shows| {
+        let members = shows.members;
         seen.push((PresentRecord::decode(bytes).unwrap().present_seq, pairs(members)));
     });
     assert_eq!(seen, [(1, vec![(u32::MAX, 1)]), (u32::MAX, vec![])]);
@@ -871,7 +975,7 @@ fn mixed_route_bursts_allocate_nothing_on_the_render_thread() {
     let (_, allocations) = crate::heap::allocations(|| {
         for token in 1..=128 {
             for at in 0..16 {
-                ledger.input(at);
+                ledger.input(at, crate::observe::InputKind::Other);
                 ledger.wheel(at, WheelPhase::Changed, (0., 1.), WheelTo::Compositor);
             }
             ledger.granted(token);
@@ -880,9 +984,10 @@ fn mixed_route_bursts_allocate_nothing_on_the_render_thread() {
             }
         }
     });
+    ledger.finish(&mut |d| sender.send(d));
     assert_eq!(allocations, 0);
     assert_eq!(feed.dropped(), 0);
-    assert_eq!(feed.drain(&mut |_, members| assert_eq!(members.len(), 16)), 256);
+    assert_eq!(feed.drain(&mut |_, shows| assert_eq!(shows.members.len(), 16)), 256);
 }
 
 #[test]
@@ -894,7 +999,7 @@ fn a_failed_draw_carries_exhausted_grants_without_poisoning_later_presents() {
     let first_lost = cap.saturating_add(1);
     let last_lost = cap.saturating_add(2);
     for token in 1..=last_lost {
-        ledger.input(token);
+        ledger.input(token, crate::observe::InputKind::Other);
         ledger.granted(token);
     }
     ledger.drawn(draw(1, Some(cap), MS, Outcome::Same, None), &mut send);
@@ -903,7 +1008,8 @@ fn a_failed_draw_carries_exhausted_grants_without_poisoning_later_presents() {
     ledger.drawn(draw(4, Some(last_lost), MS, Outcome::Same, None), &mut send);
     ledger.drawn(draw(5, None, MS, Outcome::Same, None), &mut send);
     let mut received = Vec::new();
-    feed.drain(&mut |bytes, members| {
+    feed.drain(&mut |bytes, shows| {
+        let members = shows.members;
         received.push((PresentRecord::decode(bytes).unwrap().present_seq, members.len()));
     });
     assert_eq!(received, [(1, super::members::CAPACITY), (2, 0), (5, 0)]);
@@ -915,7 +1021,7 @@ fn a_resize_fallback_only_shows_inputs_already_in_its_canvas() {
     let mut ledger = Ledger::recording();
     let (mut sender, mut feed) = super::present_channel(std::sync::Arc::new(|_| {}));
     let mut send = |d: &Delivery<'_>| sender.send(d);
-    ledger.input(10);
+    ledger.input(10, crate::observe::InputKind::Other);
     ledger.granted(1);
     ledger.drawn(draw(1, Some(1), MS, Outcome::Failed, None), &mut send);
     ledger.wheel(20, WheelPhase::Changed, (0., 1.), WheelTo::Compositor);
@@ -928,8 +1034,9 @@ fn a_resize_fallback_only_shows_inputs_already_in_its_canvas() {
     );
     ledger.shown(3 * MS, &mut send);
     ledger.drawn(draw(1, None, 4 * MS, Outcome::Same, None), &mut send);
+    ledger.finish(&mut send);
     let mut groups = Vec::new();
-    feed.drain(&mut |_, members| groups.push(pairs(members)));
+    feed.drain(&mut |_, shows| groups.push(pairs(shows.members)));
     assert_eq!(groups, [vec![], vec![(1, 10)], vec![(2, 20)]]);
 }
 

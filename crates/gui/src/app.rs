@@ -1463,7 +1463,7 @@ impl Pipeline {
             .zip(thread_before)
             .map(|(after, before)| after.since(before));
         if profiling {
-            self.end_profile(report, commit_took, checked, grant_ns, thread);
+            self.end_profile(report, commit_took, checked, grant_ns, thread, size);
         } else {
             report.record = crate::profile::Frame::default();
         }
@@ -1489,10 +1489,12 @@ impl Pipeline {
         forgiven: Duration,
         grant_ns: u64,
         thread: Option<heap::ThreadHeap>,
+        size: (u32, u32),
     ) {
         use crate::profile::record::Count;
         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
         let mut end = crate::profile::wire::FrameEnd {
+            window_px: u64::from(size.0).saturating_mul(u64::from(size.1)),
             window: u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX),
             frame: self.frames,
             commit: self.commits,

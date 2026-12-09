@@ -19,6 +19,654 @@ use crate::prelude::*;
 use crate::reactive::{Effect, Scope, Signal};
 use crate::{Element, div, once, text};
 
+#[test]
+fn field_detect_engine_text_edit_has_an_input_op() {
+    let field = crate::TextField::new("");
+    let mut s = scenario(move || crate::text_input(&field));
+    s.act("focus", || field.focus.focus());
+    s.settle().unwrap();
+    for stage in ["key", "preedit", "commit"] {
+        match stage {
+            "key" => s.type_text("a"),
+            "preedit" => {
+                s.compose("é");
+            }
+            _ => {
+                s.commit("é");
+            }
+        }
+        let r = s.frame(stage).unwrap();
+        assert_ne!(r.record.cause_bits() & CauseKind::Input.bit(), 0, "{stage}");
+        assert_eq!(sum(&of(&r.record, Op::Handler)), 1, "{stage}");
+        assert_eq!(r.record.record.detectors, 0);
+    }
+}
+
+#[test]
+fn field_detect_seeded_shown_rules_finish_real_input_frames() {
+    use crate::observe::PresentInput;
+    use crate::profile::record::{PRESENT_RECORD_BYTES, PresentRecord};
+    use crate::profile::{Joiner, Shows};
+
+    let field = crate::TextField::new("");
+    let mut s = scenario(move || crate::text_input(&field));
+    s.act("focus", || field.focus.focus());
+    s.settle().unwrap();
+    let mut rng = Rng(319);
+    let mut joiner = Joiner::default();
+    let mut hits = [false; 4];
+    for _ in 0..24 {
+        s.type_text("x");
+        let report = s.frame("edit").unwrap();
+        let mut record = report.record.record;
+        let long = rng.below(2) == 0;
+        let late = rng.below(2) == 0;
+        record.set_time(crate::profile::record::UiTime::Build, if long { 50_000_000 } else { 0 });
+        let shown = record.t0_ns + if long { 65_000_000 } else { 49_999_999 };
+        let members = [PresentInput {
+            input_seq: record.first_input_seq,
+            arrival_ns: shown.saturating_sub(if late { 50_000_001 } else { 50_000_000 }),
+            kind: crate::observe::InputKind::Text,
+        }];
+        let present = PresentRecord {
+            commit: record.commit,
+            shown_ns: shown,
+            target_ns: shown,
+            ..PresentRecord::default()
+        };
+        let mut header = [0; PRESENT_RECORD_BYTES];
+        present.encode(&mut header);
+        let mut bytes = report.record.encode();
+        record.encode(&mut bytes);
+        let bits = joiner
+            .join(
+                &mut bytes,
+                &header,
+                &Shows::new(&members, 16_000_000, None),
+                &crate::profile::Handled::new(&[record.first_input_seq], false),
+            )
+            .unwrap();
+        assert_eq!((bits & 8 != 0, bits & 16 != 0), (long, late));
+        hits[usize::from(long) * 2 + usize::from(late)] = true;
+    }
+    assert_eq!(hits, [true; 4]);
+}
+
+#[test]
+fn field_detect_seeded_steady_redraw_checks_real_layout() {
+    let width = Signal::new(20_u32);
+    let mut s = scenario(move || div().width(move || crate::convert::u32_to_f32(width.get())));
+    let mut rng = Rng(291);
+    for i in 1..=16 {
+        let broken = rng.below(3) == 0;
+        s.act("width", || {
+            width.set(21 + i * 13 % 71);
+            if broken {
+                FIELD.with(|f| f.acc.borrow_mut().cause_bits = 0);
+            }
+        });
+        let r = s.frame("layout").unwrap();
+        assert!(r.layout.misses > 0);
+        assert_eq!(
+            r.record.record.count(Count::LayoutRan),
+            u32::try_from(r.layout.misses).unwrap()
+        );
+        assert_eq!(r.record.record.detectors, u32::from(broken));
+    }
+}
+
+#[test]
+fn field_detect_seeded_remount_counts_same_frame_only() {
+    let show = Signal::new(true);
+    let mut s = scenario(|| text("window"));
+    let root = s.read(|| {
+        crate::component::Root::new(move || {
+            crate::component::show(move || show.get(), || once::component(|| text("row")).named("Row"))
+        })
+    });
+    s.act("mount", || {
+        root.resolve();
+    });
+    s.frame("baseline").unwrap();
+    let mut rng = Rng(841);
+    for i in 1..=16 {
+        s.act("remove", || {
+            show.set(false);
+            root.resolve();
+        });
+        let same = rng.below(3) != 0;
+        if !same {
+            assert_eq!(s.frame("removed").unwrap().record.record.detectors & 4, 0);
+        }
+        s.act("insert", || {
+            show.set(true);
+            root.resolve();
+        });
+        let r = s.frame("inserted").unwrap();
+        assert_eq!(
+            r.record.record.count(Count::Remounts) > 0,
+            same,
+            "round {i}, entries {:?}",
+            r.record.entries
+        );
+        assert_eq!(r.record.record.detectors & 4 != 0, same);
+    }
+}
+
+#[test]
+fn field_detect_keyed_rows_with_the_same_name_match_only_the_returning_key() {
+    let rows = Signal::new(vec![17_u32]);
+    let mut s = scenario(|| text("window"));
+    let root = s.read(|| {
+        crate::component::Root::new(move || {
+            crate::component::each(
+                move || rows.get(),
+                |key| *key,
+                |_| once::component(|| text("card")).named("Card"),
+            )
+        })
+    });
+    s.act("mount", || {
+        root.resolve();
+    });
+    s.frame("mounted").unwrap();
+    for (key, returns) in [(23, false), (23, true), (17, false), (17, true)] {
+        s.act("remove and replace", || {
+            rows.set(Vec::new());
+            root.resolve();
+            rows.set(vec![key]);
+            root.resolve();
+        });
+        let r = s.frame("keyed card").unwrap();
+        assert_eq!(r.record.record.count(Count::Remounts) > 0, returns);
+        assert_eq!(r.record.record.detectors & 4 != 0, returns);
+    }
+}
+
+#[test]
+fn field_detect_remount_overflow_preserves_main_record() {
+    let mut s = scenario(|| text("window"));
+    s.act("retire more places than the bound", || {
+        for place in 0..40 {
+            unmounted(Site::ROOT, place);
+        }
+        for place in 0..40 {
+            mounted(Site::ROOT, place);
+        }
+    });
+    let r = s.frame("bounded remounts").unwrap();
+    assert_eq!(r.record.record.count(Count::Remounts), 32);
+    assert_eq!(r.record.record.count(Count::Unmounts), 40);
+    assert_eq!(r.record.folded, 0);
+}
+
+#[test]
+fn field_detect_class40_scroll_uses_the_cause_and_frame_number() {
+    let mut a = scenario(|| text("first"));
+    let mut b = scenario(|| text("second"));
+    let mut rng = Rng(40);
+    let mut streak = 0;
+    for _ in 0..24_u32 {
+        let scroll = rng.below(5) != 0;
+        streak = if scroll { streak + 1 } else { 0 };
+        for (window, broken) in [(&mut a, true), (&mut b, false)] {
+            let condition = broken && scroll;
+            window.act("scroll", || {
+                caused(CauseKind::Scroll);
+                FIELD.with(|f| {
+                    let site = Site::from_raw(7);
+                    let why = if condition { Cause::scroll(site) } else { Cause::theme() };
+                    f.profiler.count(
+                        Key::new(site, why, Phase::Layout, Op::Measure),
+                        crate::profile::RESIDENT,
+                        1,
+                        0,
+                    );
+                });
+            });
+            let r = window.frame("row paid").unwrap();
+            assert_eq!(r.record.record.detectors & 2 != 0, broken && streak >= 3);
+        }
+    }
+}
+
+#[test]
+fn field_detect_seeded_waste_uses_unchanged_outcomes() {
+    let mut rng = Rng(64);
+    for count in [63_u32, 64] {
+        let source = Signal::new(0_usize);
+        let mut s = scenario(move || {
+            div().children((0..count).map(move |_| {
+                div().width(move || {
+                    let _ = source.get();
+                    1.0
+                })
+            }))
+        });
+        for step in 1..=5 {
+            let next = step * 20 + rng.below(13);
+            s.act("resolve unchanged bindings", || source.set(next));
+            let r = s.frame("binding outcomes").unwrap();
+            assert_eq!(r.record.record.count(Count::BindingsUnchanged), count);
+            assert_eq!(r.record.record.detectors & 32 != 0, step >= 3 && count == 64);
+        }
+    }
+}
+
+#[test]
+fn field_detect_real_row_age_survives_layout_and_paint() {
+    let width = Signal::new(40.0);
+    let list = crate::ListState::new(24.0);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::virtual_each(
+                &list,
+                || 50,
+                |i| i,
+                move |_| {
+                    once::component(move || {
+                        div()
+                            .height(24.0)
+                            .width(move || width.get())
+                            .background(crate::Color::WHITE)
+                    })
+                    .named("RowBody")
+                },
+            )
+            .height(96.0)
+        },
+        160,
+        120,
+        1.0,
+    )
+    .unwrap();
+    let mount = s.frame("enter").unwrap();
+    assert!(
+        mount
+            .record
+            .entries
+            .iter()
+            .any(|e| e.flags & crate::profile::ENTERING != 0 && e.key.op == Op::LayoutRun)
+    );
+    s.act("resize rows", || width.set(60.0));
+    let edit = s.frame("resident").unwrap();
+    for op in [Op::Binding, Op::LayoutRun, Op::Record] {
+        assert!(
+            edit.record
+                .entries
+                .iter()
+                .any(|e| e.key.op == op && e.flags & crate::profile::RESIDENT != 0),
+            "{op:?}"
+        );
+    }
+    assert_eq!(edit.record.record.detectors & 2, 0, "signal-caused work");
+    for i in 1..=4_u32 {
+        s.act("scroll invalidates resident row widths", || {
+            let _scroll = enter(Site::ROOT, Cause::scroll(Site::ROOT));
+            caused(CauseKind::Scroll);
+            width.set(60.0 + crate::convert::u32_to_f32(i));
+        });
+        let r = s.frame("scroll layout").unwrap();
+        assert_eq!(r.record.record.detectors & 2 != 0, i >= 3, "frame {i}");
+    }
+}
+
+#[test]
+fn field_detect_r2_sparse_inputs_use_exact_ids() {
+    use crate::observe::{InputKind as Kind, PresentInput};
+    use crate::profile::record::{PRESENT_RECORD_BYTES, PresentRecord};
+    let mut s = scenario(|| text("window"));
+    let (sink, mut feed) = crate::profile::pool();
+    s.act("two UI inputs", || {
+        sink.attach();
+        for seq in [1, 3] {
+            let _r = crate::observe::routing(seq, 0);
+            let _event = input(InputKind::Key);
+        }
+    });
+    let r = s.frame("UI 1 and 3").unwrap().record;
+    assert_eq!((r.record.first_input_seq, r.record.inputs), (1, 2));
+    let mut header = [0; PRESENT_RECORD_BYTES];
+    PresentRecord {
+        commit: r.record.commit,
+        shown_ns: 70_000_000,
+        target_ns: 70_000_000,
+        ..Default::default()
+    }
+    .encode(&mut header);
+    let mut first = PresentInput {
+        input_seq: 1,
+        arrival_ns: 69_000_000,
+        kind: Kind::Other,
+    };
+    let mut click = first;
+    click.input_seq = 3;
+    click.kind = Kind::Click;
+    click.arrival_ns = 3_000_000;
+    let mut ids = Vec::new();
+    assert_eq!(
+        feed.drain(|_, handled| {
+            assert!(!handled.truncated);
+            ids.extend_from_slice(handled.seqs);
+        }),
+        1
+    );
+    assert_eq!(ids, [1, 3]);
+    let join = |members: &[PresentInput]| {
+        let mut bytes = r.encode();
+        crate::profile::Joiner::default()
+            .join(
+                &mut bytes,
+                &header,
+                &crate::profile::Shows::new(members, 16_000_000, None),
+                &crate::profile::Handled::new(&ids, false),
+            )
+            .unwrap()
+            & 16
+    };
+    assert_eq!(join(&[first, click]), 16);
+    first.input_seq = 2;
+    first.kind = Kind::Click;
+    first.arrival_ns = 1;
+    assert_eq!(join(&[first]), 0);
+}
+
+#[test]
+fn field_detect_r2_unretained_inputs_are_counted_without_guessing() {
+    use crate::observe::{InputKind as Kind, PresentInput};
+    use crate::profile::record::{
+        BLOCK_ENTRY_BYTES, BLOCK_HEADER_BYTES, FRAME_RECORD_BYTES, PRESENT_RECORD_BYTES, PresentRecord,
+    };
+    let mut s = scenario(|| text("window"));
+    let (sink, mut feed) = crate::profile::pool();
+    s.act("129 routed keys", || {
+        sink.attach();
+        for seq in 1..=129 {
+            let _r = crate::observe::routing(seq, 0);
+            let _event = input(InputKind::Key);
+        }
+    });
+    let frame = s.frame("overflow").unwrap().record.record;
+    let mut header = [0; PRESENT_RECORD_BYTES];
+    PresentRecord {
+        commit: frame.commit,
+        shown_ns: 90_000_000,
+        target_ns: 90_000_000,
+        ..Default::default()
+    }
+    .encode(&mut header);
+    let member = PresentInput {
+        input_seq: 129,
+        kind: Kind::Key,
+        arrival_ns: 1,
+    };
+    let shows = crate::profile::Shows::new(std::slice::from_ref(&member), 16_000_000, None);
+    let mut joiner = crate::profile::Joiner::default();
+    assert_eq!(
+        feed.drain(|block, handled| {
+            assert!(handled.truncated);
+            assert!(handled.seqs.iter().copied().eq(1..=128));
+            let (entries, _) = crate::profile::record::decode_block(&block[FRAME_RECORD_BYTES..]).unwrap();
+            assert_eq!(
+                block.len(),
+                FRAME_RECORD_BYTES + BLOCK_HEADER_BYTES + entries.len() * BLOCK_ENTRY_BYTES
+            );
+            assert_eq!(
+                joiner.join(&mut block.to_vec(), &header, &shows, handled).unwrap() & 16,
+                0
+            );
+        }),
+        1
+    );
+    assert_eq!(joiner.unjudged_inputs(), 1);
+    let mut unshown = crate::profile::Joiner::default();
+    let mut bytes = [0; FRAME_RECORD_BYTES];
+    frame.encode(&mut bytes);
+    assert_eq!(unshown.unshown(&mut bytes) & 16, 0);
+    assert_eq!(unshown.unjudged_inputs(), 1);
+}
+
+#[test]
+fn field_detect_r2_class26_nested_binding_time() {
+    let edit = Signal::new(false);
+    let mut s = scenario(move || {
+        div().width(move || {
+            if edit.get() {
+                std::thread::sleep(std::time::Duration::from_millis(28));
+                41.0
+            } else {
+                40.0
+            }
+        })
+    });
+    s.act("edit", || edit.set(true));
+    let report = s.frame("layout binding").unwrap();
+    let r = report.record.record;
+    let layout = u64::try_from(report.timings.layout.as_nanos()).unwrap();
+    assert_eq!(u64::from(r.time(crate::profile::record::UiTime::Layout)), layout);
+    assert!(layout >= 28_000_000);
+    assert_eq!(
+        r.ui_work_ns(),
+        u64::try_from(report.timings.total().as_nanos()).unwrap()
+    );
+    let mut bytes = report.record.encode();
+    assert_eq!(
+        crate::profile::Joiner::default().unshown(&mut bytes) & 8,
+        u32::from(report.timings.total().as_millis() >= 50) * 8
+    );
+}
+
+#[test]
+fn field_detect_r2_class20_transition_ticks() {
+    for property in [crate::Properties::BACKGROUND, crate::Properties::WIDTH] {
+        let active = Signal::new(false);
+        let mut s = scenario(move || {
+            div()
+                .height(30.0)
+                .width(move || if active.get() { 80. } else { 20. })
+                .background(move || {
+                    if active.get() {
+                        crate::Color::WHITE
+                    } else {
+                        crate::Color::BLACK
+                    }
+                })
+                .duration_ms(300.)
+                .transition(property)
+        });
+        s.play_motion();
+        s.act("toggle", || active.set(true));
+        s.frame("start").unwrap();
+        let mut bits = 0;
+        for _ in 0..10 {
+            s.wait(std::time::Duration::from_millis(30));
+            bits |= s.frame("tick").unwrap().record.record.detectors;
+        }
+        assert_eq!(bits, 0);
+    }
+}
+
+#[test]
+fn field_detect_r2_class20_focused_caret_blink() {
+    let field = crate::TextField::new("cursor");
+    let mut s = scenario(move || crate::text_input(&field));
+    s.play_motion();
+    s.act("focus", || field.focus.focus());
+    s.settle().unwrap();
+    let mut causes = 0;
+    let mut bits = 0;
+    for _ in 0..12 {
+        s.wait(std::time::Duration::from_millis(100));
+        let r = s.frame("blink").unwrap().record.record;
+        causes |= r.cause_bits;
+        bits |= r.detectors;
+    }
+    assert_eq!(bits, 0);
+    assert_ne!(causes & CauseKind::Timer.bit(), 0);
+}
+
+#[test]
+fn field_detect_r2_dynamic_view_pages_are_distinct() {
+    let page = Signal::new(0);
+    let mut s = scenario(move || {
+        crate::component::dynamic_view(move || page.get(), |_| once::component(|| text("page")).named("Page"))
+    });
+    for next in 1..=4 {
+        s.act("page", || page.set(next));
+        assert_eq!(s.frame("switch").unwrap().record.record.detectors & 4, 0);
+    }
+}
+
+#[test]
+fn field_detect_r2_distinct_keys_with_shared_hash_are_distinct_places() {
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Asset(u32, u32);
+    impl std::hash::Hash for Asset {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            self.0.hash(h);
+        }
+    }
+    let rows = Signal::new(vec![Asset(73, 1)]);
+    let mut s = scenario(|| text("window"));
+    let root = s.read(|| {
+        crate::component::Root::new(move || crate::component::each(move || rows.get(), Clone::clone, |_| text("asset")))
+    });
+    s.act("mount", || {
+        root.resolve();
+    });
+    s.frame("baseline").unwrap();
+    s.act("replace", || {
+        rows.set(vec![]);
+        root.resolve();
+        rows.set(vec![Asset(73, 2)]);
+        root.resolve();
+    });
+    assert_eq!(s.frame("different key").unwrap().record.record.detectors & 4, 0);
+    let mut rng = Rng(841);
+    let mut current = 2;
+    for _ in 0..16 {
+        let next = u32::try_from(rng.below(4)).unwrap();
+        s.act("colliding keys", || {
+            rows.set(Vec::new());
+            root.resolve();
+            rows.set(vec![Asset(73, next)]);
+            root.resolve();
+        });
+        assert_eq!(
+            s.frame("replacement").unwrap().record.record.detectors & 4 != 0,
+            next == current
+        );
+        current = next;
+    }
+}
+
+#[test]
+fn field_detect_r2_class41_unmount_overflow_preserves_attribution() {
+    let rows = Signal::new((0..40).collect::<Vec<u32>>());
+    let mut s = scenario(move || {
+        crate::component::each(
+            move || rows.get(),
+            |x| *x,
+            |_| once::component(|| text("card")).named("Card"),
+        )
+    });
+    let (sink, mut feed) = crate::profile::pool();
+    s.act("remove all", || {
+        sink.attach();
+        rows.set(vec![])
+    });
+
+    let r = s.frame("empty").unwrap().record;
+    assert!(r.record.count(Count::Unmounts) >= 40);
+    assert_eq!(
+        feed.drain(|block, _| {
+            use crate::profile::record::{BLOCK_FOLDED, FRAME_RECORD_BYTES, decode_block};
+            let attribution = &block[FRAME_RECORD_BYTES..];
+            let (_, folded) = decode_block(attribution).unwrap();
+            assert_eq!(folded, 0);
+            assert_eq!(attribution[1] & BLOCK_FOLDED, 0);
+        }),
+        1
+    );
+    assert_eq!(r.folded, 0);
+    assert!(
+        r.entries
+            .iter()
+            .filter(|e| e.key.op == Op::Unmount)
+            .all(|e| e.key.site != Site::OTHER)
+    );
+}
+
+#[test]
+fn field_detect_r2_frame_clear_does_not_reenter_rows() {
+    let mut s = scenario(|| text("window"));
+    s.act("clear", || {
+        FIELD.with(|f| f.clear());
+        let stamp = crate::layout::engine::attr::RowStamp::new();
+        FIELD.with(|f| f.clear());
+        assert_eq!(stamp.flags(row_epoch()), crate::profile::RESIDENT);
+    });
+}
+
+#[test]
+fn field_detect_r2_on_time_24hz_frame_only_counts_work() {
+    use crate::profile::record::{FRAME_RECORD_BYTES, PRESENT_RECORD_BYTES, PresentRecord, UiTime};
+    let mut frame = FrameRecord {
+        commit: 1,
+        t0_ns: 5_000_000,
+        ..Default::default()
+    };
+    frame.set_time(UiTime::Layout, 2_000_000);
+    let mut bytes = [0; FRAME_RECORD_BYTES];
+    frame.encode(&mut bytes);
+    let mut header = [0; PRESENT_RECORD_BYTES];
+    PresentRecord {
+        commit: 1,
+        target_ns: 83_333_334,
+        shown_ns: 83_333_334,
+        ..Default::default()
+    }
+    .encode(&mut header);
+    assert_eq!(
+        crate::profile::Joiner::default().join(
+            &mut bytes,
+            &header,
+            &crate::profile::Shows::new(&[], 41_666_667, None),
+            &crate::profile::Handled::default()
+        ),
+        Some(0)
+    );
+}
+
+#[test]
+fn field_detect_r2_class20_wheel_with_sticky_header() {
+    let list = crate::ListState::new(24.0);
+    let mut s = scenario(move || {
+        crate::virtual_each(
+            &list,
+            || 10_000,
+            |i| i,
+            |row| {
+                let body = div().height(24.0);
+                if row.key() == 0 {
+                    body.sticky(crate::Sticky::top(0.)).child("header")
+                } else {
+                    body.child("row")
+                }
+            },
+        )
+        .height(128.0)
+    });
+    s.hover(32., 60.);
+    s.settle().unwrap();
+    for _ in 0..6 {
+        assert!(s.wheel(24.));
+        let r = s.frame("wheel").unwrap().record.record;
+        assert_ne!(r.cause_bits & CauseKind::Scroll.bit(), 0);
+        assert_eq!(r.detectors, 0);
+    }
+}
+
 fn counter() -> Rc<Cell<u32>> {
     Rc::new(Cell::new(0))
 }
@@ -407,6 +1055,7 @@ fn structural_edits_preserve_causes_across_inputs_windows_and_scopes() {
                 s.send(crate::window::Input::PointerMoved { x: 190., y: 190. });
             }
             let report = s.frame("edit").unwrap();
+            assert_eq!(report.record.record.detectors, 0, "seed {seed} step {step}");
             for (op, count) in [
                 (Op::LayoutRun, report.layout.misses),
                 (Op::Shape, report.shaped),
@@ -451,6 +1100,7 @@ fn seeded_edits(broken: bool) {
             width.set(60_u32.saturating_add(seed.wrapping_mul(2_654_435_761) % 150))
         });
         let report = s.frame("edit").unwrap();
+        assert_eq!(report.record.record.detectors, 0, "seed {seed}");
         assert!(report.layout.misses > 0 && report.paint.recorded > 0, "seed {seed}");
         let mut explained = true;
         for (op, count) in [
@@ -747,12 +1397,12 @@ fn class12_live_frames_reach_the_pool_under_a_cold_check() {
     let mut s =
         crate::Scenario::measuring(|| div().size(pct(100.0)).child(text("hi")), 100, 100, 1.0).expect("a scenario");
     s.check_cold(true);
-    feed.drain(|_| {});
+    feed.drain(|_, _| {});
     for _ in 0..5 {
         s.frame("frame").expect("a frame");
     }
     assert!(!feed.is_closed(), "the UI side is still attached");
-    assert_eq!(feed.drain(|_| {}), 5, "one block per live frame");
+    assert_eq!(feed.drain(|_, _| {}), 5, "one block per live frame");
 }
 
 // ── class 13: bounded tables fold, they never drop ───────────────────────
@@ -818,7 +1468,7 @@ fn class22_a_full_pool_counts_drops_and_never_blocks() {
     }
     assert_eq!(feed.dropped(), 6, "64 blocks held, the rest counted");
     let mut blocks = 0_u32;
-    feed.drain(|block| {
+    feed.drain(|block, _| {
         let mut p = crate::profile::WindowProfile::new();
         assert!(p.add(block), "a block decodes");
         blocks = blocks.saturating_add(1_u32);
@@ -839,7 +1489,7 @@ fn class22_a_full_pool_counts_drops_and_never_blocks() {
     a.set(100);
     end();
     assert_eq!(feed.dropped(), 6, "a drained pool takes blocks again");
-    assert_eq!(feed.drain(|_| {}), 1);
+    assert_eq!(feed.drain(|_, _| {}), 1);
 }
 
 #[test]
@@ -866,7 +1516,7 @@ fn class1_a_reader_that_panics_gives_its_block_back() {
     let (sink, mut feed) = super::super::pool();
     sink.attach();
     end();
-    assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_| panic!("reader")))).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_, _| panic!("reader")))).is_err());
     assert_eq!(feed.pending(), 0, "the block it held is no longer pending");
     for _ in 0..64 {
         end();
@@ -881,10 +1531,10 @@ fn class1_a_reader_that_always_panics_never_empties_the_pool() {
     sink.attach();
     for _ in 0..64 {
         end();
-        assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_| panic!("reader")))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_, _| panic!("reader")))).is_err());
     }
     end();
-    assert_eq!(feed.drain(|_| {}), 1);
+    assert_eq!(feed.drain(|_, _| {}), 1);
     assert_eq!(feed.dropped(), 0);
 }
 
@@ -913,7 +1563,7 @@ fn a_second_due_wake_is_counted_whatever_the_consumer_did() {
             if ack && grant_ns == 1 {
                 assert!(feed.wait());
             }
-            feed.drain(|_| {});
+            feed.drain(|_, _| {});
         }
         feed.wakes()
     };
@@ -972,7 +1622,7 @@ fn a_consumer_wake_never_loses_a_racing_ui_wake() {
         let drained = Arc::clone(&drained);
         std::thread::spawn(move || {
             while drained.load(Ordering::Acquire) < ROUNDS && feed.wait() {
-                let n = feed.drain(|_| {});
+                let n = feed.drain(|_, _| {});
                 drained.fetch_add(n, Ordering::AcqRel);
             }
             feed.wakes()
@@ -1026,7 +1676,7 @@ fn a_feed_handed_to_a_new_thread_waits_there() {
     });
     let (mut feed, woken) = first.join().expect("the first consumer");
     assert!(woken);
-    feed.drain(|_| {});
+    feed.drain(|_, _| {});
     waking_frame(u64::MAX);
     let second = std::thread::spawn(move || feed.wait());
     assert!(second.join().expect("the second consumer"), "woken, not refused");
@@ -1245,10 +1895,8 @@ fn delivered_mail_sets_its_frame_cause() {
 }
 
 /// Codex r1 #3, timers: what a due timer writes is caused by the timer.
-/// The one hook that covers every path that runs timers is
-/// `clock::run_timer`, REPLAY-TURN's file: `wire::timer` is ready for it.
+/// Every timer enters its owner's window through `clock::run_timer`.
 #[test]
-#[ignore = "issue 844: the hook goes in clock::run_timer (REPLAY-TURN's file)"]
 fn a_due_timer_sets_its_frame_cause() {
     let mut s = small_window();
     let v = Signal::labeled("timer value", 0_i32);
@@ -1618,6 +2266,7 @@ fn generated_reactive_steps_charge_each_effect_once_for_the_root_write() {
             skipped = skipped.saturating_add(clean);
             g.signals[w].update(|v| *v = v.saturating_add(by));
             let frame = end();
+            assert_eq!(frame.record.detectors, 0, "seed {seed} step {step}");
             vals = after;
             let live: Vec<i64> = g.signals.iter().map(|s| s.get_untracked()).collect();
             assert_eq!(live, vals, "seed {seed} step {step}: the model's values");
@@ -1659,5 +2308,5 @@ fn off_counts_nothing_and_writes_no_record() {
     let frame = end();
     super::super::enable(true);
     assert_eq!(frame, Frame::default());
-    assert_eq!(feed.drain(|_| {}), 0);
+    assert_eq!(feed.drain(|_, _| {}), 0);
 }

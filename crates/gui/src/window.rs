@@ -856,6 +856,7 @@ fn run_turns(
                 if recovery {
                     link.tx
                         .send(ToRender::HandledRecovery(crate::observe::PresentInput {
+                            kind: crate::observe::InputKind::intake(&input),
                             input_seq: seq,
                             arrival_ns: clock::nanos(at),
                         }))

@@ -280,13 +280,13 @@ impl Profiler {
     /// time, its outcome. Counted as a span pair is (one timed op, two
     /// touches: its record and its charge), so D308's added time reads it
     /// as it reads a span.
-    pub(crate) fn charge_timed(&self, key: Key, ticks: u64, unchanged: bool) {
+    pub(crate) fn charge_timed(&self, key: Key, ticks: u64, unchanged: bool, flags: u16) {
         match self.tally.try_borrow_mut() {
             Ok(mut tally) => {
                 self.touched();
                 self.touched();
                 self.timed.set(self.timed.get().saturating_add(1));
-                tally.charge(key, 0, 1, u32::from(unchanged), Some(ticks));
+                tally.charge(key, flags, 1, u32::from(unchanged), Some(ticks));
             }
             Err(_) => self.busy(),
         }

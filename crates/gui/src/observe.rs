@@ -32,7 +32,11 @@ pub struct PresentInput {
     pub input_seq: u32,
     /// Arrival on the same session clock as the present's shown time.
     pub arrival_ns: u64,
+    /// Input category at platform intake, used for the shown latency floor.
+    pub kind: InputKind,
 }
+
+const _: () = assert!(std::mem::size_of::<PresentInput>() == 16);
 
 crate::engine::engine_local! {
     /// The platform input currently being dispatched on this UI thread.
@@ -80,6 +84,21 @@ pub enum InputKind {
     Key,
     /// An input method committed text.
     Text,
+    /// Input outside the click, key, text and scroll categories.
+    Other,
+}
+
+impl InputKind {
+    pub(crate) fn intake(input: &Input) -> Self {
+        match input {
+            Input::MouseDown { .. } | Input::MouseUp { .. } | Input::ButtonDown { .. } => Self::Click,
+            Input::Touch(t) if matches!(t.phase, TouchPhase::Started | TouchPhase::Ended) => Self::Click,
+            Input::Key(_) | Input::KeyUp(_) => Self::Key,
+            Input::Ime(ImeEvent::Commit(_)) => Self::Text,
+            Input::Wheel { .. } | Input::WheelAt { .. } => Self::Scroll,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// One input, with what it landed on as the screen was when it came.

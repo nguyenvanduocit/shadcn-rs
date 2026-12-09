@@ -2,11 +2,13 @@
 //! the `frames` blob's framing, the fields of a `FrameRecord` and its attribution entries the window summary reads,
 //! and the hard stop per log.
 
+use gui::observe::{PresentInput, ScrollGesture};
+use gui::profile::Shows;
 use serde_json::{Map, Value};
 
 use crate::volume::HARD_STOP;
 
-/// The version byte of every record and blob.
+/// The UI record, attribution and profile version.
 pub(crate) const VERSION: u8 = 1;
 /// A `FrameRecord`'s bytes (§4.1).
 pub(crate) const RECORD_BYTES: usize = 384;
@@ -86,19 +88,92 @@ pub(crate) fn get_varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
     None
 }
 
-/// A `frames` blob (fixtures README): the version, a varint count, each frame's block (its record and attribution
-/// block, as `Feed::drain` hands them), then a varint count of present records and the records.
-pub(crate) fn frames_blob(blocks: &[&[u8]], presents: &[[u8; PRESENT_BYTES]]) -> Vec<u8> {
+/// A whole present copied off the feed on the worker.
+pub(crate) struct Present {
+    pub(crate) header: [u8; PRESENT_BYTES],
+    pub(crate) members: Vec<PresentInput>,
+    pub(crate) interval_ns: u64,
+    pub(crate) gesture: Option<ScrollGesture>,
+}
+
+impl Present {
+    pub(crate) fn read(header: &[u8], shows: &Shows<'_>) -> Option<Self> {
+        let header = header.try_into().ok()?;
+        if header_is_v2(&header) {
+            Some(Self {
+                header,
+                members: shows.members.to_vec(),
+                interval_ns: shows.interval_ns,
+                gesture: shows.gesture,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn commit(&self) -> u64 {
+        u64_at(&self.header, 8).unwrap_or_default()
+    }
+
+    pub(crate) fn ui_commit(&self) -> Option<u64> {
+        let flags = *self.header.get(1)?;
+        let commit = self.commit();
+        (flags & 1 == 0 && commit != 0).then_some(commit)
+    }
+
+    pub(crate) fn drawing_ns(&self) -> u64 {
+        u64_at(&self.header, 32).unwrap_or_default()
+    }
+
+    pub(crate) fn shown_ns(&self) -> u64 {
+        u64_at(&self.header, 48).unwrap_or_default()
+    }
+
+    pub(crate) fn sequence(&self) -> u32 {
+        u32_at(&self.header, 56).unwrap_or_default()
+    }
+
+    pub(crate) fn slow_gesture(&self) -> Option<ScrollGesture> {
+        self.gesture
+            .filter(|_| self.header.get(1).is_some_and(|flags| flags & 64 != 0))
+    }
+
+    pub(crate) fn wire_len(&self) -> usize {
+        PRESENT_BYTES
+            .saturating_add(10)
+            .saturating_add(self.members.len().saturating_mul(12))
+    }
+
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.header);
+        put_varint(out, u64::try_from(self.members.len()).unwrap_or(u64::MAX));
+        for input in &self.members {
+            out.extend_from_slice(&input.input_seq.to_le_bytes());
+            out.extend_from_slice(&input.arrival_ns.to_le_bytes());
+        }
+    }
+}
+
+fn header_is_v2(header: &[u8; PRESENT_BYTES]) -> bool {
+    header.first() == Some(&2) && u32_at(header, 56).is_some_and(|seq| seq != 0)
+}
+
+/// Frames blob v2 (D316). The OS window scopes the entire present section.
+pub(crate) fn frames_blob(blocks: &[&[u8]], window: u16, presents: &[&Present]) -> Vec<u8> {
     let size = blocks.iter().fold(16usize, |n, b| n.saturating_add(b.len()));
-    let mut out = Vec::with_capacity(size.saturating_add(presents.len().saturating_mul(PRESENT_BYTES)));
-    out.push(VERSION);
+    let size = presents
+        .iter()
+        .fold(size, |n, present| n.saturating_add(present.wire_len()));
+    let mut out = Vec::with_capacity(size);
+    out.push(2);
     put_varint(&mut out, u64::try_from(blocks.len()).unwrap_or(u64::MAX));
     for block in blocks {
         out.extend_from_slice(block);
     }
+    out.extend_from_slice(&window.to_le_bytes());
     put_varint(&mut out, u64::try_from(presents.len()).unwrap_or(u64::MAX));
     for present in presents {
-        out.extend_from_slice(present);
+        present.write(&mut out);
     }
     out
 }
@@ -122,8 +197,10 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 /// What the window summary reads of a `FrameRecord` (offsets of §4.1 and the fixtures README).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Head {
+    pub(crate) window: u16,
     pub(crate) page: u16,
     pub(crate) frame: u64,
+    pub(crate) commit: u64,
     pub(crate) t0_ns: u64,
     pub(crate) inputs: u32,
     /// [`UI_FIELDS`] in ns.
@@ -152,8 +229,10 @@ impl Head {
             return None;
         }
         Some(Self {
+            window: u16_at(block, 2)?,
             page: u16_at(block, 4)?,
             frame: u64_at(block, 8)?,
+            commit: u64_at(block, 16)?,
             t0_ns: u64_at(block, 24)?,
             inputs: u32_at(block, 36)?,
             ui,
@@ -180,6 +259,10 @@ impl Head {
 /// One attribution entry's cost, for the waste summary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Cost {
+    pub(crate) site: u32,
+    pub(crate) why: u32,
+    pub(crate) phase: u8,
+    pub(crate) op: u8,
     pub(crate) timed: bool,
     pub(crate) count: u64,
     pub(crate) unchanged: u64,
@@ -194,6 +277,10 @@ pub(crate) fn costs(block: &[u8]) -> impl Iterator<Item = Cost> + '_ {
         let at = i.checked_mul(ENTRY_BYTES)?.checked_add(first)?;
         let op = *block.get(at.checked_add(9)?)?;
         Some(Cost {
+            site: u32_at(block, at)?,
+            why: u32_at(block, at.checked_add(4)?)?,
+            phase: *block.get(at.checked_add(8)?)?,
+            op,
             timed: TIMED_OPS.contains(&op),
             count: u64::from(u32_at(block, at.checked_add(12)?)?),
             unchanged: u64::from(u32_at(block, at.checked_add(16)?)?),

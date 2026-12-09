@@ -327,16 +327,24 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
     let (url, got) = intake();
     let telemetry = Telemetry::start(config(&url, "record").enabled(true).record_input(true));
     let options = telemetry.attach(gui::RunOptions::default());
+    let session = telemetry.session().to_owned();
     assert!(options.on_input.is_some());
     let mut window = gui::offscreen(
         || {
             let name = gui::TextField::new("");
             let secret = gui::TextField::new("");
             move || {
+                gui::profile::page("Settings");
                 gui::div()
                     .width(300.)
                     .height(200.)
-                    .child(gui::div().width(200.).height(40.).child(gui::text("Save changes")))
+                    .child(
+                        gui::div()
+                            .named("Save")
+                            .width(200.)
+                            .height(40.)
+                            .child(gui::text("Save changes")),
+                    )
                     .child(gui::text_input(&name).width(200.).height(40.))
                     .child(
                         gui::text_input(&secret)
@@ -391,21 +399,306 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
     drop(window);
     drop(telemetry);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let rum: Vec<serde_json::Value> = all.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let view = rum
+        .iter()
+        .find(|e| e["type"] == "view" && e["view"]["name"] == "Settings")
+        .unwrap();
+    assert_eq!(view["view"]["url"], "app://my-app/Settings");
+    assert_eq!(view["session"]["id"], session);
+    let click = rum.iter().find(|e| e["action"]["target"]["name"] == "Save").unwrap();
+    assert_eq!(click["context"]["input_kind"], "click");
+    assert!(click["context"]["input_seq"].as_u64().unwrap() > 0);
     for needle in [
         "POST /api/v2/rum",
         "\"type\":\"view\"",
         "\"type\":\"click\"",
         "Save changes",
-        "hover \\\"Save changes\\\"",
-        "drag \\\"Save changes\\\" → ",
-        "\"text\":\"hi\"",
+        "\"input_kind\":\"hover\"",
+        "\"input_kind\":\"drag\"",
+        "\"key\":\"h\"",
+        "\"key\":\"i\"",
         "\"source\":\"flutter\"",
         // The password field's typing is there as bullets.
-        "\"name\":\"type \\\"••\\\"\"",
+        "\"key\":\"•\"",
     ] {
-        assert!(all.contains(needle), "missing {needle}: {all}");
+        assert!(all.contains(needle), "missing {needle}");
     }
     for secret in ["\"Z\"", "\"Q\"", "ZQ", "type \\\"Z"] {
-        assert!(!all.contains(secret), "the password left ({secret}): {all}");
+        assert!(!all.contains(secret), "the password left");
+    }
+}
+
+#[test]
+fn field_send_b_revisit_and_exact_input_membership() {
+    use gui::window::Input;
+    let (url, got) = intake();
+    let telemetry = Telemetry::start(config(&url, "visits").enabled(true).interval(Duration::from_secs(2)));
+    let options = telemetry.attach(gui::RunOptions::default());
+    let mut window = gui::offscreen(
+        || {
+            || {
+                gui::once::component(|| {
+                    let settings = gui::Signal::new(false);
+                    let page = move || if settings.get() { "Settings" } else { "Home" };
+                    gui::Effect::new(move || gui::profile::page(page()));
+                    gui::div()
+                        .named("navigation")
+                        .width(100.)
+                        .height(100.)
+                        .on_click(move |_| settings.update(|value| *value = !*value))
+                        .child(gui::text_bound(move || page().to_owned()))
+                })
+                .into_element()
+            }
+        },
+        options,
+        (100, 100),
+        1.,
+        Duration::from_millis(16),
+    )
+    .unwrap();
+    let until = Instant::now().checked_add(Duration::from_secs(10)).unwrap();
+    while window.presented().frame == 0 {
+        assert!(Instant::now() < until, "window never drew");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    for _ in 0..2 {
+        let before = window.presented().frame;
+        window.input(Input::MouseDown { x: 20., y: 20. });
+        window.input(Input::MouseUp { x: 20., y: 20. });
+        let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
+        while window.presented().frame == before {
+            assert!(Instant::now() < until, "navigation never presented");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    drop(window);
+    drop(telemetry);
+    let all = got.lock().unwrap_or_else(PoisonError::into_inner);
+    let events: Vec<serde_json::Value> = all.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let mut visits = std::collections::BTreeMap::new();
+    let mut starts = std::collections::BTreeMap::new();
+    let mut clicks = Vec::new();
+    for event in events {
+        if event["type"] == "view" {
+            starts.insert(
+                event["view"]["id"].as_str().unwrap().to_owned(),
+                event["date"].as_u64().unwrap(),
+            );
+            visits.insert(
+                event["view"]["id"].as_str().unwrap().to_owned(),
+                event["view"]["name"].as_str().unwrap().to_owned(),
+            );
+        } else if event["action"]["type"] == "click" {
+            clicks.push(event);
+        }
+    }
+    let home = visits.values().filter(|name| name.as_str() == "Home").count();
+    let settings = visits.values().filter(|name| name.as_str() == "Settings").count();
+    assert_eq!((home, settings), (2, 1));
+    assert_eq!(clicks.len(), 2);
+    let logged: Vec<serde_json::Value> = all
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Vec<_>>(line).ok())
+        .flatten()
+        .collect();
+    let mut members = std::collections::BTreeMap::new();
+    let mut frames = std::collections::BTreeMap::new();
+    for log in logged {
+        if log["kind"] == "frames"
+            && let Some(blob) = log["blob"].as_str()
+        {
+            read_present_members(blob, &mut members, &mut frames);
+        }
+    }
+    let mut visits: Vec<_> = visits.into_iter().collect();
+    visits.sort_by_key(|(id, _)| starts.get(id).copied());
+    for (click, (visit_id, _)) in clicks.iter().zip(&visits) {
+        assert_eq!(click["view"]["id"], visit_id.as_str());
+        assert_eq!(click["action"]["target"]["name"], "navigation");
+        let ctx = &click["context"];
+        let window = u16::try_from(ctx["window"].as_u64().unwrap()).unwrap();
+        let seq = u32::try_from(ctx["input_seq"].as_u64().unwrap()).unwrap();
+        let &(present, arrival, shown) = members.get(&(window, seq)).unwrap();
+        assert_eq!(ctx["present_seq"], present);
+        assert_eq!(ctx["mono_ns"], arrival);
+        assert_eq!(ctx["shown_ns"], shown);
+        let frame = ctx["frame"].as_u64().unwrap();
+        let &(t0, shown_delta) = frames.get(&(window, frame)).unwrap();
+        assert_eq!(t0.saturating_add(u64::from(shown_delta)), shown);
+    }
+}
+
+#[test]
+fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
+    let (url, got) = intake();
+    let telemetry = Telemetry::start(
+        config(&url, "view-pressure")
+            .enabled(true)
+            .interval(Duration::from_secs(3600)),
+    );
+    let options = telemetry.attach(gui::RunOptions::default());
+    let mut scene = gui::Scenario::measuring(|| gui::text("page"), 100, 100, 1.).unwrap();
+    scene.act("attach", || options.profile.unwrap().attach());
+    for index in 0..2001 {
+        scene.act("visit", || {
+            gui::profile::page(if index % 2 == 0 { "Home" } else { "Settings" })
+        });
+        scene.settle().unwrap();
+        if index % 16 == 0 {
+            telemetry.event("worker-wake", &[]);
+        }
+    }
+    drop(scene);
+    drop(telemetry);
+    let all = got.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut visits = 0;
+    let mut dropped = 0u64;
+    for line in all.lines() {
+        if let Ok(event) = serde_json::from_str::<serde_json::Value>(line) {
+            if event.get("type").is_some_and(|kind| kind == "view") {
+                visits += 1;
+            }
+            if let Some(logs) = event.as_array() {
+                dropped = dropped.saturating_add(logs.iter().filter_map(|log| log.get("dropped.rum")?.as_u64()).sum());
+            }
+        }
+    }
+    assert_eq!(visits, 2000);
+    assert_eq!(dropped, 1);
+}
+
+/// Independent D316 reader for the wire integration test.
+type PresentMembers = std::collections::BTreeMap<(u16, u32), (u32, u64, u64)>;
+type JoinedFrames = std::collections::BTreeMap<(u16, u64), (u64, u32)>;
+
+fn read_present_members(blob: &str, members: &mut PresentMembers, frames: &mut JoinedFrames) {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (mut bits, mut count) = (0u32, 0u32);
+    let mut compressed = Vec::new();
+    for ch in blob.bytes().take_while(|ch| *ch != b'=') {
+        let value = ALPHABET.iter().position(|b| *b == ch).unwrap();
+        bits = (bits << 6) | u32::try_from(value).unwrap();
+        count = count.saturating_add(6);
+        if count >= 8 {
+            count = count.saturating_sub(8);
+            compressed.push(u8::try_from((bits >> count) & 255).unwrap());
+        }
+    }
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).unwrap();
+    let mut input = raw.as_slice();
+    assert_eq!(take_wire::<1>(&mut input), [2]);
+    for _ in 0..varint(&mut input) {
+        let frame = take_wire::<384>(&mut input);
+        let mut fields = frame.as_slice();
+        let _version_flags = take_wire::<2>(&mut fields);
+        let window = u16::from_le_bytes(take_wire(&mut fields));
+        let _page_cause = take_wire::<4>(&mut fields);
+        let sequence = u64::from_le_bytes(take_wire(&mut fields));
+        let _commit = take_wire::<8>(&mut fields);
+        let t0 = u64::from_le_bytes(take_wire(&mut fields));
+        let _work = take_wire::<48>(&mut fields);
+        let shown_delta = u32::from_le_bytes(take_wire(&mut fields));
+        frames.insert((window, sequence), (t0, shown_delta));
+        let _version_flags = take_wire::<2>(&mut input);
+        let entries = u16::from_le_bytes(take_wire(&mut input));
+        let _folded = take_wire::<4>(&mut input);
+        for _ in 0..entries {
+            let _entry = take_wire::<28>(&mut input);
+        }
+    }
+    let window = u16::from_le_bytes(take_wire(&mut input));
+    for _ in 0..varint(&mut input) {
+        let record = take_wire::<64>(&mut input);
+        assert_eq!(record.first(), Some(&2));
+        let shown = u64::from_le_bytes(record.get(48..56).unwrap().try_into().unwrap());
+        let present = u32::from_le_bytes(record.get(56..60).unwrap().try_into().unwrap());
+        for _ in 0..varint(&mut input) {
+            let seq = u32::from_le_bytes(take_wire(&mut input));
+            let at = u64::from_le_bytes(take_wire(&mut input));
+            assert!(members.insert((window, seq), (present, at, shown)).is_none());
+        }
+    }
+    assert!(input.is_empty());
+}
+
+fn take_wire<const N: usize>(input: &mut &[u8]) -> [u8; N] {
+    let (head, tail) = input.split_at(N);
+    *input = tail;
+    head.try_into().unwrap()
+}
+
+fn varint(input: &mut &[u8]) -> u64 {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let [byte] = take_wire(input);
+        value |= u64::from(byte & 127) << shift;
+        if byte & 128 == 0 {
+            return value;
+        }
+    }
+    unreachable!("invalid ULEB128")
+}
+
+#[test]
+fn field_send_b_scrolls_are_one_action_per_gesture() {
+    let (url, got) = intake();
+    let telemetry = Telemetry::start(config(&url, "scroll").enabled(true));
+    let (sent, observer) = std::sync::mpsc::channel();
+    let options = telemetry.attach(
+        gui::RunOptions::default().on_input(Some(gui::observe::InputObserver::new(move |event| {
+            if let Some(gesture) = event.gesture {
+                assert!(sent.send(gesture).is_ok());
+            }
+        }))),
+    );
+    let mut window = gui::offscreen(
+        || {
+            || {
+                gui::div()
+                    .width(100.)
+                    .height(100.)
+                    .overflow_y(gui::Overflow::Scroll)
+                    .child(gui::div().height(2000.).child(gui::text("Scroll")))
+                    .into_element()
+            }
+        },
+        options,
+        (100, 100),
+        1.,
+        Duration::from_millis(16),
+    )
+    .unwrap();
+    let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
+    while window.presented().frame == 0 {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    window.input(gui::window::Input::PointerMoved { x: 20., y: 20. });
+    let mut gestures = Vec::new();
+    for _ in 0..2 {
+        for _ in 0..3 {
+            window.wheel((0., 15.), true);
+        }
+        gestures.push(observer.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
+    drop(window);
+    drop(telemetry);
+    let all = got.lock().unwrap_or_else(PoisonError::into_inner);
+    let scrolls: Vec<_> = all
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["action"]["type"] == "scroll")
+        .collect();
+    assert_eq!(scrolls.len(), 2);
+    for (event, gesture) in scrolls.iter().zip(gestures) {
+        let ctx = &event["context"];
+        assert_eq!(ctx["input_seq"], gesture.first_input_seq);
+        assert_eq!(ctx["frames"], gesture.frames);
+        assert_eq!(ctx["missed"], gesture.missed);
+        assert_eq!(ctx["distance_px"], gesture.distance);
+        let expected = Duration::from_micros(gesture.latency_p95_us).as_secs_f64() * 1_000.0;
+        assert!((ctx["latency_ms"].as_f64().unwrap() - expected).abs() < 0.000_001);
     }
 }

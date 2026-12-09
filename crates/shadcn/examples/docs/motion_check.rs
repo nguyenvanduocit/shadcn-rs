@@ -152,6 +152,35 @@ fn walk(page: &Page, seed: u64) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn field_detect_class20_gallery_interactions() -> Result<(), Box<dyn std::error::Error>> {
+    for (page, trigger) in [
+        ("tabs", "Analytics"),
+        ("select", "Select a fruit"),
+        ("accordion", "What is your return policy?"),
+    ] {
+        let page = pages::ALL.iter().find(|p| p.name == page).ok_or("missing page")?;
+        let mut scene = Scenario::measuring(page.scenario_root(), 960, 640, 1.0)?;
+        scene.settle()?;
+        scene.click_text(trigger)?;
+        for _ in 0..4 {
+            let r = scene.frame("ordinary gallery input")?;
+            let bytes = r.record.encode();
+            assert_eq!(
+                &bytes[256..260],
+                &[0; 4],
+                "{} frame {} causes {} layout {} recorded {}",
+                page.name,
+                r.number,
+                r.record.cause_bits(),
+                r.layout.misses,
+                r.paint.recorded
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn motion_check_sonner_hover() -> Result<(), Box<dyn std::error::Error>> {
     let page = pages::ALL
         .iter()

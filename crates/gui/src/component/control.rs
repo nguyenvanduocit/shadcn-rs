@@ -379,6 +379,7 @@ where
         Box::new(Rows {
             desc: self.clone(),
             rows: Vec::new(),
+            retired: None,
             read: None,
             held: Vec::new(),
             reported: Vec::new(),
@@ -396,6 +397,7 @@ struct Kept<T: 'static, K: 'static> {
     occ: u32,
     /// The key its root is placed by: its layout identity.
     ident: ElementKey,
+    logical: ElementKey,
     inst: Id,
     item: Signal<T>,
     place: Signal<Place<K>>,
@@ -407,6 +409,7 @@ impl<T: 'static, K: Clone + 'static> Clone for Kept<T, K> {
             key: self.key.clone(),
             occ: self.occ,
             ident: self.ident,
+            logical: self.logical,
             inst: self.inst,
             item: self.item,
             place: self.place,
@@ -421,12 +424,15 @@ struct Read<T, K> {
     keys: Vec<K>,
 }
 
+type Retired<K> = Rc<RefCell<Vec<(K, u32, ElementKey)>>>;
+
 /// The store of a keyed node: what reads its items and keys, compiled per
 /// `(T, K)` (GUI-MONO 2b). Its identity work goes to [`Core`].
 struct Rows<T: 'static, K: 'static> {
     desc: Desc<T, K>,
     /// The rows, in the order the parent is given them.
     rows: Vec<Kept<T, K>>,
+    retired: Option<Retired<K>>,
     read: Option<Read<T, K>>,
     /// Identities whose view panicked in a turn (ADR-0015): absent until
     /// the next commit tries them again; a cold frame leaves them absent.
@@ -448,6 +454,7 @@ impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
         Self {
             desc: self.desc.clone(),
             rows: self.rows.clone(),
+            retired: None,
             read: self.read.clone(),
             held: self.held.clone(),
             reported: self.reported.clone(),
@@ -665,7 +672,7 @@ where
         core: &mut Core,
         me: Id,
         scope: Scope,
-        (key, occ): (K, u32),
+        (key, occ, previous): (K, u32, Option<ElementKey>),
         item: T,
         index: usize,
     ) -> Option<Kept<T, K>> {
@@ -676,7 +683,8 @@ where
             index,
         };
         let mut made = None;
-        let inst = mount_row(me, scope, ident, desc.name, || {
+        let logical = previous.unwrap_or(ident);
+        let inst = mount_row(me, scope, (ident, logical), desc.name, || {
             let item = Signal::new(item);
             let place = Signal::new(place);
             made = Some((item, place));
@@ -688,10 +696,28 @@ where
             key,
             occ,
             ident,
+            logical,
             inst,
             item,
             place,
         })
+    }
+
+    fn take_retired(&self, key: &K, occurrence: u32) -> Option<ElementKey> {
+        let mut rows = self.retired.as_ref()?.borrow_mut();
+        let at = rows.iter().position(|(old, n, _)| old == key && *n == occurrence)?;
+        Some(rows.swap_remove(at).2)
+    }
+
+    fn retire(&mut self, row: Kept<T, K>) {
+        let mut key = Some(row.key);
+        crate::profile::wire::remember_row(&mut || {
+            let rows = self.retired.get_or_insert_with(Default::default);
+            if let Some(key) = key.take() {
+                rows.borrow_mut().push((key, row.occ, row.logical));
+            }
+            rows.clone()
+        });
     }
 
     /// The order given from now on: the present rows, each leaving one
@@ -721,6 +747,9 @@ where
                 self.leaving_by_key.0.remove(identity);
             }
             self.core.end_one(me, &mut all, n, &e, &mut at);
+            if let Some(row) = kept {
+                self.retire(row);
+            }
         }
         self.core.after_ended(me, &at);
         self.forget_left();
@@ -787,6 +816,7 @@ where
                     torn_now.insert(row.inst, before);
                 }
                 finish_row(me, row.inst, row.ident);
+                self.retire(row);
                 tally(Tally::Unmount);
             }
         }
@@ -1491,7 +1521,16 @@ where
             if suppressed(Suppress::Insert) {
                 continue;
             }
-            match Self::mount(&self.desc, &mut self.core, me, scope, (key.clone(), o), item, index) {
+            let previous = self.take_retired(key, o);
+            match Self::mount(
+                &self.desc,
+                &mut self.core,
+                me,
+                scope,
+                (key.clone(), o, previous),
+                item,
+                index,
+            ) {
                 Some(row) => rows.push(row),
                 None => self.held.push((key.clone(), o)),
             }
@@ -1535,7 +1574,7 @@ where
                     &mut self.core,
                     me,
                     scope,
-                    (key.clone(), o),
+                    (key.clone(), o, None),
                     item,
                     order.len(),
                 )
@@ -1752,16 +1791,16 @@ fn row_slot(ident: ElementKey) -> InstanceKey {
 fn mount_row(
     control: Id,
     scope: Scope,
-    ident: ElementKey,
+    place: (ElementKey, u64),
     name: &'static str,
     setup: impl FnOnce() -> Element,
 ) -> Option<Id> {
-    let (id, own, op) = row_instance(control, scope, ident, name);
+    let (id, own, op) = row_instance(control, scope, place, name);
     let pop = PopCurrent;
     let made = crate::engine::attempt(|| crate::reactive::body(own, name, setup));
     drop(pop);
     drop(op);
-    row_made(control, id, ident, made)
+    row_made(control, id, place.0, made)
 }
 
 /// A new row instance under `control`, current; its scope, and its setup's
@@ -1769,7 +1808,7 @@ fn mount_row(
 fn row_instance(
     control: Id,
     scope: Scope,
-    ident: ElementKey,
+    (ident, logical): (ElementKey, u64),
     name: &'static str,
 ) -> (Id, Scope, crate::profile::wire::Within) {
     let (site, cause) = super::mount_site(Some(control), name);
@@ -1779,7 +1818,7 @@ fn row_instance(
         let _here = crate::profile::wire::enter(site, cause);
         scope.run(Scope::new)
     };
-    let id = create(Some((control, ident)), own, name, false, (site, cause));
+    let id = create(Some((control, ident, logical)), own, name, false, (site, cause));
     with_tree(|t| {
         let modifier = t.get(control).and_then(|p| p.fallthrough.clone());
         if let Some(i) = t.get_mut(id) {
@@ -2281,6 +2320,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
             key: k,
             occ: 0,
             ident: u64::try_from(k).unwrap_or_default(),
+            logical: u64::try_from(k).unwrap_or_default(),
             inst: Id { slot: k, generation: 0 },
             item: Signal::new(k),
             place: Signal::new(Place { key: k, index: k }),
@@ -2291,6 +2331,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
     let mut state = Rows {
         desc,
         rows,
+        retired: None,
         read: None,
         held: Vec::new(),
         reported: Vec::new(),

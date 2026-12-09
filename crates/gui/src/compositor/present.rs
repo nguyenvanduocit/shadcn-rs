@@ -41,7 +41,8 @@ pub(crate) const PENDING: usize = 8;
 const BUCKETS: usize = 128;
 
 mod members;
-use crate::observe::PresentInput;
+use crate::observe::{InputKind, PresentInput};
+use crate::profile::Shows;
 use members::{Chain, Members};
 
 /// A present and its exact member inputs. Missing membership means the whole
@@ -49,6 +50,8 @@ use members::{Chain, Members};
 pub(crate) struct Delivery<'a> {
     pub(crate) record: PresentRecord,
     pub(crate) members: Option<&'a [PresentInput]>,
+    pub(crate) interval_ns: u64,
+    pub(crate) gesture: Option<Gesture>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -62,13 +65,14 @@ struct Span {
 }
 
 impl Span {
-    fn add(&mut self, seq: u32, at_ns: u64, members: &mut Members) {
+    fn add(&mut self, seq: u32, at_ns: u64, kind: InputKind, members: &mut Members) {
         if seq != 0 {
             members.add(
                 &mut self.chain,
                 PresentInput {
                     input_seq: seq,
                     arrival_ns: at_ns,
+                    kind,
                 },
             );
         }
@@ -165,6 +169,8 @@ pub struct Gesture {
     pub latency_p95_us: u64,
     /// When its first input came (session ns, `gui::clock::nanos`).
     pub began_ns: u64,
+    /// Interval of the final shown draw, for a standalone close delivery.
+    pub(crate) interval_ns: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -201,6 +207,7 @@ struct Pending {
     interval_ns: u64,
     /// The gesture it was drawn in, if one.
     gesture: Option<u32>,
+    ended: Option<Gesture>,
 }
 
 impl Pending {
@@ -222,6 +229,8 @@ pub(crate) struct Ledger {
     handled_recovery: Span,
     committed_recovery: Span,
     present_seq: u32,
+    /// Latest draw that can be shown. A failed draw does not supersede a held gesture present.
+    last_success: u32,
     members: Members,
     /// Inputs handed on since the last grant.
     open: Span,
@@ -240,6 +249,7 @@ pub(crate) struct Ledger {
     gestures_made: u32,
     /// A gesture that ended, for the observer.
     ended: Option<Gesture>,
+    forced_gesture: Option<Gesture>,
     /// Records forced out before they resolved (the ring was full).
     forced: u64,
     /// Tests: the referee's broken variant, which resolves only the grant a
@@ -258,6 +268,7 @@ impl Default for Ledger {
             handled_recovery: Span::default(),
             committed_recovery: Span::default(),
             present_seq: 0,
+            last_success: 0,
             members: Members::with_capacity(PENDING),
             open: Span::default(),
             grants: VecDeque::with_capacity(PENDING),
@@ -270,6 +281,7 @@ impl Default for Ledger {
             gesture: None,
             gestures_made: 0,
             ended: None,
+            forced_gesture: None,
             forced: 0,
             #[cfg(test)]
             broken: false,
@@ -301,7 +313,7 @@ impl Ledger {
     /// The UI accepted a diverted input, after any wait for its latch.
     pub(crate) fn handled_recovery(&mut self, input: PresentInput) {
         self.handled_recovery
-            .add(input.input_seq, input.arrival_ns, &mut self.members);
+            .add(input.input_seq, input.arrival_ns, input.kind, &mut self.members);
     }
 
     /// Only an accepted commit includes the UI input handled before it.
@@ -311,9 +323,9 @@ impl Ledger {
     }
 
     /// An input handed on to the UI at `at_ns`: its sequence.
-    pub(crate) fn input(&mut self, at_ns: u64) -> u32 {
+    pub(crate) fn input(&mut self, at_ns: u64, kind: InputKind) -> u32 {
         let seq = self.ids.next();
-        self.open.add(seq, at_ns, &mut self.members);
+        self.open.add(seq, at_ns, kind, &mut self.members);
         seq
     }
 
@@ -321,8 +333,8 @@ impl Ledger {
     pub(crate) fn wheel_observed(&mut self, at_ns: u64, boundary: Boundary, delta: (f32, f32), to: WheelTo) -> u32 {
         let seq = self.ids.next();
         match to {
-            WheelTo::Ui => self.open.add(seq, at_ns, &mut self.members),
-            WheelTo::Compositor => self.wheels.add(seq, at_ns, &mut self.members),
+            WheelTo::Ui => self.open.add(seq, at_ns, InputKind::Scroll, &mut self.members),
+            WheelTo::Compositor => self.wheels.add(seq, at_ns, InputKind::Scroll, &mut self.members),
             WheelTo::Nowhere => {}
         }
         if self
@@ -395,6 +407,18 @@ impl Ledger {
         let mut done = g.g;
         done.latency_p95_us = p95(&g.hist, g.worst_us);
         self.ended = Some(done);
+        // GPU timing can keep several already shown presents pending. Match
+        // the gesture's final draw before releasing the front of the queue.
+        let last = (0..self.len).rev().map(|i| ring(self.head, i)).find(|&at| {
+            self.pending
+                .get(at)
+                .is_some_and(|p| p.gesture == Some(g.id) && p.rec.shown_ns != 0)
+        });
+        if !force && let Some(p) = last.and_then(|at| self.pending.get_mut(at)) {
+            p.ended = Some(done);
+        } else {
+            self.forced_gesture = Some(done);
+        }
         self.gesture = None;
     }
 
@@ -478,7 +502,10 @@ impl Ledger {
                 self.carried = span;
                 Span::default()
             }
-            Outcome::Presented | Outcome::Same => span,
+            Outcome::Presented | Outcome::Same => {
+                self.last_success = rec.present_seq;
+                span
+            }
         };
         if shows.count > 0 {
             rec.set_inputs(shows.count);
@@ -490,6 +517,7 @@ impl Ledger {
             gpu_tag: d.gpu_tag,
             oldest_ns: (shows.count > 0).then_some(shows.oldest_ns),
             interval_ns: d.interval_ns,
+            ended: None,
             gesture: self
                 .gesture
                 .as_ref()
@@ -502,8 +530,8 @@ impl Ledger {
         if self.len >= PENDING {
             // Shown-by or a GPU time never came for PENDING frames: the
             // oldest goes as it is (class 13), counted.
-            self.forced = self.forced.saturating_add(1);
-            if let Some(mut old) = self.pending.get(self.head).copied() {
+            if let Some(mut old) = self.pending.get(self.head).copied().filter(|p| !p.resolved()) {
+                self.forced = self.forced.saturating_add(1);
                 if old.wait_shown {
                     old.rec.flags |= PresentRecord::ESTIMATED;
                     let t = old.rec.target_ns;
@@ -515,14 +543,25 @@ impl Ledger {
                 }
             }
             self.emit(out);
+            if self.len == PENDING {
+                // A failed draw could not displace the held gesture present. Its
+                // inputs are already carried forward. Count this omitted header.
+                out(&Delivery {
+                    record: rec,
+                    members: None,
+                    interval_ns: d.interval_ns,
+                    gesture: None,
+                });
+                return;
+            }
         }
         let at = ring(self.head, self.len);
         if let Some(slot) = self.pending.get_mut(at) {
             *slot = p;
             self.len = self.len.saturating_add(1);
         }
-        self.emit(out);
         self.end_gesture_if_shown();
+        self.emit(out);
     }
 
     /// Shown-by for `p` at `at_ns`: input-to-shown, and its gesture's frame.
@@ -534,6 +573,7 @@ impl Ledger {
             p.rec.set_input_to_shown(l);
         }
         if let Some(g) = self.gesture.as_mut().filter(|g| Some(g.id) == p.gesture) {
+            g.g.interval_ns = p.interval_ns;
             g.g.frames = g.g.frames.saturating_add(1);
             g.g.missed = g.g.missed.saturating_add(missed(at_ns, p.rec.target_ns, p.interval_ns));
             if let Some(l) = latency {
@@ -587,8 +627,8 @@ impl Ledger {
                 *slot = p;
             }
         }
-        self.emit(out);
         self.end_gesture_if_shown();
+        self.emit(out);
     }
 
     /// Frame `tag`'s GPU time came back.
@@ -603,6 +643,15 @@ impl Ledger {
             }
         }
         self.emit(out);
+    }
+
+    /// Finish telemetry at window close after shown feedback has settled. A
+    /// wheel still waiting for a grant cannot acquire a future present.
+    pub(crate) fn finish(&mut self, out: &mut dyn FnMut(&Delivery<'_>)) -> Option<Gesture> {
+        self.close_gesture();
+        self.end_gesture(true);
+        self.gpu_gone(out);
+        self.forced_gesture.take()
     }
 
     /// No GPU time will come for what waits (the device went, or the tail
@@ -635,12 +684,16 @@ impl Ledger {
     }
 
     /// Hand on, oldest first, the records resolved at the front.
-    fn emit(&mut self, out: &mut dyn FnMut(&Delivery<'_>)) {
+    pub(super) fn emit(&mut self, out: &mut dyn FnMut(&Delivery<'_>)) {
         while self.len > 0 {
             let Some(p) = self.pending.get(self.head).copied() else {
                 break;
             };
-            if !p.resolved() {
+            if !p.resolved()
+                || (p.rec.present_seq == self.last_success
+                    && self.gesture.as_ref().is_some_and(|g| p.gesture == Some(g.id))
+                    && p.rec.shown_ns != 0)
+            {
                 break;
             }
             self.head = ring(self.head, 1);
@@ -649,7 +702,12 @@ impl Ledger {
                 .members
                 .take(p.shows.chain, p.shows.count)
                 .filter(|_| !p.shows.incomplete);
-            out(&Delivery { record: p.rec, members });
+            out(&Delivery {
+                record: p.rec,
+                members,
+                interval_ns: p.interval_ns,
+                gesture: p.ended.or_else(|| self.forced_gesture.take()),
+            });
         }
     }
 }
@@ -710,7 +768,7 @@ pub(crate) const PRESENT_SLOTS: usize = 512;
 const PRESENT_WAKE: usize = PRESENT_SLOTS / 2;
 
 /// The consumer receives a header only after all its members are queued.
-type Header = (PresentRecord, usize);
+type Header = (PresentRecord, usize, u64, Option<Gesture>);
 
 /// What both sides of a present channel count.
 #[derive(Debug, Default)]
@@ -729,18 +787,21 @@ struct PresentCounts {
 /// `wake` wakes the consumer.
 pub(crate) fn present_channel(wake: Arc<dyn Fn(bool) + Send + Sync>) -> (PresentSink, PresentFeed) {
     let (tx, rx) = std::sync::mpsc::sync_channel(PRESENT_SLOTS);
+    let (gesture_tx, gesture_rx) = std::sync::mpsc::sync_channel(1);
     let (members_tx, members_rx) = std::sync::mpsc::sync_channel(members::CAPACITY);
     let counts = Arc::new(PresentCounts::default());
     (
         PresentSink {
             tx,
             members_tx,
+            gesture_tx,
             counts: Arc::clone(&counts),
             wake,
         },
         PresentFeed {
             rx,
             members_rx,
+            gesture_rx,
             counts,
             scratch: Vec::with_capacity(members::CAPACITY),
         },
@@ -750,6 +811,7 @@ pub(crate) fn present_channel(wake: Arc<dyn Fn(bool) + Send + Sync>) -> (Present
 /// The render thread's side of a present channel: never blocking, never
 /// allocating.
 pub(crate) struct PresentSink {
+    gesture_tx: SyncSender<Gesture>,
     tx: SyncSender<Header>,
     members_tx: SyncSender<PresentInput>,
     counts: Arc<PresentCounts>,
@@ -772,6 +834,12 @@ impl std::fmt::Debug for PresentSink {
 }
 
 impl PresentSink {
+    pub(crate) fn final_gesture(&self, g: Gesture) {
+        if self.gesture_tx.try_send(g).is_err() {
+            self.counts.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// Hand on `record`; when the channel is full or the consumer gone it
     /// is dropped and counted (class 3: never blocks). Wakes the consumer
     /// once half the channel waits (compositor-only frames come with no UI
@@ -802,7 +870,11 @@ impl PresentSink {
         }
         let before = self.counts.members.fetch_add(members.len(), Ordering::AcqRel);
         let pending = self.counts.pending.fetch_add(1, Ordering::AcqRel).saturating_add(1);
-        if self.tx.try_send((delivery.record, members.len())).is_err() {
+        if self
+            .tx
+            .try_send((delivery.record, members.len(), delivery.interval_ns, delivery.gesture))
+            .is_err()
+        {
             self.counts.pending.fetch_sub(1, Ordering::AcqRel);
             self.counts.members.fetch_sub(members.len(), Ordering::AcqRel);
             self.counts.dropped.fetch_add(1, Ordering::Relaxed);
@@ -818,15 +890,22 @@ impl PresentSink {
 /// The consumer's side of a present channel.
 #[derive(Debug)]
 pub(crate) struct PresentFeed {
+    gesture_rx: Receiver<Gesture>,
     rx: Receiver<Header>,
     members_rx: Receiver<PresentInput>,
     scratch: Vec<PresentInput>,
     counts: Arc<PresentCounts>,
 }
 
-pub(crate) type PresentVisitor<'a> = dyn FnMut(&[u8], &[PresentInput]) + 'a;
+pub(crate) type PresentVisitor<'a> = dyn FnMut(&[u8], &Shows<'_>) + 'a;
 
 impl PresentFeed {
+    pub(crate) fn gestures(&mut self, f: &mut dyn FnMut(&Gesture)) {
+        for g in self.gesture_rx.try_iter() {
+            f(&g);
+        }
+    }
+
     pub(crate) fn closed(&self) -> bool {
         self.counts.closed.load(Ordering::SeqCst)
     }
@@ -834,14 +913,21 @@ impl PresentFeed {
     /// how many.
     pub(crate) fn drain(&mut self, f: &mut PresentVisitor<'_>) -> usize {
         let mut n = 0usize;
-        while let Ok((record, len)) = self.rx.try_recv() {
+        while let Ok((record, len, interval_ns, gesture)) = self.rx.try_recv() {
             self.scratch.clear();
             self.scratch.extend(self.members_rx.try_iter().take(len));
             self.counts.members.fetch_sub(len, Ordering::AcqRel);
             self.counts.pending.fetch_sub(1, Ordering::AcqRel);
             let mut bytes = [0; PRESENT_RECORD_BYTES];
             record.encode(&mut bytes);
-            f(&bytes, &self.scratch);
+            f(
+                &bytes,
+                &Shows {
+                    members: &self.scratch,
+                    interval_ns,
+                    gesture,
+                },
+            );
             n = n.saturating_add(1);
         }
         n

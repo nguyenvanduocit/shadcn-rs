@@ -34,6 +34,7 @@ pub(crate) struct Ran {
     pub(crate) phase: crate::profile::Phase,
     /// Its result equalled what it replaced (§3.3): waste.
     pub(crate) unchanged: bool,
+    pub(crate) flags: u16,
     /// Its self time in native clock ticks, including on a layout worker.
     pub(crate) ticks: u64,
 }
@@ -42,6 +43,8 @@ pub(crate) struct Ran {
 /// site and cause its jobs inherit.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Carry {
+    epoch: u32,
+    flags: u16,
     on: bool,
     pass: u32,
     site: Site,
@@ -54,6 +57,8 @@ const KEPT: usize = 1_024;
 
 /// The current window's recording, or a worker's recording for its assigned job.
 pub(crate) struct Attr {
+    epoch: Cell<u32>,
+    flags: Cell<u16>,
     on: Cell<bool>,
     phase: Cell<crate::profile::Phase>,
     /// The UI thread's own (it charges the profile); a pool thread's not.
@@ -86,6 +91,8 @@ impl Attr {
 
     pub(crate) fn new() -> Self {
         Self {
+            epoch: Cell::new(0),
+            flags: Cell::new(0),
             on: Cell::new(false),
             phase: Cell::new(crate::profile::Phase::Layout),
             home: Cell::new(false),
@@ -123,6 +130,8 @@ pub(crate) fn begin(cause: Cause) -> u32 {
     recording!(|a| {
         let pass = a.pass.get().wrapping_add(1);
         a.pass.set(pass);
+        a.epoch.set(crate::profile::wire::row_epoch());
+        a.flags.set(0);
         a.on.set(on);
         a.home.set(true);
         a.site.set(Site::ROOT);
@@ -160,6 +169,8 @@ pub(crate) fn on() -> bool {
 /// What a job sent to the pool now carries.
 pub(crate) fn carry() -> Carry {
     recording!(|a| Carry {
+        epoch: a.epoch.get(),
+        flags: a.flags.get(),
         on: a.on.get(),
         pass: a.pass.get(),
         site: a.site.get(),
@@ -172,6 +183,8 @@ pub(crate) fn carry() -> Carry {
 pub(crate) fn adopt(carry: Carry) {
     recording!(|a| {
         a.on.set(carry.on);
+        a.epoch.set(carry.epoch);
+        a.flags.set(carry.flags);
         a.home.set(false);
         a.pass.set(carry.pass);
         a.site.set(carry.site);
@@ -256,6 +269,7 @@ struct At {
     prev_cause: Cause,
     prev_shape: Option<u64>,
     prev_phase: crate::profile::Phase,
+    prev_flags: u16,
 }
 
 impl Open {
@@ -281,6 +295,39 @@ impl Open {
 /// Open op `op` at `site` for `own`, the node's mark, if it was made in
 /// pass `own_pass` (this one); else for the cause of the op in progress.
 pub(crate) fn open(op: Op, site: Site, own: Cause, own_pass: u32) -> Open {
+    open_row(op, site, own, own_pass, RowStamp::default())
+}
+
+/// Zero outside a row, otherwise the window recording epoch at node creation plus one.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct RowStamp(u32);
+
+// Profiling metadata is invisible to frame equivalence.
+impl PartialEq for RowStamp {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl RowStamp {
+    pub(crate) fn new() -> Self {
+        Self(crate::profile::wire::row_epoch().wrapping_add(1).max(1))
+    }
+    pub(crate) fn is_row(self) -> bool {
+        self.0 != 0
+    }
+    pub(crate) fn flags(self, epoch: u32) -> u16 {
+        if self.0 == 0 {
+            0
+        } else if self.0 == epoch.wrapping_add(1).max(1) {
+            crate::profile::ENTERING
+        } else {
+            crate::profile::RESIDENT
+        }
+    }
+}
+
+pub(crate) fn open_row(op: Op, site: Site, own: Cause, own_pass: u32, row: RowStamp) -> Open {
     let at = recording!(|a| {
         if !a.on.get() {
             return None;
@@ -291,6 +338,11 @@ pub(crate) fn open(op: Op, site: Site, own: Cause, own_pass: u32) -> Open {
             own
         };
         Some(At {
+            prev_flags: a.flags.replace(if op == Op::Shape {
+                a.flags.get()
+            } else {
+                row.flags(a.epoch.get())
+            }),
             prev_phase: a.phase.replace(match op {
                 Op::Record => crate::profile::Phase::Paint,
                 Op::LayoutRun => crate::profile::Phase::Layout,
@@ -325,14 +377,20 @@ pub(crate) fn shape(key: u64) -> bool {
 }
 
 /// Placement can request a shape without a layout cache miss.
-pub(crate) struct Placing(Option<(Site, Cause, Option<u64>)>);
+pub(crate) struct Placing(Option<(Site, Cause, Option<u64>, u16)>);
 
 impl Placing {
-    pub(crate) fn enter(site: Site, cause: Cause, key: Option<u64>) -> Self {
+    pub(crate) fn enter(site: Site, cause: Cause, key: Option<u64>, row: RowStamp) -> Self {
         Self(
             recording!(|a| {
-                a.on.get()
-                    .then(|| (a.site.replace(site), a.cause.replace(cause), a.shape_key.replace(key)))
+                a.on.get().then(|| {
+                    (
+                        a.site.replace(site),
+                        a.cause.replace(cause),
+                        a.shape_key.replace(key),
+                        a.flags.replace(row.flags(a.epoch.get())),
+                    )
+                })
             })
             .ok()
             .flatten(),
@@ -348,11 +406,12 @@ impl Placing {
 
 impl Drop for Placing {
     fn drop(&mut self) {
-        if let Some((site, cause, key)) = self.0 {
+        if let Some((site, cause, key, flags)) = self.0 {
             recording!(|a| {
                 a.site.set(site);
                 a.cause.set(cause);
                 a.shape_key.set(key);
+                a.flags.set(flags);
             })
             .ok();
         }
@@ -370,6 +429,7 @@ impl Drop for Open {
             let inside = a.below.get().saturating_sub(at.below);
             a.below.set(at.below.saturating_add(took));
             let ran = Ran {
+                flags: a.flags.replace(at.prev_flags),
                 phase: a.phase.replace(at.prev_phase),
                 site: a.site.replace(at.prev_site),
                 cause: a.cause.replace(at.prev_cause),

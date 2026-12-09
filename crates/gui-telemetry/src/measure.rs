@@ -32,7 +32,7 @@ const SESSION: &str = "01234567-89ab-cdef-0123-456789abcdef";
 
 /// What the pool holds so far: its blocks, and its name deltas folded into `windows`.
 fn drain(feed: &mut Feed, windows: &mut Windows, blocks: &mut Vec<Vec<u8>>) {
-    feed.drain(|b| blocks.push(b.to_vec()));
+    feed.drain(|b, _| blocks.push(b.to_vec()));
     feed.names(|delta| windows.name(delta));
 }
 

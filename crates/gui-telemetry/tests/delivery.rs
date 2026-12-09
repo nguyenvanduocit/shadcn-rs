@@ -79,6 +79,72 @@ fn config(url: &str, dir: &Path, service: &'static str) -> Config {
         .enabled(true)
 }
 
+/// Hold one accepted request open while a second worker walks the same spool.
+#[test]
+fn field_send_b_live_workers_claim_groups_before_posting() {
+    let dir = folder("claims");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (entered, wait) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let accepted = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let store = Arc::clone(&accepted);
+    thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let first = Arc::clone(&store);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stream);
+            read_claimed_logs(&mut reader, &first);
+            entered.send(()).unwrap();
+            held.recv_timeout(Duration::from_secs(8)).unwrap();
+            reply_accepted(&mut reader);
+        });
+        for stream in listener.incoming() {
+            let mut reader = BufReader::new(stream.unwrap());
+            read_claimed_logs(&mut reader, &store);
+            reply_accepted(&mut reader);
+        }
+    });
+    let first = Telemetry::start(config(&url, &dir, "first"));
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(Telemetry::start(config(&url, &dir, "second")));
+    release.send(()).unwrap();
+    drop(first);
+    let logs = accepted.lock().unwrap();
+    for service in ["first", "second"] {
+        assert_eq!(logs.iter().filter(|l| l["service"] == service).count(), 1, "{service}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn read_claimed_logs(reader: &mut BufReader<std::net::TcpStream>, store: &Mutex<Vec<Value>>) {
+    let mut len = 0;
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            len = n.trim().parse().unwrap();
+        }
+    }
+    let mut body = vec![0; len];
+    reader.read_exact(&mut body).unwrap();
+    let body = miniz_oxide::inflate::decompress_to_vec_zlib(&body).unwrap();
+    store
+        .lock()
+        .unwrap()
+        .extend(serde_json::from_slice::<Vec<Value>>(&body).unwrap());
+}
+
+fn reply_accepted(reader: &mut BufReader<std::net::TcpStream>) {
+    reader
+        .get_mut()
+        .write_all(b"HTTP/1.1 202 Result\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .unwrap();
+}
+
 /// X2: a group split over two requests whose second fails is not resent whole: what the intake took stays taken.
 #[test]
 fn a_batch_prefix_is_not_accepted_twice() {
@@ -187,6 +253,37 @@ fn live_workers_share_one_daily_cap() {
         bytes <= 4_000,
         "two workers admitted {bytes} bytes with 4000 bytes left for this install"
     );
+}
+
+#[test]
+fn field_send_b_concurrent_starts_cannot_overspend_the_daily_cap() {
+    let dir = folder("daily-concurrent");
+    fs::create_dir(dir.join("spool")).unwrap();
+    let day = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_secs()
+        .saturating_div(86_400);
+    fs::write(dir.join("spool/volume"), format!("{day} 131071100\n")).unwrap();
+    let (url, got) = intake(&[]);
+    let gate = std::sync::Barrier::new(16);
+    thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                let config = config(&url, &dir, "concurrent");
+                gate.wait();
+                drop(Telemetry::start(config));
+            });
+        }
+    });
+    let bytes: usize = got
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|log| serde_json::to_vec(log).unwrap().len())
+        .sum();
+    assert!((1..=900).contains(&bytes), "admitted {bytes} bytes with 900 remaining");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// X6, X7: a window's names are charged to its share (cut to 256 B each), and every page name reaches the

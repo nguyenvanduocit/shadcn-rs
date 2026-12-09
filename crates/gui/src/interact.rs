@@ -4304,6 +4304,7 @@ impl InputState {
             return Outcome::default();
         };
         // In place: the value is not copied to apply it.
+        let _input = crate::profile::wire::handler(owner_of(frame, i));
         let mut composing = false;
         field.edit.update(|e| {
             match ev {
@@ -4531,6 +4532,7 @@ impl InputState {
                 _ => EditOp::Insert(Cow::Borrowed(typed(ev)?)),
             })
         })?;
+        let _input = crate::profile::wire::handler(owner_of(frame, i));
         if let Some((out, cut)) = copied {
             let edit = field.edit;
             crate::clipboard::answered(out, cut, move |wrote, cut| {

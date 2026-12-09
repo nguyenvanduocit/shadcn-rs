@@ -29,8 +29,8 @@ use super::record::{
 };
 use super::site::{Name, Names, PageName, Pages, Sites};
 use super::tally::Entry;
+use super::{Handled, Shows};
 use crate::compositor::present::{PresentFeed, PresentSink, PresentVisitor, present_channel};
-use crate::observe::PresentInput;
 
 /// The blocks a pool holds (§4: 64 × 8 KB).
 pub(crate) const POOL_BLOCKS: usize = 64;
@@ -180,6 +180,12 @@ impl Drop for Out {
     }
 }
 
+type FrameVisitor<'a> = dyn FnMut(&[u8], &Handled<'_>) + 'a;
+pub(super) const HANDLED_MAX: usize = 128;
+const HANDLED_START: usize = BLOCK_BYTES - (4 + 4 * HANDLED_MAX);
+const _: () = assert!(
+    FRAME_RECORD_BYTES + BLOCK_HEADER_BYTES + super::record::BLOCK_ENTRIES * BLOCK_ENTRY_BYTES <= HANDLED_START
+);
 impl Out {
     /// Write a frame's record and attribution into a free block and hand
     /// it on; counted as dropped when no block is free. `at` is the frame's
@@ -189,6 +195,7 @@ impl Out {
         record: &FrameRecord,
         entries: &[Entry],
         scratch: &mut BlockScratch,
+        handled: &Handled<'_>,
         at: u64,
     ) -> bool {
         let mut buf = match self.free.try_recv() {
@@ -203,6 +210,16 @@ impl Out {
                 return false;
             }
         };
+        if let Some((header, tail)) = buf
+            .get_mut(HANDLED_START..)
+            .and_then(<[u8]>::split_first_chunk_mut::<4>)
+        {
+            let [lo, hi] = u16::try_from(handled.seqs.len()).unwrap_or(u16::MAX).to_le_bytes();
+            *header = [lo, hi, u8::from(handled.truncated), 0];
+            for (raw, seq) in tail.as_chunks_mut::<4>().0.iter_mut().zip(handled.seqs) {
+                *raw = seq.to_le_bytes();
+            }
+        }
         let (head, rest) = buf.split_at_mut(FRAME_RECORD_BYTES.min(BLOCK_BYTES));
         if let Ok(head) = <&mut [u8; FRAME_RECORD_BYTES]>::try_from(head) {
             record.encode(head);
@@ -387,13 +404,15 @@ impl Feed {
     /// Call `f` with each filled block, oldest first, then give it back to
     /// the pool; how many. A block is a frame's 384-byte `FrameRecord`
     /// followed by its attribution block (ADR-0051 §4.1, §4.2; the layouts
-    /// are in `tools/fixtures/field/README.md`). Never blocks.
-    pub fn drain(&mut self, mut f: impl FnMut(&[u8])) -> usize {
-        let f: &mut dyn FnMut(&[u8]) = &mut f;
+    /// are in `tools/fixtures/field/README.md`). The second argument borrows the
+    /// exact UI input IDs from this window. Only the first argument is forwarded
+    /// on the wire. Never blocks.
+    pub fn drain(&mut self, mut f: impl FnMut(&[u8], &Handled<'_>)) -> usize {
+        let f: &mut FrameVisitor<'_> = &mut f;
         self.drain_dyn(f)
     }
 
-    fn drain_dyn(&mut self, f: &mut dyn FnMut(&[u8])) -> usize {
+    fn drain_dyn(&mut self, f: &mut FrameVisitor<'_>) -> usize {
         let mut n = 0usize;
         while let Ok(buf) = self.filled.try_recv() {
             self.shared.pending.fetch_sub(1, Ordering::AcqRel);
@@ -403,7 +422,19 @@ impl Feed {
                 free: &self.free,
             };
             if let Some(buf) = &lent.buf {
-                f(block_bytes(buf));
+                let mut seqs = [0; HANDLED_MAX];
+                if let Some(([lo, hi, flags, _], tail)) =
+                    buf.get(HANDLED_START..).and_then(<[u8]>::split_first_chunk::<4>)
+                {
+                    let count = usize::from(u16::from_le_bytes([*lo, *hi])).min(HANDLED_MAX);
+                    for (slot, raw) in seqs.iter_mut().take(count).zip(tail.as_chunks::<4>().0) {
+                        *slot = u32::from_le_bytes(*raw);
+                    }
+                    f(
+                        block_bytes(buf),
+                        &Handled::new(seqs.get(..count).unwrap_or_default(), flags & 1 != 0),
+                    );
+                }
             }
             n = n.saturating_add(1);
             drop(lent);
@@ -411,10 +442,16 @@ impl Feed {
         n
     }
 
+    /// Drain completed gestures for which window close left no present.
+    pub fn gestures(&mut self, mut f: impl FnMut(&crate::observe::ScrollGesture)) {
+        let visitor: &mut dyn FnMut(&crate::observe::ScrollGesture) = &mut f;
+        self.presents.gestures(visitor);
+    }
+
     /// Drain this window's presents in draw order. Each callback receives the
-    /// 64-byte v2 record and all (input_seq, arrival_ns) pairs it first shows
-    /// (D316). Its present_seq is at byte 56. A failed draw has zero members.
-    pub fn presents(&mut self, mut f: impl FnMut(&[u8], &[PresentInput])) -> usize {
+    /// 64-byte v2 record, its exact input members, the draw interval and any
+    /// completed gesture (D316/D319). A failed draw has zero members.
+    pub fn presents(&mut self, mut f: impl FnMut(&[u8], &Shows<'_>)) -> usize {
         let visitor: &mut PresentVisitor<'_> = &mut f;
         self.presents.drain(visitor)
     }

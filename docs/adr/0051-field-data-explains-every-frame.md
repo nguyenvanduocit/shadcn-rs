@@ -220,6 +220,32 @@ has a floor that keeps ordinary operation silent (class 20).
 | `input-latency` | input-to-shown above max(3 intervals, 50 ms) for click, key and text; a scroll gesture's p95 above 2 intervals + 8 ms | input-to-photon |
 | `waste` | `unchanged ≥ 64` and ≥ 50% of the timed ops ran, 3 times within 1 s; or ≥ 256 KB uploaded with damage under 1% of the window | work in proportion to change |
 
+As built (D318): the second pass is not on the UI thread.
+- `wire::end_frame` runs steady-redraw, scroll-row-work, remount and waste before it publishes the block.
+- Over-budget and input-latency need shown time, so they run only in the present join.
+- The join lives in `gui::profile::Joiner`, one per OS window, with no allocation. Its methods are
+  `join(&mut self, frame: &mut [u8], present: &[u8], members: &[PresentInput]) -> Option<u32>` and
+  `unshown(&mut self, frame: &mut [u8]) -> u32`. `join` matches by commit (present.commit ≥ frame.commit). It
+  writes shown, GPU, render, input-to-shown, missed vblanks and jank, then ORs in bits 8 and 16.
+- The gui-telemetry worker calls the join. It merges drained blocks with drained presents. It holds an unjoined
+  frame for at most 64 frames or 1 s, then calls `unshown`. It builds incidents and blobs only from finished
+  records.
+- The rules stay in gui, and only telemetry sends (invariant 4).
+- D319 refines this. The present v2 layout does not change. `Feed::presents` hands each present a `Shows`:
+  - `members`;
+  - `interval_ns`, the vsync interval when the present was drawn (never target − vblank);
+  - `gesture`, the scroll gesture whose end this present showed.
+  - The ledger holds the last gesture present until the next successful draw or latch expiry. Window close flushes it. If failed draws fill the eight-slot ledger behind it, newer failed draws count toward `presents_dropped`.
+
+  `PresentInput` gains a `kind`. Bit 16 on a frame counts only click, key and text members. The worker calls
+  `Joiner::shown` on every present. It sets present flag 64 when the gesture's p95 is over its floor, and the
+  present is identified by `present_seq`.
+- D320 amends D319. The UI-handled input seqs travel in process only, in a 516 B trailer in the block's unused
+  tail. Up to 128 seqs fit; past that the set is flagged truncated. `Feed::drain` hands them as `Handled`, and the
+  wire record does not change. Bit 16 counts a member only by exact seq, never by range arithmetic. An input
+  dropped by truncation is not judged. A gesture that ends with no present to carry it is drained from
+  `Feed::gestures` and judged by `Joiner::gesture`. It is never sent as a synthetic present.
+
 ## 4. Records
 
 All records are little-endian and start with version byte 1. They are written into a recycled pool of 64 preallocated

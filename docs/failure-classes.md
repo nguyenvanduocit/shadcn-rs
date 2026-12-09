@@ -214,3 +214,10 @@ Each class names the question to ask and where it bit us.
     a pending fact? Exercise an input refresh, another layout pass, and a nested turn between them.
     *FIELD-ATTR C1: input laid out a signal edit before the frame grant. The grant advanced the reactive frame
     number, so paint attributed the pending chunk recordings to Unknown. The recording paint consumes the cause.*
+40. **Work charged where it was paid rather than where it was caused.** When a resident row runs during
+    a scroll, vary the cause of its operation while keeping its site and cost fixed. Only work caused by
+    the scroll counts toward the three-frame row-work detector. Interleave another window at the same
+    frame numbers to check that its work cannot supply a missing qualifying frame.
+41. **A bounded side table that spills into the main record.** Fill a detector's identity
+    table and inspect the independently encoded attribution block. Removing 40 named rows
+    in one frame exhausts the remount table. Each unmount still belongs to its original site.

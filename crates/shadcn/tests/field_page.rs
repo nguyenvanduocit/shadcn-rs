@@ -50,7 +50,7 @@ impl Probe {
         });
         let mut now = self.now;
         let shown = &mut self.shown;
-        self.feed.drain(|block| {
+        self.feed.drain(|block, _| {
             if let Some(&[lo, hi]) = block.get(4..6).and_then(|b| <&[u8; 2]>::try_from(b).ok()) {
                 now = u16::from_le_bytes([lo, hi]);
                 shown.push(now);

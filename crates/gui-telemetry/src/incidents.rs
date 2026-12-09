@@ -1,13 +1,288 @@
 //! The incidents the field recorder wrote (`docs/field.md`). Only its header, its `incident` lines and the frame report
 //! before one are read: never an input line, so nothing a user typed leaves even with `with_full_content`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
+use crate::encode::{self, Head, JANK, Present};
+use crate::window::Names;
 use crate::worker::base;
+
+const DETECTORS: [&str; 6] = [
+    "steady-redraw",
+    "scroll-row-work",
+    "remount",
+    "over-budget",
+    "input-latency",
+    "waste",
+];
+const PHASES: [&str; 11] = [
+    "Input", "Effects", "Build", "Layout", "Paint", "Commit", "Compose", "Encode", "Upload", "Gpu", "Present",
+];
+const OPS: [&str; 20] = [
+    "Setup",
+    "Body",
+    "Unmount",
+    "Remount",
+    "Binding",
+    "Effect",
+    "Handler",
+    "MailAnswer",
+    "TimerRun",
+    "LayoutAsk",
+    "LayoutRun",
+    "Measure",
+    "Place",
+    "Shape",
+    "Record",
+    "PropertyMove",
+    "Encode",
+    "Upload",
+    "AccessSend",
+    "Other",
+];
+const CAUSES: [&str; 11] = [
+    "Unknown",
+    "Signal",
+    "Input",
+    "Scroll",
+    "Resize",
+    "Animation",
+    "Mail",
+    "Timer",
+    "Mount",
+    "Theme",
+    "Engine",
+];
+const HISTORY: usize = 8;
+const INCIDENT_BYTES: usize = 32 * 1024;
+const MINUTE_NS: u64 = 60_000_000_000;
+
+#[derive(Default)]
+pub(crate) struct Perf {
+    frames: VecDeque<(Head, Vec<u8>)>,
+    signatures: HashSet<(u64, u64)>,
+    minute: u64,
+}
+
+pub(crate) struct PerfIncident {
+    pub(crate) log: Map<String, Value>,
+    pub(crate) detector: &'static str,
+    pub(crate) signature: String,
+}
+
+impl PerfIncident {
+    pub(crate) fn rum(&self) -> (u64, &'static str, Value) {
+        let field = |name| self.log.get(name).cloned().unwrap_or_default();
+        let mut context = json!({
+            "frame": field("frame"), "window": field("window"), "detector": self.detector, "signature": self.signature,
+        });
+        if let Some(context) = context.as_object_mut() {
+            for key in ["present_seq", "input_seq"] {
+                if let Some(value) = self.log.get(key) {
+                    context.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        (field("t0_ns").as_u64().unwrap_or_default(), self.detector, context)
+    }
+}
+
+impl Perf {
+    fn record(&mut self, at: u64, signature: u64) -> bool {
+        let minute = at.saturating_div(MINUTE_NS);
+        if self.minute < minute {
+            self.minute = minute;
+            let before = minute.saturating_sub(1);
+            self.signatures.retain(|(minute, _)| *minute >= before);
+        }
+        minute >= self.minute.saturating_sub(1) && self.signatures.insert((minute, signature))
+    }
+
+    pub(crate) fn gesture(
+        &mut self,
+        window: u16,
+        page: String,
+        at: u64,
+        gesture: &gui::observe::ScrollGesture,
+        present: Option<&Present>,
+    ) -> Option<PerfIncident> {
+        let detector = "input-latency";
+        let signature = signature(detector, "", 3); // Scroll has no UI attribution site.
+        if !self.record(at, signature) {
+            return None;
+        }
+        let signature = format!("{signature:016x}");
+        // Keep the join keys when the present's whole membership exceeds the incident share.
+        let blob = present
+            .filter(|present| present.wire_len() <= INCIDENT_BYTES)
+            .map(|present| encode::blob(&encode::frames_blob(&[], window, &[present])))
+            .filter(|blob| blob.len() <= INCIDENT_BYTES)
+            .unwrap_or_else(|| encode::blob(&encode::frames_blob(&[], window, &[])));
+        let mut log = base("incident", detector);
+        log.extend(Map::from_iter([
+            ("incident.kind".to_owned(), "perf".into()),
+            ("incident.detector".to_owned(), detector.into()),
+            ("incident.signature".to_owned(), signature.clone().into()),
+            ("status".to_owned(), "warn".into()),
+            ("page".to_owned(), page.into()),
+            ("window".to_owned(), window.into()),
+            ("t0_ns".to_owned(), at.into()),
+            ("input_seq".to_owned(), gesture.first_input_seq.into()),
+            ("top".to_owned(), json!([])),
+            (
+                "latency_ms".to_owned(),
+                crate::rum::millis_from_micros(gesture.latency_p95_us).into(),
+            ),
+            ("blob".to_owned(), blob.into()),
+        ]));
+        if let Some(present) = present {
+            log.insert("present_seq".to_owned(), present.sequence().into());
+        }
+        Some(PerfIncident {
+            log,
+            detector,
+            signature,
+        })
+    }
+
+    /// Observe a finished frame. Keep the history across reporting-window boundaries.
+    pub(crate) fn frame(&mut self, head: Head, block: &[u8], names: &Names) -> Option<PerfIncident> {
+        let capture = if head.detectors == 0 {
+            None
+        } else {
+            self.capture(head, block, names)
+        };
+        let mut bytes = if self.frames.len() == HISTORY.saturating_sub(1) {
+            self.frames.pop_front().map_or_else(Vec::new, |(_, mut bytes)| {
+                bytes.clear();
+                bytes
+            })
+        } else {
+            Vec::new()
+        };
+        bytes.extend_from_slice(block);
+        self.frames.push_back((head, bytes));
+        capture
+    }
+
+    fn capture(&mut self, head: Head, block: &[u8], names: &Names) -> Option<PerfIncident> {
+        let mut costs: Vec<_> = encode::costs(block).collect();
+        costs.sort_by_key(|cost| std::cmp::Reverse(cost.self_ns));
+        let top_site = costs.first().map_or_else(String::new, |cost| names.path(cost.site));
+        let cause = costs.first().map_or(0, |cost| cost.why >> 28);
+        let (bit, detector, signature) = DETECTORS.iter().enumerate().find_map(|(index, detector)| {
+            let bit = 1u32.checked_shl(u32::try_from(index).ok()?)?;
+            if head.detectors & bit == 0 {
+                return None;
+            }
+            let signature = signature(detector, &top_site, cause);
+            self.record(head.t0_ns, signature)
+                .then_some((bit, *detector, format!("{signature:016x}")))
+        })?;
+        let top: Vec<_> = costs
+            .iter()
+            .take(10)
+            .map(|cost| {
+                json!({
+                    "site": names.path(cost.site),
+                    "why": cause_name(cost.why, names),
+                    "phase": PHASES.get(usize::from(cost.phase)).unwrap_or(&"Unknown"),
+                    "op": OPS.get(usize::from(cost.op)).unwrap_or(&"Other"),
+                    "count": cost.count, "unchanged": cost.unchanged, "self_ns": cost.self_ns,
+                })
+            })
+            .collect();
+        let first = self
+            .frames
+            .iter()
+            .position(|(past, _)| past.detectors & bit != 0)
+            .unwrap_or(self.frames.len())
+            .saturating_sub(2);
+        let mut blocks: Vec<&[u8]> = self
+            .frames
+            .iter()
+            .skip(first)
+            .map(|(_, bytes)| bytes.as_slice())
+            .chain([block])
+            .collect();
+        let mut blob = encode::blob(&encode::frames_blob(&blocks, head.window, &[]));
+        while blocks.len() > 1
+            && (blob.len() > INCIDENT_BYTES
+                || blocks.iter().fold(16usize, |n, block| n.saturating_add(block.len())) > INCIDENT_BYTES)
+        {
+            blocks.remove(0);
+            blob = encode::blob(&encode::frames_blob(&blocks, head.window, &[]));
+        }
+        let mut log = base("incident", detector);
+        log.extend(Map::from_iter([
+            ("incident.kind".to_owned(), "perf".into()),
+            ("incident.detector".to_owned(), detector.into()),
+            ("incident.signature".to_owned(), signature.clone().into()),
+            ("status".to_owned(), "warn".into()),
+            ("page".to_owned(), names.page(head.page).into()),
+            ("frame".to_owned(), head.frame.into()),
+            ("window".to_owned(), head.window.into()),
+            ("t0_ns".to_owned(), head.t0_ns.into()),
+            ("top".to_owned(), Value::Array(top)),
+            (
+                "jank".to_owned(),
+                JANK.get(usize::from(head.jank)).copied().unwrap_or_default().into(),
+            ),
+            (
+                "latency_ms".to_owned(),
+                (f64::from(head.input_to_shown_us) / 1_000.0).into(),
+            ),
+            ("blob".to_owned(), blob.into()),
+        ]));
+        Some(PerfIncident {
+            log,
+            detector,
+            signature,
+        })
+    }
+}
+
+fn signature(detector: &str, site: &str, cause: u32) -> u64 {
+    // FNV-1a over the names and the cause kind, stable across installs and interner assignment.
+    detector
+        .bytes()
+        .chain([0])
+        .chain(site.bytes())
+        .chain(cause.to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        })
+}
+
+fn cause_name(why: u32, names: &Names) -> String {
+    let id = why & 0x0fff_ffff;
+    match CAUSES
+        .get(usize::try_from(why >> 28).unwrap_or_default())
+        .copied()
+        .unwrap_or("Unknown")
+    {
+        "Signal" => format!("Signal({})", names.signal(id)),
+        "Input" => {
+            let kind = ["pointer", "key", "text", "wheel", "drag", "hover", "touch", "other"]
+                .get(usize::try_from(id >> 24).unwrap_or_default())
+                .unwrap_or(&"other");
+            format!("Input({kind}#{})", id & 0x00ff_ffff)
+        }
+        kind @ ("Scroll" | "Animation" | "Mail" | "Timer" | "Mount") => format!("{kind}({})", names.path(id)),
+        "Resize" => format!("Resize(window {id})"),
+        "Engine" => format!(
+            "Engine({})",
+            ["none", "evicted", "device-lost", "fonts", "other"]
+                .get(usize::try_from(id).unwrap_or_default())
+                .unwrap_or(&"other")
+        ),
+        kind => kind.to_owned(),
+    }
+}
 
 /// The lines already spooled (the spool sends them), so a restart sends none twice.
 const SENT_FILE: &str = "telemetry-sent.tsv";

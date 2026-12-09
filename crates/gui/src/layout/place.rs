@@ -310,7 +310,7 @@ impl LayoutTree {
             .into_iter()
             .find(|c| *c != crate::profile::Cause::UNKNOWN)
             .unwrap_or_else(super::engine::attr::cause_now);
-        let scope = super::engine::attr::Placing::enter(node.site, self.placing, node.shape_key);
+        let scope = super::engine::attr::Placing::enter(node.site, self.placing, node.shape_key, node.row_stamp);
         self.place_node_for(frame, node, from, again, all, state, motion, text, fragments, previous);
         scope.finish(&mut node.shape_key);
         self.placing = asker;
@@ -1091,6 +1091,7 @@ impl LayoutTree {
             },
             content,
             scroll,
+            row_stamp: node.row_stamp,
             charged: super::frame::Charged {
                 site: ex.site,
                 cause: self.placing,

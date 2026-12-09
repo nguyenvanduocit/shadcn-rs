@@ -23,7 +23,7 @@
 //! It spools every log first, then posts it, deflated, to Datadog's logs intake: also the
 //! session, the incidents the field recorder wrote (panics, hangs, faults, slow input, duplicate keys, aborts) and
 //! any [`Telemetry::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one
-//! session and view per run, slow frames as long tasks and incidents as errors, and what the user does, typed text
+//! session per run and view per page visit, slow frames as long tasks and incidents as errors, and what the user does, typed text
 //! included ([`Config::record_input`], on by default). The README lists every field and the volume.
 //!
 //! Nothing here panics. What is not sent stays in the spool (`<directory>/spool`, at most 50 MB) for the next send or
@@ -359,6 +359,11 @@ impl Telemetry {
         drop(std::fs::create_dir_all(&field.directory));
         running.send(Message::Directory(field.directory.clone()));
         options.field = Some(field);
+        let mut profiled = false;
+        if options.profile.is_none() {
+            options.profile = collect(&running);
+            profiled = options.profile.is_some();
+        }
         if self.record_input {
             let running = Arc::clone(&running);
             let app_observer = options.on_input.take();
@@ -371,11 +376,8 @@ impl Telemetry {
                 {
                     app_alive.store(false, std::sync::atomic::Ordering::Relaxed);
                 }
-                running.send(Message::Input(epoch_millis(), seen));
+                running.send(Message::Input(gui::clock::nanos(Instant::now()), profiled, seen));
             }));
-        }
-        if options.profile.is_none() {
-            options.profile = collect(&running);
         }
         options
     }

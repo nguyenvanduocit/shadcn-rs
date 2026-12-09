@@ -615,6 +615,8 @@ struct Instance {
     generation: u32,
     /// The structural path to this instance within its window, independent of arena allocation.
     namespace: u64,
+    /// Structural path using the row key and occurrence across separate mounts.
+    logical_place: u64,
     /// The key its output's root is placed by ([`Chain`]): every keyed
     /// component in the chain whose root it is, nested. Its output's root
     /// keeps its place (its path) as keyed siblings move.
@@ -693,6 +695,7 @@ impl Instance {
         Self {
             generation: self.generation,
             namespace: self.namespace,
+            logical_place: self.logical_place,
             key: self.key,
             at: self.at,
             place: self.place,
@@ -1695,32 +1698,43 @@ fn site_of(id: Id) -> (crate::profile::site::Site, crate::profile::Cause) {
 /// Make an instance at `at`, its site and cause ([`mount_site`]; its
 /// setup runs in [`mount_child`]).
 fn create(
-    placement: Option<(Id, u64)>,
+    placement: Option<(Id, u64, u64)>,
     scope: Scope,
     name: &'static str,
     tracked: bool,
     at: (crate::profile::site::Site, crate::profile::Cause),
 ) -> Id {
-    let parent = placement.map(|(parent, _)| parent);
+    let parent = placement.map(|(parent, _, _)| parent);
     let (site, cause) = at;
-    let (depth, context, namespace) = with_tree(|t| {
+    let (depth, context, namespace, logical_place) = with_tree(|t| {
         placement
-            .and_then(|(parent, step)| Some((t.get(parent)?, step)))
+            .and_then(|(parent, step, logical)| Some((t.get(parent)?, step, logical)))
             .map_or_else(
-                || (0, Context::default(), 0),
-                |(p, step)| {
+                || (0, Context::default(), 0, 0),
+                |(p, step, logical)| {
+                    let namespace = path_step(p.namespace, step);
+                    let logical_place = if step == logical && p.namespace == p.logical_place {
+                        namespace
+                    } else {
+                        path_step(p.logical_place, logical)
+                    };
                     (
                         p.depth.saturating_add(1),
                         Rc::clone(&p.context),
-                        path_step(p.namespace, step),
+                        namespace,
+                        logical_place,
                     )
                 },
             )
     });
+    if parent.is_some() {
+        crate::profile::wire::mounted(site, logical_place);
+    }
     let id = with_tree(|t| {
         t.insert(Instance {
             generation: 0,
             namespace,
+            logical_place,
             key: None,
             at: 0,
             place: None,
@@ -1776,7 +1790,7 @@ fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc
     let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
     // Setup runs as the instance, so `provide`, hooks and context find it;
     // it is pushed before it exists and filled in after.
-    let id = create(Some((parent, slot.path)), scope, name, false, (site, cause));
+    let id = create(Some((parent, slot.path, slot.path)), scope, name, false, (site, cause));
     let modifier = output_modifier(parent, c);
     // Register the child before invoking its body so teardown reaches even
     // a partially mounted instance.
@@ -1875,7 +1889,11 @@ fn unmount_by(id: Id, end: fn(Scope)) {
         all.run(|| end(inst.scope));
     }
     count(|s| s.unmounts = s.unmounts.saturating_add(1));
-    crate::profile::wire::count(inst.site, crate::profile::Phase::Build, crate::profile::Op::Unmount, 1);
+    if inst.parent.is_some() {
+        crate::profile::wire::unmounted(inst.site, inst.logical_place);
+    } else {
+        crate::profile::wire::count(inst.site, crate::profile::Phase::Build, crate::profile::Op::Unmount, 1);
+    }
     all.finish();
 }
 
@@ -2485,7 +2503,7 @@ fn expand_control(
             let _here = crate::profile::wire::enter(at.0, at.1);
             let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
             let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
-            let child = create(Some((parent, slot.path)), scope, c.name, true, at);
+            let child = create(Some((parent, slot.path, slot.path)), scope, c.name, true, at);
             // D037: what its rows make is controlled (their effects wait
             // while its commit is pending), and a write to its source
             // means a commit is pending.

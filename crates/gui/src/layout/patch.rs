@@ -230,11 +230,23 @@ impl LayoutTree {
             crate::reactive::OwnerId::site,
         );
         extra.site = site;
+        let under_scroll = self.extra(parent).is_some_and(|p| {
+            let pinned = p.style.position == crate::style::Position::Absolute
+                && p.element.common().is_some_and(|c| c.virtual_row.is_some());
+            (p.row_stamp.is_row() && !pinned && p.style.sticky == crate::style::Sticky::default())
+                || p.style.overflow_x == crate::style::Overflow::Scroll
+                || p.style.overflow_y == crate::style::Overflow::Scroll
+        });
+        if common.virtual_row.is_some() || under_scroll {
+            extra.row_stamp = engine::attr::RowStamp::new();
+        }
+        let row_stamp = extra.row_stamp;
         let u = self.alloc(Box::new(extra));
         self.by_id.insert(id, (u, Ident { path: path.clone(), ev }));
         self.by_path.insert(path, u);
         let mut node = Node::new(BoxStyle::default(), None);
         node.site = site;
+        node.row_stamp = row_stamp;
         let current = super::mark_cause();
         node.mark_cause(if current == crate::profile::Cause::UNKNOWN {
             crate::profile::Cause::mount(site)
@@ -317,7 +329,7 @@ impl LayoutTree {
         if !el.ptr_eq(&ex.element) {
             node.mark_cause(common.range_cause);
         }
-        let _site = crate::profile::wire::enter(ex.site, node.marked_cause());
+        let _site = crate::profile::wire::enter_node(ex.site, node.marked_cause(), node.row_stamp);
         let mut tracker = std::mem::take(&mut ex.resolve);
         let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
         let policy = match &common.layer_read {
@@ -1166,6 +1178,9 @@ impl LayoutTree {
             if !common.joins.is_empty() {
                 self.joining.push(u);
             }
+            if ex.motion && pass.motion.busy(ex.id) {
+                crate::profile::wire::caused(crate::profile::CauseKind::Animation);
+            }
             let sampled = pass
                 .motion
                 .sample(ex.id, &ex.path, &mut style, common.held_by.is_some());
@@ -1186,6 +1201,15 @@ impl LayoutTree {
         let dormant = inherit.dormant || own_dormant;
         if matches!(el, Element::Input(_)) && style.cursor.is_none() {
             style.cursor = Some(Cursor::Text);
+        }
+        if style.sticky != crate::style::Sticky::default()
+            || style.overflow_x == crate::style::Overflow::Scroll
+            || style.overflow_y == crate::style::Overflow::Scroll
+            || (common.virtual_row.is_some() && style.position == crate::style::Position::Absolute)
+        {
+            node.row_stamp = Default::default();
+        } else {
+            node.row_stamp = ex.row_stamp;
         }
         let mut b = style.box_style(text.direction);
         b.width_ignores_content = common.width_ignores_content;

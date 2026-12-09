@@ -1414,8 +1414,13 @@ impl RenderThread {
     /// The thread's loop, until told to quit or the UI thread goes away.
     fn serve(&mut self) {
         while self.step() {}
+        self.ledger.close_gesture();
         self.settle_presents(Instant::now());
-        self.with_ledger(&mut |ledger, out| ledger.gpu_gone(out));
+        let mut last = None;
+        self.with_ledger(&mut |ledger, out| last = ledger.finish(out));
+        if let (Some(g), Some(sink)) = (last, &self.presents) {
+            sink.final_gesture(g);
+        }
     }
 
     fn finish_captures(&mut self) {
@@ -1499,8 +1504,10 @@ impl RenderThread {
             }
         }
         if self.compositor.latch.expire(clock::nanos(Instant::now())) {
-            self.ledger.close_gesture();
-            self.tell_gesture();
+            self.with_ledger(&mut |ledger, out| {
+                ledger.close_gesture();
+                ledger.emit(out);
+            });
         }
         // Input woke everything up: the UI starts its frame now, not
         // at the next vblank (cc's `BeginMainFrame` on demand).
@@ -1676,7 +1683,9 @@ impl RenderThread {
                 self.settle_undrawn();
                 let event = self.handoff(at, event, shown);
                 let pulled = self.compositor.pull();
-                let seq = self.ledger.input(clock::nanos(at));
+                let seq = self
+                    .ledger
+                    .input(clock::nanos(at), crate::observe::InputKind::intake(&input));
                 (self.to_ui)(FromRender::Input {
                     input,
                     at,
@@ -3158,7 +3167,7 @@ mod tests {
         let after = run(&mut thread);
         assert_eq!(
             feed.drain(&mut |b, members| {
-                assert!(members.is_empty());
+                assert!(members.members.is_empty());
                 let r = PresentRecord::decode(b).unwrap();
                 assert!(r.vblank_ns > 0);
                 assert_eq!(r.shown_ns, r.target_ns);

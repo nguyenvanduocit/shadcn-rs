@@ -1,0 +1,187 @@
+//! Merge the two feed streams before any finished record reaches the sender.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gui::observe::ScrollGesture;
+use gui::profile::{Feed, Handled, Joiner, Shows};
+
+use crate::encode::{Head, Present};
+
+const HOLD_FRAMES: usize = 64;
+const HOLD_NS: u64 = 1_000_000_000;
+
+struct Waiting {
+    head: Head,
+    block: Vec<u8>,
+    seqs: Vec<u32>,
+    truncated: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Frames {
+    waiting: VecDeque<Waiting>,
+    // Commits can reach the compositor before the UI publishes its block.
+    // Retain one second of candidates even when the current UI drain is empty.
+    presents: VecDeque<Arc<Present>>,
+    joiner: Joiner,
+}
+
+impl Frames {
+    pub(crate) fn push(&mut self, head: Head, block: &[u8], handled: &Handled<'_>) {
+        self.waiting.push_back(Waiting {
+            head,
+            block: block.to_vec(),
+            seqs: handled.seqs.to_vec(),
+            truncated: handled.truncated,
+        });
+    }
+
+    pub(crate) fn present(&mut self, mut present: Present, shows: &Shows<'_>) -> Arc<Present> {
+        self.joiner.shown(&mut present.header, shows);
+        let present = Arc::new(present);
+        self.presents.push_back(Arc::clone(&present));
+        present
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.waiting
+            .front()
+            .map(|waiting| waiting.head.t0_ns)
+            .into_iter()
+            .chain(self.presents.front().map(|present| present_time(present)))
+            .min()
+            .map(|at| gui::clock::instant_of(at.saturating_add(HOLD_NS)))
+    }
+
+    pub(crate) fn oldest(&self) -> Option<u64> {
+        self.waiting.front().map(|waiting| waiting.head.t0_ns)
+    }
+
+    pub(crate) fn gestures(&mut self, feed: &mut Feed, slow: &mut Vec<ScrollGesture>) {
+        feed.gestures(|gesture| {
+            if self.joiner.gesture(gesture) {
+                slow.push(*gesture);
+            }
+        });
+    }
+
+    pub(crate) fn finish(&mut self, now_ns: u64, closed: bool) -> Vec<Vec<u8>> {
+        let mut finished = Vec::new();
+        while let Some(waiting) = self.waiting.front_mut() {
+            let head = waiting.head;
+            let mut joined = false;
+            if head.commit != 0 {
+                while let Some(present) = self.presents.front() {
+                    let shows = Shows::new(&present.members, present.interval_ns, present.gesture);
+                    let handled = Handled::new(&waiting.seqs, waiting.truncated);
+                    if self
+                        .joiner
+                        .join(&mut waiting.block, &present.header, &shows, &handled)
+                        .is_some()
+                    {
+                        joined = true;
+                        // Several queued UI commits can be covered by this one present.
+                        break;
+                    }
+                    self.presents.pop_front();
+                }
+            }
+            if !joined
+                && !closed
+                && head.commit != 0
+                && now_ns.saturating_sub(head.t0_ns) < HOLD_NS
+                && self.waiting.len() <= HOLD_FRAMES
+            {
+                break;
+            }
+            if let Some(mut waiting) = self.waiting.pop_front() {
+                if !joined {
+                    self.joiner.unshown(&mut waiting.block);
+                }
+                finished.push(waiting.block);
+            }
+        }
+        while self
+            .presents
+            .front()
+            .is_some_and(|present| now_ns.saturating_sub(present_time(present)) >= HOLD_NS)
+        {
+            self.presents.pop_front();
+        }
+        finished
+    }
+}
+
+fn present_time(present: &Present) -> u64 {
+    present.shown_ns().max(present.drawing_ns())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit;
+
+    #[test]
+    fn a_present_without_a_ui_block_arms_expiry() {
+        let mut queue = Frames::default();
+        let shows = Shows::new(&[], 16_000_000, None);
+        let mut header = [0; crate::encode::PRESENT_BYTES];
+        header[0] = 2;
+        header[48..56].copy_from_slice(&300_u64.to_le_bytes());
+        header[56..60].copy_from_slice(&1_u32.to_le_bytes());
+        queue.present(Present::read(&header, &shows).unwrap(), &shows);
+        let expires = HOLD_NS.saturating_add(300);
+        assert_eq!(queue.deadline(), Some(gui::clock::instant_of(expires)));
+        assert!(queue.finish(expires, false).is_empty());
+        assert!(queue.deadline().is_none());
+    }
+
+    #[test]
+    fn field_send_b_joins_a_present_drained_before_its_ui_record() {
+        let mut queue = Frames::default();
+        let shows = Shows::new(&[], 16_000_000, None);
+        let mut header = [0; crate::encode::PRESENT_BYTES];
+        header[0] = 2;
+        header[8..16].copy_from_slice(&2_u64.to_le_bytes());
+        header[24..32].copy_from_slice(&300_u64.to_le_bytes());
+        header[32..40].copy_from_slice(&100_u64.to_le_bytes());
+        header[40..48].copy_from_slice(&200_u64.to_le_bytes());
+        header[48..56].copy_from_slice(&300_u64.to_le_bytes());
+        header[56..60].copy_from_slice(&1_u32.to_le_bytes());
+        let present = Present::read(&header, &shows).unwrap();
+        queue.present(present, &shows);
+        assert!(queue.finish(300, false).is_empty());
+
+        let mut block = testkit::block(10, 0, 0, 0, 0);
+        block[16..24].copy_from_slice(&1_u64.to_le_bytes());
+        queue.push(Head::read(&block).unwrap(), &block, &Handled::new(&[], false));
+        let finished = queue.finish(400, false);
+        assert_eq!(finished.len(), 1);
+        let record = Head::read(&finished[0]).unwrap();
+        assert_eq!((record.shown_ns, record.render_ns), (290, 100));
+    }
+
+    #[test]
+    fn field_send_b_holds_unjoined_frames_only_to_the_bounds() {
+        let mut queue = Frames::default();
+        let mut block = testkit::block(7, 0, 0, 0, 0);
+        block[16..24].copy_from_slice(&1_u64.to_le_bytes());
+        // The UI work is long enough to be detected even if it was never shown.
+        block[52..56].copy_from_slice(&55_000_000_u32.to_le_bytes());
+        let head = Head::read(&block).unwrap();
+        for _ in 0..HOLD_FRAMES {
+            queue.push(head, &block, &Handled::new(&[], false));
+        }
+        assert!(queue.finish(8, false).is_empty());
+        queue.push(head, &block, &Handled::new(&[], false));
+        let finished = queue.finish(8, false);
+        assert_eq!(finished.len(), 1);
+        assert_eq!(Head::read(&finished[0]).unwrap().detectors & 8, 8);
+        assert!(queue.finish(HOLD_NS.saturating_add(6), false).is_empty());
+        assert_eq!(queue.finish(HOLD_NS.saturating_add(7), false).len(), HOLD_FRAMES);
+        queue.push(head, &block, &Handled::new(&[], false));
+        assert_eq!(queue.finish(8, true).len(), 1);
+    }
+}

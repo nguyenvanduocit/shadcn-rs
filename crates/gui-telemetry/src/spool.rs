@@ -17,7 +17,7 @@
 //! out, they just do not outlive the process.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 
 use crate::volume::{DAY_BYTES, SPOOL_BYTES};
@@ -84,8 +84,52 @@ pub(crate) struct Spool {
 }
 
 const DAY_FILE: &str = "volume";
+const DAY_LOCK: &str = "volume.lock";
+const DAY_PENDING: &str = "volume.tmp";
 const CARRY_FILE: &str = "carry";
 const TMP: &str = ".jsonl.tmp";
+
+/// An OS lock on a sidecar keeps the claim valid across atomic group rewrites.
+/// The OS releases it on process exit, including an abrupt exit.
+pub(crate) struct Claim {
+    _file: File,
+    group: PathBuf,
+    path: PathBuf,
+}
+
+impl Claim {
+    fn acquire(dir: &std::path::Path, name: &str) -> Option<Self> {
+        let path = dir.join(format!("{name}.lock"));
+        let file = lock_file(&path)?;
+        Some(Self {
+            _file: file,
+            group: dir.join(name),
+            path,
+        })
+    }
+}
+
+fn lock_file(path: &std::path::Path) -> Option<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        // Group names are never reused after deletion. A contender with a descriptor
+        // to this sidecar can only find the group gone once the lock is released.
+        if matches!(self.group.try_exists(), Ok(false)) {
+            drop(fs::remove_file(&self.path));
+        }
+    }
+}
 
 impl Spool {
     /// The spool in `dir` (made when missing), holding at most `cap` bytes. Writes a crash left half done are removed.
@@ -97,9 +141,18 @@ impl Spool {
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
                 };
+                if let Some(stem) = name.strip_suffix(".lock")
+                    && stem.ends_with(".jsonl")
+                    && let Some(dir) = &dir
+                {
+                    drop(Claim::acquire(dir, stem));
+                }
                 if let Some(stem) = name.strip_suffix(".tmp")
                     && name.ends_with(TMP)
+                    && let Some(dir) = &dir
+                    && let Some(_claim) = Claim::acquire(dir, stem)
                     && fs::remove_file(entry.path()).is_ok()
+                    && !dir.join(stem).exists()
                 {
                     let item = Item {
                         name: stem.to_owned(),
@@ -126,22 +179,25 @@ impl Spool {
     }
 
     /// The day's ledger: the folder's, which every worker of the install shares, else this spool's own.
-    fn read_day(&self) -> (u64, u64) {
-        let Some(dir) = &self.dir else { return self.day };
-        fs::read_to_string(dir.join(DAY_FILE))
-            .ok()
-            .and_then(|text| {
-                let (day, bytes) = text.trim().split_once(' ')?;
-                Some((day.parse().ok()?, bytes.parse().ok()?))
-            })
-            .unwrap_or((0, 0))
+    fn read_day(&self) -> Option<(u64, u64)> {
+        let Some(dir) = &self.dir else { return Some(self.day) };
+        let text = match fs::read_to_string(dir.join(DAY_FILE)) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some((0, 0)),
+            Err(_) => return None,
+        };
+        let (day, bytes) = text.trim().split_once(' ')?;
+        Some((day.parse().ok()?, bytes.parse().ok()?))
     }
 
-    fn write_day(&mut self, day: (u64, u64)) {
-        self.day = day;
+    fn write_day(&mut self, day: (u64, u64)) -> bool {
         if let Some(dir) = &self.dir {
-            drop(fs::write(dir.join(DAY_FILE), format!("{} {}\n", day.0, day.1)));
+            let pending = dir.join(DAY_PENDING);
+            return fs::write(&pending, format!("{} {}\n", day.0, day.1)).is_ok()
+                && fs::rename(pending, dir.join(DAY_FILE)).is_ok();
         }
+        self.day = day;
+        true
     }
 
     /// The drop counts an earlier worker could not send on (`key count` lines), taken: the file is removed.
@@ -173,18 +229,26 @@ impl Spool {
     }
 
     /// Whether a log of `bytes` still fits today's cap (D310), on the epoch day of `now_ms`; counted against it when it
-    /// does. The ledger is read just before and written just after, so workers of one install, one after another,
-    /// share one cap (two racing inside one admission can each spend the same bytes once).
+    /// does. Contention and I/O errors deny admission. The stable sidecar protects the ledger across replacement.
     pub(crate) fn take_day(&mut self, now_ms: u64, bytes: usize) -> bool {
+        let _claim = if let Some(dir) = &self.dir {
+            let Some(file) = lock_file(&dir.join(DAY_LOCK)) else {
+                return false;
+            };
+            Some(file)
+        } else {
+            None
+        };
         let today = now_ms.checked_div(86_400_000).unwrap_or(0);
-        let (day, used) = self.read_day();
+        let Some((day, used)) = self.read_day() else {
+            return false;
+        };
         let used = if day == today { used } else { 0 };
         let after = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if after > DAY_BYTES {
             return false;
         }
-        self.write_day((today, after));
-        true
+        self.write_day((today, after))
     }
 
     /// Write `lines` (one log each) as a group of `kind`, at `now_ms`: the groups dropped to keep within the cap,
@@ -216,7 +280,21 @@ impl Spool {
         if size > self.cap {
             return vec![lines.to_vec()];
         }
-        let dropped = self.make_room(size);
+        let (fits, mut dropped) = self.make_room(size);
+        if !fits {
+            dropped.push(lines.to_vec());
+            return dropped;
+        }
+        let _claim = match &self.dir {
+            Some(dir) => match Claim::acquire(dir, &item.name) {
+                Some(claim) => Some(claim),
+                None => {
+                    self.memory.insert(item.name, body.into_bytes());
+                    return dropped;
+                }
+            },
+            None => None,
+        };
         self.write(item.name, body);
         dropped
     }
@@ -270,24 +348,24 @@ impl Spool {
     }
 
     /// Drop the oldest groups, windows first, until `incoming` more bytes fit: each dropped group's lines.
-    fn make_room(&mut self, incoming: u64) -> Vec<Vec<String>> {
+    fn make_room(&mut self, incoming: u64) -> (bool, Vec<Vec<String>>) {
         let mut items = self.items();
         let mut total = items.iter().fold(incoming.saturating_add(self.tmp_bytes()), |n, i| {
             n.saturating_add(i.size)
         });
         let mut dropped = Vec::new();
-        while total > self.cap {
-            let victim = items
-                .iter()
-                .position(Item::is_window)
-                .or_else(|| (!items.is_empty()).then_some(0));
-            let Some(at) = victim else { break };
-            let item = items.remove(at);
-            total = total.saturating_sub(item.size);
-            dropped.push(self.read(&item.name).unwrap_or_default());
-            self.remove(&item.name);
+        items.sort_by_key(|item| !item.is_window());
+        for item in items {
+            if total <= self.cap {
+                break;
+            }
+            if let Some((_claim, lines)) = self.claim(&item.name) {
+                total = total.saturating_sub(item.size);
+                dropped.push(lines);
+                self.remove(&item.name);
+            }
         }
-        dropped
+        (total <= self.cap, dropped)
     }
 
     /// Every group waiting, oldest first.
@@ -316,8 +394,18 @@ impl Spool {
         items
     }
 
+    /// A group's lines and the claim that must outlive any send, acknowledgement or eviction.
+    pub(crate) fn claim(&self, name: &str) -> Option<(Option<Claim>, Vec<String>)> {
+        let claim = if self.memory.contains_key(name) {
+            None
+        } else {
+            Some(Claim::acquire(self.dir.as_ref()?, name)?)
+        };
+        Some((claim, self.read(name)?))
+    }
+
     /// A group's lines; `None` when it is gone (another process sent it).
-    pub(crate) fn read(&self, name: &str) -> Option<Vec<String>> {
+    fn read(&self, name: &str) -> Option<Vec<String>> {
         let bytes = match self.memory.get(name) {
             Some(body) => body.clone(),
             None => fs::read(self.dir.as_ref()?.join(name)).ok()?,
@@ -414,6 +502,55 @@ mod tests {
     }
 
     #[test]
+    fn field_send_b_claim_is_recovered_after_process_exit() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+
+        let dir = folder("abandoned-claim");
+        let mut spool = Spool::new(dir.clone(), "owner".to_owned(), SPOOL_BYTES);
+        spool.put(Kind::Other, &lines(1, 10), 1);
+        let name = spool.items().first().unwrap().name.clone();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "spool::tests::claim_in_child", "--nocapture"])
+            .env("FIELD_SEND_B_CLAIM_DIR", &dir)
+            .env("FIELD_SEND_B_CLAIM_NAME", &name)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = child.stdout.take().unwrap();
+        let mut ready = false;
+        for line in std::io::BufReader::new(output).lines() {
+            if line.unwrap().contains("group claimed") {
+                ready = true;
+                break;
+            }
+        }
+        assert!(ready);
+        assert!(spool.claim(&name).is_none());
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        let mut reopened = Spool::new(dir.clone(), "next".to_owned(), SPOOL_BYTES);
+        let (claim, got) = reopened.claim(&name).unwrap();
+        assert_eq!(got, lines(1, 10));
+        reopened.remove(&name);
+        drop(claim);
+        assert!(!dir.join(format!("{name}.lock")).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claim_in_child() {
+        if let (Some(dir), Ok(name)) = (
+            std::env::var_os("FIELD_SEND_B_CLAIM_DIR"),
+            std::env::var("FIELD_SEND_B_CLAIM_NAME"),
+        ) {
+            let _claim = Claim::acquire(&PathBuf::from(dir), &name).unwrap();
+            println!("group claimed");
+            std::thread::park_timeout(std::time::Duration::from_secs(10));
+        }
+    }
+
+    #[test]
     fn an_unwritable_folder_spools_in_memory() {
         let file = folder("not-a-folder");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -440,6 +577,23 @@ mod tests {
         let mut again = Spool::new(dir.clone(), "e".to_owned(), SPOOL_BYTES);
         assert!(!again.take_day(day.saturating_add(1), 1));
         assert!(again.take_day(day.saturating_mul(2), 1), "a new day");
+        drop(fs::remove_dir_all(dir));
+    }
+
+    #[test]
+    fn field_send_b_daily_cap_denies_contended_admission_without_waiting() {
+        let dir = folder("contended-volume");
+        let spool = Spool::new(dir.clone(), "contended".to_owned(), SPOOL_BYTES);
+        let lock = lock_file(&dir.join(DAY_LOCK)).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut spool = spool;
+            tx.send(spool.take_day(86_400_000, 1)).unwrap();
+        });
+        let result = rx.recv_timeout(std::time::Duration::from_secs(1));
+        drop(lock);
+        worker.join().unwrap();
+        assert_eq!(result, Ok(false));
         drop(fs::remove_dir_all(dir));
     }
 
