@@ -2,7 +2,7 @@
 //! image (ADR-0006's measuring rules), with the [`TextSystem`] of the thread
 //! that lays it out.
 
-use std::cell::RefCell;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use taffy::{AvailableSpace, Baselines, Size};
 
@@ -468,39 +468,78 @@ fn measured(width: f32, height: f32, lines: TextMetrics) -> Measured {
 /// shared) did meanwhile: no flag passes share decides it. A pass that
 /// handed it none (one that changed only what paints) touches nothing.
 pub(crate) fn end_pass() {
-    if super::engine::take_dispatched() {
-        super::engine::pool().broadcast(|_| {
-            IDLE.with(|idle| {
-                for text in idle.borrow_mut().iter_mut() {
-                    text.forget_shaped();
-                }
-            });
-        });
+    if super::engine::take_dispatched()
+        && let Some(workers) = WARM.get()
+    {
+        for worker in workers {
+            let mut idle = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            idle.generation = idle.generation.wrapping_add(1);
+            let retired = idle.text.as_deref_mut().map(TextSystem::forget_shaped);
+            drop(idle);
+            drop(retired);
+        }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dispatched_cache_cleanup_allocates_nothing_on_the_ui_thread() {
+    let mut chunks = [(); 4];
+    super::engine::plan_parallel(&mut chunks, |_| {});
+    let ((), allocations) = crate::heap::allocations(end_pass);
+    assert_eq!(allocations, 0, "the pool owns the cleanup storage");
 }
 
 /// Pieces of text the pool threads' idle text systems hold shaped.
 #[cfg(test)]
 pub(crate) fn idle_footprint() -> usize {
     super::engine::pool()
-        .broadcast(|_| IDLE.with(|idle| idle.borrow().iter().map(TextSystem::footprint).sum::<usize>()))
+        .broadcast(|_| IDLE.with(|slot| slot.lock().text.as_ref().map_or(0, |t| t.footprint())))
         .into_iter()
         .sum()
 }
 
-crate::engine::engine_local! {
-    /// This pool thread's text system. A job that waits on nested
-    /// parallel work may run another job on the same thread meanwhile,
-    /// which takes a second one for as long as it runs.
-    [Fresh] static IDLE: RefCell<Vec<TextSystem>> = const { RefCell::new(Vec::new()) };
+#[derive(Default)]
+struct Idle {
+    text: Option<Box<TextSystem>>,
+    // A pass cleared the slot while another window's job was using it.
+    generation: u64,
 }
+
+#[derive(Default)]
+struct WorkerSlot(Arc<Mutex<Idle>>);
+
+impl crate::engine::FreshValue for WorkerSlot {}
+
+impl WorkerSlot {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Idle> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+crate::engine::engine_local! {
+    [Fresh] static IDLE: WorkerSlot = WorkerSlot::default();
+}
+
+/// Registered once when the layout pool is created.
+/// A pass can release idle shapes without allocating a broadcast and its
+/// blocking latch on the UI thread.
+static WARM: OnceLock<Vec<Arc<Mutex<Idle>>>> = OnceLock::new();
 
 /// Give each pool thread its text system up front, so the pool's memory is
 /// what it is from the first parallel pass, not grown as threads join in.
-pub(crate) fn warm_pool() {
-    static WARM: std::sync::Once = std::sync::Once::new();
-    WARM.call_once(|| {
-        super::engine::pool().broadcast(|_| TextSystem::with_worker(|_| ()));
+pub(super) fn register_workers(pool: &rayon::ThreadPool) {
+    WARM.get_or_init(|| {
+        let parallel = pool.current_num_threads() > 1;
+        pool.broadcast(|_| {
+            IDLE.with(|slot| {
+                let mut idle = slot.lock();
+                if parallel {
+                    idle.text.get_or_insert_with(Box::default);
+                }
+                Arc::clone(&slot.0)
+            })
+        })
     });
 }
 
@@ -510,17 +549,30 @@ impl Worker for TextSystem {
     }
 
     fn with_worker<R>(f: impl FnOnce(&mut Self) -> R) -> R {
-        let mut text = IDLE.with(|idle| idle.borrow_mut().pop()).unwrap_or_default();
+        let (mut text, generation) = take_worker_text();
         let out = f(&mut text);
-        IDLE.with(|idle| {
-            // One is kept a thread: a second, taken by a job run while
-            // another waited, is dropped, so what the pool holds does not
-            // depend on how its work happened to be stolen.
-            let mut idle = idle.borrow_mut();
-            if idle.is_empty() {
-                idle.push(text);
-            }
-        });
+        return_worker_text(text, generation);
         out
     }
+}
+
+fn take_worker_text() -> (Box<TextSystem>, u64) {
+    let (text, generation) = IDLE.with(|slot| {
+        let mut idle = slot.lock();
+        (idle.text.take(), idle.generation)
+    });
+    (text.unwrap_or_default(), generation)
+}
+
+fn return_worker_text(mut text: Box<TextSystem>, generation: u64) {
+    IDLE.with(|slot| {
+        // Keep one context per thread even if a nested job borrowed a second.
+        let mut idle = slot.lock();
+        if idle.text.is_none() {
+            let retired = (idle.generation != generation).then(|| text.forget_shaped());
+            idle.text = Some(text);
+            drop(idle);
+            drop(retired);
+        }
+    });
 }

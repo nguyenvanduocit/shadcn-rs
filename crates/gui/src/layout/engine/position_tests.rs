@@ -86,6 +86,49 @@ fn layout(n: &mut BoxNode) {
     n.compute_root(Size::MAX_CONTENT, &mut (), Schedule::default());
 }
 
+#[test]
+fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
+    use super::{Stats, attr, compute, compute_missed, relayout};
+    use crate::profile::{Cause, Frame, Op, wire};
+    let mut results = Vec::new();
+    for path in ["compute", "compute_missed", "boundary"] {
+        let mut node = fixed(40., Position::Static);
+        let input = taffy::LayoutInput {
+            run_mode: taffy::RunMode::PerformLayout,
+            ..taffy::LayoutInput::HIDDEN
+        };
+        let mut stats = Stats::default();
+        let mut frame = Frame::default();
+        attr::begin(Cause::theme());
+        compute(&mut node, input, None, &mut (), Schedule::default(), &mut stats);
+        attr::take();
+        wire::end_frame(&wire::FrameEnd::default(), &mut frame);
+        node.invalidate();
+        attr::begin(Cause::theme());
+        match path {
+            "boundary" => {
+                node.input = Some(input);
+                node.relayout = true;
+                relayout(&mut node, &mut (), Schedule::default(), &mut stats);
+            }
+            "compute_missed" => {
+                compute_missed(&mut node, input, &mut (), Schedule::default(), &mut stats);
+            }
+            _ => {
+                compute(&mut node, input, None, &mut (), Schedule::default(), &mut stats);
+            }
+        }
+        attr::take();
+        wire::end_frame(&wire::FrameEnd::default(), &mut frame);
+        let e = frame.entries.iter().find(|e| e.key.op == Op::LayoutRun).unwrap();
+        results.push((path, e.count, e.unchanged));
+    }
+    assert_eq!(
+        results,
+        [("compute", 1, 1), ("compute_missed", 1, 1), ("boundary", 1, 1)]
+    );
+}
+
 fn same(a: &BoxNode, b: &BoxNode) -> bool {
     a.layout() == b.layout()
         && a.children.len() == b.children.len()

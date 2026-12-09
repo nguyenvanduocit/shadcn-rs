@@ -257,6 +257,8 @@ impl TabStop {
 /// What every node kind has.
 #[derive(Clone, Default)]
 pub struct Common {
+    /// The write that published this declaration's child range.
+    pub(crate) range_cause: crate::profile::Cause,
     pub(crate) width_ignores_content: bool,
     pub(crate) text_ref: Option<crate::TextRef>,
     pub(crate) text_ref_site: Option<&'static std::panic::Location<'static>>,

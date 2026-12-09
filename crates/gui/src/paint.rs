@@ -1187,6 +1187,8 @@ impl Painter {
         commit: &mut Commit,
     ) {
         self.frame = self.frame.saturating_add(1);
+        crate::layout::engine::attr::begin(crate::profile::Cause::UNKNOWN);
+        let _recorded = crate::layout::engine::attr::Finish;
         self.stats = PaintStats::default();
         self.painted.clear();
         commit.clear();
@@ -2967,6 +2969,12 @@ impl Painter {
             }
         }
         self.stats.recorded = self.stats.recorded.saturating_add(1);
+        let mut op = crate::layout::engine::attr::open(
+            crate::profile::Op::Record,
+            node.charged.site,
+            node.charged.record(self.frame),
+            crate::layout::engine::attr::pass(),
+        );
         self.painted.push(Repaint {
             bounds: node.bounds(SIGHT),
             recorded: true,
@@ -2977,6 +2985,7 @@ impl Painter {
         // one new, or whose size changed, into scratch first, then moved
         // into the display that fits what it recorded.
         let last = self.chunks.get(&id).map(|r| (r.display.items.len(), r.steady));
+        op.resume_shape(self.chunks.get(&id).and_then(|r| r.pieces.last().copied()));
         let mut display = match last {
             Some((held, true)) => Some(self.blank(held)),
             _ => None,
@@ -3031,7 +3040,7 @@ impl Painter {
         // (a chunk that grows and shrinks by turns records through scratch).
         let grew = room.is_some_and(|room| target.items.capacity() != room);
         let steady = !grew && last.is_none_or(|(held, _)| like(held, recorded));
-        let display = match display {
+        let mut display = match display {
             Some(d) => d,
             None => {
                 self.recording_peak = self.recording_peak.max(recorded);
@@ -3045,6 +3054,12 @@ impl Painter {
             }
         };
         self.recording = scratch;
+        if let Some(d) = Arc::get_mut(&mut display) {
+            d.site = node.charged.site;
+        }
+        if op.active() {
+            op.unchanged(self.chunks.get(&id).is_some_and(|r| r.display.items == display.items));
+        }
         text.pin_drawn();
         let replaced = match (self.chunks.get_mut(&id), fresh) {
             (Some(r), None) => {
@@ -3223,6 +3238,13 @@ impl Painter {
                 Arc::clone(&r.display)
             } else {
                 self.stats.recorded = self.stats.recorded.saturating_add(1);
+                let site = crate::profile::wire::intern_site(node.charged.site, "gui::Scrollbar");
+                let mut op = crate::layout::engine::attr::open(
+                    crate::profile::Op::Record,
+                    site,
+                    node.charged.record(self.frame),
+                    crate::layout::engine::attr::pass(),
+                );
                 self.painted.push(Repaint {
                     bounds: Bounds {
                         x: node.bounds(SIGHT).right() - 8.0,
@@ -3239,11 +3261,15 @@ impl Painter {
                 };
                 let mut display = self.blank(1);
                 if let Some(d) = Arc::get_mut(&mut display) {
+                    d.site = site;
                     d.items.push(Item::RoundedRect {
                         bounds: thumb,
                         radius: Corners::all(3.0),
                         color: scroll.thumb,
                     });
+                }
+                if op.active() {
+                    op.unchanged(self.chunks.get(&id).is_some_and(|r| r.display.items == display.items));
                 }
                 if let Some(old) = self.chunks.insert(
                     id,

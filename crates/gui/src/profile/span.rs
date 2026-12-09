@@ -16,7 +16,7 @@
 //! each nanosecond is charged once.
 //!
 //! Time is a measurement, never an input: it is read from the real clock
-//! ([`crate::clock::nanos`]) because a UI turn pins the frame clock to one
+//! ([`crate::clock::ticks`]) because a UI turn pins the frame clock to one
 //! sample, and it only ever reaches the tally, never app code, so a replay
 //! stays deterministic.
 
@@ -66,7 +66,7 @@ struct Stack {
 pub(crate) struct Profiler {
     tally: RefCell<Tally>,
     stack: RefCell<Stack>,
-    /// The clock spans read, nanoseconds.
+    /// The clock spans read, in native ticks.
     now: fn() -> u64,
     /// Charges that found the tally borrowed (kept outside the borrow).
     busy: Cell<u32>,
@@ -74,6 +74,8 @@ pub(crate) struct Profiler {
     /// and timed ops closed: what D300's added time is counted in.
     touches: Cell<u64>,
     timed: Cell<u64>,
+    /// Timed ops started at their immediately preceding sibling's end.
+    shared: Cell<u64>,
     /// The last tally epoch given out: each reset and each swap-in takes
     /// the next, so an open span's entry index is never read against
     /// another tally than the one it was taken in.
@@ -86,8 +88,13 @@ pub(crate) struct Profiler {
 #[derive(Debug)]
 pub(crate) struct Held {
     tally: Tally,
+    open: Vec<Open>,
+    paused: Option<u64>,
+    faults: Faults,
+    busy: u32,
     touches: u64,
     timed: u64,
+    shared: u64,
 }
 
 impl Held {
@@ -95,8 +102,13 @@ impl Held {
     pub(crate) fn new() -> Self {
         Self {
             tally: Tally::new(),
+            open: Vec::with_capacity(MAX_DEPTH),
+            paused: None,
+            faults: Faults::default(),
+            busy: 0,
             touches: 0,
             timed: 0,
+            shared: 0,
         }
     }
 
@@ -110,6 +122,7 @@ impl Held {
         self.tally.reset();
         self.touches = 0;
         self.timed = 0;
+        self.shared = 0;
     }
 }
 
@@ -124,7 +137,13 @@ pub(crate) struct Token {
     serial: u32,
     flags: u16,
     unchanged: bool,
+    shared: bool,
 }
+
+/// A consumed span's end. Only its caller, while dispatching consecutive
+/// siblings, can hand this timestamp to another span. There is no cached
+/// thread-wide timestamp to survive a gap, window switch or unwind.
+pub(crate) struct Boundary(u64);
 
 impl Token {
     /// Record the op's outcome: its result equalled what it replaced (§3.3).
@@ -144,14 +163,10 @@ impl Default for Profiler {
     }
 }
 
-fn real_now() -> u64 {
-    crate::clock::nanos(std::time::Instant::now())
-}
-
 impl Profiler {
     /// A profiler on the real clock.
     pub(crate) fn new() -> Self {
-        Self::with_clock(real_now)
+        Self::with_clock(crate::clock::ticks)
     }
 
     /// A profiler on `now` (tests pass a clock of their own).
@@ -167,6 +182,7 @@ impl Profiler {
             busy: Cell::new(0),
             touches: Cell::new(0),
             timed: Cell::new(0),
+            shared: Cell::new(0),
             epochs: Cell::new(0),
         }
     }
@@ -179,19 +195,36 @@ impl Profiler {
     }
 
     /// Swap the frame's tally and counts with `held`'s: what is charged
-    /// from now on is `held`'s, and what was is held. Spans stay open
-    /// across it (their time is time, whoever's tally they close in); one
-    /// that closes in another tally than it opened in is charged by key.
+    /// from now on is `held`'s. Suspended spans resume on their own window's
+    /// active time, excluding intervening turns on this thread.
     /// `false`, nothing swapped, while a view holds the tally.
     pub(crate) fn swap(&self, held: &mut Held) -> bool {
         let Ok(mut tally) = self.tally.try_borrow_mut() else {
             self.busy();
             return false;
         };
+        let Ok(mut stack) = self.stack.try_borrow_mut() else {
+            self.busy();
+            return false;
+        };
+        if !stack.open.is_empty() || held.paused.is_some() {
+            let now = (self.now)();
+            if let Some(start) = held.paused {
+                let away = now.saturating_sub(start);
+                for span in &mut held.open {
+                    span.start = span.start.saturating_add(away);
+                }
+            }
+            held.paused = (!stack.open.is_empty()).then_some(now);
+        }
+        std::mem::swap(&mut stack.open, &mut held.open);
+        std::mem::swap(&mut stack.faults, &mut held.faults);
+        held.busy = self.busy.replace(held.busy);
         std::mem::swap(&mut *tally, &mut held.tally);
         tally.set_epoch(self.next_epoch());
         held.touches = self.touches.replace(held.touches);
         held.timed = self.timed.replace(held.timed);
+        held.shared = self.shared.replace(held.shared);
         true
     }
 
@@ -202,6 +235,7 @@ impl Profiler {
                 tally.absorb(&held.tally);
                 self.touches.set(self.touches.get().saturating_add(held.touches));
                 self.timed.set(self.timed.get().saturating_add(held.timed));
+                self.shared.set(self.shared.get().saturating_add(held.shared));
             }
             Err(_) => self.busy(),
         }
@@ -219,16 +253,15 @@ impl Profiler {
 
     /// [`Self::span`] as a [`Token`]: charged by [`Self::close`].
     pub(crate) fn open(&self, key: Key) -> Token {
+        self.open_after(key, None)
+    }
+
+    pub(crate) fn open_after(&self, key: Key, boundary: Option<Boundary>) -> Token {
         if !key.op.timed() {
             return Token::counted(key);
         }
-        let at = (self.now)();
-        self.enter(key, at)
-    }
-
-    /// Charge the op `token` opened ([`Self::open`]), once.
-    pub(crate) fn close(&self, token: &Token) {
-        self.exit(token);
+        let shared = boundary.is_some();
+        self.enter(key, boundary.map_or_else(self.now, |b| b.0), shared)
     }
 
     /// Count `n` ops of `key` that are not timed, `unchanged` of them waste.
@@ -242,6 +275,23 @@ impl Profiler {
         }
     }
 
+    /// Charge one timed op its owner timed itself (a layout op recorded
+    /// where it ran, on whatever thread, and charged here after): raw self
+    /// time, its outcome. Counted as a span pair is (one timed op, two
+    /// touches: its record and its charge), so D308's added time reads it
+    /// as it reads a span.
+    pub(crate) fn charge_timed(&self, key: Key, ticks: u64, unchanged: bool) {
+        match self.tally.try_borrow_mut() {
+            Ok(mut tally) => {
+                self.touched();
+                self.touched();
+                self.timed.set(self.timed.get().saturating_add(1));
+                tally.charge(key, 0, 1, u32::from(unchanged), Some(ticks));
+            }
+            Err(_) => self.busy(),
+        }
+    }
+
     /// This frame's tally touches: each key found or made and each charge.
     pub(crate) fn touches(&self) -> u64 {
         self.touches.get()
@@ -250,6 +300,10 @@ impl Profiler {
     /// This frame's timed ops closed.
     pub(crate) fn timed(&self) -> u64 {
         self.timed.get()
+    }
+
+    pub(crate) fn shared(&self) -> u64 {
+        self.shared.get()
     }
 
     fn touched(&self) {
@@ -285,6 +339,7 @@ impl Profiler {
     pub(crate) fn reset(&self) {
         self.touches.set(0);
         self.timed.set(0);
+        self.shared.set(0);
         match self.tally.try_borrow_mut() {
             Ok(mut tally) => {
                 tally.reset();
@@ -294,7 +349,7 @@ impl Profiler {
         }
     }
 
-    fn enter(&self, key: Key, start: u64) -> Token {
+    fn enter(&self, key: Key, start: u64, shared: bool) -> Token {
         let Ok(mut stack) = self.stack.try_borrow_mut() else {
             // Unreachable: the stack is borrowed only inside these steps.
             self.busy();
@@ -331,24 +386,26 @@ impl Profiler {
             serial,
             flags: 0,
             unchanged: false,
+            shared,
         }
     }
 
-    fn exit(&self, span: &Token) {
+    /// Charge the span once and return the boundary if it was timed.
+    pub(crate) fn close(&self, span: &Token) -> Option<Boundary> {
         if span.depth == 0 {
             // Counted only: not timed, past the depth, or refused at entry.
             self.count(span.key, span.flags, 1, u32::from(span.unchanged));
-            return;
+            return None;
         }
         let end = (self.now)();
         let Some((open, own)) = self.pop(span, end) else {
             // Already discarded by an out-of-order exit below it: counted, untimed.
             self.count(span.key, span.flags, 1, u32::from(span.unchanged));
-            return;
+            return None;
         };
         let Ok(mut tally) = self.tally.try_borrow_mut() else {
             self.busy();
-            return;
+            return None;
         };
         let entry = match open.entry {
             Some(at) if open.epoch == tally.epoch() => at,
@@ -356,7 +413,11 @@ impl Profiler {
         };
         self.touched();
         self.timed.set(self.timed.get().saturating_add(1));
+        if span.shared {
+            self.shared.set(self.shared.get().saturating_add(1));
+        }
         tally.charge_at(entry, span.flags, 1, u32::from(span.unchanged), Some(own));
+        Some(Boundary(end))
     }
 
     /// Pop `span`'s own frame (repairing the stack above it) and its self
@@ -423,6 +484,7 @@ impl Token {
             serial: 0,
             flags: 0,
             unchanged: false,
+            shared: false,
         }
     }
 }
@@ -441,7 +503,7 @@ impl Span<'_> {
 
 impl Drop for Span<'_> {
     fn drop(&mut self) {
-        self.profiler.exit(&self.token);
+        self.profiler.close(&self.token);
     }
 }
 
@@ -451,4 +513,57 @@ const _: () = assert!(OPS.len() <= 64 && MAX_DEPTH < 255);
 #[cfg(test)]
 pub(super) fn timed_ops() -> usize {
     OPS.iter().filter(|op| op.timed()).count()
+}
+
+#[test]
+fn nested_window_suspends_its_open_spans() {
+    use super::{Cause, Op, Phase, Site};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static AT: AtomicU64 = AtomicU64::new(0);
+    let p = Profiler::with_clock(|| AT.load(Ordering::Relaxed));
+    let key = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Layout, Op::Binding);
+    let guard = p.open(key);
+    let mut other = Held::new();
+    AT.store(5, Ordering::Relaxed);
+    assert!(p.swap(&mut other));
+    assert_eq!(p.depth(), 0);
+    AT.store(105, Ordering::Relaxed);
+    assert!(p.swap(&mut other));
+    assert_eq!(p.depth(), 1);
+    AT.store(110, Ordering::Relaxed);
+    p.close(&guard);
+    assert_eq!(p.entries().unwrap()[0].self_ns, 10);
+}
+
+#[cfg(test)]
+#[test]
+fn shared_sibling_boundary_conserves_nested_self_and_worst_times() {
+    use super::{Cause, Op, Phase, Site};
+    // A read advances by 10 ns, so an extra read changes both the total
+    // and which site was charged. The two siblings deliberately share a key.
+    static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    fn clock() -> u64 {
+        READS.fetch_add(10, std::sync::atomic::Ordering::Relaxed)
+    }
+    let p = Profiler::with_clock(clock);
+    let key = |op| Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Build, op);
+    let parent = p.open(key(Op::Body));
+    let first = p.open(key(Op::Binding));
+    let nested = p.open(key(Op::Shape));
+    p.close(&nested);
+    let boundary = p.close(&first);
+    let second = p.open_after(key(Op::Binding), boundary);
+    p.close(&second);
+    p.close(&parent);
+    let entries = p.entries().unwrap();
+    let times = |op| {
+        let e = entries.iter().find(|e| e.key == key(op)).unwrap();
+        (e.self_ns, e.max_ns)
+    };
+    assert_eq!(times(Op::Body), (20, 20));
+    assert_eq!(times(Op::Binding), (30, 20));
+    assert_eq!(times(Op::Shape), (10, 10));
+    assert_eq!(entries.iter().map(|e| e.self_ns).sum::<u64>(), 60);
+    assert_eq!(READS.load(std::sync::atomic::Ordering::Relaxed), 70);
+    assert_eq!((p.timed(), p.shared()), (4, 1));
 }

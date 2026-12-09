@@ -27,6 +27,7 @@
 //!   layout is bit-identical whatever the thread count or job order
 //!   ([`Schedule`]).
 
+pub(crate) mod attr;
 mod axes;
 mod balance;
 mod block;
@@ -203,11 +204,16 @@ pub fn parallel<S: NodeStyle + Send, L: Measure>(
     DISPATCHED.with(|d| d.set(true));
     #[cfg(test)]
     HANDED.with(|h| h.set(h.get().saturating_add(1)));
-    pool.install(|| {
+    // The jobs' ops are recorded where they run, for the cause they
+    // inherit here, and charged here once they are back (FIELD-ATTR).
+    let carry = attr::carry();
+    let since = attr::clock();
+    let (stats, ran) = pool.install(|| {
         groups
             .par_iter_mut()
             .map(|group| {
                 L::Cx::with_worker(|cx| {
+                    attr::adopt(carry);
                     let mut stats = Stats::default();
                     for job in group.iter_mut() {
                         stats.add(run(job, cx));
@@ -215,14 +221,21 @@ pub fn parallel<S: NodeStyle + Send, L: Measure>(
                     stats.work = stats.work.saturating_add(cx.take_work());
                     row::release_scratch();
                     grid::release_scratch();
-                    stats
+                    (stats, attr::take_foreign())
                 })
             })
-            .reduce(Stats::default, |mut a, b| {
-                a.add(b);
-                a
-            })
-    })
+            .reduce(
+                || (Stats::default(), Vec::new()),
+                |(mut a, mut ran_a), (b, mut ran_b)| {
+                    a.add(b);
+                    ran_a.append(&mut ran_b);
+                    (a, ran_a)
+                },
+            )
+    });
+    attr::waited(since);
+    attr::absorb(&ran);
+    stats
 }
 
 /// What a leaf's measure reads of the space it is given, besides its width.
@@ -416,13 +429,15 @@ pub fn pool() -> &'static rayon::ThreadPool {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or_else(|| (cores.saturating_mul(3) / 4).clamp(1, 8));
-        rayon::ThreadPoolBuilder::new()
+        let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(wanted.max(1))
             .thread_name(|i| format!("gui-layout-{i}"))
             .stack_size(super::STACK)
             .build()
             .or_else(|_| rayon::ThreadPoolBuilder::new().num_threads(1).build())
-            .unwrap_or_else(|_| std::process::abort())
+            .unwrap_or_else(|_| std::process::abort());
+        crate::layout::leaf::register_workers(&pool);
+        pool
     })
 }
 
@@ -733,6 +748,17 @@ pub struct Node<S: NodeStyle, L> {
     /// The answer its own algorithm just gave read no available height
     /// (found as it ran; taken when the answer is cached).
     free_answer: bool,
+    /// The component path that made it (ADR-0051 §3.1): where its layout
+    /// runs are charged. Written once, by its owner.
+    pub(crate) site: crate::profile::site::Site,
+    /// What marked it this pass ([`Node::mark_cause`]): valid for pass
+    /// `cause_pass` alone (class 37).
+    cause: crate::profile::Cause,
+    cause_pass: u32,
+    pub(crate) shape_key: Option<u64>,
+    /// Its children whose layout its own runs changed, so far: a final
+    /// layout that moved none, at the size it had, changed nothing.
+    moves: u32,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1012,6 +1038,34 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             reads_available_height: true,
             width_reads_height: true,
             free_answer: false,
+            site: crate::profile::site::Site::ROOT,
+            cause: crate::profile::Cause::UNKNOWN,
+            cause_pass: 0,
+            shape_key: None,
+            moves: 0,
+        }
+    }
+
+    /// Mark it for `cause` this pass ([`attr`]): the first mark of a pass
+    /// wins; a mark of an earlier pass is gone.
+    pub(crate) fn mark_cause(&mut self, cause: crate::profile::Cause) {
+        if cause == crate::profile::Cause::UNKNOWN {
+            return;
+        }
+        let pass = attr::pass();
+        if self.cause_pass != pass {
+            self.cause = crate::profile::Cause::UNKNOWN;
+            self.cause_pass = pass;
+        }
+        self.cause.mark(cause);
+    }
+
+    /// What marked it this pass, if anything did.
+    pub(crate) fn marked_cause(&self) -> crate::profile::Cause {
+        if self.cause_pass == attr::pass() {
+            self.cause
+        } else {
+            crate::profile::Cause::UNKNOWN
         }
     }
 
@@ -1264,6 +1318,12 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         boundary
     }
 
+    fn discard_check(&mut self) {
+        for answer in self.check.drain(..) {
+            self.cache.unverified(answer);
+        }
+    }
+
     /// Drop its cached results (its own layout must run again).
     pub fn invalidate(&mut self) {
         self.cache.clear();
@@ -1288,6 +1348,18 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     pub fn settle(&mut self, style: bool, content: bool, children: Change) -> Change {
         let had_positioned = self.subtree_has_positioned();
         let membership_changed = self.reindex_children();
+        if children != Change::None {
+            // What its changed children were marked for reaches it (§3.2).
+            if let Some(cause) = self
+                .dirty_slots
+                .iter()
+                .filter_map(|&i| self.children.get(i))
+                .map(Self::marked_cause)
+                .find(|c| *c != crate::profile::Cause::UNKNOWN)
+            {
+                self.mark_cause(cause);
+            }
+        }
         self.finish_settle(style, content || membership_changed, children, had_positioned)
     }
 
@@ -1346,6 +1418,11 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         let had_positioned = self.subtree_has_positioned();
         let membership_changed = self.account_child(i);
+        if change != Change::None
+            && let Some(c) = self.children.get(i).map(Self::marked_cause)
+        {
+            self.mark_cause(c);
+        }
         if change != Change::None
             && let Some(c) = self.children.get_mut(i)
             && !std::mem::replace(&mut c.queued, true)
@@ -1406,14 +1483,14 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         {
             self.invalidate();
             self.verify = false;
-            self.check.clear();
+            self.discard_check();
             return Change::Inner;
         }
         if style || content || children == Change::Outer {
             if goes_up {
                 self.invalidate();
                 self.verify = false;
-                self.check.clear();
+                self.discard_check();
                 return Change::Outer;
             }
             if !style && !positioned_before_or_after && self.is_boundary() {
@@ -1437,7 +1514,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             }
             self.invalidate();
             self.verify = false;
-            self.check.clear();
+            self.discard_check();
             // With no complete set of answers to verify, the containing
             // block owes this box a placement even if its flow parent
             // verifies unchanged. Keep that obligation across Change::Outer.
@@ -1463,7 +1540,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         self.invalidate();
         self.verify = false;
-        self.check.clear();
+        self.discard_check();
         self.relayout = false;
         self.stack = None;
         self.grid.clear();
@@ -1566,7 +1643,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.anchor_routes.clear();
         self.place_slots.clear();
         self.initial_block = None;
-        self.check.clear();
+        self.discard_check();
         self.stack = None;
         self.grid.clear();
         self.cells.clear();
@@ -1873,18 +1950,28 @@ fn verify<S: NodeStyle, L: Measure>(
     stats: &mut Stats,
 ) -> bool {
     check.sort_by_key(|a| a.input.run_mode == RunMode::PerformLayout);
-    for answer in check {
+    let mut answers = check.into_iter();
+    while let Some(answer) = answers.next() {
         // Each answer checked is its question asked again.
         stats.asked.count(&answer.input);
+        // Its run's outcome is this answer's sameness (§3.3).
         let output = if answer.in_flow {
             // Laid out in a block formatting context that had no floats (a
             // box in one with floats is never cached): a fresh one is the same.
             let mut bfc = BlockFormattingContext::new();
             let mut root = bfc.root_block_context();
             let mut ctx = root.sub_context(0.0, [0.0, 0.0]);
-            compute(node, answer.input, Some(&mut ctx), cx, schedule, stats)
+            compute_against(
+                node,
+                answer.input,
+                Some(&mut ctx),
+                cx,
+                schedule,
+                stats,
+                Some(&answer.output),
+            )
         } else {
-            compute(node, answer.input, None, cx, schedule, stats)
+            compute_against(node, answer.input, None, cx, schedule, stats, Some(&answer.output))
         };
         // An old answer that read no available height may have answered the
         // parent under other heights too: it stands only if the new one is as free.
@@ -1918,6 +2005,9 @@ fn verify<S: NodeStyle, L: Measure>(
         // One answer differs: the parent lays out again, asking what it
         // needs (what this run found is cached for it).
         if !same {
+            for remaining in answers {
+                node.cache.unverified(remaining);
+            }
             node.anchor_moves.clear();
             return false;
         }
@@ -1974,6 +2064,18 @@ fn compute<S: NodeStyle, L: Measure>(
     schedule: Schedule,
     stats: &mut Stats,
 ) -> LayoutOutput {
+    compute_against(node, input, block, cx, schedule, stats, None)
+}
+
+fn compute_against<S: NodeStyle, L: Measure>(
+    node: &mut Node<S, L>,
+    input: LayoutInput,
+    block: Option<&mut BlockContext<'_>>,
+    cx: &mut L::Cx,
+    schedule: Schedule,
+    stats: &mut Stats,
+    previous: Option<&LayoutOutput>,
+) -> LayoutOutput {
     stats.calls = stats.calls.saturating_add(1);
     let input = node.asked(input);
     let mut view = View {
@@ -1998,10 +2100,10 @@ fn compute<S: NodeStyle, L: Measure>(
         if input.run_mode == RunMode::PerformLayout {
             view.node.cache.unplace();
         }
-        return run(&mut view, input, block);
+        return run(&mut view, input, block, previous);
     }
     taffy::compute_cached_layout(&mut view, NodeId::new(SELF), input, |view, _, input| {
-        run(view, input, block)
+        run(view, input, block, previous)
     })
 }
 
@@ -2025,7 +2127,7 @@ fn compute_missed<S: NodeStyle, L: Measure>(
         placing_root: false,
     };
     view.node.in_flow = false;
-    let output = run(&mut view, input, None);
+    let output = run(&mut view, input, None, None);
     view.cache_store(NodeId::new(SELF), &input, output.clone());
     output
 }
@@ -2035,8 +2137,49 @@ fn run<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     input: LayoutInput,
     block: Option<&mut BlockContext<'_>>,
+    previous: Option<&LayoutOutput>,
 ) -> LayoutOutput {
     view.stats.misses = view.stats.misses.saturating_add(1);
+    // The op (ADR-0051 §3.3): charged at the node's site, for its mark
+    // this pass or the cause of the run that asked it.
+    let mut op = attr::open(
+        crate::profile::Op::LayoutRun,
+        view.node.site,
+        view.node.cause,
+        view.node.cause_pass,
+    );
+    // What its answer is compared with: the answer being checked, else
+    // (a final layout) the size it was last placed at.
+    op.resume_shape(view.node.shape_key);
+    let moves = view.node.moves;
+    let output = run_own(view, input, block);
+    if op.active() {
+        view.node.shape_key = op.shape_key();
+    }
+    let still = view.node.moves == moves || input.run_mode != RunMode::PerformLayout;
+    op.unchanged(
+        op.active()
+            && still
+            && previous.map_or_else(
+                || view.node.cache.same_output(&input, &output, view.node.reads()),
+                |old| {
+                    if input.run_mode == RunMode::ComputeSize {
+                        output.size == old.size
+                    } else {
+                        output == *old
+                    }
+                },
+            ),
+    );
+    output
+}
+
+/// [`run`]'s algorithm, its op opened.
+fn run_own<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    input: LayoutInput,
+    block: Option<&mut BlockContext<'_>>,
+) -> LayoutOutput {
     view.stats.ran.count(&input);
     view.node.cache.record(&input);
     view.node.free_answer = false;
@@ -2503,11 +2646,16 @@ impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
     }
 
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
+        let mut moved = false;
         if let Some(n) = self.node.resolve_mut(u64::from(id))
             && n.layout != *layout
         {
             n.layout = *layout;
             n.moved = true;
+            moved = true;
+        }
+        if moved && u64::from(id) != SELF {
+            self.node.moves = self.node.moves.wrapping_add(1);
         }
     }
 

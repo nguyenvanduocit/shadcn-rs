@@ -330,8 +330,8 @@ pub(super) trait State {
     fn clone_box(&self) -> Box<dyn State>;
     /// Read the source (the caller tracks it), kept for the commit.
     fn read(&mut self);
-    /// The live structure commit; the row instances in order.
-    fn commit(&mut self, me: Id, scope: Scope) -> Vec<Id>;
+    /// The live row instances in order. Set `changed` when the commit edits the range.
+    fn commit(&mut self, me: Id, scope: Scope, changed: &mut bool) -> Vec<Id>;
     /// The cold listing; the row instances in source order.
     fn cold(&mut self, me: Id, scope: Scope) -> Vec<Id>;
     /// Tear down the leaving rows whose exits ended, whatever the source
@@ -1432,12 +1432,14 @@ where
         self.read = Some(Read { items, keys });
     }
 
-    fn commit(&mut self, me: Id, scope: Scope) -> Vec<Id> {
+    fn commit(&mut self, me: Id, scope: Scope, changed: &mut bool) -> Vec<Id> {
         store_call();
         #[cfg(debug_assertions)]
         self.record_shown(me);
         // Exits that played out go first: their rows are torn down.
+        let prior_len = self.core.merged.len();
         self.end_exits(me);
+        *changed = self.core.merged.len() != prior_len;
         let Some(Read { items, keys }) = self.read.take() else {
             return self.core.order();
         };
@@ -1450,6 +1452,9 @@ where
         self.held.clear();
         let old = std::mem::take(&mut self.rows);
         let diff = Self::diff(&old, &keys, &occ);
+        // A nonempty middle changes the range. The diff already found its
+        // boundaries, including for a reorder with the same length.
+        *changed |= diff.start != diff.old_end || diff.start != diff.new_end;
         let stays = longest_increasing(&diff.from);
         let mut old: Vec<Option<Kept<T, K>>> = old.into_iter().map(Some).collect();
         // What left goes first, before anything new mounts; the records of
@@ -1977,7 +1982,7 @@ pub(super) fn truncated(len: usize) -> bool {
 /// The range of control node `id`: its rows' outputs in order, committing
 /// first when its source changed; the last range when nothing below it is
 /// due.
-pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
+pub(super) fn resolve_control(id: Id, published: &mut crate::profile::Cause) -> Rc<[Element]> {
     crate::engine::cancel_point();
     let (dirty, below, cached) = with_tree(|t| {
         t.get(id).map_or((false, false, None), |i| {
@@ -1989,7 +1994,7 @@ pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
         return range;
     }
     let order = if dirty {
-        commit_control(id)
+        commit_control(id, published)
     } else if below {
         with_tree(|t| t.get(id).and_then(|i| i.control.as_ref().map(|c| c.order()))).unwrap_or_default()
     } else {
@@ -2007,7 +2012,7 @@ pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
         apply_marks();
         // A row whose view is a list gives its rows, spliced in turn.
         let from = out.len();
-        resolve_into(row, &mut out);
+        resolve_into(row, &mut out, published);
         if leaving.contains(&row) {
             let owner = with_tree(|t| t.get(row).map(|i| i.scope.id().owner_id()));
             for el in out.get_mut(from..).unwrap_or_default() {
@@ -2029,7 +2034,7 @@ pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
 
 /// Read control node `id`'s source, tracked by its node alone, and commit
 /// (in a cold frame: list) its rows. Its rows in order.
-fn commit_control(id: Id) -> Vec<Id> {
+fn commit_control(id: Id, published: &mut crate::profile::Cause) -> Vec<Id> {
     // A cold frame reuses what the live node holds over its source's panic.
     let held = opaque(id, Fault::Render);
     let taken = with_tree(|t| {
@@ -2088,6 +2093,7 @@ fn commit_control(id: Id) -> Vec<Id> {
     } else {
         crate::profile::wire::last_body()
     };
+    let mut changed = false;
     let _at = crate::profile::wire::enter(super::site_of(id).0, caused);
     // The rows' signals are written in one batch: what reads them runs
     // once the commit is whole.
@@ -2095,9 +2101,12 @@ fn commit_control(id: Id) -> Vec<Id> {
         if cold {
             state.cold(id, scope)
         } else {
-            state.commit(id, scope)
+            state.commit(id, scope, &mut changed)
         }
     });
+    if changed {
+        published.mark(caused);
+    }
     put_back(id, state);
     // Its rows in list order among its children: the teardown order.
     with_tree(|t| {

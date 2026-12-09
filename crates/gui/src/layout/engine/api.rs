@@ -8,6 +8,9 @@ mod retained;
 #[cfg(any(test, feature = "testing"))]
 pub use retained::*;
 
+/// The layout ops a pass recorded, for the field profile (FIELD-ATTR).
+pub(crate) use retained::attr;
+
 #[cfg(not(any(test, feature = "testing")))]
 pub(crate) use retained::*;
 

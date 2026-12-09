@@ -174,7 +174,15 @@ impl LayoutTree {
             }
             Some(_) => ex.tab_binding.as_mut().and_then(|b| b.hold()).flatten(),
             None => crate::reactive::run_owned(*owner, || {
-                super::binding::TabBinding::evaluate(&mut ex.tab_binding, read, probe, &marks, root, need::PLACE)
+                super::binding::TabBinding::evaluate(
+                    &mut ex.tab_binding,
+                    read,
+                    probe,
+                    &marks,
+                    root,
+                    need::PLACE,
+                    PartialEq::eq,
+                )
             })
             .flatten(),
         }
@@ -358,13 +366,22 @@ impl LayoutTree {
         {
             self.exit_checks = 0;
         }
+        // The pass's ops and marks are recorded from here (ADR-0051,
+        // FIELD-ATTR): a mark names the pass it was taken in.
+        engine::attr::begin(crate::profile::Cause::UNKNOWN);
+        let _recorded = engine::attr::Finish;
+        self.placing = crate::profile::Cause::UNKNOWN;
         self.take_marks(state);
         if motion.generation() != self.motion_seen {
             // What runs changed for every node at once: each is sampled again.
             self.motion_seen = motion.generation();
             let ids: Vec<crate::geometry::NodeId> = motion.kept().map(|(id, _)| id).collect();
             for id in ids {
-                self.mark_id(id, need::RESOLVE);
+                // Sampled for its motion: an animation at its site (§3.2).
+                if let Some(&(u, _)) = self.by_id.get(&id) {
+                    let site = self.extra(u).map_or(crate::profile::site::Site::ROOT, |e| e.site);
+                    self.mark_by(u, need::RESOLVE, crate::profile::Cause::animation(site));
+                }
             }
         }
         frame.viewport = viewport;
@@ -383,6 +400,13 @@ impl LayoutTree {
         }
         let path = self.root_path.clone();
         let resized = self.size != (width, height);
+        // A window resized lays out for its resize what nothing else marked.
+        let base = if resized && frame.len() > 0 {
+            crate::profile::Cause::resize(u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX))
+        } else {
+            crate::profile::Cause::UNKNOWN
+        };
+        engine::attr::base(base);
         self.size = (width, height);
         let invalidated = std::mem::take(&mut self.frame_invalidated);
         let full = resized || frame.len() == 0 || invalidated;

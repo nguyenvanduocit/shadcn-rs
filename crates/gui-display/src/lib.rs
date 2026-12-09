@@ -42,7 +42,7 @@ pub use macos::{
     use_mouse_resize_check,
 };
 #[cfg(target_os = "macos")]
-pub use macos::{ResizeLayers, transaction};
+pub use macos::{ResizeLayers, host_ticks, host_timebase, transaction};
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 pub use x11::pin_window;
 

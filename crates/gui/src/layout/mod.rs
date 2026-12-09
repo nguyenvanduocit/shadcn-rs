@@ -238,7 +238,14 @@ mod need {
 
 /// Node and phase marks that signal writes left for the next pass: the
 /// tree's world's (review r18, decision 2), so no check marks a live tree.
-type Marks = Rc<crate::engine::WorldRefCell<Vec<(u32, u8)>>>;
+/// Each with the cause of the write that made it (ADR-0051 §3.2: what
+/// runs as a tracker's mark runs for its tracker's first mark).
+type Marks = Rc<crate::engine::WorldRefCell<Vec<(u32, u8, crate::profile::Cause)>>>;
+
+/// The cause of what runs now (a tracker's mark: the write that woke it).
+fn mark_cause() -> crate::profile::Cause {
+    crate::profile::wire::now().1
+}
 
 /// What the tree keeps beside each layout node: who it is and what paint
 /// and input read of it.
@@ -254,6 +261,15 @@ struct Extra {
     /// ([`identity::Evidence::stands_for`]).
     ev: identity::Evidence,
     name: Option<&'static str>,
+    /// The component path that made it (ADR-0051 §3.1): its instance's
+    /// site, else its parent's. Where its layout and paint ops are charged.
+    site: crate::profile::site::Site,
+    /// What a write marked it for in pass `cause_pass` (§3.2: the first
+    /// mark wins), spent by the resolve or placing that mark asked for:
+    /// read in that pass only, so one no phase spent is never a later
+    /// pass's (class 37).
+    cause: crate::profile::Cause,
+    cause_pass: u32,
     /// What placing and paint read of its resolved style (bindings and
     /// motion applied); the layout half is the node's own style.
     style: PaintStyle,
@@ -381,6 +397,9 @@ impl Extra {
             kind: ev.kind(),
             ev,
             name: None,
+            site: crate::profile::site::Site::ROOT,
+            cause: crate::profile::Cause::UNKNOWN,
+            cause_pass: 0,
             style: PaintStyle::default(),
             text: inherit.text.clone(),
             provides: ContentStyle::default(),
@@ -946,6 +965,10 @@ pub struct LayoutTree {
     size: (f32, f32),
     /// The motion generation the last pass sampled at.
     motion_seen: u64,
+    /// The cause the node being resolved or placed is written for
+    /// (ADR-0051 §3.2): its own mark, else its asker's, which its children
+    /// inherit; what its frame node is charged to.
+    placing: crate::profile::Cause,
 }
 
 /// The broken variants of identity a test turns on, each for the referee
@@ -1099,7 +1122,7 @@ impl LayoutTree {
 
     fn from_schedule(schedule: Schedule) -> Self {
         if schedule.parallel {
-            leaf::warm_pool();
+            engine::pool();
         }
         Self {
             root: None,
@@ -1174,6 +1197,7 @@ impl LayoutTree {
             held: Map::default(),
             size: (-1.0, -1.0),
             motion_seen: 0,
+            placing: crate::profile::Cause::UNKNOWN,
         }
     }
 
@@ -1481,7 +1505,8 @@ impl LayoutTree {
                 // Marked as a tracker marks (taken at the next pass, where
                 // it waits below the hidden node).
                 if below {
-                    self.marks.try_with_mut(|m| m.push((node.user, need::RESOLVE)));
+                    let cause = crate::profile::Cause::animation(e.site);
+                    self.marks.try_with_mut(|m| m.push((node.user, need::RESOLVE, cause)));
                 }
             }
             for n in e.layers.iter().filter_map(|l| l.node.as_ref()) {
@@ -1655,7 +1680,18 @@ impl LayoutTree {
     /// is shown (Chrome's `content-visibility` rule): no ancestor above it
     /// is marked, so a hidden subtree costs no visit.
     fn mark(&mut self, u: u32, need: u8) {
+        self.mark_by(u, need, crate::profile::Cause::UNKNOWN);
+    }
+
+    /// [`Self::mark`], for `cause` (§3.2: a mark it holds already wins).
+    fn mark_by(&mut self, u: u32, need: u8, cause: crate::profile::Cause) {
         let Some(ex) = self.extra_mut(u) else { return };
+        let pass = engine::attr::pass();
+        if ex.cause_pass != pass {
+            ex.cause = crate::profile::Cause::UNKNOWN;
+            ex.cause_pass = pass;
+        }
+        ex.cause.mark(cause);
         ex.own |= need;
         let need = if ex.offstage { need & need::RESOLVE } else { need };
         let mut p = ex.parent;
@@ -1757,6 +1793,7 @@ impl LayoutTree {
             let ident = self.by_id.get(&id).map(|(_, i)| i.clone());
             if let Some(ident) = ident {
                 let mut ex = Extra::new(id, ident.path, ident.ev, Inherit::root(), 0, parent);
+                ex.site = node.site;
                 ex.anchor = anchor;
                 self.put_extra(u, Box::new(ex));
             }
@@ -1787,13 +1824,6 @@ impl LayoutTree {
         node.invalidate();
     }
 
-    /// Mark `need` on the node `id` names, if the tree holds it.
-    fn mark_id(&mut self, id: NodeId, need: u8) {
-        if let Some(&(u, _)) = self.by_id.get(&id) {
-            self.mark(u, need);
-        }
-    }
-
     /// The scroll containers holding node `u` (focus within them moved).
     fn mark_scrollers_above(&mut self, u: u32) {
         let mut p = self.extra(u).map_or(NO_SLOT, |e| e.parent);
@@ -1811,8 +1841,8 @@ impl LayoutTree {
     /// changed since the last pass, as marks.
     fn take_marks(&mut self, state: &UiState) {
         let marks = self.marks.with_mut(std::mem::take);
-        for &(u, need) in &marks {
-            self.mark(u, need);
+        for &(u, need, cause) in &marks {
+            self.mark_by(u, need, cause);
         }
         // Give the buffer back, so marking allocates nothing once it has grown.
         let mut marks = marks;
@@ -1858,7 +1888,11 @@ impl LayoutTree {
             {
                 self.scroll_marked = self.scroll_marked.saturating_add(1);
             }
-            self.mark_id(id, need::PLACE);
+            // Placed for its scroll: a scroll of this scroller (§3.2).
+            if let Some(&(u, _)) = self.by_id.get(&id) {
+                let site = self.extra(u).map_or(crate::profile::site::Site::ROOT, |e| e.site);
+                self.mark_by(u, need::PLACE, crate::profile::Cause::scroll(site));
+            }
         }
         if seen.scale != state.scale {
             // Scroll offsets and moving translations round to the new pixels.

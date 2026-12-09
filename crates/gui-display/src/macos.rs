@@ -43,7 +43,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -71,6 +71,47 @@ use crate::{
     Backend, Colour, Description, Error, Gamut, Geometry, Headroom, Notice, OutputKey, Refresh, RefreshRange, Stamp,
     gamut,
 };
+
+#[repr(C)]
+#[derive(Default)]
+struct MachTimebaseInfo {
+    numer: u32,
+    denom: u32,
+}
+
+#[expect(
+    unsafe_code,
+    reason = "ADR-0029 site 20: the two Mach clock signatures in mach/mach_time.h"
+)]
+// SAFETY: mach_absolute_time has no arguments or preconditions. mach_timebase_info
+// writes two uint32_t fields during the call. The exclusive reference supplies
+// aligned, writable storage of that C layout and Mach does not retain it.
+unsafe extern "C" {
+    safe fn mach_absolute_time() -> u64;
+    safe fn mach_timebase_info(info: &mut MachTimebaseInfo) -> std::ffi::c_int;
+}
+
+/// A monotonic Mach absolute-time reading, in host ticks.
+#[inline]
+#[must_use]
+pub fn host_ticks() -> u64 {
+    mach_absolute_time()
+}
+
+/// Nanoseconds per host tick as (numerator, denominator), read once per process.
+/// A failed kernel query returns a zero denominator so the recorder can flag it.
+#[must_use]
+pub fn host_timebase() -> (u32, u32) {
+    static SCALE: OnceLock<(u32, u32)> = OnceLock::new();
+    *SCALE.get_or_init(|| {
+        let mut info = MachTimebaseInfo::default();
+        if mach_timebase_info(&mut info) == 0 && info.numer != 0 {
+            (info.numer, info.denom)
+        } else {
+            (0, 0)
+        }
+    })
+}
 
 /// `kCVReturnSuccess`.
 const CV_SUCCESS: CVReturn = 0;

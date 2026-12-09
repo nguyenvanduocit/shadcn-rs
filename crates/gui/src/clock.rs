@@ -119,6 +119,41 @@ pub fn nanos(at: Instant) -> u64 {
     u64::try_from(at.saturating_duration_since(start()).as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// Monotonic profiler clock. Only differences between readings are durations.
+#[inline]
+#[must_use]
+pub fn ticks() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        gui_display::host_ticks()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        nanos(Instant::now())
+    }
+}
+
+/// Nanoseconds per tick, as an exact ratio.
+#[derive(Clone, Copy)]
+pub(crate) struct Timebase(pub(crate) u32, pub(crate) u32);
+
+impl Timebase {
+    pub(crate) fn native() -> Self {
+        #[cfg(target_os = "macos")]
+        let (numer, denom) = gui_display::host_timebase();
+        #[cfg(not(target_os = "macos"))]
+        let (numer, denom) = (1, 1);
+        Self(numer, denom)
+    }
+
+    pub(crate) fn nanos(self, delta: u64) -> Option<u64> {
+        // Widen before multiplying so a large but representable duration
+        // still converts exactly. Round down once, after aggregation.
+        let scaled = u128::from(delta).saturating_mul(u128::from(self.0));
+        u64::try_from(scaled.checked_div(u128::from(self.1))?).ok()
+    }
+}
+
 /// The time on the clock now, nanoseconds: real time, or where a script
 /// set it ([`current_time`]).
 #[must_use]
@@ -1013,6 +1048,58 @@ impl Vsync {
 mod tests {
     use super::*;
     use std::rc::Rc;
+
+    #[test]
+    fn d317_ticks_are_monotonic_across_two_threads() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let turn = AtomicBool::new(false);
+        let last = AtomicU64::new(ticks());
+        let first = last.load(Ordering::Relaxed);
+        let backwards = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for side in [false, true] {
+                let (turn, last, backwards) = (&turn, &last, &backwards);
+                scope.spawn(move || {
+                    for _ in 0..500_000 {
+                        while turn.load(Ordering::Acquire) != side {
+                            std::hint::spin_loop();
+                        }
+                        let now = ticks();
+                        if now < last.swap(now, Ordering::Relaxed) {
+                            backwards.store(true, Ordering::Relaxed);
+                        }
+                        turn.store(!side, Ordering::Release);
+                    }
+                });
+            }
+        });
+        assert!(!backwards.load(Ordering::Relaxed));
+        assert!(last.load(Ordering::Relaxed) > first);
+    }
+
+    #[test]
+    fn d317_ticks_match_instant_over_ten_milliseconds() {
+        // Pick the tightest adjacent readings so preemption between the
+        // two clocks cannot masquerade as drift during the sleep.
+        fn sample() -> (Instant, u64) {
+            (0..16)
+                .map(|_| {
+                    let before = Instant::now();
+                    let raw = ticks();
+                    let gap = before.elapsed();
+                    (gap, before + gap / 2, raw)
+                })
+                .min_by_key(|s| s.0)
+                .map(|(_, instant, raw)| (instant, raw))
+                .unwrap()
+        }
+        let scale = Timebase::native();
+        let (start, a) = sample();
+        std::thread::sleep(Duration::from_millis(10));
+        let (end, b) = sample();
+        let measured = scale.nanos(b - a).unwrap();
+        assert!(u128::from(measured).abs_diff((end - start).as_nanos()) <= 1_000);
+    }
 
     /// Times a nanosecond apart, or closer than input is sampled, measure
     /// no rate; 10 ms apart, theirs.

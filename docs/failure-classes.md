@@ -210,3 +210,7 @@ Each class names the question to ask and where it bit us.
     for the same guarantee.
     *REPLAY-DOCS Claude r1 and issue 810: replay armed a timer at the input's producer stamp, so it expired
     before a frame whose live counterpart still held the timer.*
+39. **A stamp read on another clock's epoch.** Can a producer's clock advance before the consumer spends
+    a pending fact? Exercise an input refresh, another layout pass, and a nested turn between them.
+    *FIELD-ATTR C1: input laid out a signal edit before the frame grant. The grant advanced the reactive frame
+    number, so paint attributed the pending chunk recordings to Unknown. The recording paint consumes the cause.*

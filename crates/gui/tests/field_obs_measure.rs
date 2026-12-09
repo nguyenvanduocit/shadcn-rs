@@ -11,15 +11,13 @@
 //! measured frame's, D300's added-time counts) and the case's shape. The
 //! three first are asserted zero (D300: a breach fails the command).
 //!
-//! `span_cost` microbenches a span pair and a tally touch on this machine,
-//! the minimum of 5 runs of 20,000 (D308: one descheduled run cannot fake
-//! a breach). Per case `FIELD-OBS-COST` prints the added time (D308:
-//! `timed_ops × span_ns + (tally_touches − 2 × timed_ops) × touch_ns`, as a
-//! span pair already holds its open and close touches), the UI time with
-//! the profile off (`ui_ns_off`, the median of the measured interactions,
-//! input to commit) and the added share of it (`added_pct`, D300's 2%):
-//! recorded, not gated (D114). A steady idle frame times and touches
-//! nothing, asserted (D300).
+//! D308 prices standalone spans, shared sibling boundaries and counted-only
+//! tally touches separately. D317 also charges the conversion to nanoseconds
+//! once per published entry. Each cost is the minimum of 5 runs of 20,000.
+//! Both span costs include their two tally touches. Per case `FIELD-OBS-COST`
+//! reports the sum, the median input-to-commit time with profiling off
+//! (`ui_ns_off`), and the added share (`added_pct`). A steady idle frame
+//! times and touches nothing, asserted (D300).
 
 use gui::prelude::*;
 use gui::reactive::Effect;
@@ -231,7 +229,9 @@ struct Run {
     idle_wakeups: u64,
     dropped: u64,
     timed: u64,
+    shared: u64,
     touches: u64,
+    entries: u64,
     ops: u64,
     nodes: usize,
     layout_runs: u64,
@@ -287,7 +287,9 @@ fn run(c: Case, on: bool) -> Result<Run, ScenarioError> {
         let frame = report.footprint.thread.map_or(u64::MAX, |t| t.allocations);
         out.alloc = out.alloc.saturating_add(input).saturating_add(frame);
         out.timed = report.record.timed_ops();
+        out.shared = report.record.shared_boundaries();
         out.touches = report.record.tally_touches();
+        out.entries = u64::try_from(report.record.entries()).unwrap_or(u64::MAX);
         out.ops = report.record.ops();
         out.nodes = report.diff.nodes;
         out.layout_runs = report.layout.misses;
@@ -322,13 +324,22 @@ fn run(c: Case, on: bool) -> Result<Run, ScenarioError> {
 fn field_obs_measure() -> Result<(), ScenarioError> {
     assert!(gui::heap::thread().is_some(), "the counting allocator is installed");
     // D308 (b): the minimum of 5 runs of 20,000.
-    let (mut span_ns, mut touch_ns) = (u64::MAX, u64::MAX);
+    let (mut span_ns, mut sibling_ns, mut touch_ns) = (u64::MAX, u64::MAX, u64::MAX);
+    let mut conversion_ns = u64::MAX;
     for _ in 0..5 {
         let (spans, touches) = gui::profile::span_cost(20_000);
         span_ns = span_ns.min(spans.checked_div(20_000).unwrap_or(0));
+        sibling_ns = sibling_ns.min(gui::profile::sibling_span_cost(20_000).checked_div(20_000).unwrap_or(0));
         touch_ns = touch_ns.min(touches.checked_div(20_000).unwrap_or(0));
+        conversion_ns = conversion_ns.min(
+            gui::profile::entry_conversion_cost(20_000)
+                .checked_div(20_000)
+                .unwrap_or(0),
+        );
     }
-    println!("FIELD-OBS-COST span_cost: span_ns {span_ns} touch_ns {touch_ns}");
+    println!(
+        "FIELD-OBS-COST span_cost: span_ns {span_ns} touch_ns {touch_ns} sibling_ns {sibling_ns} conversion_ns {conversion_ns}"
+    );
     for c in [
         Case::SteadyIdle,
         Case::ScrollOneRow,
@@ -357,22 +368,30 @@ fn field_obs_measure() -> Result<(), ScenarioError> {
             on.bindings,
         );
         // D308 (a): a span pair's cost holds its own two touches.
-        let added = on.timed.saturating_mul(span_ns).saturating_add(
-            on.touches
-                .saturating_sub(on.timed.saturating_mul(2))
-                .saturating_mul(touch_ns),
-        );
+        assert!(on.shared <= on.timed, "a shared boundary starts a timed op");
+        let standalone = on.timed.saturating_sub(on.shared);
+        let added = standalone
+            .saturating_mul(span_ns)
+            .saturating_add(on.shared.saturating_mul(sibling_ns))
+            .saturating_add(on.entries.saturating_mul(conversion_ns))
+            .saturating_add(
+                on.touches
+                    .saturating_sub(on.timed.saturating_mul(2))
+                    .saturating_mul(touch_ns),
+            );
         // D308 (c): the share of the UI time with the profile off, in
         // hundredths of a percent.
         let ui_ns_off = median(&off.ui_ns);
         let bp = added.saturating_mul(10_000).checked_div(ui_ns_off).unwrap_or(0);
         println!(
-            "FIELD-OBS-COST {}: added_ns {added} ui_ns_off {ui_ns_off} added_pct {}.{:02} alloc_off {} alloc_on {}",
+            "FIELD-OBS-COST {}: added_ns {added} ui_ns_off {ui_ns_off} added_pct {}.{:02} alloc_off {} alloc_on {} shared_boundaries {} entries {}",
             c.name(),
             bp.checked_div(100).unwrap_or(0),
             bp.checked_rem(100).unwrap_or(0),
             off.alloc,
-            on.alloc
+            on.alloc,
+            on.shared,
+            on.entries
         );
         if matches!(c, Case::SteadyIdle) {
             // D308 (d): D300's steady idle frame.

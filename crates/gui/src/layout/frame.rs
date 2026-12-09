@@ -678,11 +678,45 @@ pub struct FrameNode {
     /// What is painted in the box's content area.
     pub content: Content,
     pub(in crate::layout) scroll: Option<Scroll>,
+    /// Where its paint is charged and why it was last written (ADR-0051).
+    pub(crate) charged: Charged,
 }
 
-// ADR-0045 keeps sticky state off every non-sticky frame node.
+/// What a frame node's ops are charged to (ADR-0051 §3.1, §3.2): the
+/// component path that made it, and the cause it was last written for in
+/// layout. Only a paint which records it spends the charge. Any two are equal, so a
+/// frame compares by what it shows alone (a cold frame's included).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Charged {
+    pub(crate) site: crate::profile::site::Site,
+    pub(crate) cause: crate::profile::Cause,
+    // Zero until a chunk records. All chunks of that same paint share the cause.
+    pub(crate) recorded_in: std::cell::Cell<u64>,
+}
+
+impl Charged {
+    pub(crate) fn record(&self, paint: u64) -> crate::profile::Cause {
+        if self.recorded_in.get() == 0 {
+            self.recorded_in.set(paint);
+        }
+        if self.recorded_in.get() == paint {
+            self.cause
+        } else {
+            crate::profile::Cause::UNKNOWN
+        }
+    }
+}
+
+impl PartialEq for Charged {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+// ADR-0045 keeps sticky state off every non-sticky frame node; FIELD-ATTR
+// adds its 16-byte attribution ([`Charged`], ADR-0051 §3.1).
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<FrameNode>() == 1752);
+const _: [(); 1768] = [(); std::mem::size_of::<FrameNode>()];
 
 /// A reader allowed a laid-out node's geometry (ADR-0015, "One reader of
 /// what was shown"): its boxes, its offset, its clip and its scroll, and
@@ -787,6 +821,7 @@ impl FrameNode {
     pub(crate) fn in_space(&self, look: Look) -> Self {
         Self {
             span: self.span.clone(),
+            charged: self.charged.clone(),
             acting_text: self.acting_text,
             text_marks: self.text_marks.clone(),
             id: self.id,

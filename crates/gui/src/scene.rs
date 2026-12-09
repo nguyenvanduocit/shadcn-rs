@@ -188,6 +188,9 @@ gui_api! {
     /// buffer are reused, so a repaint allocates nothing for them.
     #[derive(Debug)]
     pub struct Display {
+        /// The component that recorded these items. A retained chunk
+        /// carries its site to the renderer with the display.
+        pub(crate) site: crate::profile::site::Site,
         /// Version identifying the recorded contents for cache reuse.
         pub generation: u64,
         /// Primitives in drawing order within the chunk.
@@ -204,6 +207,7 @@ impl Display {
     pub fn new(items: Vec<Item>) -> Self {
         Self {
             generation: crate::engine::unique_id(&GENERATIONS),
+            site: crate::profile::site::Site::ROOT,
             items,
         }
     }
@@ -211,6 +215,7 @@ impl Display {
     /// Empty, under a generation of its own, for a recording made now.
     pub fn renew(&mut self) {
         self.items.clear();
+        self.site = crate::profile::site::Site::ROOT;
         self.generation = crate::engine::unique_id(&GENERATIONS);
     }
 }

@@ -300,6 +300,38 @@ impl LayoutTree {
         fragments: Option<Vec<Bounds>>,
         previous: Option<super::Slot>,
     ) {
+        // Its children inherit its cause, its siblings their asker's.
+        let asker = self.placing;
+        let marked = self
+            .extra(node.user)
+            .filter(|ex| ex.cause_pass == super::engine::attr::pass())
+            .map_or(crate::profile::Cause::UNKNOWN, |ex| ex.cause);
+        self.placing = [node.marked_cause(), marked, asker]
+            .into_iter()
+            .find(|c| *c != crate::profile::Cause::UNKNOWN)
+            .unwrap_or_else(super::engine::attr::cause_now);
+        let scope = super::engine::attr::Placing::enter(node.site, self.placing, node.shape_key);
+        self.place_node_for(frame, node, from, again, all, state, motion, text, fragments, previous);
+        scope.finish(&mut node.shape_key);
+        self.placing = asker;
+    }
+
+    /// [`Self::place_node`], with the cause it is placed for set
+    /// ([`super::LayoutTree::placing`]).
+    #[expect(clippy::too_many_arguments, reason = "a node, where it goes and what places it")]
+    fn place_node_for(
+        &mut self,
+        frame: &mut Frame,
+        node: &mut Node,
+        from: From<'_>,
+        again: bool,
+        all: bool,
+        state: &UiState,
+        motion: &mut Motion,
+        text: &mut TextSystem,
+        fragments: Option<Vec<Bounds>>,
+        previous: Option<super::Slot>,
+    ) {
         let u = node.user;
         let Some(mut ex) = self.take_extra(u) else { return };
         let old = ex.frame_slot.filter(|&slot| frame.at_address(slot).is_some());
@@ -430,6 +462,11 @@ impl LayoutTree {
                         };
                     let relocate = fresh_behaviour || text_moved;
                     if *slot == fresh {
+                        // Shows the same, written again for this pass's
+                        // cause: what its paint is charged to (ADR-0051 §3.2).
+                        if fresh.charged.cause != crate::profile::Cause::UNKNOWN {
+                            slot.charged = fresh.charged;
+                        }
                         if let Content::Text { boxes, .. } = fresh.content {
                             ex.spare_boxes = boxes;
                         }
@@ -463,6 +500,9 @@ impl LayoutTree {
                             scroll_only,
                             interest_changed,
                         });
+                        if fresh.charged.cause == crate::profile::Cause::UNKNOWN {
+                            fresh.charged = slot.charged.clone();
+                        }
                         let old = std::mem::replace(slot, fresh);
                         // What it showed is the node's spare: it writes the
                         // next frame node's there.
@@ -1051,6 +1091,11 @@ impl LayoutTree {
             },
             content,
             scroll,
+            charged: super::frame::Charged {
+                site: ex.site,
+                cause: self.placing,
+                recorded_in: Default::default(),
+            },
         };
         let kids = ChildPlacement {
             index,

@@ -120,6 +120,8 @@
 #[non_exhaustive] pub struct gui::motion::Pose
 #[non_exhaustive] pub struct gui::motion::StageReport(pub alloc::rc::Rc<dyn core::ops::function::Fn(gui::motion::Stage)>, pub core::option::Option<gui::component::Owner>)
 #[non_exhaustive] pub struct gui::observe::InputSeen
+#[non_exhaustive] pub struct gui::observe::PresentInput
+#[non_exhaustive] pub struct gui::observe::ScrollGesture
 #[non_exhaustive] pub struct gui::placement::Placement
 #[non_exhaustive] pub struct gui::prelude::Animation
 #[non_exhaustive] pub struct gui::prelude::Backdrop
@@ -166,6 +168,7 @@
 #[non_exhaustive] pub struct gui::style::Transform
 #[non_exhaustive] pub struct gui::text::settings::TextSettings
 #[non_exhaustive] pub struct gui::window::Chrome
+#[non_exhaustive] pub struct gui::window::DisplayInfo
 #[non_exhaustive] pub struct gui::window::Wake
 #[non_exhaustive] pub struct gui::window::decoration::Chrome
 impl !core::marker::Freeze for gui::app::Pipeline
@@ -180,6 +183,7 @@ impl !core::marker::Freeze for gui::icon::SvgIcon
 impl !core::marker::Freeze for gui::icon::SvgIcon
 impl !core::marker::Freeze for gui::interact::InputState
 impl !core::marker::Freeze for gui::layout::Frame
+impl !core::marker::Freeze for gui::layout::FrameNode
 impl !core::marker::Freeze for gui::layout::LayoutTree
 impl !core::marker::Freeze for gui::layout::UiState
 impl !core::marker::Freeze for gui::text::TextSystem
@@ -252,6 +256,7 @@ impl !core::marker::Send for gui::motion::Motion
 impl !core::marker::Send for gui::motion::MotionStyle
 impl !core::marker::Send for gui::motion::StageReport
 impl !core::marker::Send for gui::paint::Painter
+impl !core::marker::Send for gui::profile::AutoPage
 impl !core::marker::Send for gui::scroll::ScrollHandle
 impl !core::marker::Send for gui::scroll::ScrollHandle
 impl !core::marker::Send for gui::scroll::ScrollLayout
@@ -333,6 +338,7 @@ impl !core::marker::Sync for gui::motion::Motion
 impl !core::marker::Sync for gui::motion::MotionStyle
 impl !core::marker::Sync for gui::motion::StageReport
 impl !core::marker::Sync for gui::paint::Painter
+impl !core::marker::Sync for gui::profile::AutoPage
 impl !core::marker::Sync for gui::profile::Feed
 impl !core::marker::Sync for gui::scroll::ScrollHandle
 impl !core::marker::Sync for gui::scroll::ScrollHandle
@@ -790,6 +796,8 @@ impl core::clone::Clone for gui::motion::StageReport
 impl core::clone::Clone for gui::observe::InputKind
 impl core::clone::Clone for gui::observe::InputObserver
 impl core::clone::Clone for gui::observe::InputSeen
+impl core::clone::Clone for gui::observe::PresentInput
+impl core::clone::Clone for gui::observe::ScrollGesture
 impl core::clone::Clone for gui::place::Place
 impl core::clone::Clone for gui::place::Place
 impl core::clone::Clone for gui::placement::Placement
@@ -806,6 +814,7 @@ impl core::clone::Clone for gui::profile::FeedWaker
 impl core::clone::Clone for gui::profile::Frame
 impl core::clone::Clone for gui::profile::NameDelta
 impl core::clone::Clone for gui::profile::PageLabel
+impl core::clone::Clone for gui::profile::PageSite
 impl core::clone::Clone for gui::profile::SignalName
 impl core::clone::Clone for gui::profile::Sink
 impl core::clone::Clone for gui::profile::WindowProfile
@@ -980,6 +989,7 @@ impl core::clone::Clone for gui::value::Field
 impl core::clone::Clone for gui::value::Fields
 impl core::clone::Clone for gui::value::Preset
 impl core::clone::Clone for gui::value::Preset
+impl core::clone::Clone for gui::window::DisplayInfo
 impl core::clone::Clone for gui::window::Input
 impl core::clone::Clone for gui::window::PointerResampler
 impl core::clone::Clone for gui::window::Wake
@@ -1191,6 +1201,8 @@ impl core::clone::TrivialClone for gui::motion::Slide
 impl core::clone::TrivialClone for gui::motion::Stage
 impl core::clone::TrivialClone for gui::motion::Stage
 impl core::clone::TrivialClone for gui::observe::InputKind
+impl core::clone::TrivialClone for gui::observe::PresentInput
+impl core::clone::TrivialClone for gui::observe::ScrollGesture
 impl core::clone::TrivialClone for gui::place::Place
 impl core::clone::TrivialClone for gui::place::Place
 impl core::clone::TrivialClone for gui::placement::Placement
@@ -1200,6 +1212,7 @@ impl core::clone::TrivialClone for gui::process::CpuMeter
 impl core::clone::TrivialClone for gui::process::Usage
 impl core::clone::TrivialClone for gui::profile::NameDelta
 impl core::clone::TrivialClone for gui::profile::PageLabel
+impl core::clone::TrivialClone for gui::profile::PageSite
 impl core::clone::TrivialClone for gui::profile::SignalName
 impl core::clone::TrivialClone for gui::reactive::Change
 impl core::clone::TrivialClone for gui::reactive::Graph
@@ -1339,6 +1352,7 @@ impl core::clone::TrivialClone for gui::text::settings::Subpixel
 impl core::clone::TrivialClone for gui::text::settings::TextSettings
 impl core::clone::TrivialClone for gui::value::Field
 impl core::clone::TrivialClone for gui::value::Fields
+impl core::clone::TrivialClone for gui::window::DisplayInfo
 impl core::clone::TrivialClone for gui::window::Wake
 impl core::clone::TrivialClone for gui::window::decoration::Edge
 impl core::clone::TrivialClone for gui::window::decoration::Edge
@@ -1517,6 +1531,7 @@ impl core::cmp::Eq for gui::motion::Stage
 impl core::cmp::Eq for gui::motion::Stage
 impl core::cmp::Eq for gui::observe::InputKind
 impl core::cmp::Eq for gui::observe::InputObserver
+impl core::cmp::Eq for gui::observe::PresentInput
 impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::priority::Applied
@@ -1524,6 +1539,7 @@ impl core::cmp::Eq for gui::priority::ThreadType
 impl core::cmp::Eq for gui::process::Usage
 impl core::cmp::Eq for gui::profile::NameDelta
 impl core::cmp::Eq for gui::profile::PageLabel
+impl core::cmp::Eq for gui::profile::PageSite
 impl core::cmp::Eq for gui::profile::SignalName
 impl core::cmp::Eq for gui::profile::Sink
 impl core::cmp::Eq for gui::profile::WindowProfile
@@ -1608,6 +1624,7 @@ impl core::cmp::Eq for gui::text::Step
 impl core::cmp::Eq for gui::text::settings::Subpixel
 impl core::cmp::Eq for gui::value::Field
 impl core::cmp::Eq for gui::value::Fields
+impl core::cmp::Eq for gui::window::DisplayInfo
 impl core::cmp::Eq for gui::window::Wake
 impl core::cmp::Eq for gui::window::decoration::Chrome
 impl core::cmp::Eq for gui::window::decoration::Chrome
@@ -1908,6 +1925,8 @@ impl core::cmp::PartialEq for gui::motion::StageReport
 impl core::cmp::PartialEq for gui::observe::InputKind
 impl core::cmp::PartialEq for gui::observe::InputObserver
 impl core::cmp::PartialEq for gui::observe::InputSeen
+impl core::cmp::PartialEq for gui::observe::PresentInput
+impl core::cmp::PartialEq for gui::observe::ScrollGesture
 impl core::cmp::PartialEq for gui::place::Place
 impl core::cmp::PartialEq for gui::place::Place
 impl core::cmp::PartialEq for gui::placement::Placement
@@ -1918,6 +1937,7 @@ impl core::cmp::PartialEq for gui::process::Usage
 impl core::cmp::PartialEq for gui::profile::Frame
 impl core::cmp::PartialEq for gui::profile::NameDelta
 impl core::cmp::PartialEq for gui::profile::PageLabel
+impl core::cmp::PartialEq for gui::profile::PageSite
 impl core::cmp::PartialEq for gui::profile::SignalName
 impl core::cmp::PartialEq for gui::profile::Sink
 impl core::cmp::PartialEq for gui::profile::WindowProfile
@@ -2088,6 +2108,7 @@ impl core::cmp::PartialEq for gui::text::settings::Subpixel
 impl core::cmp::PartialEq for gui::text::settings::TextSettings
 impl core::cmp::PartialEq for gui::value::Field
 impl core::cmp::PartialEq for gui::value::Fields
+impl core::cmp::PartialEq for gui::window::DisplayInfo
 impl core::cmp::PartialEq for gui::window::Input
 impl core::cmp::PartialEq for gui::window::Wake
 impl core::cmp::PartialEq for gui::window::decoration::Caption
@@ -2251,6 +2272,7 @@ impl core::default::Default for gui::motion::Pose
 impl core::default::Default for gui::motion::Properties
 impl core::default::Default for gui::motion::Properties
 impl core::default::Default for gui::motion::Properties
+impl core::default::Default for gui::observe::ScrollGesture
 impl core::default::Default for gui::paint::Painter
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::port::Cancel
@@ -2684,6 +2706,8 @@ impl core::fmt::Debug for gui::motion::StageReport
 impl core::fmt::Debug for gui::observe::InputKind
 impl core::fmt::Debug for gui::observe::InputObserver
 impl core::fmt::Debug for gui::observe::InputSeen
+impl core::fmt::Debug for gui::observe::PresentInput
+impl core::fmt::Debug for gui::observe::ScrollGesture
 impl core::fmt::Debug for gui::place::Place
 impl core::fmt::Debug for gui::place::Place
 impl core::fmt::Debug for gui::placement::Placement
@@ -2696,11 +2720,13 @@ impl core::fmt::Debug for gui::priority::Applied
 impl core::fmt::Debug for gui::priority::ThreadType
 impl core::fmt::Debug for gui::process::CpuMeter
 impl core::fmt::Debug for gui::process::Usage
+impl core::fmt::Debug for gui::profile::AutoPage
 impl core::fmt::Debug for gui::profile::Feed
 impl core::fmt::Debug for gui::profile::FeedWaker
 impl core::fmt::Debug for gui::profile::Frame
 impl core::fmt::Debug for gui::profile::NameDelta
 impl core::fmt::Debug for gui::profile::PageLabel
+impl core::fmt::Debug for gui::profile::PageSite
 impl core::fmt::Debug for gui::profile::SignalName
 impl core::fmt::Debug for gui::profile::Sink
 impl core::fmt::Debug for gui::profile::WindowProfile
@@ -2872,6 +2898,7 @@ impl core::fmt::Debug for gui::text::settings::Subpixel
 impl core::fmt::Debug for gui::text::settings::TextSettings
 impl core::fmt::Debug for gui::value::Field
 impl core::fmt::Debug for gui::value::Fields
+impl core::fmt::Debug for gui::window::DisplayInfo
 impl core::fmt::Debug for gui::window::Input
 impl core::fmt::Debug for gui::window::PointerResampler
 impl core::fmt::Debug for gui::window::Wake
@@ -3210,6 +3237,8 @@ impl core::marker::Copy for gui::motion::Slide
 impl core::marker::Copy for gui::motion::Stage
 impl core::marker::Copy for gui::motion::Stage
 impl core::marker::Copy for gui::observe::InputKind
+impl core::marker::Copy for gui::observe::PresentInput
+impl core::marker::Copy for gui::observe::ScrollGesture
 impl core::marker::Copy for gui::place::Place
 impl core::marker::Copy for gui::place::Place
 impl core::marker::Copy for gui::placement::Placement
@@ -3219,6 +3248,7 @@ impl core::marker::Copy for gui::process::CpuMeter
 impl core::marker::Copy for gui::process::Usage
 impl core::marker::Copy for gui::profile::NameDelta
 impl core::marker::Copy for gui::profile::PageLabel
+impl core::marker::Copy for gui::profile::PageSite
 impl core::marker::Copy for gui::profile::SignalName
 impl core::marker::Copy for gui::reactive::Change
 impl core::marker::Copy for gui::reactive::Graph
@@ -3358,6 +3388,7 @@ impl core::marker::Copy for gui::text::settings::Subpixel
 impl core::marker::Copy for gui::text::settings::TextSettings
 impl core::marker::Copy for gui::value::Field
 impl core::marker::Copy for gui::value::Fields
+impl core::marker::Copy for gui::window::DisplayInfo
 impl core::marker::Copy for gui::window::Wake
 impl core::marker::Copy for gui::window::decoration::Edge
 impl core::marker::Copy for gui::window::decoration::Edge
@@ -3641,7 +3672,6 @@ impl core::marker::Freeze for gui::layout::Asks
 impl core::marker::Freeze for gui::layout::Asks
 impl core::marker::Freeze for gui::layout::Behaviour
 impl core::marker::Freeze for gui::layout::Content
-impl core::marker::Freeze for gui::layout::FrameNode
 impl core::marker::Freeze for gui::layout::Leaf
 impl core::marker::Freeze for gui::layout::Len
 impl core::marker::Freeze for gui::layout::Moving
@@ -3720,6 +3750,8 @@ impl core::marker::Freeze for gui::motion::StageReport
 impl core::marker::Freeze for gui::observe::InputKind
 impl core::marker::Freeze for gui::observe::InputObserver
 impl core::marker::Freeze for gui::observe::InputSeen
+impl core::marker::Freeze for gui::observe::PresentInput
+impl core::marker::Freeze for gui::observe::ScrollGesture
 impl core::marker::Freeze for gui::paint::Painter
 impl core::marker::Freeze for gui::place::Place
 impl core::marker::Freeze for gui::place::Place
@@ -3733,11 +3765,13 @@ impl core::marker::Freeze for gui::priority::Applied
 impl core::marker::Freeze for gui::priority::ThreadType
 impl core::marker::Freeze for gui::process::CpuMeter
 impl core::marker::Freeze for gui::process::Usage
+impl core::marker::Freeze for gui::profile::AutoPage
 impl core::marker::Freeze for gui::profile::Feed
 impl core::marker::Freeze for gui::profile::FeedWaker
 impl core::marker::Freeze for gui::profile::Frame
 impl core::marker::Freeze for gui::profile::NameDelta
 impl core::marker::Freeze for gui::profile::PageLabel
+impl core::marker::Freeze for gui::profile::PageSite
 impl core::marker::Freeze for gui::profile::SignalName
 impl core::marker::Freeze for gui::profile::Sink
 impl core::marker::Freeze for gui::profile::WindowProfile
@@ -3914,6 +3948,7 @@ impl core::marker::Freeze for gui::value::Fields
 impl core::marker::Freeze for gui::value::Preset
 impl core::marker::Freeze for gui::value::Preset
 impl core::marker::Freeze for gui::value::PresetStyle
+impl core::marker::Freeze for gui::window::DisplayInfo
 impl core::marker::Freeze for gui::window::Input
 impl core::marker::Freeze for gui::window::Offscreen
 impl core::marker::Freeze for gui::window::PointerResampler
@@ -4228,6 +4263,8 @@ impl core::marker::Send for gui::motion::Stage
 impl core::marker::Send for gui::observe::InputKind
 impl core::marker::Send for gui::observe::InputObserver
 impl core::marker::Send for gui::observe::InputSeen
+impl core::marker::Send for gui::observe::PresentInput
+impl core::marker::Send for gui::observe::ScrollGesture
 impl core::marker::Send for gui::place::Place
 impl core::marker::Send for gui::place::Place
 impl core::marker::Send for gui::placement::Placement
@@ -4245,6 +4282,7 @@ impl core::marker::Send for gui::profile::FeedWaker
 impl core::marker::Send for gui::profile::Frame
 impl core::marker::Send for gui::profile::NameDelta
 impl core::marker::Send for gui::profile::PageLabel
+impl core::marker::Send for gui::profile::PageSite
 impl core::marker::Send for gui::profile::SignalName
 impl core::marker::Send for gui::profile::Sink
 impl core::marker::Send for gui::profile::WindowProfile
@@ -4412,6 +4450,7 @@ impl core::marker::Send for gui::text::settings::Subpixel
 impl core::marker::Send for gui::text::settings::TextSettings
 impl core::marker::Send for gui::value::Field
 impl core::marker::Send for gui::value::Fields
+impl core::marker::Send for gui::window::DisplayInfo
 impl core::marker::Send for gui::window::Input
 impl core::marker::Send for gui::window::Offscreen
 impl core::marker::Send for gui::window::PointerResampler
@@ -4687,6 +4726,8 @@ impl core::marker::StructuralPartialEq for gui::motion::Stage
 impl core::marker::StructuralPartialEq for gui::motion::Stage
 impl core::marker::StructuralPartialEq for gui::observe::InputKind
 impl core::marker::StructuralPartialEq for gui::observe::InputSeen
+impl core::marker::StructuralPartialEq for gui::observe::PresentInput
+impl core::marker::StructuralPartialEq for gui::observe::ScrollGesture
 impl core::marker::StructuralPartialEq for gui::place::Place
 impl core::marker::StructuralPartialEq for gui::place::Place
 impl core::marker::StructuralPartialEq for gui::placement::Placement
@@ -4697,6 +4738,7 @@ impl core::marker::StructuralPartialEq for gui::process::Usage
 impl core::marker::StructuralPartialEq for gui::profile::Frame
 impl core::marker::StructuralPartialEq for gui::profile::NameDelta
 impl core::marker::StructuralPartialEq for gui::profile::PageLabel
+impl core::marker::StructuralPartialEq for gui::profile::PageSite
 impl core::marker::StructuralPartialEq for gui::profile::SignalName
 impl core::marker::StructuralPartialEq for gui::profile::WindowProfile
 impl core::marker::StructuralPartialEq for gui::reactive::Change
@@ -4865,6 +4907,7 @@ impl core::marker::StructuralPartialEq for gui::text::settings::Subpixel
 impl core::marker::StructuralPartialEq for gui::text::settings::TextSettings
 impl core::marker::StructuralPartialEq for gui::value::Field
 impl core::marker::StructuralPartialEq for gui::value::Fields
+impl core::marker::StructuralPartialEq for gui::window::DisplayInfo
 impl core::marker::StructuralPartialEq for gui::window::Input
 impl core::marker::StructuralPartialEq for gui::window::Wake
 impl core::marker::StructuralPartialEq for gui::window::decoration::Caption
@@ -5175,6 +5218,8 @@ impl core::marker::Sync for gui::motion::Stage
 impl core::marker::Sync for gui::observe::InputKind
 impl core::marker::Sync for gui::observe::InputObserver
 impl core::marker::Sync for gui::observe::InputSeen
+impl core::marker::Sync for gui::observe::PresentInput
+impl core::marker::Sync for gui::observe::ScrollGesture
 impl core::marker::Sync for gui::place::Place
 impl core::marker::Sync for gui::place::Place
 impl core::marker::Sync for gui::placement::Placement
@@ -5191,6 +5236,7 @@ impl core::marker::Sync for gui::profile::FeedWaker
 impl core::marker::Sync for gui::profile::Frame
 impl core::marker::Sync for gui::profile::NameDelta
 impl core::marker::Sync for gui::profile::PageLabel
+impl core::marker::Sync for gui::profile::PageSite
 impl core::marker::Sync for gui::profile::SignalName
 impl core::marker::Sync for gui::profile::Sink
 impl core::marker::Sync for gui::profile::WindowProfile
@@ -5358,6 +5404,7 @@ impl core::marker::Sync for gui::text::settings::Subpixel
 impl core::marker::Sync for gui::text::settings::TextSettings
 impl core::marker::Sync for gui::value::Field
 impl core::marker::Sync for gui::value::Fields
+impl core::marker::Sync for gui::window::DisplayInfo
 impl core::marker::Sync for gui::window::Input
 impl core::marker::Sync for gui::window::Offscreen
 impl core::marker::Sync for gui::window::PointerResampler
@@ -5740,6 +5787,8 @@ impl core::marker::Unpin for gui::motion::StageReport
 impl core::marker::Unpin for gui::observe::InputKind
 impl core::marker::Unpin for gui::observe::InputObserver
 impl core::marker::Unpin for gui::observe::InputSeen
+impl core::marker::Unpin for gui::observe::PresentInput
+impl core::marker::Unpin for gui::observe::ScrollGesture
 impl core::marker::Unpin for gui::paint::Painter
 impl core::marker::Unpin for gui::place::Place
 impl core::marker::Unpin for gui::place::Place
@@ -5753,11 +5802,13 @@ impl core::marker::Unpin for gui::priority::Applied
 impl core::marker::Unpin for gui::priority::ThreadType
 impl core::marker::Unpin for gui::process::CpuMeter
 impl core::marker::Unpin for gui::process::Usage
+impl core::marker::Unpin for gui::profile::AutoPage
 impl core::marker::Unpin for gui::profile::Feed
 impl core::marker::Unpin for gui::profile::FeedWaker
 impl core::marker::Unpin for gui::profile::Frame
 impl core::marker::Unpin for gui::profile::NameDelta
 impl core::marker::Unpin for gui::profile::PageLabel
+impl core::marker::Unpin for gui::profile::PageSite
 impl core::marker::Unpin for gui::profile::SignalName
 impl core::marker::Unpin for gui::profile::Sink
 impl core::marker::Unpin for gui::profile::WindowProfile
@@ -5935,6 +5986,7 @@ impl core::marker::Unpin for gui::value::Fields
 impl core::marker::Unpin for gui::value::Preset
 impl core::marker::Unpin for gui::value::Preset
 impl core::marker::Unpin for gui::value::PresetStyle
+impl core::marker::Unpin for gui::window::DisplayInfo
 impl core::marker::Unpin for gui::window::Input
 impl core::marker::Unpin for gui::window::Offscreen
 impl core::marker::Unpin for gui::window::PointerResampler
@@ -6317,6 +6369,8 @@ impl core::marker::UnsafeUnpin for gui::motion::StageReport
 impl core::marker::UnsafeUnpin for gui::observe::InputKind
 impl core::marker::UnsafeUnpin for gui::observe::InputObserver
 impl core::marker::UnsafeUnpin for gui::observe::InputSeen
+impl core::marker::UnsafeUnpin for gui::observe::PresentInput
+impl core::marker::UnsafeUnpin for gui::observe::ScrollGesture
 impl core::marker::UnsafeUnpin for gui::paint::Painter
 impl core::marker::UnsafeUnpin for gui::place::Place
 impl core::marker::UnsafeUnpin for gui::place::Place
@@ -6330,11 +6384,13 @@ impl core::marker::UnsafeUnpin for gui::priority::Applied
 impl core::marker::UnsafeUnpin for gui::priority::ThreadType
 impl core::marker::UnsafeUnpin for gui::process::CpuMeter
 impl core::marker::UnsafeUnpin for gui::process::Usage
+impl core::marker::UnsafeUnpin for gui::profile::AutoPage
 impl core::marker::UnsafeUnpin for gui::profile::Feed
 impl core::marker::UnsafeUnpin for gui::profile::FeedWaker
 impl core::marker::UnsafeUnpin for gui::profile::Frame
 impl core::marker::UnsafeUnpin for gui::profile::NameDelta
 impl core::marker::UnsafeUnpin for gui::profile::PageLabel
+impl core::marker::UnsafeUnpin for gui::profile::PageSite
 impl core::marker::UnsafeUnpin for gui::profile::SignalName
 impl core::marker::UnsafeUnpin for gui::profile::Sink
 impl core::marker::UnsafeUnpin for gui::profile::WindowProfile
@@ -6512,6 +6568,7 @@ impl core::marker::UnsafeUnpin for gui::value::Fields
 impl core::marker::UnsafeUnpin for gui::value::Preset
 impl core::marker::UnsafeUnpin for gui::value::Preset
 impl core::marker::UnsafeUnpin for gui::value::PresetStyle
+impl core::marker::UnsafeUnpin for gui::window::DisplayInfo
 impl core::marker::UnsafeUnpin for gui::window::Input
 impl core::marker::UnsafeUnpin for gui::window::Offscreen
 impl core::marker::UnsafeUnpin for gui::window::PointerResampler
@@ -6527,6 +6584,7 @@ impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::drop::Drop for gui::focus::Entered
+impl core::ops::drop::Drop for gui::profile::AutoPage
 impl core::ops::drop::Drop for gui::profile::Feed
 impl core::ops::drop::Drop for gui::window::Offscreen
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Effect
@@ -6848,6 +6906,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::motion::Stage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputKind
 impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputObserver
 impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::InputSeen
+impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::PresentInput
+impl core::panic::unwind_safe::RefUnwindSafe for gui::observe::ScrollGesture
 impl core::panic::unwind_safe::RefUnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::RefUnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::RefUnwindSafe for gui::placement::Placement
@@ -6860,11 +6920,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::Applied
 impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::Usage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::AutoPage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Frame
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageLabel
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageSite
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::SignalName
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Sink
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::WindowProfile
@@ -7033,6 +7095,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::text::settings::Subpixel
 impl core::panic::unwind_safe::RefUnwindSafe for gui::text::settings::TextSettings
 impl core::panic::unwind_safe::RefUnwindSafe for gui::value::Field
 impl core::panic::unwind_safe::RefUnwindSafe for gui::value::Fields
+impl core::panic::unwind_safe::RefUnwindSafe for gui::window::DisplayInfo
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::Input
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::PointerResampler
 impl core::panic::unwind_safe::RefUnwindSafe for gui::window::Wake
@@ -7364,6 +7427,8 @@ impl core::panic::unwind_safe::UnwindSafe for gui::motion::Stage
 impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputKind
 impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputObserver
 impl core::panic::unwind_safe::UnwindSafe for gui::observe::InputSeen
+impl core::panic::unwind_safe::UnwindSafe for gui::observe::PresentInput
+impl core::panic::unwind_safe::UnwindSafe for gui::observe::ScrollGesture
 impl core::panic::unwind_safe::UnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::UnwindSafe for gui::place::Place
 impl core::panic::unwind_safe::UnwindSafe for gui::placement::Placement
@@ -7376,11 +7441,13 @@ impl core::panic::unwind_safe::UnwindSafe for gui::priority::Applied
 impl core::panic::unwind_safe::UnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::UnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::UnwindSafe for gui::process::Usage
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::AutoPage
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Frame
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageLabel
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageSite
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::SignalName
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Sink
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::WindowProfile
@@ -7549,6 +7616,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::text::settings::Subpixel
 impl core::panic::unwind_safe::UnwindSafe for gui::text::settings::TextSettings
 impl core::panic::unwind_safe::UnwindSafe for gui::value::Field
 impl core::panic::unwind_safe::UnwindSafe for gui::value::Fields
+impl core::panic::unwind_safe::UnwindSafe for gui::window::DisplayInfo
 impl core::panic::unwind_safe::UnwindSafe for gui::window::Input
 impl core::panic::unwind_safe::UnwindSafe for gui::window::PointerResampler
 impl core::panic::unwind_safe::UnwindSafe for gui::window::Wake
@@ -7984,6 +8052,7 @@ impl gui::port::Cancel
 impl gui::port::Task
 impl gui::port::Task
 impl gui::process::CpuMeter
+impl gui::profile::AutoPage
 impl gui::profile::Feed
 impl gui::profile::FeedWaker
 impl gui::profile::Frame
@@ -11089,6 +11158,7 @@ pub fn gui::clock::shifted(u64, f32) -> u64
 pub fn gui::clock::span(u64, u64) -> f32
 pub fn gui::clock::span_nanos(f32) -> u64
 pub fn gui::clock::take_frame_request() -> bool
+pub fn gui::clock::ticks() -> u64
 pub fn gui::clock::wall_time() -> std::time::SystemTime
 pub fn gui::color::Color::clone(&self) -> gui::color::Color
 pub fn gui::color::Color::clone(&self) -> gui::color::Color
@@ -14918,6 +14988,14 @@ pub fn gui::observe::InputObserver::tell(&self, gui::observe::InputSeen) -> bool
 pub fn gui::observe::InputSeen::clone(&self) -> gui::observe::InputSeen
 pub fn gui::observe::InputSeen::eq(&self, &gui::observe::InputSeen) -> bool
 pub fn gui::observe::InputSeen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::observe::PresentInput::assert_fields_are_eq(&self)
+pub fn gui::observe::PresentInput::clone(&self) -> gui::observe::PresentInput
+pub fn gui::observe::PresentInput::eq(&self, &gui::observe::PresentInput) -> bool
+pub fn gui::observe::PresentInput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::observe::ScrollGesture::clone(&self) -> gui::observe::ScrollGesture
+pub fn gui::observe::ScrollGesture::default() -> gui::observe::ScrollGesture
+pub fn gui::observe::ScrollGesture::eq(&self, &gui::observe::ScrollGesture) -> bool
+pub fn gui::observe::ScrollGesture::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::offscreen<C>(impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions, (u32, u32), f32, core::time::Duration) -> core::result::Result<gui::window::Offscreen, alloc::string::String> where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::on_cleanup(impl core::ops::function::FnOnce() + 'static)
 pub fn gui::on_mounted(impl core::ops::function::FnOnce() + 'static)
@@ -15132,13 +15210,21 @@ pub fn gui::process::Usage::clone(&self) -> gui::process::Usage
 pub fn gui::process::Usage::eq(&self, &gui::process::Usage) -> bool
 pub fn gui::process::Usage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::process::usage() -> gui::process::Usage
+pub fn gui::profile::AutoPage::clear(&self)
+pub fn gui::profile::AutoPage::drop(&mut self)
+pub fn gui::profile::AutoPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::AutoPage::name(&self, &'static str)
+pub fn gui::profile::AutoPage::site(&self, gui::profile::PageSite)
 pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8])) -> usize
 pub fn gui::profile::Feed::drop(&mut self)
 pub fn gui::profile::Feed::dropped(&self) -> u64
 pub fn gui::profile::Feed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Feed::gpu_times_lost(&self) -> u64
 pub fn gui::profile::Feed::is_closed(&self) -> bool
 pub fn gui::profile::Feed::names(&mut self, impl core::ops::function::FnMut(gui::profile::NameDelta)) -> usize
 pub fn gui::profile::Feed::pending(&self) -> usize
+pub fn gui::profile::Feed::presents(&mut self, impl core::ops::function::FnMut(&[u8], &[gui::observe::PresentInput])) -> usize
+pub fn gui::profile::Feed::presents_dropped(&self) -> u64
 pub fn gui::profile::Feed::wait(&self) -> bool
 pub fn gui::profile::Feed::wait_timeout(&self, core::time::Duration) -> bool
 pub fn gui::profile::Feed::waker(&self) -> gui::profile::FeedWaker
@@ -15165,6 +15251,10 @@ pub fn gui::profile::PageLabel::assert_fields_are_eq(&self)
 pub fn gui::profile::PageLabel::clone(&self) -> gui::profile::PageLabel
 pub fn gui::profile::PageLabel::eq(&self, &gui::profile::PageLabel) -> bool
 pub fn gui::profile::PageLabel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::PageSite::assert_fields_are_eq(&self)
+pub fn gui::profile::PageSite::clone(&self) -> gui::profile::PageSite
+pub fn gui::profile::PageSite::eq(&self, &gui::profile::PageSite) -> bool
+pub fn gui::profile::PageSite::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::profile::SignalName::assert_fields_are_eq(&self)
 pub fn gui::profile::SignalName::clone(&self) -> gui::profile::SignalName
 pub fn gui::profile::SignalName::eq(&self, &gui::profile::SignalName) -> bool
@@ -15184,9 +15274,11 @@ pub fn gui::profile::WindowProfile::fmt(&self, &mut core::fmt::Formatter<'_>) ->
 pub fn gui::profile::WindowProfile::folded(&self) -> u64
 pub fn gui::profile::WindowProfile::new() -> Self
 pub fn gui::profile::WindowProfile::stacks(&self) -> usize
+pub fn gui::profile::auto_page() -> gui::profile::AutoPage
 pub fn gui::profile::enable(bool)
 pub fn gui::profile::page(&'static str)
 pub fn gui::profile::page_clear()
+pub fn gui::profile::page_site() -> gui::profile::PageSite
 pub fn gui::profile::pool() -> (gui::profile::Sink, gui::profile::Feed)
 pub fn gui::provide<T: 'static>(T)
 pub fn gui::random::below(u64) -> u64
@@ -17172,6 +17264,10 @@ pub fn gui::value::source::Toggle<T>::clone(&self) -> gui::value::source::Toggle
 pub fn gui::virtual_each<E: gui::element::IntoElement>(&gui::list::virtual_list::ListState, impl gui::list::ListRows + 'static, impl core::ops::function::Fn(u64) -> gui::element::ElementKey + 'static, impl core::ops::function::Fn(gui::list::ListRow) -> E + 'static) -> gui::element::Div
 pub fn gui::watch<T: core::cmp::PartialEq + 'static>(impl core::ops::function::Fn() -> T + 'static, impl core::ops::function::FnMut(&T, &T) + 'static) -> gui::Effect
 pub fn gui::while_mounted<U: core::ops::function::FnOnce() + 'static>(impl core::ops::function::FnOnce() -> U + 'static)
+pub fn gui::window::DisplayInfo::assert_fields_are_eq(&self)
+pub fn gui::window::DisplayInfo::clone(&self) -> gui::window::DisplayInfo
+pub fn gui::window::DisplayInfo::eq(&self, &gui::window::DisplayInfo) -> bool
+pub fn gui::window::DisplayInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::window::Input::clone(&self) -> gui::window::Input
 pub fn gui::window::Input::eq(&self, &gui::window::Input) -> bool
 pub fn gui::window::Input::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -17222,6 +17318,7 @@ pub fn gui::window::WindowHandler::mail_ended(&mut self, gui::mailbox::Address) 
 pub fn gui::window::WindowHandler::next_access_delta(&mut self) -> core::option::Option<accesskit::TreeUpdate>
 pub fn gui::window::WindowHandler::renderer_lost(&mut self)
 pub fn gui::window::WindowHandler::resized(&mut self, (f32, f32))
+pub fn gui::window::WindowHandler::scroll_gesture(&mut self, gui::observe::ScrollGesture)
 pub fn gui::window::WindowHandler::take_gesture(&mut self, gui::compositor_state::HandedGesture)
 pub fn gui::window::WindowHandler::take_scroll(&mut self, gui::compositor_state::outbox::Pulled) -> bool
 pub fn gui::window::WindowHandler::visible(&mut self, bool)
@@ -17264,6 +17361,7 @@ pub fn gui::window::decoration::WindowAction::fmt(&self, &mut core::fmt::Formatt
 pub fn gui::window::decoration::WindowAction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::window::decoration::decorate<E: gui::element::IntoElement>(gui::Signal<gui::window::decoration::Chrome>, gui::window::decoration::Actions, impl core::ops::function::FnOnce() -> E + core::clone::Clone + 'static) -> impl core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn gui::window::decoration::edge_at(&gui::window::decoration::Chrome, (f32, f32), f32, f32) -> core::option::Option<gui::window::decoration::Edge>
+pub fn gui::window::displays() -> alloc::vec::Vec<gui::window::DisplayInfo>
 pub fn gui::window::run(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> never
 pub fn gui::window::run_until_closed(&str, impl core::ops::function::FnOnce() -> alloc::boxed::Box<dyn gui::window::WindowHandler> + core::marker::Send + 'static) -> core::result::Result<(), alloc::string::String>
 pub fn i128::inert() -> bool
@@ -18599,7 +18697,6 @@ pub gui::inspect::Spread::p95: T
 pub gui::inspect::Timings::build: core::time::Duration
 pub gui::inspect::Timings::layout: core::time::Duration
 pub gui::inspect::Timings::paint: core::time::Duration
-pub gui::inspect::Timings::vsync: core::time::Duration
 pub gui::interact::Flag::Disabled
 pub gui::interact::Flag::FocusVisible
 pub gui::interact::Flag::FocusWithin
@@ -18866,15 +18963,27 @@ pub gui::observe::InputKind::Scroll
 pub gui::observe::InputKind::SecondaryClick
 pub gui::observe::InputKind::Text
 pub gui::observe::InputSeen::at: core::option::Option<(f32, f32)>
+pub gui::observe::InputSeen::at_ns: u64
+pub gui::observe::InputSeen::gesture: core::option::Option<gui::observe::ScrollGesture>
 pub gui::observe::InputSeen::key: core::option::Option<alloc::string::String>
 pub gui::observe::InputSeen::kind: gui::observe::InputKind
 pub gui::observe::InputSeen::label: core::option::Option<alloc::string::String>
 pub gui::observe::InputSeen::path: alloc::vec::Vec<&'static str>
 pub gui::observe::InputSeen::secure: bool
+pub gui::observe::InputSeen::seq: u32
 pub gui::observe::InputSeen::to: core::option::Option<(f32, f32)>
 pub gui::observe::InputSeen::to_label: core::option::Option<alloc::string::String>
 pub gui::observe::InputSeen::to_path: alloc::vec::Vec<&'static str>
 pub gui::observe::InputSeen::took: core::option::Option<core::time::Duration>
+pub gui::observe::PresentInput::arrival_ns: u64
+pub gui::observe::PresentInput::input_seq: u32
+pub gui::observe::ScrollGesture::began_ns: u64
+pub gui::observe::ScrollGesture::distance: f32
+pub gui::observe::ScrollGesture::first_input_seq: u32
+pub gui::observe::ScrollGesture::frames: u32
+pub gui::observe::ScrollGesture::inputs: u32
+pub gui::observe::ScrollGesture::latency_p95_us: u64
+pub gui::observe::ScrollGesture::missed: u32
 pub gui::placement::Placement::align: gui::element::SideAlign
 pub gui::placement::Placement::anchor: gui::geometry::Bounds
 pub gui::placement::Placement::available: (f32, f32)
@@ -19701,6 +19810,8 @@ pub gui::window::Chrome::fullscreen: bool
 pub gui::window::Chrome::maximized: bool
 pub gui::window::Chrome::resizable: bool
 pub gui::window::Chrome::title: alloc::string::String
+pub gui::window::DisplayInfo::id: u32
+pub gui::window::DisplayInfo::interval: core::time::Duration
 pub gui::window::Edge::East
 pub gui::window::Edge::North
 pub gui::window::Edge::NorthEast
@@ -20102,9 +20213,11 @@ pub struct gui::prelude::Properties(_)
 pub struct gui::prelude::Sticky
 pub struct gui::prelude::Stop
 pub struct gui::process::CpuMeter
+pub struct gui::profile::AutoPage
 pub struct gui::profile::Feed
 pub struct gui::profile::FeedWaker(_)
 pub struct gui::profile::Frame
+pub struct gui::profile::PageSite(_)
 pub struct gui::profile::Sink(_)
 pub struct gui::profile::WindowProfile(_)
 pub struct gui::reactive::Collection<T: core::clone::Clone + 'static>
@@ -20630,6 +20743,8 @@ shape struct gui::motion::Properties opaque private_fields
 shape struct gui::motion::StageReport non_exhaustive
 shape struct gui::observe::InputObserver opaque private_fields
 shape struct gui::observe::InputSeen non_exhaustive
+shape struct gui::observe::PresentInput non_exhaustive
+shape struct gui::observe::ScrollGesture non_exhaustive
 shape struct gui::paint::Painter opaque private_fields
 shape struct gui::place::Place opaque private_fields
 shape struct gui::placement::Placement non_exhaustive
@@ -20639,9 +20754,11 @@ shape struct gui::port::Task opaque private_fields
 shape struct gui::priority::Applied non_exhaustive
 shape struct gui::process::CpuMeter opaque private_fields
 shape struct gui::process::Usage non_exhaustive
+shape struct gui::profile::AutoPage opaque private_fields
 shape struct gui::profile::Feed opaque private_fields
 shape struct gui::profile::FeedWaker opaque private_fields
 shape struct gui::profile::Frame opaque private_fields
+shape struct gui::profile::PageSite opaque private_fields
 shape struct gui::profile::Sink opaque private_fields
 shape struct gui::profile::WindowProfile opaque private_fields
 shape struct gui::reactive::Graph non_exhaustive
@@ -20701,6 +20818,7 @@ shape struct gui::value::source::Group opaque private_fields
 shape struct gui::value::source::Grouped opaque private_fields
 shape struct gui::value::source::Mapped opaque private_fields
 shape struct gui::value::source::Toggle opaque private_fields
+shape struct gui::window::DisplayInfo non_exhaustive
 shape struct gui::window::Offscreen opaque private_fields
 shape struct gui::window::PointerResampler opaque private_fields
 shape struct gui::window::Wake non_exhaustive

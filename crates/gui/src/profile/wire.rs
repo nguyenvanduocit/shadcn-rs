@@ -27,7 +27,7 @@ use std::panic::Location;
 use super::pool::Out;
 use super::record::{BlockScratch, COUNTS, Count, FrameRecord, UI_TIMES, UiTime};
 use super::site::{Name, NameId, Names, Page, PageName, Pages, Site, Sites};
-use super::span::{Held, Profiler, Token};
+use super::span::{Boundary, Held, Profiler, Token};
 use super::{Cause, CauseKind, InputKind, Key, Op, Phase};
 
 /// The distinct signals a frame's write table keeps apart; past them,
@@ -130,13 +130,66 @@ impl Acc {
     }
 }
 
+/// One automatic page claim (D315, ADR-0051 §3.6).
+#[derive(Clone, Copy, Debug)]
+struct Claim {
+    /// The thread's claim count when it was made: an earlier claim's is less.
+    id: u32,
+    /// The reactive owner depth of the scope that claimed, from the root.
+    depth: u32,
+    /// What it names: [`Page::NONE`] until it is named, and once cleared.
+    label: Page,
+}
+
+/// A window's pages (D315): the explicit page the app set, the automatic
+/// claims its live scopes hold, and the page its records carry, made again
+/// at each change, so a frame reads one cell.
+#[derive(Debug, Default)]
+struct PageSlots {
+    explicit: Option<Page>,
+    claims: Vec<Claim>,
+    shown: Page,
+}
+
+impl PageSlots {
+    /// The page shown: the explicit one until it is cleared; else the claim
+    /// nearest the root, the earliest among equals, its label even when
+    /// that is none (an inner claim never shows through an outer one).
+    fn recompute(&mut self) {
+        self.shown = match self.explicit {
+            Some(page) => page,
+            None => self
+                .claims
+                .iter()
+                .min_by_key(|c| (c.depth, c.id))
+                .map_or(Page::NONE, |c| c.label),
+        };
+    }
+
+    fn reset(&mut self) {
+        self.explicit = None;
+        self.claims.clear();
+        self.shown = Page::NONE;
+    }
+}
+
 /// What a window that is not the current one gathered so far: its tally
-/// and its [`Acc`], set aside until its code runs again (class 16).
+/// and its [`Acc`], set aside until its code runs again (class 16), and
+/// its pages (D315).
 struct Parked {
+    recording: crate::layout::engine::attr::Attr,
+    binding: Option<(Site, Cause)>,
     /// Its window's salt (`focus::window_id`; 0, no window's turn).
     salt: u64,
     held: Held,
     acc: Box<Acc>,
+    pages: PageSlots,
+    seq: u32,
+    input: Option<Cause>,
+    handler: bool,
+    site: Site,
+    cause: Cause,
+    last_body: Cause,
 }
 
 /// A thread's profile: the profiler (tally and span stack), the
@@ -152,6 +205,9 @@ struct Parked {
 /// window's turn (the thread's own, salt 0: a test's top level) is folded
 /// into the next record drawn on the thread, once.
 pub(crate) struct Field {
+    pub(crate) recording: RefCell<crate::layout::engine::attr::Attr>,
+    #[cfg(test)]
+    drop_record_cause: Cell<bool>,
     on: Cell<bool>,
     pub(super) profiler: Profiler,
     /// The window whose gathering is live.
@@ -168,12 +224,19 @@ pub(crate) struct Field {
     /// A handler's op is open: what it reaches is part of it.
     handler: Cell<bool>,
     /// A binding counted whose tracked run has not started yet.
-    binding: Cell<bool>,
+    binding: Cell<Option<(Site, Cause)>>,
     /// The cause the last body ran with: what its commit mounts by.
     last_body: Cell<Cause>,
     /// Inputs routed on this thread.
     seq: Cell<u32>,
+    /// The live window's page, as its records carry it ([`PageSlots::shown`]).
     page: Cell<Page>,
+    /// The live window's pages (D315).
+    pages_now: RefCell<PageSlots>,
+    /// Automatic page claims made on this thread: the next one's id.
+    claims: Cell<u32>,
+    /// Page calls made outside any window's turn: they do nothing (D315).
+    pages_outside: Cell<u32>,
     acc: RefCell<Box<Acc>>,
     out: RefCell<Option<Out>>,
     scratch: RefCell<BlockScratch>,
@@ -184,6 +247,9 @@ impl crate::engine::FreshValue for Field {}
 impl Field {
     fn new() -> Self {
         Self {
+            recording: RefCell::new(crate::layout::engine::attr::Attr::new()),
+            #[cfg(test)]
+            drop_record_cause: Cell::new(false),
             on: Cell::new(true),
             profiler: Profiler::new(),
             window: Cell::new(0),
@@ -195,10 +261,13 @@ impl Field {
             cause: Cell::new(Cause::UNKNOWN),
             input: Cell::new(None),
             handler: Cell::new(false),
-            binding: Cell::new(false),
+            binding: Cell::new(None),
             last_body: Cell::new(Cause::UNKNOWN),
             seq: Cell::new(0),
             page: Cell::new(Page::NONE),
+            pages_now: RefCell::new(PageSlots::default()),
+            claims: Cell::new(0),
+            pages_outside: Cell::new(0),
             acc: RefCell::new(Box::default()),
             out: RefCell::new(None),
             scratch: RefCell::new(BlockScratch::new()),
@@ -220,8 +289,8 @@ impl Field {
 
     /// Charge the binding counted and not yet run, as an op counted alone.
     fn flush_binding(&self) {
-        if self.binding.replace(false) {
-            let key = Key::new(self.site.get(), self.cause.get(), Phase::Layout, Op::Binding);
+        if let Some((site, cause)) = self.binding.take() {
+            let key = Key::new(site, cause, Phase::Layout, Op::Binding);
             self.profiler.count(key, 0, 1, 0);
         }
     }
@@ -241,8 +310,12 @@ impl Field {
             self.window.set(salt);
             return;
         }
-        self.flush_binding();
-        let (Ok(mut parked), Ok(mut acc)) = (self.parked.try_borrow_mut(), self.acc.try_borrow_mut()) else {
+        let (Ok(mut parked), Ok(mut acc), Ok(mut pages), Ok(mut recording)) = (
+            self.parked.try_borrow_mut(),
+            self.acc.try_borrow_mut(),
+            self.pages_now.try_borrow_mut(),
+            self.recording.try_borrow_mut(),
+        ) else {
             return;
         };
         let at = match parked.iter().position(|p| p.salt == salt) {
@@ -250,8 +323,17 @@ impl Field {
             None => {
                 parked.push(Parked {
                     salt,
+                    recording: crate::layout::engine::attr::Attr::new(),
+                    binding: None,
                     held: Held::new(),
                     acc: Box::default(),
+                    pages: PageSlots::default(),
+                    seq: 0,
+                    input: None,
+                    handler: false,
+                    site: Site::ROOT,
+                    cause: Cause::UNKNOWN,
+                    last_body: Cause::UNKNOWN,
                 });
                 parked.len().saturating_sub(1)
             }
@@ -260,9 +342,71 @@ impl Field {
         if !self.profiler.swap(&mut slot.held) {
             return;
         }
+        recording.swap_window(&mut slot.recording);
+        slot.binding = self.binding.replace(slot.binding);
         std::mem::swap(&mut *acc, &mut slot.acc);
+        std::mem::swap(&mut *pages, &mut slot.pages);
+        slot.seq = self.seq.replace(slot.seq);
+        slot.input = self.input.replace(slot.input);
+        slot.handler = self.handler.replace(slot.handler);
+        slot.site = self.site.replace(slot.site);
+        slot.cause = self.cause.replace(slot.cause);
+        slot.last_body = self.last_body.replace(slot.last_body);
+        self.page.set(pages.shown);
         slot.salt = was;
         self.window.set(salt);
+    }
+
+    /// Edit window `salt`'s pages, live or parked, and show the result
+    /// (D315); `false` when the window is gone (or its pages are borrowed,
+    /// which no caller here leaves them).
+    fn edit_pages(&self, salt: u64, edit: &mut dyn FnMut(&mut PageSlots)) -> bool {
+        if salt == self.window.get() {
+            let Ok(mut pages) = self.pages_now.try_borrow_mut() else {
+                return false;
+            };
+            edit(&mut pages);
+            pages.recompute();
+            self.page.set(pages.shown);
+            return true;
+        }
+        let Ok(mut parked) = self.parked.try_borrow_mut() else {
+            return false;
+        };
+        match parked.iter_mut().find(|p| p.salt == salt) {
+            Some(p) => {
+                edit(&mut p.pages);
+                p.pages.recompute();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The window whose turn runs now, or `None` (counted) outside any.
+    fn page_window(&self) -> Option<u64> {
+        let salt = self.window.get();
+        if salt == 0 {
+            self.pages_outside.set(self.pages_outside.get().saturating_add(1));
+            return None;
+        }
+        Some(salt)
+    }
+
+    /// The page of `name`, interned (sent if new).
+    fn intern_page(&self, name: PageName) -> Page {
+        let (page, grew) = match self.pages.try_borrow_mut() {
+            Ok(mut pages) => {
+                let before = pages.len();
+                let page = pages.intern(name);
+                (page, pages.len() > before)
+            }
+            Err(_) => (Page::OTHER, false),
+        };
+        if grew {
+            self.send_names();
+        }
+        page
     }
 
     /// Fold what ran in no window's turn into the live window's frame.
@@ -284,7 +428,7 @@ impl Field {
 
     /// Drop everything gathered, live and parked (buffers kept).
     fn clear(&self) {
-        self.binding.set(false);
+        self.binding.set(None);
         self.profiler.reset();
         if let Ok(mut acc) = self.acc.try_borrow_mut() {
             **acc = Acc::default();
@@ -293,15 +437,22 @@ impl Field {
             for p in parked.iter_mut() {
                 p.held.clear();
                 *p.acc = Acc::default();
+                // A claim made before the switch would outlive its token,
+                // whose drop does nothing while off.
+                p.pages.reset();
             }
         }
+        if let Ok(mut pages) = self.pages_now.try_borrow_mut() {
+            pages.reset();
+        }
+        self.page.set(Page::NONE);
     }
 }
 
 crate::engine::engine_local! {
     /// The thread's profile (ADR-0051). A cold frame's is its own, empty,
     /// dropped with it: nothing a check runs is charged to the live frame.
-    [Fresh] static FIELD: Field = Field::new();
+    [Fresh] pub(crate) static FIELD: Field = Field::new();
 }
 
 /// `f` on the thread's profile while it is on; `None` when it is off or
@@ -329,8 +480,9 @@ pub(crate) fn real_ns() -> u64 {
 pub(crate) fn set_on(on_: bool) {
     FIELD
         .try_with_arena(|f| {
-            f.clear();
-            f.on.set(on_);
+            if f.on.replace(on_) != on_ {
+                f.clear();
+            }
         })
         .ok();
 }
@@ -353,6 +505,9 @@ pub(crate) fn window(salt: u64) {
 pub(crate) fn window_gone(salt: u64) {
     FIELD
         .try_with_arena(|f| {
+            if salt != 0 && f.window.get() == salt {
+                f.switch(0);
+            }
             if let Ok(mut parked) = f.parked.try_borrow_mut() {
                 parked.retain(|p| p.salt != salt);
             }
@@ -372,22 +527,111 @@ pub(crate) fn attach(out: Out) {
         .ok();
 }
 
-/// Set the page every record carries from now on (`None`: no page).
+/// Set the current window's explicit page (`None`: clear it, D315): it
+/// wins over every automatic claim until cleared. Outside any window's
+/// turn, nothing (counted).
 pub(crate) fn set_page(name: Option<&'static str>) {
     on!(|f| {
-        let page = match name {
-            Some(name) => {
-                let page = f
-                    .pages
-                    .try_borrow_mut()
-                    .map_or(Page::OTHER, |mut p| p.intern(PageName::Named(name)));
-                f.send_names();
-                page
-            }
-            None => Page::NONE,
-        };
-        f.page.set(page);
+        let Some(salt) = f.page_window() else { return };
+        let explicit = name.map(|name| f.intern_page(PageName::Named(name)));
+        f.edit_pages(salt, &mut |p| p.explicit = explicit);
     });
+}
+
+/// A claim on window `salt`'s automatic page (D315): `(window, id)`, or
+/// `None` off or outside any window's turn (counted). Made at the depth of
+/// the current reactive owner; it may allocate (a mount).
+pub(crate) fn claim_page() -> Option<(u64, u32)> {
+    on!(|f| {
+        let salt = f.page_window()?;
+        let mut depth = 0u32;
+        if let Some(owner) = crate::reactive::field_owner() {
+            crate::reactive::field_owners(owner, |_| {
+                depth = depth.saturating_add(1);
+                true
+            });
+        }
+        let id = f.claims.get();
+        f.claims.set(id.wrapping_add(1));
+        let claim = Claim {
+            id,
+            depth,
+            label: Page::NONE,
+        };
+        f.edit_pages(salt, &mut |p| p.claims.push(claim)).then_some((salt, id))
+    })
+    .flatten()
+}
+
+/// Label claim `id` of window `salt` (`None`: cleared). A gone window or
+/// claim takes nothing.
+pub(crate) fn label_page(salt: u64, id: u32, name: Option<PageName>) {
+    on!(|f| {
+        f.edit_pages(salt, &mut |p| {
+            if let Some(c) = p.claims.iter_mut().find(|c| c.id == id) {
+                c.label = name.map_or(Page::NONE, |n| f.intern_page(n));
+            }
+        });
+    });
+}
+
+/// Release claim `id` of window `salt` (its token dropped).
+pub(crate) fn release_page(salt: u64, id: u32) {
+    on!(|f| {
+        f.edit_pages(salt, &mut |p| p.claims.retain(|c| c.id != id));
+    });
+}
+
+/// The site of the component whose code runs now, as a page's label.
+pub(crate) fn page_site() -> Site {
+    site()
+}
+
+/// The page window `salt`'s records carry now (tests).
+#[cfg(test)]
+pub(crate) fn shown_page(salt: u64) -> Option<PageName> {
+    on!(|f| {
+        let page = if salt == f.window.get() {
+            f.page.get()
+        } else {
+            f.parked
+                .borrow()
+                .iter()
+                .find(|p| p.salt == salt)
+                .map_or(Page::NONE, |p| p.pages.shown)
+        };
+        f.pages.borrow().get(page)
+    })
+    .flatten()
+}
+
+/// The live claims window `salt` holds (tests).
+#[cfg(test)]
+pub(crate) fn claims_of(salt: u64) -> usize {
+    on!(|f| {
+        if salt == f.window.get() {
+            f.pages_now.borrow().claims.len()
+        } else {
+            f.parked
+                .borrow()
+                .iter()
+                .find(|p| p.salt == salt)
+                .map_or(0, |p| p.pages.claims.len())
+        }
+    })
+    .unwrap_or_default()
+}
+
+/// The name of `page` (tests).
+#[cfg(test)]
+pub(crate) fn page_name(page: Page) -> Option<PageName> {
+    on!(|f| f.pages.borrow().get(page)).flatten()
+}
+
+/// Page calls made outside any window's turn so far (tests).
+#[cfg(test)]
+pub(crate) fn pages_outside() -> u32 {
+    on!(|f| f.pages_outside.get()).unwrap_or_default()
 }
 
 /// The site and cause of what runs now.
@@ -451,6 +695,9 @@ pub(crate) fn wrote(own: Cause, wakes: bool) -> Cause {
         if let Ok(mut acc) = f.acc.try_borrow_mut() {
             acc.wrote(NameId::from_raw(own.id()));
             if wakes {
+                if f.input.get().is_some() {
+                    acc.cause_bits |= CauseKind::Input.bit();
+                }
                 if acc.first_mark_ns.is_none() {
                     acc.first_mark_ns = Some(real_ns());
                 }
@@ -498,38 +745,46 @@ impl Within {
     };
 
     /// Record the op's outcome (§3.3).
-    #[expect(dead_code, reason = "a binding's and a layout's outcome are FIELD-ATTR's to record")]
     pub(crate) fn unchanged(&mut self, unchanged: bool) {
         if let Some(t) = &mut self.token {
             t.unchanged(unchanged);
         }
     }
+
+    /// Close now. An immediately adjacent sibling may consume the end time.
+    pub(crate) fn finish(&mut self) -> Option<Boundary> {
+        if !std::mem::take(&mut self.entered) {
+            return None;
+        }
+        FIELD
+            .try_with_arena(|f| {
+                let end = self.token.as_ref().and_then(|t| f.profiler.close(t));
+                f.site.set(self.prev_site);
+                f.cause.set(self.prev_cause);
+                f.handler.set(self.prev_handler);
+                end
+            })
+            .ok()
+            .flatten()
+    }
 }
 
 impl Drop for Within {
     fn drop(&mut self) {
-        if !self.entered {
-            return;
-        }
-        FIELD
-            .try_with_arena(|f| {
-                if let Some(token) = &self.token {
-                    f.profiler.close(token);
-                }
-                f.site.set(self.prev_site);
-                f.cause.set(self.prev_cause);
-                f.handler.set(self.prev_handler);
-            })
-            .ok();
+        self.finish();
     }
 }
 
 fn enter_with(f: &Field, site: Site, cause: Cause, op: Option<(Phase, Op)>) -> Within {
+    enter_after(f, site, cause, op, None)
+}
+
+fn enter_after(f: &Field, site: Site, cause: Cause, op: Option<(Phase, Op)>, boundary: Option<Boundary>) -> Within {
     let within = Within {
         prev_site: f.site.replace(site),
         prev_cause: f.cause.replace(cause),
         prev_handler: f.handler.get(),
-        token: op.map(|(phase, op)| f.profiler.open(Key::new(site, cause, phase, op))),
+        token: op.map(|(phase, op)| f.profiler.open_after(Key::new(site, cause, phase, op), boundary)),
         entered: true,
     };
     if op.is_some_and(|(_, op)| op == Op::Body) {
@@ -566,14 +821,14 @@ pub(crate) fn run(site: Site, cause: Cause, phase: Phase, op: Op) -> Within {
 /// tracker).
 pub(crate) fn tracked(site: Site, cause: Cause, rendering: bool) -> Within {
     on!(|f| {
-        let op = if rendering {
-            (Phase::Build, Op::Body)
-        } else if f.binding.replace(false) {
-            (Phase::Layout, Op::Binding)
+        let (site, base, op) = if rendering {
+            (site, f.cause.get(), (Phase::Build, Op::Body))
+        } else if let Some((maker, base)) = f.binding.take() {
+            (maker, base, (Phase::Layout, Op::Binding))
         } else {
             return Within::NONE;
         };
-        let cause = if cause == Cause::UNKNOWN { f.cause.get() } else { cause };
+        let cause = if cause == Cause::UNKNOWN { base } else { cause };
         enter_with(f, site, cause, Some(op))
     })
     .unwrap_or(Within::NONE)
@@ -584,7 +839,7 @@ pub(crate) fn tracked(site: Site, cause: Cause, rendering: bool) -> Within {
 pub(crate) fn binding() {
     on!(|f| {
         f.flush_binding();
-        f.binding.set(true);
+        f.binding.set(Some((f.site.get(), f.cause.get())));
     });
 }
 
@@ -594,9 +849,46 @@ pub(crate) fn settle_binding() {
     on!(|f| f.flush_binding());
 }
 
+/// The resolver compares the returned value after tracking has ended.
+/// Keep the span open over that comparison, including untracked sources.
+pub(crate) fn binding_run(node: Option<crate::reactive::RenderNode>) -> Within {
+    binding_after(node, None)
+}
+
+pub(crate) fn binding_after(node: Option<crate::reactive::RenderNode>, boundary: Option<Boundary>) -> Within {
+    on!(|f| {
+        if let Some((site, base)) = f.binding.take() {
+            let cause = node.map_or_default(crate::reactive::RenderNode::field_cause);
+            let cause = if cause == Cause::UNKNOWN { base } else { cause };
+            enter_after(f, site, cause, Some((Phase::Layout, Op::Binding)), boundary)
+        } else {
+            Within::NONE
+        }
+    })
+    .unwrap_or(Within::NONE)
+}
+
 /// The cause the last body ran with.
 pub(crate) fn last_body() -> Cause {
     on!(|f| f.last_body.get()).unwrap_or_default()
+}
+
+/// Charge the layout and paint ops recorded where they ran
+/// (`layout::engine::attr`): each timed, at its site, for its cause, in
+/// its op's phase (a run and a shape in layout, a chunk recorded in paint).
+pub(crate) fn charge_ran(ran: &[crate::layout::engine::attr::Ran]) {
+    on!(|f| {
+        for r in ran {
+            #[cfg(test)]
+            if r.op == Op::Record && f.drop_record_cause.get() {
+                f.profiler
+                    .charge_timed(Key::new(r.site, Cause::UNKNOWN, r.phase, r.op), r.ticks, r.unchanged);
+                continue;
+            }
+            f.profiler
+                .charge_timed(Key::new(r.site, r.cause, r.phase, r.op), r.ticks, r.unchanged);
+        }
+    });
 }
 
 /// Count `n` ops `op` of `phase` at `site`, for the cause of what runs now.
@@ -634,7 +926,12 @@ impl Drop for Routing {
 pub(crate) fn input(kind: InputKind) -> Routing {
     let prev = on!(|f| {
         let start = real_ns();
-        let seq = f.seq.get().wrapping_add(1);
+        let (platform, _) = crate::observe::routed();
+        let seq = if platform == 0 {
+            f.seq.get().wrapping_add(1)
+        } else {
+            platform
+        };
         f.seq.set(seq);
         if let Ok(mut acc) = f.acc.try_borrow_mut() {
             if acc.inputs == 0 {
@@ -668,12 +965,13 @@ impl Drop for Suspended {
 /// User code owned by the instance at `site` is reached: a handler's op
 /// when an input is routed and no handler's op is open (what one handler
 /// reaches is part of it). Its writes are roots.
-pub(crate) fn handler(site: Site) -> Option<Within> {
+pub(crate) fn handler(owner: Option<crate::reactive::OwnerId>) -> Option<Within> {
     on!(|f| {
         let input = f.input.get()?;
         if f.handler.get() {
             return None;
         }
+        let site = owner.map_or(Site::ROOT, crate::reactive::OwnerId::site);
         if let Ok(mut acc) = f.acc.try_borrow_mut() {
             acc.cause_bits |= CauseKind::Input.bit();
             if acc.first_mark_ns.is_none() {
@@ -791,9 +1089,30 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
             record.set_count(*c, n);
         }
         let (mut effects_ns, mut bindings_ns) = (0u64, 0u64);
+        let mut shape_ns = 0_u64;
         let mut own = [0u64; 4];
+        frame.entries.clear();
         if let Some(entries) = f.profiler.entries() {
-            for e in entries.iter() {
+            if frame.entries.capacity() < super::tally::TALLY_ENTRIES {
+                frame.entries.reserve_exact(super::tally::TALLY_ENTRIES);
+            }
+            let scale = crate::clock::Timebase::native();
+            for raw in entries.iter() {
+                let e = raw.in_nanos(scale);
+                frame.entries.push(e);
+                let waste = match e.key.op {
+                    Op::LayoutRun => Some(Count::LayoutUnchanged),
+                    Op::Record => Some(Count::ChunksUnchanged),
+                    Op::Binding => Some(Count::BindingsUnchanged),
+                    Op::Shape => {
+                        shape_ns = shape_ns.saturating_add(e.self_ns);
+                        Some(Count::ShapedUnchanged)
+                    }
+                    _ => None,
+                };
+                if let Some(counter) = waste {
+                    record.add_count(counter, u64::from(e.unchanged));
+                }
                 let slot = match e.key.op {
                     Op::Setup => Some(0),
                     Op::Effect => {
@@ -811,15 +1130,6 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
                     *n = n.saturating_add(u64::from(e.count));
                 }
             }
-            // The buffer is the report's, kept frame to frame, sized once
-            // to the tally's bound: no allocation after the first frame.
-            frame.entries.clear();
-            if frame.entries.capacity() < super::tally::TALLY_ENTRIES {
-                frame.entries.reserve_exact(super::tally::TALLY_ENTRIES);
-            }
-            frame.entries.extend_from_slice(&entries);
-        } else {
-            frame.entries.clear();
         }
         let [setups, effects, unmounts, bindings] = own;
         record.set_count(Count::Setups, setups);
@@ -839,6 +1149,7 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
             (UiTime::Effects, effects_ns),
             (UiTime::Build, end.build_ns),
             (UiTime::Bindings, bindings_ns),
+            (UiTime::Shape, shape_ns),
             (UiTime::Layout, end.layout_ns),
             (UiTime::Paint, end.paint_ns),
             (UiTime::Commit, end.commit_ns),
@@ -849,6 +1160,7 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
         }
         frame.record = record;
         frame.timed = f.profiler.timed();
+        frame.shared = f.profiler.shared();
         frame.touches = f.profiler.touches();
         frame.folded = f.profiler.folded();
         let detach = match (f.out.try_borrow_mut(), f.scratch.try_borrow_mut()) {
@@ -903,3 +1215,6 @@ fn routing() -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pages_tests;

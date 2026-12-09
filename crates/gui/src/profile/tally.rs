@@ -35,15 +35,28 @@ pub(crate) struct Entry {
     pub(crate) count: u32,
     /// Of those, ops whose result equalled what it replaced (waste).
     pub(crate) unchanged: u32,
-    /// Self time of the timed ops, nanoseconds.
+    /// Total self time. A live tally holds native ticks in both duration
+    /// fields. Published and decoded entries hold nanoseconds.
     pub(crate) self_ns: u64,
-    /// The worst single op's self time, nanoseconds.
+    /// The worst single op's self time in the same unit.
     pub(crate) max_ns: u64,
     /// Its slot in the index, so a reset clears only what it touched.
     slot: u16,
 }
 
 impl Entry {
+    /// Convert a live tally entry's accumulated and worst durations for the frame record.
+    pub(super) fn in_nanos(mut self, scale: crate::clock::Timebase) -> Self {
+        let total = scale.nanos(self.self_ns);
+        let worst = scale.nanos(self.max_ns);
+        if total.is_none() || worst.is_none() {
+            self.flags |= SATURATED;
+        }
+        self.self_ns = total.unwrap_or(u64::MAX);
+        self.max_ns = worst.unwrap_or(u64::MAX);
+        self
+    }
+
     /// An entry as a reader rebuilt it (a decoded block, a test).
     pub(crate) fn of(key: Key, flags: u16, count: u32, unchanged: u32, self_ns: u64, max_ns: u64) -> Self {
         Self {
@@ -57,9 +70,9 @@ impl Entry {
         }
     }
 
-    /// Add `n` ops, `unchanged` of them waste, `ns` self time (`None` for
+    /// Add `n` ops, `unchanged` of them waste, self time in ticks (`None` for
     /// counted-only ops). A count past `u32::MAX` is clipped and flagged.
-    fn charge(&mut self, flags: u16, n: u32, unchanged: u32, ns: Option<u64>) {
+    fn charge(&mut self, flags: u16, n: u32, unchanged: u32, ticks: Option<u64>) {
         let (count, a) = add_u32(self.count, n);
         let (waste, b) = add_u32(self.unchanged, unchanged);
         self.count = count;
@@ -68,9 +81,9 @@ impl Entry {
         if a || b {
             self.flags |= SATURATED;
         }
-        if let Some(ns) = ns {
-            self.self_ns = self.self_ns.saturating_add(ns);
-            self.max_ns = self.max_ns.max(ns);
+        if let Some(ticks) = ticks {
+            self.self_ns = self.self_ns.saturating_add(ticks);
+            self.max_ns = self.max_ns.max(ticks);
         }
     }
 }
@@ -171,16 +184,16 @@ impl Tally {
         self.epoch = self.epoch.wrapping_add(1);
     }
 
-    /// Charge `n` ops of `key`, `unchanged` of them waste, `ns` self time.
-    pub(crate) fn charge(&mut self, key: Key, flags: u16, n: u32, unchanged: u32, ns: Option<u64>) {
+    /// Charge `n` ops of `key`, `unchanged` of them waste, self time in ticks.
+    pub(crate) fn charge(&mut self, key: Key, flags: u16, n: u32, unchanged: u32, ticks: Option<u64>) {
         let at = self.touch(key);
-        self.charge_at(at, flags, n, unchanged, ns);
+        self.charge_at(at, flags, n, unchanged, ticks);
     }
 
     /// Charge the entry `at` (from [`Tally::touch`] this epoch).
-    pub(crate) fn charge_at(&mut self, at: usize, flags: u16, n: u32, unchanged: u32, ns: Option<u64>) {
+    pub(crate) fn charge_at(&mut self, at: usize, flags: u16, n: u32, unchanged: u32, ticks: Option<u64>) {
         if let Some(e) = self.entries.get_mut(at) {
-            e.charge(flags, n, unchanged, ns);
+            e.charge(flags, n, unchanged, ticks);
         }
     }
 
@@ -277,4 +290,22 @@ const _: () = assert!(INDEX_SLOTS < 0xFFFF);
 #[cfg(test)]
 pub(super) fn regular_capacity() -> usize {
     REGULAR
+}
+
+#[test]
+fn d317_test_clock_converts_the_completed_tally_at_125_over_3() {
+    use super::{Op, Phase, span::Profiler};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    let p = Profiler::with_clock(|| NOW.load(Ordering::Relaxed));
+    let key = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Layout, Op::LayoutRun);
+    for end in [1, 3] {
+        let token = p.open(key);
+        NOW.store(end, Ordering::Relaxed);
+        p.close(&token);
+    }
+    let entries = p.entries().unwrap();
+    let wire = entries[0].in_nanos(crate::clock::Timebase(125, 3));
+    assert_eq!((wire.count, wire.self_ns, wire.max_ns), (2, 125, 83));
 }

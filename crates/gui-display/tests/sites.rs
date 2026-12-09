@@ -15,8 +15,8 @@ const SITES: [(&str, &str, usize, usize); 7] = [
     ("gamut.rs", include_str!("../src/gamut.rs"), 0, 0),
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
-    // ADR-0029's sites 1 to 9 and 12 to 19, plus one ColorSync declaration.
-    ("macos.rs", include_str!("../src/macos.rs"), 17, 1),
+    // Sites 1–9 and 12–19, the ColorSync declaration and the Mach clock declaration (20).
+    ("macos.rs", include_str!("../src/macos.rs"), 17, 2),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
@@ -181,6 +181,9 @@ const MACOS_MINIMUM: (u32, u32) = (11, 0);
 /// brought it (Apple's documentation). The snake-case ones are objc2's
 /// names for Core Foundation, Core Graphics and Core Video functions.
 const MACOS_CALLS: &[(&str, (u32, u32))] = &[
+    // Mach absolute clock and timebase, available since the first macOS X release.
+    ("mach_absolute_time", (10, 0)),
+    ("mach_timebase_info", (10, 0)),
     // NSScreen
     ("screens", (10, 0)),
     ("frame", (10, 0)),

@@ -133,7 +133,6 @@ impl OwnerId {
 
     /// The site its node was made at, while it lives (a timer's cause,
     /// ADR-0051 §3.2); the root once it is gone.
-    #[expect(dead_code, reason = "issue 844: clock::run_timer names a timer by its owner's site")]
     pub(crate) fn site(self) -> crate::profile::site::Site {
         live_owner(Some(self))
             .and_then(|o| try_with(|rt| rt.live(o).map(|n| n.site)).flatten())
@@ -170,6 +169,14 @@ impl NodeId {
     #[cfg(test)]
     pub(crate) fn made_in_fork(self) -> bool {
         self.generation & crate::engine::FORK_GENERATION != 0
+    }
+}
+
+impl super::RenderNode {
+    pub(crate) fn field_cause(self) -> crate::profile::Cause {
+        try_with(|rt| rt.live(self.0).map(|n| n.cause))
+            .flatten()
+            .unwrap_or_default()
     }
 }
 
@@ -878,9 +885,6 @@ pub(crate) struct OwnerGuard {
     /// What runs under it is user code: a check opened in it is refused
     /// (ADR-0035 D4).
     _user: crate::engine::UserCode,
-    /// An instance's code reached while an input is routed, outside any
-    /// run: a handler's op (ADR-0051 §3.3), charged at the instance's site.
-    _handler: Option<crate::profile::wire::Within>,
 }
 
 /// Its steps are the engine's own scoping, which a Shared init may take
@@ -890,12 +894,6 @@ impl OwnerGuard {
     pub(crate) fn enter(owner: Option<NodeId>, set_owner: bool) -> Self {
         crate::engine::allocating(|| {
             with(|rt| Self {
-                _handler: match owner {
-                    Some(o) if set_owner && rt.run_depth == 0 => {
-                        rt.live(o).and_then(|n| crate::profile::wire::handler(n.site))
-                    }
-                    _ => None,
-                },
                 #[cfg(debug_assertions)]
                 // Changing allocation owner preserves synchronous body construction.
                 // Entering it from a subscriber keeps that subscriber's reads excluded.
@@ -2814,9 +2812,13 @@ fn run(i: usize) {
         // the frame renders it through `track_render`.
         let mark = with(|rt| {
             rt.set_flags(i, flag::DIRTY);
-            rt.node(i).and_then(|n| n.run.clone())
+            rt.node(i).and_then(|n| n.run.clone().map(|run| (run, n.site, n.cause)))
         });
-        if let Some(mark) = mark {
+        if let Some((mark, site, cause)) = mark {
+            // Its mark runs for the write that woke it (ADR-0051 §3.2,
+            // FIELD-ATTR): a layout tracker's mark keeps that cause on the
+            // node it marks. Peeked, not taken: the tracked run spends it.
+            let _why = crate::profile::wire::enter(site, cause);
             untracked_call(|| mark());
         }
         return;

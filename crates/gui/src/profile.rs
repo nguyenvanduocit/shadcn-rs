@@ -60,17 +60,87 @@ pub(crate) mod wire;
 pub use pool::{Feed, FeedWaker, NameDelta, PageLabel, SignalName, Sink, pool};
 use site::{NameId, Site};
 
-/// Name the page every frame record carries from now on (ADR-0051 §3.6),
-/// until [`page_clear`]: it overrides the automatic page (the outermost
-/// tabs or sidebar). The name leaves the process: a static name, never
-/// user content.
+/// Name the page the current window's frame records carry from now on
+/// (ADR-0051 §3.6, D315), until [`page_clear`]: it wins over every
+/// automatic claim ([`auto_page`]). The name leaves the process: a static
+/// name, never user content. Outside a window's turn it does nothing
+/// (counted).
 pub fn page(name: &'static str) {
     wire::set_page(Some(name));
 }
 
-/// Stop naming the page ([`page`]).
+/// Stop naming the current window's page ([`page`]): its automatic page
+/// shows again. Outside a window's turn it does nothing (counted).
 pub fn page_clear() {
     wire::set_page(None);
+}
+
+/// Claim the current window's automatic page for the calling scope
+/// (ADR-0051 §3.6, D315): a `Tabs` or a `Sidebar` claims in its setup and
+/// labels the claim with [`AutoPage::name`] or [`AutoPage::site`]. Of the
+/// live claims, the one nearest the window's root wins, the earliest among
+/// equals; the explicit [`page`] wins over all. Dropping the token (its
+/// scope unmounting) releases the claim. Off, or outside a window's turn,
+/// the token claims nothing.
+pub fn auto_page() -> AutoPage {
+    AutoPage {
+        claim: wire::claim_page(),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+/// The component site current at the call (D315): what labels an automatic
+/// page by where its panel's content is, when it has no static name.
+#[must_use]
+pub fn page_site() -> PageSite {
+    PageSite(wire::page_site())
+}
+
+/// Where a page's content is: a component's site, as [`page_site`] gave
+/// it. Opaque; it leaves the process as a component path, a static name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageSite(Site);
+
+/// A scope's claim on its window's automatic page ([`auto_page`]). Dropping
+/// it releases the claim; once its window is gone, nothing.
+#[derive(Debug)]
+#[must_use = "the claim is released when the token drops: hold it for the scope's life"]
+pub struct AutoPage {
+    /// The window and the claim's id; `None` when it claimed nothing.
+    claim: Option<(u64, u32)>,
+    /// Kept on the thread that claimed: the claim is that thread's.
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl AutoPage {
+    /// Label the claim with a static name (a route name).
+    pub fn name(&self, name: &'static str) {
+        if let Some((window, id)) = self.claim {
+            wire::label_page(window, id, Some(site::PageName::Named(name)));
+        }
+    }
+
+    /// Label the claim with a component site ([`page_site`]).
+    pub fn site(&self, at: PageSite) {
+        if let Some((window, id)) = self.claim {
+            wire::label_page(window, id, Some(site::PageName::Site(at.0)));
+        }
+    }
+
+    /// Clear the label: while the claim wins, the window has no page.
+    pub fn clear(&self) {
+        if let Some((window, id)) = self.claim {
+            wire::label_page(window, id, None);
+        }
+    }
+}
+
+impl Drop for AutoPage {
+    fn drop(&mut self) {
+        if let Some((window, id)) = self.claim.take() {
+            wire::release_page(window, id);
+        }
+    }
 }
 
 /// Switch this thread's profile on or off (on by default): off, no op is
@@ -89,6 +159,7 @@ pub struct Frame {
     pub(crate) record: record::FrameRecord,
     pub(crate) entries: Vec<tally::Entry>,
     pub(crate) timed: u64,
+    pub(crate) shared: u64,
     pub(crate) touches: u64,
     pub(crate) folded: u32,
 }
@@ -106,6 +177,14 @@ impl Frame {
     #[must_use]
     pub fn timed_ops(&self) -> u64 {
         self.timed
+    }
+
+    /// Timed ops that reused their preceding sibling's close timestamp.
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_boundaries(&self) -> u64 {
+        self.shared
     }
 
     /// Tally touches this frame (keys found or made, entries charged).
@@ -218,6 +297,40 @@ pub fn span_cost(n: u32) -> (u64, u64) {
         p.count(counted, 0, 1, 0);
     }
     (spans, now().saturating_sub(at))
+}
+
+/// Nanoseconds for `n` adjacent timed sibling transitions, on a private
+/// profiler. A transition closes one op and opens the next at that instant.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+#[must_use]
+pub fn sibling_span_cost(n: u32) -> u64 {
+    let p = span::Profiler::new();
+    let key = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Layout, Op::Binding);
+    let mut previous = p.open(key);
+    let at = wire::real_ns();
+    for _ in 0..n {
+        let boundary = p.close(&previous);
+        previous = p.open_after(key, boundary);
+    }
+    let ns = wire::real_ns().saturating_sub(at);
+    p.close(&previous);
+    ns
+}
+
+/// Nanoseconds to scale the accumulated and worst durations of `n` entries at publication.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+#[must_use]
+pub fn entry_conversion_cost(n: u32) -> u64 {
+    let scale = std::hint::black_box(crate::clock::Timebase::native());
+    let at = wire::real_ns();
+    for i in 1..=n {
+        let entry = tally::Entry::of(Key::default(), 0, 2, 0, u64::from(i) * 2, u64::from(i));
+        let wire = entry.in_nanos(scale);
+        std::hint::black_box((wire.self_ns, wire.max_ns, wire.flags));
+    }
+    wire::real_ns().saturating_sub(at)
 }
 
 /// What made an op necessary (§3.2), as a `u32`: a 4-bit [`CauseKind`] and a
@@ -423,6 +536,15 @@ impl Cause {
 }
 
 impl Cause {
+    /// Keep the first known cause. Mount is a fallback until a real mark arrives.
+    pub(crate) fn mark(&mut self, cause: Self) {
+        if *self == Self::UNKNOWN
+            || (self.kind() == CauseKind::Mount && cause != Self::UNKNOWN && cause.kind() != CauseKind::Mount)
+        {
+            *self = cause;
+        }
+    }
+
     /// No mark: the op's cause was not recorded.
     pub(crate) const UNKNOWN: Self = Self(0);
 

@@ -1406,7 +1406,7 @@ impl Root {
     fn resolve_live(&self) -> Element {
         let root = self.id();
         apply_marks();
-        let out = resolve(root, false);
+        let out = resolve(root, false, &mut Default::default());
         let left = with_tree(|t| t.get(root).is_some_and(|i| i.dirty || i.below));
         STRANDED.set(left);
         out
@@ -1521,7 +1521,7 @@ impl ColdFrame {
             )));
         }
         apply_marks();
-        resolve(self.root, false)
+        resolve(self.root, false, &mut Default::default())
     }
 
     /// The live signals the frame tried to write (none: a render, a
@@ -2038,7 +2038,7 @@ fn hold_renders(id: Id) {
     }
 }
 
-fn resolve(id: Id, splice: bool) -> Element {
+fn resolve(id: Id, splice: bool, published: &mut crate::profile::Cause) -> Element {
     let (dirty, below, cached) = with_tree(|t| {
         t.get(id).map_or((false, false, None), |i| {
             // Inside a leaving row (frozen, ADR-0026 "Leaving"): its last
@@ -2089,19 +2089,21 @@ fn resolve(id: Id, splice: bool) -> Element {
     // other in one implicit box.
     let (out, range) = match &raw {
         Element::Instance(c) if matches!(c.mount, Mount::Control(_)) => {
-            let (ctl, range) = expand_control(id, c, 0, &before, &mut seen);
+            let mut cause = crate::profile::Cause::UNKNOWN;
+            let (ctl, range) = expand_control(id, c, 0, &before, &mut seen, &mut cause);
+            published.mark(cause);
             let out = if splice {
                 Element::Empty
             } else {
                 let place = with_tree(|t| t.get(id).map(|i| (i.key, i.place, i.scope.id().owner_id(), i.slot)));
                 let (key, at, owner, slot) = place.map_or((None, None, None, None), |(k, p, o, s)| (k, p, Some(o), s));
-                boxed(ctl, &range, (key, at, slot), owner)
+                boxed(ctl, &range, (key, at, slot), owner, cause)
             };
             (out, Some(range))
         }
         _ => {
             let mut range = None;
-            let out = resolve_element(id, &raw, 0, chain, &before, &mut seen, (splice, &mut range))
+            let out = resolve_element(id, &raw, 0, chain, &before, &mut seen, (splice, &mut range, published))
                 .unwrap_or_else(|| raw.clone());
             (out, range)
         }
@@ -2143,6 +2145,7 @@ fn boxed(
     range: &Rc<[Element]>,
     (key, place, slot): (Option<ElementKey>, Option<u32>, Option<crate::layout::engine::Item>),
     owner: Option<crate::reactive::OwnerId>,
+    cause: crate::profile::Cause,
 ) -> Element {
     let (key, place) = if control::suppressed(control::Suppress::Unplaced) {
         (None, None)
@@ -2163,6 +2166,7 @@ fn boxed(
     }
     let mut b = crate::element::div().children(range.iter().cloned()).into_element();
     if let Some(c) = b.common_mut() {
+        c.range_cause = cause;
         c.component_key = key;
         c.place = place;
         // The slot of the instance whose root it stands in for.
@@ -2181,8 +2185,8 @@ fn boxed(
 
 /// What instance `id` gives a parent that splices: its range when its
 /// output is a control node's, else its one output.
-fn resolve_into(id: Id, out: &mut Vec<Element>) {
-    let one = resolve(id, true);
+fn resolve_into(id: Id, out: &mut Vec<Element>, published: &mut crate::profile::Cause) {
+    let one = resolve(id, true, published);
     match with_tree(|t| t.get(id).and_then(|i| i.range.clone())) {
         Some(range) if control::truncated(range.len()) => out.extend(range.iter().take(1).cloned()),
         Some(range) => out.extend(range.iter().cloned()),
@@ -2244,7 +2248,7 @@ fn resolve_element(
     chain: Chain,
     before: &Children,
     seen: &mut Children,
-    (splice, range): (bool, &mut Option<Rc<[Element]>>),
+    (splice, range, published): (bool, &mut Option<Rc<[Element]>>, &mut crate::profile::Cause),
 ) -> Option<Element> {
     match raw {
         // A control node where no box takes a range (a layer's content, a
@@ -2253,12 +2257,20 @@ fn resolve_element(
         // The box takes the place the chain gives (a component's key, a
         // static slot beside a range), else its position.
         Element::Instance(c) if matches!(c.mount, Mount::Control(_)) => {
-            let (ctl, range) = expand_control(parent, c, path, before, seen);
+            let mut cause = crate::profile::Cause::UNKNOWN;
+            let (ctl, range) = expand_control(parent, c, path, before, seen, &mut cause);
+            published.mark(cause);
             let (key, place) = match chain {
                 Chain::Root(key, _, place) => (key, place),
                 Chain::Child(_) => (None, None),
             };
-            Some(boxed(ctl, &range, (key, place, root_slot(parent, path, chain)), None))
+            Some(boxed(
+                ctl,
+                &range,
+                (key, place, root_slot(parent, path, chain)),
+                None,
+                cause,
+            ))
         }
         Element::Instance(c) => {
             let slot = InstanceKey {
@@ -2338,7 +2350,7 @@ fn resolve_element(
                 }
             });
             apply_marks();
-            let out = resolve(child, splice);
+            let out = resolve(child, splice, published);
             *range = with_tree(|t| t.get(child).and_then(|i| i.range.clone()));
             Some(out)
         }
@@ -2350,6 +2362,7 @@ fn resolve_element(
         Element::Div(_) | Element::Text(_) => {
             let all = raw.kids()?;
             let splices = matches!(raw, Element::Div(_));
+            let mut cause = crate::profile::Cause::UNKNOWN;
             let mut kids: Option<Vec<Element>> = None;
             let copied = |i: usize| {
                 let mut v = Vec::with_capacity(all.len());
@@ -2365,7 +2378,7 @@ fn resolve_element(
                     && matches!(c.mount, Mount::Control(_))
                     && splices
                 {
-                    let (_, range) = expand_control(parent, c, at, before, seen);
+                    let (_, range) = expand_control(parent, c, at, before, seen, &mut cause);
                     kids.get_or_insert_with(|| copied(i)).extend(range.iter().cloned());
                     continue;
                 }
@@ -2379,7 +2392,7 @@ fn resolve_element(
                     _ => Chain::Child(i),
                 };
                 let mut range = None;
-                match resolve_element(parent, rc, at, chain, before, seen, (splices, &mut range)) {
+                match resolve_element(parent, rc, at, chain, before, seen, (splices, &mut range, &mut cause)) {
                     Some(_) if splices && range.is_some() => {
                         if let Some(rows) = range {
                             kids.get_or_insert_with(|| copied(i)).extend(rows.iter().cloned());
@@ -2393,22 +2406,38 @@ fn resolve_element(
                     }
                 }
             }
-            kids.map(|kids| raw.with_kids(kids))
+            kids.map(|kids| {
+                let mut element = raw.with_kids(kids);
+                if cause != crate::profile::Cause::UNKNOWN {
+                    published.mark(cause);
+                    if let Some(common) = element.common_mut() {
+                        common.range_cause = cause;
+                    }
+                }
+                element
+            })
         }
         // A layer adds no step: what moves between its place in the flow and
         // a floating layer keeps its instances (Vue's `Teleport`).
-        Element::Deferred(r) => {
-            resolve_element(parent, &r.child, path, chain, before, seen, (false, &mut None)).map(|child| {
-                Element::Deferred(Rc::new(crate::element::Deferred {
-                    positioning: r.positioning,
-                    bound: r.bound.clone(),
-                    placed: r.placed,
-                    anchor: r.anchor,
-                    tab_after: r.tab_after.clone(),
-                    child,
-                }))
-            })
-        }
+        Element::Deferred(r) => resolve_element(
+            parent,
+            &r.child,
+            path,
+            chain,
+            before,
+            seen,
+            (false, &mut None, published),
+        )
+        .map(|child| {
+            Element::Deferred(Rc::new(crate::element::Deferred {
+                positioning: r.positioning,
+                bound: r.bound.clone(),
+                placed: r.placed,
+                anchor: r.anchor,
+                tab_after: r.tab_after.clone(),
+                child,
+            }))
+        }),
         _ => None,
     }
 }
@@ -2423,6 +2452,7 @@ fn expand_control(
     path: u64,
     before: &Children,
     seen: &mut Children,
+    published: &mut crate::profile::Cause,
 ) -> (Id, Rc<[Element]>) {
     let none = || {
         (
@@ -2479,7 +2509,7 @@ fn expand_control(
     };
     seen.insert(slot, child);
     apply_marks();
-    (child, control::resolve_control(child))
+    (child, control::resolve_control(child, published))
 }
 
 fn is_control(el: &Element) -> bool {

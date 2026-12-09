@@ -597,6 +597,9 @@ fn called_out(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn F
     if super::forking() || hold(site, owner).is_some() {
         return;
     }
+    let _handler = (site.held_as() == HeldAs::Answer)
+        .then(|| crate::profile::wire::handler(owner))
+        .flatten();
     reach_erased(site, owner, f, Reaching::Callback);
 }
 

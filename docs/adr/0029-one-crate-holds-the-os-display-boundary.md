@@ -210,8 +210,8 @@ ticks.latest(); ticks.wait(after, timeout); ticks.run(wanted); ticks.generation(
   (`a_link_whose_callback_could_not_be_set_is_released`, through a fault hook on the setter).
 - The link's output time becomes an `Instant` by reading both clocks at once (they are one clock in two units).
 
-**Its `unsafe` sites: thirteen blocks and one declaration, in `src/macos.rs`** (1 to 9, 12 and 13 to 15; X11 has
-two more, below).
+**macOS has seventeen unsafe blocks and two extern declarations in `src/macos.rs`.**
+The blocks are sites 1–9 and 12–19. The declarations cover ColorSync and the Mach clock (site 20).
 
 **The scroll tap (sites 13 to 15, wave C (a) round 6).** winit 0.30 folds a macOS scroll event's two phases
 (`phase`, `momentumPhase`) into one `TouchPhase` and drops its timestamp, and hands on nothing that identifies
@@ -249,6 +249,7 @@ running app, as the live check does not create a window.
 | 17 | `gravity_bottom_left` | Read `kCAGravityBottomLeft` | QuartzCore initializes this immutable string when the framework loads (ADR-0049). |
 | 18 | `sublayers_of` | `CALayer::sublayers()` | AppKit and raw-window-metal change the tree on the main thread, witnessed by `MainThreadMarker`. The retained snapshot is walked immediately and Metal layers are checked by downcast (ADR-0049). |
 | 19 | `post_app_event` | `-[NSApplication postEvent:atStart:]` | The test records the initialized AppKit singleton on main. AppKit permits queuing from another thread and retains the event. |
+| 20 | Mach clock declaration (D317) | `mach_absolute_time` and `mach_timebase_info` from `mach/mach_time.h` | The tick read takes no arguments and is valid on every thread. The timebase query writes two C-layout `uint32_t` fields through an exclusive reference for the duration of the call. A safe `OnceLock` caches the result for the process. |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.
@@ -323,7 +324,7 @@ Everything else goes through objc2's generated bindings, which check each messag
 - A window at rest wakes no thread at a vblank: its link stops 500 ms after the render thread sleeps.
 - A display link is leaked per display handle, once per process, by design.
 - On X11 `gui-display` depends on `x11-dl` (already winit's) and on `x11rb`'s `allow-unsafe-code` and `dl-libxcb`
-  features (already enabled by winit); the crate's sites are twelve blocks and one declaration.
+  features (already enabled by winit). The site inventory pins nineteen blocks and two declarations across the crate.
 - **`CVDisplayLink` is deprecated.** The crate builds with `#[expect(deprecated)]` at each use. If Apple removes it,
   the backend changes and the API does not.
 - The colour and headroom of each output are now known and change with events, but `gui` does not use them yet:

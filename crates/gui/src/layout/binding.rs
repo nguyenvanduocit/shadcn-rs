@@ -85,6 +85,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
         }
         crate::component::count_binding();
         let node = *self.node;
+        let mut op = crate::profile::wire::binding_run(Some(node));
         // Its run, from here on, is this one: a panic below leaves it
         // waiting on what it read before it panicked (its tracker keeps
         // those reads), not on its node's next resolve.
@@ -106,6 +107,7 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
             Ok(v) => {
                 self.held = false;
                 let changed = self.value.as_ref().is_none_or(|old| !same(old, &v));
+                op.unchanged(!changed);
                 self.value = Some(v);
                 changed
             }
@@ -126,6 +128,10 @@ impl<K: ?Sized, T: Clone, E: PartialEq + Clone> Tracked<K, T, E> {
 }
 
 impl<K: ?Sized, T: Clone> Tracked<K, T> {
+    pub(super) fn get_compared(&mut self, f: &Rc<K>, run: &dyn Fn() -> T, same: fn(&T, &T) -> bool) -> Option<T> {
+        self.update_over(f, &(), run, same);
+        self.value.clone()
+    }
     pub(super) fn get(&mut self, f: &Rc<K>, run: impl FnOnce() -> T) -> Option<T> {
         self.get_over(f, &(), run)
     }
@@ -153,6 +159,17 @@ impl<K: ?Sized, T: Clone> Tracked<K, T> {
 }
 
 pub(super) type MarkBinding = Tracked<dyn Fn() -> Vec<TextMark>, Rc<[TextMark]>>;
+
+#[test]
+fn compared_binding_uses_one_erased_edge_for_distinct_callers() {
+    let mark: crate::reactive::Mark = Rc::new(|| {});
+    let mut tracked = Tracked::marking(&mark);
+    let key: Rc<dyn Fn() -> u32> = Rc::new(|| 7);
+    let read = Tracked::<dyn Fn() -> u32, u32>::get_compared;
+    assert_eq!(read(&mut tracked, &key, &|| 7, PartialEq::eq), Some(7));
+    let other: Rc<dyn Fn() -> u32> = Rc::new(|| 8);
+    assert_eq!(read(&mut tracked, &other, &|| other(), PartialEq::eq), Some(8));
+}
 
 /// Resolve marks under a node's tracker with the same panic and leave
 /// handling as other retained bindings. A cold frame takes held values.
@@ -312,7 +329,7 @@ struct InputPhase<'a> {
 }
 
 impl InputPhase<'_> {
-    fn get<T: Clone>(
+    fn get<T: Clone + PartialEq>(
         &self,
         slot: &mut Option<Box<PhaseBinding<T>>>,
         read: &Option<crate::element::InputRead<T>>,
@@ -345,7 +362,15 @@ impl InputPhase<'_> {
                         frozen: false,
                     })
                 });
-                PhaseBinding::evaluate(slot, &read.read, self.probe, self.marks, self.u, need::RESOLVE)
+                PhaseBinding::evaluate(
+                    slot,
+                    &read.read,
+                    self.probe,
+                    self.marks,
+                    self.u,
+                    need::RESOLVE,
+                    PartialEq::eq,
+                )
             }),
         }
         .unwrap_or_else(|| fixed.clone())
@@ -371,6 +396,7 @@ impl<T: Clone> PhaseBinding<T> {
         marks: &Marks,
         u: u32,
         phase: u8,
+        same: fn(&T, &T) -> bool,
     ) -> Option<T> {
         let b = slot.get_or_insert_with(|| {
             Box::new(Self {
@@ -389,6 +415,7 @@ impl<T: Clone> PhaseBinding<T> {
             return b.value.clone();
         }
         crate::component::count_binding();
+        let mut op = crate::profile::wire::binding_run(b.tracker.0.as_deref().copied());
         b.read = Rc::clone(read);
         // Catch inside the tracker so even a first read that panics transfers
         // its dependencies from the probe and can schedule its recovery.
@@ -397,6 +424,7 @@ impl<T: Clone> PhaseBinding<T> {
             .run(probe, marks, u, phase, || crate::engine::attempt(|| read()))
         {
             Ok(p) => {
+                op.unchanged(b.value.as_ref().is_some_and(|old| same(old, &p)));
                 b.value = Some(p);
                 b.failed = false;
             }
@@ -426,7 +454,8 @@ impl Tracker {
             let marks = Rc::clone(marks);
             let t = crate::reactive::detached(|| {
                 crate::reactive::RenderNode::new(move || {
-                    marks.try_with_mut(|m| m.push((u, need)));
+                    let cause = super::mark_cause();
+                    marks.try_with_mut(|m| m.push((u, need, cause)));
                     crate::component::frame_due();
                 })
             });
@@ -597,10 +626,15 @@ impl BoundRun {
     /// last gave and writes nothing if it has never given a value. It runs
     /// again when what it read before the panic changes. Outside a turn
     /// the panic goes on, the mount left out.
-    fn eval(&mut self, mark: &crate::reactive::Mark) -> bool {
+    fn eval(
+        &mut self,
+        mark: &crate::reactive::Mark,
+        boundary: Option<crate::profile::span::Boundary>,
+    ) -> (bool, Option<crate::profile::span::Boundary>) {
         let Some(mut m) = self.mounted.take() else {
-            return false;
+            return (false, None);
         };
+        let mut op = crate::profile::wire::binding_after(self.node.as_deref().copied(), boundary);
         m.prepare(mark);
         let node = &mut self.node;
         let ran = crate::engine::attempt(|| {
@@ -617,6 +651,7 @@ impl BoundRun {
         let changed = match ran {
             Ok(changed) => {
                 self.held = false;
+                op.unchanged(!changed);
                 changed
             }
             Err(failed) => {
@@ -626,7 +661,7 @@ impl BoundRun {
             }
         };
         self.mounted = Some(m);
-        changed
+        (changed, op.finish())
     }
 
     /// No longer bound: it reads nothing, waits on nothing and keeps no
@@ -691,7 +726,8 @@ impl Drop for Holding {
 pub(super) fn resolve_mark(marks: &Marks, u: u32) -> crate::reactive::Mark {
     let marks = Rc::clone(marks);
     Rc::new(move || {
-        marks.try_with_mut(|m| m.push((u, need::RESOLVE)));
+        let cause = super::mark_cause();
+        marks.try_with_mut(|m| m.push((u, need::RESOLVE, cause)));
         crate::component::frame_due();
     })
 }
@@ -764,7 +800,12 @@ impl StyleBinding {
         // runs; each mount keeps what it gave. Asked once per resolve, at
         // its first bound write.
         let mut frozen: Option<bool> = None;
+        let mut boundary = None;
         for (k, run) in self.runs.iter_mut().enumerate() {
+            // The next mounted write's own dispatch, evaluation and comparison
+            // begin where the last one ended. A skipped write, a rebind or
+            // the end of this node's loop breaks the chain.
+            let previous = boundary.take();
             match ops.get(k).and_then(crate::value::Op::bound) {
                 // Held: written from what it last gave, below.
                 Some(_) if held_at(k).is_some() => changed = true,
@@ -780,10 +821,18 @@ impl StyleBinding {
                     // holds a mount of its write's definition already.
                     let fresh = !(same_ops && run.mounted.is_some()) && run.bind(def);
                     if fresh || run.due() {
-                        if !ops.get(k).is_some_and(crate::value::Op::is_preset) {
+                        let preset = ops.get(k).is_some_and(crate::value::Op::is_preset);
+                        if !preset {
                             crate::component::count_binding();
                         }
-                        changed |= run.eval(&self.mark);
+                        let start = if same_ops && !fresh && !preset && held.is_empty() {
+                            previous
+                        } else {
+                            None
+                        };
+                        let (updated, end) = run.eval(&self.mark, start);
+                        changed |= updated;
+                        boundary = end;
                     }
                 }
                 // Past the writes, or of a write no longer bound.
@@ -847,13 +896,17 @@ impl StyleBinding {
                 crate::component::count_binding();
             }
             let node = **self.replay.get_or_insert_with(|| tracker(&self.mark));
+            let mut op = crate::profile::wire::binding_run(Some(node));
             let result =
                 crate::engine::attempt(|| node.track(|| crate::reactive::rendering("restyle", || replay(true))));
             if !node.has_deps() {
                 drop(self.replay.take());
             }
             match result {
-                Ok(out) => out,
+                Ok(out) => {
+                    op.unchanged(memo.as_ref().is_some_and(|(_, _, old)| old == &out));
+                    out
+                }
                 Err(failed) => {
                     crate::component::contain_binding(failed);
                     self.held_replay = true;
@@ -882,5 +935,30 @@ impl StyleBinding {
 /// Its memo holds the text as shown: a resolve that finds it unchanged
 /// shares it, copying nothing.
 pub(super) type TextBinding = Tracked<dyn Fn() -> Vec<crate::element::Span>, BoundText>;
+
+pub(super) fn same_bound_text(a: &BoundText, b: &BoundText) -> bool {
+    a.content == b.content
+        && match (&a.spans, &b.spans) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.len() == b.len()
+                    && a.iter().zip(b.iter()).all(|(a, b)| {
+                        a.range == b.range
+                            && a.style == b.style
+                            && match (a.bindings.ops(), b.bindings.ops()) {
+                                (None, None) => true,
+                                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                                _ => false,
+                            }
+                            && match (&a.node, &b.node) {
+                                (None, None) => true,
+                                (Some(a), Some(b)) => a.ptr_eq(b),
+                                _ => false,
+                            }
+                    })
+            }
+            _ => false,
+        }
+}
 
 pub(super) type DrawBinding = Tracked<dyn Fn() -> crate::chunk::Drawing, crate::chunk::Drawing>;

@@ -224,17 +224,23 @@ impl LayoutTree {
         self.structure = true;
         let id = self.new_id(&path, el);
         let ev = Evidence::of(el);
-        let u = self.alloc(Box::new(Extra::new(
-            id,
-            path.clone(),
-            ev,
-            inherit.clone(),
-            layer,
-            parent,
-        )));
+        let mut extra = Extra::new(id, path.clone(), ev, inherit.clone(), layer, parent);
+        let site = common.handlers.instance.map_or_else(
+            || self.extra(parent).map_or_default(|e| e.site),
+            crate::reactive::OwnerId::site,
+        );
+        extra.site = site;
+        let u = self.alloc(Box::new(extra));
         self.by_id.insert(id, (u, Ident { path: path.clone(), ev }));
         self.by_path.insert(path, u);
         let mut node = Node::new(BoxStyle::default(), None);
+        node.site = site;
+        let current = super::mark_cause();
+        node.mark_cause(if current == crate::profile::Cause::UNKNOWN {
+            crate::profile::Cause::mount(site)
+        } else {
+            current
+        });
         node.span_overlay = common.span.is_some();
         node.user = u;
         Some(node)
@@ -305,6 +311,13 @@ impl LayoutTree {
         }
         self.visits.resolved = self.visits.resolved.saturating_add(1);
         let mut ex = self.take_extra(u)?;
+        if ex.cause_pass == engine::attr::pass() {
+            node.mark_cause(ex.cause);
+        }
+        if !el.ptr_eq(&ex.element) {
+            node.mark_cause(common.range_cause);
+        }
+        let _site = crate::profile::wire::enter(ex.site, node.marked_cause());
         let mut tracker = std::mem::take(&mut ex.resolve);
         let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
         let policy = match &common.layer_read {
@@ -329,6 +342,7 @@ impl LayoutTree {
                                 &marks,
                                 u,
                                 need::RESOLVE,
+                                Rc::ptr_eq,
                             )
                         }),
                     }
@@ -1231,7 +1245,11 @@ impl LayoutTree {
                             .text_binding
                             .get_or_insert_with(|| Box::new(Tracked::new(&self.marks, u)));
                         crate::reactive::run_owned(n.kind.bound_owner, || {
-                            binding.get(f, || crate::element::BoundText::from_spans(f(), n.kind.bound_owner))
+                            binding.get_compared(
+                                f,
+                                &|| crate::element::BoundText::from_spans(f(), n.kind.bound_owner),
+                                super::binding::same_bound_text,
+                            )
                         })
                         .unwrap_or_default()
                     }
@@ -1540,7 +1558,7 @@ impl LayoutTree {
                     None => ex
                         .draw_binding
                         .get_or_insert_with(|| Box::new(Tracked::new(&self.marks, u)))
-                        .get(f, || f()),
+                        .get_compared(f, &|| f(), PartialEq::eq),
                 };
                 // A `make` whose first run panicked has drawn nothing yet.
                 (d.map_or(Pending::None, Pending::Drawn), None)
@@ -1588,7 +1606,8 @@ impl LayoutTree {
                             value: value.clone(),
                         }));
                     }
-                    self.marks.try_with_mut(|marks| marks.push((u, need::RESOLVE)));
+                    let cause = super::mark_cause();
+                    self.marks.try_with_mut(|marks| marks.push((u, need::RESOLVE, cause)));
                     crate::clock::request_frame();
                 }
                 annotations.marks.as_ref().and_then(|marks| {
@@ -1873,6 +1892,7 @@ impl LayoutTree {
                     &marks,
                     slot.unwrap_or(u),
                     need::PLACE,
+                    PartialEq::eq,
                 )
                 .unwrap_or(d.positioning),
                 None => {

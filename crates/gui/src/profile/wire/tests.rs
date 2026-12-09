@@ -59,6 +59,415 @@ fn scenario<E: IntoElement>(view: impl FnOnce() -> E + Clone + 'static) -> crate
     s
 }
 
+#[test]
+fn field_attr_warmed_recording_folds_without_allocating() {
+    use crate::layout::engine::attr;
+    let mut frame = Frame::default();
+    let mut record = || {
+        let cause = Cause::theme();
+        let pass = attr::begin(cause);
+        for id in 10..3_010 {
+            let _op = attr::open(Op::LayoutRun, Site::from_raw(id), cause, pass);
+        }
+        attr::take();
+        end_frame(&FrameEnd::default(), &mut frame);
+    };
+    record();
+    assert_eq!(crate::heap::allocations(record).1, 0);
+    assert_eq!(sum(&of(&frame, Op::LayoutRun)), 3_000);
+}
+
+#[test]
+fn field_attr_unwind_and_full_tally_conserve_layout_work() {
+    use crate::layout::engine::attr;
+    let cause = Cause::resize(2);
+    let pass = attr::begin(cause);
+    let count = 2_048;
+    let outcome = catch_unwind(|| {
+        let _parent = attr::open(Op::LayoutRun, Site::ROOT, cause, pass);
+        for i in 0..count {
+            let mut child = attr::open(Op::LayoutRun, Site::from_raw(i + 10), cause, pass);
+            child.unchanged(true);
+        }
+        panic!("the outer run unwound");
+    });
+    assert!(outcome.is_err());
+    attr::take();
+    let entries = of(&end(), Op::LayoutRun);
+    assert_eq!(sum(&entries), u64::from(count + 1));
+    assert_eq!(entries.iter().map(|e| e.unchanged).sum::<u32>(), count);
+}
+
+#[test]
+fn field_attr_clean_pass_cannot_spend_an_earlier_mark() {
+    use crate::layout::engine::attr;
+    let site = intern_site(Site::ROOT, "leaf");
+    let stale = Cause::mount(site);
+    let old = attr::begin(stale);
+    let current = Cause::resize(3);
+    attr::begin(current);
+    drop(attr::open(Op::LayoutRun, site, stale, old));
+    attr::take();
+    let entries = of(&end(), Op::LayoutRun);
+    assert_eq!(sum(&entries), 1);
+    assert_eq!(entries[0].key.why, current);
+}
+
+#[test]
+fn field_attr_ownerless_callback_is_charged_at_the_gate() {
+    end();
+    let route = input(crate::profile::InputKind::Key);
+    crate::engine::call_out(crate::engine::Site::Callback, || ()).unwrap();
+    drop(route);
+    assert_eq!(sum(&of(&end(), Op::Handler)), 1);
+}
+
+#[test]
+fn field_attr_binding_outcomes_belong_to_the_component() {
+    let tick = Signal::labeled("tick", 1_u32);
+    let mut s = scenario(move || {
+        once::component(move || {
+            div()
+                .width(move || crate::convert::u32_to_f32(tick.get()))
+                .child(crate::text_bound(move || {
+                    tick.get();
+                    String::from("fixed")
+                }))
+        })
+        .named("TwoBindings")
+    });
+    s.act("tick", || tick.set(2));
+    let report = s.frame("two runs").unwrap();
+    let ops = of(&report.record, Op::Binding);
+    assert_eq!(sum(&ops), 2);
+    assert_eq!(ops.iter().map(|e| e.unchanged).sum::<u32>(), 1);
+    for e in ops {
+        assert!(site_path(e.key.site).ends_with("TwoBindings"));
+        assert_eq!(label(e.key.why), Some("tick"));
+    }
+}
+
+#[test]
+fn shared_binding_boundaries_stop_at_clean_siblings() {
+    let ends = Signal::labeled("ends", 0_u32);
+    let middle = Signal::labeled("middle", 0_u32);
+    let mut s = scenario(move || {
+        div()
+            .width(move || crate::convert::u32_to_f32(ends.get()))
+            .height(move || crate::convert::u32_to_f32(middle.get()))
+            .opacity(move || if ends.get() == 0 { 0.5 } else { 1.0 })
+    });
+    for step in 1..=16 {
+        let adjacent = step % 2 == 0;
+        s.act("edit bindings", || {
+            ends.set(step);
+            if adjacent {
+                middle.set(step);
+            }
+        });
+        let frame = s.frame("resolve").unwrap();
+        assert_eq!(sum(&of(&frame.record, Op::Binding)), if adjacent { 3 } else { 2 });
+        assert_eq!(frame.record.shared_boundaries(), if adjacent { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn field_attr_seeded_layout_and_paint_conserve_the_edit() {
+    for broken in [false, true] {
+        FIELD.with(|f| f.drop_record_cause.set(broken));
+        seeded_edits(broken);
+    }
+    FIELD.with(|f| f.drop_record_cause.set(false));
+}
+
+#[test]
+fn nested_window_frame_preserves_outer_layout_counts() {
+    let inner = Rc::new(std::cell::RefCell::new(scenario(|| text("B"))));
+    inner.borrow_mut().settle().unwrap();
+    let draw = Signal::new(false);
+    let mut outer = scenario(move || {
+        let inner = Rc::clone(&inner);
+        div().width(move || {
+            if draw.get() {
+                // The independent cold tree computes the same width. Only the
+                // live binding can drive another live window's pipeline.
+                if !crate::engine::is_cold() {
+                    inner.borrow_mut().frame("B").unwrap();
+                }
+                80.0
+            } else {
+                40.0
+            }
+        })
+    });
+    outer.settle().unwrap();
+    outer.act("resize child", || draw.set(true));
+    let report = outer.frame("A").unwrap();
+    assert!(report.layout.misses > 0);
+    assert_eq!(sum(&of(&report.record, Op::LayoutRun)), report.layout.misses);
+}
+
+#[test]
+fn newly_visible_text_inherits_the_show_signals_cause() {
+    let visible = Signal::labeled("visible", false);
+    let mut s = scenario(move || crate::component::show(move || visible.get(), || text("now visible")));
+    s.settle().unwrap();
+    s.act("show", || visible.set(true));
+    let report = s.frame("show").unwrap();
+    let shapes = of(&report.record, Op::Shape);
+    assert!(report.shaped > 0);
+    assert_eq!(sum(&shapes), report.shaped);
+    for e in shapes {
+        assert_eq!(
+            (e.key.why.kind(), label(e.key.why)),
+            (CauseKind::Signal, Some("visible")),
+            "{e:?}"
+        );
+    }
+}
+
+#[test]
+fn nonreading_parent_inherits_the_changed_child_ranges_cause() {
+    let reveal = Signal::labeled("reveal", false);
+    let remove = Signal::labeled("remove", false);
+    let mut s = scenario(move || {
+        div()
+            .width(80.)
+            .background(crate::Color::WHITE)
+            .child(crate::component::show(
+                move || reveal.get() && !remove.get(),
+                || text("row"),
+            ))
+    });
+    s.settle().unwrap();
+    for (write, expected) in [(reveal, "reveal"), (remove, "remove")] {
+        s.act("change range", || write.set(true));
+        let report = s.frame("publish").unwrap();
+        assert!(report.layout.misses > 0);
+        for op in [Op::LayoutRun, Op::Record, Op::Shape] {
+            for entry in of(&report.record, op) {
+                assert_eq!(label(entry.key.why), Some(expected), "{op:?} {entry:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unchanged_sibling_range_does_not_take_the_changed_ranges_cause() {
+    let idle = Signal::labeled("idle", 0);
+    let reveal = Signal::labeled("reveal", false);
+    let mut s = scenario(move || {
+        div()
+            .background(crate::Color::WHITE)
+            .child(crate::component::show(move || idle.get() > 10, || text("hidden")))
+            .child(crate::component::show(move || reveal.get(), || text("row")))
+    });
+    s.settle().unwrap();
+    s.act("publish", || {
+        idle.set(1);
+        reveal.set(true);
+    });
+    let report = s.frame("publish").unwrap();
+    let entries = of(&report.record, Op::LayoutRun);
+    assert!(sum(&entries) > 0);
+    for entry in entries {
+        assert_eq!(label(entry.key.why), Some("reveal"), "{entry:?}");
+    }
+}
+
+#[test]
+fn repro_cl_record_cause_lost_when_an_input_lays_out_first() {
+    let width = Signal::labeled("edited width", 40.0_f32);
+    let mut s = scenario(move || {
+        div().child(
+            once::component(move || {
+                div()
+                    .width(move || width.get())
+                    .height(25.0)
+                    .background(crate::Color::WHITE)
+                    .child(crate::text_bound(move || width.get().to_string()))
+            })
+            .named("Resizable"),
+        )
+    });
+    s.settle().unwrap();
+    for (value, input) in [(70., false), (110., true)] {
+        s.act("width", || width.set(value));
+        if input {
+            s.send(crate::window::Input::PointerMoved { x: 190., y: 190. });
+        }
+        let report = s.frame("edit").unwrap();
+        let records = of(&report.record, Op::Record);
+        assert!(report.paint.recorded > 0);
+        assert_eq!(sum(&records), u64::try_from(report.paint.recorded).unwrap());
+        for e in records {
+            assert_eq!(label(e.key.why), Some("edited width"), "{e:?}");
+        }
+    }
+}
+
+#[test]
+fn outer_owner_wins_when_both_claims_share_a_component_site() {
+    let mut s = scenario(|| text("page"));
+    let mut held = None;
+    s.act("claim inner first", || {
+        held = Some(Scope::new().run(|| {
+            let nested = Scope::new().run(crate::profile::auto_page);
+            nested.name("inner");
+            (nested, crate::profile::auto_page())
+        }));
+    });
+    assert_eq!(s.frame("winner").unwrap().record.record.page, Page::NONE);
+    drop(held);
+}
+
+#[test]
+fn closing_current_windows_leaves_no_parked_slots() {
+    for id in 1..=32 {
+        window(id);
+        window_gone(id);
+        window(0);
+    }
+    FIELD.with(|f| assert_eq!(f.parked.borrow().len(), 0));
+}
+
+#[test]
+fn enabling_an_enabled_profile_keeps_the_page_claim() {
+    let mut s = scenario(|| text("page"));
+    let mut held = None;
+    s.act("claim", || {
+        let claim = crate::profile::auto_page();
+        claim.name("active");
+        held = Some(claim);
+        crate::profile::enable(true);
+    });
+    assert_ne!(s.frame("winner").unwrap().record.record.page, Page::NONE);
+    drop(held);
+}
+
+#[test]
+fn structural_edits_preserve_causes_across_inputs_windows_and_scopes() {
+    use crate::component::show;
+    for seed in 1..=16_u32 {
+        let mut random = seed;
+        let visible = Signal::labeled("visibility", false);
+        let idle = Signal::labeled("unchanged sibling", 0_u32);
+        let width = Signal::labeled("size", 45_u32);
+        let nested = Rc::new(Cell::new(false));
+        let inner = Rc::new(std::cell::RefCell::new(scenario(|| text("other window"))));
+        inner.borrow_mut().settle().unwrap();
+        let draw = Rc::clone(&nested);
+        let mut s = scenario(move || {
+            let draw = Rc::clone(&draw);
+            let inner = Rc::clone(&inner);
+            div()
+                .width(move || {
+                    let shown = seed % 2 == 0 && visible.get();
+                    if draw.get() && !crate::engine::is_cold() {
+                        inner.borrow_mut().frame("nested").unwrap();
+                    }
+                    crate::convert::u32_to_f32(width.get()) + if shown { 1. } else { 0. }
+                })
+                .background(crate::Color::WHITE)
+                .child(show(move || idle.get() > 100, || text("unused range")))
+                .child(show(
+                    move || visible.get(),
+                    move || crate::text_bound(move || width.get().to_string()),
+                ))
+        });
+        s.settle().unwrap();
+        let mut claims = None;
+        s.act("nested owners", || {
+            claims = Some(Scope::new().run(|| {
+                let inner = Scope::new().run(crate::profile::auto_page);
+                inner.name("nested");
+                let outer = crate::profile::auto_page();
+                outer.name("outer");
+                (outer, inner)
+            }));
+        });
+        let mut shown = false;
+        for step in 0..12 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            nested.set(random & 2 != 0);
+            let expected = if random & 0x10000 == 0 {
+                shown = !shown;
+                s.act("toggle", || {
+                    if random & 8 != 0 {
+                        idle.set(step + 1);
+                    }
+                    visible.set(shown);
+                });
+                "visibility"
+            } else {
+                s.act("resize", || width.set(50 + step));
+                "size"
+            };
+            if random & 4 != 0 {
+                s.send(crate::window::Input::PointerMoved { x: 190., y: 190. });
+            }
+            let report = s.frame("edit").unwrap();
+            for (op, count) in [
+                (Op::LayoutRun, report.layout.misses),
+                (Op::Shape, report.shaped),
+                (Op::Record, u64::try_from(report.paint.recorded).unwrap()),
+            ] {
+                let entries = of(&report.record, op);
+                assert_eq!(sum(&entries), count, "seed {seed} step {step} {op:?}");
+                for e in entries {
+                    assert_eq!(
+                        (e.key.why.kind(), label(e.key.why)),
+                        (CauseKind::Signal, Some(expected)),
+                        "seed {seed} step {step} {op:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                page_name(report.record.record.page),
+                Some(PageName::Named("outer")),
+                "seed {seed}"
+            );
+        }
+        drop(claims);
+    }
+}
+
+fn seeded_edits(broken: bool) {
+    let width = Signal::labeled("edited width", 40_u32);
+    let mut s = scenario(move || {
+        div().child(
+            once::component(move || {
+                div()
+                    .width(move || crate::convert::u32_to_f32(width.get()))
+                    .height(25.0)
+                    .background(crate::Color::WHITE)
+                    .child(crate::text_bound(move || width.get().to_string()))
+            })
+            .named("Resizable"),
+        )
+    });
+    for seed in 1_u32..=16 {
+        s.act("width", || {
+            width.set(60_u32.saturating_add(seed.wrapping_mul(2_654_435_761) % 150))
+        });
+        let report = s.frame("edit").unwrap();
+        assert!(report.layout.misses > 0 && report.paint.recorded > 0, "seed {seed}");
+        let mut explained = true;
+        for (op, count) in [
+            (Op::LayoutRun, report.layout.misses),
+            (Op::Shape, report.shaped),
+            (Op::Record, u64::try_from(report.paint.recorded).unwrap()),
+        ] {
+            let entries = of(&report.record, op);
+            assert_eq!(sum(&entries), count, "seed {seed}, {op:?}");
+            for e in entries {
+                explained &= label(e.key.why) == Some("edited width");
+            }
+        }
+        assert_eq!(explained, !broken, "seed {seed}");
+    }
+}
+
 // ── causes (§3.2) ────────────────────────────────────────────────────────
 
 #[test]

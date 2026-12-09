@@ -908,6 +908,7 @@ impl TextSystem {
             apart,
         };
         let hash = hash_of(text, &key);
+        let unchanged = crate::layout::engine::attr::shape(hash);
         let frame = self.frame;
         let found = self
             .shaped
@@ -927,7 +928,12 @@ impl TextSystem {
             content.push(OBJECT);
         }
         content.push_str(text);
+        // The op (ADR-0051 §3.3), charged where the layout or paint op
+        // that asked for it runs: unchanged when it shapes what was let go.
+        let mut op = crate::layout::engine::attr::open_here(crate::profile::Op::Shape);
+        op.unchanged(unchanged);
         let layout = self.shape(&content, &key);
+        drop(op);
         let boxes = layout.inline_boxes().map(|b| (b.id, b.index)).collect();
         self.shapes = self.shapes.saturating_add(1);
         self.shaped.insert(
@@ -3123,18 +3129,16 @@ impl TextSystem {
         }
     }
 
-    /// Forget every piece it shaped (a layout pool thread's, at a new pass:
-    /// the layout tree keeps the answers they gave).
-    pub(crate) fn forget_shaped(&mut self) {
-        // Its room too: a pool thread that shaped a big table once does
-        // not keep a table's worth of slots while idle.
-        self.shaped = Map::default();
-        self.cases = case::CaseCache::default();
-        // And where clamps kept their lines to: a worker never ends a
-        // frame, so nothing else would let these go.
-        self.fits = Map::default();
-        self.hidden_lines = Map::default();
+    /// Detach the worker's pass-local shapes and clamp caches, including
+    /// their capacity. The caller frees them after unlocking its idle slot.
+    pub(crate) fn forget_shaped(&mut self) -> impl Sized + use<> {
         self.frame = self.frame.saturating_add(1);
+        (
+            std::mem::take(&mut self.shaped),
+            std::mem::take(&mut self.cases),
+            std::mem::take(&mut self.fits),
+            std::mem::take(&mut self.hidden_lines),
+        )
     }
 
     /// Pieces of text held shaped.

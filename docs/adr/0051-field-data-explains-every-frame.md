@@ -152,7 +152,7 @@ no counting site charges it.
 ### 3.4 Spans and the per-frame tally
 
 The tally is a fixed table of 1,024 entries keyed `(site, phase, op, cause)`. Each entry holds `count`,
-`unchanged`, `self_ns`, `max_ns` and its first-touch order. It is allocated once and reset each frame through the
+`unchanged`, total and worst self time in native clock ticks, and its first-touch order. It is allocated once and reset each frame through the
 entries it touched.
 
 **When the tally fills**, a new key is folded, never lost. It folds first into `(<other>, phase, op, cause kind)`.
@@ -166,6 +166,11 @@ reserved for that. So every op charged is counted exactly once, and the frame's 
 
 - A span is a drop guard on a 64-deep stack.
 - Its self time is its time minus its timed children's (pprof flat versus cum).
+- D308 shares a clock read between a sibling's close and the next sibling's open when they are adjacent.
+- D317 reads `gui::clock::ticks()` for span and layout-worker timing. On macOS it reads Mach absolute time.
+  Other platforms read the monotonic frame clock in nanoseconds. When writing the frame, each completed entry's
+  sum and maximum are scaled to `self_ns` and `max_ns` with the process timebase, rounding down once per value.
+  Frame phase timestamps stay on `Instant`.
 - A panic unwinds it (class 1). Re-entry nests (class 2).
 - There is no sampler (D293).
 
@@ -178,9 +183,18 @@ reserved for that. So every op charged is counted exactly once, and the frame's 
 
 ### 3.6 Pages
 
-- **Automatic.** The outermost `Tabs` (primitives) or `Sidebar` (shadcn) in a window names the page by its active
-  panel's site, for example `App>Sidebar>AppDataPage`. A site is static by construction.
-- **Explicit.** `gui::profile::page(&'static str)` overrides the automatic page until `page_clear()`.
+- **Automatic (D315).** A `Tabs` (primitives) or `Sidebar` (shadcn) claims its window's automatic page with
+  `gui::profile::auto_page() -> AutoPage`. It sets the label with `AutoPage::name(&'static str)` or
+  `AutoPage::site(page_site())`, and the claim is released when the `AutoPage` is dropped.
+  - The live claim closest to the root wins, and the earliest claim breaks ties. A cleared outer claim means no
+    page; a nested claim never shows through.
+  - Tabs: the label is the selected value when it is a `&'static str`, else the active panel's site.
+  - Sidebar: the label is the active button's `named(..)`, else its site.
+  - Trigger text is never used. It is translated display text and may hold user content.
+- **Explicit.** `gui::profile::page(&'static str)` sets the window's explicit page. It wins over every claim until
+  `page_clear()`.
+- Pages are per window (issue 842). A steady frame reads one cell. A claim allocates only when it mounts, and a
+  name is interned once.
 - Records carry the page id. RUM opens one view per page visit.
 
 ### 3.7 Detectors
@@ -443,12 +457,17 @@ case:
 - a keystroke;
 - a 10k-row scroll;
 - an in-tree App Data case sized to the field shape: about 420 nodes, 250 layout runs, 50 shapes, 290 records and
-  610 timed ops. It prints that shape.
+  at least 919 timed ops with layout, text and paint attribution. It prints that shape.
 
-**Timing** is recorded per D114. A `span_cost` microbench reports ns per span pair and per tally touch on the
-reference Mac. Added time is `timed_ops × span_ns + tally_touches × touch_ns`, and it must be ≤ 50 µs on App Data.
-It is cross-checked by the bench run on and off (p50 and instructions). A breach is filed as an issue and triggers
-D293's revisit: sampled timing for fine ops.
+**Timing** is recorded per D114. The harness takes the minimum of five calibrations of 20,000 operations for each
+unit cost. Added nanoseconds equal standalone spans × span cost, plus shared sibling spans × sibling cost, plus
+counted-only touches × touch cost, plus published entries × conversion cost. Each span cost includes its two
+tally touches. The denominator for the added share is the median UI time with profiling off.
+
+D317 checks five fresh release processes with debuginfo on a quiet reference Mac. Rerun a process whose span
+cost exceeds 1.5 times the minimum. The minimum span cost must be ≤ 25 ns. Every App Data run must be ≤ 25 µs
+and ≤ 1.5% with at least 919 timed ops. The other cases retain the D300 limits above. A failure goes back to the
+architect before changing timing policy.
 
 ## 10. Accuracy fixes
 

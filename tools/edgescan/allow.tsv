@@ -118,7 +118,6 @@ crates/gui/src/layout/engine/sizing.rs	*	debt=2	pre-scan sites, issue 755
 crates/gui/src/layout/engine/typed.rs	*	debt=1	pre-scan sites, issue 755
 crates/gui/src/layout/frame.rs	*	debt=3	pre-scan sites, issue 755
 crates/gui/src/layout/lay.rs	*	debt=3	pre-scan sites, issue 755
-crates/gui/src/layout/leaf.rs	*	debt=1	pre-scan sites, issue 755
 crates/gui/src/list/columns.rs	*	debt=3	pre-scan sites, issue 755
 crates/gui/src/list/extent_tree.rs	*	debt=1	pre-scan sites, issue 755
 crates/gui/src/list/view.rs	*	debt=7	pre-scan sites, issue 755

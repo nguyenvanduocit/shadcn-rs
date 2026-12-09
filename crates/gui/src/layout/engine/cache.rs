@@ -187,8 +187,11 @@ type Probe = Answer<Size<f32>>;
 #[derive(Clone, Debug, Default)]
 pub struct NodeCache {
     mode: u8,
+    // An invalidated final answer stays available for outcome comparison only.
     layout: Option<(Key, Answer)>,
+    layout_valid: bool,
     sizes: Vec<(Key, Probe)>,
+    previous_sizes: Vec<(Key, Probe)>,
     /// Which of `sizes` were used since the replacing hand last passed them.
     used: u32,
     hand: usize,
@@ -684,6 +687,9 @@ fn width_key(width: AvailableSpace, exact: bool) -> u64 {
 
 impl NodeCache {
     pub(super) fn patch_candidate(&mut self, slot: usize, old: taffy::OofCandidate, new: taffy::OofCandidate) -> bool {
+        if !self.layout_valid {
+            return false;
+        }
         let Some(candidate) = self
             .layout
             .as_mut()
@@ -703,7 +709,9 @@ impl NodeCache {
         if super::overflow::SKIP_CACHE_PATCH.get() {
             return;
         }
-        if let Some((_, answer)) = self.layout.as_mut() {
+        if self.layout_valid
+            && let Some((_, answer)) = self.layout.as_mut()
+        {
             answer.output.scrollable_overflow_rect = rect;
         }
     }
@@ -729,7 +737,7 @@ impl NodeCache {
 
     /// Whether both the layout and size caches are empty.
     pub fn is_empty(&self) -> bool {
-        self.layout.is_none() && self.sizes.is_empty()
+        !self.layout_valid && self.sizes.is_empty()
     }
 
     /// Which clear the answers it gives date from.
@@ -775,8 +783,11 @@ impl NodeCache {
         self.passes = Passes::default();
         self.measures = [None, None];
         self.generation = self.generation.wrapping_add(1);
-        self.layout = None;
-        self.sizes.clear();
+        self.layout_valid = false;
+        if !self.sizes.is_empty() {
+            std::mem::swap(&mut self.previous_sizes, &mut self.sizes);
+            self.sizes.clear();
+        }
         self.used = 0;
         self.hand = 0;
         self.lost = false;
@@ -791,10 +802,13 @@ impl NodeCache {
     /// Every answer given since the last clear, when the cache still holds
     /// them all; the cache is left empty either way.
     pub fn take_check(&mut self) -> Option<Vec<Answer>> {
-        let complete = !self.lost && !self.is_empty();
+        if self.lost || self.is_empty() {
+            self.clear();
+            return None;
+        }
         let mut out: Vec<Answer> = self
             .sizes
-            .drain(..)
+            .iter()
             .map(|(_, a)| Answer {
                 input: a.input,
                 output: LayoutOutput::from_outer_size(a.output),
@@ -802,9 +816,36 @@ impl NodeCache {
                 free_height: a.free_height,
             })
             .collect();
-        out.extend(self.layout.take().map(|(_, a)| a));
+        if self.layout_valid {
+            out.extend(self.layout.take().map(|(_, a)| a));
+        }
         self.clear();
-        complete.then_some(out)
+        Some(out)
+    }
+
+    /// Restore the final answer from an abandoned verification for attribution
+    /// only. It cannot satisfy a subsequent layout request.
+    pub(super) fn unverified(&mut self, answer: Answer) {
+        if self.layout.is_none() && answer.input.run_mode == RunMode::PerformLayout {
+            self.layout = Some((Key::of(&answer.input), answer));
+        }
+    }
+
+    /// Compare a miss to the previous final layout or the matching size
+    /// probe. Retired answers never take part in cache lookup.
+    pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput, reads: Reads) -> bool {
+        match input.run_mode {
+            RunMode::PerformLayout => self.layout.as_ref().is_some_and(|(_, a)| a.output == *output),
+            RunMode::ComputeSize => {
+                let key = Key::of(input);
+                self.sizes
+                    .iter()
+                    .chain(&self.previous_sizes)
+                    .find(|(k, a)| mode_of(&a.input) == mode_of(input) && k.answers(&key, reads, a.free_height))
+                    .is_some_and(|(_, a)| a.output == output.size)
+            }
+            RunMode::PerformHiddenLayout => false,
+        }
     }
 
     /// Whether it holds a result for `input` (nothing marked used).
@@ -887,11 +928,12 @@ impl NodeCache {
         let key = Key::of(input);
         match input.run_mode {
             RunMode::PerformLayout => {
-                if self.layout.as_ref().is_some_and(|(k, _)| *k != key) {
+                if self.layout_valid && self.layout.as_ref().is_some_and(|(k, _)| *k != key) {
                     self.lost = true;
                 }
                 self.serial = self.serial.wrapping_add(1);
                 self.placed = true;
+                self.layout_valid = true;
                 self.layout = Some((
                     key,
                     Answer {
