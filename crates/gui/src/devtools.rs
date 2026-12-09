@@ -78,6 +78,13 @@ Measure
                              overlay flashes), with the area
   hangs                      every frame over 50 ms since the log started: when, its stages, why
   diff                       every node the last changing frame added, removed, moved or repainted
+  record SEL [--frames=N]    the node on each of the next N frames presented (default 60, at most
+                             480): frame, time since the first and the gap since the one before
+                             (a stutter is a long gap), a UI frame drawn since and its cost, its box
+                             as laid out and where the screen shows it, opacity, scale and turn.
+                             Live, the frames the window presents (no frame is forced); headless,
+                             N frames a 60 Hz refresh apart. Start it before an act (`record` from
+                             one client, `click` from another) or run it right after one.
   bench [N]                  (headless) draw N frames of the page as it is and time them (default 60)
   monkey [N] [--seed=S] [--budget=MS] [--verbose]
                              (headless) N random clicks, keys, typing, scrolls and waits (default 200),
@@ -107,6 +114,8 @@ Frames and time
   wait MS                    (headless) let MS milliseconds pass, timers and motion included
   rest                       (headless) run due timers and motion until the page is still
   size W H                   (headless) resize the window to W x H logical pixels
+  motion play|still          (headless) play transitions and animations over the clock (before the
+                             act whose motion `record` follows), or end each as it starts (the default)
 
   help                       this text
 ";
@@ -382,6 +391,9 @@ pub(crate) enum Done {
     Screenshot { path: PathBuf, overlay: bool },
     /// A command only a [`Session`] runs (time, size, bench).
     Headless(Vec<String>),
+    /// Sample the node `sel` names on each of the next `frames` frames
+    /// presented ([`sample`]).
+    Record { sel: String, frames: usize },
     /// It scrolled its node into view (what it says): run it again once
     /// the frame that shows it there is presented. Input lands by the
     /// frame on screen, the devtools' as the platform's.
@@ -675,7 +687,21 @@ fn execute_one(target: &mut dyn Target, log: &FrameLog, words: &[String]) -> Res
                 overlay: flags.iter().any(|(k, _)| *k == "overlay"),
             })
         }
-        "wait" | "rest" | "size" | "bench" | "monkey" => Ok(Done::Headless(words.to_vec())),
+        "record" => {
+            let (flags, rest) = flags(args);
+            let sel = rest.first().ok_or("record: needs a node (SEL)")?;
+            // The node must be there to start; later frames may lose it.
+            node_of(target.frame(), target.presented(), sel)?;
+            let frames = flag_num(&flags, "frames")?.unwrap_or(RECORD_FRAMES);
+            if frames == 0 || frames > RECORD_MOST {
+                return Err(format!("record: --frames is 1 to {RECORD_MOST}"));
+            }
+            Ok(Done::Record {
+                sel: (*sel).clone(),
+                frames,
+            })
+        }
+        "wait" | "rest" | "size" | "bench" | "monkey" | "motion" => Ok(Done::Headless(words.to_vec())),
         other => Err(format!("unknown command {other:?}; `help` lists them")),
     }
 }
@@ -1057,6 +1083,119 @@ fn moved_since(frame: &Frame, seen: Option<&Presented>, i: usize) -> bool {
         .hits
         .iter()
         .any(|h| h.target.key == key && h.rect == n.space(SIGHT))
+}
+
+/// How many frames `record` samples unless told.
+const RECORD_FRAMES: usize = 60;
+/// The most frames one `record` samples: a live window's answer must come
+/// within [`ANSWER_WITHIN`], eight seconds of them at 60 Hz.
+const RECORD_MOST: usize = 480;
+/// One display refresh at 60 Hz: how far apart a headless `record` draws.
+const REFRESH: Duration = Duration::from_nanos(16_666_667);
+
+/// One frame of `record`: the node `sel` names in `frame`, as it is laid out
+/// and as `seen`, the frame on screen, shows it (the compositor's motion
+/// added: what is on the glass), with what it paints at (opacity, scale,
+/// turn) when not plain.
+fn sample(frame: &Frame, seen: Option<&Presented>, sel: &str) -> String {
+    let Ok(i) = node_of(frame, seen, sel) else {
+        return "gone".to_owned();
+    };
+    let Some(n) = frame.node(i) else {
+        return "gone".to_owned();
+    };
+    let b = frame.window_rect(i, n.bounds(SIGHT));
+    let key = crate::compositor::NodeKey::of(n.id);
+    let (dx, dy) = seen
+        .and_then(|p| p.moved.iter().find(|(k, _)| *k == key).map(|(_, d)| *d))
+        .unwrap_or((0.0, 0.0));
+    let mut out = format!("box {b}  shown {:.1},{:.1}", b.x + dx, b.y + dy);
+    let l = &n.look;
+    if l.opacity < 1.0 {
+        out.push_str(&format!("  opacity {:.3}", l.opacity));
+    }
+    if !l.transform.is_identity() {
+        let (sx, sy) = l.transform.scales();
+        out.push_str(&format!("  scale {sx:.3}x{sy:.3}  rotate {:.1}", l.transform.rotate));
+    }
+    if l.invisible {
+        out.push_str("  invisible");
+    }
+    out
+}
+
+/// A `record` under way: the lines so far and where it is.
+struct Recording {
+    req: Request,
+    sel: String,
+    /// Frames still to sample.
+    left: usize,
+    lines: String,
+    /// The compositor frame last sampled, and when it was to be presented
+    /// (nanoseconds on the frame clock).
+    last: Option<(u64, u64)>,
+    /// The present time of the first frame sampled.
+    first_at: Option<u64>,
+    /// The UI frames logged when it last sampled.
+    ui_seen: u64,
+    /// When it began, on the UI clock: past [`ANSWER_WITHIN`] it answers
+    /// with what it has (a hidden window presents nothing).
+    since: Duration,
+}
+
+impl Recording {
+    /// Sample `seen` once if it is a frame not sampled yet; whether it is
+    /// done.
+    fn take(&mut self, frame: &Frame, seen: Option<&Presented>, log: &FrameLog) -> bool {
+        let Some(p) = seen else { return false };
+        if self.last.is_some_and(|(f, _)| f == p.frame) {
+            return false;
+        }
+        let first = *self.first_at.get_or_insert(p.present_at);
+        let at = ms_between(first, p.present_at);
+        let (gap, unseen) = match self.last {
+            Some((f, t)) => (
+                format!("  gap {:>6.2} ms", ms_between(t, p.present_at)),
+                p.frame.saturating_sub(f).saturating_sub(1),
+            ),
+            None => (String::new(), 0),
+        };
+        let unseen = if unseen > 0 {
+            format!(" (+{unseen} unseen)")
+        } else {
+            String::new()
+        };
+        // A UI frame drawn since the last sample: its number and its cost.
+        let ui = if log.seen > self.ui_seen {
+            self.ui_seen = log.seen;
+            log.frames.back().map_or(String::new(), |(_, r)| {
+                format!("  ui #{} {}", r.number, ms(r.timings.total()))
+            })
+        } else {
+            String::new()
+        };
+        self.lines.push_str(&format!(
+            "f{} +{at:>8.2} ms{gap}{unseen}{ui}  {}\n",
+            p.frame,
+            sample(frame, seen, &self.sel)
+        ));
+        self.last = Some((p.frame, p.present_at));
+        self.left = self.left.saturating_sub(1);
+        self.left == 0
+    }
+
+    fn answer(self, why: &str) {
+        drop(
+            self.req
+                .answer
+                .send(format!("record {}{why}\n{}", self.sel, self.lines)),
+        );
+    }
+}
+
+/// Milliseconds from `a` to `b`, nanoseconds on the frame clock.
+fn ms_between(a: u64, b: u64) -> f64 {
+    Duration::from_nanos(b.saturating_sub(a)).as_secs_f64() * 1000.0
 }
 
 /// The words a node shows or is named by: its text, an input's value and
@@ -2055,7 +2194,37 @@ impl Session {
                 ))
             }
             Done::Headless(words) => self.headless(&words),
+            Done::Record { sel, frames } => self.record(sel, frames),
         }
+    }
+
+    /// `record` headless: `frames` frames a display refresh apart, each
+    /// drawn and sampled as it is presented.
+    fn record(&mut self, sel: String, frames: usize) -> Result<String, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut rec = Recording {
+            req: Request {
+                line: String::new(),
+                answer: tx,
+            },
+            sel,
+            left: frames,
+            lines: String::new(),
+            last: None,
+            first_at: None,
+            ui_seen: self.log.seen,
+            since: Duration::ZERO,
+        };
+        for _ in 0..frames {
+            self.scenario.wait(REFRESH);
+            self.draw()?;
+            let target = showing(&mut self.scenario);
+            if rec.take(target.frame(), target.presented(), &self.log) {
+                break;
+            }
+        }
+        rec.answer("");
+        rx.recv().map_err(|e| e.to_string())
     }
 
     fn headless(&mut self, words: &[String]) -> Result<String, String> {
@@ -2090,6 +2259,17 @@ impl Session {
                 Ok(perf_of(&self.bench(n)?))
             }
             "monkey" => self.monkey(args),
+            "motion" => match arg(0)? {
+                "play" => {
+                    self.scenario.play_motion();
+                    Ok("motion plays over the clock: `wait` and `record` see it part way".to_owned())
+                }
+                "still" => {
+                    self.scenario.still_motion();
+                    self.draw().map(|r| format!("motion ends as it starts\n{r}"))
+                }
+                other => Err(format!("motion: play or still, not {other:?}")),
+            },
             other => Err(format!("unknown command {other:?}")),
         }
     }
@@ -2307,14 +2487,20 @@ fn save(pixmap: &crate::image::Pixels, path: &Path) -> Result<(), String> {
 // ── Attached ─────────────────────────────────────────────────────────────────
 
 /// The socket a live app listens on when `GUI_DEVTOOLS` is `1` (or set,
-/// with no path): one per process, in the temporary directory.
+/// with no path): one per process, in the temporary directory. On Unix it
+/// is a Unix socket; elsewhere it is a file holding the loopback address
+/// the app listens on and the token a client must send first (D282).
 #[must_use]
 pub fn socket_path() -> PathBuf {
     match std::env::var_os("GUI_DEVTOOLS") {
         Some(p) if !p.is_empty() && p != "1" => PathBuf::from(p),
-        _ => std::env::temp_dir().join(format!("gui-devtools-{}.sock", std::process::id())),
+        _ => std::env::temp_dir().join(format!("gui-devtools-{}.{SOCKET_EXT}", std::process::id())),
     }
 }
+
+/// What a socket file's name ends in: a Unix socket, or the file naming
+/// the loopback address and its token.
+const SOCKET_EXT: &str = if cfg!(unix) { "sock" } else { "addr" };
 
 /// How long a request waits for the window to answer (a frame it waits for
 /// is not drawn while the window is hidden).
@@ -2322,9 +2508,9 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
 /// The sockets of the apps listening now, newest first; a stale socket file
 /// (its app gone) is removed.
-#[cfg(unix)]
 #[must_use]
 pub fn listening() -> Vec<PathBuf> {
+    let ext = format!(".{SOCKET_EXT}");
     let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else {
         return Vec::new();
     };
@@ -2334,10 +2520,10 @@ pub fn listening() -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("gui-devtools-") && n.ends_with(".sock"))
+                .is_some_and(|n| n.starts_with("gui-devtools-") && n.ends_with(&ext))
         })
         .filter(|p| {
-            let alive = std::os::unix::net::UnixStream::connect(p).is_ok();
+            let alive = connect(p).is_ok();
             if !alive {
                 // Best effort: another process may have removed it first.
                 std::fs::remove_file(p).unwrap_or(());
@@ -2359,10 +2545,9 @@ pub fn listening() -> Vec<PathBuf> {
 
 /// Send `lines` to the app listening on `socket` and return what it answers,
 /// each command echoed as `> line` before its answer.
-#[cfg(unix)]
 pub fn request(socket: &Path, lines: &[String]) -> std::io::Result<String> {
     use std::io::{Read, Write};
-    let mut stream = std::os::unix::net::UnixStream::connect(socket)?;
+    let mut stream = connect(socket)?;
     stream.set_read_timeout(Some(
         ANSWER_WITHIN.saturating_mul(u32::try_from(lines.len()).unwrap_or(1).max(1)),
     ))?;
@@ -2373,6 +2558,36 @@ pub fn request(socket: &Path, lines: &[String]) -> std::io::Result<String> {
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     Ok(answer)
+}
+
+/// A connection to the app listening on `socket`.
+#[cfg(unix)]
+fn connect(socket: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(socket)
+}
+
+/// A connection to the app whose address and token `socket` holds, the
+/// token sent as its first line.
+#[cfg(not(unix))]
+fn connect(socket: &Path) -> std::io::Result<std::net::TcpStream> {
+    use std::io::Write;
+    let held = std::fs::read_to_string(socket)?;
+    let (addr, token) = held
+        .trim()
+        .split_once(' ')
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not a devtools address file"))?;
+    let addr: std::net::SocketAddr = addr
+        .parse()
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not a devtools address"))?;
+    if !addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a devtools address is on loopback only",
+        ));
+    }
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1))?;
+    writeln!(stream, "{token}")?;
+    Ok(stream)
 }
 
 /// One line from a client, and where its answer goes.
@@ -2386,7 +2601,6 @@ pub(crate) struct Request {
 /// thread for the life of the process.
 #[cfg(unix)]
 pub(crate) fn listen(path: &Path, to_ui: crate::mailbox::Sender<Request>) -> std::io::Result<()> {
-    use std::io::{BufRead, BufReader, Write};
     // A socket left by an earlier run with this path (an explicit one).
     if path.exists() {
         std::fs::remove_file(path)?;
@@ -2396,35 +2610,99 @@ pub(crate) fn listen(path: &Path, to_ui: crate::mailbox::Sender<Request>) -> std
         .name("gui-devtools".to_owned())
         .spawn(move || {
             for stream in listener.incoming().filter_map(Result::ok) {
-                let to_ui = to_ui.clone();
                 let Ok(reader) = stream.try_clone() else { continue };
-                let mut writer = stream;
-                for line in BufReader::new(reader).lines().map_while(Result::ok) {
-                    let line = line.trim().to_owned();
-                    if line.is_empty() || line.starts_with('#') {
-                        continue;
-                    }
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let answer = if to_ui
-                        .send(Request {
-                            line: line.clone(),
-                            answer: tx,
-                        })
-                        .is_ok()
-                    {
-                        rx.recv_timeout(ANSWER_WITHIN).unwrap_or_else(|_| {
-                            "error: the window did not answer (hidden or minimised windows draw no frames)".to_owned()
-                        })
-                    } else {
-                        "error: the app is gone".to_owned()
-                    };
-                    if writeln!(writer, "> {line}\n{answer}\n").is_err() {
-                        break;
-                    }
-                }
+                serve(std::io::BufReader::new(reader), stream, &to_ui);
             }
         })?;
     Ok(())
+}
+
+/// [`listen`] where there are no Unix sockets (D282): a TCP listener on
+/// loopback at a port the system picks, its address and a fresh token
+/// written to `path`. A client sends the token as its first line; one that
+/// does not is closed unanswered, so only a process that can read `path`
+/// (the user's temporary directory) drives the app.
+#[cfg(not(unix))]
+pub(crate) fn listen(path: &Path, to_ui: crate::mailbox::Sender<Request>) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    let token = token();
+    std::fs::write(path, format!("{} {token}\n", listener.local_addr()?))?;
+    std::thread::Builder::new()
+        .name("gui-devtools".to_owned())
+        .spawn(move || {
+            for stream in listener.incoming().filter_map(Result::ok) {
+                // A client that never sends its token holds no one up for long.
+                if stream.set_read_timeout(Some(ANSWER_WITHIN)).is_err() {
+                    continue;
+                }
+                let Ok(reader) = stream.try_clone() else { continue };
+                let mut reader = std::io::BufReader::new(reader);
+                let mut first = String::new();
+                if reader.read_line(&mut first).is_err() || !same(first.trim().as_bytes(), token.as_bytes()) {
+                    continue;
+                }
+                if stream.set_read_timeout(None).is_err() {
+                    continue;
+                }
+                serve(reader, stream, &to_ui);
+            }
+        })?;
+    Ok(())
+}
+
+/// A token no other process can guess: 128 bits of the process's hasher
+/// keys, which the standard library takes from the system. Not drawn from
+/// [`crate::random`], so it neither moves nor follows a replayed sequence.
+#[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_types,
+    reason = "a devtools secret is process entropy, outside the replayed random sequence"
+)]
+fn token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut words = [0_u64; 2];
+    for (i, w) in (0_u64..).zip(&mut words) {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(i);
+        *w = h.finish();
+    }
+    format!("{:016x}{:016x}", words[0], words[1])
+}
+
+/// Whether `a` and `b` are equal, in time that does not depend on where
+/// they first differ.
+#[cfg(not(unix))]
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Answer one client: each line it sends goes to the UI thread through
+/// `to_ui`, and the answer back, until it closes or the write fails.
+fn serve(reader: impl std::io::BufRead, mut writer: impl std::io::Write, to_ui: &crate::mailbox::Sender<Request>) {
+    for line in reader.lines().map_while(Result::ok) {
+        let line = line.trim().to_owned();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answer = if to_ui
+            .send(Request {
+                line: line.clone(),
+                answer: tx,
+            })
+            .is_ok()
+        {
+            rx.recv_timeout(ANSWER_WITHIN).unwrap_or_else(|_| {
+                "error: the window did not answer (hidden or minimised windows draw no frames)".to_owned()
+            })
+        } else {
+            "error: the app is gone".to_owned()
+        };
+        if writeln!(writer, "> {line}\n{answer}\n").is_err() {
+            break;
+        }
+    }
 }
 
 /// A request waiting for the next frame: what the command said, and where
@@ -2443,7 +2721,20 @@ pub(crate) struct Attached {
     /// after the commit they saw is presented ([`Done::Again`]). Shared
     /// with the timer that answers each past [`AGAIN_WAIT`].
     again: std::rc::Rc<std::cell::RefCell<Vec<Rerun>>>,
+    /// `record`s under way, sampled as frames are presented.
+    recording: Vec<Recording>,
 }
+
+/// How often a live `record` looks for a newly presented frame: under a
+/// 240 Hz display's refresh, so it sees each one. The UI loop wakes for it
+/// as for a timer's deadline ([`Attached::poll`]), not through a timer: a
+/// timer that runs asks for a frame, and a forced UI frame would change
+/// what is measured.
+pub(crate) const RECORD_POLL: Duration = Duration::from_millis(2);
+
+/// How long a live `record` waits for its frames before it answers with
+/// those it has: a second under what its client waits.
+const RECORD_WAIT: Duration = Duration::from_secs(9);
 
 /// A command that scrolled its node into view, waiting for a frame that
 /// shows it there to be presented.
@@ -2533,10 +2824,51 @@ impl Attached {
                     "error: {} runs only headless (a live window keeps its own time and size)",
                     w.first().map_or("", String::as_str)
                 ))),
+                Ok(Done::Record { sel, frames }) => self.recording.push(Recording {
+                    req,
+                    sel,
+                    left: frames,
+                    lines: String::new(),
+                    last: None,
+                    first_at: None,
+                    ui_seen: self.log.seen,
+                    since: now,
+                }),
                 Err(e) => drop(req.answer.send(format!("error: {e}"))),
             }
         }
+        self.sample(&*target, now);
         due
+    }
+
+    /// Whether a `record` is under way: the UI loop wakes again within
+    /// [`RECORD_POLL`] to sample it, with no frame asked.
+    pub(crate) fn poll(&self) -> bool {
+        !self.recording.is_empty()
+    }
+
+    /// Sample each `record` under way on the frame on screen, and answer
+    /// those done or out of time.
+    fn sample(&mut self, target: &dyn Target, now: Duration) {
+        if self.recording.is_empty() {
+            return;
+        }
+        let mut going = Vec::new();
+        for mut rec in std::mem::take(&mut self.recording) {
+            if rec.take(target.frame(), target.presented(), &self.log) {
+                rec.answer("");
+            } else if now.saturating_sub(rec.since) >= RECORD_WAIT {
+                let why = format!(
+                    " (only {} frames presented in {} s: the screen is still or hidden)",
+                    rec.lines.lines().count(),
+                    RECORD_WAIT.as_secs()
+                );
+                rec.answer(&why);
+            } else {
+                going.push(rec);
+            }
+        }
+        self.recording = going;
     }
 
     /// A timer on the UI clock that answers, [`AGAIN_WAIT`] after `since`,
@@ -2651,6 +2983,54 @@ mod tests {
         )
         .expect("a scenario");
         Session::new(scenario).expect("a session")
+    }
+
+    /// `record` follows a node the compositor moves: where the screen shows
+    /// it on each frame, a refresh apart, from the move's start to its end.
+    #[test]
+    fn record_samples_where_each_frame_shows_a_moving_node() {
+        let on = Signal::labeled("moved", false);
+        let scenario = Scenario::measuring(
+            move || {
+                div()
+                    .size(pct(100.0))
+                    .child(
+                        div()
+                            .named("slider")
+                            .size(40.0)
+                            .transition(Properties::TRANSFORM)
+                            .duration_ms(200.0)
+                            .translate_x(move || crate::style::Calc::px(if on.get() { 100.0 } else { 0.0 })),
+                    )
+                    .into_element()
+            },
+            320,
+            200,
+            1.0,
+        )
+        .expect("a scenario");
+        let mut s = Session::new(scenario).expect("a session");
+        s.run("motion play").expect("motion");
+        s.run("set moved true").expect("set");
+        let out = s.run("record #slider --frames=20").expect("record");
+        let lines: Vec<&str> = out.lines().skip(1).collect();
+        assert_eq!(lines.len(), 20, "{out}");
+        let xs: Vec<f32> = lines
+            .iter()
+            .map(|l| {
+                let shown = l.split("shown ").nth(1).expect("shown");
+                shown.split(',').next().and_then(|x| x.parse().ok()).expect("x")
+            })
+            .collect();
+        assert!(
+            xs.iter().any(|&x| x > 1.0 && x < 99.0),
+            "some frame shows it on its way: {out}"
+        );
+        assert!(xs.windows(2).all(|w| w[1] >= w[0]), "it only moves on: {out}");
+        assert!((xs[19] - 100.0).abs() < 0.5, "it ends where it was sent: {out}");
+        assert!(lines[1].contains("gap  16.67 ms"), "a refresh apart: {out}");
+        let err = s.run("record #slider --frames=0").expect_err("no frames");
+        assert!(err.contains("--frames is 1 to 480"), "{err}");
     }
 
     #[test]
@@ -3165,7 +3545,6 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         assert!(rx.try_recv().is_err(), "no error answers a command that ran");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_client_on_the_socket_is_answered_by_the_ui_thread() {
         let mut s = counter();
@@ -3173,7 +3552,7 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         let inbox = std::rc::Rc::clone(&attached.inbox);
         let to_ui =
             crate::engine::owned(|| crate::mailbox::mailbox(move |req: Request| inbox.borrow_mut().push_back(req)));
-        let path = std::env::temp_dir().join(format!("gui-devtools-test-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("gui-devtools-test-{}.{SOCKET_EXT}", std::process::id()));
         listen(&path, to_ui).expect("listening");
         let client = {
             let path = path.clone();
@@ -3190,6 +3569,33 @@ frame 2 at Ts took Tms (build Tms layout Tms paint Tms, most in layout): click (
         std::fs::remove_file(&path).expect("removed");
         assert!(answer.contains("> graph\nsignals "), "{answer}");
         assert!(answer.contains("error: wait runs only headless"), "{answer}");
+    }
+
+    /// Where a socket is a loopback port, a client without the token in its
+    /// address file reaches nothing: no command gets to the UI thread.
+    #[cfg(not(unix))]
+    #[test]
+    fn a_client_without_the_token_is_closed_unanswered() {
+        use std::io::{Read, Write};
+        let attached = Attached::default();
+        let inbox = std::rc::Rc::clone(&attached.inbox);
+        let to_ui =
+            crate::engine::owned(|| crate::mailbox::mailbox(move |req: Request| inbox.borrow_mut().push_back(req)));
+        let path = std::env::temp_dir().join(format!("gui-devtools-token-test-{}.addr", std::process::id()));
+        listen(&path, to_ui).expect("listening");
+        let held = std::fs::read_to_string(&path).expect("address file");
+        let (addr, token) = held.trim().split_once(' ').expect("address and token");
+        assert_eq!(token.len(), 32, "128 bits in hex: {held}");
+        let mut stream = std::net::TcpStream::connect(addr).expect("connected");
+        writeln!(stream, "not-the-token\ngraph").expect("sent");
+        stream.shutdown(std::net::Shutdown::Write).expect("shut");
+        stream.set_read_timeout(Some(ANSWER_WITHIN)).expect("timeout");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("closed");
+        crate::mailbox::deliver();
+        std::fs::remove_file(&path).expect("removed");
+        assert_eq!(answer, "", "a wrong token is answered with nothing");
+        assert!(attached.inbox.borrow().is_empty(), "no command reached the UI thread");
     }
 
     #[test]

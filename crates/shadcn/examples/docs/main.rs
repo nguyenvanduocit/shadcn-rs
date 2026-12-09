@@ -507,35 +507,26 @@ fn inspect(args: &[String]) -> Result<bool, String> {
 
 /// `--attach`: send commands to a running app; `Ok(false)` when one failed.
 fn attach(args: &[String]) -> Result<bool, String> {
-    #[cfg(unix)]
-    {
-        let socket = match args.iter().find_map(|a| a.strip_prefix("--socket=")) {
-            Some(path) => PathBuf::from(path),
-            None => gui::devtools::listening()
-                .into_iter()
-                .next()
-                .ok_or("no app is listening; start one with `docs --serve` (or GUI_DEVTOOLS=1)")?,
-        };
-        let words: Vec<String> = args.iter().filter(|a| !a.starts_with("--socket=")).cloned().collect();
-        let lines = if words.is_empty() || words.first().is_some_and(|w| w == "-e") {
-            commands(&words)?
-        } else {
-            // `--attach tree --depth=2`: the words are one command.
-            vec![words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")]
-        };
-        let answer = gui::devtools::request(&socket, &lines).map_err(|e| format!("{}: {e}", socket.display()))?;
-        print!("{answer}");
-        Ok(!answer.lines().any(|l| l.starts_with("error: ")))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = args;
-        Err("attaching needs a Unix socket; use --inspect".to_owned())
-    }
+    let socket = match args.iter().find_map(|a| a.strip_prefix("--socket=")) {
+        Some(path) => PathBuf::from(path),
+        None => gui::devtools::listening()
+            .into_iter()
+            .next()
+            .ok_or("no app is listening; start one with `docs --serve` (or GUI_DEVTOOLS=1)")?,
+    };
+    let words: Vec<String> = args.iter().filter(|a| !a.starts_with("--socket=")).cloned().collect();
+    let lines = if words.is_empty() || words.first().is_some_and(|w| w == "-e") {
+        commands(&words)?
+    } else {
+        // `--attach tree --depth=2`: the words are one command.
+        vec![words.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ")]
+    };
+    let answer = gui::devtools::request(&socket, &lines).map_err(|e| format!("{}: {e}", socket.display()))?;
+    print!("{answer}");
+    Ok(!answer.lines().any(|l| l.starts_with("error: ")))
 }
 
 /// A word quoted when it holds a space, so a command rebuilt from the shell's words splits back the same.
-#[cfg(unix)]
 fn quote(word: &str) -> String {
     if word.contains(char::is_whitespace) || word.is_empty() {
         format!("\"{}\"", word.replace('\\', "\\\\").replace('"', "\\\""))
