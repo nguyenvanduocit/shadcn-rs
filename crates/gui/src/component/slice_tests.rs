@@ -20,10 +20,11 @@ fn act(s: &mut Scenario, f: impl FnOnce()) {
     s.settle().expect("settled");
 }
 
-fn index_of(s: &Scenario, name: &str) -> Option<usize> {
+fn paint_position(s: &Scenario, name: &str) -> usize {
     s.last()
-        .entries()
-        .find_map(|(i, n)| (n.name == Some(name)).then_some(i))
+        .walk()
+        .position(|n| n.name == Some(name))
+        .expect("the named layer is in the frame")
 }
 
 #[cfg(debug_assertions)]
@@ -195,8 +196,8 @@ fn a_sleeping_layer_woken_after_another_opened_paints_above_it() {
     assert_eq!(s.open_layers().len(), 1);
     act(&mut s, || open.set(true));
     assert_eq!(s.open_layers().len(), 2);
-    let (sleeper, pop) = (index_of(&s, "sleeper"), index_of(&s, "popover"));
-    assert!(sleeper > pop, "woken last, it paints above: {sleeper:?} over {pop:?}");
+    let (sleeper, pop) = (paint_position(&s, "sleeper"), paint_position(&s, "popover"));
+    assert!(sleeper > pop, "woken last, it paints above: {sleeper} over {pop}");
     act(&mut s, || open.set(false));
     assert_eq!(s.open_layers().len(), 1, "asleep again, its entry goes");
     assert_eq!(list.get(), [1, 2]);
