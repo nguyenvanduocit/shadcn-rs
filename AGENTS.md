@@ -55,6 +55,12 @@ Process
 - Round caps are hard. The engineering-manager grants up to base+2; beyond that is the user's call. A class that
   repeats goes to the architect, not into another round. [guard hook]
 - Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`]
+- Test a thing the way peers test it: before writing tests, look up in [references](references/) how the
+  closest two or three peers test the same behaviour. OS and platform integration (windows, surfaces, resize,
+  displays, input devices) is proved by small property tests plus one live check that drives the real OS path
+  (for example rune's `live_resize_check`: real drag events, PASS/FAIL, nonzero exit, under a minute), not by
+  headless simulations of the OS. Seeded generators, referees and measure harnesses are for gui engine
+  contracts. The user running the app and seeing it work is evidence (D290). [review checklist]
 - Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
   at RELEASE, launched by the owner. Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
@@ -107,6 +113,8 @@ Measurement
     the change touches, and show it fails before writing the code.
   - **Independent referees.** A cold check or referee computes its answer independently of the live path
     and reads the real output. A deliberately broken variant shows that it catches the bug.
+  - **Test like peers (D290).** OS and platform integration is tested as peers test it: small property
+    tests plus one live check on the real OS path, not a headless simulation of the OS.
   - **A seeded generator per engine area.** Each engine area (structure and identity, presence, dispatch,
     layout, list window, reactive) has a generator that makes seeded random edits and a referee that judges
     every step against a cold rebuild. A task that changes an area extends its generator before it asks for
