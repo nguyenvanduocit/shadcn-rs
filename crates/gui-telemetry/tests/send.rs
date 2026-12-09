@@ -24,18 +24,24 @@ fn intake() -> (String, Arc<Mutex<String>>) {
             let mut reader = BufReader::new(stream.unwrap());
             let mut head = String::new();
             let mut length = 0;
+            let mut deflated = false;
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                     break;
                 }
-                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                let lower = line.to_ascii_lowercase();
+                if let Some(n) = lower.strip_prefix("content-length:") {
                     length = n.trim().parse().unwrap();
                 }
+                deflated |= lower.starts_with("content-encoding:") && lower.contains("deflate");
                 head.push_str(&line);
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
+            if deflated {
+                body = miniz_oxide::inflate::decompress_to_vec_zlib(&body).unwrap();
+            }
             let mut all = sink.lock().unwrap_or_else(PoisonError::into_inner);
             all.push_str(&head);
             all.push_str(&String::from_utf8_lossy(&body));
@@ -106,7 +112,7 @@ fn on_by_default_with_input() {
     let telemetry = Telemetry::start(config("http://127.0.0.1:1", "default"));
     assert_eq!(telemetry.state(), State::Active);
     let options = telemetry.attach(gui::RunOptions::default());
-    assert!(options.on_frame.is_some() && options.on_input.is_some() && options.field.is_some());
+    assert!(options.profile.is_some() && options.on_input.is_some() && options.field.is_some());
 }
 
 /// Recording input by default must not take the app's own input observer away.
@@ -147,7 +153,7 @@ fn nothing_reaches_the_intake_when_the_app_switches_it_off() {
     let telemetry = Telemetry::start(config(&url, "not-enabled").enabled(false));
     assert_eq!(telemetry.state(), State::Off);
     let options = telemetry.attach(gui::RunOptions::default());
-    assert!(options.on_frame.is_none() && options.on_input.is_none() && options.field.is_none());
+    assert!(options.profile.is_none() && options.on_input.is_none() && options.field.is_none());
     telemetry.event("opened", &[("page", "home")]);
     use_a_window(options);
     drop(telemetry);
@@ -163,23 +169,36 @@ fn enabled_without_a_token_does_nothing() {
     assert_eq!(telemetry.attach(gui::RunOptions::default()), gui::RunOptions::default());
 }
 
-/// No token is built into the crate: one comes from the app or the environment, so with neither it sends nothing.
+/// The shared client token is built in: with no token from the app or the environment, an app still sends.
 #[test]
-fn no_token_is_built_in() {
+fn the_shared_token_is_built_in() {
     let configured =
         std::env::var_os("GUI_TELEMETRY_CLIENT_TOKEN").is_some() || option_env!("GUI_TELEMETRY_CLIENT_TOKEN").is_some();
     if !configured {
-        let telemetry = Telemetry::start(Config::new(APP, folder("built-in")).enabled(true));
-        assert_eq!(telemetry.state(), State::NoToken);
+        // Nothing listens there: the state is all this looks at.
+        let config = Config::new(APP, folder("built-in"))
+            .endpoint("http://127.0.0.1:1")
+            .enabled(true);
+        assert_eq!(Telemetry::start(config).state(), State::Active);
     }
-    // Nor is a key or token written in any of its files: a Datadog key or client token is 32 hex digits.
+    // No other key or token is written in its files: a Datadog key or client token is 32 hex digits, and an API or
+    // application key must never be.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut files = vec![root.join("README.md"), root.join("Cargo.toml")];
-    for dir in ["src", "tests", "examples"] {
-        files.extend(std::fs::read_dir(root.join(dir)).unwrap().map(|e| e.unwrap().path()));
+    let mut dirs: Vec<PathBuf> = ["src", "tests", "examples"].iter().map(|d| root.join(d)).collect();
+    while let Some(dir) = dirs.pop() {
+        for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
     }
     for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace(gui_telemetry::SHARED_CLIENT_TOKEN, "");
         let mut run = 0;
         for c in text.chars() {
             run = if c.is_ascii_hexdigit() { run + 1 } else { 0 };
@@ -188,12 +207,49 @@ fn no_token_is_built_in() {
     }
 }
 
+/// An app with its own logs token and no RUM application of its own files RUM under the shared one, with the shared
+/// token: Datadog takes a RUM application's events only with that application's token.
+#[test]
+fn the_shared_rum_application_goes_with_the_shared_token() {
+    let configured = std::env::var_os("GUI_TELEMETRY_RUM_APPLICATION").is_some()
+        || option_env!("GUI_TELEMETRY_RUM_APPLICATION").is_some();
+    if configured {
+        return;
+    }
+    let (url, got) = intake();
+    let config = Config::new(APP, folder("shared-rum"))
+        .client_token("pubown")
+        .endpoint(&url)
+        .interval(Duration::from_millis(50))
+        .enabled(true);
+    let telemetry = Telemetry::start(config);
+    use_a_window(telemetry.attach(gui::RunOptions::default()));
+    drop(telemetry);
+    let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let rum = all
+        .lines()
+        .filter(|l| l.starts_with("POST /api/v2/rum"))
+        .collect::<Vec<_>>();
+    let logs = all
+        .lines()
+        .filter(|l| l.starts_with("POST /api/v2/logs"))
+        .collect::<Vec<_>>();
+    assert!(!rum.is_empty() && !logs.is_empty(), "{all}");
+    assert!(
+        rum.iter().all(|l| l.contains(gui_telemetry::SHARED_CLIENT_TOKEN)),
+        "{all}"
+    );
+    assert!(logs.iter().all(|l| l.contains("dd-api-key=pubown")), "{all}");
+    assert!(all.contains(gui_telemetry::SHARED_RUM_APPLICATION), "{all}");
+}
+
 /// Without a RUM application the logs go out, and no RUM event nor any input does.
 #[test]
 fn without_a_rum_application_only_logs_are_sent() {
     let (url, got) = intake();
     let config = Config::new(APP, folder("no-rum"))
         .client_token("pubtest")
+        .rum_application("")
         .endpoint(&url)
         .interval(Duration::from_millis(50))
         .enabled(true)
@@ -206,7 +262,7 @@ fn without_a_rum_application_only_logs_are_sent() {
     drop(telemetry);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(
-        all.contains("POST /api/v2/logs") && all.contains("\"kind\":\"frames\""),
+        all.contains("POST /api/v2/logs") && all.contains("\"kind\":\"window\""),
         "{all}"
     );
     assert!(!all.contains("/api/v2/rum"), "{all}");
@@ -226,7 +282,7 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
     let telemetry = Telemetry::start(config);
     assert_eq!(telemetry.state(), State::Active);
     let options = telemetry.attach(gui::RunOptions::default());
-    assert!(options.field.is_some() && options.on_frame.is_some());
+    assert!(options.field.is_some() && options.profile.is_some());
     let window = gui::offscreen(
         || || gui::div().width(10.).height(10.).into_element(),
         options,
@@ -239,7 +295,6 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
     let wanted = [
         "dd-api-key=pubtest",
         "\"message\":\"session start\"",
-        "\"kind\":\"frames\"",
         "\"incident.kind\":\"abort\"",
         "\"app.page\":\"home\"",
         "\"service\":\"my-app\"",
@@ -256,6 +311,11 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
     drop(window);
     drop(telemetry);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    // The window's frames went out as it closed: its profile and its records.
+    assert!(
+        all.contains("\"kind\":\"window\"") && all.contains("\"kind\":\"frames\""),
+        "{all}"
+    );
     // Once as a log and once as the RUM error.
     let aborts = all.matches("\"incident.kind\":\"abort\"").count();
     assert_eq!(aborts, 2, "sent once each: {all}");

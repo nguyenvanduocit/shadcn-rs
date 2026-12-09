@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::worker::base;
 
-/// The lines already sent, so a restart sends none twice.
+/// The lines already spooled (the spool sends them), so a restart sends none twice.
 const SENT_FILE: &str = "telemetry-sent.tsv";
 
 pub(crate) struct Incidents {
@@ -76,11 +76,6 @@ impl Incidents {
     pub(crate) fn sent(&mut self, key: String) {
         self.queued.remove(&key);
         self.sent.insert(key);
-    }
-
-    /// A queued log was given up on: it is offered again after a restart.
-    pub(crate) fn forget(&mut self, key: &str) {
-        self.queued.remove(key);
     }
 
     /// Best effort: a lost write only repeats logs after a restart.

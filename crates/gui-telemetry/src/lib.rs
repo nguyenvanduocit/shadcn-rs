@@ -1,4 +1,4 @@
-//! Telemetry for gui apps, sent to the Datadog whose client token it is given (none is built in).
+//! Telemetry for gui apps, sent to the toolkit's shared Datadog ([`SHARED_CLIENT_TOKEN`]) unless it is given another.
 //!
 //! It is on by default (D281): an app that runs through `shadcn::run` sends without a line of its own, and one that
 //! runs `gui::run` itself needs two; the README lists everything that is sent.
@@ -13,34 +13,55 @@
 //! ```
 //!
 //! An app opts out with [`Config::enabled`]`(false)`; `GUI_TELEMETRY=off` switches it off whatever the app asks, and a
-//! replay (`GUI_REPLAY`) never sends. Without a client token nothing is sent. When on, one worker thread (never the UI
-//! thread) posts to Datadog's logs intake: the session and its environment, frame timings summed over windows, the
-//! incidents the field recorder wrote (panics, hangs, faults, slow input, duplicate keys, aborts), and any
-//! [`Telemetry::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one session
-//! and view per run, slow frames as long tasks and incidents as errors, and what the user does, typed text included
-//! ([`Config::record_input`], on by default).
+//! replay (`GUI_REPLAY`) never sends. Without a client token of its own it sends with the shared one, to the shared
+//! RUM application ([`SHARED_RUM_APPLICATION`]): the field data that improves the toolkit.
 //!
-//! Nothing here panics, and a failed send is kept, bounded, for the next try.
+//! When on, the window's frames go to an engine record pool ([`gui::profile::pool`]) the UI thread fills without a
+//! lock or an allocation. One worker thread drains it when woken (at most 4 times an active second, never while
+//! idle) and folds every frame into 10 s windows: per window a `window` log (the profile of what ran, where and why,
+//! per-page spreads, the names the profile uses) and `frames` logs (every frame's record, within the volume share).
+//! It spools every log first, then posts it, deflated, to Datadog's logs intake: also the
+//! session, the incidents the field recorder wrote (panics, hangs, faults, slow input, duplicate keys, aborts) and
+//! any [`Telemetry::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one
+//! session and view per run, slow frames as long tasks and incidents as errors, and what the user does, typed text
+//! included ([`Config::record_input`], on by default). The README lists every field and the volume.
+//!
+//! Nothing here panics. What is not sent stays in the spool (`<directory>/spool`, at most 50 MB) for the next send or
+//! the next run, and every drop is counted and sent.
 
+mod encode;
 mod incidents;
+#[cfg(test)]
+mod measure;
 mod rum;
+mod spool;
+#[cfg(test)]
+mod testkit;
+mod volume;
+mod window;
 mod worker;
 
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use gui::inspect::FrameReport;
 use serde_json::Value;
 
-use crate::worker::{FrameSample, Message, Worker};
+use crate::worker::{Counters, Message, Worker};
+
+/// The Datadog client token every app built on the toolkit sends with when it has none of its own (D281): the field
+/// data of all of them lands in one place, to improve the toolkit. A client token can only send data in, so it being
+/// public is accepted.
+pub const SHARED_CLIENT_TOKEN: &str = "pub2cf2040362992964cc7b2e2efc783384";
+/// The RUM application (`gui-telemetry`, Datadog US1) sessions are filed under when the app gives none (D281).
+pub const SHARED_RUM_APPLICATION: &str = "f8804b77-c0df-4d7f-bd0a-81556b2be68e";
 
 /// The environment variable a Datadog **client token** (`pub…`) is read from at run time, unless the app gives one
-/// ([`Config::client_token`]). No token is built into the crate: without one nothing is sent.
+/// ([`Config::client_token`]). Without either, [`SHARED_CLIENT_TOKEN`].
 const TOKEN_VARIABLE: &str = "GUI_TELEMETRY_CLIENT_TOKEN";
 /// The environment variable the RUM application id is read from, unless the app gives one
 /// ([`Config::rum_application`]). Without one no RUM event is sent.
@@ -49,11 +70,11 @@ const RUM_APPLICATION_VARIABLE: &str = "GUI_TELEMETRY_RUM_APPLICATION";
 const RUM_TOKEN_VARIABLE: &str = "GUI_TELEMETRY_RUM_TOKEN";
 /// Datadog US1 intake for client tokens.
 const DATADOG_ENDPOINT: &str = "https://browser-intake-datadoghq.com/api/v2";
-const INTERVAL: Duration = Duration::from_secs(30);
-/// How often it sends while input is recorded: the end of a run loses at most this much.
-const INPUT_INTERVAL: Duration = Duration::from_secs(5);
-/// Most messages queued to the worker before new ones are dropped.
-const QUEUE: usize = 4096;
+/// The longest RUM events and app events wait before they are sent, while the app is active.
+const INTERVAL: Duration = Duration::from_secs(5);
+/// Most messages queued to the worker before new ones are dropped (and counted): inputs, events and closed windows;
+/// frames do not come this way.
+const QUEUE: usize = 1024;
 
 /// What to send, and where. Created on, input recording included: switching it off is the app author's choice.
 #[derive(Clone, Debug)]
@@ -97,16 +118,23 @@ impl Config {
     /// own: the field recorder keeps its reports there, so an incident that ended the process is sent on the next run.
     ///
     /// The Datadog client token and RUM application are read from `GUI_TELEMETRY_CLIENT_TOKEN`,
-    /// `GUI_TELEMETRY_RUM_APPLICATION` and `GUI_TELEMETRY_RUM_TOKEN` when set; the app's own setters win.
+    /// `GUI_TELEMETRY_RUM_APPLICATION` and `GUI_TELEMETRY_RUM_TOKEN` when set; the app's own setters win. With none of
+    /// them it is the shared [`SHARED_CLIENT_TOKEN`] and [`SHARED_RUM_APPLICATION`].
+    ///
+    /// The app's name, version and commit go on every log as Datadog tags: each is cut to 100 characters, the tag
+    /// limit.
     #[must_use]
-    pub fn new(app: gui::field::App, directory: impl Into<PathBuf>) -> Self {
+    pub fn new(mut app: gui::field::App, directory: impl Into<PathBuf>) -> Self {
+        app.name = tag(app.name);
+        app.version = tag(app.version);
+        app.commit = app.commit.map(tag);
         Self {
             app,
             directory: directory.into(),
             enabled: true,
             record_input: true,
-            token: variable(TOKEN_VARIABLE).unwrap_or_default(),
-            rum_application: variable(RUM_APPLICATION_VARIABLE),
+            token: variable(TOKEN_VARIABLE).unwrap_or_else(|| SHARED_CLIENT_TOKEN.to_owned()),
+            rum_application: variable(RUM_APPLICATION_VARIABLE).or_else(|| Some(SHARED_RUM_APPLICATION.to_owned())),
             rum_token: variable(RUM_TOKEN_VARIABLE),
             endpoint: DATADOG_ENDPOINT.to_owned(),
             interval: INTERVAL,
@@ -145,14 +173,15 @@ impl Config {
     }
 
     /// The Datadog client token (`pub…`) to send with. Client tokens can only send data in; never pass an API or
-    /// application key. Without a token nothing is sent ([`State::NoToken`]).
+    /// application key. An empty token sends nothing ([`State::NoToken`]).
     #[must_use]
     pub fn client_token(mut self, token: impl Into<String>) -> Self {
         self.token = token.into();
         self
     }
 
-    /// The RUM application sessions are filed under. Without one, logs are sent and RUM is not.
+    /// The RUM application sessions are filed under ([`SHARED_RUM_APPLICATION`] by default). `""` sends no RUM: logs
+    /// only.
     #[must_use]
     pub fn rum_application(mut self, id: impl Into<String>) -> Self {
         self.rum_application = Some(id.into()).filter(|id| !id.is_empty());
@@ -173,7 +202,8 @@ impl Config {
         self
     }
 
-    /// How often the worker sends.
+    /// The longest RUM events and app events wait before they are sent while the app is active (5 s by default).
+    /// Windows, the session and incidents go at once; nothing waits on a timer while the app is idle.
     #[must_use]
     pub fn interval(mut self, interval: Duration) -> Self {
         self.interval = interval.max(Duration::from_millis(10));
@@ -197,25 +227,43 @@ pub enum State {
     Failed,
 }
 
-#[derive(Debug)]
 struct Running {
     tx: SyncSender<Message>,
-    /// Messages lost to a full queue since the worker last looked.
-    dropped: Arc<AtomicU64>,
+    /// Drops and cuts, counted until a window log reports them.
+    counters: Arc<Counters>,
+    /// Times the worker woke.
+    wakes: Arc<AtomicU64>,
+    /// Wakes the worker while it waits on the window's record pool (D311); set once, by the first attach.
+    waker: OnceLock<gui::profile::FeedWaker>,
+}
+
+impl std::fmt::Debug for Running {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Running")
+    }
 }
 
 impl Running {
+    /// Queue `message` without waiting: the UI thread calls this. Lost to a full queue, it is counted.
     fn send(&self, message: Message) {
         if let Err(TrySendError::Full(_)) = self.tx.try_send(message) {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.counters.message_dropped();
+        }
+    }
+
+    /// Wake the worker if it waits on the record pool, so it serves what was queued now. Not for the UI thread's
+    /// inputs: the waker takes a lock (D311), and the frame an input causes wakes the pool's consumer anyway.
+    fn wake(&self) {
+        if let Some(waker) = self.waker.get() {
+            waker.wake();
         }
     }
 }
 
 /// A handle on the telemetry worker. Dropping it sends what is left and ends the worker.
 ///
-/// `gui::run` ends the process when the window closes, so nothing is dropped then: incidents are on disk and go out on
-/// the next run, while the timings of the last, unfinished window are lost.
+/// `gui::run` ends the process when the window closes, so nothing is dropped then: what was spooled goes out on the
+/// next run, incidents included, while the last window, still open, is lost (at most its 10 s).
 #[derive(Debug)]
 pub struct Telemetry {
     state: State,
@@ -244,6 +292,10 @@ impl Telemetry {
             State::Active
         };
         let mut config = config;
+        // The shared RUM application takes only the shared token, whatever token the app's logs go with.
+        if config.rum_application.as_deref() == Some(SHARED_RUM_APPLICATION) {
+            config.rum_token = Some(SHARED_CLIENT_TOKEN.to_owned());
+        }
         // Input goes out as RUM actions only: without a RUM application there is nowhere to send it.
         config.record_input &= config.rum_application.is_some();
         let mut this = Self {
@@ -259,14 +311,27 @@ impl Telemetry {
             return this;
         }
         let (tx, rx) = mpsc::sync_channel(QUEUE);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let worker = Worker::new(config, this.session.clone(), Arc::clone(&dropped));
+        let counters = Arc::new(Counters::default());
+        let wakes = Arc::new(AtomicU64::new(0));
+        let mono0_epoch_ms = mono0_epoch_ms();
+        let worker = Worker::new(
+            config,
+            this.session.clone(),
+            Arc::clone(&counters),
+            Arc::clone(&wakes),
+            mono0_epoch_ms,
+        );
         match std::thread::Builder::new()
             .name("gui telemetry".to_owned())
             .spawn(move || worker.run(&rx))
         {
             Ok(handle) => {
-                this.running = Some(Arc::new(Running { tx, dropped }));
+                this.running = Some(Arc::new(Running {
+                    tx,
+                    counters,
+                    wakes,
+                    waker: OnceLock::new(),
+                }));
                 this.worker = Some(handle);
             }
             Err(_) => this.state = State::Failed,
@@ -275,8 +340,12 @@ impl Telemetry {
     }
 
     /// `options` wired to this telemetry: the field recorder turned on (in this telemetry's directory, unless the app
-    /// already chose one or `GUI_FIELD` names one) and each frame's timings observed. Returned unchanged when telemetry is not active. An
-    /// observer the app set itself is still called.
+    /// already chose one or `GUI_FIELD` names one), the window's frame records sent to telemetry's pool
+    /// ([`gui::RunOptions::profile`], unless the app gave its own), and, when input is recorded, its inputs observed
+    /// (an input observer the app set is still called). Returned unchanged when telemetry is not active.
+    ///
+    /// Nothing is added to a frame on the UI thread but the engine's write into the pool: no observer, no lock, no
+    /// allocation (D300).
     #[must_use]
     pub fn attach(&self, mut options: gui::RunOptions) -> gui::RunOptions {
         let Some(running) = self.running.clone() else {
@@ -302,22 +371,20 @@ impl Telemetry {
                 {
                     app_alive.store(false, std::sync::atomic::Ordering::Relaxed);
                 }
-                running.send(Message::Input(epoch_millis(), Box::new(seen)));
+                running.send(Message::Input(epoch_millis(), seen));
             }));
         }
-        let app_observer = options.on_frame.take();
-        // The window drops an observer that panicked; this wrapper does the same for the app's, which it holds.
-        let app_alive = std::sync::atomic::AtomicBool::new(app_observer.is_some());
-        options.on_frame = Some(gui::FrameObserver::new(move |report: &FrameReport| {
-            if let Some(observer) = &app_observer
-                && app_alive.load(std::sync::atomic::Ordering::Relaxed)
-                && !observer.tell(report)
-            {
-                app_alive.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
-            running.send(Message::Frame(FrameSample::read(report)));
-        }));
+        if options.profile.is_none() {
+            options.profile = collect(&running);
+        }
         options
+    }
+
+    /// Times telemetry's thread woke, whichever side woke it: none while the app is idle (D300).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn wakes(&self) -> u64 {
+        self.running.as_ref().map_or(0, |r| r.wakes.load(Ordering::Relaxed))
     }
 
     /// Whether it runs.
@@ -341,6 +408,7 @@ impl Telemetry {
                 log.insert(format!("app.{key}"), Value::from(*value));
             }
             running.send(Message::Event(log));
+            running.wake();
         }
     }
 }
@@ -348,13 +416,41 @@ impl Telemetry {
 impl Drop for Telemetry {
     fn drop(&mut self) {
         if let Some(running) = self.running.take() {
-            // Blocking: the stop must not be lost to a full queue.
+            // X1: woken first, so a worker waiting on the pool drains a queue inputs filled; then the stop, blocking
+            // (it must not be lost to a full queue), and woken again, so a worker that went back to waiting sees it.
+            running.wake();
             drop(running.tx.send(Message::Stop));
+            running.wake();
         }
         if let Some(worker) = self.worker.take() {
             drop(worker.join());
         }
     }
+}
+
+/// A record pool for the window, its consumer the worker (D311): the sink to attach, or `None` when an earlier attach
+/// has the worker's one pool, or the worker is gone (the window then runs without records).
+fn collect(running: &Running) -> Option<gui::profile::Sink> {
+    let (sink, feed) = gui::profile::pool();
+    // Set before the feed is handed on: whatever is queued after this wakes the worker on it.
+    running.waker.set(feed.waker()).ok()?;
+    // Blocking: the pool must not be lost to a full queue.
+    running.tx.send(Message::Feed(feed)).ok()?;
+    Some(sink)
+}
+
+/// `text` cut to [`volume::TAG_CHARS`] characters (X8: a protected field cannot carry a log past the limit).
+fn tag(text: &'static str) -> &'static str {
+    text.char_indices()
+        .nth(volume::TAG_CHARS)
+        .and_then(|(end, _)| text.get(..end))
+        .unwrap_or(text)
+}
+
+/// The epoch ms at session-monotonic 0: when `gui::clock` started, which every record's `*_ns` counts from.
+fn mono0_epoch_ms() -> u64 {
+    let mono_ms = gui::clock::nanos(Instant::now()).checked_div(1_000_000).unwrap_or(0);
+    epoch_millis().saturating_sub(mono_ms)
 }
 
 /// Where an app's reports live when it names no folder (see [`Config::for_app`]).

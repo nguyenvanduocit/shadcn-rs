@@ -455,9 +455,10 @@ def event_key(event, rum: bool) -> tuple:
     if kind == "session":
         return ("log", dig(event, "session_id"), kind)
     if kind in ("window", "frames", "incident"):
+        # The names delta too: a window's names spill into `frames` logs with the same empty blob (X7).
         return ("log", dig(event, "session_id"), kind, dig(event, "window_index"), dig(event, "frame"),
                 dig(event, "incident.signature"), digest(dig(event, "blob")), digest(dig(event, "profile")),
-                dig(event, "date") if kind == "incident" else None)
+                digest(dig(event, "names")), dig(event, "date") if kind == "incident" else None)
     plain = {k: v for k, v in event.items() if k != "_dd_id"}
     return ("log", dig(event, "session_id"), kind, digest(plain))
 

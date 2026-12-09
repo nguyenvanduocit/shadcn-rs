@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Telemetry, on by default: an app sends session, frame timing, field incidents and input to Datadog."
+description = "Telemetry, on by default: an app sends its session, frame profiles and records, field incidents and input to Datadog."
 
 [lints]
 workspace = true
@@ -16,6 +16,8 @@ gui = { path = "../gui" }
 # Blocking HTTPS client (rustls) on the worker thread: no async runtime enters the graph.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 serde_json = "1"
+# zlib for the blobs and the request bodies (D295, D304): forbid(unsafe_code), already in the graph.
+miniz_oxide = "0.9"
 
 [dev-dependencies]
 gui = { path = "../gui", features = ["testing"] }

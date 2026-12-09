@@ -1376,6 +1376,7 @@ version = "0.1.0"
 dependencies = [
  "gui",
  "mimalloc",
+ "miniz_oxide 0.9.1",
  "serde_json",
  "ureq",
 ]

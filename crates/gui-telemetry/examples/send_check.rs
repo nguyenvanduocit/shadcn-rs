@@ -1,7 +1,6 @@
-//! Runs a short session with recorded input in an offscreen window, to check that it reaches Datadog. With
-//! `GUI_TELEMETRY_CLIENT_TOKEN` and `GUI_TELEMETRY_RUM_APPLICATION` set, run
-//! `cargo run -p gui-telemetry --example send_check`, then open RUM sessions of `service:gui-telemetry-check`.
-//! Without a token it prints `NoToken` and sends nothing.
+//! Runs a short session with recorded input in an offscreen window, to check that it reaches Datadog. Run
+//! `cargo run -p gui-telemetry --example send_check`, then open RUM sessions of `service:gui-telemetry-check`: it
+//! sends to the shared Datadog, or to the one in `GUI_TELEMETRY_CLIENT_TOKEN` and `GUI_TELEMETRY_RUM_APPLICATION`.
 
 use std::io::Write as _;
 use std::time::Duration;

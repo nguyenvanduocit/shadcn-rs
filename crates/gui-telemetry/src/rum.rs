@@ -16,8 +16,6 @@ pub(crate) const SOURCE: &str = "flutter";
 const KEEP_EVENTS: usize = 2000;
 /// Most characters of typing gathered into one action.
 const TYPED: usize = 500;
-/// A frame this slow is a long task.
-pub(crate) const LONG_TASK: Duration = Duration::from_millis(50);
 
 /// An id in the shape of a UUID v4.
 pub(crate) fn uuid() -> String {
@@ -37,6 +35,8 @@ pub(crate) fn uuid() -> String {
 pub(crate) struct Request {
     pub(crate) path: &'static str,
     pub(crate) content_type: &'static str,
+    /// The body's `Content-Encoding`, when it is encoded.
+    pub(crate) encoding: Option<&'static str>,
     pub(crate) body: Vec<u8>,
 }
 
@@ -211,6 +211,11 @@ impl Rum {
         }
     }
 
+    /// Whether typing is gathered and not ended yet.
+    pub(crate) fn typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
     fn end_typing(&mut self) {
         if let Some(typing) = self.typing.take() {
             let name = format!("type \"{}\"", typing.text);
@@ -256,6 +261,8 @@ impl Rum {
             let request = Request {
                 path: "rum",
                 content_type: "text/plain;charset=UTF-8",
+                // FIELD-SPIKE measured deflate on the logs intake only.
+                encoding: None,
                 body: body.into_bytes(),
             };
             if post(request) {
