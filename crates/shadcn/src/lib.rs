@@ -557,6 +557,7 @@ pub mod range_calendar;
 /// # scene.frame("example").expect("mount and draw");
 /// ```
 pub mod resizable;
+mod run;
 /// ```rust
 /// # use gui::prelude::*;
 /// # use shadcn::*;
@@ -817,6 +818,7 @@ pub use questionnaire::*;
 pub use radio_group::*;
 pub use range_calendar::*;
 pub use resizable::*;
+pub use run::{run, run_with, telemetry};
 pub use scroll_area::*;
 pub use select::*;
 pub use separator::*;

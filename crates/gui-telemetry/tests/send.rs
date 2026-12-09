@@ -100,18 +100,51 @@ fn use_a_window(options: gui::RunOptions) {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+/// D281: a config the app only names is on, input recording included.
 #[test]
-fn off_unless_enabled() {
-    let telemetry = Telemetry::start(config("http://127.0.0.1:1", "off"));
+fn on_by_default_with_input() {
+    let telemetry = Telemetry::start(config("http://127.0.0.1:1", "default"));
+    assert_eq!(telemetry.state(), State::Active);
+    let options = telemetry.attach(gui::RunOptions::default());
+    assert!(options.on_frame.is_some() && options.on_input.is_some() && options.field.is_some());
+}
+
+/// Recording input by default must not take the app's own input observer away.
+#[test]
+fn the_apps_input_observer_is_still_told() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let telemetry = Telemetry::start(config("http://127.0.0.1:1", "app-input"));
+    assert_eq!(telemetry.state(), State::Active);
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&seen);
+    let options = gui::RunOptions::default().on_input(Some(gui::observe::InputObserver::new(move |_| {
+        counted.fetch_add(1, Ordering::Relaxed);
+    })));
+    use_a_window(telemetry.attach(options));
+    assert!(seen.load(Ordering::Relaxed) > 0, "the app's observer was replaced");
+}
+
+/// The default folder is the app's own, under the per-user data folder.
+#[test]
+fn for_app_keeps_reports_in_the_apps_data_folder() {
+    // Not started: attaching would make the folder in the real data folder.
+    let directory = Config::for_app(APP).directory().to_path_buf();
+    assert!(directory.ends_with("my-app/telemetry"), "{}", directory.display());
+    assert!(directory.is_absolute(), "{}", directory.display());
+}
+
+#[test]
+fn off_when_the_app_switches_it_off() {
+    let telemetry = Telemetry::start(config("http://127.0.0.1:1", "off").enabled(false));
     assert_eq!(telemetry.state(), State::Off);
     assert_eq!(telemetry.attach(gui::RunOptions::default()), gui::RunOptions::default());
 }
 
-/// With a token, an intake and input recording asked for, but not enabled: no request at all.
+/// With a token, an intake and input recording, but switched off by the app: no request at all.
 #[test]
-fn nothing_reaches_the_intake_unless_the_app_enables_it() {
+fn nothing_reaches_the_intake_when_the_app_switches_it_off() {
     let (url, got) = intake();
-    let telemetry = Telemetry::start(config(&url, "not-enabled").record_input(true));
+    let telemetry = Telemetry::start(config(&url, "not-enabled").enabled(false));
     assert_eq!(telemetry.state(), State::Off);
     let options = telemetry.attach(gui::RunOptions::default());
     assert!(options.on_frame.is_none() && options.on_input.is_none() && options.field.is_none());

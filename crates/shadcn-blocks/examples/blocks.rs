@@ -13,7 +13,8 @@ static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let board = std::env::args().any(|arg| arg == "board");
-    gui::run(
+    shadcn::run(
+        gui::field::app!(),
         "Shadcn blocks",
         move || {
             move || {

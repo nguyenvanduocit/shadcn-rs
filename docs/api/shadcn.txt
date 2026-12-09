@@ -12036,6 +12036,8 @@ pub fn shadcn::range_calendar_heading<M>(impl gui::value::IntoValue<alloc::strin
 pub fn shadcn::required(&str, &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn shadcn::resizable::resizable_panel_group<M>(impl core::convert::Into<gui::component::Bind<alloc::vec::Vec<f64>>>, impl gui::value::IntoValue<primitives::splitter::SplitterOptions, M>, impl for<'s> core::ops::function::FnOnce(shadcn::ResizableCx<'s>) -> gui::element::Div + core::clone::Clone + 'static) -> gui::component::ComponentElement
 pub fn shadcn::resizable_panel_group<M>(impl core::convert::Into<gui::component::Bind<alloc::vec::Vec<f64>>>, impl gui::value::IntoValue<primitives::splitter::SplitterOptions, M>, impl for<'s> core::ops::function::FnOnce(shadcn::ResizableCx<'s>) -> gui::element::Div + core::clone::Clone + 'static) -> gui::component::ComponentElement
+pub fn shadcn::run<C>(gui::field::App, &str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions) -> never where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
+pub fn shadcn::run_with<C>(&str, impl core::ops::function::FnOnce() -> C + core::marker::Send + 'static, gui::app::RunOptions, gui_telemetry::Config) -> never where C: core::ops::function::FnOnce() -> gui::element::Element + core::clone::Clone + 'static
 pub fn shadcn::scroll_area() -> shadcn::ScrollAreaRoot
 pub fn shadcn::scroll_area::scroll_area() -> shadcn::ScrollAreaRoot
 pub fn shadcn::scroll_area::scroll_area_horizontal() -> shadcn::ScrollAreaRoot
@@ -14217,6 +14219,7 @@ pub use shadcn::resizable::ResizableOptions
 pub use shadcn::sonner::ToastId
 pub use shadcn::stepper::StepState
 pub use shadcn::tags_input::Delimiter
+pub use shadcn::telemetry
 pub use shadcn::toggle_group::Pressing
 pub use shadcn::visually_hidden
 shape enum shadcn::Scheme exhaustive

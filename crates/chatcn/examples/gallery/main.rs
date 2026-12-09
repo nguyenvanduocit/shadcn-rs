@@ -38,7 +38,8 @@ fn main() -> Result<(), ScenarioError> {
         let only: Vec<&String> = rest.collect();
         return shots(&PathBuf::from(dir), &only, dark);
     }
-    gui::run(
+    shadcn::run(
+        gui::field::app!(),
         "chatcn gallery",
         move || move || themed(dark, shell),
         RunOptions::default(),

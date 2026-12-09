@@ -14,6 +14,8 @@ workspace = true
 gui = { path = "../gui" }
 # Behaviour without look (ADR-0022, ADR-0025): each component draws itself and hands its parts to the primitive.
 primitives = { path = "../primitives" }
+# Telemetry is on by default for every app (D281): `shadcn::run` starts it.
+gui-telemetry = { path = "../gui-telemetry" }
 # The calendars' today: the day it is in the local time zone, as reka's
 # `today(getLocalTimeZone())`. The IANA database is bundled, so a zone names
 # the same days on every machine, as the browser's own ICU copy does.

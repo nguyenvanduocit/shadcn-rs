@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Opt-in telemetry: an app that enables it sends session, frame timing and field incidents to Datadog."
+description = "Telemetry, on by default: an app sends session, frame timing, field incidents and input to Datadog."
 
 [lints]
 workspace = true

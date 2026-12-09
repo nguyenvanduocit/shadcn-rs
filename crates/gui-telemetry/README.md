@@ -1,16 +1,25 @@
 # gui-telemetry
 
-Optional telemetry for gui apps. An app that does not depend on this crate, or does not enable it, sends nothing.
+Telemetry for gui apps, on by default (D281). An app that runs through `shadcn::run` has it with no code of its own:
+
+```rust
+shadcn::run(gui::field::app!(), "My app", setup, gui::RunOptions::default());
+```
+
+An app that runs `gui::run` itself starts it in two lines:
 
 ```rust
 use gui_telemetry::{Config, Telemetry};
 
-let telemetry = Telemetry::start(Config::new(gui::field::app!(), data_dir.join("telemetry")).enabled(user_agreed));
+let telemetry = Telemetry::start(Config::for_app(gui::field::app!()));
 let options = telemetry.attach(gui::RunOptions::default());
 gui::run("My app", setup, options);
 ```
 
-`GUI_TELEMETRY=off` switches it off whatever the app asks. A replay (`GUI_REPLAY`) never sends.
+`Config::for_app` keeps the field reports in the app's per-user data folder; `Config::new` takes another folder.
+
+To opt out, pass `Config::enabled(false)` (with `shadcn::run_with`), or `Config::record_input(false)` to keep the rest
+and drop input. `GUI_TELEMETRY=off` switches it off whatever the app asks. A replay (`GUI_REPLAY`) never sends.
 
 ## What is sent
 
@@ -29,17 +38,18 @@ and ask them where the law requires it.
 - RUM (a separate Datadog product, billed apart): one session and view per run, frames over 50 ms as long tasks,
   incidents as errors.
 
-Unless the app records input (below), typed text and input events are not sent. The screen is never sent. Window titles,
+Input, typed text included, goes out with RUM unless the app switches it off (below). The screen is never sent. Window titles,
 clipboard text and panic messages are never sent. Datadog sees the sender's IP address, as any server does.
 
 ## Recording input
 
-Off unless the app asks with `Config::record_input(true)`, on top of `enabled`. It then sends, **unmasked**, as RUM
-actions: each click with the components and text under it and its position, each drag with where it started and
-ended, each hover of half a second or more with how long it lasted, scrolls, and every key and committed text. Only password fields are left out: their typing appears as bullets. This is your users' content. Tell them and
-get their consent before you switch it on.
+On by default whenever a RUM application is set; `Config::record_input(false)` turns it off. It sends, **unmasked**,
+as RUM actions: each click with the components and text under it and its position, each drag with where it started
+and ended, each hover of half a second or more with how long it lasted, scrolls, and every key and committed text.
+Only password fields are left out: their typing appears as bullets. This is your users' content. Tell them, and get
+their consent where the law requires it, or switch it off.
 
-Enabling it turns on the [field recorder](../../docs/field.md), so reports are also kept in the folder.
+Telemetry turns on the [field recorder](../../docs/field.md), so reports are also kept in the folder.
 
 ## Limits
 

@@ -1,23 +1,24 @@
-//! Opt-in telemetry for gui apps, sent to the Datadog whose client token it is given (none is built in).
+//! Telemetry for gui apps, sent to the Datadog whose client token it is given (none is built in).
 //!
-//! An app that depends on this crate and enables it needs two lines; the README lists everything that is sent.
+//! It is on by default (D281): an app that runs through `shadcn::run` sends without a line of its own, and one that
+//! runs `gui::run` itself needs two; the README lists everything that is sent.
 //!
 //! ```no_run
 //! # fn setup() -> impl FnOnce() -> gui::Element + Clone + 'static { || gui::IntoElement::into_element(gui::div()) }
 //! use gui_telemetry::{Config, Telemetry};
 //!
-//! let telemetry = Telemetry::start(Config::new(gui::field::app!(), "app-data/telemetry").enabled(true));
+//! let telemetry = Telemetry::start(Config::for_app(gui::field::app!()));
 //! let options = telemetry.attach(gui::RunOptions::default());
 //! gui::run("My app", setup, options);
 //! ```
 //!
-//! Off unless the app enables it ([`Config::enabled`]); `GUI_TELEMETRY=off` switches it off whatever the app asks,
-//! and a replay (`GUI_REPLAY`) never sends. When on, one worker thread (never the UI thread) posts to Datadog's logs
-//! intake: the session and its environment, frame timings summed over windows, the incidents the field recorder
-//! wrote (panics, hangs, faults, slow input, duplicate keys, aborts), and any [`Telemetry::event`]. Given a RUM
-//! application ([`Config::rum_application`]) it also posts RUM events: one session and view per run, slow frames as
-//! long tasks and incidents as errors. An app that asks for [`Config::record_input`] sends what its user does too,
-//! typed text included.
+//! An app opts out with [`Config::enabled`]`(false)`; `GUI_TELEMETRY=off` switches it off whatever the app asks, and a
+//! replay (`GUI_REPLAY`) never sends. Without a client token nothing is sent. When on, one worker thread (never the UI
+//! thread) posts to Datadog's logs intake: the session and its environment, frame timings summed over windows, the
+//! incidents the field recorder wrote (panics, hangs, faults, slow input, duplicate keys, aborts), and any
+//! [`Telemetry::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one session
+//! and view per run, slow frames as long tasks and incidents as errors, and what the user does, typed text included
+//! ([`Config::record_input`], on by default).
 //!
 //! Nothing here panics, and a failed send is kept, bounded, for the next try.
 
@@ -54,7 +55,7 @@ const INPUT_INTERVAL: Duration = Duration::from_secs(5);
 /// Most messages queued to the worker before new ones are dropped.
 const QUEUE: usize = 4096;
 
-/// What to send, and where. Created off: switching it on is the app author's choice.
+/// What to send, and where. Created on, input recording included: switching it off is the app author's choice.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Config {
@@ -92,8 +93,8 @@ fn variable(name: &str) -> Option<String> {
 }
 
 impl Config {
-    /// Telemetry for the build `app`, switched off. `directory` is a writable folder of the app's own: the field
-    /// recorder keeps its reports there, so an incident that ended the process is sent on the next run.
+    /// Telemetry for the build `app`, switched on with input recorded. `directory` is a writable folder of the app's
+    /// own: the field recorder keeps its reports there, so an incident that ended the process is sent on the next run.
     ///
     /// The Datadog client token and RUM application are read from `GUI_TELEMETRY_CLIENT_TOKEN`,
     /// `GUI_TELEMETRY_RUM_APPLICATION` and `GUI_TELEMETRY_RUM_TOKEN` when set; the app's own setters win.
@@ -102,8 +103,8 @@ impl Config {
         Self {
             app,
             directory: directory.into(),
-            enabled: false,
-            record_input: false,
+            enabled: true,
+            record_input: true,
             token: variable(TOKEN_VARIABLE).unwrap_or_default(),
             rum_application: variable(RUM_APPLICATION_VARIABLE),
             rum_token: variable(RUM_TOKEN_VARIABLE),
@@ -112,7 +113,21 @@ impl Config {
         }
     }
 
-    /// Switch it on or off (an app's setting, or its user's consent).
+    /// [`Config::new`] with its reports in the per-user data folder of `app`: `<data>/<app name>/telemetry`, where
+    /// `<data>` is `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows and `$XDG_DATA_HOME` (or
+    /// `~/.local/share`) elsewhere; the system's temporary folder when none of those is set.
+    #[must_use]
+    pub fn for_app(app: gui::field::App) -> Self {
+        Self::new(app, data_directory(app.name))
+    }
+
+    /// The folder the field recorder keeps its reports in.
+    #[must_use]
+    pub fn directory(&self) -> &std::path::Path {
+        &self.directory
+    }
+
+    /// Switch it off or back on (an app's setting, or its user's choice). On by default.
     #[must_use]
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
@@ -120,8 +135,9 @@ impl Config {
     }
 
     /// Record what the user does: clicks, drags and hovers with the component and text under them, scrolls, and
-    /// **every key and typed text, unmasked** (only password fields are left out). Off by default, and apart from
-    /// [`Config::enabled`]: tell your users, and get their consent where the law requires it.
+    /// **every key and typed text, unmasked** (only password fields are left out). On by default, sent only with a RUM
+    /// application; `false` keeps the rest of telemetry and drops input. Tell your users, and get their consent where
+    /// the law requires it.
     #[must_use]
     pub fn record_input(mut self, on: bool) -> Self {
         self.record_input = on;
@@ -171,7 +187,7 @@ impl Config {
 pub enum State {
     /// The worker is running.
     Active,
-    /// The app did not enable it.
+    /// The app switched it off.
     Off,
     /// `GUI_TELEMETRY=off` (or `0`), or a replay, in the environment.
     OffByEnvironment,
@@ -227,14 +243,16 @@ impl Telemetry {
         } else {
             State::Active
         };
+        let mut config = config;
+        // Input goes out as RUM actions only: without a RUM application there is nowhere to send it.
+        config.record_input &= config.rum_application.is_some();
         let mut this = Self {
             state,
             session: rum::uuid(),
             directory: config.directory.clone(),
             app: config.app,
             running: None,
-            // Input goes out as RUM actions only: without a RUM application there is nowhere to send it.
-            record_input: config.record_input && config.rum_application.is_some(),
+            record_input: config.record_input,
             worker: None,
         };
         if state != State::Active {
@@ -257,25 +275,33 @@ impl Telemetry {
     }
 
     /// `options` wired to this telemetry: the field recorder turned on (in this telemetry's directory, unless the app
-    /// already chose one) and each frame's timings observed. Returned unchanged when telemetry is not active. An
+    /// already chose one or `GUI_FIELD` names one) and each frame's timings observed. Returned unchanged when telemetry is not active. An
     /// observer the app set itself is still called.
     #[must_use]
     pub fn attach(&self, mut options: gui::RunOptions) -> gui::RunOptions {
         let Some(running) = self.running.clone() else {
             return options;
         };
-        let field = options
-            .field
-            .take()
-            .unwrap_or_else(|| gui::field::FieldConfig::new(self.directory.clone(), self.app));
+        let field = options.field.take().unwrap_or_else(|| {
+            let directory = field_directory(std::env::var_os("GUI_FIELD"), &self.directory);
+            gui::field::FieldConfig::new(directory, self.app)
+        });
         // The recorder does not make its own folder; one that cannot be made is its error to report.
         drop(std::fs::create_dir_all(&field.directory));
         running.send(Message::Directory(field.directory.clone()));
         options.field = Some(field);
         if self.record_input {
             let running = Arc::clone(&running);
-            // A window has one input observer: this one takes the place of the app's.
+            let app_observer = options.on_input.take();
+            // A window has one input observer: this one also tells the app's, and drops it once it panicked.
+            let app_alive = std::sync::atomic::AtomicBool::new(app_observer.is_some());
             options.on_input = Some(gui::observe::InputObserver::new(move |seen| {
+                if let Some(observer) = &app_observer
+                    && app_alive.load(std::sync::atomic::Ordering::Relaxed)
+                    && !observer.tell(seen.clone())
+                {
+                    app_alive.store(false, std::sync::atomic::Ordering::Relaxed);
+                }
                 running.send(Message::Input(epoch_millis(), Box::new(seen)));
             }));
         }
@@ -331,6 +357,58 @@ impl Drop for Telemetry {
     }
 }
 
+/// Where an app's reports live when it names no folder (see [`Config::for_app`]).
+fn data_directory(name: &str) -> PathBuf {
+    let home = || {
+        std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+    };
+    let base = if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library").join("Application Support"))
+    } else if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home().map(|home| home.join(".local").join("share")))
+    };
+    base.unwrap_or_else(std::env::temp_dir)
+        .join(folder_name(name))
+        .join("telemetry")
+}
+
+/// `name` as one plain folder name: anything but ASCII letters, digits, `-`, `_` and `.` becomes `_`, so a separator,
+/// a drive or a root cannot leave the data folder, and a name of only dots (`..`) or none at all becomes `app`.
+fn folder_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.chars().all(|c| c == '.') {
+        "app".to_owned()
+    } else {
+        safe
+    }
+}
+
+/// Where the field recorder writes when the app chose no folder: the developer's `GUI_FIELD` when set, as `gui::run`
+/// does, else telemetry's own folder.
+fn field_directory(environment: Option<std::ffi::OsString>, own: &std::path::Path) -> PathBuf {
+    environment
+        .filter(|directory| !directory.is_empty())
+        .map_or_else(|| own.to_path_buf(), PathBuf::from)
+}
+
 fn epoch_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -350,4 +428,29 @@ fn random_id() -> String {
         hasher.finish()
     };
     format!("{:016x}{:016x}", word(1), word(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{field_directory, folder_name};
+
+    #[test]
+    fn a_folder_name_stays_one_plain_component() {
+        assert_eq!(folder_name("my-app"), "my-app");
+        assert_eq!(folder_name("/outside-data"), "_outside-data");
+        assert_eq!(folder_name("../../etc"), ".._.._etc");
+        assert_eq!(folder_name(r"C:\Windows"), "C__Windows");
+        assert_eq!(folder_name(".."), "app");
+        assert_eq!(folder_name(""), "app");
+    }
+
+    #[test]
+    fn gui_field_wins_over_telemetrys_folder() {
+        let own = Path::new("own");
+        assert_eq!(field_directory(Some("chosen".into()), own), PathBuf::from("chosen"));
+        assert_eq!(field_directory(Some("".into()), own), PathBuf::from("own"));
+        assert_eq!(field_directory(None, own), PathBuf::from("own"));
+    }
 }

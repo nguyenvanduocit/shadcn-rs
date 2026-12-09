@@ -13,7 +13,10 @@ What the user sees:
 
 - An app built on `gui` outside this repo turns on field recording with one call. When something goes wrong (a panic,
   a hang, a slow input, a frame that does not match its cold rebuild, an abort), the app keeps a **field report**: one
-  local text file. Nothing is sent anywhere. Typed text and other user content are redacted unless the app opts in.
+  local text file. The recorder itself sends nothing. Typed text and other user content are redacted unless the app
+  opts in. (D281, 2026-12-09, supersedes "nothing is sent" for apps: `gui-telemetry`, which `shadcn::run` starts by
+  default, sends these reports, frame timings and input to Datadog when a client token is set; an app opts out with
+  `Config::enabled(false)` or `GUI_TELEMETRY=off`.)
 - The report replays deterministically with the same app build: `GUI_REPLAY=<report> <app binary>` runs the app
   headless on the recorded input and says `reproduced <signature> at line N`, or `diverged at frame F` and why.
 - The replay becomes a regression test, a generator seed or a bench case through one option, and a minimizer shrinks
