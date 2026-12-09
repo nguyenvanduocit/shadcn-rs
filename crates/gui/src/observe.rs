@@ -22,8 +22,39 @@ use crate::layer::PointerButton;
 use crate::layout::{Content, Frame};
 use crate::window::Input;
 
-/// The least time between two reported scrolls.
-const SCROLL_EVERY: Duration = Duration::from_millis(500);
+pub use crate::compositor::present::Gesture as ScrollGesture;
+
+/// An input first shown by the enclosing record in [`crate::profile::Feed::presents`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PresentInput {
+    /// Nonzero input identity within the session and OS window.
+    pub input_seq: u32,
+    /// Arrival on the same session clock as the present's shown time.
+    pub arrival_ns: u64,
+}
+
+crate::engine::engine_local! {
+    /// The platform input currently being dispatched on this UI thread.
+    [Fresh] static ROUTED: std::cell::Cell<(u32, u64)> = std::cell::Cell::new((0, 0));
+}
+
+pub(crate) struct Routing((u32, u64));
+
+pub(crate) fn routing(seq: u32, at_ns: u64) -> Routing {
+    Routing(ROUTED.try_with_arena(|r| r.replace((seq, at_ns))).unwrap_or_default())
+}
+
+impl Drop for Routing {
+    fn drop(&mut self) {
+        ROUTED.try_with_arena(|r| r.set(self.0)).ok();
+    }
+}
+
+pub(crate) fn routed() -> (u32, u64) {
+    ROUTED.try_with_arena(std::cell::Cell::get).unwrap_or_default()
+}
+
 /// A pointer resting this long on one thing hovers it.
 const HOVER: Duration = Duration::from_millis(500);
 /// A press that moves farther than this (logical pixels) drags.
@@ -43,7 +74,7 @@ pub enum InputKind {
     Hover,
     /// Another button went down.
     SecondaryClick,
-    /// A scroll (at most two a second are reported).
+    /// A completed scroll gesture, or a wheel dispatched directly.
     Scroll,
     /// A key went down.
     Key,
@@ -55,6 +86,12 @@ pub enum InputKind {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct InputSeen {
+    /// Render thread's input sequence, zero when dispatched directly.
+    pub seq: u32,
+    /// Arrival time on the session clock, in nanoseconds.
+    pub at_ns: u64,
+    /// Completed scroll gesture, when reported by the compositor.
+    pub gesture: Option<ScrollGesture>,
     /// What happened.
     pub kind: InputKind,
     /// Where a click or hover landed, or a drag started, in logical window pixels.
@@ -140,7 +177,6 @@ struct Press {
 /// A window's observer and the gestures under way.
 pub(crate) struct Watch {
     observer: Option<InputObserver>,
-    scrolled: Option<Moment>,
     resting: Option<Resting>,
     press: Option<Press>,
 }
@@ -149,7 +185,6 @@ impl Watch {
     pub(crate) fn new(observer: Option<InputObserver>) -> Self {
         Self {
             observer,
-            scrolled: None,
             resting: None,
             press: None,
         }
@@ -161,14 +196,6 @@ impl Watch {
     }
 
     fn tell(&mut self, seen: InputSeen) {
-        // The devtools' wheel and the compositor's scrolls share one rate.
-        if seen.kind == InputKind::Scroll {
-            let now = now();
-            if self.scrolled.is_some_and(|at| now.saturating_sub(at) < SCROLL_EVERY) {
-                return;
-            }
-            self.scrolled = Some(now);
-        }
         if self.observer.as_ref().is_some_and(|o| !o.tell(seen)) {
             self.observer = None;
         }
@@ -182,9 +209,14 @@ impl Watch {
     }
 
     /// The compositor scrolled.
-    pub(crate) fn scrolled(&mut self) {
+    pub(crate) fn scrolled(&mut self, gesture: ScrollGesture) {
         if self.on() {
-            self.tell(InputSeen::new(InputKind::Scroll));
+            self.tell(InputSeen {
+                seq: gesture.first_input_seq,
+                at_ns: gesture.began_ns,
+                gesture: Some(gesture),
+                ..InputSeen::new(InputKind::Scroll)
+            });
         }
     }
 
@@ -223,7 +255,10 @@ impl Watch {
                 seen.key = Some(name.to_owned());
                 told.push(seen);
             }
-            Input::Wheel { .. } => told.push(InputSeen::new(InputKind::Scroll)),
+            Input::WheelAt { step, .. } if step.gesture.is_none() => told.push(InputSeen::new(InputKind::Scroll)),
+            Input::Wheel { .. } | Input::WheelAt { .. } if routed().0 == 0 => {
+                told.push(InputSeen::new(InputKind::Scroll))
+            }
             Input::Key(key) => told.push(typed(
                 frame,
                 InputKind::Key,
@@ -310,7 +345,11 @@ impl Watch {
 
 impl InputSeen {
     fn new(kind: InputKind) -> Self {
+        let (seq, at_ns) = routed();
         Self {
+            seq,
+            at_ns,
+            gesture: None,
             kind,
             at: None,
             to: None,
@@ -409,25 +448,23 @@ mod tests {
         (Watch::new(Some(observer)), told)
     }
 
-    /// Issue 624 (time goes through `gui::clock`): the scroll rate and a
-    /// drag's length are read on the engine's clock, so a scripted or
-    /// replayed run reports what it scripted, not the wall time it took.
+    /// Report each completed scroll and measure drag length on the engine clock.
     #[test]
     fn scrolls_and_drags_are_timed_by_the_engine_clock() {
         let (mut w, told) = watching();
         crate::clock::script_fresh(Duration::ZERO);
-        w.scrolled();
+        w.scrolled(Default::default());
         crate::clock::script(Duration::from_millis(400));
-        w.scrolled();
+        w.scrolled(Default::default());
         crate::clock::script(Duration::from_millis(900));
-        w.scrolled();
+        w.scrolled(Default::default());
         let scrolls = told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|s| s.kind == InputKind::Scroll)
             .count();
-        assert_eq!(scrolls, 2, "one scroll per 500 ms of the engine's clock");
+        assert_eq!(scrolls, 3, "one scroll per completed gesture");
         let frame = Frame::default();
         let seen = w.read(&frame, &Input::MouseDown { x: 0.0, y: 0.0 });
         assert!(seen.is_empty());

@@ -28,6 +28,7 @@ pub(crate) mod input_log;
 mod latch;
 pub(crate) mod motion;
 mod outbox;
+pub(crate) mod present;
 pub(crate) mod replay;
 pub(crate) mod resize;
 mod scroll;
@@ -220,6 +221,8 @@ gui_api! {
 /// compositor, scrolling a container itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Latched {
+    /// A physical gesture with no recipient yet. Re-hit-test its next step.
+    Empty,
     /// The UI, with the node the gesture's first event was over.
     Ui(Option<HitTarget>),
     /// A scroll container, the instance it is ([`ScrollNode::instance`]).
@@ -1872,7 +1875,7 @@ impl Compositor {
                     slot: s.slot,
                     owner: s.owner,
                 }),
-                Latched::Ui(_) => None,
+                Latched::Empty | Latched::Ui(_) => None,
             },
             |under| scroller(under).map(|s| s.key),
         );
@@ -2129,6 +2132,10 @@ impl Compositor {
     /// table and transforms both, while the timeline keeps that frame
     /// ([`RETAIN`]).
     pub fn wheel_input(&mut self, w: WheelInput) -> Wheeled {
+        self.wheel_with_boundary(w).0
+    }
+
+    fn wheel_with_boundary(&mut self, w: WheelInput) -> (Wheeled, latch::Boundary) {
         // Fingers down are an event whether or not anything takes them: they
         // end the gesture before, and stop what the compositor resamples or
         // flings of it, before they are routed (a touch with no movement, a
@@ -2147,17 +2154,39 @@ impl Compositor {
             {
                 let shown = self.scroll_stamp(instance, w.seen);
                 if self.scrolls.touch_glide(node, w.time, shown) {
-                    return Wheeled::Scrolled;
+                    return (
+                        Wheeled::Scrolled,
+                        latch::Boundary {
+                            began: w.time,
+                            open: true,
+                        },
+                    );
                 }
             }
-            return Wheeled::Nothing;
+            return (
+                Wheeled::Nothing,
+                latch::Boundary {
+                    began: w.time,
+                    open: true,
+                },
+            );
         }
         if w.precise && w.phase == WheelPhase::Began {
             self.latch.begin();
             self.scrolls.stop_gesture(w.time);
         }
         let Some((to, went)) = self.latched(w) else {
-            return Wheeled::Nothing;
+            return (
+                Wheeled::Nothing,
+                latch::Boundary {
+                    began: w.time,
+                    open: false,
+                },
+            );
+        };
+        let boundary = latch::Boundary {
+            began: went.began,
+            open: self.latch.holds().is_some(),
         };
         // A gesture begun ends what the compositor resampled or flung of
         // the one before (Chrome's scroll begin ends the scroll under way).
@@ -2167,12 +2196,13 @@ impl Compositor {
         let compositing = &self.scene.compositing;
         let scrollers = &compositing.scrollers;
         let target = match to {
+            Latched::Empty => return (Wheeled::Nothing, boundary),
             Latched::Ui(target) => {
                 let step = WheelStep {
                     gesture: Some(went.began),
                     ..w.step()
                 };
-                return Wheeled::Ui(target, step);
+                return (Wheeled::Ui(target, step), boundary);
             }
             Latched::Scroll(instance) => compositing
                 .scroller(instance)
@@ -2188,7 +2218,7 @@ impl Compositor {
         } else {
             target.is_some_and(|t| self.scrolls.scroll(scrollers, t, delta, w.time))
         };
-        if moved { Wheeled::Scrolled } else { Wheeled::Nothing }
+        (if moved { Wheeled::Scrolled } else { Wheeled::Nothing }, boundary)
     }
 
     fn scroll_stamp(&self, instance: u64, seen: Seen) -> Option<scroll::ScrollStamp> {
@@ -2204,7 +2234,12 @@ impl Compositor {
     /// delta as the event gave it): the one dispatch the live render
     /// thread, a scenario and a replay run, every outcome handled by each.
     pub fn dispatch_wheel(&mut self, w: WheelInput) -> Dispatched {
-        match self.wheel_input(w) {
+        self.dispatch_with_boundary(w).0
+    }
+
+    pub(crate) fn dispatch_with_boundary(&mut self, w: WheelInput) -> (Dispatched, latch::Boundary) {
+        let (result, boundary) = self.wheel_with_boundary(w);
+        let dispatched = match result {
             Wheeled::Ui(target, step) => Dispatched::Ui(crate::window::Input::WheelAt {
                 step,
                 dx: w.delta.0,
@@ -2213,7 +2248,8 @@ impl Compositor {
             }),
             Wheeled::Scrolled => Dispatched::Scrolled,
             Wheeled::Nothing => Dispatched::Nothing,
-        }
+        };
+        (dispatched, boundary)
     }
 
     /// What `w` goes to, in which gesture: what its gesture latched to
@@ -2240,18 +2276,19 @@ impl Compositor {
             })
             .copied()
             .filter(|to| match to {
-                Latched::Ui(None) => true,
+                Latched::Empty | Latched::Ui(None) => true,
                 Latched::Ui(Some(target)) => compositing.reaches(*target),
                 Latched::Scroll(instance) => compositing.scroller(*instance).is_some_and(|(_, s)| !s.below_modal),
             });
-        let (to, under) = match held {
+        let (to, under) = match held.filter(|to| !matches!(to, Latched::Empty)) {
             Some(to) => (Some(to), None),
             None => routed
                 .unwrap_or_else(|| self.route(w.point, w.delta, w.seen))
                 .map_or((None, None), |r| (r.to, r.under)),
         };
-        let went = self.latch.went(&step, under, to, held.is_some())?;
-        to.map(|to| (to, went))
+        let to = to.unwrap_or(Latched::Empty);
+        let went = self.latch.went(&step, under, Some(to), held.is_some())?;
+        Some((to, went))
     }
 
     /// What input stamped `seen` is routed in, all of its hit-test data

@@ -1721,6 +1721,55 @@ impl GpuRenderer {
         self.window.as_ref().map_or(0, |w| w.presents)
     }
 
+    /// The number of the frame drawn next (or being drawn): what its GPU
+    /// time comes back tagged with (ADR-0051 §4.3).
+    pub(crate) fn frame_number(&self) -> u64 {
+        self.frame
+    }
+
+    /// Whether the frame just ended was timed: its GPU time comes back
+    /// later, tagged with its number ([`Self::take_gpu_times`]).
+    pub(crate) fn timed(&self, frame: u64) -> bool {
+        self.data.timing.as_ref().and_then(|t| t.sealed()) == Some(frame)
+    }
+
+    /// Hand each frame's GPU time read back since the last call to `f`,
+    /// with the frame's number (first stamp to last, every pass).
+    pub(crate) fn take_gpu_times(&mut self, f: &mut dyn FnMut(u64, std::time::Duration)) {
+        if let Some(t) = self.data.timing.as_mut() {
+            t.take_came(f);
+        }
+    }
+
+    /// With no frame to draw, bring the GPU times still out back: read what
+    /// is mapped, and resolve and map what the GPU finished (a frame's own
+    /// commands resolve the last frame's set; with no next frame, this
+    /// does). Never waits on the GPU. Whether times are still out.
+    pub(crate) fn settle_gpu_times(&mut self) -> bool {
+        if self.lost() {
+            return false;
+        }
+        let Some(t) = self.data.timing.as_mut() else {
+            return false;
+        };
+        t.read(&self.device);
+        if !t.awaiting() {
+            return false;
+        }
+        if !t.ready_to_resolve() {
+            return true;
+        }
+        let mut encoder = foreign(|| {
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gui timing settle"),
+            })
+        });
+        t.finish(&mut encoder, None);
+        foreign(|| self.queue.submit([encoder.finish()]));
+        t.after_submit(&self.queue);
+        true
+    }
+
     /// Take the window's next frame texture now, waiting for the display
     /// if it has none free (ADR-0015: the render thread's vsync); how long
     /// it waited, or `None` with no window or no texture. It is presented

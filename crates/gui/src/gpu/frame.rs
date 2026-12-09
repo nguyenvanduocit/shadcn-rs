@@ -2176,7 +2176,7 @@ impl GpuRenderer {
         // The damage's list goes back for the next frame's.
         self.work.rects = rects;
         if !(passes.is_empty() && self.masks.is_empty()) {
-            self.submit(&passes, None);
+            self.submit(&passes, None, Some(self.frame));
         }
         let mut work = std::mem::take(&mut self.work);
         work.recycle(&mut passes);
@@ -2258,7 +2258,7 @@ impl GpuRenderer {
     /// last frame in its corner over it.
     /// Copy the canvas onto the window's frame, over an overlay gone.
     pub(super) fn blit(&mut self) {
-        self.submit(&[self.blit_pass()], None);
+        self.submit(&[self.blit_pass()], None, Some(self.frame));
     }
 
     fn blit_pass(&self) -> PassPlan {
@@ -2321,7 +2321,7 @@ impl GpuRenderer {
             clear: None,
             parts: vec![(None, ops)],
         });
-        self.submit(&passes, None);
+        self.submit(&passes, None, Some(self.frame));
         self.overlaid.0 = true;
     }
 
@@ -2478,7 +2478,7 @@ impl GpuRenderer {
                 clear: Some(clear_color(scene.background)),
                 parts: vec![(None, ops)],
             });
-            self.submit(&passes, Some(&target));
+            self.submit(&passes, Some(&target), None);
             let row = usize::try_from(w.saturating_mul(4)).ok()?;
             let start = usize::try_from(top).ok()?.saturating_mul(row);
             let len = usize::try_from(rows).ok()?.saturating_mul(row);
@@ -3259,7 +3259,7 @@ impl GpuRenderer {
 
     /// Upload what changed and draw `passes` (into `external` where they say).
     #[expect(clippy::too_many_lines, reason = "a frame's uploads and passes, in order")]
-    fn submit(&mut self, passes: &[PassPlan], external: Option<&wgpu::Texture>) {
+    fn submit(&mut self, passes: &[PassPlan], external: Option<&wgpu::Texture>, frame: Option<u64>) {
         let (device, queue) = (&self.device, &self.queue);
         let (mut bytes, bases) = self.tables.upload(&mut self.props, device, queue, self.slots.len());
         bytes = bytes
@@ -3412,7 +3412,7 @@ impl GpuRenderer {
                 self.encode_pass(&mut encoder, &targets, pass, pass_offset(i), stamp, None);
             }
         }
-        self.data.finish(&mut encoder);
+        self.data.finish(&mut encoder, frame);
         let uploads = self.data.store.take_uploads();
         super::foreign(|| self.queue.submit(uploads.into_iter().chain([encoder.finish()])));
         self.data.after_submit(&self.queue);
@@ -3881,6 +3881,7 @@ impl GpuRenderer {
                     parts: vec![(None, ops)],
                 }],
                 Some(&target),
+                None,
             );
             gpu.banded_ok = banded;
             gpu.read_back(&target, (64, 64)).map(|p| p.data().to_vec())

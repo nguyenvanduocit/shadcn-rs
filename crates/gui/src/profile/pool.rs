@@ -29,6 +29,8 @@ use super::record::{
 };
 use super::site::{Name, Names, PageName, Pages, Sites};
 use super::tally::Entry;
+use crate::compositor::present::{PresentFeed, PresentSink, PresentVisitor, present_channel};
+use crate::observe::PresentInput;
 
 /// The blocks a pool holds (§4: 64 × 8 KB).
 pub(crate) const POOL_BLOCKS: usize = 64;
@@ -160,6 +162,9 @@ pub(crate) struct Out {
     free: Receiver<Buf>,
     filled: SyncSender<Buf>,
     names: Sender<NameDelta>,
+    /// The present records' side, for the render thread of the window
+    /// this UI thread draws ([`crate::compositor::present::serve`]).
+    presents: Option<PresentSink>,
     shared: Arc<Shared>,
     /// The frame time of the last wake; `None` before the first.
     woke_at: Option<u64>,
@@ -168,7 +173,8 @@ pub(crate) struct Out {
 
 impl Drop for Out {
     fn drop(&mut self) {
-        self.shared.closed.store(true, Ordering::Release);
+        drop(self.presents.take());
+        self.shared.closed.store(true, Ordering::SeqCst);
         self.shared.woken.store(false, Ordering::Release);
         self.shared.wake();
     }
@@ -309,7 +315,12 @@ impl Sink {
     /// or on another thread, does nothing.
     pub fn attach(self) {
         let out = self.0.lock().ok().and_then(|mut o| o.take());
-        if let Some(out) = out {
+        if let Some(mut out) = out {
+            // The render thread of the window this thread draws writes its
+            // present records into the same pool (§4.3).
+            if let Some(sink) = out.presents.take() {
+                crate::compositor::present::attach(sink);
+            }
             super::wire::attach(out);
         }
     }
@@ -321,6 +332,7 @@ pub struct Feed {
     filled: Receiver<Buf>,
     free: SyncSender<Buf>,
     names: Receiver<NameDelta>,
+    presents: PresentFeed,
     shared: Arc<Shared>,
 }
 
@@ -344,10 +356,17 @@ pub fn pool() -> (Sink, Feed) {
         drop(free_tx.try_send(vec![0u8; BLOCK_BYTES].into_boxed_slice()));
     }
     let shared = Arc::new(Shared::default());
+    let waker = Arc::clone(&shared);
+    let (presents_tx, presents_rx) = present_channel(Arc::new(move |closing| {
+        if !closing || waker.closed.load(Ordering::SeqCst) {
+            waker.wake();
+        }
+    }));
     let out = Out {
         free: free_rx,
         filled: filled_tx,
         names: names_tx,
+        presents: Some(presents_tx),
         shared: Arc::clone(&shared),
         woke_at: None,
         sent: Sent::default(),
@@ -358,6 +377,7 @@ pub fn pool() -> (Sink, Feed) {
             filled: filled_rx,
             free: free_tx,
             names: names_rx,
+            presents: presents_rx,
             shared,
         },
     )
@@ -389,6 +409,26 @@ impl Feed {
             drop(lent);
         }
         n
+    }
+
+    /// Drain this window's presents in draw order. Each callback receives the
+    /// 64-byte v2 record and all (input_seq, arrival_ns) pairs it first shows
+    /// (D316). Its present_seq is at byte 56. A failed draw has zero members.
+    pub fn presents(&mut self, mut f: impl FnMut(&[u8], &[PresentInput])) -> usize {
+        let visitor: &mut PresentVisitor<'_> = &mut f;
+        self.presents.drain(visitor)
+    }
+
+    /// Presents whose requested GPU timestamps were lost before delivery.
+    #[must_use]
+    pub fn gpu_times_lost(&self) -> u64 {
+        self.presents.gpu_times_lost()
+    }
+
+    /// Whole presents lost to bounded storage, exhausted IDs or a disconnected reader.
+    #[must_use]
+    pub fn presents_dropped(&self) -> u64 {
+        self.presents.dropped()
     }
 
     /// Call `f` with each interner entry made since the last call (§4.4):
@@ -485,10 +525,10 @@ impl Feed {
         self.shared.pending.load(Ordering::Acquire)
     }
 
-    /// Whether the UI side is gone: after a last [`Self::drain`], nothing more comes.
+    /// Both producers have closed. A final drain of frames and presents takes the tail.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.shared.closed.load(Ordering::Acquire)
+        self.shared.closed.load(Ordering::SeqCst) && self.presents.closed()
     }
 }
 

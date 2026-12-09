@@ -1816,7 +1816,6 @@ pub fn perf_of<'a>(reports: impl IntoIterator<Item = &'a FrameReport>) -> String
         "{}\n",
         line("paint", Spread::of(reports.iter().map(|r| r.timings.paint)))
     ));
-    out.push_str(&line("vsync", Spread::of(reports.iter().map(|r| r.timings.vsync))));
     let heaps: Vec<heap::Heap> = reports.iter().filter_map(|r| r.footprint.heap).collect();
     if !heaps.is_empty() {
         let n = Spread::of(heaps.iter().map(|h| h.allocations));

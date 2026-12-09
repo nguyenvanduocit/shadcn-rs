@@ -49,6 +49,8 @@ struct Set {
     state: State,
     queries: u32,
     tags: Vec<Stamped>,
+    /// Enclosing present. Offscreen captures and referee submissions have none.
+    frame: Option<u64>,
     done: Arc<AtomicBool>,
     mapped: Arc<AtomicBool>,
 }
@@ -77,6 +79,7 @@ impl Set {
             state: State::Free,
             queries: 0,
             tags: Vec::new(),
+            frame: None,
             done: Arc::new(AtomicBool::new(false)),
             mapped: Arc::new(AtomicBool::new(false)),
         }
@@ -132,9 +135,21 @@ pub(crate) struct Timing {
     /// last, and each kind of pass's share.
     pub(crate) frame: Option<Duration>,
     pub(crate) passes: Option<GpuPasses>,
+    /// Most recent frame to seal any set, retained across untagged and empty submits.
+    sealed: Option<u64>,
+    /// Times read back and not yet taken ([`Self::take_came`]), by tag:
+    /// at most one per set.
+    came: [Option<FrameTicks>; 2],
     /// Last, so it drops after the sets (fields drop in order): the
     /// queries are let go of before the lease is given back.
     _lease: Lease,
+}
+
+#[derive(Clone, Copy)]
+struct FrameTicks {
+    tag: u64,
+    first: u64,
+    last: u64,
 }
 
 impl Timing {
@@ -151,7 +166,48 @@ impl Timing {
             period: queue.get_timestamp_period(),
             frame: None,
             passes: None,
+            sealed: None,
+            came: [None; 2],
             _lease: lease,
+        })
+    }
+
+    /// Last frame that sealed a tagged set. Its time arrives via [`Self::take_came`].
+    pub(crate) fn sealed(&self) -> Option<u64> {
+        self.sealed
+    }
+
+    /// Hand each time read back since the last call to `f`, with its tag.
+    pub(crate) fn take_came(&mut self, f: &mut dyn FnMut(u64, Duration)) {
+        for slot in &mut self.came {
+            if let Some(ticks) = *slot
+                && !self
+                    .sets
+                    .iter()
+                    .any(|s| s.frame == Some(ticks.tag) && s.state != State::Free)
+            {
+                *slot = None;
+                let span = ticks.last.saturating_sub(ticks.first);
+                let ns = crate::convert::u64_to_f64(span) * f64::from(self.period);
+                f(ticks.tag, Duration::from_nanos(crate::convert::f64_to_u64(ns)));
+            }
+        }
+    }
+
+    /// A completed submission needs a resolve command before mapping.
+    pub(crate) fn ready_to_resolve(&self) -> bool {
+        self.sets
+            .iter()
+            .any(|s| s.state == State::Waiting && s.done.load(Ordering::Acquire))
+    }
+
+    /// Whether a sealed set's time is still to come back.
+    pub(crate) fn awaiting(&self) -> bool {
+        self.sets.iter().any(|s| {
+            matches!(
+                s.state,
+                State::Written | State::Waiting | State::Resolving | State::Mapping
+            )
         })
     }
 
@@ -175,7 +231,7 @@ impl Timing {
 
     /// At the end of the frame's commands: resolve a set whose frame the GPU
     /// finished, and close the set this frame wrote.
-    pub(crate) fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn finish(&mut self, encoder: &mut wgpu::CommandEncoder, frame: Option<u64>) {
         for set in &mut self.sets {
             if set.state == State::Waiting && set.done.load(Ordering::Acquire) {
                 let n = set.queries;
@@ -192,6 +248,10 @@ impl Timing {
             && set.queries > 0
         {
             set.state = State::Written;
+            set.frame = frame;
+            if frame.is_some() {
+                self.sealed = frame;
+            }
             self.cur = 1_usize.saturating_sub(cur);
         }
     }
@@ -256,8 +316,19 @@ impl Timing {
             set.state = State::Free;
             set.queries = 0;
             set.tags.clear();
-            if let Some((span, by)) = measured {
-                self.frame = Some(time(span));
+            if let Some((Some((first, last)), by)) = measured {
+                // Render, overlay and the final blit can seal different sets
+                // for one present. Use the outermost stamps even when the
+                // second set maps first.
+                if let Some(tag) = set.frame.take() {
+                    if let Some(ticks) = self.came.iter_mut().flatten().find(|t| t.tag == tag) {
+                        ticks.first = ticks.first.min(first);
+                        ticks.last = ticks.last.max(last);
+                    } else if let Some(slot) = self.came.iter_mut().find(|s| s.is_none()) {
+                        *slot = Some(FrameTicks { tag, first, last });
+                    }
+                }
+                self.frame = Some(time(last.saturating_sub(first)));
                 self.passes = Some(GpuPasses {
                     paths: time(by[0]),
                     compute: time(by[1]),
@@ -271,7 +342,7 @@ impl Timing {
 
 /// A frame's span (its first stamp to its last) and each kind's sum, from
 /// `stamps` in pairs tagged by `tags`; a pair a pass did not write is left out.
-fn sum(stamps: &[u64], tags: &[Stamped]) -> (u64, [u64; 4]) {
+fn sum(stamps: &[u64], tags: &[Stamped]) -> (Option<(u64, u64)>, [u64; 4]) {
     let mut by = [0_u64; 4];
     let (mut first, mut last) = (u64::MAX, 0_u64);
     for (p, tag) in stamps.as_chunks::<2>().0.iter().zip(tags) {
@@ -291,7 +362,7 @@ fn sum(stamps: &[u64], tags: &[Stamped]) -> (u64, [u64; 4]) {
             *v = v.saturating_add(b.saturating_sub(a));
         }
     }
-    (last.saturating_sub(first.min(last)), by)
+    ((first <= last).then_some((first, last)), by)
 }
 
 #[cfg(test)]
@@ -304,7 +375,9 @@ mod tests {
         // The last pass's end was not written (older than its start).
         let stamps = [100, 150, 150, 170, 175, 300, 310, 90];
         let (span, by) = sum(&stamps, &tags);
-        assert_eq!(span, 200);
+        assert_eq!(span, Some((100, 300)));
+        assert_eq!(sum(&[0, 0], &[Stamped::Main]).0, None);
+        assert_eq!(sum(&[42, 42], &[Stamped::Main]).0, Some((42, 42)));
         assert_eq!(by, [0, 50, 20, 125]);
     }
 }

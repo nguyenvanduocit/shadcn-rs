@@ -190,6 +190,13 @@ struct Latch<T, U> {
     under: Option<U>,
 }
 
+/// Platform gesture this event belongs to, and whether the latch remains open after it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Boundary {
+    pub(crate) began: u64,
+    pub(crate) open: bool,
+}
+
 /// The gesture a wheel event went on in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Went {
@@ -346,6 +353,19 @@ impl<T, U: Copy + PartialEq> WheelGesture<T, U> {
             Some(l) => Some((l.began, Some(&l.to))),
             None => self.opened.map(|at| (at, None)),
         }
+    }
+
+    pub(crate) fn expires_at(&self) -> Option<u64> {
+        let latch = self.latch.as_ref().filter(|l| l.stage == Stage::Unphased)?;
+        Some(latch.last.saturating_add(WHEEL_LATCH).saturating_add(1))
+    }
+
+    pub(crate) fn expire(&mut self, now: u64) -> bool {
+        if self.expires_at().is_some_and(|at| now >= at) {
+            self.end();
+            return true;
+        }
+        false
     }
 
     /// No gesture is under way: the next event begins one (what it

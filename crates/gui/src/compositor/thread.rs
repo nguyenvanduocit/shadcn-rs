@@ -38,17 +38,25 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use super::present::{Draw, Outcome, WheelTo};
+
+type LedgerUpdate<'a> = dyn FnMut(&mut super::present::Ledger, &mut dyn FnMut(&super::present::Delivery<'_>)) + 'a;
 use super::resize;
 use super::{Commit, Compositor, MainFrame, Pulled, Seen, input_log};
 use crate::clock::{self, Vsync};
 use crate::gpu::{Capture, GpuRenderer};
 use crate::image::Pixels;
+#[cfg(test)]
+use crate::profile::record::PresentRecord;
 use crate::scene::{Drawn, Held, Renderer, Scene};
 use crate::text::Glyphs;
 use crate::window::{Input, UserEvent};
 
 /// What the render thread is told.
 pub(crate) enum ToRender {
+    HandledRecovery(crate::observe::PresentInput),
+    /// Send present records to the pool just attached by this window's UI.
+    Presents(super::present::PresentSink),
     /// A UI frame, and what is drawn over it from now on.
     Commit(Box<Commit>, Option<Scene>),
     /// Replace what is drawn over the frames.
@@ -221,6 +229,9 @@ pub(crate) enum FromRender {
         /// What the compositor scrolled since the last hand-off: the UI
         /// takes it in first (ADR-0033).
         pulled: Pulled,
+        /// Its number among every input the render thread took (ADR-0051
+        /// §4.3): what present records name it by.
+        seq: u32,
     },
     /// Input the platform sent ([`ToRender::Input`]), handed on in the
     /// order it came, with what the compositor scrolled since the last
@@ -233,7 +244,13 @@ pub(crate) enum FromRender {
         shown: Seen,
         pulled: Pulled,
         event: Option<input_log::Event>,
+        /// Its number among every input the render thread took.
+        seq: u32,
+        recovery: bool,
     },
+    /// A scroll gesture ended, its last frame shown: told once, as one
+    /// unit, to the window's input observer (ADR-0051 §7).
+    Gesture(super::present::Gesture),
     /// What the platform told of its window ([`ToRender::Told`]), handed on
     /// as input is.
     Told {
@@ -360,25 +377,31 @@ impl FrameCallbacks for winit::window::Window {
 /// is written under the same lock ([`input_log::Route`]), by whichever
 /// path takes the input, so it is in that order too (Opus r10 P1).
 #[derive(Debug)]
-pub(crate) struct Forwarding(Mutex<input_log::Route>);
+pub(crate) struct Forwarding {
+    route: Mutex<input_log::Route>,
+    pub(crate) ids: Arc<super::present::InputIds>,
+}
 
 impl Forwarding {
     /// Input goes through the render thread.
     pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self(Mutex::new(input_log::Route::new())))
+        Arc::new(Self {
+            route: Mutex::new(input_log::Route::new()),
+            ids: Arc::default(),
+        })
     }
     /// Run `send` with the route as it is now (whether input goes through
     /// the render thread, and the log), under the lock: no switch falls
     /// between the choice and the send.
     pub(crate) fn send<R>(&self, send: impl FnOnce(&mut input_log::Route) -> R) -> R {
-        send(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        send(&mut self.route.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Input goes straight to the UI from now on; `hand_on` runs first,
     /// under the lock, so what the render thread held reaches the UI before
     /// anything sent straight.
     fn divert(&self, at: Instant, hand_on: impl FnOnce(&mut input_log::Route)) {
-        self.0
+        self.route
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .divert(at, hand_on);
@@ -388,7 +411,7 @@ impl Forwarding {
     /// lock, after everything sent straight. Whether a wheel went to the
     /// UI while diverted ([`input_log::Route::took_wheel`]).
     fn restore(&self, tell: impl FnOnce(Option<Instant>)) -> bool {
-        let mut route = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut route = self.route.lock().unwrap_or_else(PoisonError::into_inner);
         if !route.through {
             tell(route.field().then(Instant::now));
         }
@@ -535,7 +558,22 @@ pub(crate) struct RenderThread {
     /// What came before input was diverted and is not input, taken in
     /// before anything on the channel once it serves again.
     deferred: VecDeque<ToRender>,
+    /// The present records' bookkeeping (ADR-0051 §4.3), in every build.
+    ledger: super::present::Ledger,
+    /// Where the present records go once the window's UI thread attached
+    /// a profile pool ([`super::present::serve`]).
+    presents: Option<super::present::PresentSink>,
+    /// The grant the commit applied in the frame being drawn answers.
+    applied_answers: Option<u64>,
+    /// Idle with GPU times still out: looked for until then.
+    gpu_tail: Option<Instant>,
 }
+
+/// How often GPU times still out are looked for while the thread idles.
+const GPU_POLL: Duration = Duration::from_millis(2);
+/// How long the thread idling looks for them at most: then the records go
+/// with none.
+const GPU_TAIL: Duration = Duration::from_millis(100);
 
 /// What the render thread times its frames by on the output the window is
 /// on, in that output's current mode: the vsync fitted to it, its ticks,
@@ -720,12 +758,89 @@ impl RenderThread {
             recoveries: VecDeque::new(),
             forwarding: None,
             deferred: VecDeque::new(),
+            ledger: super::present::Ledger::default(),
+            presents: None,
+            applied_answers: None,
+            gpu_tail: None,
+        }
+    }
+
+    /// Join the GPU times read back since the last call to their records.
+    fn take_gpu_times(&mut self) {
+        let mut came = [None; 2];
+        let mut n = 0usize;
+        self.gpu.take_gpu_times(&mut |tag, d| {
+            if let Some(slot) = came.get_mut(n) {
+                *slot = Some((tag, u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)));
+                n = n.saturating_add(1);
+            }
+        });
+        for (tag, ns) in came.into_iter().flatten() {
+            self.with_ledger(&mut |l, out| l.gpu(tag, ns, out));
+        }
+    }
+
+    /// The thread is about to sleep with nothing to draw: what waits for
+    /// shown-by is shown by the vblank the vsync predicts after its submit,
+    /// and GPU times still out are looked for a while (the resolve a next
+    /// frame would record is submitted here). How long to sleep at most
+    /// meanwhile, `None` when nothing is out.
+    fn settle_presents(&mut self, now: Instant) -> Option<Instant> {
+        {
+            let vsync = &self.timing.vsync;
+            let predict = |submitted: u64, target: u64| {
+                let next = clock::nanos(vsync.next_after(clock::instant_of(submitted)));
+                next.max(target)
+            };
+            let sink = &mut self.presents;
+            let mut out = |r: &super::present::Delivery<'_>| {
+                if let Some(s) = sink.as_mut() {
+                    s.send(r);
+                }
+            };
+            self.ledger.idle(&predict, &mut out);
+            if let Some(g) = self.ledger.take_gesture() {
+                (self.to_ui)(FromRender::Gesture(g));
+            }
+        }
+        if !self.ledger.awaits_gpu() {
+            self.gpu_tail = None;
+            return None;
+        }
+        let tail = *self.gpu_tail.get_or_insert(now.checked_add(GPU_TAIL).unwrap_or(now));
+        let out = !self.gpu.lost() && self.gpu.settle_gpu_times();
+        self.take_gpu_times();
+        if !out || now >= tail {
+            self.with_ledger(&mut |l, out| l.gpu_gone(out));
+            self.gpu_tail = None;
+            return None;
+        }
+        now.checked_add(GPU_POLL)
+    }
+
+    /// Run `f` on the ledger, handing on what it resolves to the pool (when
+    /// one is attached), and a gesture that ended to the UI.
+    fn with_ledger(&mut self, f: &mut LedgerUpdate<'_>) {
+        let sink = &mut self.presents;
+        let mut out = |r: &super::present::Delivery<'_>| {
+            if let Some(s) = sink.as_mut() {
+                s.send(r);
+            }
+        };
+        f(&mut self.ledger, &mut out);
+        self.tell_gesture();
+    }
+
+    fn tell_gesture(&mut self) {
+        if let Some(g) = self.ledger.take_gesture() {
+            (self.to_ui)(FromRender::Gesture(g));
         }
     }
 
     /// Input reaches it through `forwarding`, which it switches while it
     /// cannot serve.
     pub(crate) fn forwarding(mut self, forwarding: Arc<Forwarding>) -> Self {
+        self.ledger.ids = Arc::clone(&forwarding.ids);
         self.forwarding = Some(forwarding);
         self
     }
@@ -961,6 +1076,8 @@ impl RenderThread {
                     } => {
                         let event = route.handoff(at, event, shown);
                         (self.to_ui)(FromRender::Input {
+                            seq: self.ledger.ids.next(),
+                            recovery: true,
                             input,
                             at,
                             sent,
@@ -983,6 +1100,8 @@ impl RenderThread {
                         let event = route.handoff(at, event, shown);
                         route.took_wheel(precise, phase);
                         (self.to_ui)(FromRender::Input {
+                            seq: self.ledger.ids.next(),
+                            recovery: true,
                             input: Input::diverted_wheel(point, delta, at, precise, phase),
                             at,
                             sent,
@@ -1172,6 +1291,7 @@ impl RenderThread {
         self.owed = None;
         self.granted = None;
         self.applied = None;
+        self.applied_answers = None;
         self.dirty = false;
         self.retry = false;
         self.awaiting_full = true;
@@ -1294,6 +1414,8 @@ impl RenderThread {
     /// The thread's loop, until told to quit or the UI thread goes away.
     fn serve(&mut self) {
         while self.step() {}
+        self.settle_presents(Instant::now());
+        self.with_ledger(&mut |ledger, out| ledger.gpu_gone(out));
     }
 
     fn finish_captures(&mut self) {
@@ -1348,7 +1470,12 @@ impl RenderThread {
             if let Some(ticks) = &self.timing.ticks {
                 ticks.run(false);
             }
-            let msg = match self.next(paused) {
+            // Present records still out are settled first; GPU times are
+            // looked for a short while, a bounded tail after the last frame.
+            let poll = self.settle_presents(now);
+            let gesture_end = self.compositor.latch.expires_at().map(clock::instant_of);
+            let until = paused.into_iter().chain(poll).chain(gesture_end).min();
+            let msg = match self.next(until) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return false,
@@ -1370,6 +1497,10 @@ impl RenderThread {
             {
                 break;
             }
+        }
+        if self.compositor.latch.expire(clock::nanos(Instant::now())) {
+            self.ledger.close_gesture();
+            self.tell_gesture();
         }
         // Input woke everything up: the UI starts its frame now, not
         // at the next vblank (cc's `BeginMainFrame` on demand).
@@ -1479,6 +1610,7 @@ impl RenderThread {
                     self.deferred.push_front(m);
                 }
             }
+            ToRender::HandledRecovery(input) => self.ledger.handled_recovery(input),
             ToRender::Commit(mut commit, overlay) => {
                 if self.owed.is_some_and(|(seq, _)| seq <= commit.answers) {
                     self.owed = None;
@@ -1500,8 +1632,10 @@ impl RenderThread {
                     (self.to_ui)(FromRender::Spare(commit));
                     return true;
                 }
+                self.ledger.recovery_commit();
                 let recovered = std::mem::replace(&mut self.awaiting_full, false);
                 self.applied = Some(commit.sequence);
+                self.applied_answers = Some(commit.answers);
                 let at = self.forwarding.as_ref().map_or_else(Instant::now, |f| {
                     f.send(|route| {
                         let at = Instant::now();
@@ -1542,6 +1676,7 @@ impl RenderThread {
                 self.settle_undrawn();
                 let event = self.handoff(at, event, shown);
                 let pulled = self.compositor.pull();
+                let seq = self.ledger.input(clock::nanos(at));
                 (self.to_ui)(FromRender::Input {
                     input,
                     at,
@@ -1549,6 +1684,8 @@ impl RenderThread {
                     shown,
                     pulled,
                     event,
+                    seq,
+                    recovery: false,
                 });
             }
             ToRender::Wheel {
@@ -1569,11 +1706,16 @@ impl RenderThread {
                     phase,
                     seen: shown,
                 };
-                match self.compositor.dispatch_wheel(w) {
+                let (dispatch, boundary) = self.compositor.dispatch_with_boundary(w);
+                match dispatch {
                     super::Dispatched::Ui(input) => {
                         // Handed on as input is.
                         let event = self.handoff(at, event, shown);
                         let pulled = self.compositor.pull();
+                        let seq = self
+                            .ledger
+                            .wheel_observed(clock::nanos(at), boundary, delta, WheelTo::Ui);
+                        self.tell_gesture();
                         (self.to_ui)(FromRender::Wheel {
                             input,
                             at,
@@ -1581,19 +1723,28 @@ impl RenderThread {
                             shown,
                             pulled,
                             event,
+                            seq,
                         });
                         return true;
                     }
                     super::Dispatched::Scrolled => {
+                        self.ledger
+                            .wheel_observed(clock::nanos(at), boundary, delta, WheelTo::Compositor);
                         self.dirty = true;
                         // The UI takes the scroll in with its next frame.
                         self.wants = true;
                     }
-                    super::Dispatched::Nothing => {}
+                    super::Dispatched::Nothing => {
+                        // Taken, moving nothing (a wheel against an edge):
+                        // still the gesture's; no frame shows it.
+                        self.ledger
+                            .wheel_observed(clock::nanos(at), boundary, delta, WheelTo::Nowhere);
+                    }
                 }
                 if let Some(f) = &self.forwarding {
                     f.send(|route| route.render_event(at, event, shown));
                 }
+                self.tell_gesture();
             }
             // Its own part taken in, then handed on as input is, after
             // what the wheels taken before it moved.
@@ -1706,6 +1857,10 @@ impl RenderThread {
             }
             // Woken: `busy` reads the loss off the device.
             ToRender::Wake => {}
+            ToRender::Presents(sink) => {
+                self.ledger.attach();
+                self.presents = Some(sink);
+            }
             ToRender::Panic => injected_panic(),
             #[cfg(test)]
             ToRender::PanicAt(stage) => self.panic_at = Some(stage),
@@ -1903,6 +2058,8 @@ impl RenderThread {
         // is in the log on the same side of the grant as in the UI's queue
         // (Codex r11 plausible).
         self.wants = false;
+        // The inputs handed on before it are this frame's (ADR-0051 §4.3).
+        self.ledger.granted(token.sequence);
         self.owed = Some((token.sequence, token.deadline));
         if let Some(resize) = &mut self.resize {
             resize.grant = Some(token.sequence);
@@ -1923,6 +2080,7 @@ impl RenderThread {
 
     /// Draw one frame; `false` when the UI thread is gone.
     fn frame(&mut self) -> bool {
+        self.gpu_tail = None;
         if !self.ensure_device() {
             return true;
         }
@@ -1964,6 +2122,14 @@ impl RenderThread {
         self.take_tick();
         if let Some(waited) = waited {
             self.timing.vsync.acquired(vblank, waited);
+            // The acquire blocked until the last present showed (a ticker's
+            // tick is its vblank): shown-by for what was presented.
+            let at = clock::nanos(vblank);
+            self.with_ledger(&mut |l, out| l.shown(at, out));
+        }
+        if renewed {
+            // A device made again: no GPU time of the last comes back.
+            self.with_ledger(&mut |l, out| l.gpu_gone(out));
         }
         let surface = matches!(self.pace, Pace::Surface { .. });
         // The window cannot be shown: nothing is drawn, and nothing more
@@ -2078,6 +2244,8 @@ impl RenderThread {
         // Drawn without the commit the UI owes: a compositor-only frame.
         let without_ui = self.owed.is_some();
         let drawing = Instant::now();
+        // What its GPU time comes back tagged with.
+        let gpu_frame = self.gpu.frame_number();
         // Exact on the frame clock: the physics takes spans of instants.
         let exact = self.layout_matches();
         if exact {
@@ -2166,6 +2334,35 @@ impl RenderThread {
         // looks (its hover follows the timeline, not this message).
         let owed = surface && self.gpu.owes_present() && (exact || self.canvas_viewport.is_some());
         let presented = self.compositor.presented();
+        // Its present record (ADR-0051 §4.3), in every build: resolved once
+        // shown and its GPU time come.
+        let answers = if drew.is_some() {
+            self.applied_answers.take()
+        } else {
+            None
+        };
+        let draw = Draw {
+            composed: exact,
+            commit: presented.commit,
+            answers,
+            without_ui,
+            renewed,
+            vblank_ns: clock::nanos(vblank),
+            target_ns: clock::nanos(present),
+            drawing_ns: clock::nanos(drawing),
+            submitted_ns: clock::nanos(submitted),
+            interval_ns: u64::try_from(self.timing.vsync.interval().as_nanos()).unwrap_or(u64::MAX),
+            outcome: if presented_now {
+                Outcome::Presented
+            } else if owed {
+                Outcome::Failed
+            } else {
+                Outcome::Same
+            },
+            gpu_tag: self.gpu.timed(gpu_frame).then_some(gpu_frame),
+        };
+        self.with_ledger(&mut |l, out| l.drawn(draw, out));
+        self.take_gpu_times();
         // Every draw is logged where it fell among the events, with the
         // display time the compositor ticked scroll and motion to (Codex
         // r11 2), so a replay draws each there, at that time: the frame
@@ -2861,6 +3058,117 @@ mod tests {
         assert_eq!(woken.load(Ordering::SeqCst), before + 2);
         displays.poll();
         assert_eq!(os.running(1), 1);
+    }
+
+    #[test]
+    fn a_busy_wake_resets_the_gpu_tail_deadline() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(4));
+        thread.gpu_tail = Some(Instant::now());
+        assert!(thread.frame());
+        assert!(thread.gpu_tail.is_none());
+    }
+
+    #[test]
+    fn resize_fallback_seals_the_current_gpu_frame() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, tx) = on_surface(gpu, Duration::from_millis(4));
+        let mut first = Commit::default();
+        first.between(
+            &Scene::default(),
+            &Scene::new((64, 64), 1., Some(crate::color::Color::WHITE)),
+        );
+        first.sequence = 1;
+        first.full = true;
+        tx.send(ToRender::Commit(Box::new(first), None)).unwrap();
+        assert!(thread.step());
+        assert_eq!(thread.gpu.presents(), 1);
+        let current = thread.gpu.frame_number();
+        if thread.gpu.chunk_probe().2.timing.is_none() {
+            eprintln!("optional timestamp queries unavailable");
+            return;
+        }
+        assert!(
+            thread.gpu.timed(current.saturating_sub(1)),
+            "the first real submit must seal a set"
+        );
+        let mut earlier = Vec::new();
+        finish_timing(&mut thread.gpu, &mut earlier);
+        thread.gpu.expose();
+        thread.gpu.blit_resize_fallback();
+        assert!(thread.gpu.timed(current), "fallback must seal under the current frame");
+        // Two submits for the same surface frame still yield one joined interval.
+        thread.gpu.expose();
+        thread.gpu.blit_resize_fallback();
+        let mut tags = Vec::new();
+        finish_timing(&mut thread.gpu, &mut tags);
+        assert_eq!(tags, [current]);
+        thread.gpu.end_frame();
+        assert!(thread.compositor.capture(&mut thread.gpu, None).is_some());
+        tags.clear();
+        finish_timing(&mut thread.gpu, &mut tags);
+        assert!(tags.is_empty(), "capture has no enclosing present");
+        assert!(!thread.gpu.timed(thread.gpu.frame_number()));
+    }
+
+    fn finish_timing(gpu: &mut GpuRenderer, tags: &mut Vec<u64>) {
+        let until = Instant::now()
+            .checked_add(Duration::from_secs(3))
+            .expect("a short deadline");
+        loop {
+            let pending = gpu.settle_gpu_times();
+            gpu.take_gpu_times(&mut |tag, _| tags.push(tag));
+            if !pending {
+                break;
+            }
+            assert!(Instant::now() < until, "timed out resolving the fallback");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn steady_render_frames_emit_one_record_without_an_added_allocation() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(4));
+        // Give both measurements the same display cadence. Wall-clock jitter
+        // otherwise changes how many snapshots the 250 ms input timeline retains.
+        // Warm both its snapshot pool and the render cost history first.
+        thread.log = None;
+        let interval = Duration::from_millis(4);
+        let mut target = Instant::now();
+        let mut draw = |thread: &mut RenderThread| {
+            target = target.checked_add(interval).unwrap();
+            thread.timing.grant_for(thread.timing.epoch, target);
+            assert!(thread.frame());
+        };
+        for _ in 0..super::super::KEPT.max(COSTS).saturating_add(4) {
+            draw(&mut thread);
+        }
+        let mut run = |thread: &mut RenderThread| {
+            crate::heap::allocations(|| {
+                for _ in 0..16 {
+                    draw(thread);
+                }
+            })
+            .1
+        };
+        let before = run(&mut thread);
+        let (sink, mut feed) = crate::compositor::present::present_channel(Arc::new(|_| {}));
+        thread.handle(ToRender::Presents(sink));
+        let after = run(&mut thread);
+        assert_eq!(
+            feed.drain(&mut |b, members| {
+                assert!(members.is_empty());
+                let r = PresentRecord::decode(b).unwrap();
+                assert!(r.vblank_ns > 0);
+                assert_eq!(r.shown_ns, r.target_ns);
+            }),
+            16
+        );
+        eprintln!("steady render allocations over 16 draws: detached {before}, attached {after}");
+        if !crate::app::cold_check_asked() {
+            assert_eq!(after, 0, "steady allocations across 16 draws");
+        }
     }
 
     #[test]

@@ -1099,7 +1099,7 @@ impl Runtime {
             });
             self.replay(&mut rp, d, 0);
         }
-        self.finish(&mut enc);
+        self.finish(&mut enc, None);
         let uploads = self.store.take_uploads();
         queue.submit(uploads.into_iter().chain([enc.finish()]));
         self.after_submit(queue);
@@ -1684,9 +1684,9 @@ impl Runtime {
     }
 
     /// After the frame's passes ([`Timing::finish`]).
-    pub(crate) fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn finish(&mut self, encoder: &mut wgpu::CommandEncoder, frame: Option<u64>) {
         if let Some(t) = self.timing.as_mut() {
-            t.finish(encoder);
+            t.finish(encoder, frame);
         }
     }
 

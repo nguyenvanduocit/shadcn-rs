@@ -579,7 +579,7 @@ fn a_cursor_changed_alone_shows_with_its_frame() {
 /// worked out in (B, empty), not on A.
 #[test]
 fn a_dispatch_that_unwinds_leaves_the_frame_on_screen() {
-    use gui::compositor::{Headless, MainFrame, Presented, Shown};
+    use gui::compositor::{Headless, MainFrame};
     use gui::style::Cursor;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let mut p = gui::app::Pipeline::new(
@@ -600,10 +600,7 @@ fn a_dispatch_that_unwinds_leaves_the_frame_on_screen() {
     );
     p.draw_with(&mut h, MainFrame::at(1000_u64), (64, 64), 1., &mut Default::default());
     let a = h.shown();
-    let b = Shown::Frame(Arc::new(Presented {
-        frame: 99,
-        ..Default::default()
-    }));
+    let b = empty_presentation();
     p.input_shown(Input::PointerMoved { x: 10., y: 10. }, &b);
     assert_eq!(p.cursor(), Cursor::Default);
     assert!(
@@ -614,6 +611,12 @@ fn a_dispatch_that_unwinds_leaves_the_frame_on_screen() {
     );
     p.converge(&b);
     assert_eq!(p.cursor(), Cursor::Default);
+}
+
+fn empty_presentation() -> gui::compositor::Shown {
+    let mut frame = gui::compositor::Presented::default();
+    frame.frame = 99;
+    gui::compositor::Shown::Frame(Arc::new(frame))
 }
 
 /// Opus r10 P1: a click queued under frame A on a keyed span reaches that
@@ -854,7 +857,6 @@ fn the_input_methods_area_follows_the_caret_on_screen() {
 /// the same place, takes the hover back off.
 #[test]
 fn a_move_that_unwinds_leaves_hover_and_its_key_together() {
-    use gui::compositor::{Presented, Shown};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let over = Signal::new(false);
     let mut p = gui::app::Pipeline::new(
@@ -871,10 +873,7 @@ fn a_move_that_unwinds_leaves_hover_and_its_key_together() {
     let mut h = headless();
     draw(&mut p, &mut h, 1000);
     let a = h.shown();
-    let b = Shown::Frame(Arc::new(Presented {
-        frame: 99,
-        ..Default::default()
-    }));
+    let b = empty_presentation();
     let moved = || Input::PointerMoved { x: 10., y: 10. };
     p.input_shown(moved(), &b);
     assert!(!over.get_untracked());
@@ -955,7 +954,6 @@ fn a_text_area_in_a_scrolled_container_keeps_its_text_where_it_showed() {
 /// hovered flag off.
 #[test]
 fn a_hover_handler_that_panics_leaves_hover_state_whole() {
-    use gui::compositor::{Presented, Shown};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let i = gui::Interaction::new();
     let mut p = gui::app::Pipeline::new(
@@ -971,10 +969,7 @@ fn a_hover_handler_that_panics_leaves_hover_state_whole() {
     );
     let mut h = headless();
     draw(&mut p, &mut h, 1000);
-    let empty = Shown::Frame(Arc::new(Presented {
-        frame: 99,
-        ..Default::default()
-    }));
+    let empty = empty_presentation();
     let moved = || Input::PointerMoved { x: 10., y: 10. };
     p.input_shown(moved(), &empty);
     let a = h.shown();
@@ -987,7 +982,6 @@ fn a_hover_handler_that_panics_leaves_hover_state_whole() {
 /// second converge on the same frame hovers the box.
 #[test]
 fn a_converge_whose_hover_handler_panics_hovers_on_the_next() {
-    use gui::compositor::{Presented, Shown};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::AtomicU32;
     let calls = Arc::new(AtomicU32::new(0));
@@ -1011,10 +1005,7 @@ fn a_converge_whose_hover_handler_panics_hovers_on_the_next() {
     );
     let mut h = headless();
     draw(&mut p, &mut h, 1000);
-    let empty = Shown::Frame(Arc::new(Presented {
-        frame: 99,
-        ..Default::default()
-    }));
+    let empty = empty_presentation();
     p.input_shown(Input::PointerMoved { x: 10., y: 10. }, &empty);
     let a = h.shown();
     assert!(catch_unwind(AssertUnwindSafe(|| p.converge(&a))).is_err());
@@ -1301,4 +1292,131 @@ fn a_bound_span_style_updates_without_reading_the_paragraph_source_again() {
     s.click(35., 14.);
     assert_eq!(chosen.get_untracked(), 1);
     assert_eq!(reads.get(), 1, "only the span style re-read");
+}
+
+mod field_present_recovery {
+    use gui::app::RunOptions;
+    use gui::compositor::{
+        WheelPhase,
+        input_log::{Event, WheelDelta},
+    };
+    use gui::observe::InputObserver;
+    use gui::prelude::*;
+    use std::{
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[track_caller]
+    fn wait(mut done: impl FnMut() -> bool) {
+        let until = Instant::now().checked_add(Duration::from_secs(8)).expect("deadline");
+        while !done() {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn diverted_click_is_shown_after_recovery() {
+        let (sink, mut feed) = gui::profile::pool();
+        let (tx, rx) = mpsc::channel();
+        let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gate = std::sync::Arc::clone(&release);
+        let mut w = gui::offscreen(
+            move || {
+                let clicked = gui::Signal::new(0_u32);
+                move || {
+                    let tx = tx.clone();
+                    let gate = std::sync::Arc::clone(&gate);
+                    gui::div()
+                        .size(80.)
+                        .child(gui::element::text_bound(move || clicked.get().to_string()))
+                        .on_click(move |_| {
+                            clicked.update(|n| *n = n.saturating_add(1));
+                            tx.send(()).unwrap();
+                            wait(|| gate.load(std::sync::atomic::Ordering::Acquire));
+                        })
+                        .into_element()
+                }
+            },
+            RunOptions::default().profile(Some(sink)),
+            (80, 80),
+            1.,
+            Duration::from_millis(8),
+        )
+        .unwrap();
+        wait(|| w.presented().commit > 0);
+        let before = w.presented().commit;
+        w.send(Event::Primary(true));
+        w.send(Event::Primary(false));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        w.panic_render();
+        wait(|| !w.through());
+        w.send(Event::Primary(true));
+        w.send(Event::Primary(false));
+        release.store(true, std::sync::atomic::Ordering::Release);
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        wait(|| w.through());
+        wait(|| w.presented().commit > before);
+        drop(w);
+        wait(|| feed.is_closed());
+        let mut ids = Vec::new();
+        feed.presents(|_, members| ids.extend(members.iter().map(|m| m.input_seq)));
+        assert_eq!(feed.presents_dropped(), 0);
+        assert_eq!(ids, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn momentum_after_idle_is_the_same_gesture() {
+        assert_eq!(
+            observed_gestures(
+                &[
+                    WheelPhase::Began,
+                    WheelPhase::Ended,
+                    WheelPhase::MomentumBegan,
+                    WheelPhase::MomentumEnded
+                ],
+                true
+            ),
+            [4]
+        );
+    }
+
+    #[test]
+    fn notched_ticks_across_idle_are_one_gesture() {
+        assert_eq!(observed_gestures(&[WheelPhase::None; 3], false), [3]);
+    }
+
+    fn observed_gestures(phases: &[WheelPhase], precise: bool) -> Vec<u32> {
+        let (tx, rx) = mpsc::channel();
+        let observer = InputObserver::new(move |s| {
+            if let Some(g) = s.gesture {
+                tx.send(g.inputs).expect("observer receiver");
+            }
+        });
+        let mut w = gui::offscreen(
+            || || gui::div().size(80.).into_element(),
+            RunOptions::default().on_input(Some(observer)),
+            (80, 80),
+            1.,
+            Duration::from_millis(8),
+        )
+        .expect("offscreen window");
+        wait(|| w.presented().commit > 0);
+        for &phase in phases {
+            w.send(Event::Wheel {
+                delta: if precise {
+                    WheelDelta::Pixels(0., -1.)
+                } else {
+                    WheelDelta::Lines(0., -1.)
+                },
+                phase,
+            });
+            thread::sleep(Duration::from_millis(35));
+        }
+        let first = rx.recv_timeout(Duration::from_secs(2)).expect("gesture closes");
+        drop(w);
+        std::iter::once(first).chain(rx).collect()
+    }
 }

@@ -690,9 +690,6 @@ pub struct Timings {
     pub layout: Duration,
     /// Recording the scene and handing it to the renderer.
     pub paint: Duration,
-    /// Waiting for the display to take a frame (a GPU window waits for the
-    /// next vertical blank): the frame's pace, not work, so not in [`Self::total`].
-    pub vsync: Duration,
 }
 
 impl Timings {
@@ -993,11 +990,10 @@ impl fmt::Display for FrameReport {
         )?;
         writeln!(
             f,
-            "  time     build {}  layout {}  paint {}  vsync {}",
+            "  time     build {}  layout {}  paint {}",
             ms(self.timings.build),
             ms(self.timings.layout),
-            ms(self.timings.paint),
-            ms(self.timings.vsync)
+            ms(self.timings.paint)
         )?;
         writeln!(
             f,

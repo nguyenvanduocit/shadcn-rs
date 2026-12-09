@@ -25,6 +25,8 @@ pub(crate) const BLOCK_HEADER_BYTES: usize = 8;
 pub(crate) const BLOCK_BYTES: usize = 8 * 1024;
 /// The records' format version.
 pub(crate) const VERSION: u8 = 1;
+/// Wire version of the fixed-size present record.
+pub(crate) const PRESENT_VERSION: u8 = 2;
 
 const _: () = assert!(FRAME_RECORD_BYTES + BLOCK_HEADER_BYTES + BLOCK_ENTRIES * BLOCK_ENTRY_BYTES <= BLOCK_BYTES);
 
@@ -592,14 +594,19 @@ pub(crate) struct PresentRecord {
     pub(crate) drawing_ns: u64,
     /// When it was submitted.
     pub(crate) submitted_ns: u64,
-    /// Shown-by: when the next acquire returned.
+    /// Shown-by: when the next acquire returned (0: it never showed, its
+    /// present failed and its inputs went on to the next).
     pub(crate) shown_ns: u64,
-    /// GPU time of the commit, joined by sequence (clipped and flagged past `u32::MAX`).
+    /// GPU time of the frame that drew it, joined by its timing tag
+    /// (clipped and flagged past `u32::MAX`; 0 when not timed).
     pub(crate) gpu_ns: u32,
-    /// The first wheel or gesture input applied.
-    pub(crate) first_input_seq: u32,
-    /// How many were applied.
+    /// Nonzero present identity within the session and OS window (D316).
+    pub(crate) present_seq: u32,
+    /// How many it shows first (clipped and flagged past `u16::MAX`).
     pub(crate) inputs: u16,
+    /// Shown-by minus the arrival of the oldest of those inputs,
+    /// microseconds (offset 60, the former pad; clipped and flagged).
+    pub(crate) input_to_shown_us: u32,
 }
 
 impl PresentRecord {
@@ -609,11 +616,37 @@ impl PresentRecord {
     pub(crate) const RENEWED: u8 = 2;
     /// A value did not fit its field and was clipped.
     pub(crate) const SATURATED: u8 = 4;
+    /// Shown-by was predicted from the fitted vsync (the first vblank after
+    /// its submit), not taken from an acquire: the thread went idle first.
+    pub(crate) const ESTIMATED: u8 = 8;
+    /// A timestamp set resolved. A measured zero duration is valid.
+    pub(crate) const GPU_TIMED: u8 = 16;
+    /// A set was sealed but the record left the ledger before it resolved.
+    pub(crate) const GPU_LOST: u8 = 32;
 
     /// Set the GPU time, clipped and flagged past `u32::MAX` ns.
     pub(crate) fn set_gpu(&mut self, ns: u64) {
         let (v, clipped) = clip_u32(ns);
         self.gpu_ns = v;
+        self.flags |= Self::GPU_TIMED;
+        if clipped {
+            self.flags |= Self::SATURATED;
+        }
+    }
+
+    /// Set the inputs shown first, clipped and flagged past `u16::MAX`.
+    pub(crate) fn set_inputs(&mut self, count: u32) {
+        let (v, clipped) = clip_u16(u64::from(count));
+        self.inputs = v;
+        if clipped {
+            self.flags |= Self::SATURATED;
+        }
+    }
+
+    /// Set input-to-shown from nanoseconds, clipped and flagged past `u32::MAX` µs.
+    pub(crate) fn set_input_to_shown(&mut self, ns: u64) {
+        let (v, clipped) = clip_u32(ns / 1_000);
+        self.input_to_shown_us = v;
         if clipped {
             self.flags |= Self::SATURATED;
         }
@@ -623,7 +656,7 @@ impl PresentRecord {
     pub(crate) fn encode(&self, out: &mut [u8; PRESENT_RECORD_BYTES]) {
         out.fill(0);
         let mut w = Writer { buf: out };
-        w.u8(0, VERSION);
+        w.u8(0, PRESENT_VERSION);
         w.u8(1, self.flags);
         w.u16(2, self.inputs);
         w.u32(4, self.gpu_ns);
@@ -633,7 +666,8 @@ impl PresentRecord {
         w.u64(32, self.drawing_ns);
         w.u64(40, self.submitted_ns);
         w.u64(48, self.shown_ns);
-        w.u32(56, self.first_input_seq);
+        w.u32(56, self.present_seq);
+        w.u32(60, self.input_to_shown_us);
     }
 
     /// Read one back.
@@ -642,7 +676,7 @@ impl PresentRecord {
             buf: bytes.get(..PRESENT_RECORD_BYTES).ok_or(DecodeError::Short)?,
         };
         let version = r.u8(0)?;
-        if version != VERSION {
+        if version != PRESENT_VERSION {
             return Err(DecodeError::Version(version));
         }
         Ok(Self {
@@ -655,7 +689,8 @@ impl PresentRecord {
             drawing_ns: r.u64(32)?,
             submitted_ns: r.u64(40)?,
             shown_ns: r.u64(48)?,
-            first_input_seq: r.u32(56)?,
+            present_seq: r.u32(56)?,
+            input_to_shown_us: r.u32(60)?,
         })
     }
 }

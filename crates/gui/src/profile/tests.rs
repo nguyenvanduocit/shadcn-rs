@@ -792,17 +792,23 @@ fn present_record_round_trips() {
         submitted_ns: 4,
         shown_ns: 5,
         gpu_ns: 0,
-        first_input_seq: 6,
+        present_seq: 6,
         inputs: 7,
+        input_to_shown_us: 9,
     };
     p.set_gpu(800);
     let mut buf = [0u8; PRESENT_RECORD_BYTES];
     p.encode(&mut buf);
+    assert_eq!(buf.len(), 64);
+    assert_eq!(buf[0], 2);
+    assert_eq!(buf[2..4], 7u16.to_le_bytes());
+    assert_eq!(buf[56..60], 6u32.to_le_bytes());
+    assert_eq!(buf[60..64], 9u32.to_le_bytes());
     assert_eq!(PresentRecord::decode(&buf), Ok(p));
     assert_eq!(PresentRecord::decode(&buf[..10]), Err(DecodeError::Short));
     let mut bad = buf;
-    bad[0] = 0;
-    assert_eq!(PresentRecord::decode(&bad), Err(DecodeError::Version(0)));
+    bad[0] = 1;
+    assert_eq!(PresentRecord::decode(&bad), Err(DecodeError::Version(1)));
     p.set_gpu(u64::MAX);
     assert_eq!(p.gpu_ns, u32::MAX);
     assert_ne!(p.flags & PresentRecord::SATURATED, 0);

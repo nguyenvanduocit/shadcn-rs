@@ -1448,7 +1448,6 @@ impl Pipeline {
         report.shaped = shaped;
         report.timings = Timings {
             paint: t3.duration_since(t2).saturating_sub(vsync).saturating_sub(checked),
-            vsync,
             ..timings
         };
         report.layout = std::mem::take(&mut self.layout_stats);
@@ -2316,11 +2315,11 @@ impl WindowHandler for Live {
     }
 
     fn take_scroll(&mut self, pulled: crate::compositor::Pulled) -> bool {
-        let follows = self.pipeline.take_pulled(&pulled);
-        if follows {
-            self.watch.scrolled();
-        }
-        follows
+        self.pipeline.take_pulled(&pulled)
+    }
+
+    fn scroll_gesture(&mut self, gesture: crate::observe::ScrollGesture) {
+        self.watch.scrolled(gesture);
     }
 
     // Each entry from the platform's loop is a turn of the window

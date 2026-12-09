@@ -212,6 +212,9 @@ pub trait WindowHandler {
     /// React to `input`, which arrived while `presented` was on screen.
     /// Return `true` when a frame must follow.
     fn input(&mut self, input: Input, presented: &Shown) -> bool;
+    /// A scroll gesture ended, its last frame shown (ADR-0051 §7): one
+    /// unit, for an input observer.
+    fn scroll_gesture(&mut self, _gesture: crate::observe::ScrollGesture) {}
     /// Deliver the one value another thread sent the mailbox at `at`,
     /// here in the input's order (ADR-0033). Return `true` when a frame
     /// must follow.
@@ -320,7 +323,9 @@ pub(crate) enum ToUi {
     /// what was on screen then.
     #[cfg(test)]
     Input(Input, Instant, Pulled, Seen),
-    RoutedInput(Input, Instant, Pulled, Seen, Option<input_log::Event>),
+    /// Its number among the render thread's inputs
+    /// ([`FromRender::Input`]), and whether its handling must acknowledge diversion.
+    RoutedInput(Input, Instant, Pulled, Seen, Option<input_log::Event>, u32, bool),
     /// What the platform told of its window, in one order with the input
     /// (ADR-0033), and what the compositor scrolled that rides with it.
     Told(input_log::Told, Pulled, Option<input_log::StampedEvent>),
@@ -464,7 +469,9 @@ fn as_handled(msg: ToUi) -> ToUi {
             shown,
             pulled,
             event,
-        }) => ToUi::RoutedInput(input, at, pulled, shown, event),
+            seq,
+            recovery,
+        }) => ToUi::RoutedInput(input, at, pulled, shown, event, seq, recovery),
         ToUi::Render(FromRender::Told { told, pulled, record }) => ToUi::Told(told, pulled, record),
         ToUi::Render(FromRender::Mail {
             at,
@@ -474,7 +481,7 @@ fn as_handled(msg: ToUi) -> ToUi {
         }) => ToUi::MailEnded(at, stamp),
         ToUi::Render(FromRender::Mail { at, pulled, stamp, .. }) => ToUi::Mail(at, pulled, stamp),
         #[cfg(test)]
-        ToUi::Input(input, at, pulled, shown) => ToUi::RoutedInput(input, at, pulled, shown, None),
+        ToUi::Input(input, at, pulled, shown) => ToUi::RoutedInput(input, at, pulled, shown, None, 0, false),
         other => other,
     }
 }
@@ -724,7 +731,10 @@ fn run_turns(
     // up on the timeline only as it is handled, so nothing waiting in the
     // queue holds a frame.
     let timeline = Arc::clone(&link.presented);
+    let held_input = std::cell::Cell::new((0, 0));
     let send_move = |handler: &mut dyn WindowHandler, ((x, y), seen): HeldMove| {
+        let (seq, at) = held_input.get();
+        let _routed = crate::observe::routing(seq, at);
         handler.input(Input::PointerMoved { x, y }, &timeline.resolve(seen))
     };
     let mut chrome = Chrome::default();
@@ -842,7 +852,15 @@ fn run_turns(
             continue;
         }
         match msg {
-            ToUi::RoutedInput(input, at, pulled, presented, event) => {
+            ToUi::RoutedInput(input, at, pulled, presented, event, seq, recovery) => {
+                if recovery {
+                    link.tx
+                        .send(ToRender::HandledRecovery(crate::observe::PresentInput {
+                            input_seq: seq,
+                            arrival_ns: clock::nanos(at),
+                        }))
+                        .ok();
+                }
                 if let Some(l) = &link.latency {
                     l.lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -866,6 +884,7 @@ fn run_turns(
                     if let Some(first) = first {
                         send_move(handler, first);
                     }
+                    held_input.set((seq, clock::nanos(at)));
                     handler.take_scroll(pulled);
                     // The move waits for a frame.
                     wants = true;
@@ -904,6 +923,9 @@ fn run_turns(
                     Input::MouseUp { .. } | Input::Blur => pressed = false,
                     _ => {}
                 }
+                // What it is numbered and when it came, for the observer
+                // and the field profile (ADR-0051 §4.3).
+                let _numbered = crate::observe::routing(seq, clock::nanos(at));
                 wants |= handler.input(input, &timeline.resolve(presented));
                 follow(handler, edge, &mut cursor, &mut ime);
             }
@@ -950,6 +972,7 @@ fn run_turns(
                 shown: under,
                 pulled,
                 event,
+                seq,
                 ..
             }) => {
                 let _turn = start_ui_turn(handler, &mut wants);
@@ -961,8 +984,15 @@ fn run_turns(
                     wants |= send_move(handler, last);
                 }
                 wants |= handler.take_scroll(pulled);
+                let _numbered = crate::observe::routing(seq, clock::nanos(at));
                 wants |= handler.input(input, &timeline.resolve(under));
                 follow(handler, edge, &mut cursor, &mut ime);
+            }
+            // A scroll gesture ended, its frames shown: the observer hears
+            // of it once (ADR-0051 §7).
+            ToUi::Render(FromRender::Gesture(gesture)) => {
+                let _turn = start_ui_turn(handler, &mut wants);
+                handler.window().scroll_gesture(gesture);
             }
             // What the render thread scrolled, and the gesture it latched,
             // before input goes straight to the UI ([`Forwarding`]): after
@@ -1288,7 +1318,15 @@ impl Threads {
             } else {
                 let event = route.handoff(at, event, shown);
                 self.to_ui
-                    .send(ToUi::RoutedInput(input, at, Pulled::default(), shown, event))
+                    .send(ToUi::RoutedInput(
+                        input,
+                        at,
+                        Pulled::default(),
+                        shown,
+                        event,
+                        self.forwarding.ids.next(),
+                        true,
+                    ))
                     .ok();
             }
         });
@@ -1380,6 +1418,8 @@ impl Threads {
                         Pulled::default(),
                         wheel.shown,
                         event,
+                        self.forwarding.ids.next(),
+                        true,
                     ))
                     .ok();
             }
@@ -1496,6 +1536,7 @@ fn spawn(
     // the channel open once the app has let go of it.
     let waker = Arc::new(to_render.clone());
     let wake = Arc::downgrade(&waker);
+    let served = wake.clone();
     gpu.wake_on_lost(move || {
         if let Some(tx) = wake.upgrade() {
             tx.send(ToRender::Wake).ok();
@@ -1555,6 +1596,7 @@ fn spawn(
             let _exit = field_sender.as_ref().map(crate::field::Sender::track_thread_exit);
             note(&noted, "ui", priority::set_current(ThreadType::Ui));
             crate::field::enter_ui(field_sender);
+            crate::compositor::present::serve(served);
             crate::mailbox::order_sender_ends();
             crate::mailbox::wake_with(Arc::new(move |at, rung| {
                 mail_route.send(|route| {
@@ -1943,6 +1985,40 @@ struct Told {
     interval: Option<Duration>,
 }
 
+/// A monitor in the platform loop's latest display poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DisplayInfo {
+    /// The platform's output handle for this session.
+    pub id: u32,
+    /// Time between refreshes in the current mode.
+    pub interval: Duration,
+}
+
+static DISPLAYS: std::sync::RwLock<Vec<DisplayInfo>> = std::sync::RwLock::new(Vec::new());
+
+/// The outputs and refresh intervals last reported by the platform loop.
+/// Empty before its first poll or on platforms without display enumeration.
+#[must_use]
+pub fn displays() -> Vec<DisplayInfo> {
+    DISPLAYS.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+fn remember_displays(outputs: &[gui_display::Output]) {
+    update_displays(&mut DISPLAYS.write().unwrap_or_else(PoisonError::into_inner), outputs);
+}
+
+fn update_displays(last: &mut Vec<DisplayInfo>, outputs: &[gui_display::Output]) {
+    let infos = outputs.iter().map(|output| DisplayInfo {
+        id: output.native,
+        interval: output.refresh.interval,
+    });
+    if last.iter().copied().ne(infos.clone()) {
+        last.clear();
+        last.extend(infos);
+    }
+}
+
 /// What to tell the render thread of the window's display, and only what
 /// it was not told (telling it an interval again resets its fitted vsync,
 /// and each `Moved` of a drag asks). The window is on the monitor with the
@@ -1967,6 +2043,7 @@ fn follow(
     if let Some(d) = displays.as_deref_mut() {
         // The events need no reading: the outputs are read below as they are now.
         d.poll();
+        remember_displays(d.outputs());
     }
     let output = displays
         .as_ref()
@@ -2473,6 +2550,13 @@ impl ApplicationHandler<UserEvent> for Platform {
         let pace = Pace::Surface { callbacks };
         // 60 Hz until the platform says (Wayland's frame callbacks then fit it).
         let reported = interval_of(&window);
+        // Publish the initial inventory before an observer can start its session.
+        let wake = self.proxy.clone();
+        self.displays = gui_display::Displays::connect(&window, move || {
+            wake.send_event(UserEvent::Display).ok();
+        })
+        .ok();
+        remember_displays(self.displays.as_ref().map_or(&[], gui_display::Displays::outputs));
         let resize = cfg!(any(target_os = "macos", windows)).then(|| Arc::new(resize::Sync::new()));
         let field =
             self.field.take().and_then(
@@ -2519,14 +2603,6 @@ impl ApplicationHandler<UserEvent> for Platform {
             threads.forwarding.send(|route| route.record_with(r));
             self.recording = true;
         }
-        // The OS's displays, where they are read: the wake has this thread
-        // poll them. Where they are not (Wayland), winit's rate and the
-        // frame callbacks stand, as before.
-        let wake = self.proxy.clone();
-        self.displays = gui_display::Displays::connect(&window, move || {
-            wake.send_event(UserEvent::Display).ok();
-        })
-        .ok();
         // The window's scroll events whole, where the OS tells more than
         // winit hands on: queued as they come, taken in before the next
         // event winit hands on, and woken for should none come.
@@ -3401,6 +3477,8 @@ mod tests {
         let now = std::time::Instant::now();
         let through = |input, take| {
             ToUi::Render(FromRender::Input {
+                seq: 1,
+                recovery: false,
                 input,
                 at: now,
                 sent: now,
@@ -3655,10 +3733,32 @@ mod tests {
         assert_eq!(told.interval, Some(hz120));
     }
 
-    /// From what the OS says to what the render thread times its frames by
-    /// (ADR-0029): scripted displays play the OS; `follow` is what the
-    /// platform thread runs on each of its events; the render thread takes
-    /// the message as it does a window's.
+    /// The latest inventory reflects a refresh change and output removal.
+    #[test]
+    fn display_inventory_tracks_refresh_and_unplug() {
+        let (mut displays, os) = gui_display::Displays::scripted(|| {});
+        let mut latest = Vec::new();
+        for id in 1..=3 {
+            let mut output = gui_display::Script::output(id, "display");
+            output.refresh.interval = std::time::Duration::from_millis(u64::from(id));
+            os.plug(output);
+        }
+        displays.poll();
+        super::update_displays(&mut latest, displays.outputs());
+        assert_eq!(latest.len(), 3);
+        for d in &latest {
+            assert_eq!(d.interval.as_millis(), u128::from(d.id));
+        }
+        os.unplug(1);
+        os.change(2, |d| d.refresh.interval = std::time::Duration::from_millis(7));
+        displays.poll();
+        super::update_displays(&mut latest, displays.outputs());
+        assert_eq!(latest.len(), 2);
+        assert!(latest.iter().any(|d| d.id == 2 && d.interval.as_millis() == 7));
+        assert!(latest.iter().all(|d| d.id != 1));
+    }
+
+    /// From the platform's display poll through the render thread's timing.
     #[test]
     fn an_os_display_event_reaches_the_render_threads_vsync() {
         use super::{ToRender, Told, follow};
@@ -4000,7 +4100,7 @@ mod tests {
             spare: None,
             latency: None,
         };
-        let routed = |input, event| ToUi::RoutedInput(input, at, Pulled::default(), shown(1), Some(event));
+        let routed = |input, event| ToUi::RoutedInput(input, at, Pulled::default(), shown(1), Some(event), 0, false);
         let queued = |frames, motion, drag| {
             let (sender, receiver) = mpsc::channel();
             if drag {
@@ -4132,6 +4232,7 @@ mod tests {
                     dy: 40.0,
                     target: None,
                 },
+                seq: 3,
                 at: now,
                 sent: now,
                 shown: shown(2),

@@ -978,13 +978,12 @@ impl Summary {
         let f = self.footprint;
         let d = self.drawn;
         let mut line = format!(
-            "{:.6} report frame {} timings-ns {} {} {} {} counts {:?} visits {} {} {} {} {} paint {} {} {} {} footprint {} {} {} drawn {} {} {} {} types",
+            "{:.6} report frame {} timings-ns {} {} {} counts {:?} visits {} {} {} {} {} paint {} {} {} {} footprint {} {} {} drawn {} {} {} {} types",
             at * 1000.0,
             self.number,
             t.build.as_nanos(),
             t.layout.as_nanos(),
             t.paint.as_nanos(),
-            t.vsync.as_nanos(),
             self.counts,
             v.resolved,
             v.walked,
