@@ -2356,8 +2356,8 @@ fn backdrop_edge_pixels(
         );
     }
     let shot = gpu.capture(&scene, None, text).expect("edge capture");
-    let x = if nested { 8 } else { 0 };
-    [x, x + 1, x + 2, x + 4].map(|x| at(&shot, x, 32))
+    let xs = if nested { [8, 9, 10, 12] } else { [0, 1, 2, 4] };
+    xs.map(|x| at(&shot, x, 32))
 }
 
 #[test]
