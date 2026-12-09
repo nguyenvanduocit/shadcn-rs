@@ -42,6 +42,8 @@ enum Op {
     ToRow(#[ephyra(gen = gens::int(0usize..=200))] usize),
     IntoView(#[ephyra(gen = gens::int(0usize..=200))] usize),
     ToEnd,
+    GrowTailAfterJump,
+    ResizeDuringEndJump(#[ephyra(gen = gens::int(120u16..=180))] u16),
     Resize(#[ephyra(gen = gens::int(60u32..=400))] u32),
     ResizeWidth(#[ephyra(gen = gens::int(120u32..=400))] u32),
     Prefetch(#[ephyra(gen = gens::int(0u16..=400))] u16),
@@ -185,6 +187,117 @@ fn viewport(s: &Scenario) -> (f32, f32) {
     (b.y, b.y + b.height)
 }
 
+fn scroll_snap(s: &Scenario) -> f32 {
+    s.last()
+        .walk()
+        .filter(|n| n.name != Some("list outer scroller"))
+        .find_map(|n| n.scroll(gui::inspect::OUTSIDE))
+        .map_or(0.0, |scroll| scroll.offset.1 + scroll.applied.1)
+}
+
+fn grow_tail_after_jump(s: &mut Scenario, state: ListState, grown: Signal<Option<u64>>, last: u64) {
+    s.act("jump to the end", || {
+        grown.set(None);
+        state.scroll_to_end();
+    });
+    s.settle().expect("initial jump to the end");
+    s.act("jump while already at the end", || state.scroll_to_end());
+    s.settle().expect("repeated jump to the end");
+
+    let tail_label = format!("r{last} ");
+    let logical_tail = |s: &Scenario| {
+        let rows = shown(s);
+        let (text, y, _) = rows.last().expect("last row in the window");
+        assert!(text.starts_with(&tail_label));
+        y - scroll_snap(s)
+    };
+    let before = logical_tail(s);
+    s.act("grow the last row", || grown.set(Some(last)));
+    s.settle().expect("tail growth");
+    assert_eq!(
+        logical_tail(s),
+        before,
+        "a one-shot jump keeps the viewport still on later growth"
+    );
+}
+
+fn end_jump_fixture(follow: bool) -> (Scenario, ListState, Signal<f32>, Signal<f32>) {
+    let state = ListState::new(20.0);
+    let viewport = Signal::new(200.0);
+    let tail = Signal::new(20.0);
+    let mut scenario = Scenario::measuring(
+        move || {
+            div().size(pct(100.0)).child(
+                virtual_each(
+                    &state,
+                    || 32,
+                    |row| row,
+                    move |row| {
+                        div()
+                            .height(move || if row.key() == 31 { tail.get() } else { 20.0 })
+                            .named(if row.key() == 31 { "tail" } else { "row" })
+                    },
+                )
+                .width(200.0)
+                .height(move || viewport.get()),
+            )
+        },
+        220,
+        220,
+        1.0,
+    )
+    .expect("end jump scenario");
+    scenario.settle().expect("initial viewport");
+    scenario.act("jump to the initial end", || {
+        state.follow_tail(follow);
+        state.scroll_to_end();
+    });
+    scenario.settle().expect("initial end");
+    (scenario, state, viewport, tail)
+}
+
+fn end_position(s: &mut Scenario, state: ListState) -> (f32, f64, bool) {
+    let frame = s.last();
+    let tail = frame.walk().find(|n| n.name == Some("tail")).expect("built tail");
+    let bounds = gui::testing::window_bounds(frame, tail);
+    let (offset, at_end) = s.read(|| (state.view_top(), state.is_at_end()));
+    (bounds.y + bounds.height, offset, at_end)
+}
+
+fn resize_during_end_jump(height: f32, post_layout: bool, follow: bool) {
+    let (mut s, state, viewport, tail) = end_jump_fixture(follow);
+    s.check_cold(true);
+    let armed = Signal::new(false);
+    state.on_layout(move |_| {
+        if !armed.get_untracked() {
+            return false;
+        }
+        armed.set(false);
+        viewport.set(height);
+        true
+    });
+    s.act("repeat the end jump and shrink the viewport", || {
+        state.scroll_to_end();
+        if post_layout {
+            armed.set(true);
+        } else {
+            viewport.set(height);
+        }
+    });
+    s.frame("commit the end jump").expect("end jump frame");
+    let offset = 640.0 - f64::from(height);
+    assert_eq!(
+        end_position(&mut s, state),
+        (height, offset, true),
+        "post_layout={post_layout}, follow={follow}"
+    );
+    if post_layout && !follow {
+        s.act("grow the tail in the next frame", || tail.set(40.0));
+        s.frame("commit the growth").expect("later growth frame");
+        assert_eq!(end_position(&mut s, state), (height + 20.0, offset, false));
+    }
+}
+
 /// Check a retained coordinate when no surviving pivot could require a rebase.
 /// The model knows the actual advances. Reserve one maximum row height for
 /// every new row that the plan could still have estimated.
@@ -308,6 +421,16 @@ fn run_case(start: usize, ops: &[Op]) {
             }
             Op::ToRow(_) | Op::IntoView(_) => {}
             Op::ToEnd => s.act("to end", || state.scroll_to_end()),
+            Op::GrowTailAfterJump => {
+                if let Some(last) = data.with_untracked(|d| d.last().copied()) {
+                    grow_tail_after_jump(&mut s, state, grown, last);
+                }
+            }
+            Op::ResizeDuringEndJump(height) => {
+                let at = gui::clock::current_nanos().max(s.presented().present_at);
+                resize_during_end_jump(f32::from(height), true, false);
+                s.at(at);
+            }
             Op::Resize(h) => {
                 viewport_height = h;
                 s.resize(width, h).expect("a resize");
@@ -390,7 +513,12 @@ fn run_case(start: usize, ops: &[Op]) {
             .collect();
         let texts: Vec<&str> = rows.iter().map(|(t, _, _)| t.as_str()).collect();
         assert_eq!(texts, want, "step {step} {op:?}: the rows built are the window's");
-        if window.start > 0 && !matches!(op, Op::GrowFirst | Op::Resize(_) | Op::ResizeWidth(_)) {
+        if window.start > 0
+            && !matches!(
+                op,
+                Op::GrowFirst | Op::GrowTailAfterJump | Op::Resize(_) | Op::ResizeWidth(_)
+            )
+        {
             let old: Vec<_> = previous_keys.into_iter().zip(previous.iter().map(|r| r.2)).collect();
             let current: Vec<_> = d[window.start as usize..window.end as usize]
                 .iter()
@@ -401,12 +529,7 @@ fn run_case(start: usize, ops: &[Op]) {
         }
         // Judge coverage and alignment in logical space. The presented
         // rows include the paint offset floored to a device pixel.
-        let scroll = s
-            .last()
-            .walk()
-            .filter(|n| n.name != Some("list outer scroller"))
-            .find_map(|n| n.scroll(gui::inspect::OUTSIDE));
-        let snap = scroll.map_or(0.0, |scroll| scroll.offset.1 + scroll.applied.1);
+        let snap = scroll_snap(&s);
         assert!(
             snap.abs() < 1.0,
             "step {step} {op:?}: device snapping shifted by {snap}"
@@ -514,6 +637,65 @@ fn million_row_rebases_keep_the_whole_upward_impulse() {
 #[test]
 fn a_fractional_top_after_insert_stays_in_the_zero_prefetch_window() {
     run_case(8, &[Op::Prefetch(0), Op::ToRow(2), Op::Insert(0, 1)]);
+}
+
+#[test]
+fn a_one_shot_end_jump_releases_before_growth() {
+    run_case(32, &[Op::GrowTailAfterJump]);
+}
+
+#[test]
+fn end_jump_with_resize_before_layout() {
+    resize_during_end_jump(160.0, false, false);
+}
+
+#[test]
+fn end_jump_with_resize_during_layout() {
+    resize_during_end_jump(160.0, true, false);
+}
+
+#[test]
+fn end_jump_with_resize_during_layout_while_following() {
+    resize_during_end_jump(160.0, true, true);
+}
+
+#[test]
+fn end_jump_then_wheel_away_and_back() {
+    for follow in [false, true] {
+        let (mut s, state, _, tail) = end_jump_fixture(follow);
+        s.hover(8.0, 8.0);
+        s.wheel(-80.0);
+        s.settle().expect("wheel away");
+        s.wheel(160.0);
+        s.settle().expect("wheel back to the end");
+        assert_eq!(end_position(&mut s, state), (200.0, 440.0, true));
+        s.act("grow the tail", || tail.set(80.0));
+        s.settle().expect("tail growth");
+        let expected = if follow {
+            (200.0, 500.0, true)
+        } else {
+            (260.0, 440.0, false)
+        };
+        assert_eq!(end_position(&mut s, state), expected, "follow={follow}");
+        if follow {
+            s.act("stop following and grow again", || {
+                state.follow_tail(false);
+                tail.set(100.0);
+            });
+            s.settle().expect("growth with follow disabled");
+            assert_eq!(end_position(&mut s, state), (220.0, 500.0, false));
+        }
+    }
+}
+
+#[test]
+fn end_jump_is_cancelled_by_a_wheel_before_commit() {
+    let (mut s, state, _, _) = end_jump_fixture(false);
+    s.hover(8.0, 8.0);
+    s.act("repeat the end jump", || state.scroll_to_end());
+    assert!(s.wheel(-80.0));
+    s.settle().expect("wheel cancels the pending jump");
+    assert_eq!(end_position(&mut s, state), (280.0, 360.0, false));
 }
 
 #[test]

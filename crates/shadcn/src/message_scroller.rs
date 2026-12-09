@@ -9,10 +9,11 @@
 //! million messages builds only the rows in view and a prefetch margin, and
 //! every behaviour works on the messages' indices in the data, built or not.
 //! The list holds the scroll position as a row and an offset into it, so a
-//! message asked for lands exactly once the rows around it are measured,
-//! history prepended above keeps the reader's message where it was (the
-//! viewport reports the rows inserted to the list), and the room below the
-//! last turn that lets it scroll to the top is the list's end space.
+//! message asked for lands at its logical edge once the rows around it are
+//! measured. The scroll translation floors its offset to device pixels
+//! (ADR-0020). History prepended above keeps the reader's message where it was
+//! (the viewport reports the rows inserted to the list). The list's end
+//! space lets the last turn scroll to the top.
 //!
 //! The engine reads the list after each layout ([`ListState::on_layout`](gui::list::ListState::on_layout)),
 //! where Vue reads the DOM in its observers: what it changes (the anchor, the
@@ -1279,6 +1280,31 @@ mod tests {
         built(s).into_iter().find(|(m, _)| m == id).map(|(_, y)| y)
     }
 
+    /// Check the requested edge against the committed layout and the scroll
+    /// transform separately. This fixture has one scroller at scale 1.
+    fn assert_message_top(s: &Scenario, id: &str, expected: f32) -> f32 {
+        let frame = s.last();
+        let scroll = frame
+            .walk()
+            .find_map(|n| n.scroll(gui::inspect::OUTSIDE))
+            .expect("message viewport scroll");
+        let node = frame
+            .walk()
+            .find(|n| matches!(&n.content, Content::Text { content, .. } if content.as_ref() == id))
+            .expect("message text");
+        let layout_top = node.bounds(gui::inspect::OUTSIDE).y;
+        assert_eq!(layout_top - scroll.offset.1, expected, "{id}: logical top");
+        // ADR-0020 floors the offset, with values within 0.001 device px
+        // of the next pixel counted as that pixel.
+        let window_top = gui::testing::window_bounds(frame, node).y;
+        assert_eq!(
+            window_top,
+            layout_top - (scroll.offset.1 + 0.001).floor(),
+            "{id}: window top"
+        );
+        window_top
+    }
+
     /// The message whose box holds the viewport's top, and its top.
     fn at_top(s: &Scenario, msgs: &[Msg]) -> (String, f32) {
         built(s)
@@ -1371,24 +1397,29 @@ mod tests {
 
     #[test]
     fn opening_scrolls_to_the_available_end_and_keeps_the_offset_when_a_reply_grows() {
-        let mut rows = thread_of(2);
-        rows[0].height = 250.0;
-        rows[1].height = 400.0;
-        let messages = Signal::new(rows);
-        let props = MessageScrollerProps::default()
-            .scroll_margin(24.0)
-            .scroll_previous_item_peek(64.0);
-        let (mut scene, state) = scenario(props, messages);
-        let top = top_of(&scene, "m1");
-        assert_eq!(top, Some(HEIGHT - 400.0));
-        assert!(!state.scrollable().end);
+        for auto_scroll in [false, true] {
+            let mut rows = thread_of(2);
+            rows[0].height = 250.0;
+            rows[1].height = 400.0;
+            let messages = Signal::new(rows);
+            let props = MessageScrollerProps::default()
+                .auto_scroll(auto_scroll)
+                .scroll_margin(24.0)
+                .scroll_previous_item_peek(64.0);
+            let (mut scene, state) = scenario(props, messages);
+            assert_eq!(top_of(&scene, "m1"), Some(HEIGHT - 400.0));
+            assert!(!state.scrollable().end);
 
-        scene.act("reply grows after opening", || {
-            messages.update(|rows| rows[1].height += 72.0)
-        });
-        scene.settle().unwrap();
-        assert_eq!(top_of(&scene, "m1"), top);
-        assert!(state.scrollable().end);
+            scene.act("reply grows after opening", || {
+                messages.update(|rows| rows[1].height += 72.0)
+            });
+            scene.settle().unwrap();
+            // Opening at the end is a one-shot jump. With auto-scroll
+            // enabled it also engages follow mode (D192).
+            let expected = if auto_scroll { HEIGHT - 472.0 } else { HEIGHT - 400.0 };
+            assert_eq!(top_of(&scene, "m1"), Some(expected), "auto_scroll={auto_scroll}");
+            assert_eq!(state.scrollable().end, !auto_scroll);
+        }
     }
 
     #[test]
@@ -1424,17 +1455,20 @@ mod tests {
             msgs,
         );
         assert!(top_of(&s, "m50000").is_none());
+        assert!(!s.read(|| state.list().is_measured(50_000)));
         s.act("jump", || {
             assert!(state.scroll_to_message(50_000, MessageScrollerScrollOptions::default()));
         });
         s.settle().unwrap();
-        assert_eq!(top_of(&s, "m50000"), Some(24.0));
+        assert!(s.read(|| state.list().is_measured(50_000)));
+        let top = assert_message_top(&s, "m50000", 24.0);
         // The gap below the one before it is not part of it: 32 px above it.
-        assert_eq!(top_of(&s, "m49999"), Some(24.0 - 32.0 - 120.0));
+        assert_eq!(top_of(&s, "m49999"), Some(top - 32.0 - 120.0));
         assert_eq!(state.visibility().current_anchor, Some(50_000));
         s.settle().unwrap();
-        assert_eq!(top_of(&s, "m50000"), Some(24.0));
+        assert_eq!(assert_message_top(&s, "m50000", 24.0), top);
         // To the bottom edge: the reply's own box, not its gap, ends 24 px above it.
+        assert!(!s.read(|| state.list().is_measured(70_001)));
         s.act("jump to the end edge", || {
             state.scroll_to_message(
                 70_001,
@@ -1445,7 +1479,8 @@ mod tests {
             );
         });
         s.settle().unwrap();
-        assert_eq!(top_of(&s, "m70001"), Some(HEIGHT - 24.0 - 120.0));
+        assert!(s.read(|| state.list().is_measured(70_001)));
+        assert_message_top(&s, "m70001", HEIGHT - 24.0 - 120.0);
         assert!(built(&s).len() < 40);
     }
 

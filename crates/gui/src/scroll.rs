@@ -182,6 +182,24 @@ pub(crate) enum Move {
     Rebase,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndHold {
+    Released,
+    Persistent,
+    ThroughFrame(u32),
+}
+
+impl EndHold {
+    fn current(self) -> Self {
+        if let Self::ThroughFrame(frame) = self
+            && frame != crate::reactive::frame_number()
+        {
+            return Self::Released;
+        }
+        self
+    }
+}
+
 /// A scroll handle's state, in [`HANDLES`].
 struct State {
     /// Bumped when a layout differs from the last: what a render read
@@ -196,7 +214,7 @@ struct State {
     pos: Exact,
     /// Held at its end on each axis ([`ScrollHandle::keep_at`]): each
     /// layout puts it at that layout's end, until it is moved.
-    end: (bool, bool),
+    end: (bool, EndHold),
     /// The container as last laid out, its children with it: replaced
     /// whole by a layout that differs (in place while live holds it alone),
     /// never written in part, so a check's copy shares it.
@@ -373,7 +391,7 @@ impl ScrollHandle {
             version: crate::reactive::detached(|| crate::Signal::labeled("scroll layout", 0)),
             moved: crate::reactive::detached(|| crate::Signal::labeled("scroll offset", 0)),
             pos: (0, 0),
-            end: (false, false),
+            end: (false, EndHold::Released),
             laid: None,
             window: crate::focus::window_id(),
             attachment: Attachment::New,
@@ -439,7 +457,7 @@ impl ScrollHandle {
         let signals = self.write(|s| {
             Self::jumped(s);
             s.pos = (0, 0);
-            s.end = (false, false);
+            s.end = (false, EndHold::Released);
             s.laid = None;
             s.wheeled = false;
             (s.version, s.moved)
@@ -515,7 +533,7 @@ impl ScrollHandle {
         }
         self.write(|s| {
             Self::jumped(s);
-            s.end = (false, false);
+            s.end = (false, EndHold::Released);
             s.glide = Some(motion::units2(offset));
         });
         self.moved();
@@ -593,16 +611,32 @@ impl ScrollHandle {
             return;
         }
         // Held: an axis held at its end is placed at each layout's end
-        // ([`Self::wanted`]) until something moves it.
+        // ([`Self::wanted`]) until it moves or its owner releases the hold.
         self.write(|s| {
             if kind == Move::Jump {
                 Self::jumped(s);
             }
-            s.end = (offset.0 == f32::MAX, offset.1 == f32::MAX);
+            let end_y = if offset.1 != f32::MAX {
+                EndHold::Released
+            } else if kind == Move::Rebase && matches!(s.end.1.current(), EndHold::ThroughFrame(_)) {
+                s.end.1
+            } else {
+                EndHold::Persistent
+            };
+            s.end = (offset.0 == f32::MAX, end_y);
         });
         if kind == Move::Jump {
             // The commit carries the new generation.
             self.moved();
+        }
+    }
+
+    /// Hold the measured vertical end across layouts, or release it at its
+    /// exact laid-out position. Neither operation assigns a scroll offset.
+    pub(crate) fn hold_end_y(&self, hold: EndHold) {
+        let hold = hold.current();
+        if self.read(|s| s.end.1 != hold) == Some(true) {
+            self.write(|s| s.end.1 = hold);
         }
     }
 
@@ -625,7 +659,7 @@ impl ScrollHandle {
                 counted_offset_write();
             }
             s.pos = pos;
-            s.end = (false, false);
+            s.end = (false, EndHold::Released);
             s.added = (0, 0);
             true
         });
@@ -666,7 +700,7 @@ impl ScrollHandle {
                 counted_offset_write();
             }
             s.pos = pos;
-            s.end = (false, false);
+            s.end = (false, EndHold::Released);
             s.added = added;
             true
         });
@@ -692,7 +726,11 @@ impl ScrollHandle {
         let end = s.laid.as_ref().map_or((i64::MAX, i64::MAX), |l| l.end);
         (
             if s.end.0 { end.0 } else { s.pos.0 },
-            if s.end.1 { end.1 } else { s.pos.1 },
+            if s.end.1.current() != EndHold::Released {
+                end.1
+            } else {
+                s.pos.1
+            },
         )
     }
 
@@ -721,7 +759,7 @@ impl ScrollHandle {
             // What moved it, clamped first (Opus r9 nit): a push past an
             // edge adds nothing to what a list lays on its anchor.
             s.added = motion::add2(s.added, motion::sub2(to, from));
-            if to == s.pos && s.end == (false, false) {
+            if to == s.pos && s.end == (false, EndHold::Released) {
                 return false;
             }
             #[cfg(test)]
@@ -729,7 +767,7 @@ impl ScrollHandle {
                 counted_offset_write();
             }
             s.pos = to;
-            s.end = (false, false);
+            s.end = (false, EndHold::Released);
             true
         });
         if moved == Some(true) {
@@ -788,7 +826,14 @@ impl ScrollHandle {
             return (0, 0);
         };
         moved.with(|_| ());
-        (if end.0 { i64::MAX } else { at.0 }, if end.1 { i64::MAX } else { at.1 })
+        (
+            if end.0 { i64::MAX } else { at.0 },
+            if end.1.current() != EndHold::Released {
+                i64::MAX
+            } else {
+                at.1
+            },
+        )
     }
 
     /// How many times the offset was set other than by the compositor's scroll.
@@ -901,6 +946,7 @@ impl ScrollHandle {
                 counted_offset_write();
             }
             s.pos = layout.pos;
+            s.end.1 = s.end.1.current();
             s.window = window;
             s.attachment = attachment;
             if s.laid.as_deref() == Some(&layout) {

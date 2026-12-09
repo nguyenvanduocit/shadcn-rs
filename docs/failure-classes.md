@@ -193,3 +193,9 @@ Each class names the question to ask and where it bit us.
     space between opposing insets. Check the assembled constraint against the peer rule as
     well as the final presented displacement.
     *GUI-STICKY r1: both paths used the border-inset scrollport and unreduced opposing insets.*
+37. **A latch that outlives its reason.** When one owner sets a hold, pin or sticky flag for a reason (a
+    one-shot request, a mode, a frame), does every transition that ends the reason clear it (the request
+    consumed, the mode turned off, the frame over, input taking over), and does every transition that brings
+    the reason back set it again?
+    *MSG-SCROLL r1: the scroll handle's end hold survived a consumed `scroll_to_end` and `follow_tail(false)`, so
+    a growing reply dragged a free reader; wheeling back to the end did not re-arm it.*

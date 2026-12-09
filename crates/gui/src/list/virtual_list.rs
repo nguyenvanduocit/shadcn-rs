@@ -58,7 +58,7 @@ use crate::engine::{ForkSlab, SlabId};
 use crate::events::{DragEvent, DragPhase};
 use crate::prelude::*;
 use crate::reactive::{Signal, detached};
-use crate::scroll::{Fill, Move, OverOpening, PartAt, Reach, Room, ScrollHandle, ScrollLayout, ScrollOwner};
+use crate::scroll::{EndHold, Fill, Move, OverOpening, PartAt, Reach, Room, ScrollHandle, ScrollLayout, ScrollOwner};
 use crate::style::{BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 
 mod pins;
@@ -525,8 +525,8 @@ struct State {
     follow: bool,
     /// The view is at the end (where a following list stays).
     pinned: bool,
-    /// Asked to show the end, once.
-    to_end: bool,
+    /// An end command remains active through the frame that reaches it.
+    to_end: EndJump,
     /// Room below the last row, in pixels.
     end_space: f32,
     /// As tall as its rows, up to this many pixels; `None`: sized by its parent.
@@ -916,6 +916,25 @@ crate::engine::engine_local! {
     [Fork(log)] static LISTS: std::cell::RefCell<ForkSlab<State>> = std::cell::RefCell::default();
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndJump {
+    Idle,
+    Pending,
+    Reached(u32),
+}
+
+impl EndJump {
+    /// A reached jump can move again in a later pass of the same frame.
+    /// The next frame uses the measured anchor.
+    fn active(self) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::Pending => true,
+            Self::Reached(frame) => frame == crate::reactive::frame_number(),
+        }
+    }
+}
+
 /// A virtual list's state: heights, anchor, window. A `Copy` handle, owned
 /// by the scope it is made in (made outside any, it lives until
 /// [`Self::dispose`]). Once its owner ended it is inert: it holds no rows,
@@ -1149,7 +1168,7 @@ struct Seen {
     focus_row: Option<KeyedRow>,
     window: Window,
     pinned: bool,
-    to_end: bool,
+    to_end: EndJump,
 }
 
 /// A reorder's read set: what it validates ([`Seen`]) and the focused row
@@ -1216,7 +1235,7 @@ fn total(s: &State, ext: &ExtentTree) -> u64 {
 /// Whether the view is to show the end, wherever the rows' measured
 /// heights put it.
 fn wants_end(s: &State) -> bool {
-    (s.follow && s.pinned) || s.to_end
+    (s.follow && s.pinned) || s.to_end.active()
 }
 
 /// Release the placed offset and the prepared rows. The measured room
@@ -1258,7 +1277,7 @@ fn absorb(s: &mut State, added: f32) {
     let up = crate::convert::f64_to_u64(signed_units(f64::from(-added)));
     let (row, into) = s.extents.row_at(room.saturating_sub(up));
     s.pinned = false;
-    s.to_end = false;
+    s.to_end = EndJump::Idle;
     s.anchor = Anchor {
         row,
         key: None,
@@ -1515,6 +1534,7 @@ struct Settled {
     fit: Option<(Signal<Option<f32>>, f32, f32)>,
     at_end: bool,
     wants_end: bool,
+    hold_end: Option<EndHold>,
     /// The window that shows the viewport.
     next: Window,
 }
@@ -1583,7 +1603,7 @@ impl ListState {
             prefetch: None,
             follow: false,
             pinned: false,
-            to_end: false,
+            to_end: EndJump::Idle,
             end_space: 0.0,
             fit: None,
             height: detached(|| Signal::labeled("virtual list height", None)),
@@ -2142,14 +2162,21 @@ impl ListState {
     pub fn follow_tail(&self, follow: bool) {
         let changed = self.write(|s| {
             if std::mem::replace(&mut s.follow, follow) == follow {
-                return false;
+                return None;
             }
             if follow {
                 s.pinned = true;
             }
-            true
+            Some((s.scroll, s.to_end))
         });
-        if changed == Some(true) {
+        if let Some(Some((scroll, jump))) = changed {
+            if !follow {
+                match jump {
+                    EndJump::Idle => scroll.hold_end_y(EndHold::Released),
+                    EndJump::Pending => {}
+                    EndJump::Reached(frame) => scroll.hold_end_y(EndHold::ThroughFrame(frame)),
+                }
+            }
             self.moved(Move::Rebase);
         }
     }
@@ -2411,7 +2438,7 @@ impl ListState {
                 Window::default()
             };
             s.pinned = false;
-            s.to_end = false;
+            s.to_end = EndJump::Idle;
             s.anchor = Anchor {
                 row,
                 ..Anchor::default()
@@ -2472,7 +2499,7 @@ impl ListState {
         self.write(|s| {
             end_alignment(s);
             s.pinned = false;
-            s.to_end = false;
+            s.to_end = EndJump::Idle;
             ask(s, above);
             s.anchor = Anchor {
                 row: anchor.row.min(s.extents.len().saturating_sub(1)),
@@ -2511,7 +2538,7 @@ impl ListState {
             s.request = None;
             end_alignment(s);
             s.pinned = true;
-            s.to_end = true;
+            s.to_end = EndJump::Pending;
         });
         self.moved(Move::Jump);
     }
@@ -2526,7 +2553,11 @@ impl ListState {
             s.request = None;
             end_alignment(s);
             s.pinned = fraction >= 1.0 && s.follow;
-            s.to_end = fraction >= 1.0;
+            s.to_end = if fraction >= 1.0 {
+                EndJump::Pending
+            } else {
+                EndJump::Idle
+            };
             s.anchor = Anchor {
                 row,
                 key: None,
@@ -2856,6 +2887,16 @@ impl ListState {
         let Some(settled) = self.write(|s| {
             let at_end = l.max.1 - l.offset.1 <= 0.5 && w.last >= s.extents.len();
             let wants_end = wants_end(s);
+            s.to_end = match (s.to_end.active(), at_end) {
+                (true, true) => EndJump::Reached(crate::reactive::frame_number()),
+                (true, false) => EndJump::Pending,
+                (false, _) => EndJump::Idle,
+            };
+            let hold_end = match (at_end, s.follow, s.to_end) {
+                (true, true, _) => Some(EndHold::Persistent),
+                (true, false, EndJump::Reached(frame)) => Some(EndHold::ThroughFrame(frame)),
+                _ => None,
+            };
             let settled = Settled {
                 thumb: (!s.no_scrollbar.get_untracked()).then(|| (s.thumb, thumb_geometry(s, l.offset.1, height))),
                 fit: s.fit.map(|max| {
@@ -2864,12 +2905,10 @@ impl ListState {
                 }),
                 at_end,
                 wants_end,
+                hold_end,
                 next: Window::default(),
             };
             s.pinned = at_end;
-            if at_end {
-                s.to_end = false;
-            }
             let mut next = compute_at(s, &s.extents, s.anchor, reach);
             if let Some(coords) = &s.coordinates {
                 next.top = coords.pivot.at(&s.extents, next.first);
@@ -2878,6 +2917,10 @@ impl ListState {
         }) else {
             return false;
         };
+        if let Some(hold) = settled.hold_end {
+            // Re-arm persistent follow when a wheel lands back at the end.
+            scroll.hold_end_y(hold);
+        }
         let thumb_moved = settled
             .thumb
             .is_some_and(|(signal, geometry)| set_changed(signal, geometry));
@@ -5531,7 +5574,7 @@ mod tests {
         let list = state
             .read(|s| {
                 format!(
-                    "{:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {} {:?} {:?} {}",
+                    "{:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {:?} {:?} {:?} {}",
                     s.anchor,
                     s.window,
                     s.request,
