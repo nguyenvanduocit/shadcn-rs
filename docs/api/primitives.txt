@@ -4710,7 +4710,7 @@ pub fn primitives::command::Command::list_ref(self) -> gui::access::NodeRef
 pub fn primitives::command::Command::list_setup(self, impl core::ops::function::Fn() -> (alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>) + 'static, f32, core::option::Option<gui::component::Callback<primitives::command::CommandItem>>) -> primitives::command::CommandList
 pub fn primitives::command::Command::listbox() -> primitives::listbox::ListCore<alloc::string::String>
 pub fn primitives::command::Command::new(gui::edit::TextField, impl core::ops::function::Fn() -> alloc::string::String + 'static, primitives::listbox::ListCore<alloc::string::String>, impl core::ops::function::Fn(&primitives::command::CommandItem) -> bool + 'static, impl core::convert::Into<gui::component::Callback<primitives::command::CommandItem>>) -> Self
-pub fn primitives::command::Command::option(self, gui::element::Div, &primitives::command::CommandList, &primitives::command::CommandItem, core::option::Option<&str>, (bool, usize, usize), impl core::ops::function::Fn() -> core::option::Option<(usize, usize)> + core::clone::Clone + 'static) -> gui::element::Div
+pub fn primitives::command::Command::option(self, gui::element::Div, &primitives::command::CommandList, &primitives::command::CommandItem, core::option::Option<&str>, (bool, gui::element::ElementKey), impl core::ops::function::Fn() -> core::option::Option<(usize, usize)> + core::clone::Clone + 'static) -> gui::element::Div
 pub fn primitives::command::Command::pick(self, &primitives::command::CommandList, &primitives::command::CommandItem)
 pub fn primitives::command::Command::query(self) -> alloc::string::String
 pub fn primitives::command::CommandItem::assert_fields_are_eq(&self)
@@ -4720,6 +4720,7 @@ pub fn primitives::command::CommandItem::fmt(&self, &mut core::fmt::Formatter<'_
 pub fn primitives::command::CommandItem::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn primitives::command::CommandItem::value(self, alloc::string::String) -> Self
 pub fn primitives::command::CommandList::clone(&self) -> primitives::command::CommandList
+pub fn primitives::command::CommandList::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn primitives::command::CommandList::item_count(&self) -> usize
 pub fn primitives::command::CommandList::item_position(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::CommandList::row_count(&self) -> u64
@@ -4766,6 +4767,7 @@ pub fn primitives::command::FlatRows::row_count(&self) -> usize
 pub fn primitives::command::FlatRows::row_count(&self) -> usize
 pub fn primitives::command::FlatRows::row_of_item(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::row_of_item(&self, usize) -> core::option::Option<usize>
+pub fn primitives::command::FlatRows::sections(&self) -> &[primitives::command::CommandSection]
 pub fn primitives::command::FlatRows::value(&self, usize) -> core::option::Option<alloc::string::String>
 pub fn primitives::command::FlatRows::value(&self, usize) -> core::option::Option<alloc::string::String>
 pub fn primitives::command::Reach::assert_fields_are_eq(&self)
@@ -7036,10 +7038,13 @@ pub primitives::command::Reach::section: u32
 pub primitives::command::Row::Empty
 pub primitives::command::Row::Empty::section: usize
 pub primitives::command::Row::Heading
+pub primitives::command::Row::Heading::key: gui::element::ElementKey
 pub primitives::command::Row::Heading::section: usize
 pub primitives::command::Row::Item
 pub primitives::command::Row::Item::first: bool
+pub primitives::command::Row::Item::heading: core::option::Option<usize>
 pub primitives::command::Row::Item::item: usize
+pub primitives::command::Row::Item::key: gui::element::ElementKey
 pub primitives::command::Row::Item::last: bool
 pub primitives::command::Row::Item::position: usize
 pub primitives::command::Row::Item::section: usize
@@ -7834,7 +7839,7 @@ shape struct primitives::command::CommandItem non_exhaustive
 shape struct primitives::command::CommandList opaque private_fields
 shape struct primitives::command::Flat opaque private_fields
 shape struct primitives::command::FlatRows opaque private_fields
-shape struct primitives::command::Reach non_exhaustive
+shape struct primitives::command::Reach non_exhaustive private_fields
 shape struct primitives::context::MissingRoot non_exhaustive
 shape struct primitives::context_menu::ContextMenu opaque private_fields
 shape struct primitives::date::CalendarDate opaque private_fields
@@ -7997,8 +8002,8 @@ shape variant primitives::command::CommandSection::Group exhaustive struct headi
 shape variant primitives::command::CommandSection::Items exhaustive tuple 0:public
 shape variant primitives::command::CommandSection::Separator exhaustive plain
 shape variant primitives::command::Row::Empty exhaustive struct section:public
-shape variant primitives::command::Row::Heading exhaustive struct section:public
-shape variant primitives::command::Row::Item exhaustive struct section:public item:public position:public first:public last:public
+shape variant primitives::command::Row::Heading exhaustive struct key:public section:public
+shape variant primitives::command::Row::Item exhaustive struct key:public heading:public section:public item:public position:public first:public last:public
 shape variant primitives::command::Row::Separator exhaustive struct section:public
 shape variant primitives::date::locale::CalendarLocale::EnUs exhaustive plain
 shape variant primitives::date::locale::CalendarLocale::FaIr exhaustive plain

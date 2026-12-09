@@ -47,14 +47,12 @@
 //!   reads a disabled state reka never writes (`CommandItem.vue:70,82`),
 //!   so in Chrome a disabled command item looks usable (research §9,
 //!   Listbox "Look"; the dimming is the look's, `verdict/better.tsv`).
-//! - An option is told its group by its heading as its description
-//!   ([`Command::option`]'s `group`), not by a `role=group` node around the
-//!   group's options as reka's `ListboxGroup` is: the rows lie flat on a
-//!   virtual list, so no node holds a group's options, and a relation to a
-//!   heading scrolled out of view would not be told (ADR-0025, "Group 5:
-//!   second review fixes").
+//! - The virtual list projects groups into the accessibility tree using
+//!   their heading rows, even when a heading is outside the viewport (D278).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -164,11 +162,17 @@ impl CommandSection {
 pub enum Row {
     /// Displays the heading of a visible group.
     Heading {
+        /// Identity derived from the heading text and its occurrence in the list.
+        key: ElementKey,
         /// Zero-based index of the source section.
         section: usize,
     },
     /// `first`/`last`: the first and last rows of its group.
     Item {
+        /// Identity derived from the value and its occurrence in the list.
+        key: ElementKey,
+        /// Display index of the heading, if the section has one.
+        heading: Option<usize>,
         /// Zero-based index of the section containing the command.
         section: usize,
         /// Zero-based index of the command within its source section.
@@ -198,6 +202,7 @@ pub enum Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Reach {
+    key: ElementKey,
     /// Zero-based source section containing the target.
     pub section: u32,
     /// Zero-based item index within the section.
@@ -255,10 +260,16 @@ impl FlatRows {
             .get(usize::try_from(r.item).ok()?)
     }
 
-    /// The key of the list's row `row`: its place in the data and its value.
+    /// The key of the list's display row `row`.
     #[must_use]
     pub fn key(&self, row: usize) -> ElementKey {
-        self.rows.get(row).map_or(0, |r| row_key(&self.sections, r))
+        self.rows.get(row).map_or(0, row_key)
+    }
+
+    /// The main list's source sections for this filter result.
+    #[must_use]
+    pub fn sections(&self) -> &[CommandSection] {
+        &self.sections
     }
 
     /// Number of options in the scrollable list, excluding headings, separators and footer actions.
@@ -309,6 +320,14 @@ impl Items for FlatRows {
 impl Options<String> for FlatRows {
     fn value(&self, index: usize) -> Option<String> {
         self.item(index).map(|i| i.value.clone())
+    }
+
+    fn heading_of_row(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row)? {
+            Row::Heading { .. } => Some(row),
+            Row::Item { heading, .. } => *heading,
+            Row::Separator { .. } | Row::Empty { .. } => None,
+        }
     }
 }
 
@@ -388,6 +407,8 @@ fn flatten_into(
     let any = shown.iter().any(|k| !k.is_empty());
     let mut rows = Vec::new();
     let before = reach.len();
+    let mut item_occurrences = HashMap::new();
+    let mut heading_occurrences = HashMap::new();
     for ((section, s), kept) in sections.iter().enumerate().zip(&shown) {
         match s {
             CommandSection::Separator => rows.push(Row::Separator { section }),
@@ -399,27 +420,36 @@ fn flatten_into(
                 }
             }
             CommandSection::Group { .. } | CommandSection::Items(_) => {
+                let heading_key = s
+                    .heading()
+                    .map(|label| occurrence_key("heading", label, &mut heading_occurrences));
                 if kept.is_empty() {
                     continue;
                 }
-                let heading = match s {
-                    CommandSection::Group { heading, .. } => heading.as_ref(),
-                    _ => None,
-                };
                 let grouped = matches!(s, CommandSection::Group { .. });
-                if grouped && heading.is_some() {
-                    rows.push(Row::Heading { section });
-                }
+                let heading = heading_key.map(|key| {
+                    let index = rows.len();
+                    rows.push(Row::Heading { key, section });
+                    index
+                });
                 let last_k = kept.len().saturating_sub(1);
                 for (k, &item) in kept.iter().enumerate() {
+                    if reach.len().is_multiple_of(4096) && cancelled() {
+                        return None;
+                    }
+                    let value = s.items().get(item)?.value.as_str();
+                    let key = occurrence_key("item", value, &mut item_occurrences);
                     let at = u64::try_from(rows.len()).unwrap_or(u64::MAX);
                     reach.push(Reach {
+                        key,
                         section: u32::try_from(section).unwrap_or(u32::MAX),
                         item: u32::try_from(item).unwrap_or(u32::MAX),
                         footer,
                         row: (!footer).then_some(at),
                     });
                     rows.push(Row::Item {
+                        key,
+                        heading,
                         section,
                         item,
                         position: reach.len().saturating_sub(before),
@@ -449,17 +479,18 @@ pub fn options_of(rows: &[Row]) -> Vec<Option<(usize, usize)>> {
         .collect()
 }
 
-/// A row's key: its place in the data.
-fn row_key(sections: &[CommandSection], r: &Row) -> ElementKey {
+/// Equal values match the same search, so filtering preserves their occurrence numbers.
+fn occurrence_key<'a>(kind: &str, value: &'a str, occurrences: &mut HashMap<&'a str, usize>) -> ElementKey {
+    let occurrence = occurrences.entry(value).or_default();
+    let mut hasher = DefaultHasher::new();
+    (kind, value, *occurrence).hash(&mut hasher);
+    *occurrence = occurrence.saturating_add(1);
+    hasher.finish()
+}
+
+fn row_key(r: &Row) -> ElementKey {
     match *r {
-        Row::Heading { section } => key_of(&format!("h{section}")),
-        Row::Item { section, item, .. } => {
-            let value = sections
-                .get(section)
-                .and_then(|s| s.items().get(item))
-                .map_or("", |i| i.value.as_str());
-            key_of(&format!("i{section}/{item}/{value}"))
-        }
+        Row::Heading { key, .. } | Row::Item { key, .. } => key,
         Row::Separator { section } => key_of(&format!("s{section}")),
         Row::Empty { section } => key_of(&format!("e{section}")),
     }
@@ -474,7 +505,7 @@ pub struct CommandList {
     pub flat: Signal<Flat>,
     /// Tracks list navigation for the displayed commands.
     pub state: ListState,
-    nodes: gui::Keyed<(bool, usize, usize), NodeRef>,
+    nodes: gui::Keyed<(bool, ElementKey), NodeRef>,
     /// Called with the chosen command when activated. `None` installs no callback.
     pub on_select: Option<Callback<CommandItem>>,
 }
@@ -488,6 +519,10 @@ impl gui::list::ListRows for CommandList {
     }
     fn item_position(&self, index: usize) -> Option<usize> {
         self.flat.with(|f| f.0.item_position(index))
+    }
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        let heading = self.flat.with(|f| f.0.heading_of_row(usize::try_from(row).ok()?))?;
+        u64::try_from(heading).ok()
     }
 }
 
@@ -811,10 +846,9 @@ impl Command {
     /// option to assistive technology, selected while chosen (the root's
     /// `holds`, read here), the field's active descendant while highlighted
     /// (`highlighted`, what the row's render read); the pointer highlights
-    /// it and a click picks it. A disabled one does neither. `group` is the
-    /// heading of its group, told after its name: the rows lie flat on a
-    /// virtual list, so no group node holds its options, and a relation to
-    /// a heading scrolled out of view would not be told.
+    /// it and a click picks it. A disabled one does neither. Virtual rows
+    /// receive their group and set position from the window. Footer rows use
+    /// `group` as their description and `set` as their position and size.
     #[must_use]
     pub fn option(
         self,
@@ -822,7 +856,7 @@ impl Command {
         list: &CommandList,
         item: &CommandItem,
         group: Option<&str>,
-        key: (bool, usize, usize),
+        key: (bool, ElementKey),
         set: impl Fn() -> Option<(usize, usize)> + Clone + 'static,
     ) -> Div {
         let holds = self.holds.with_untracked(Rc::clone);
@@ -831,13 +865,17 @@ impl Command {
             .role(gui::Role::ListBoxOption)
             .aria_selected(move || holds(&selected))
             .node_ref(list.nodes.hold(&key, NodeRef::new));
-        let d = match group {
-            Some(g) if !g.is_empty() => d.aria_description(g),
-            _ => d,
+        let d = if key.0 {
+            let d = match group {
+                Some(g) if !g.is_empty() => d.aria_description(g),
+                _ => d,
+            };
+            let position = set.clone();
+            let size = set.clone();
+            d.aria_pos_in_set(move || position().map_or(1, |p| p.0), move || size().map_or(1, |p| p.1))
+        } else {
+            d
         };
-        let position = set.clone();
-        let size = set.clone();
-        let d = d.aria_pos_in_set(move || position().map_or(1, |p| p.0), move || size().map_or(1, |p| p.1));
         if item.disabled {
             return d.disabled(true);
         }
@@ -849,8 +887,7 @@ impl Command {
                 // Found by its place, never by a walk of a million rows.
                 let at = rows
                     .0
-                    .index_at(set(), &hovered, false)
-                    .or_else(|| rows.0.index_at(set(), &hovered, true))
+                    .index_at(set(), &hovered, key.0)
                     .or_else(|| rows.0.position(&hovered));
                 if let Some(i) = at {
                     self.list.highlight(&*rows.0, i, false);
@@ -878,14 +915,7 @@ impl Command {
                 }
                 list.flat.with(|flat| {
                     let reach = flat.0.reach.get(self.highlighted_in(&flat.0)?)?;
-                    Some(list.nodes.get(
-                        &(
-                            reach.footer,
-                            usize::try_from(reach.section).ok()?,
-                            usize::try_from(reach.item).ok()?,
-                        ),
-                        NodeRef::new,
-                    ))
+                    Some(list.nodes.get(&(reach.footer, reach.key), NodeRef::new))
                 })
             })
     }
@@ -903,6 +933,10 @@ impl PartialEq for SectionsRef {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use crate::listbox::Options;
+
     use super::{CommandItem, CommandSection, Row, flatten, options_of};
 
     #[test]
@@ -933,5 +967,22 @@ mod tests {
             !bare.0.rows.iter().any(|r| matches!(r, Row::Empty { .. })),
             "no items and no search: no empty state (`CommandEmpty.vue:15`)"
         );
+    }
+
+    #[test]
+    fn duplicate_command_values_keep_distinct_keys_through_filtering() {
+        let sections = Arc::new(vec![
+            CommandSection::group(Some("First"), ["Apple", "Pear"].map(CommandItem::new)),
+            CommandSection::Separator,
+            CommandSection::group(Some("Second"), [CommandItem::new("Pear")]),
+        ]);
+        let all = flatten(Arc::clone(&sections), Arc::default(), "");
+        let filtered = flatten(sections, Arc::default(), "pear");
+        let pear_keys = [all.rows().key(2), all.rows().key(5)];
+        assert_ne!(pear_keys[0], pear_keys[1]);
+        assert_eq!(pear_keys, [filtered.rows().key(1), filtered.rows().key(4)]);
+        assert_eq!(filtered.rows().heading_of_row(1), Some(0));
+        assert_eq!(filtered.rows().heading_of_row(2), None);
+        assert_eq!(filtered.rows().heading_of_row(4), Some(3));
     }
 }

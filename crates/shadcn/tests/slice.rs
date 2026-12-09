@@ -13,6 +13,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gui::app::Scenario;
@@ -620,6 +621,199 @@ fn a_search_keeps_the_rows_it_keeps() {
     assert!(!shows(&s, "number 1"), "filtered out");
     act(&mut s, "clear", || search.set(String::new()));
     assert!(shows(&s, "number 1"));
+}
+
+fn command_groups_scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
+    let mut s = Scenario::measuring(f, 800, 400, 1.0).expect("a scenario");
+    s.settle().expect("settled");
+    s
+}
+
+fn command_groups_tree(s: &mut Scenario) -> accesskit_consumer::Tree {
+    let focus = s.read(gui::focus::focused);
+    let mut text = gui::text::TextSystem::new();
+    accesskit_consumer::Tree::new(gui::access::tree(s.last(), focus, 1.0, "w", &mut text), true)
+}
+
+fn command_groups_option<'a>(tree: &'a accesskit_consumer::Tree, label: &str) -> accesskit_consumer::NodeRef<'a> {
+    let mut stack = vec![tree.state().root()];
+    loop {
+        let node = stack.pop().expect("option in tree");
+        if node.role() == gui::Role::ListBoxOption && node.label().as_deref() == Some(label) {
+            return node;
+        }
+        stack.extend(node.children());
+    }
+}
+
+fn command_groups_parent(node: accesskit_consumer::NodeRef<'_>) -> accesskit_consumer::NodeRef<'_> {
+    std::iter::successors(node.parent(), accesskit_consumer::NodeRef::parent)
+        .find(|parent| parent.role() == gui::Role::Group)
+        .expect("option's group")
+}
+
+#[test]
+fn command_groups_keep_the_scrolled_heading_and_list_wide_rank() {
+    use gui::inspect::OUTSIDE;
+    use shadcn::{CommandItem, CommandSection};
+
+    let sections = Arc::new(vec![
+        CommandSection::group(Some("Letters"), [CommandItem::new("Alpha")]),
+        CommandSection::Separator,
+        CommandSection::group(
+            Some("Numbers"),
+            (0..80).map(|i| CommandItem::new(format!("Number {i}"))),
+        ),
+    ]);
+    for combobox in [false, true] {
+        let sections = Arc::clone(&sections);
+        let open = Signal::new(true);
+        let mut s = command_groups_scenario(move || {
+            if combobox {
+                shadcn::combobox(
+                    div().child("Choose"),
+                    shadcn::combobox_list(
+                        "Search",
+                        shadcn::combobox_items(Arc::clone(&sections), |item, row, _| {
+                            row.aria_label(item.value.clone()).child(item.value.clone())
+                        })
+                        .max_h_px(120.0),
+                    ),
+                )
+                .default_value(None::<String>)
+                .open(open)
+                .width(300.0)
+                .into_element()
+            } else {
+                shadcn::command()
+                    .width(300.0)
+                    .child(shadcn::command_input("Search"))
+                    .child(
+                        shadcn::command_list(Arc::clone(&sections), |item, row| {
+                            row.aria_label(item.value.clone()).child(item.value.clone())
+                        })
+                        .max_h_px(120.0),
+                    )
+                    .into_element()
+            }
+        });
+        let tree = command_groups_tree(&mut s);
+        assert_eq!(
+            command_groups_parent(command_groups_option(&tree, "Alpha"))
+                .label()
+                .as_deref(),
+            Some("Letters")
+        );
+        let mut stack = vec![tree.state().root()];
+        while let Some(node) = stack.pop() {
+            assert_ne!(node.role(), gui::Role::Splitter);
+            stack.extend(node.children());
+        }
+
+        key(&mut s, NamedKey::End);
+        let tree = command_groups_tree(&mut s);
+        let option = command_groups_option(&tree, "Number 79");
+        let group = command_groups_parent(option);
+        assert_eq!(group.label().as_deref(), Some("Numbers"));
+        assert_eq!(group.size_of_set(), None);
+        assert_eq!(option.position_in_set(), Some(80));
+        assert_eq!(
+            option.size_of_set_from_container(&|_| accesskit_consumer::FilterResult::Include),
+            Some(81)
+        );
+
+        let list_name = if combobox { "combobox-viewport" } else { "command-list" };
+        let viewport = s.last().walk().find(|n| n.name == Some(list_name)).expect("viewport");
+        let heading = s
+            .last()
+            .walk()
+            .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if &**content == "Numbers"))
+            .expect("pinned heading");
+        let heading = heading.bounds(OUTSIDE);
+        assert!(heading.y + heading.height <= viewport.bounds(OUTSIDE).y);
+    }
+}
+
+#[test]
+fn command_groups_move_a_combobox_option_without_remounting() {
+    combobox_group_move(false);
+}
+
+#[test]
+fn command_groups_remount_an_unkeyed_duplicate_that_crosses_its_peer() {
+    combobox_group_move(true);
+}
+
+fn combobox_group_move(duplicate: bool) {
+    use shadcn::{CommandItem, CommandSection};
+
+    let moved = Signal::new(false);
+    let open = Signal::new(true);
+    let probes = Probes::default();
+    let row_probe = probes.clone();
+    let mut s = command_groups_scenario(move || {
+        let probes = row_probe.clone();
+        shadcn::combobox(
+            div().child("Choose"),
+            shadcn::combobox_list(
+                "Search",
+                shadcn::combobox_items(
+                    move || {
+                        let mut left = vec![CommandItem::new("Stay left")];
+                        let mut right = vec![if duplicate {
+                            CommandItem::new("Same").disabled(true)
+                        } else {
+                            CommandItem::new("Stay right")
+                        }];
+                        let moving = CommandItem::new(if duplicate { "Same" } else { "Moving" });
+                        if moved.get() {
+                            right.push(moving);
+                        } else {
+                            left.push(moving);
+                        }
+                        Arc::new(vec![
+                            CommandSection::group(Some("First"), left),
+                            CommandSection::Separator,
+                            CommandSection::group(Some("Second"), right),
+                        ])
+                    },
+                    move |item, row, _| {
+                        let moving = !item.disabled && matches!(item.value.as_str(), "Moving" | "Same");
+                        row.aria_label(if moving {
+                            "Moving".to_owned()
+                        } else {
+                            item.value.clone()
+                        })
+                        .child(item.value.clone())
+                        .when(moving, |row| row.child(probes.probe("")))
+                    },
+                ),
+            ),
+        )
+        .default_value(None::<String>)
+        .open(open)
+        .width(300.0)
+        .into_element()
+    });
+
+    let tree = command_groups_tree(&mut s);
+    let option = command_groups_option(&tree, "Moving");
+    assert_eq!(command_groups_parent(option).label().as_deref(), Some("First"));
+    assert_eq!(option.position_in_set(), Some(1));
+    assert_eq!(probes.counts(), (1, 0));
+
+    act(&mut s, "move the option to the second group", || moved.set(true));
+    let tree = command_groups_tree(&mut s);
+    let moved_option = command_groups_option(&tree, "Moving");
+    assert_eq!(command_groups_parent(moved_option).label().as_deref(), Some("Second"));
+    assert_eq!(moved_option.position_in_set(), Some(2));
+    if duplicate {
+        // Equal values have no author-supplied identity in CommandItem.
+        assert_eq!(probes.counts(), (2, 1));
+    } else {
+        assert_eq!(moved_option.id(), option.id());
+        assert_eq!(probes.counts(), (1, 0));
+    }
 }
 
 // ---------------------------------------------------------------- select

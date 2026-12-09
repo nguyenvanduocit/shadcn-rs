@@ -2699,8 +2699,8 @@ fn command_scenario_of(
                                     div().named("item").height(30.0).child(text(it.value.clone())),
                                     &row_model,
                                     it,
-                                    sections[section].heading(),
-                                    (false, section, item),
+                                    None,
+                                    (false, row.key()),
                                     move || {
                                         flat.with(|f| {
                                             f.rows()
@@ -2711,10 +2711,16 @@ fn command_scenario_of(
                                 )
                                 .into_element()
                             }
-                            // A heading and a separator are no options.
-                            Some(CommandRow::Separator { .. }) => {
-                                div().height(30.0).role(gui::Role::Splitter).into_element()
-                            }
+                            Some(CommandRow::Heading { section, .. }) => div()
+                                .height(30.0)
+                                .role(gui::Role::GenericContainer)
+                                .child(text(sections[section].heading().unwrap_or_default().to_owned()))
+                                .into_element(),
+                            Some(CommandRow::Separator { .. }) => div()
+                                .height(30.0)
+                                .role(gui::Role::Splitter)
+                                .aria_hidden(true)
+                                .into_element(),
                             Some(_) => div().height(30.0).role(gui::Role::GenericContainer).into_element(),
                             None => Element::Empty,
                         }
