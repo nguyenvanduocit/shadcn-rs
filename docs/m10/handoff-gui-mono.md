@@ -369,8 +369,20 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
 
 ## Pending for score.py/measures.txt
 
-GUI-STICKY holds `tools/score.py` and `tools/measures.txt`; whoever holds them next applies this (route through the
-EM). Nothing here runs in `tools/check.sh`.
+GUI-MONO-SCORE implemented both `MONO_COST` commands, the `mounts` and `store_calls` regression checks,
+and opt-in `--mono` collection and ratchets. The scoreboard's R6 detail includes `mono_amp`.
+`python3 tools/score.py --test-mono` exercises the parser, ratchets, baseline lookup, and cargo lifecycle with
+fixtures. `tools/check.sh` does not invoke `--mono`. The first successful `--mono --write` at GATE, K8, or
+RELEASE establishes the baseline.
+
+The filtered release run parsed all 10 cases with zero regressions and zero failed commands after accounting
+for libtest's progress dots. It captured measure rows in memory to avoid changing the shared ledger.
+The full chatcn mono-stats build was skipped because the one-minute load exceeded 6.
+
+Round 2 makes `--write` preserve the scoreboard baseline on any RATCHET or REGRESS. Mono collection
+signals the cargo process group and waits for cargo on every exit, including when cargo has already exited.
+The fixtures cover a repeated 100 → 104 regression and cleanup after ready stats, a build error, an
+exception, and an interrupt.
 
 ### measures.txt (`MONO_COST`, `rows_*`)
 

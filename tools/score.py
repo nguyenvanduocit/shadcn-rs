@@ -6,6 +6,8 @@
     python3 tools/score.py --measure       # also run the measure harnesses in tools/measures.txt (release build)
     python3 tools/score.py --measure --only GUI-SPAN  # select by command's agent label, Cargo target or test name
     python3 tools/score.py --test-measure-parser      # run the measure parser and ratchet fixtures
+    python3 tools/score.py --mono          # collect chatcn mono-stats for GATE, K8 or RELEASE
+    python3 tools/score.py --test-mono     # run the mono parser and ratchet fixtures
     python3 tools/score.py --write --note "PORT-form done"   # append the row to docs/m10/score.tsv
     python3 tools/score.py --family form   # that family's legacy sites as file:line (a port task's to-do)
 
@@ -29,9 +31,11 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +82,8 @@ LEGACY = [
 ONCE = re.compile(r"once::component\(|once::use_model\(")
 TEST_ATTR = re.compile(r"^\s*#\[test\]")
 SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shadcn/src/part.rs")
-MEASURE_LINE = re.compile(r"^([\w-]+)-MEASURE (.+?): (.*)$")
+# Terse libtest output can put the previous test's progress dot on this line.
+MEASURE_LINE = re.compile(r"^\.*([\w-]+)-MEASURE (.+?): (.*)$")
 # Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
 # ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
 EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk", "ui_frames", "sticky_writes")
@@ -87,6 +92,8 @@ FRAME_EXACT = (
     "offset_writes", "access_sent", "rebases",
     "prop_writes", "chunks_recorded", "table_walks", "interest_moves", "resolve_visits", "anchored_placed",
 )
+MONO_EXACT = ("mounts", "store_calls")  # GUI-MONO-ROWS: store_calls = 1 + mounts
+MONO_KEYS = ("mono_inst", "mono_size", "mono_own", "mono_amp")
 SIZED = ("alloc", "frame_alloc", "bytes", "resolve_us")  # noisy across code changes: +20% is a WARN
 
 
@@ -261,6 +268,137 @@ def matches_harness(command: str, name: str) -> bool:
     return any(word == name and previous != "-p" for previous, word in zip(words[1:], words[2:]))
 
 
+def test_mono() -> None:
+    from unittest.mock import Mock, patch
+
+    output = (".MONO_COST-MEASURE rows_same: mounts 1 store_calls 2\n"
+              "OTHER-MEASURE rows_same: mounts 1 store_calls 2")
+    baseline = Mock()
+    baseline.read_text.return_value = (
+        "date\tcommit\tcase\tkey\tvalue\tnote\n"
+        "date\tcommit\tmono_cost/rows_same\tmounts\t0\t\n"
+        "date\tcommit\tmono_cost/rows_same\tstore_calls\t1\t\n"
+        "date\tcommit\tother/rows_same\tmounts\t0\t\n"
+        "date\tcommit\tother/rows_same\tstore_calls\t1\t\n"
+    )
+    manifest = Mock()
+    manifest.read_text.return_value = "cargo test --test mono_cost\n"
+    with patch.multiple(sys.modules[__name__], MEASURES_TSV=baseline, MEASURES_CMDS=manifest,
+                        sh=lambda *args: (0, output)), patch(f"{__name__}.open", create=True):
+        _, notes = measure(True, "fixture", "mono_cost")
+    assert notes == [
+        "REGRESS measure mono_cost/rows_same mounts 0 -> 1",
+        "REGRESS measure mono_cost/rows_same store_calls 1 -> 2",
+    ], notes
+
+    stats = """[
+        {"name":"chatcn::a","instantiation_count":2,"size_estimate":20,"total_estimate":40},
+        {"name":"<chatcn::B>::f","instantiation_count":3,"size_estimate":20,"total_estimate":60},
+        {"name":"gui::c","instantiation_count":95,"size_estimate":1,"total_estimate":95}
+    ]"""
+    prev = {"mono_inst": "100", "mono_size": "195", "mono_own": "100", "mono_amp": "1.95"}
+    cases = [
+        ({"mono_amp": "2.01"}, ["RATCHET mono_amp 1.95 -> 2.01"]),
+        ({"mono_inst": "104"}, ["RATCHET mono_inst 100 -> 104"]),
+        ({"mono_size": "201"}, ["RATCHET mono_size 195 -> 201"]),
+        ({"mono_size": "235", "mono_own": "130"}, ["WARN mono_size 195 -> 235"]),
+        ({"mono_amp": "2.00", "mono_inst": "103", "mono_size": "200"}, []),
+        ({"mono_inst": "104", "mono_size": "201", "mono_own": "101"}, []),
+    ]
+    assert [ratchets(prev | change, prev) for change, _ in cases] == [
+        expected for _, expected in cases
+    ], [ratchets(prev | change, prev) for change, _ in cases]
+    assert parse_mono(stats) == prev
+
+    history = Mock()
+    history.read_text.return_value = (
+        "tests\tmono_inst\tmono_size\tmono_own\tmono_amp\n"
+        "10\t100\t195\t100\t1.95\n"
+        "11\t\t\t\t\n"
+        "12\n"
+    )
+    with patch(f"{__name__}.TSV", history):
+        assert last_row() == prev | {"tests": "12"}
+
+    test_mono_cleanup(stats, prev)
+    test_mono_write(prev)
+
+
+def test_mono_write(prev: dict) -> None:
+    from contextlib import nullcontext, redirect_stdout
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    tsv = Mock()
+    original = "\t".join(prev) + "\n" + "\t".join(prev.values()) + "\n"
+    baseline = StringIO(original)
+    baseline.seek(0, os.SEEK_END)
+    tsv.read_text.side_effect = baseline.getvalue
+    append = Mock(return_value=nullcontext(baseline))
+    fixture = {
+        "TSV": tsv,
+        "sh": lambda *args: (0, "fixture"),
+        "scan": lambda: ({}, 0, 0),
+        "design_shape": lambda: {"design-leaves": "0", "parts-residual": "0", "parts-unread": "0"},
+        "bench": lambda: {"bench_age": "-"},
+        "verdict": lambda: {"verdict_floor": "0", "verdict_age": "-"},
+        "process": dict,
+        "collect_mono": lambda: (prev | {"mono_inst": "104"}, []),
+    }
+    with patch.multiple(sys.modules[__name__], **fixture), \
+            patch(f"{__name__}.open", append, create=True), redirect_stdout(StringIO()):
+        runs = (main(["--mono", "--write"]), main(["--mono", "--write"]))
+        assert runs == (1, 1), (runs, baseline.getvalue())
+    assert baseline.getvalue() == original
+    append.assert_not_called()
+    tsv.write_text.assert_not_called()
+
+
+def test_mono_cleanup(stats: str, prev: dict) -> None:
+    from unittest.mock import Mock, patch
+
+    stats_file = Mock()
+    stats_file.stat.return_value.st_size = len(stats)
+    directory = Mock()
+    directory.__truediv__ = Mock(return_value=stats_file)
+    target = Mock()
+    target.__truediv__ = Mock(return_value=directory)
+    cargo = Mock(pid=42)
+    pending = subprocess.TimeoutExpired("cargo", 5)
+    empty = dict.fromkeys(MONO_KEYS, "")
+    for statuses, reads, expected, interrupted in (
+        ([pending, pending], [stats], prev, False),
+        ([pending, pending, pending], [stats[:-1], stats], prev, False),
+        ([0], [stats], prev, False),
+        ([pending, 1], [], empty, False),
+        ([OSError("fixture wait error")], [], empty, False),
+        ([KeyboardInterrupt()], [], None, True),
+    ):
+        cargo.reset_mock()
+        status = statuses[-1]
+        cargo.wait.side_effect = [*statuses, 0]
+        cargo.poll.return_value = status if isinstance(status, int) else None
+        stats_file.reset_mock()
+        stats_file.read_text.side_effect = reads
+        with patch(f"{__name__}.Path", return_value=target), \
+                patch.object(subprocess, "check_output", return_value="/agent/target\n"), \
+                patch.object(subprocess, "Popen") as spawn, patch.object(os, "killpg") as kill:
+            spawn.return_value = cargo
+            try:
+                values, errors = collect_mono()
+            except KeyboardInterrupt:
+                assert interrupted
+            else:
+                assert not interrupted
+                assert values == expected
+                assert bool(errors) == (expected == empty)
+        assert spawn.call_args.kwargs["start_new_session"]
+        stats_file.unlink.assert_called_once_with(missing_ok=True)
+        kill.assert_called_once_with(cargo.pid, signal.SIGKILL)
+        cargo.wait.assert_called_with()
+        assert stats_file.read_text.call_count == len(reads)
+
+
 def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list[str]]:
     """Run each harness in tools/measures.txt; keep `<NAME>-MEASURE case: k v ...` lines in measures.tsv."""
     if not run:
@@ -293,7 +431,8 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
             old = prev.get((case, k))
             if old is None:
                 continue
-            exact = k in EXACT or (name == "FRAME" and k in FRAME_EXACT)
+            exact = (k in EXACT or (name == "FRAME" and k in FRAME_EXACT)
+                     or (name == "MONO_COST" and k in MONO_EXACT))
             if exact and val > old:
                 notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
             elif k in SIZED and old > 0 and val > old * (1 + WARN):
@@ -410,13 +549,87 @@ def design_shape() -> dict:
     return {"design-leaves": count[1], "parts-residual": str(len(paths)), "parts-unread": str(len(unread))}
 
 
+def parse_mono(source: str) -> dict[str, str]:
+    items = json.loads(source)
+    if not isinstance(items, list):
+        raise ValueError("expected a mono-stats JSON list")
+    instances = sum(item["instantiation_count"] for item in items)
+    size = sum(item["total_estimate"] for item in items)
+    own = sum(item["total_estimate"] for item in items if item["name"].startswith(("chatcn::", "<chatcn::")))
+    if own == 0:
+        raise ValueError("mono-stats contains no chatcn size estimate")
+    return {"mono_inst": str(instances), "mono_size": str(size), "mono_own": str(own),
+            "mono_amp": f"{size / own:.2f}"}
+
+
+def collect_mono() -> tuple[dict[str, str], list[str]]:
+    try:
+        target = subprocess.check_output([ROOT / "tools/bin/target-dir"], cwd=ROOT, text=True)
+        directory = Path(target.strip()) / "mono-stats"
+        directory.mkdir(parents=True, exist_ok=True)
+        stats = directory / "chatcn.mono_items.json"
+        stats.unlink(missing_ok=True)
+        command = ["cargo", "rustc", "-q", "--locked", "-p", "chatcn", "--lib", "--features", "gallery",
+                   "--", f"-Zdump-mono-stats={directory}", "-Zdump-mono-stats-format=json"]
+        cargo = subprocess.Popen(command, cwd=ROOT, env={**os.environ, "RUSTC_BOOTSTRAP": "1"},
+                                 start_new_session=True)
+        last_size = None
+        try:
+            while True:
+                try:
+                    status = cargo.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        size = stats.stat().st_size
+                    except FileNotFoundError:
+                        last_size = None
+                        continue
+                    if size == last_size:
+                        try:
+                            result = parse_mono(stats.read_text())
+                        except (FileNotFoundError, ValueError, TypeError, KeyError, AttributeError):
+                            pass  # rustc can still be writing the file
+                        else:
+                            if stats.stat().st_size == size:
+                                status = cargo.poll()
+                                if status is None or status == 0:
+                                    return result, []
+                                raise ValueError(f"cargo exited with status {status}")
+                    last_size = size
+                    continue
+                if status:
+                    raise ValueError(f"cargo exited with status {status}")
+                return parse_mono(stats.read_text()), []
+        finally:
+            # A rustc worker can remain in the group after cargo exits.
+            try:
+                os.killpg(cargo.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            finally:
+                cargo.wait()
+    except (OSError, subprocess.CalledProcessError, ValueError, TypeError, KeyError, AttributeError) as error:
+        return dict.fromkeys(MONO_KEYS, ""), [f"FAIL mono-stats: {error}"]
+
+
 def last_row() -> dict:
     if not TSV.exists():
         return {}
     lines = [ln for ln in TSV.read_text().splitlines() if ln and not ln.startswith("#")]
     if len(lines) < 2:
         return {}
-    return dict(zip(lines[0].split("\t"), lines[-1].split("\t")))
+    header = lines[0].split("\t")
+    prev = dict(zip(header, lines[-1].split("\t")))
+    mono_columns = [(header.index(key), key) for key in MONO_KEYS if key in header]
+    for line in reversed(lines[1:]):
+        if not mono_columns:
+            break
+        fields = line.split("\t")
+        for index, key in mono_columns[:]:
+            if index < len(fields) and fields[index]:
+                prev[key] = fields[index]
+                mono_columns.remove((index, key))
+    return prev
 
 
 def ratchets(row: dict, prev: dict) -> list[str]:
@@ -434,6 +647,18 @@ def ratchets(row: dict, prev: dict) -> list[str]:
             continue
         if a > 0 and b > a * (1 + WARN):
             out.append(f"WARN bench {key} {a:g} -> {b:g} (+{(b / a - 1) * 100:.0f}%, recorded, not gated)")
+    old_own, new_own = prev.get("mono_own", ""), row.get("mono_own", "")
+    own_grew_less_than_one_percent = (bool(old_own and new_own)
+                                     and Decimal(new_own) < Decimal(old_own) * Decimal("1.01"))
+    for key in ("mono_amp", "mono_inst", "mono_size"):
+        a, b = prev.get(key, ""), row.get(key, "")
+        if not a or not b:
+            continue
+        old, new = Decimal(a), Decimal(b)
+        if new > old * Decimal("1.03") and (key == "mono_amp" or own_grew_less_than_one_percent):
+            out.append(f"RATCHET {key} {a} -> {b}")
+        if key == "mono_size" and new > old * Decimal("1.20"):
+            out.append(f"WARN {key} {a} -> {b}")
     a, b = prev.get("engine_debt", ""), row.get("engine_debt", "")
     if a.isdigit() and b.isdigit() and int(b) > int(a) + 2:
         out.append(f"WARN engine_debt {a} -> {b} open systemic/architectural issues (+3 or more since the last "
@@ -453,13 +678,17 @@ def readiness(row: dict) -> list[tuple[str, bool, str]]:
          == num("flows_cold_pass"), f"{row.get('flows', 0)} flows, run --flows to check"),
         ("R5 verdict at floor", vd is not None and fl is not None and vd >= fl, f"{vd}/{fl}, {row['verdict_age']}"),
         ("R6 no measure regress", row.get("measure_regress") == row.get("measure_failed_cmds") == "0",
-         f"{row.get('measure_cases', '?')} cases, run --measure to check"),
+         f"{row.get('measure_cases', '?')} cases, run --measure to check, mono_amp {row.get('mono_amp') or '-'}"),
         ("R7 no open issue on the path", row.get("issues_on_path") == "0", f"{row.get('issues_on_path')} open"),
         ("R8 build, fmt, clippy, docs", False, "checked by the RELEASE task, not here"),
     ]
 
 
 def main(argv: list[str]) -> int:
+    if argv == ["--test-mono"]:
+        test_mono()
+        print("mono parser and ratchet fixtures: PASS")
+        return 0
     if "--test-measure-parser" in argv:
         test_measure_parser()
         test_measure_ratchet()
@@ -497,6 +726,8 @@ def main(argv: list[str]) -> int:
     row.update(flows("--flows" in argv))
     m, mnotes = measure("--measure" in argv, commit)
     row.update(m)
+    mono, mono_notes = collect_mono() if "--mono" in argv else ({}, [])
+    row.update(mono)
     row.update(verdict())
     row.update(bench())
     row.update(process())
@@ -514,6 +745,8 @@ def main(argv: list[str]) -> int:
                                           if "flows_pass" in row else " (--flows to run)"))
     print(f"  measures  " + (f"{row['measure_cases']} cases, {row['measure_regress']} regress, "
                              f"{row['measure_failed_cmds']} failed commands" if m else "(--measure to run)"))
+    if mono:
+        print("  mono      " + ", ".join(f"{key} {value or '-'}" for key, value in mono.items()))
     print(f"  verdict   vega {row.get('verdict') or '-'}/100 (floor {row['verdict_floor']}), "
           f"{row.get('verdict_fail', '-')} FAIL, file {row['verdict_age']}")
     print(f"  bench     p95 max {row.get('p95_max_ms', '-')} ms, allocs/frame {row.get('allocs_per_frame', '-')}, "
@@ -521,7 +754,8 @@ def main(argv: list[str]) -> int:
     print(f"  process   critical {row.get('critical_done', '-')}, last 5 done: {row.get('rounds_last5', '-')} rounds, "
           f"{row.get('days_last5', '-')} days; open issues on the path {row.get('issues_on_path')}, "
           f"engine debt {row.get('engine_debt')}")
-    for w in [*ratchets(row, prev), *mnotes]:
+    problems = ratchets(row, prev)
+    for w in [*problems, *mnotes, *mono_notes]:
         print("  " + w)
     print("  release   " + "  ".join(f"{'✓' if ok else '·'} {name.split()[0]}" for name, ok, _ in readiness(row)))
     if "--release" in argv:
@@ -532,9 +766,8 @@ def main(argv: list[str]) -> int:
         if comparison.returncode:
             return 1
 
-    if "--write" in argv:
-        if any(problem.startswith("RATCHET parts-unread") for problem in ratchets(row, prev)):
-            return 1
+    regression = any(n.startswith(("RATCHET", "REGRESS")) for n in [*problems, *mnotes])
+    if "--write" in argv and not regression:
         head = list(row)
         new = not TSV.exists()
         if not new:
@@ -548,8 +781,8 @@ def main(argv: list[str]) -> int:
                 f.write("\t".join(head) + "\n")
             f.write("\t".join(row.get(k, "").replace("\t", " ") for k in head) + "\n")
         print(f"appended to {TSV.relative_to(ROOT)}")
-    failed = m.get("measure_failed_cmds", "0") != "0"
-    return 1 if failed or any(n.startswith(("RATCHET", "REGRESS")) for n in [*ratchets(row, prev), *mnotes]) else 0
+    failed = m.get("measure_failed_cmds", "0") != "0" or bool(mono_notes)
+    return 1 if failed or regression else 0
 
 
 if __name__ == "__main__":

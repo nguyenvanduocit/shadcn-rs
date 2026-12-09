@@ -28,3 +28,5 @@ cargo test -q --locked -p gui --lib frame_slot_measure -- --nocapture --test-thr
 cargo test -q --locked -p gui --lib scroll_space_measure -- --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --features testing --test scroll_space_resolve scroll_space_resolve_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --lib sticky_measure -- --ignored --nocapture --test-threads=1
+cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocapture --test-threads=1 --skip rows_
+cargo test -q --release --locked -p gui --test mono_cost rows_ -- --ignored --nocapture --test-threads=1
