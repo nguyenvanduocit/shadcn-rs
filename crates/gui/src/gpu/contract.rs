@@ -269,6 +269,9 @@ pub(crate) struct Step {
     pub size: [f32; 2],
     pub _pad2: [f32; 2],
     pub valid: [f32; 4],
+    pub map: [f32; 4],
+    pub offset: [f32; 2],
+    pub _pad3: [f32; 2],
 }
 
 pub(super) const GLOBALS: u64 = bytes_of::<Globals>();

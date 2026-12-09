@@ -29,6 +29,7 @@ use super::chunks::{Seg, line_and_stops};
 use super::clips::{ClipKeys, ClipTree, ENTRY, IDENTITY, KeyTarget, compose, intersect, mapped};
 use super::damage::{Rect, group};
 use super::path::{self, Paint};
+use super::read::{BackdropInput, ReadSource, ReadTarget};
 use super::record;
 use super::words::Table;
 use super::{Extra, GpuRenderer, Op, SLUG, SlugKey, Texture, glyph_matrix, icon_parts, phys, push_op, radii, rgba};
@@ -589,6 +590,7 @@ impl Shown {
 enum PassTarget {
     Canvas,
     Layer(u32),
+    BackdropLayer(u32),
     Mask(ChunkId, u32),
     /// The window's frame, the canvas copied onto it first.
     Blit,
@@ -613,6 +615,13 @@ struct PassPlan {
     parts: Vec<(Option<Rect>, Vec<Op>)>,
 }
 
+struct PassTargets<'a> {
+    surface: Option<&'a wgpu::TextureView>,
+    external: Option<&'a wgpu::Texture>,
+    external_view: Option<&'a wgpu::TextureView>,
+    backdrops: crate::hash::Map<u32, (&'a PassPlan, u32)>,
+}
+
 /// What a frame's passes reuse: each chunk's draws (a range of `flat`),
 /// each layer's composite. Emptied as a frame begins, kept for its room.
 #[derive(Default)]
@@ -624,12 +633,16 @@ struct Built {
 
 #[derive(Clone)]
 struct Composite {
+    backdrop_layer: Option<u32>,
     read: Option<u32>,
     draw: Op,
 }
 
 impl Composite {
     fn push(self, ops: &mut Vec<Op>) {
+        if let Some(layer) = self.backdrop_layer {
+            ops.push(Op::BackdropLayer(layer));
+        }
         if let Some(read) = self.read {
             ops.push(Op::Read(read));
         }
@@ -813,6 +826,27 @@ fn round_layer(size: (u32, u32)) -> (u32, u32) {
     // Sizes in steps of 128 pixels, so a group that grows keeps its texture.
     let round = |v: u32| v.div_ceil(128).saturating_mul(128).max(128);
     (round(size.0), round(size.1))
+}
+
+/// The raster's first row and the exclusive end of the rows to keep.
+/// Leave reads that fit intact, overlapping the next raster at the cut.
+/// Oversized domains borrow guard rows on either side of each output part.
+fn capture_band(reads: &[std::ops::Range<u32>], top: u32, height: u32, size: u32, guard: u32) -> (u32, u32) {
+    let crossing = |y| reads.get(reads.partition_point(|r| r.end <= y)).filter(|r| r.start < y);
+    let read_top = if crossing(top).is_some() {
+        top.saturating_sub(guard)
+    } else {
+        top
+    };
+    let end = read_top.saturating_add(size).min(height);
+    let keep_end = crossing(end).map_or(end, |r| {
+        if r.start > top {
+            r.start
+        } else {
+            end.saturating_sub(guard)
+        }
+    });
+    (read_top, keep_end)
 }
 
 impl GpuRenderer {
@@ -1823,6 +1857,33 @@ impl GpuRenderer {
         Rect::covering(r)
     }
 
+    /// Redraw the backdrop's parent input and visible output in one damage part.
+    fn backdrop_damage(&self, scene: &Scene, plan: &Plan, rects: Vec<Rect>, screen: Rect) -> Vec<Rect> {
+        let mut boxes = Vec::new();
+        boxes.extend(
+            plan.layers
+                .keys()
+                .filter_map(|&l| self.layer_backdrop_box(scene, plan, l))
+                .map(|r| r.intersect(&screen)),
+        );
+        // Damage closure follows the same order on every frame.
+        boxes.sort_unstable_by_key(|r| (r.x0, r.y0, r.x1, r.y1));
+        let root = plan.root.iter().filter_map(|entry| match *entry {
+            Entry::Chunk(i) => Some(i),
+            Entry::Layer(_) => None,
+        });
+        self.with_reads(scene, root, boxes, rects, screen)
+    }
+
+    fn layer_backdrop_box(&self, scene: &Scene, plan: &Plan, l: u32) -> Option<Rect> {
+        let lp = plan.layers.get(&l)?;
+        let EntryAt::Root(at) = lp.place else { return None };
+        scene.properties.effect(l)?.backdrop?;
+        let output = plan.shown.get(at)?.rect?;
+        let input = BackdropInput::footprint(lp.m.unwrap_or(IDENTITY), rect_of(lp.region))?;
+        Some(input.union(&output))
+    }
+
     /// Everything that decides layer `l`'s composite, its target's origin at `origin`.
     fn composite_sig(&self, scene: &Scene, plan: &Plan, l: u32, origin: (f32, f32)) -> u64 {
         let s = scene.scale;
@@ -1837,6 +1898,7 @@ impl GpuRenderer {
             hash_f(&mut h, &m);
         }
         if let Some(n) = scene.properties.effect(l) {
+            n.backdrop.hash(&mut h);
             let up = usize::try_from(n.parent)
                 .ok()
                 .and_then(|p| plan.fx.get(p))
@@ -1976,18 +2038,10 @@ impl GpuRenderer {
         self.clip_tree.recycle(clips);
         // A blurred backdrop on the canvas reads all of its box: damage
         // that meets it holds it whole (`read.rs`).
-        let rects = if whole || self.blurring == 0 {
+        let rects = if whole || rects.is_empty() {
             rects
         } else {
-            let root: Vec<usize> = plan
-                .root
-                .iter()
-                .filter_map(|e| match e {
-                    Entry::Chunk(c) => Some(*c),
-                    Entry::Layer(_) => None,
-                })
-                .collect();
-            self.with_reads(scene, &root, rects)
+            self.backdrop_damage(scene, &plan, rects, screen)
         };
         // Into last frame's passes, emptied when they were drawn.
         let mut passes = std::mem::take(&mut self.work.passes);
@@ -2025,7 +2079,16 @@ impl GpuRenderer {
                     if hidden.is_some_and(|h| k < h) || !rect.is_some_and(|q| !q.intersect(r).is_empty()) {
                         continue;
                     }
-                    self.entry_ops(scene, &plan, *e, visible, &mut built, &mut passes, text, &mut entry);
+                    self.entry_ops(
+                        scene,
+                        &plan,
+                        *e,
+                        ReadTarget::local(visible),
+                        &mut built,
+                        &mut passes,
+                        text,
+                        &mut entry,
+                    );
                     // The hiding rectangle, its chunk's first quad, written
                     // over the part rather than blended.
                     if hidden == Some(k)
@@ -2210,7 +2273,7 @@ impl GpuRenderer {
             width: size.0,
             height: size.1,
         };
-        let ops = self.overlay_ops(scene, rect_of(viewport), text);
+        let ops = self.overlay_ops(scene, ReadTarget::local(rect_of(viewport)), text);
         let mut passes = self.mask_passes();
         if !blitted {
             passes.push(self.blit_pass());
@@ -2229,7 +2292,7 @@ impl GpuRenderer {
     }
 
     /// The draws of an overlay's chunks (root state, drawn straight).
-    fn overlay_ops(&mut self, scene: &Scene, visible: [f32; 4], text: &mut Glyphs) -> Vec<Op> {
+    fn overlay_ops(&mut self, scene: &Scene, target: ReadTarget, text: &mut Glyphs) -> Vec<Op> {
         let mut ops = Vec::new();
         for c in &scene.chunks {
             let Some(k) = self.kept.get(&c.id) else { continue };
@@ -2252,9 +2315,9 @@ impl GpuRenderer {
                     Seg::Item(n) | Seg::TintedBackdrop(n, _) => {
                         if let Some(item) = usize::try_from(n).ok().and_then(|n| display.items.get(n)) {
                             if matches!(item, Item::Backdrop { .. } | Item::Blended { .. }) {
-                                self.read_ops(&mut ops, item, scene.scale, (0.0, 0.0), slot, visible, seg.tint());
+                                self.read_ops(&mut ops, item, scene.scale, (0.0, 0.0), slot, target, seg.tint());
                             } else {
-                                self.item_ops(&mut ops, item, scene.scale, (0.0, 0.0), visible, 0, 1.0, text);
+                                self.item_ops(&mut ops, item, scene.scale, (0.0, 0.0), target.visible, 0, 1.0, text);
                             }
                         }
                     }
@@ -2301,6 +2364,23 @@ impl GpuRenderer {
         self.parked_tree.get_or_insert(canvas_tree);
         self.clip_tree.update(&scene.properties, scene.scale, true, &[], &[]);
         let plan = self.plan(scene, whole);
+        let band = h.min(max);
+        let reads = if h > band {
+            self.capture_read_rows(scene, overlay, &plan, whole)
+        } else {
+            Vec::new()
+        };
+        let guard = if reads.iter().any(|r| r.end.saturating_sub(r.start) > band) {
+            let guard = self.capture_read_reach(scene, overlay, &plan);
+            if guard.saturating_mul(2) >= band {
+                self.unpark_tree();
+                self.drawn = drawn;
+                return None;
+            }
+            guard
+        } else {
+            0
+        };
         // Without a canvas (a page taller than a texture) what is read
         // back is what shows: its layers are the ones input reads.
         if self.canvas.is_none() {
@@ -2309,34 +2389,37 @@ impl GpuRenderer {
         // The frame's tables stay the canvas's: the capture's are its own.
         let tables = self.tables.clone();
         self.tables.write_whole(scene, &plan, &self.kept, &self.clip_tree);
-        let band = h.min(max);
         let mut out = Pixels::new(w, h)?;
         let target = self.offscreen((w, band));
         let mut built = Built::default();
         let mut top = 0;
         while top < h {
-            let rows = band.min(h.saturating_sub(top));
-            let origin = (0, i32::try_from(top).ok()?);
+            let (read_top, end) = capture_band(&reads, top, h, band, guard);
+            let rows = end.saturating_sub(top);
+            let origin = (0, i32::try_from(read_top).ok()?);
             let viewport = PixelRect {
                 x: 0,
                 y: origin.1,
                 width: w,
-                height: band,
+                height: band.min(h.saturating_sub(read_top)),
             };
-            let visible = rect_of(viewport);
-            built.ops.clear();
-            built.flat.clear();
+            let read_target = ReadTarget {
+                page: (guard > 0).then(|| rect_of(whole)),
+                ..ReadTarget::local(rect_of(viewport))
+            };
+            built.clear();
+            self.fr.reads.clear();
             let mut passes = self.mask_passes();
             let mut ops = Vec::new();
             let mut entry = Vec::new();
             for e in plan.root.clone() {
-                self.entry_ops(scene, &plan, e, visible, &mut built, &mut passes, text, &mut entry);
+                self.entry_ops(scene, &plan, e, read_target, &mut built, &mut passes, text, &mut entry);
                 for op in entry.drain(..) {
                     push_op(&mut ops, op);
                 }
             }
             if let Some(o) = overlay {
-                for op in self.overlay_ops(o, visible, text) {
+                for op in self.overlay_ops(o, read_target, text) {
                     push_op(&mut ops, op);
                 }
             }
@@ -2355,10 +2438,11 @@ impl GpuRenderer {
             let row = usize::try_from(w.saturating_mul(4)).ok()?;
             let start = usize::try_from(top).ok()?.saturating_mul(row);
             let len = usize::try_from(rows).ok()?.saturating_mul(row);
+            let source = usize::try_from(top.saturating_sub(read_top)).ok()?.saturating_mul(row);
             out.data_mut()
                 .get_mut(start..start.saturating_add(len))?
-                .copy_from_slice(part.data().get(..len)?);
-            top = top.saturating_add(band);
+                .copy_from_slice(part.data().get(source..source.saturating_add(len))?);
+            top = end;
         }
         // A capture is not a frame: what the last frame did stays as it was.
         self.drawn = drawn;
@@ -2366,6 +2450,89 @@ impl GpuRenderer {
         self.tables = tables;
         self.tables.relay();
         Some(out.with_scale(scene.scale))
+    }
+
+    /// Merge overlapping read domains in row order. When a domain fits a
+    /// texture, its entire input can stay together, including the phase
+    /// of the downsample grid and the true mirror edges.
+    fn capture_read_rows(
+        &self,
+        scene: &Scene,
+        overlay: Option<&Scene>,
+        plan: &Plan,
+        whole: PixelRect,
+    ) -> Vec<std::ops::Range<u32>> {
+        let mut rows = Vec::new();
+        let mut add = |r: Rect| {
+            let start = u32::try_from(r.y0.max(0)).unwrap_or(0).min(whole.height);
+            let end = u32::try_from(r.y1.max(0)).unwrap_or(0).min(whole.height);
+            if start < end {
+                rows.push(start..end);
+            }
+        };
+        for entry in &plan.root {
+            match *entry {
+                Entry::Chunk(i) => {
+                    if let Some(c) = scene.chunks.get(i) {
+                        let off = offset_of(&scene.properties, c.state.transform, scene.scale);
+                        self.backdrop_boxes(c.id, off).for_each(&mut add);
+                    }
+                }
+                Entry::Layer(l) => {
+                    if let Some(r) = self.layer_backdrop_box(scene, plan, l) {
+                        add(r);
+                    }
+                }
+            }
+        }
+        for c in overlay.into_iter().flat_map(|o| &o.chunks) {
+            self.backdrop_boxes(c.id, (0.0, 0.0)).for_each(&mut add);
+        }
+        rows.sort_unstable_by_key(|r| r.start);
+        let mut merged: Vec<std::ops::Range<u32>> = Vec::new();
+        for r in rows {
+            if let Some(last) = merged.last_mut()
+                && r.start < last.end
+            {
+                last.end = last.end.max(r.end);
+            } else {
+                merged.push(r);
+            }
+        }
+        merged
+    }
+
+    /// A conservative guard for a read chain taller than one texture.
+    /// Successive filters can depend on earlier filtered pixels.
+    fn capture_read_reach(&self, scene: &Scene, overlay: Option<&Scene>, plan: &Plan) -> u32 {
+        let y_scale = |transform| {
+            let [_, b, _, d, ..] = compose(&scene.properties, transform, 0).unwrap_or(IDENTITY);
+            b.abs() + d.abs()
+        };
+        let mut reach = 1_u32;
+        let mut add = |display: &crate::scene::Display, scale: f32, row_scale: f32| {
+            for item in &display.items {
+                if let Item::Backdrop { backdrop, .. } = item {
+                    let taps = super::read::backdrop_reach(backdrop.blur * scale);
+                    reach = reach.saturating_add(crate::convert::f32_to_u32((taps * row_scale).ceil() + 2.0));
+                }
+            }
+        };
+        for c in &scene.chunks {
+            add(&c.display, scene.scale, y_scale(c.state.transform));
+        }
+        if let Some(o) = overlay {
+            for c in &o.chunks {
+                add(&c.display, o.scale, 1.0);
+            }
+        }
+        for (&l, lp) in &plan.layers {
+            if let Some(n) = scene.properties.effect(l) {
+                let margin = crate::convert::u32_to_f32(lp.blur) * y_scale(n.transform);
+                reach = reach.saturating_add(crate::convert::f32_to_u32(margin.ceil() + 1.0));
+            }
+        }
+        reach
     }
 
     /// The canvas's clip tree back, if a capture parked it.
@@ -2416,7 +2583,7 @@ impl GpuRenderer {
         scene: &Scene,
         plan: &Plan,
         e: Entry,
-        visible: [f32; 4],
+        target: ReadTarget,
         built: &mut Built,
         passes: &mut Vec<PassPlan>,
         text: &mut Glyphs,
@@ -2429,13 +2596,13 @@ impl GpuRenderer {
                     into.extend_from_slice(ops);
                     return;
                 }
-                self.chunk_ops(scene, plan, i, visible, text, into);
+                self.chunk_ops(scene, plan, i, target, text, into);
                 let at = built.flat.len();
                 built.flat.extend_from_slice(into);
                 built.ops.insert(i, at..built.flat.len());
             }
             Entry::Layer(l) => {
-                if let Some(composite) = self.layer_op(scene, plan, l, built, passes, text) {
+                if let Some(composite) = self.layer_op(scene, plan, l, target, built, passes, text) {
                     composite.push(into);
                 }
             }
@@ -2444,11 +2611,16 @@ impl GpuRenderer {
 
     /// Layer `l` up to date (drawn again only when what it holds changed),
     /// and the draw compositing it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the layer, its parent bounds and the frame's draw lists"
+    )]
     fn layer_op(
         &mut self,
         scene: &Scene,
         plan: &Plan,
         l: u32,
+        parent_target: ReadTarget,
         built: &mut Built,
         passes: &mut Vec<PassPlan>,
         text: &mut Glyphs,
@@ -2462,12 +2634,16 @@ impl GpuRenderer {
         let (content, region, entries) = (lp.content, lp.region, &lp.entries);
         let size = round_layer((region.width, region.height));
         let frame = self.frame;
-        let kept = self
-            .layers
-            .get_mut(&l)
-            .filter(|c| c.content == content && c.texture.size == size)
-            .map(|c| c.used = frame)
-            .is_some();
+        let backdrop = scene.properties.effect(l).and_then(|node| node.backdrop);
+        // The parent is an input to these pixels. The ordinary layer key
+        // describes only what is inside the layer.
+        let kept = backdrop.is_none()
+            && self
+                .layers
+                .get_mut(&l)
+                .filter(|c| c.content == content && c.texture.size == size)
+                .map(|c| c.used = frame)
+                .is_some();
         if kept {
             self.drawn.layers_kept = self.drawn.layers_kept.saturating_add(1);
         } else {
@@ -2478,9 +2654,23 @@ impl GpuRenderer {
             let mut inner = Built::default();
             for &e in entries {
                 match e {
-                    Entry::Chunk(i) => self.chunk_ops(scene, plan, i, visible, text, &mut ops),
+                    Entry::Chunk(i) => {
+                        let mut target = ReadTarget::local(visible);
+                        if let Some(owner) = backdrop
+                            && scene.chunks.get(i).is_some_and(|chunk| chunk.id == owner)
+                        {
+                            target.parent = Some(BackdropInput {
+                                map: lp.m.unwrap_or(IDENTITY),
+                                bounds: parent_target.visible,
+                                page: parent_target.page,
+                            });
+                        }
+                        self.chunk_ops(scene, plan, i, target, text, &mut ops);
+                    }
                     Entry::Layer(c) => {
-                        if let Some(composite) = self.layer_op(scene, plan, c, &mut inner, passes, text) {
+                        if let Some(composite) =
+                            self.layer_op(scene, plan, c, ReadTarget::local(visible), &mut inner, passes, text)
+                        {
                             composite.push(&mut ops);
                         }
                     }
@@ -2494,12 +2684,18 @@ impl GpuRenderer {
                 l,
                 CachedLayer {
                     texture,
-                    content,
+                    // Keep the allocation, but an ordinary layer must
+                    // never reuse texels produced from a parent read.
+                    content: if backdrop.is_some() { 0 } else { content },
                     used: frame,
                 },
             );
             passes.push(PassPlan {
-                target: PassTarget::Layer(l),
+                target: if backdrop.is_some() {
+                    PassTarget::BackdropLayer(l)
+                } else {
+                    PassTarget::Layer(l)
+                },
                 to_canvas: scene
                     .properties
                     .effect(l)
@@ -2603,6 +2799,7 @@ impl GpuRenderer {
         .push(&mut words);
         let at = self.transient_record(&words)?;
         Some(Composite {
+            backdrop_layer: node.backdrop.map(|_| l),
             read,
             draw: Op::Quads {
                 extra,
@@ -2618,7 +2815,7 @@ impl GpuRenderer {
         scene: &Scene,
         plan: &Plan,
         i: usize,
-        visible: [f32; 4],
+        read_target: ReadTarget,
         text: &mut Glyphs,
         ops: &mut Vec<Op>,
     ) {
@@ -2627,7 +2824,7 @@ impl GpuRenderer {
         let Some(segs) = self.kept.get_mut(&c.id).map(|k| std::mem::take(&mut k.segs)) else {
             return;
         };
-        self.chunk_segs_ops(scene, plan, i, &segs, visible, text, ops);
+        self.chunk_segs_ops(scene, plan, i, &segs, read_target, text, ops);
         if let Some(k) = self.kept.get_mut(&c.id) {
             k.segs = segs;
         }
@@ -2644,11 +2841,12 @@ impl GpuRenderer {
         plan: &Plan,
         i: usize,
         segs: &[Seg],
-        visible: [f32; 4],
+        read_target: ReadTarget,
         text: &mut Glyphs,
         ops: &mut Vec<Op>,
     ) {
         let props = &scene.properties;
+        let visible = read_target.visible;
         let s = scene.scale;
         let Some(c) = scene.chunks.get(i) else { return };
         let Some(k) = self.kept.get(&c.id) else { return };
@@ -2679,7 +2877,7 @@ impl GpuRenderer {
                             if matches!(item, Item::Backdrop { .. } | Item::Blended { .. }) {
                                 // Read in its box, whatever clips it: the
                                 // draw is clipped by its slot.
-                                self.read_ops(ops, item, s, off, slot, visible, seg.tint());
+                                self.read_ops(ops, item, s, off, slot, read_target, seg.tint());
                                 continue;
                             }
                             let clip = *device.get_or_insert_with(|| self.pclip(props, c.state.clip, target));
@@ -3128,238 +3326,25 @@ impl GpuRenderer {
             }
         }
         self.masks.clear();
-        let slug = if self.banded_ok == Some(false) {
-            &self.pipelines.slug_full
-        } else {
-            &self.pipelines.slug_banded
-        };
         let external_view = external.map(|t| super::foreign(|| t.create_view(&wgpu::TextureViewDescriptor::default())));
-        for (i, pass) in passes.iter().enumerate() {
-            let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
-            let target = match pass.target {
-                PassTarget::Canvas => self.canvas.as_ref().map(|c| &c.view),
-                PassTarget::Layer(l) => self.layers.get(&l).map(|c| &c.texture.view),
-                PassTarget::Mask(id, k) => self
-                    .kept
-                    .get(&id)
-                    .and_then(|kept| kept.masks.get(usize::try_from(k).ok()?))
-                    .map(|t| &t.view),
-                PassTarget::Blit | PassTarget::Surface => surface.as_ref(),
-                PassTarget::External => external_view.as_ref(),
-                PassTarget::Tile(id) => self.data.store.texture(id).map(|t| &t.view),
-            };
-            let Some(target) = target else { continue };
-            // What a read copies from: the targets that can be read back.
-            let source = match pass.target {
-                PassTarget::Canvas => self.canvas.as_ref().map(|c| &c.texture),
-                PassTarget::Layer(l) => self.layers.get(&l).map(|c| &c.texture.texture),
-                PassTarget::External => external,
-                _ => None,
-            };
-            let load = match pass.clear {
-                Some(c) => wgpu::LoadOp::Clear(c),
-                None => wgpu::LoadOp::Load,
-            };
-            let stamps = stamp.and_then(|at| Some((self.data.query_set()?, at)));
-            // A read ends the pass and begins it again: the first part
-            // stamps its start, the last its end.
-            let reads = pass
-                .parts
+        let targets = PassTargets {
+            surface: surface.as_ref(),
+            external,
+            external_view: external_view.as_ref(),
+            backdrops: passes
                 .iter()
-                .flat_map(|(_, ops)| ops)
-                .filter(|o| matches!(o, Op::Read(_)))
-                .count();
-            let begin = |encoder: &mut wgpu::CommandEncoder, load: wgpu::LoadOp<wgpu::Color>, part: usize| {
-                super::foreign(|| {
-                    encoder
-                        .begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("gui pass"),
-                            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                                view: target,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load,
-                                    store: wgpu::StoreOp::Store,
-                                },
-                            })],
-                            timestamp_writes: stamps.filter(|_| part == 0 || part == reads).map(|(set, at)| {
-                                wgpu::RenderPassTimestampWrites {
-                                    query_set: set,
-                                    beginning_of_pass_write_index: (part == 0).then_some(at),
-                                    end_of_pass_write_index: (part == reads).then(|| at.saturating_add(1)),
-                                }
-                            }),
-                            ..Default::default()
-                        })
-                        .forget_lifetime()
+                .enumerate()
+                .filter_map(|(i, pass)| match pass.target {
+                    PassTarget::BackdropLayer(layer) => Some((layer, (pass, pass_offset(i)))),
+                    _ => None,
                 })
-            };
-            let mut part = 0_usize;
-            let mut rp = Some(begin(&mut encoder, load, part));
-            if matches!(pass.target, PassTarget::Blit) {
-                if let (Some(c), Some(rp)) = (&self.canvas, rp.as_mut()) {
-                    // Pixel for pixel, the canvas's size at most: the
-                    // rest of a larger surface is the pass's clear.
-                    let (sw, sh) = self.window.as_ref().map_or(c.size, |w| w.size());
-                    super::foreign(|| {
-                        rp.set_scissor_rect(0, 0, c.size.0.min(sw), c.size.1.min(sh));
-                        rp.set_pipeline(&self.pipelines.blit);
-                        rp.set_bind_group(0, &c.blit, &[]);
-                        rp.draw(0..3, 0..1);
-                    });
-                }
-                super::foreign(|| drop(rp.take()));
-                continue;
+                .collect(),
+        };
+        for (i, pass) in passes.iter().enumerate() {
+            if !matches!(pass.target, PassTarget::BackdropLayer(_)) {
+                let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
+                self.encode_pass(&mut encoder, &targets, pass, pass_offset(i), stamp, None);
             }
-            // An overlay over a surface not the canvas's size (a resize the
-            // UI has not laid out yet) draws at the canvas's size, in the
-            // corner with the canvas blitted there, cut to the surface.
-            let mut drawn = pass.size;
-            let mut fitted = false;
-            if matches!(pass.target, PassTarget::Surface)
-                && let Some(s) = self.window.as_ref().map(|w| w.size())
-                && s != pass.size
-                && let Some(rp) = rp.as_mut()
-            {
-                fitted = true;
-                drawn = (pass.size.0.min(s.0), pass.size.1.min(s.1));
-                let (w, h) = (
-                    crate::convert::u32_to_f32(pass.size.0),
-                    crate::convert::u32_to_f32(pass.size.1),
-                );
-                super::foreign(|| {
-                    rp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
-                    rp.set_scissor_rect(0, 0, drawn.0, drawn.1);
-                });
-            }
-            let offset = pass_offset(i);
-            for (scissor, ops) in &pass.parts {
-                let mut clipped = None;
-                if let Some(r) = scissor {
-                    let (w, h) = (
-                        i32::try_from(drawn.0).unwrap_or(i32::MAX),
-                        i32::try_from(drawn.1).unwrap_or(i32::MAX),
-                    );
-                    let (x0, y0) = (r.x0.clamp(0, w), r.y0.clamp(0, h));
-                    let (x1, y1) = (r.x1.clamp(x0, w), r.y1.clamp(y0, h));
-                    let (Ok(x), Ok(y), Ok(sw), Ok(sh)) = (
-                        u32::try_from(x0),
-                        u32::try_from(y0),
-                        u32::try_from(x1.saturating_sub(x0)),
-                        u32::try_from(y1.saturating_sub(y0)),
-                    ) else {
-                        continue;
-                    };
-                    if sw == 0 || sh == 0 {
-                        continue;
-                    }
-                    clipped = Some((x, y, sw, sh));
-                    if let Some(rp) = rp.as_mut() {
-                        super::foreign(|| rp.set_scissor_rect(x, y, sw, sh));
-                    }
-                }
-                // Which pipeline is bound: switched only when the next draw needs another.
-                let mut bound: Option<u8> = None;
-                let mut extra_bound: Option<Extra> = None;
-                for d in ops {
-                    if let Op::Read(k) = d {
-                        // The pass ends (its draws are what is below), the
-                        // read is copied and blurred, and it goes on over
-                        // what it drew.
-                        super::foreign(|| drop(rp.take()));
-                        self.encode_read(&mut encoder, source, *k, pass.origin, pass.size, *scissor);
-                        part = part.saturating_add(1);
-                        let mut again = begin(&mut encoder, wgpu::LoadOp::Load, part);
-                        super::foreign(|| {
-                            if fitted {
-                                let (w, h) = (
-                                    crate::convert::u32_to_f32(pass.size.0),
-                                    crate::convert::u32_to_f32(pass.size.1),
-                                );
-                                again.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
-                                again.set_scissor_rect(0, 0, drawn.0, drawn.1);
-                            }
-                            if let Some((x, y, w, h)) = clipped {
-                                again.set_scissor_rect(x, y, w, h);
-                            }
-                        });
-                        rp = Some(again);
-                        bound = None;
-                        extra_bound = None;
-                        continue;
-                    }
-                    let Some(rp) = rp.as_mut() else { continue };
-                    if let Op::Data(d) = d {
-                        self.data.replay(rp, *d, offset);
-                        bound = None;
-                        extra_bound = None;
-                        continue;
-                    }
-                    // Lookups and draws into wgpu's pass alone.
-                    super::foreign(|| match d {
-                        Op::Quads { extra, instances } => {
-                            let Some(g) = &self.bind_groups.quad else { return };
-                            if bound != Some(0) {
-                                rp.set_pipeline(&self.pipelines.quad);
-                                rp.set_bind_group(0, &g.group, &[offset]);
-                                bound = Some(0);
-                                extra_bound = None;
-                            }
-                            if extra_bound != Some(*extra) {
-                                let group = match extra {
-                                    Extra::None => &self.blank.bind,
-                                    Extra::Image(k) => self
-                                        .images
-                                        .peek(k)
-                                        .and_then(Option::as_ref)
-                                        .map_or(&self.blank.bind, |i| &i.texture.bind),
-                                    Extra::Layer(l) => self.layers.get(l).map_or(&self.blank.bind, |t| &t.texture.bind),
-                                    Extra::Mask(id, k) => self
-                                        .kept
-                                        .get(id)
-                                        .and_then(|kept| kept.masks.get(usize::try_from(*k).ok()?))
-                                        .map_or(&self.blank.bind, |t| &t.bind),
-                                    Extra::Read(k) => self.reads.texture(*k).map_or(&self.blank.bind, |t| &t.bind),
-                                };
-                                rp.set_bind_group(1, group, &[]);
-                                extra_bound = Some(*extra);
-                            }
-                            rp.draw(0..4, instances.clone());
-                        }
-                        Op::Path(instances) => {
-                            let Some(g) = &self.bind_groups.path else { return };
-                            if bound != Some(1) {
-                                rp.set_pipeline(&self.pipelines.path);
-                                rp.set_bind_group(0, &g.group, &[offset]);
-                                bound = Some(1);
-                            }
-                            rp.draw(0..4, instances.clone());
-                        }
-                        Op::Slug(instances) => {
-                            let Some(g) = &self.bind_groups.slug else { return };
-                            if bound != Some(2) {
-                                rp.set_pipeline(slug);
-                                rp.set_bind_group(0, &g.group, &[offset]);
-                                bound = Some(2);
-                            }
-                            rp.draw(0..4, instances.clone());
-                        }
-                        Op::Fill(instance) => {
-                            let Some(g) = &self.bind_groups.quad else { return };
-                            rp.set_pipeline(&self.pipelines.fill);
-                            rp.set_bind_group(0, &g.group, &[offset]);
-                            rp.set_bind_group(1, &self.blank.bind, &[]);
-                            rp.draw(0..4, *instance..instance.saturating_add(1));
-                            bound = None;
-                            extra_bound = None;
-                        }
-                        Op::Data(_) | Op::Read(_) => {}
-                    });
-                }
-            }
-            // The pass ends where wgpu records it.
-            super::foreign(|| drop(rp.take()));
         }
         self.data.finish(&mut encoder);
         let uploads = self.data.store.take_uploads();
@@ -3379,6 +3364,265 @@ impl GpuRenderer {
         }
         self.drawn.submitted = true;
         self.drawn.uploaded = self.drawn.uploaded.saturating_add(bytes);
+    }
+
+    /// Encode a pass, suspending it at a destination read or dependent layer.
+    #[expect(clippy::too_many_lines, reason = "the draw loop and its pass state")]
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &PassTargets<'_>,
+        pass: &PassPlan,
+        offset: u32,
+        stamp: Option<u32>,
+        parent: Option<ReadSource<'_>>,
+    ) {
+        let slug = if self.banded_ok == Some(false) {
+            &self.pipelines.slug_full
+        } else {
+            &self.pipelines.slug_banded
+        };
+        let target = match pass.target {
+            PassTarget::Canvas => self.canvas.as_ref().map(|c| &c.view),
+            PassTarget::Layer(l) | PassTarget::BackdropLayer(l) => self.layers.get(&l).map(|c| &c.texture.view),
+            PassTarget::Mask(id, k) => self
+                .kept
+                .get(&id)
+                .and_then(|kept| kept.masks.get(usize::try_from(k).ok()?))
+                .map(|t| &t.view),
+            PassTarget::Blit | PassTarget::Surface => targets.surface,
+            PassTarget::External => targets.external_view,
+            PassTarget::Tile(id) => self.data.store.texture(id).map(|t| &t.view),
+        };
+        let Some(target) = target else { return };
+        // What a read copies from: the targets that can be read back.
+        let source = match pass.target {
+            PassTarget::Canvas => self.canvas.as_ref().map(|c| &c.texture),
+            PassTarget::Layer(l) | PassTarget::BackdropLayer(l) => self.layers.get(&l).map(|c| &c.texture.texture),
+            PassTarget::External => targets.external,
+            _ => None,
+        };
+        let source = source.map(|texture| ReadSource {
+            texture,
+            origin: pass.origin,
+            size: pass.size,
+        });
+        let load = match pass.clear {
+            Some(c) => wgpu::LoadOp::Clear(c),
+            None => wgpu::LoadOp::Load,
+        };
+        let stamps = stamp.and_then(|at| Some((self.data.query_set()?, at)));
+        // A read ends the pass and begins it again: the first part
+        // stamps its start, the last its end.
+        let reads = pass
+            .parts
+            .iter()
+            .flat_map(|(_, ops)| ops)
+            .filter(|o| matches!(o, Op::Read(_) | Op::BackdropLayer(_)))
+            .count();
+        let begin = |encoder: &mut wgpu::CommandEncoder, load: wgpu::LoadOp<wgpu::Color>, part: usize| {
+            super::foreign(|| {
+                encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("gui pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: target,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        timestamp_writes: stamps.filter(|_| part == 0 || part == reads).map(|(set, at)| {
+                            wgpu::RenderPassTimestampWrites {
+                                query_set: set,
+                                beginning_of_pass_write_index: (part == 0).then_some(at),
+                                end_of_pass_write_index: (part == reads).then(|| at.saturating_add(1)),
+                            }
+                        }),
+                        ..Default::default()
+                    })
+                    .forget_lifetime()
+            })
+        };
+        let mut part = 0_usize;
+        let mut rp = Some(begin(encoder, load, part));
+        if matches!(pass.target, PassTarget::Blit) {
+            if let (Some(c), Some(rp)) = (&self.canvas, rp.as_mut()) {
+                // Pixel for pixel, the canvas's size at most: the
+                // rest of a larger surface is the pass's clear.
+                let (sw, sh) = self.window.as_ref().map_or(c.size, |w| w.size());
+                super::foreign(|| {
+                    rp.set_scissor_rect(0, 0, c.size.0.min(sw), c.size.1.min(sh));
+                    rp.set_pipeline(&self.pipelines.blit);
+                    rp.set_bind_group(0, &c.blit, &[]);
+                    rp.draw(0..3, 0..1);
+                });
+            }
+            super::foreign(|| drop(rp.take()));
+            return;
+        }
+        // An overlay over a surface not the canvas's size (a resize the
+        // UI has not laid out yet) draws at the canvas's size, in the
+        // corner with the canvas blitted there, cut to the surface.
+        let mut drawn = pass.size;
+        let mut fitted = false;
+        if matches!(pass.target, PassTarget::Surface)
+            && let Some(s) = self.window.as_ref().map(|w| w.size())
+            && s != pass.size
+            && let Some(rp) = rp.as_mut()
+        {
+            fitted = true;
+            drawn = (pass.size.0.min(s.0), pass.size.1.min(s.1));
+            let (w, h) = (
+                crate::convert::u32_to_f32(pass.size.0),
+                crate::convert::u32_to_f32(pass.size.1),
+            );
+            super::foreign(|| {
+                rp.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                rp.set_scissor_rect(0, 0, drawn.0, drawn.1);
+            });
+        }
+        for (scissor, ops) in &pass.parts {
+            let mut clipped = None;
+            if let Some(r) = scissor {
+                let (w, h) = (
+                    i32::try_from(drawn.0).unwrap_or(i32::MAX),
+                    i32::try_from(drawn.1).unwrap_or(i32::MAX),
+                );
+                let (x0, y0) = (r.x0.clamp(0, w), r.y0.clamp(0, h));
+                let (x1, y1) = (r.x1.clamp(x0, w), r.y1.clamp(y0, h));
+                let (Ok(x), Ok(y), Ok(sw), Ok(sh)) = (
+                    u32::try_from(x0),
+                    u32::try_from(y0),
+                    u32::try_from(x1.saturating_sub(x0)),
+                    u32::try_from(y1.saturating_sub(y0)),
+                ) else {
+                    continue;
+                };
+                if sw == 0 || sh == 0 {
+                    continue;
+                }
+                clipped = Some((x, y, sw, sh));
+                if let Some(rp) = rp.as_mut() {
+                    super::foreign(|| rp.set_scissor_rect(x, y, sw, sh));
+                }
+            }
+            // Which pipeline is bound: switched only when the next draw needs another.
+            let mut bound: Option<u8> = None;
+            let mut extra_bound: Option<Extra> = None;
+            for d in ops {
+                if matches!(d, Op::Read(_) | Op::BackdropLayer(_)) {
+                    super::foreign(|| drop(rp.take()));
+                    match *d {
+                        Op::Read(k) => {
+                            let from_parent = usize::try_from(k)
+                                .ok()
+                                .and_then(|i| self.fr.reads.get(i))
+                                .is_some_and(super::read::Read::uses_parent);
+                            let from = if from_parent { parent } else { source };
+                            self.encode_read(encoder, from, k, *scissor);
+                        }
+                        Op::BackdropLayer(l) => {
+                            if let Some(&(child, globals)) = targets.backdrops.get(&l) {
+                                // The parent stamp includes this work.
+                                self.encode_pass(encoder, targets, child, globals, None, source);
+                            }
+                        }
+                        _ => {}
+                    }
+                    part = part.saturating_add(1);
+                    let mut again = begin(encoder, wgpu::LoadOp::Load, part);
+                    super::foreign(|| {
+                        if fitted {
+                            let (w, h) = (
+                                crate::convert::u32_to_f32(pass.size.0),
+                                crate::convert::u32_to_f32(pass.size.1),
+                            );
+                            again.set_viewport(0.0, 0.0, w, h, 0.0, 1.0);
+                            again.set_scissor_rect(0, 0, drawn.0, drawn.1);
+                        }
+                        if let Some((x, y, w, h)) = clipped {
+                            again.set_scissor_rect(x, y, w, h);
+                        }
+                    });
+                    rp = Some(again);
+                    bound = None;
+                    extra_bound = None;
+                    continue;
+                }
+                let Some(rp) = rp.as_mut() else { continue };
+                if let Op::Data(d) = d {
+                    self.data.replay(rp, *d, offset);
+                    bound = None;
+                    extra_bound = None;
+                    continue;
+                }
+                // Lookups and draws into wgpu's pass alone.
+                super::foreign(|| match d {
+                    Op::Quads { extra, instances } => {
+                        let Some(g) = &self.bind_groups.quad else { return };
+                        if bound != Some(0) {
+                            rp.set_pipeline(&self.pipelines.quad);
+                            rp.set_bind_group(0, &g.group, &[offset]);
+                            bound = Some(0);
+                            extra_bound = None;
+                        }
+                        if extra_bound != Some(*extra) {
+                            let group = match extra {
+                                Extra::None => &self.blank.bind,
+                                Extra::Image(k) => self
+                                    .images
+                                    .peek(k)
+                                    .and_then(Option::as_ref)
+                                    .map_or(&self.blank.bind, |i| &i.texture.bind),
+                                Extra::Layer(l) => self.layers.get(l).map_or(&self.blank.bind, |t| &t.texture.bind),
+                                Extra::Mask(id, k) => self
+                                    .kept
+                                    .get(id)
+                                    .and_then(|kept| kept.masks.get(usize::try_from(*k).ok()?))
+                                    .map_or(&self.blank.bind, |t| &t.bind),
+                                Extra::Read(k) => self.reads.texture(*k).map_or(&self.blank.bind, |t| &t.bind),
+                            };
+                            rp.set_bind_group(1, group, &[]);
+                            extra_bound = Some(*extra);
+                        }
+                        rp.draw(0..4, instances.clone());
+                    }
+                    Op::Path(instances) => {
+                        let Some(g) = &self.bind_groups.path else { return };
+                        if bound != Some(1) {
+                            rp.set_pipeline(&self.pipelines.path);
+                            rp.set_bind_group(0, &g.group, &[offset]);
+                            bound = Some(1);
+                        }
+                        rp.draw(0..4, instances.clone());
+                    }
+                    Op::Slug(instances) => {
+                        let Some(g) = &self.bind_groups.slug else { return };
+                        if bound != Some(2) {
+                            rp.set_pipeline(slug);
+                            rp.set_bind_group(0, &g.group, &[offset]);
+                            bound = Some(2);
+                        }
+                        rp.draw(0..4, instances.clone());
+                    }
+                    Op::Fill(instance) => {
+                        let Some(g) = &self.bind_groups.quad else { return };
+                        rp.set_pipeline(&self.pipelines.fill);
+                        rp.set_bind_group(0, &g.group, &[offset]);
+                        rp.set_bind_group(1, &self.blank.bind, &[]);
+                        rp.draw(0..4, *instance..instance.saturating_add(1));
+                        bound = None;
+                        extra_bound = None;
+                    }
+                    Op::Data(_) | Op::Read(_) | Op::BackdropLayer(_) => {}
+                });
+            }
+        }
+        // The pass ends where wgpu records it.
+        super::foreign(|| drop(rp.take()));
     }
 
     /// Make again the bind groups whose buffers or textures were replaced.

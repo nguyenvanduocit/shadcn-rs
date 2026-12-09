@@ -575,6 +575,8 @@ enum Op {
     /// What lies below read back, by its place in this frame's reads
     /// (`read.rs`): the pass ends and begins again around it.
     Read(u32),
+    /// An isolated layer whose backdrop reads the current target.
+    BackdropLayer(u32),
 }
 
 /// An icon rasterized into a coverage page: the page and the path

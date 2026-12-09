@@ -2705,6 +2705,12 @@ impl Painter {
                 EffectNode {
                     parent: up.effect,
                     opacity,
+                    backdrop: node
+                        .look
+                        .decoration
+                        .backdrop
+                        .filter(|b| !b.is_identity())
+                        .map(|_| ChunkId::new(key(node.id, Role::Chunk))),
                     filters: node.look.effects.filters.clone(),
                     blur_motion,
                     mask: effects::mask_gradient(node),

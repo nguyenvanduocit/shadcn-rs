@@ -17,8 +17,9 @@
 //! encoded values as browsers blend).
 //!
 //! **What is below** is what the target holds when the read runs: the
-//! canvas, or the layer of the nearest effect drawn aside (Filter Effects
-//! 2's backdrop root). A blur reads all of its box, so canvas damage that
+//! canvas, or the layer of the nearest effect drawn aside. The layer
+//! owner's backdrop reads the interrupted parent pass in the layer's own
+//! sampling grid. A blur reads all of its box, so canvas damage that
 //! meets a blurred box grows to hold the box whole, in one part
 //! ([`GpuRenderer::with_reads`]): every pixel it reads is drawn again
 //! before it, never last frame's result. A blend reads only the pixel it
@@ -82,6 +83,110 @@ struct Foreground {
     scale: f32,
 }
 
+/// Where a layer's own backdrop samples its parent.
+#[derive(Clone, Copy)]
+pub(super) struct BackdropInput {
+    pub map: [f32; 6],
+    pub bounds: [f32; 4],
+    pub page: Option<[f32; 4]>,
+}
+
+impl BackdropInput {
+    pub(super) fn footprint(map: [f32; 6], bounds: [f32; 4]) -> Option<Rect> {
+        let [x0, y0, x1, y1] = super::clips::mapped(bounds, map);
+        // Include both texels of a bilinear tap at an edge.
+        Rect::covering([x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0])
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ReadTarget {
+    pub visible: [f32; 4],
+    pub page: Option<[f32; 4]>,
+    pub parent: Option<BackdropInput>,
+}
+
+impl ReadTarget {
+    pub(super) fn local(visible: [f32; 4]) -> Self {
+        Self {
+            visible,
+            page: None,
+            parent: None,
+        }
+    }
+
+    fn area(self, window: [f32; 4], parent: Option<BackdropInput>, levels: u32) -> Option<Rect> {
+        let (mut area, origin) = if let Some(input) = parent {
+            // Use the same enclosing crop for a parent read, in the grid
+            // that the Gaussian will mirror. The forward copy supplies texels.
+            let inverse = super::path::invert(input.map)?;
+            let crop = |bounds| {
+                within(window, super::clips::mapped(bounds, inverse))
+                    .zip(Rect::covering(self.visible))
+                    .map(|(r, visible)| r.intersect(&visible))
+            };
+            (crop(input.bounds)?, input.page.and_then(crop))
+        } else {
+            (
+                within(window, self.visible)?,
+                self.page.and_then(|page| within(window, page)),
+            )
+        };
+        if levels > 0
+            && let Some(origin) = origin
+        {
+            // Guarded capture bands can start inside a read. Keep the
+            // original downsample grid, discarding a partial texel in the
+            // guard. True viewport edges still determine the mirror.
+            let grain = 1_i32 << levels;
+            let aligned = |first: i32, base: i32| {
+                let phase = first.saturating_sub(base).rem_euclid(grain);
+                first.saturating_add(grain.saturating_sub(phase).rem_euclid(grain))
+            };
+            area.x0 = aligned(area.x0, origin.x0);
+            area.y0 = aligned(area.y0, origin.y0);
+        }
+        (!area.is_empty()).then_some(area)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ReadSource<'a> {
+    pub texture: &'a wgpu::Texture,
+    pub origin: (i32, i32),
+    pub size: (u32, u32),
+}
+
+struct ParentRead {
+    rect: Rect,
+    step: Step,
+}
+
+impl ParentRead {
+    fn new(input: BackdropInput, area: Rect) -> Self {
+        let local = [area.x0, area.y0, area.x1, area.y1].map(crate::convert::i32_to_f32);
+        let rect = BackdropInput::footprint(input.map, local)
+            .zip(Rect::covering(input.bounds))
+            .map(|(r, bounds)| r.intersect(&bounds))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_default();
+        let [a, b, c, d, tx, ty] = input.map;
+        let [x, y, ..] = local;
+        let [w, h] = float_size(rect_size(rect));
+        let step = Step {
+            mode: 4,
+            map: [a, b, c, d],
+            offset: [
+                a * x + c * y + tx - crate::convert::i32_to_f32(rect.x0),
+                b * x + d * y + ty - crate::convert::i32_to_f32(rect.y0),
+            ],
+            valid: [0.0, 0.0, w, h],
+            ..Step::default()
+        };
+        Self { rect, step }
+    }
+}
+
 /// One read of a frame: the target's pixels `rect` covers (window,
 /// physical), and the blur they get.
 pub(super) struct Read {
@@ -91,9 +196,21 @@ pub(super) struct Read {
     /// How many times the copy is halved before it is blurred.
     pub levels: u32,
     foreground: Option<Foreground>,
+    parent: Option<ParentRead>,
+}
+
+fn rect_size(r: Rect) -> (u32, u32) {
+    (
+        u32::try_from(r.x1.saturating_sub(r.x0)).unwrap_or(0),
+        u32::try_from(r.y1.saturating_sub(r.y0)).unwrap_or(0),
+    )
 }
 
 impl Read {
+    pub(super) fn uses_parent(&self) -> bool {
+        self.parent.is_some()
+    }
+
     /// The scratch texture its result lands in: the copy goes to the first,
     /// each pass then swaps (two blur passes swap back).
     pub(super) fn result(&self) -> u8 {
@@ -101,9 +218,7 @@ impl Read {
     }
 
     fn size(&self) -> (u32, u32) {
-        let w = u32::try_from(self.rect.x1.saturating_sub(self.rect.x0)).unwrap_or(0);
-        let h = u32::try_from(self.rect.y1.saturating_sub(self.rect.y0)).unwrap_or(0);
-        (w, h)
+        rect_size(self.rect)
     }
 
     /// Its size after `n` halvings.
@@ -133,6 +248,11 @@ impl Read {
     }
 
     fn passes(&self, mut emit: impl FnMut(Step, (u32, u32))) {
+        if let Some(parent) = &self.parent {
+            // Copy into scratch 1, then resample into scratch 0. The
+            // subsequent blur and its output keep their normal parity.
+            emit(parent.step, self.size());
+        }
         let Some(fg) = &self.foreground else {
             self.gaussian(self.levels, self.sigma, |dir, sigma, size, out| {
                 emit(
@@ -214,6 +334,14 @@ pub(super) fn levels(sigma: f32) -> (u32, f32) {
     (n, left / 2.0_f32.powi(i32::try_from(n).unwrap_or(0)))
 }
 
+/// Full-resolution reach of a backdrop's taps, including the support of
+/// the halvings and the bilinear sample of their result.
+pub(super) fn backdrop_reach(sigma: f32) -> f32 {
+    let (n, left) = levels(sigma);
+    let factor = crate::convert::u32_to_f32(1_u32 << n);
+    ((3.0 * left).ceil() + if n > 0 { 3.0 } else { 0.0 }) * factor
+}
+
 /// The scratch textures reads land in, the passes' parameters, and the
 /// bind groups the blur pipeline reads them through, kept across frames.
 pub(super) struct Reads {
@@ -273,7 +401,7 @@ impl GpuRenderer {
         s: f32,
         off: (f32, f32),
         slot: u32,
-        visible: [f32; 4],
+        target: ReadTarget,
         tint: [f32; 4],
     ) {
         let (bounds, radius, curve, inner, mode, color, sigma, saturate) = match item {
@@ -318,13 +446,17 @@ impl GpuRenderer {
             rect[0] + rect[2] + off.0,
             rect[1] + rect[3] + off.1,
         ];
-        let Some(area) = within(window, visible) else { return };
+        let parent = target.parent.filter(|_| mode == READ_BACKDROP);
         let (n, sigma) = levels(sigma);
+        let Some(area) = target.area(window, parent, n) else {
+            return;
+        };
         let read = Read {
             rect: area,
             sigma,
             levels: n,
             foreground: None,
+            parent: parent.map(|input| ParentRead::new(input, area)),
         };
         let (vw, vh) = read.size_at(n);
         let mut words = Vec::with_capacity(27);
@@ -378,6 +510,7 @@ impl GpuRenderer {
                 filters: filters.iter().copied().collect(),
                 scale,
             }),
+            parent: None,
         };
         let mut result = 0;
         read.passes(|_, _| result ^= 1);
@@ -402,6 +535,10 @@ impl GpuRenderer {
         for read in reads {
             let (rw, rh) = read.size();
             (w, h) = (w.max(rw), h.max(rh));
+            if let Some(parent) = &read.parent {
+                let (rw, rh) = rect_size(parent.rect);
+                (w, h) = (w.max(rw), h.max(rh));
+            }
             let first = r.sizes.len();
             read.passes(|values, out| {
                 r.sizes.push(out);
@@ -473,94 +610,50 @@ impl GpuRenderer {
         bytes
     }
 
-    /// Read `k` of this frame: `source` (a target whose top left lies at
-    /// `origin` in the window, `size` texels) copied into the scratch
-    /// texture and blurred, where `scissor` (target pixels) lets anything
-    /// show. Encoded between two render passes of the target.
+    /// Copy and blur read `k` between passes.
     pub(super) fn encode_read(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        source: Option<&wgpu::Texture>,
+        source: Option<ReadSource<'_>>,
         k: u32,
-        origin: (i32, i32),
-        size: (u32, u32),
         scissor: Option<Rect>,
     ) {
         let Ok(k) = usize::try_from(k) else { return };
-        let Some(read) = self.fr.reads.get(k) else {
-            return;
-        };
-        let (source, origin, size, scissor) = if let Some(fg) = &read.foreground {
+        let Some(read) = self.fr.reads.get(k) else { return };
+        let (source, scissor) = if let Some(fg) = &read.foreground {
             (
-                self.layers.get(&fg.layer).map(|layer| &layer.texture.texture),
-                (fg.input.x, fg.input.y),
-                (fg.input.width, fg.input.height),
+                self.layers.get(&fg.layer).map(|layer| ReadSource {
+                    texture: &layer.texture.texture,
+                    origin: (fg.input.x, fg.input.y),
+                    size: (fg.input.width, fg.input.height),
+                }),
                 None,
             )
+        } else if read.uses_parent() {
+            (source, None)
         } else {
-            (source, origin, size, scissor)
+            (source, scissor)
         };
-        let Some(source) = source else { return };
-        let target = Rect {
-            x0: 0,
-            y0: 0,
-            x1: i32::try_from(size.0).unwrap_or(i32::MAX),
-            y1: i32::try_from(size.1).unwrap_or(i32::MAX),
-        };
-        let shifted = Rect {
-            x0: read.rect.x0.saturating_sub(origin.0),
-            y0: read.rect.y0.saturating_sub(origin.1),
-            x1: read.rect.x1.saturating_sub(origin.0),
-            y1: read.rect.y1.saturating_sub(origin.1),
-        };
-        let mut from = shifted.intersect(&target);
-        if let Some(s) = scissor {
-            if from.intersect(&s).is_empty() {
-                // Nothing it draws shows in this part.
-                return;
-            }
-            if read.sigma <= 0.0 && read.levels == 0 {
-                // A blend reads only the pixels it draws.
-                from = from.intersect(&s);
-            }
-        }
-        if from.is_empty() {
+        let rect = read.parent.as_ref().map_or(read.rect, |parent| parent.rect);
+        let start = u8::from(read.uses_parent());
+        let copied = source.is_some_and(|source| {
+            self.copy_read(
+                encoder,
+                source,
+                rect,
+                scissor,
+                read.sigma <= 0.0 && read.levels == 0,
+                start,
+            )
+        });
+        // A parent read with empty bounds still writes a transparent grid.
+        if !copied && !read.uses_parent() {
             return;
         }
-        let Some(first) = self.reads.texture(0) else { return };
-        let (Ok(x), Ok(y), Ok(w), Ok(h), Ok(dx), Ok(dy)) = (
-            u32::try_from(from.x0),
-            u32::try_from(from.y0),
-            u32::try_from(from.x1.saturating_sub(from.x0)),
-            u32::try_from(from.y1.saturating_sub(from.y0)),
-            u32::try_from(from.x0.saturating_sub(shifted.x0)),
-            u32::try_from(from.y0.saturating_sub(shifted.y0)),
-        ) else {
-            return;
-        };
-        encoder.copy_texture_to_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: source,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyTextureInfo {
-                texture: &first.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x: dx, y: dy, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
         let Some(steps) = self.reads.ranges.get(k) else { return };
         let stride = self.uniform_stride;
         // Each pass reads one scratch texture and writes the other.
-        let mut at = 0_u8;
+        let mut at = start;
         let mut pass = |step: usize, out: (u32, u32), at: u8| {
             let (Some(group), Some(dst)) = (
                 self.reads.groups.get(usize::from(at)).and_then(Option::as_ref),
@@ -603,30 +696,106 @@ impl GpuRenderer {
         }
     }
 
+    fn copy_read(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source: ReadSource<'_>,
+        rect: Rect,
+        scissor: Option<Rect>,
+        pointwise: bool,
+        start: u8,
+    ) -> bool {
+        let ReadSource { texture, origin, size } = source;
+        let target = Rect {
+            x0: 0,
+            y0: 0,
+            x1: i32::try_from(size.0).unwrap_or(i32::MAX),
+            y1: i32::try_from(size.1).unwrap_or(i32::MAX),
+        };
+        let shifted = Rect {
+            x0: rect.x0.saturating_sub(origin.0),
+            y0: rect.y0.saturating_sub(origin.1),
+            x1: rect.x1.saturating_sub(origin.0),
+            y1: rect.y1.saturating_sub(origin.1),
+        };
+        let mut from = shifted.intersect(&target);
+        if let Some(s) = scissor {
+            if from.intersect(&s).is_empty() {
+                // Nothing it draws shows in this part.
+                return false;
+            }
+            if pointwise {
+                // A blend reads only the pixels it draws.
+                from = from.intersect(&s);
+            }
+        }
+        if from.is_empty() {
+            return false;
+        }
+        let Some(first) = self.reads.texture(start) else {
+            return false;
+        };
+        let (Ok(x), Ok(y), Ok(w), Ok(h), Ok(dx), Ok(dy)) = (
+            u32::try_from(from.x0),
+            u32::try_from(from.y0),
+            u32::try_from(from.x1.saturating_sub(from.x0)),
+            u32::try_from(from.y1.saturating_sub(from.y0)),
+            u32::try_from(from.x0.saturating_sub(shifted.x0)),
+            u32::try_from(from.y0.saturating_sub(shifted.y0)),
+        ) else {
+            return false;
+        };
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &first.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: dx, y: dy, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        true
+    }
+
+    pub(super) fn backdrop_boxes(&self, id: crate::scene::ChunkId, off: (f32, f32)) -> impl Iterator<Item = Rect> + '_ {
+        self.kept
+            .get(&id)
+            .into_iter()
+            .flat_map(|k| &k.blurs)
+            .filter_map(move |b| Rect::covering([b[0] + off.0, b[1] + off.1, b[2] + off.0, b[3] + off.1]))
+    }
+
     /// Canvas damage `rects` grown so that each blurred box it meets lies
     /// whole inside one of them: a blur reads all of its box, and what a
     /// part does not draw again is last frame's result, not what is below.
-    pub(super) fn with_reads(&self, scene: &crate::scene::Scene, root: &[usize], mut rects: Vec<Rect>) -> Vec<Rect> {
-        if self.blurring == 0 || rects.is_empty() {
-            return rects;
-        }
+    pub(super) fn with_reads(
+        &self,
+        scene: &crate::scene::Scene,
+        root: impl Iterator<Item = usize>,
+        mut boxes: Vec<Rect>,
+        mut rects: Vec<Rect>,
+        screen: Rect,
+    ) -> Vec<Rect> {
         let s = scene.scale;
-        let mut boxes = Vec::new();
-        for &i in root {
+        for i in root.take(if self.blurring == 0 { 0 } else { usize::MAX }) {
             let Some(c) = scene.chunks.get(i) else { continue };
-            let Some(k) = self.kept.get(&c.id) else { continue };
-            if k.blurs.is_empty() {
-                continue;
-            }
-            let off = super::frame::offset_of(&scene.properties, c.state.transform, s);
-            for b in &k.blurs {
-                if let Some(r) = Rect::covering([b[0] + off.0, b[1] + off.1, b[2] + off.0, b[3] + off.1]) {
-                    boxes.push(r);
-                }
+            if self.kept.get(&c.id).is_some_and(|k| !k.blurs.is_empty()) {
+                let off = super::frame::offset_of(&scene.properties, c.state.transform, s);
+                boxes.extend(self.backdrop_boxes(c.id, off).map(|r| r.intersect(&screen)));
             }
         }
-        // Until no box meets a rectangle without lying in it (each round
-        // joins rectangles, so it ends).
+        // A growing rectangle can reach an earlier dependency. A long
+        // chain may use the whole canvas once it spends the scan budget.
         for _ in 0..64 {
             let mut grown = false;
             for b in &boxes {
@@ -649,9 +818,11 @@ impl GpuRenderer {
                 grown = true;
             }
             if !grown {
-                break;
+                return rects;
             }
         }
+        rects.clear();
+        rects.push(screen);
         rects
     }
 }
@@ -695,6 +866,7 @@ mod tests {
             sigma,
             levels,
             foreground: None,
+            parent: None,
         };
         assert_eq!(r(0, 0.0).result(), 0);
         assert_eq!(r(0, 2.0).result(), 0);

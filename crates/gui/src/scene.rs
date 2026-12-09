@@ -513,6 +513,9 @@ gui_api! {
         pub parent: u32,
         /// Alpha multiplier applied to this group.
         pub opacity: f32,
+        /// The recording of the group's own backdrop, which samples its parent.
+        /// Descendant backdrop recordings can share this effect as their target.
+        pub backdrop: Option<ChunkId>,
         /// Filter operations applied to the group's output.
         pub filters: crate::style::Filters,
         /// A compositor curve can blur this layer even if its current sigma is zero.
@@ -548,6 +551,7 @@ impl Default for EffectNode {
         Self {
             parent: 0,
             opacity: 1.0,
+            backdrop: None,
             filters: crate::style::Filters::new(),
             blur_motion: false,
             mask: None,

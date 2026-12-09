@@ -17,7 +17,7 @@ pub(super) fn split_backdrop() -> bool {
 
 #[test]
 #[cfg(debug_assertions)]
-fn motion_tick_rejects_split_blur_and_tint() {
+fn motion_tick_matches_folded_and_isolated_backdrop_composition() {
     use crate::prelude::*;
     for split in [false, true] {
         SPLIT_BACKDROP.with(|s| s.set(split));
@@ -52,10 +52,7 @@ fn motion_tick_rejects_split_blur_and_tint() {
         let mut check = crate::testing::MotionCheck::new("backdrop", "blur-and-tint", 9);
         let result = s.check_motion_tick(&mut check, 100_000_000);
         SPLIT_BACKDROP.with(|s| s.set(false));
-        assert_eq!(result.is_err(), split, "{result:?}");
-        if let Err(e) = result {
-            assert!(e.contains("backdrop-pop"), "{e}");
-        }
+        result.expect("folded and isolated draws both apply group opacity once");
     }
 }
 
@@ -2184,6 +2181,296 @@ fn foreground_blur_normalizes_non_finite_style_and_pose_values() {
     assert_eq!(at(&s.shot(false).expect("frame pixels"), 8, 8), [0, 0, 0, 255]);
 }
 
+#[test]
+fn an_isolated_backdrop_filters_the_parent_at_half_opacity() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let below = stripes(64.0, 1.0);
+    let mut scene = chunks((64, 64), &[(1, State::default(), &below)]);
+    let effect = scene.add_effect(EffectNode {
+        opacity: 0.5,
+        backdrop: Some(crate::scene::ChunkId::new(2)),
+        region: Some(PixelRect {
+            x: 16,
+            y: 16,
+            width: 32,
+            height: 32,
+        }),
+        ..EffectNode::default()
+    });
+    let bounds = rect(16.0, 16.0, 32.0, 32.0);
+    let state = State {
+        effect,
+        ..State::default()
+    };
+    scene.chunks.push(crate::scene::Chunk {
+        id: crate::scene::ChunkId::new(2),
+        state,
+        display: read(vec![
+            Item::Backdrop {
+                bounds,
+                radius: Corners::default(),
+                curve: crate::shape::ROUND,
+                backdrop: crate::shape::Backdrop::new(4.0),
+            },
+            Item::RoundedRect {
+                bounds,
+                radius: Corners::default(),
+                color: gray(0.0, 0.25),
+            },
+        ]),
+    });
+    scene.push_under(
+        state,
+        vec![Item::Rect {
+            bounds: rect(16.0, 16.0, 8.0, 8.0),
+            color: Color::BLACK,
+        }],
+    );
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().layers, 1);
+    gpu.end_frame();
+    let shot = gpu.read_canvas().expect("canvas");
+    // The blur averages equal black and white stripes at the centre. Then
+    // black tint leaves 3/4 of that grey and the group fades by 1/2.
+    for (x, expected) in [(32, 48), (33, 175)] {
+        let got = at(&shot, x, 32);
+        assert!(
+            got[..3].iter().all(|v| v.abs_diff(expected) <= 1),
+            "stripe {x}: {got:?}"
+        );
+        assert_eq!(got[3], 255);
+    }
+}
+
+#[test]
+fn an_isolated_backdrop_distinguishes_a_group_from_its_descendant() {
+    use crate::prelude::*;
+
+    let backdrop = crate::Backdrop {
+        blur: 0.0,
+        saturate: 0.0,
+    };
+    for own in [true, false] {
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                let panel = crate::div().position(Position::Absolute).inset(16.0).opacity(0.5);
+                let panel = if own {
+                    panel.backdrop(backdrop)
+                } else {
+                    panel.child(crate::div().position(Position::Absolute).inset(0.0).backdrop(backdrop))
+                };
+                crate::div().size(64.0).background(Color::hex(0xff0000)).child(
+                    panel.child(
+                        crate::div()
+                            .position(Position::Absolute)
+                            .top(0.0)
+                            .left(0.0)
+                            .size(8.0)
+                            .background(Color::BLACK),
+                    ),
+                )
+            },
+            64,
+            64,
+            1.0,
+        )
+        .expect("scenario");
+        scenario.settle().expect("panel");
+        let got = at(&scenario.shot(false).expect("panel pixels"), 32, 32);
+        // The owner samples red and fades its luminance over it. The
+        // descendant sees transparent at the same point inside its parent.
+        let expected = if own { [155, 27, 27, 255] } else { [255, 0, 0, 255] };
+        assert!(
+            got.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+            "own={own}: {got:?}"
+        );
+    }
+}
+
+fn backdrop_edge_pixels(
+    gpu: &mut GpuRenderer,
+    text: &mut Glyphs,
+    scale: f32,
+    inset: f32,
+    nested: bool,
+    isolated: bool,
+) -> [[u8; 4]; 4] {
+    let mut scene = Scene::new((96, 96), scale, Some(Color::hex(0xff0000)));
+    let parent = if nested {
+        let region = PixelRect {
+            x: 8,
+            y: 8,
+            width: 80,
+            height: 80,
+        };
+        let parent = scene.add_effect(EffectNode {
+            region: Some(region),
+            mask: Some(Gradient::Solid(Color::WHITE)),
+            ..EffectNode::default()
+        });
+        scene.push_under(
+            State {
+                effect: parent,
+                ..State::default()
+            },
+            vec![Item::Rect {
+                bounds: rect(0.0, 0.0, 96.0, 96.0),
+                color: Color::hex(0xff0000),
+            }],
+        );
+        parent
+    } else {
+        0
+    };
+    let owner = crate::scene::ChunkId::new(2);
+    let bounds = rect(-inset, 12.0, 48.0, 36.0);
+    let effect = scene.add_effect(EffectNode {
+        parent,
+        opacity: 0.5,
+        backdrop: Some(owner),
+        region: crate::effects::pixel_cover(bounds, scale),
+        ..EffectNode::default()
+    });
+    let state = State {
+        effect,
+        ..State::default()
+    };
+    scene.chunks.push(crate::scene::Chunk {
+        id: owner,
+        state,
+        display: read(vec![Item::Backdrop {
+            bounds,
+            radius: Corners::default(),
+            curve: crate::shape::ROUND,
+            backdrop: crate::Backdrop::new(4.0).saturate(0.0),
+        }]),
+    });
+    if isolated {
+        scene.push_under(
+            state,
+            vec![Item::Rect {
+                bounds: rect(12.0, 13.0, 4.0, 4.0),
+                color: Color::BLACK,
+            }],
+        );
+    }
+    let shot = gpu.capture(&scene, None, text).expect("edge capture");
+    let x = if nested { 8 } else { 0 };
+    [x, x + 1, x + 2, x + 4].map(|x| at(&shot, x, 32))
+}
+
+#[test]
+fn an_isolated_backdrop_mirrors_at_its_parents_edge() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let mut samples = Vec::new();
+    for nested in [false, true] {
+        for scale in [1.0, 1.5] {
+            let folded = backdrop_edge_pixels(&mut gpu, &mut text, scale, 16.0, nested, false);
+            let isolated = backdrop_edge_pixels(&mut gpu, &mut text, scale, 16.0, nested, true);
+            samples.push((nested, scale, folded, isolated));
+        }
+    }
+    assert!(
+        samples.iter().all(|(_, _, folded, isolated)| {
+            folded
+                .iter()
+                .flatten()
+                .zip(isolated.iter().flatten())
+                .all(|(a, b)| a.abs_diff(*b) <= 1)
+        }),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn an_isolated_backdrop_blurs_across_capture_bands() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let max = gpu.device.limits().max_texture_dimension_2d;
+    let mut sample = |split: u32, isolated: bool| {
+        let y = crate::convert::u32_to_f32(split);
+        let mut scene = Scene::new((64, split + 32), 1.0, Some(Color::WHITE));
+        scene.push(vec![Item::Rect {
+            bounds: rect(0.0, 0.0, 64.0, y),
+            color: Color::BLACK,
+        }]);
+        let id = crate::scene::ChunkId::new(2);
+        let effect = scene.add_effect(EffectNode {
+            opacity: 0.5,
+            backdrop: Some(id),
+            region: Some(PixelRect {
+                x: 16,
+                y: i32::try_from(split - 16).expect("split"),
+                width: 32,
+                height: 32,
+            }),
+            ..EffectNode::default()
+        });
+        let state = State {
+            effect,
+            ..State::default()
+        };
+        scene.chunks.push(crate::scene::Chunk {
+            id,
+            state,
+            display: read(vec![Item::Backdrop {
+                bounds: rect(16.0, y - 16.0, 32.0, 32.0),
+                radius: Corners::default(),
+                curve: crate::shape::ROUND,
+                backdrop: crate::Backdrop::new(4.0),
+            }]),
+        });
+        if isolated {
+            scene.push_under(
+                state,
+                vec![Item::Rect {
+                    bounds: rect(18.0, y - 14.0, 4.0, 4.0),
+                    color: Color::BLACK,
+                }],
+            );
+        }
+        let shot = gpu.capture(&scene, None, &mut text).expect("page capture");
+        [split - 1, split].map(|y| at(&shot, 32, y))
+    };
+    let samples = [false, true].map(|isolated| (sample(32, isolated), sample(max, isolated)));
+    assert!(
+        samples.iter().all(|(unbanded, banded)| unbanded == banded),
+        "{samples:?}"
+    );
+}
+
+#[test]
+fn a_banded_backdrop_keeps_its_downsample_grid() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let limit = gpu.device.limits().max_texture_dimension_2d;
+    let mut sample = |split: u32| {
+        let y = crate::convert::u32_to_f32(split);
+        let mut scene = Scene::new((16, split + 64), 1.0, Some(Color::WHITE));
+        for stripe in -12..=4 {
+            scene.push(vec![Item::Rect {
+                bounds: rect(0.0, y + 7.0 * i32_to_f32(stripe), 16.0, 3.0),
+                color: Color::BLACK,
+            }]);
+        }
+        scene.push(vec![Item::Backdrop {
+            bounds: rect(0.0, 1.0, 16.0, y + 62.0),
+            radius: Corners::default(),
+            curve: crate::shape::ROUND,
+            backdrop: crate::Backdrop::new(12.0),
+        }]);
+        let shot = gpu.capture(&scene, None, &mut text).expect("blurred page");
+        shot.crop(8, i32::try_from(split - 64).expect("row"), 1, 96)
+            .expect("rows across the cut")
+    };
+    // Use the same four-row phase in the short and tall pages.
+    let short = sample(128 + limit % 4);
+    let tall = sample(limit);
+    assert_eq!(short.data(), tall.data(), "a band cut changed the Gaussian samples");
+}
+
 /// Compare retained frames with whole captures and the analytic blend
 /// of the two stripe colours, including frames after removal.
 #[test]
@@ -2205,14 +2492,45 @@ fn seeded_backdrop_frames_mix_the_filtered_page_and_drop_removed_effects() {
             color: gray(0.0, 0.25),
         },
     ]);
+    let corners = [
+        solid(rect(16.0, 16.0, 8.0, 8.0), Color::BLACK),
+        solid(rect(40.0, 40.0, 8.0, 8.0), Color::BLACK),
+    ];
+    let patches = [
+        solid(rect(18.0, 18.0, 2.0, 2.0), Color::BLACK),
+        solid(rect(18.0, 18.0, 2.0, 2.0), Color::WHITE),
+    ];
     let mut rng = crate::testing::Rng::new(9);
-    for frame in 0..32 {
-        let mut scene = chunks((64, 64), &[(1, State::default(), &below)]);
+    let mut previous = None;
+    let mut previous_opacity = 0.0;
+    let mut checked_broken = false;
+    for (frame, patch) in (0..32).zip(patches.iter().cycle()) {
+        let mut scene = chunks((64, 64), &[(1, State::default(), &below), (4, State::default(), patch)]);
         let mut changed = Changed::all();
-        let opacity = if frame % 5 == 0 { 0.0 } else { rng.unit() };
+        let backdrop_edit = frame % 5 != 4;
+        let opacity = if frame % 5 == 0 {
+            0.0
+        } else if backdrop_edit {
+            rng.unit()
+        } else {
+            previous_opacity
+        };
+        let corner = if !backdrop_edit {
+            previous
+        } else if frame % 5 > 1 {
+            let pick = rng.unit();
+            if pick < 0.33 {
+                None
+            } else {
+                corners.get(usize::from(pick > 0.66))
+            }
+        } else {
+            None
+        };
         if frame % 5 != 0 {
             let effect = scene.add_effect(EffectNode {
                 opacity,
+                backdrop: Some(crate::scene::ChunkId::new(2)),
                 region: Some(PixelRect {
                     x: 16,
                     y: 16,
@@ -2229,11 +2547,29 @@ fn seeded_backdrop_frames_mix_the_filtered_page_and_drop_removed_effects() {
                 },
                 display: top.clone(),
             });
-            if frame % 5 > 1 {
+            if let Some(display) = corner {
+                scene.chunks.push(crate::scene::Chunk {
+                    id: crate::scene::ChunkId::new(3),
+                    state: State {
+                        effect,
+                        ..State::default()
+                    },
+                    display: display.clone(),
+                });
+            }
+            if frame % 5 > 1 && corner.is_some() == previous.is_some() {
                 changed.clear();
-                changed.effects.push(effect);
+                changed.chunks.push(1);
+                if backdrop_edit {
+                    changed.effects.push(effect);
+                }
+                if corner.zip(previous).is_some_and(|(a, b)| !std::sync::Arc::ptr_eq(a, b)) {
+                    changed.chunks.push(3);
+                }
             }
         }
+        previous = corner;
+        previous_opacity = opacity;
         gpu.render(&scene, &changed, &mut text);
         if !changed.all {
             let damage = gpu.drawn().damage;
@@ -2252,22 +2588,147 @@ fn seeded_backdrop_frames_mix_the_filtered_page_and_drop_removed_effects() {
         check
             .frame(frame, &sample, &sample, None, Some(&reference))
             .expect("declared group opacity");
-        if frame == 1 {
-            // The parent of GUI-BACKDROP painted filter and tint as two
-            // draws. Separate recordings force those same draw boundaries.
-            let mut split = scene.clone();
-            let group = split.chunks.pop().expect("backdrop group");
-            for item in &group.display.items {
-                split.push_under(group.state, vec![item.clone()]);
-            }
-            let broken = gpu.capture(&split, None, &mut text).expect("split frame");
+        if !checked_broken && corner.is_some() && opacity > 0.25 {
+            let mut self_read = scene.clone();
+            // Remove ownership to reproduce the original read from the
+            // group's freshly cleared texture, with isolation still on.
+            self_read.properties.effects[1].backdrop = None;
+            let broken = gpu.capture(&self_read, None, &mut text).expect("self-read frame");
             let pair = broken.crop(32, 32, 2, 1).expect("stripe pair");
             let error = check
                 .frame(frame, &pair, &pair, None, Some(&reference))
-                .expect_err("split tint must pop");
+                .expect_err("the referee must catch a backdrop reading its own layer");
             assert!(error.contains("pop"), "{error}");
+            checked_broken = true;
         }
     }
+    assert!(
+        checked_broken,
+        "the seed must exercise an isolated group that reads the page"
+    );
+    for step in 0..8 {
+        let inset = (4.0 + 20.0 * rng.unit()).floor();
+        let scale = if rng.unit() < 0.5 { 1.0 } else { 1.5 };
+        let nested = rng.unit() < 0.5;
+        let folded = backdrop_edge_pixels(&mut gpu, &mut text, scale, inset, nested, false);
+        let isolated = backdrop_edge_pixels(&mut gpu, &mut text, scale, inset, nested, true);
+        assert!(
+            folded
+                .iter()
+                .flatten()
+                .zip(isolated.iter().flatten())
+                .all(|(a, b)| a.abs_diff(*b) <= 1),
+            "seed 9 edge step {step}, inset {inset}, scale {scale}, nested {nested}: {folded:?} vs {isolated:?}"
+        );
+    }
+}
+
+#[test]
+fn an_isolated_backdrop_reads_its_nested_parent_through_the_layer_transform() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let mut scene = chunks((64, 64), &[]);
+    let region = Some(PixelRect {
+        x: 8,
+        y: 8,
+        width: 48,
+        height: 48,
+    });
+    let outer = scene.add_effect(EffectNode {
+        region,
+        mask: Some(Gradient::Solid(Color::WHITE)),
+        ..EffectNode::default()
+    });
+    let transform = scene.add_transform(
+        (0.0, 0.0),
+        Some(GroupTransform {
+            origin: (32.0, 32.0),
+            scale: (-1.0, 1.0),
+            rotate: 0.0,
+        }),
+    );
+    let clip = scene.add_clip(
+        Clip {
+            bounds: rect(0.0, 0.0, 44.0, 64.0),
+            radius: Corners::default(),
+            curve: crate::shape::ROUND,
+        },
+        0,
+    );
+    let child = scene.add_effect(EffectNode {
+        parent: outer,
+        backdrop: Some(crate::scene::ChunkId::new(3)),
+        transform,
+        transformed: true,
+        mask: Some(Gradient::Solid(gray(0.0, 0.5))),
+        region,
+        clip,
+        ..EffectNode::default()
+    });
+    let red = Color::hex(0xff0000);
+    let blue = Color::hex(0x0000ff);
+    let base = |color| solid(rect(8.0, 8.0, 24.0, 48.0), color);
+    let left = State {
+        effect: outer,
+        ..State::default()
+    };
+    scene.chunks = vec![
+        crate::scene::Chunk {
+            id: crate::scene::ChunkId::new(1),
+            state: left,
+            display: base(red),
+        },
+        crate::scene::Chunk {
+            id: crate::scene::ChunkId::new(2),
+            state: left,
+            display: solid(rect(32.0, 8.0, 24.0, 48.0), blue),
+        },
+        crate::scene::Chunk {
+            id: crate::scene::ChunkId::new(3),
+            state: State {
+                effect: child,
+                transform,
+                clip,
+            },
+            display: read(vec![Item::Backdrop {
+                // Local x=8..48 maps to parent x=16..56.
+                bounds: rect(8.0, 16.0, 40.0, 32.0),
+                radius: Corners::default(),
+                curve: crate::shape::ROUND,
+                backdrop: crate::shape::Backdrop {
+                    blur: 0.0,
+                    saturate: 0.0,
+                },
+            }]),
+        },
+    ];
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().layers, 2);
+    gpu.end_frame();
+    // The mask mixes each parent's channel halfway toward its own Rec. 709
+    // luminance. The output clip removes the backdrop from x >= 44.
+    let assert_pixel = |pixels: &Pixels, x, expected: [u8; 4]| {
+        let got = at(pixels, x, 32);
+        assert!(
+            got.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+            "x={x}: {got:?}"
+        );
+    };
+    let shot = gpu.read_canvas().expect("canvas");
+    assert_pixel(&shot, 12, [255, 0, 0, 255]);
+    assert_pixel(&shot, 24, [155, 27, 27, 255]);
+    assert_pixel(&shot, 38, [9, 9, 137, 255]);
+    assert_pixel(&shot, 48, [0, 0, 255, 255]);
+    scene.chunks[0].display = base(Color::hex(0x00ff00));
+    let mut changed = Changed::default();
+    changed.chunks.push(0);
+    gpu.render(&scene, &changed, &mut text);
+    gpu.end_frame();
+    canvas_is_whole(&mut gpu, &scene, &mut text);
+    assert_pixel(&gpu.read_canvas().expect("updated canvas"), 24, [91, 219, 91, 255]);
+    gpu.render(&scene, &Changed::default(), &mut text);
+    assert!(!gpu.drawn().submitted, "an unchanged backdrop needs no read or draw");
+    gpu.end_frame();
 }
 
 /// `saturate(2)` of Filter Effects 1, on what lies below.

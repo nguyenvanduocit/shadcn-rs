@@ -11,12 +11,16 @@ struct Step {
     dir: vec2<f32>,
     sigma: f32,
     // 0 mirrors a backdrop, 1 reads a foreground with transparent edges,
-    // 2 applies a colour filter, and 3 restores the full-size grid.
+    // 2 applies a colour filter, 3 restores the full-size grid,
+    // and 4 maps the parent's pixels into a layer's grid.
     mode: u32,
     // The texels of the source that hold what was read.
     size: vec2<f32>,
     _pad2: vec2<f32>,
     valid: vec4<f32>,
+    map: vec4<f32>,
+    offset: vec2<f32>,
+    _pad3: vec2<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -51,6 +55,16 @@ fn texel(p: vec2<i32>) -> vec4<f32> {
     return textureLoad(source, vec2<i32>(mirror(p.x, n.x), mirror(p.y, n.y)), 0);
 }
 
+fn bilinear(q: vec2<f32>) -> vec4<f32> {
+    let i = vec2<i32>(floor(q));
+    let f = fract(q);
+    return mix(
+        mix(texel(i), texel(i + vec2<i32>(1, 0)), f.x),
+        mix(texel(i + vec2<i32>(0, 1)), texel(i + vec2<i32>(1, 1)), f.x),
+        f.y,
+    );
+}
+
 @fragment
 fn fs_read(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(position.xy));
@@ -58,14 +72,16 @@ fn fs_read(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
         return filtered(texel(p), step.dir.x, step.dir.y);
     }
     if (step.mode == 3u) {
-        let q = clamp(position.xy / step.dir.x, vec2<f32>(0.5), step.size - 0.5) - 0.5;
-        let i = vec2<i32>(floor(q));
-        let f = fract(q);
-        return mix(
-            mix(texel(i), texel(i + vec2<i32>(1, 0)), f.x),
-            mix(texel(i + vec2<i32>(0, 1)), texel(i + vec2<i32>(1, 1)), f.x),
-            f.y,
-        );
+        return bilinear(clamp(position.xy / step.dir.x, vec2<f32>(0.5), step.size - 0.5) - 0.5);
+    }
+    if (step.mode == 4u) {
+        let q = mat2x2<f32>(step.map.xy, step.map.zw) * position.xy + step.offset;
+        // Enclosing an inverse-mapped rectangle can leave fractional or
+        // rotated edge taps outside the copied parent.
+        if (any(step.valid.zw <= vec2<f32>(0.0))) {
+            return vec4<f32>(0.0);
+        }
+        return bilinear(clamp(q, vec2<f32>(0.5), step.valid.zw - 0.5) - 0.5);
     }
     if (step.sigma <= 0.0) {
         let q = p * 2;
