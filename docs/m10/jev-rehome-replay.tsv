@@ -1,0 +1,272 @@
+row	date	by	class	from	to	real	sev	would	status_now	moves	moved_again	note
+138	2026-12-09	orchestrator	architectural	architect	RANDOMSTATE-AUDIT	0.170	2.95	warn	fixed	2	false	D280
+268	2026-12-09	orchestrator	architectural	POST-RELEASE	BACKDROP-ISO	0.390	2.59	allow	fixed	1	false	D282 bug sweep
+292	2026-12-09	orchestrator	systemic	POST-RELEASE	REPLAY-DOCS	0.310	2.92	allow	fixed	1	false	D282 bug sweep
+311	2026-12-09	orchestrator	architectural	POST-RELEASE	GUI-INTRINSIC	0.660	2.09	allow	fixed	1	false	engine intrinsic-size work, user mandate fix all
+397	2026-12-09	orchestrator	minor	VERDICT-FORMS	GUI-INTRINSIC	0.880	1.88	allow	fixed	3	false	blocked on CardHeader inline-size containment (311)
+603	2026-12-09	orchestrator	architectural	POST-RELEASE	SCALE-HIT	0.240	2.25	warn	fixed	1	false	D282 bug sweep
+665	2026-12-09	orchestrator	architectural	GUI-SPAN-LAYER	GUI-SPAN-LAYER	0.230	2.70	warn	fixed	1	false	D279 design
+693	2026-12-09	orchestrator	architectural	architect	GUI-DEFERRED-ROOT	0.310	2.56	allow	fixed	1	false	engine task
+711	2026-12-09	orchestrator	architectural	POST-RELEASE	GUI-INTRINSIC	0.640	2.16	allow	fixed	1	false	engine intrinsic-size work, user mandate fix all
+712	2026-12-09	orchestrator	architectural	POST-RELEASE	GUI-INTRINSIC	0.670	1.40	allow	fixed	1	false	engine intrinsic-size work, user mandate fix all
+716	2026-12-09	orchestrator	architectural	POST-RELEASE	GUI-INTRINSIC	0.620	1.70	allow	fixed	1	false	engine intrinsic-size work, user mandate fix all
+720	2026-12-09	orchestrator	minor	LIST-ALIGN-EDGE	LIST-INSET-LIVE	0.630	2.22	allow	fixed	1	false	LIST-ALIGN-EDGE is done; engine contract follow-up
+721	2026-12-09	orchestrator	architectural	architect	LIST-COORDS	0.670	2.36	allow	fixed	1	false	window-shift gate split from FRAME-SLOT; architect designs stable list coordinates
+727	2026-12-09	owner	minor	GUI-MONO-1B	GUI-MONO-1D	0.150	1.57	warn	fixed	1	false	fold in 1d
+728	2026-12-09	owner	minor	GUI-MONO-1B	GUI-MONO-1D	0.130	1.42	warn	fixed	1	false	fold in 1d
+730	2026-12-09	orchestrator	architectural	architect	SCROLL-SPACE	0.710	2.11	allow	fixed	1	false	D270: pre-existing, every scroll container; out of LIST-COORDS
+740	2026-12-09	orchestrator	minor	RELEASE	TREE-GREEN	0.290	2.62	warn	fixed	1	false	D282 bug sweep
+745	2026-12-09	orchestrator	minor	RELEASE	TREE-GREEN	0.250	1.57	warn	fixed	1	false	D282 bug sweep
+754	2026-12-09	orchestrator	minor	LIST-ALIGN	LIST-SEED4	0.640	1.71	allow	fixed	1	false	LIST-ALIGN is done; pre-existing seeded miss
+755	2026-12-09	owner	long-term	GUI-MONO	GUI-MONO-DEBT	0.840	2.06	allow	open	1	false	the burn-down task owns the per-file ceilings; 623 findings in 157 files after r3
+756	2026-12-09	orchestrator	minor	A11Y-SETPOS	LIST-GROUP	0.810	1.98	allow	fixed	1	false	same file (access.rs) and same AccessKit set-position code; folded into LIST-GROUP
+758	2026-12-09	orchestrator	systemic	LIST-COORDS	PAINT-CLIP-BOUND	0.490	2.64	allow	fixed	1	false	task for the retained clip bug
+759	2026-12-09	orchestrator	minor	architect	CMD-KEY	0.280	2.28	warn	fixed	1	false	D282 bug sweep
+760	2026-12-09	orchestrator	minor	GUI-SPAN-LAYER	GUI-SPAN-LAYER	0.400	1.89	allow	fixed	1	false	same lookup code (D279)
+761	2026-12-09	orchestrator	minor	ENGINE-COST	SCORE-HYPHEN	0.380	1.10	allow	fixed	1	false	task
+765	2026-12-09	orchestrator	minor	RELEASE	MSG-ANCHOR	0.250	2.38	warn	fixed	1	false	D282 bug sweep
+766	2026-12-09	orchestrator	minor	LIST-COORDS	TREE-GREEN	0.270	1.99	warn	fixed	1	false	D282 bug sweep
+767	2026-12-09	orchestrator	minor	FRAME-SLOT	TREE-GREEN	0.290	1.09	warn	fixed	1	false	D282 bug sweep
+769	2026-12-09	orchestrator	minor	STY-API	MSG-SCROLL	0.160	2.20	warn	fixed	1	false	D282 bug sweep
+770	2026-12-09	orchestrator	minor	LIST-COORDS	MSG-SCROLL	0.160	1.69	warn	fixed	1	false	D282 bug sweep
+772	2026-12-09	orchestrator	minor	APP-DOCS	REPLAY-DOCS	0.570	1.57	allow	fixed	1	false	D282: failing docs field test on the tree, same coordinate class as 765
+784	2026-12-09	orchestrator	architectural	SCALE-HIT	SCALE-DELIVER	0.820	2.27	allow	fixed	1	false	Needs compositor/mod.rs (RESIZE-SYNC holds it, D287); design in docs/m10/handoff-scale-hit.md Remaining scope + Round 2; start after RESIZE-SYNC commits
+796	2026-12-09	orchestrator	minor	RESIZE-SYNC	RESIZE-SYNC-FOLLOW	0.620	1.42	allow	fixed	1	false	chart zero-upload probe needs gpu/frame.rs; follow-up with the bound-B cleanup
+803	2026-12-09	orchestrator	minor	SCALE-HIT	SCALE-DELIVER	0.450	2.13	allow	fixed	1	false	claim dependency of 784
+812	2026-12-09	orchestrator	minor	RESIZE-SYNC-FOLLOW	OS-REPORT	0.570	1.99	allow	open	1	false	D302: Windows-only; waits for an issue reported from Windows
+827	2026-12-09	engineer	minor	PERF-DX	PERF-DX	0.510	2.04	allow	open	1	false	Metric clarification: slice_measure.rs:12 defines bytes as UI-thread allocated bytes, so the +50% warning concerns allocations rather than GPU uploads.
+681	2026-12-08	orchestrator	minor	LIST-ANCHOR	LIST-ALIGN	0.820	2.11	allow	fixed	2	false	LIST-ANCHOR hit cap r3/3. D255 was blocked by f32 local-offset precision past 2^24 px (697). The architect amends D255, then a fresh engine task implements it.
+700	2026-12-08	orchestrator	minor	LIST-ALIGN	LIST-ALIGN-EDGE	0.540	2.01	allow	fixed	1	false	LIST-ALIGN is done; engine follow-up
+703	2026-12-08	orchestrator	minor	LIST-ALIGN	LIST-ALIGN-EDGE	0.480	2.18	allow	fixed	1	false	LIST-ALIGN is done; engine follow-up
+706	2026-12-08	orchestrator	minor	CHATCN	CHATCN	0.370	2.01	allow	open	1	false	Cross-reference correction: the separate widget_skeletons issue is 705.
+31	2026-12-07	orchestrator	minor	M13	POST-RELEASE	0.620	1.03	allow	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+32	2026-12-07	orchestrator	minor	M13	POST-RELEASE	0.650	1.12	allow	superseded	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+33	2026-12-07	orchestrator	long-term	BACKLOG	POST-RELEASE	0.490	2.27	warn	open	3	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+34	2026-12-07	orchestrator	long-term	M13	POST-RELEASE	0.580	2.04	warn	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+35	2026-12-07	orchestrator	minor	BACKLOG	POST-RELEASE	0.550	2.09	warn	open	3	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+39	2026-12-07	orchestrator	minor	M15	S14R	0.710	1.96	allow	fixed	2	true	user-approved triage 2026-12-07: clippy ban list is port-rule/lint scope
+39	2026-12-07	orchestrator	minor	S14R	CHECK-GREEN	0.120	2.13	warn	fixed	2	false	2026-12-07 re-review, user: fix all
+55	2026-12-07	orchestrator	long-term	M14	POST-RELEASE	0.600	1.99	allow	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+78	2026-12-07	orchestrator	architectural	M12	L2F	0.750	1.84	allow	open	1	false	user-approved triage 2026-12-07: this is L2F's scope (item fields leave Style)
+86	2026-12-07	orchestrator	architectural	K5	ENGINE-BUGS	0.080	2.83	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+94	2026-12-07	orchestrator	minor	M4	POST-RELEASE	0.580	1.69	allow	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+126	2026-12-07	orchestrator	architectural	BACKLOG	POST-RELEASE	0.720	1.79	allow	open	2	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+127	2026-12-07	orchestrator	architectural	BACKLOG	POST-RELEASE	0.520	2.97	warn	superseded	2	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+130	2026-12-07	orchestrator	minor	F4	POST-RELEASE	0.690	2.15	warn	open	2	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+145	2026-12-07	orchestrator	long-term	M12	POST-RELEASE	0.590	2.00	warn	fixed	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+146	2026-12-07	orchestrator	long-term	M12	POST-RELEASE	0.780	0.92	allow	superseded	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+147	2026-12-07	orchestrator	minor	F3	POST-RELEASE	0.610	1.92	allow	open	2	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+148	2026-12-07	orchestrator	long-term	M13	POST-RELEASE	0.540	2.08	warn	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+164	2026-12-07	orchestrator	minor	F3	POST-RELEASE	0.670	2.35	warn	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+176	2026-12-07	orchestrator	architectural	architect	ENGINE-COMMIT	0.090	2.35	warn	fixed	3	true	2026-12-07 re-review, user: fix all
+176	2026-12-07	orchestrator	architectural	ENGINE-COMMIT	FRAME-SLOT	0.640	2.39	allow	fixed	3	false	architect design 2026-12-07 (D242-D247, docs/m10/design-2026-12-07-gui-gaps.md): addressing split to ADR-0046; 249's allocation half stays in ENGINE-COMMIT
+179	2026-12-07	orchestrator	long-term	M12	POST-RELEASE	0.610	0.63	allow	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+188	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-COMMIT	0.090	1.79	warn	fixed	2	false	2026-12-07 re-review, user: fix all
+204	2026-12-07	orchestrator	minor	BACKLOG	POST-RELEASE	0.470	1.82	allow	open	2	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+223	2026-12-07	orchestrator	minor	architect	CHECK-GREEN	0.510	1.85	allow	fixed	1	false	user-approved triage 2026-12-07: owner task done or role-only; failing check gets its own task
+271	2026-12-07	orchestrator	architectural	POST-RELEASE	ENGINE-COMMIT	0.100	2.73	warn	fixed	4	true	2026-12-07 re-review, user: fix all
+271	2026-12-07	orchestrator	architectural	ENGINE-COMMIT	SELECT-WINDOW	0.770	2.51	allow	fixed	4	false	architect design 2026-12-07 (D242-D247, docs/m10/design-2026-12-07-gui-gaps.md): port-lane, not an engine change
+273	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.130	1.86	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+274	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.120	0.44	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+274	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-BLUR	0.600	0.44	allow	fixed	2	false	GUI-FX split into small tasks (1-3 issues each)
+299	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.110	1.94	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+300	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.120	1.96	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+300	2026-12-07	orchestrator	minor	GUI-FX	GUI-STICKY	0.740	1.93	allow	fixed	2	false	architect design 2026-12-07 (D242-D247, docs/m10/design-2026-12-07-gui-gaps.md): sticky split to ADR-0045
+312	2026-12-07	orchestrator	systemic	POST-RELEASE	VERDICT-PARITY	0.140	2.03	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+336	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.150	0.92	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+336	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-STROKE	0.500	1.02	allow	fixed	2	false	GUI-FX split into small tasks
+347	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-SPAN	0.170	1.92	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+367	2026-12-07	orchestrator	minor	RELEASE	CHECK-GREEN	0.540	1.73	allow	fixed	1	false	user-approved triage 2026-12-07: owner task done or role-only; failing check gets its own task
+368	2026-12-07	orchestrator	minor	RELEASE	CHECK-GREEN	0.700	2.44	allow	fixed	1	false	user-approved triage 2026-12-07: owner task done or role-only; failing check gets its own task
+374	2026-12-07	orchestrator	long-term	CHATCN-B01	CHATCN	0.680	1.91	allow	open	1	false	user-approved triage 2026-12-07: CHATCN-B01 is done
+383	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-BUGS	0.110	2.04	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+384	2026-12-07	orchestrator	minor	GATE	GUI-COLD-SHOW	0.380	2.58	allow	fixed	2	true	user-approved triage 2026-12-07: GATE is done
+384	2026-12-07	orchestrator	minor	GUI-COLD-SHOW	ENGINE-BUGS	0.090	2.70	warn	fixed	2	false	2026-12-07 re-review, user: fix all
+385	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.110	1.43	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+389	2026-12-07	orchestrator	minor	POST-RELEASE	VERDICT-PARITY	0.120	1.94	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+396	2026-12-07	orchestrator	minor	POST-RELEASE	VERDICT-PARITY	0.120	1.48	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+396	2026-12-07	orchestrator	minor	VERDICT-PARITY	VERDICT-FORMS	0.440	1.34	allow	fixed	2	false	split so VERDICT-PARITY (312, 389) commits
+397	2026-12-07	orchestrator	minor	POST-RELEASE	VERDICT-PARITY	0.110	1.88	warn	fixed	3	true	2026-12-07 re-review, user: fix all
+397	2026-12-07	orchestrator	minor	VERDICT-PARITY	VERDICT-FORMS	0.480	1.85	allow	fixed	3	true	split so VERDICT-PARITY (312, 389) commits
+411	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.170	1.86	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+412	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.110	1.77	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+412	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-STROKE	0.530	1.82	allow	fixed	2	false	GUI-FX split into small tasks
+415	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.140	0.78	warn	open	1	false	2026-12-07 re-review, user: fix all
+424	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.140	1.88	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+426	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.140	0.96	warn	open	1	false	2026-12-07 re-review, user: fix all
+427	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-BUGS	0.080	1.18	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+431	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.140	1.87	warn	open	1	false	2026-12-07 re-review, user: fix all
+450	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.130	2.00	warn	open	1	false	2026-12-07 re-review, user: fix all
+451	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.160	1.47	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+455	2026-12-07	orchestrator	minor	text/a11y	POST-RELEASE	0.590	1.65	allow	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+457	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.130	1.98	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+478	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.130	1.84	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+481	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.150	0.51	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+481	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-STROKE	0.550	0.47	allow	fixed	2	false	GUI-FX split into small tasks
+484	2026-12-07	orchestrator	long-term	POST-RELEASE	GUI-A11Y-SET	0.140	2.04	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+487	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.160	1.45	warn	open	1	false	2026-12-07 re-review, user: fix all
+501	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.160	1.38	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+523	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.120	1.86	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+524	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-FX	0.140	0.24	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+524	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-STROKE	0.480	0.17	allow	fixed	2	false	GUI-FX split into small tasks
+559	2026-12-07	orchestrator	systemic	POST-RELEASE	ENGINE-BUGS	0.100	2.81	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+560	2026-12-07	orchestrator	minor	BACKLOG	POST-RELEASE	0.490	2.10	warn	open	1	false	user-approved triage 2026-12-07: owner milestone has no ledger task (old M-plan, BACKLOG, F3/F4, text/a11y); field data ranks it after release
+561	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-SPAN	0.140	1.76	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+561	2026-12-07	orchestrator	minor	GUI-SPAN	GUI-FX-STROKE	0.870	1.80	allow	fixed	2	false	span focus/hover/popover anchor landed in 745c0ea5; decoration style/colour half remains
+562	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-INPUT-EVENTS	0.110	2.00	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+570	2026-12-07	orchestrator	long-term	POST-RELEASE	GUI-INPUT-EVENTS	0.120	2.21	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+574	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.150	0.80	warn	open	1	false	2026-12-07 re-review, user: fix all
+577	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-BUGS	0.080	1.05	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+579	2026-12-07	orchestrator	minor	K8	CHECK-GREEN	0.560	0.65	allow	fixed	1	false	user-approved triage 2026-12-07: owner task done or role-only; failing check gets its own task
+584	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-SPAN	0.160	1.97	warn	open	2	true	2026-12-07 re-review, user: fix all
+584	2026-12-07	orchestrator	minor	GUI-SPAN	POST-RELEASE	0.650	1.92	allow	open	2	false	architect design 2026-12-07 (D242-D247, docs/m10/design-2026-12-07-gui-gaps.md): static-text selection parked post-release
+585	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-INPUT-EVENTS	0.130	2.00	warn	open	2	true	2026-12-07 re-review, user: fix all
+585	2026-12-07	orchestrator	minor	GUI-INPUT-EVENTS	CHATCN	0.860	2.00	allow	open	2	false	gui wheel modifiers landed in 10ac59a6; embedding_map pointer-anchored zoom + retained points layer remain
+586	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-SPAN	0.130	1.97	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+588	2026-12-07	orchestrator	long-term	POST-RELEASE	GUI-SPAN	0.130	1.98	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+588	2026-12-07	orchestrator	long-term	GUI-SPAN	GUI-TEXT-RANGE	0.810	1.98	allow	fixed	2	false	architect design 2026-12-07 (D242-D247, docs/m10/design-2026-12-07-gui-gaps.md): text-input ranges split from GUI-SPAN
+589	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.120	1.87	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+590	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-INPUT-EVENTS	0.120	1.15	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+591	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-INPUT-EVENTS	0.120	1.98	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+605	2026-12-07	orchestrator	minor	POST-RELEASE	CHATCN-HELPERS	0.120	0.58	warn	open	1	false	2026-12-07 re-review, user: fix all
+607	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-A11Y-SET	0.120	1.69	warn	open	2	true	2026-12-07 re-review, user: fix all
+607	2026-12-07	orchestrator	minor	GUI-A11Y-SET	CHATCN	0.790	1.68	allow	open	2	false	writing callers sit in CHATCN-B22's paths; adopt aria_busy/lang there once GUI-A11Y-SET lands
+608	2026-12-07	orchestrator	minor	POST-RELEASE	GUI-SPAN	0.140	1.93	warn	fixed	2	true	2026-12-07 re-review, user: fix all
+608	2026-12-07	orchestrator	minor	GUI-SPAN	GUI-TEXT-RANGE	0.860	1.95	allow	fixed	2	false	span hover/focus landed in 745c0ea5; text-range geometry half remains
+610	2026-12-07	orchestrator	minor	CHATCN	CHATCN-HELPERS	0.160	1.51	warn	open	1	false	2026-12-07 re-review, user: fix all
+611	2026-12-07	orchestrator	minor	CHATCN	CHATCN-HELPERS	0.200	1.21	warn	open	1	false	2026-12-07 re-review, user: fix all
+615	2026-12-07	orchestrator	systemic	ENGINE	GUI-MOTION	0.770	2.99	allow	fixed	1	false	user-approved triage 2026-12-07: no ENGINE task existed
+623	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-BUGS	0.110	1.16	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+624	2026-12-07	orchestrator	minor	POST-RELEASE	ENGINE-BUGS	0.100	1.77	warn	fixed	1	false	2026-12-07 re-review, user: fix all
+625	2026-12-07	orchestrator	minor	FOCUS-SELECTOR	CHECK-GREEN	0.840	1.87	allow	fixed	1	false	lint gate belongs to CHECK-GREEN (no FOCUS-SELECTOR task)
+635	2026-12-07	orchestrator	minor	ENGINE-BUGS	REBIND-PANIC	0.770	2.14	allow	fixed	1	false	split from ENGINE-BUGS so its seven reviewed fixes can commit
+637	2026-12-07	orchestrator	minor	CHECK-GREEN	ENGINE-BUGS	0.800	2.55	allow	fixed	1	false	both sites (observe.rs, reactive/selector.rs) are in ENGINE-BUGS' claim; fold into its next round
+641	2026-12-07	orchestrator	minor	ENGINE-COMMIT	ENGINE-COMMIT	0.880	1.39	allow	fixed	1	false	orchestrator fixed engine_cost.rs:148 (match instead of indexing) during handoff
+652	2026-12-07	orchestrator	minor	CHECK-GREEN	CHATCN	0.860	1.31	allow	open	1	false	commerce/safety files belong to the chatcn batch sessions (safety = CHATCN-B23 claim)
+653	2026-12-07	orchestrator	minor	GUI-FX	GUI-FX-BLUR	0.450	2.00	allow	fixed	1	false	paint-side follow-up, next GUI-FX task
+661	2026-12-07	engineer	long-term	LIST	POST-RELEASE	0.880	2.06	warn	open	1	false	D244 leaves virtual-list glide outside this engine task pending a window-aware design.
+666	2026-12-07	orchestrator	minor	ENGINE	LIST-PIN-MEASURE	0.610	2.05	allow	fixed	1	false	engine task created; SELECT-WINDOW waits on it
+680	2026-12-07	orchestrator	minor	ENGINE	LIST-ANCHOR	0.750	2.62	allow	fixed	1	false	Engine blocker for SELECT-WINDOW (D253), part of the list-window engine task
+681	2026-12-07	orchestrator	minor	ENGINE	LIST-ANCHOR	0.640	2.30	allow	fixed	2	true	Engine blocker for SELECT-WINDOW (D253), part of the list-window engine task
+73	2026-12-06	owner	architectural	ENGINE-COST	ENGINE-COMMIT	0.720	2.09	allow	fixed	2	false	ENGINE-COST b0dafeba: root cause in docs/research-2026-12-05-engine-cost.md; blocked on uncommitted app.rs/compositor/gpu edits of another session
+83	2026-12-06	owner	architectural	ENGINE-COST	ENGINE-COMMIT	0.660	2.14	allow	superseded	2	false	ENGINE-COST b0dafeba: root cause in docs/research-2026-12-05-engine-cost.md; blocked on uncommitted app.rs/compositor/gpu edits of another session
+124	2026-12-06	owner	long-term	ENGINE-COST	ENGINE-COMMIT	0.690	1.71	allow	superseded	2	false	ENGINE-COST b0dafeba: root cause in docs/research-2026-12-05-engine-cost.md; blocked on uncommitted app.rs/compositor/gpu edits of another session
+249	2026-12-06	owner	minor	ENGINE-COST	ENGINE-COMMIT	0.690	1.91	allow	fixed	2	false	ENGINE-COST b0dafeba: root cause in docs/research-2026-12-05-engine-cost.md; blocked on uncommitted app.rs/compositor/gpu edits of another session
+250	2026-12-06	owner	minor	ENGINE-COST	ENGINE-COMMIT	0.700	0.99	allow	superseded	2	false	ENGINE-COST b0dafeba: root cause in docs/research-2026-12-05-engine-cost.md; blocked on uncommitted app.rs/compositor/gpu edits of another session
+594	2026-12-06	orchestrator	long-term	ENGINE-COST	ENGINE-COST	0.800	2.01	allow	fixed	2	true	not built in r2: keying it needs the focus commit changed (gui/src/focus.rs set_focus writes root.focused.put(id, c), an Owned<Option<FocusId>>); a menu-local mirror fed by an effect is a second source of truth with an effect between write and rows (rejected in D225). Plan: focus keeps a Selector<Fo
+594	2026-12-06	architect	long-term	ENGINE-COST	FOCUS-SELECTOR	0.920	2.04	allow	fixed	2	false	D230: the focus commit contract (FocusRoot.focused as an engine-owned Selector<FocusId>, set_focus sole writer, menu per-level active selector) is its own engine-lane task, not ENGINE-COST r3. Ledger task FOCUS-SELECTOR (engine, wave 4, cap 3, claims gui/src/focus.rs, gui/src/engine/turn.rs, primiti
+15	2026-12-05	owner	long-term	M13	ENGINE-FAULT	0.130	2.75	warn	fixed	1	false	D219
+19	2026-12-05	owner	minor	M13	ENGINE-FAULT	0.120	1.98	warn	fixed	1	false	D219
+20	2026-12-05	owner	systemic	M13	ENGINE-FAULT	0.230	2.25	warn	fixed	2	false	D219
+21	2026-12-05	owner	long-term	M11	ENGINE-FAULT	0.110	2.95	warn	fixed	1	false	D219
+27	2026-12-05	owner	systemic	M13	ENGINE-FAULT	0.140	2.95	warn	fixed	1	false	D219
+61	2026-12-05	owner	systemic	RTRACE	RTRACE	0.750	2.90	allow	open	1	false	D219 ENGINE-FAULT triage: not fault/recovery; needs the reactive-core rule attributing a write to its turn's owner window (ADR-0034/0036) - a design change; stays with RTRACE
+73	2026-12-05	owner	architectural	M12	ENGINE-COST	0.190	2.05	warn	fixed	2	true	D219
+83	2026-12-05	owner	architectural	K5	ENGINE-COST	0.150	2.06	warn	superseded	2	true	D219
+124	2026-12-05	owner	long-term	K5	ENGINE-COST	0.160	1.71	warn	superseded	2	true	D219
+138	2026-12-05	owner	architectural	F4	architect	0.770	2.98	allow	fixed	2	true	D219 ENGINE-FAULT triage: not fault/recovery but a determinism ownership contract (generic keys without Ord drained from caller-owned unordered maps); needs a reactive/check-owner design decision, not an engineer fix
+176	2026-12-05	owner	architectural	M13	architect	0.810	2.28	allow	fixed	3	true	D219 ENGINE-FAULT triage: not fault/recovery; a cost issue (class 13) whose fix changes the frame contract (entries addressed by stable slot, not dense paint-order index): layout design, then ENGINE-COST or L2F implements
+249	2026-12-05	owner	minor	POST-RELEASE	ENGINE-COST	0.140	1.89	warn	fixed	2	true	D219
+250	2026-12-05	owner	minor	POST-RELEASE	ENGINE-COST	0.140	0.95	warn	superseded	2	true	D219
+271	2026-12-05	owner	architectural	POST-RELEASE	ENGINE-COST	0.220	2.73	warn	fixed	4	true	D219
+271	2026-12-05	orchestrator	architectural	ENGINE-COST	POST-RELEASE	0.910	2.68	warn	fixed	4	true	ENGINE-COST r1 fixed the bindings half: a per-option highlight read now goes through gui::reactive::Selector (D226), select open/close bindings 2003 -> 5 at n=1000, 23 -> 5 at n=10. Still open, port lane: the options are not windowed, so mounting n options costs 4n+5 bindings, and open/close still a
+293	2026-12-05	owner	systemic	POST-RELEASE	ENGINE-COST	0.150	2.03	warn	closed	1	false	D219
+310	2026-12-05	owner	systemic	POST-RELEASE	ENGINE-COST	0.210	1.00	warn	closed	1	false	D219
+517	2026-12-05	owner	minor	STY-SERA	POST-RELEASE	0.890	0.38	allow	open	1	false	D214 accepted the r1 pairs (corners match pinned radii, RGB error fell); floors kept; no STY-SERA work remains on it.
+20	2026-12-04	engineering-manager	systemic	M13	M13	0.060	2.13	warn	fixed	2	true	no change
+288	2026-12-04	engineering-manager	long-term	POST-RELEASE	GUI-SHOW-DEDUP	0.750	2.71	allow	fixed	1	false	same family: a Computed's equality dedup hides a changed Callback; decide the Callback eq contract in this task
+309	2026-12-04	engineering-manager	systemic	POST-RELEASE	GUI-SHOW-DEDUP	0.740	2.93	allow	fixed	1	false	canonical issue for the equal-Computed dedup bug; engine task scheduled
+452	2026-12-04	engineering-manager	long-term	POST-RELEASE	GUI-SHOW-DEDUP	0.790	2.52	allow	fixed	1	false	same family: show/dynamic_view in an each row stale after an equal Computed re-run; class test in GUI-SHOW-DEDUP
+454	2026-12-04	owner	systemic	RELEASE	GUI-SHOW-DEDUP	0.520	2.62	allow	fixed	1	false	Related release regression with a watch writing a source of an unchanged dynamic_view key. Keep this trigger distinct from the measured-width case.
+462	2026-12-04	owner	architectural	STY-SHAPE	STY-SHAPE-6	0.350	1.47	allow	fixed	1	false	Six-preset consolidation and semantic-gate follow-up
+463	2026-12-04	owner	systemic	STY-SHAPE	STY-SHAPE-6	0.290	2.19	warn	fixed	1	false	Six-preset consolidation and semantic-gate follow-up
+465	2026-12-04	owner	systemic	RELEASE	GUI-SHOW-DEDUP	0.680	2.95	allow	fixed	1	false	Release regression: preserve the on_measured write, stable show key and each child in the engine repro. Compare live row count with cold rebuild; B12 observed 1 versus 3.
+328	2026-12-03	orchestrator	systemic	POST-RELEASE	GUI-MOTION-VIEWPORT	0.740	2.80	allow	fixed	1	false	Orchestrator assigned the shared viewport subpixel jump to this engine task. The React fixture keeps the shared viewport.
+33	2026-12-01	owner	long-term	K8	BACKLOG	0.250	2.28	warn	open	3	true	D146: long-term, ranked by field data
+35	2026-12-01	owner	minor	K8	BACKLOG	0.160	2.02	warn	open	3	true	D146: minor, not a release blocker
+37	2026-12-01	owner	minor	K8	RELEASE	0.500	2.86	allow	fixed	3	true	D146: ordinary-wrong-app-code class, independent of legacy
+37	2026-12-01	owner	minor	RELEASE	R7-FIX	0.710	2.93	allow	fixed	3	false	triage: disposal mid-flight is in the threat model (AGENTS.md); the cold check must hold
+71	2026-12-01	owner	minor	K8	TOAST-ALLOC	0.830	1.55	allow	fixed	1	false	D156: regression from PORT-overlay on, not K8; provisional ceiling 2678
+105	2026-12-01	owner	minor	K8	RELEASE	0.750	1.91	allow	open	2	true	D146: select popper animation is component polish, not K8
+105	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.470	1.95	allow	open	2	false	triage: select popper motion polish; needs a Div::awake engine contract; field data ranks it (D115)
+117	2026-12-01	owner	architectural	RELEASE	POST-RELEASE	0.730	2.18	warn	open	2	false	triage: D114 budgets are recorded, not gated; the disk budget is set from a quiet measurement; a format change goes to FIELD-7
+118	2026-12-01	owner	architectural	K8	RELEASE	0.760	2.03	allow	open	3	true	D146: diagnostics fix, independent of K8
+118	2026-12-01	owner	architectural	RELEASE	POST-RELEASE	0.240	1.43	block	open	3	false	triage: diagnostics only; re-check the owner chain after K8
+126	2026-12-01	owner	architectural	K8	BACKLOG	0.530	1.49	allow	open	2	true	D146: new engine feature, not deletion
+127	2026-12-01	owner	architectural	K8	BACKLOG	0.160	2.97	block	superseded	2	true	D146: goes with 126
+155	2026-12-01	owner	minor	K8	RELEASE	0.690	0.44	allow	fixed	2	true	K8 triage: score.py LEGACY patterns still count Why::Plumbing, a free fn component(v: f32) and a PartProps string; the counter must classify these, not the code
+155	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.500	0.38	allow	fixed	2	false	triage: score.py LEGACY pattern classification, a counter fix
+177	2026-12-01	owner	minor	K8	RELEASE	0.550	1.29	allow	open	2	true	D146: extend presence generator before RELEASE
+177	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.440	1.20	allow	open	2	false	triage: generator NIT; supersedes D146 'before RELEASE'
+188	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.480	1.94	allow	fixed	2	true	triage: 256 B per steady frame with a deferred surface; a perf allocation, recorded not gated
+189	2026-12-01	owner	long-term	RELEASE	POST-RELEASE	0.560	2.00	warn	open	1	false	triage: long-term grid track reuse; typed, flex, block and wrap stay constant
+194	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.750	0.55	allow	open	1	false	triage: optional; 4/2 is within D128
+197	2026-12-01	owner	minor	RELEASE	R7-FIX	0.250	1.99	warn	fixed	1	false	triage: keyboard behaviour a user hits
+199	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.200	1.12	warn	open	1	false	triage: generator NIT
+204	2026-12-01	owner	minor	K8	BACKLOG	0.360	1.56	allow	open	2	true	D146: minor binding count, no outcome change
+205	2026-12-01	owner	minor	RELEASE	POST-RELEASE	0.540	0.88	allow	open	1	false	triage: generator NIT; the reviewer's repro shows the cases already count exactly
+206	2026-12-01	owner	minor	RELEASE	R7-FIX	0.450	2.03	allow	fixed	1	false	triage: accessibility bug, AT label activation
+217	2026-12-01	engineer	minor	PORT-content	APP	0.860	0.82	allow	fixed	1	false	PORT-content fixed the two gallery clippy findings and content_measure formatting. tools/check.sh builds every target and passes shadcn clippy, dependency bans and scoreboard ratchets. Its remaining rustfmt differences are in parked crates/shadcn/examples/app/form.rs (9, 134, 144, 245, 265 and 276).
+220	2026-12-01	owner	systemic	PLOT-MARKS	PLOT-HOVER	0.440	2.71	allow	fixed	1	false	engine task PLOT-HOVER
+221	2026-12-01	owner	architectural	K8	BIND-VALUE	0.430	2.99	allow	fixed	1	false	engine task BIND-VALUE
+222	2026-12-01	owner	architectural	architect	FIELD-GATE	0.520	1.76	allow	fixed	1	false	D147: rows go to K8-PORT's cell_fields.rs; the published() gate is FIELD-GATE
+226	2026-12-01	owner	minor	K8-PORT	API	0.710	1.88	allow	fixed	1	false	public wrapper signatures (MenuEntry::checked, questionnaire with_value) take value-or-getter: part of the API final-shape pass
+229	2026-12-01	owner	systemic	architect	MOTION-PURE	0.620	2.77	allow	fixed	1	false	D150 root cause in motion::transition
+231	2026-12-01	owner	minor	RELEASE	MOTION-PURE	0.840	2.04	allow	fixed	1	false	r2 fixes it (both reviews reproduced)
+232	2026-12-01	owner	minor	RELEASE	MOTION-PURE	0.890	2.03	allow	fixed	1	false	r2 fixes it (both reviews reproduced)
+235	2026-12-01	owner	systemic	RELEASE	LAY-ORACLE	0.730	1.88	allow	fixed	1	false	triage: debug-build stack overflow in LayoutTree::patch_children/patch recursion (53 KB frame); layout owner; needs layout/patch.rs after SNAPSHOT-READ
+238	2026-12-01	owner	minor	K8	TOAST-ALLOC	0.640	1.83	allow	closed	2	true	eager row scope plus item/place signals in Rows::mount; D160 parks it until the post-ANNOUNCE Burst 30 remeasure against 2,150
+238	2026-12-01	owner	minor	TOAST-ALLOC	API	0.900	1.94	allow	closed	2	false	TOAST-ALLOC r2 measured it: 30 of the Burst 30 allocations come from 10 Rows::mount (item cell, place cell, owner child-storage growth each). Burst 30 is at 2,146/2,150 without fixing it. API decides lazy row signals.
+240	2026-12-01	owner	systemic	RELEASE	LAY-ORACLE	0.660	2.89	allow	fixed	1	false	D161: own engine-lane task
+242	2026-12-01	owner	minor	SNAPSHOT-READ	API	0.880	1.98	allow	fixed	1	false	public API shape: Presence::render/Present::render read presence once at setup; remove or make bound before the API freeze
+244	2026-12-01	owner	systemic	L2F	LAY-ORACLE	0.450	2.99	allow	fixed	1	false	live != cold breaks the cold-check invariant; same layout contract; round 2
+246	2026-12-01	owner	systemic	API	LAY-ORACLE	0.630	2.99	allow	fixed	1	false	identity referee lives in layout/referee.rs (LAY-ORACLE claim); round 3
+29	2026-11-30	orchestrator	long-term	S8	PORT-data	0.840	1.49	allow	fixed	2	true	D113: S8 merged into PORT-<family>; each family moves its own virtual_list callers (table, tree, scroll_area here; command in SLICE; message_scroller in PORT-content; stress in PORT-rest)
+29	2026-11-30	owner	long-term	PORT-data	PORT-content	0.820	1.51	allow	fixed	2	false	3f1c4f67: table, tree, scroll-area and stress are run-once windowed; the last caller is message_scroller.rs:1043 (PORT-content)
+33	2026-11-30	orchestrator	long-term	SLICE	K8	0.750	2.03	allow	open	3	true	Not app-visible: the list worker already ends with its views' owner (engine::own) and starts no thread in a check. A faithful move to gui::spawn hits D083 admission: the ask that starts the worker can run as another, closed window's release (wait_for_heights wake; repro list::view scope_less_views_a
+35	2026-11-30	orchestrator	minor	SLICE	K8	0.900	1.39	allow	open	3	true	Not app-visible in a correct app: duplicate keys in a windowed list are an app error that debug builds already report (ADR-0026 tells duplicates apart by occurrence). The fix keys windowed slots by (key, occurrence in the whole source), which needs a whole-source count per window - an each/virtual_e
+37	2026-11-30	orchestrator	minor	SLICE	K8	0.890	1.93	allow	fixed	3	true	Check-only: fails GUI_COLD_CHECK, not the live app, and only when app code disposes a ListState by hand while its virtual_each stays mounted (a scope's normal unmount drops both). Fix per the issue's options (dispose tells the version first, or slots keep the last plan for a gone state) belongs with
+87	2026-11-30	orchestrator	minor	M12	L2F	0.660	1.23	allow	superseded	1	false	a per-node constant of the bridge region (D105): replaced by the L2F future-target issue
+93	2026-11-30	orchestrator	long-term	M4	L2F	0.670	2.35	allow	superseded	1	false	pool overhead under the D092/D096-D099 perf gates (D105): replaced by the L2F future-target issue
+103	2026-11-30	orchestrator	minor	SLICE	K8	0.910	1.02	allow	fixed	1	false	Pre-existing: list/view.rs has no diff vs HEAD (last touched 7067ef01, K4c), so SLICE did not cause it. It is a test-timing race in the list worker test, not an app-visible defect (D104). K8 moves the list worker onto gui::spawn (issue 33) and rewrites these worker tests with that move; it makes the
+106	2026-11-30	orchestrator	architectural	S8-data	PORT-data	0.640	2.30	allow	fixed	1	false	D113: S8-data merged into PORT-data
+107	2026-11-30	orchestrator	systemic	S8-data	PORT-data	0.690	2.36	allow	fixed	1	false	D113: S8-data merged into PORT-data
+108	2026-11-30	orchestrator	systemic	S8-form	PORT-form	0.820	2.19	allow	fixed	1	false	D113: S8-form merged into PORT-form
+109	2026-11-30	orchestrator	minor	S8-form	PORT-form	0.830	1.96	allow	fixed	1	false	D113: S8-form merged into PORT-form
+110	2026-11-30	orchestrator	systemic	S8-form	PORT-form	0.830	2.12	allow	fixed	1	false	D113: S8-form merged into PORT-form
+111	2026-11-30	orchestrator	minor	S8-form	PORT-form	0.850	1.89	allow	fixed	1	false	D113: S8-form merged into PORT-form
+112	2026-11-30	orchestrator	minor	S8-menu	PORT-menu	0.810	1.20	allow	superseded	2	true	D113: S8-menu merged into PORT-menu
+112	2026-11-30	orchestrator	minor	PORT-menu	APP	0.870	1.43	allow	superseded	2	false	Cross-family acceptance is owned by APP: this row also covers combobox, switch, checkbox and select, outside the menu lane. APP should verify its wrapper removals across those families; PORT-menu still owes preservation of caller names on dropdown and context triggers when it resumes.
+113	2026-11-30	orchestrator	architectural	K7-overlay	PORT-overlay	0.880	2.30	allow	fixed	2	true	D113. Engine contract (interact.rs key routing to the top layer, ADR-0024): per D112 the port does not patch gui; the engineering-manager schedules an engine-lane fix before PORT-overlay
+113	2026-11-30	owner	architectural	PORT-overlay	ENGFIX	0.290	2.15	warn	fixed	2	false	engine lane (D112)
+114	2026-11-30	orchestrator	systemic	S8-content	PORT-content	0.710	2.57	allow	fixed	2	true	D113. Engine side (cold check of GPU data chunks under parallel test threads) blocks R4 flows run cold; engine-lane fix to schedule before flows run in parallel
+114	2026-11-30	owner	systemic	PORT-content	ENGFIX	0.240	2.54	warn	fixed	2	false	engine lane (D112)
+115	2026-11-30	orchestrator	minor	S8-overlay	PORT-overlay	0.760	1.91	allow	fixed	1	false	D113: S8-overlay merged into PORT-overlay
+116	2026-11-30	orchestrator	minor	S8-content	PORT-content	0.810	1.93	allow	fixed	1	false	D113: S8-content merged into PORT-content
+117	2026-11-30	orchestrator	architectural	FIELD-REC	RELEASE	0.840	2.28	allow	open	2	true	D114: budgets are recorded, not gated, before release. At RELEASE, performance-dx-lead sets the disk budget from a quiet-machine measurement of a defined workload. If one text digest per drawn frame misses it, the fix (sampling, or a binary or delta digest) goes to FIELD-7 after release. Steady fram
+118	2026-11-30	orchestrator	architectural	FIELD-REC	K8	0.850	2.07	allow	open	3	true	bridge: qualified component type names need the shared mount (ADR-0037), which K8 rewrites; the run-once owner chain then carries them
+120	2026-11-30	orchestrator	systemic	ENGFIX	APP	0.900	1.37	allow	fixed	1	false	ENGFIX: TIMED listed in process_state ALLOWED (passes). Left: APP's static GPU mutex in crates/shadcn/examples/app/tests.rs, no longer needed since issue 114 is fixed: delete it when APP resumes
+122	2026-11-30	orchestrator	architectural	K8	SLICE	0.780	2.97	allow	fixed	1	false	orchestrator 2026-11-30: not a bridge defect. Without it, class 18 (read once at setup) passes the cold check in every PORT family. The referee must catch it before the ports start (AGENTS: a hole a reviewer finds becomes a machine check)
+130	2026-11-30	orchestrator	minor	FIELD-REPLAY	F4	0.800	2.02	allow	open	2	true	remaining case (an app's own process::exit) is documented in docs/field.md; known write failures are quarantined (r1). Revisit with F4.
+140	2026-11-30	orchestrator	architectural	F3	FIELD-REPLAY	0.880	2.59	allow	fixed	1	false	replay's own code and tests: fixed in FIELD-REPLAY r2 (orchestrator)
+141	2026-11-30	orchestrator	minor	F3	FIELD-REPLAY	0.870	1.18	allow	fixed	1	false	replay's own code and tests: fixed in FIELD-REPLAY r2 (orchestrator)
+142	2026-11-30	orchestrator	minor	F4	FIELD-REPLAY	0.890	1.01	allow	fixed	1	false	replay's own code and tests: fixed in FIELD-REPLAY r2 (orchestrator)
+143	2026-11-30	owner	architectural	M12	LAYFIX	0.460	2.90	allow	fixed	1	false	engine-lane fix of the layout contract (orchestrator)
+147	2026-11-30	orchestrator	minor	FIELD-REPLAY	F3	0.900	1.96	allow	open	2	true	non-field replay 5 s mail wait; outside FIELD-REPLAY's field path (D123 covers the field path)
+151	2026-11-30	owner	architectural	SLICE	RELEASE	0.220	2.84	warn	fixed	2	true	optional fused verify handoff; 4/2 within D128; revisit with a profile
+151	2026-11-30	owner	architectural	RELEASE	SLICE	0.450	2.82	allow	fixed	2	false	correction: orchestrator re-homed this by a wrong id; owner restored to SLICE
+152	2026-11-30	orchestrator	minor	LAY-OVERFLOW	POPFIX	0.760	1.10	allow	closed	1	false	engine change (orchestrator/EM): POPFIX, engine lane; PORT-base ports everything else meanwhile
+154	2026-11-30	orchestrator	architectural	PORT-rest	RELOCATE	0.810	2.88	allow	fixed	1	false	D130: engine task RELOCATE (InFlow placement), after POPFIX; PORT-rest ports the test after it lands
+160	2026-11-30	owner	architectural	K4d	PRESENCE-EXIT	0.840	2.85	allow	fixed	1	false	EM triage: run-once control-node exit path (control.rs:553/891) never reaches Motion::left (motion.rs:1072-1087); not bridge, not K4d (done)
+181	2026-11-30	owner	architectural	LAYER-POLICY	LAYER-POLICY	0.140	2.46	warn	fixed	1	false	D134
+182	2026-11-30	owner	architectural	architect	FOCUS-CHAIN	0.150	2.49	warn	fixed	1	false	D135
+184	2026-11-30	owner	architectural	architect	TAB-AFTER-REF	0.720	2.49	allow	fixed	1	false	D137: engine gap; task TAB-AFTER-REF
+191	2026-11-30	owner	architectural	PORT-data	GUI-ATTR-LABEL	0.810	2.43	allow	fixed	1	false	engine contract; task GUI-ATTR-LABEL
+192	2026-11-30	owner	architectural	GUI-LABEL	GUI-ATTR-LABEL	0.700	2.29	allow	fixed	1	false	engine contract; task GUI-ATTR-LABEL
+195	2026-11-30	owner	long-term	K8	BIND-COUNT	0.650	1.54	allow	fixed	1	false	D140: count PhaseBinding runs now, small engine task
+214	2026-11-30	owner	architectural	ENGFIX	PLOT-MARKS	0.460	2.75	allow	fixed	1	false	engine task PLOT-MARKS
+5	2026-11-29	engineer	minor	K4GREEN	V6	0.750	0.67	allow	open	1	false	SCROLL round-14 leftovers are measurement and logging work (per-route latency samples, wheel logged before dispatch, platform timing before the send) plus one permanent test of UI take during a held rebuild; none is a CI red; they belong with re-measuring the target table
+38	2026-11-29	engineer	minor	K4GREEN	V12	0.540	1.97	allow	open	1	false	Class-13 growth bounded by the owner's life (~16 B per finished spawn/ended mailbox until its scope ends); a take-back needs per-owner cleanup storage with order keys (cleanups run last-first, interleaved with user cleanups), a reactive-core storage change that fits the hot/cold node split; no CI re
+45	2026-11-29	engineer	architectural	K4GREEN	K8	0.840	1.93	allow	superseded	1	false	D064 bridge rule: (a) fixed in K4d r3; (b) motion sampling a leaving node from the exit's progress, (c) an exit given through a binding played by the legacy ghost, and (d) motion::inert duplicating presence::leaving_copy all live where legacy and run-once meet (exit ghost, motion::inert); none fails
+54	2026-11-29	engineer	minor	K4GREEN	K5	0.810	0.44	allow	open	1	false	patch.rs homes.old indexed by declared index sets 'structure' more often than needed; the result is correct (architect D046); it is a precision issue of the structural change log that K5 (Write::All fix, Inserted/Removed/Moved log) rebuilds
+81	2026-11-29	engineer	minor	K4GREEN	L2	0.820	1.24	allow	closed	1	false	Not reproduced: the replay case is issue 36 (oracle fixed, DRAWS); the four identity tests are single-threaded Scenario runs with no clock reads and passed in K4GREEN's full plain run at load ~29 on 10 CPUs (docs/m10/runs/K4GREEN/r1-final-plain.output), in the full cold run, and alone on the current

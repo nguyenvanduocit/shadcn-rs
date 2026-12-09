@@ -47,14 +47,17 @@ Engineering invariants
   [`tools/check.sh` generic-edge scan; `score.py` mono-stats ratchet]
 
 Process
-- Every decision has one owning role and a row in `docs/decisions.tsv`; a later row supersedes it. [guard decide/approve]
+- Every decision has one owning role and a row in `docs/decisions.tsv`; a later row supersedes it. [guard decide/approve records it; roles are
+  self-declared (`--as`, `GUARD_USER`), so who owns a decision is a review-checklist item (D306)]
 - Engine lane (a gui contract): research note, red failure-class tests, a generator edit, Codex + Claude review,
   one hunt then verify only, cap 3. Port lane: port, scenarios also run cold, score not worse, one Codex review
   for IMPORTANT findings, cap 2; engine changes are filed, not patched (D112). [guard caps; review skill]
 - An IMPORTANT finding needs a code path and a repro that was run. A fix needs a test that fails without it. [review checklist]
 - Round caps are hard. The engineering-manager grants up to base+2; beyond that is the user's call. A class that
-  repeats goes to the architect, not into another round. [guard hook]
-- Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`]
+  repeats goes to the architect, not into another round. [guard hook, on launches tagged `[guard:TASK rN]`]
+- Out-of-scope findings go to `guard.py issue`. A task with open issues is not done. [guard `done`] A re-home
+  names a reason a reviewer can check, not only "later"; `guard.py rehome` is read by Jev and logged (D306).
+  [JEV rows in `.claude/guard/log.tsv`, shadow mode]
 - Test a thing the way peers test it: before writing tests, look up in [references](references/) how the
   closest two or three peers test the same behaviour. OS and platform integration (windows, surfaces, resize,
   displays, input devices) is proved by small property tests plus one live check that drives the real OS path
