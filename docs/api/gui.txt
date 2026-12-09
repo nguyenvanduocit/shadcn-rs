@@ -10083,6 +10083,8 @@ pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
 pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
 pub fn gui::Placed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::Placed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Placed::to_painted_window(self) -> core::option::Option<gui::geometry::Bounds>
+pub fn gui::Placed::to_painted_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
@@ -11955,6 +11957,7 @@ pub fn gui::element::Node<K>::padding_y<M>(self, impl gui::value::IntoValue<f32,
 pub fn gui::element::Node<K>::padding_y<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::pass_through(self) -> Self
 pub fn gui::element::Node<K>::pass_through_all<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
+pub fn gui::element::Node<K>::pointer_focus_scope(self) -> Self
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
 pub fn gui::element::Node<K>::position<M>(self, impl gui::value::IntoValue<gui::style::Position, M>) -> Self
@@ -17183,6 +17186,7 @@ pub gui::Cap::Round
 pub gui::Cap::Square
 pub gui::ClickEvent::bounds: gui::geometry::Bounds
 pub gui::ClickEvent::modifiers: gui::events::Modifiers
+pub gui::ClickEvent::window_position: (f32, f32)
 pub gui::ClickEvent::x: f32
 pub gui::ClickEvent::y: f32
 pub gui::Color::a: f32
@@ -18063,6 +18067,7 @@ pub gui::engine::Site::Wheel
 pub gui::engine::Site::WindowKey
 pub gui::events::ClickEvent::bounds: gui::geometry::Bounds
 pub gui::events::ClickEvent::modifiers: gui::events::Modifiers
+pub gui::events::ClickEvent::window_position: (f32, f32)
 pub gui::events::ClickEvent::x: f32
 pub gui::events::ClickEvent::y: f32
 pub gui::events::DragEvent::bounds: gui::geometry::Bounds

@@ -6,7 +6,69 @@
 use gui::app::Scenario;
 use gui::component::{dynamic_view, show};
 use gui::prelude::*;
-use gui::{FocusHandle, FocusScope, Layer, Positioning, ScenarioError, Signal, deferred, div};
+use gui::{FocusHandle, FocusScope, Layer, Modifiers, NamedKey, Positioning, ScenarioError, Signal, deferred, div};
+
+fn restore_trace(scoped: bool, explicit_return: bool) -> Result<(), ScenarioError> {
+    let open = Signal::new(false);
+    let field = FocusHandle::new();
+    let dialog = FocusHandle::new();
+    let scope = FocusScope::new().trapped(true);
+    let scope = if explicit_return { scope.return_to(field) } else { scope };
+    let mut s = Scenario::measuring(
+        move || {
+            let preview = div().size(100.0).child(div().size(40.0).track_focus(field));
+            div()
+                .on_window_key(move |e| {
+                    if e.is(NamedKey::F2) {
+                        open.set(true);
+                        return true;
+                    }
+                    false
+                })
+                .child(if scoped { preview.pointer_focus_scope() } else { preview })
+                .child(show(
+                    move || open.get(),
+                    move || {
+                        deferred(
+                            Positioning::Fill,
+                            div()
+                                .layer(Layer::new().modal(true).focus_scope(scope))
+                                .child(div().size(40.0).track_focus(dialog).on_click(move |_| open.set(false))),
+                        )
+                    },
+                ))
+        },
+        200,
+        200,
+        1.0,
+    )?;
+    s.settle()?;
+    s.click(20.0, 20.0);
+    s.settle()?;
+    assert_eq!(s.read(gui::focus::focused), Some(field.id()));
+    s.press(NamedKey::F2, Modifiers::default());
+    s.settle()?;
+    assert_eq!(s.read(gui::focus::focused), Some(dialog.id()));
+    if explicit_return {
+        s.click(20.0, 20.0);
+    } else {
+        s.act("close the host dialog", || open.set(false));
+    }
+    s.settle()?;
+    assert_eq!(
+        s.read(gui::focus::focused),
+        Some(field.id()),
+        "scoped: {scoped}, explicit: {explicit_return}"
+    );
+    Ok(())
+}
+
+#[test]
+fn host_dialog_restores_focus_into_an_entered_preview() -> Result<(), ScenarioError> {
+    restore_trace(false, false)?;
+    restore_trace(true, false)?;
+    restore_trace(true, true)
+}
 
 #[test]
 fn changed_restore_target_is_used_on_close() -> Result<(), ScenarioError> {

@@ -62,7 +62,7 @@ pub(super) fn laid_bounds(node: &FrameNode) -> Bounds {
 /// found by a binary search ([`Anchor::of`]). Made once per hit table
 /// (shared by every frame a scroll or an animation composed of the same
 /// commit), its buffer kept.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct HitKeys {
     /// The table it was made of.
     table: Option<std::sync::Arc<[Hit]>>,
@@ -106,6 +106,11 @@ impl HitKeys {
     }
 }
 
+/// The enclosure of a rectangle in the window this layout will draw.
+pub(crate) fn laid_painted_rect(frame: &Frame, i: usize, rect: Bounds) -> Bounds {
+    Placing::Laid(laid_matrix(frame, i)).rect(rect)
+}
+
 /// Where an event point lies for a node, as the frame the event was
 /// routed in showed it: the one rule every event's point is mapped by (a
 /// node's own point, an inline span's, a text offset's, a drag's), read
@@ -123,9 +128,9 @@ struct Anchor<'a> {
     props: &'a crate::scene::Properties,
     /// Device pixels to the logical one.
     scale: f32,
-    /// The box shown: its transform and its rectangle in that transform's
-    /// space, before the offset.
-    hit: &'a Hit,
+    /// The box shown in its paint space, before the transform's offset.
+    bounds: Bounds,
+    transform: u32,
     /// The box is the node's own (not an ancestor's it is carried with).
     own: bool,
     /// Where the node the box belongs to lies in the frame laid out: the
@@ -158,7 +163,8 @@ impl<'a> Anchor<'a> {
                 return Some(Self {
                     props: &shown.properties,
                     scale: if shown.scale > 0.0 { shown.scale } else { 1.0 },
-                    hit,
+                    bounds: hit.rect,
+                    transform: hit.transform,
                     own: k == i,
                     origin: (b.x, b.y),
                     text,
@@ -173,15 +179,15 @@ impl<'a> Anchor<'a> {
     /// pixels), as the renderer composes them; `None` for none.
     fn matrix(&self) -> Option<[f32; 6]> {
         self.props
-            .matrices(self.hit.transform, 0)
+            .matrices(self.transform, 0)
             .map(|g| g.matrix())
             .reduce(crate::gpu::path::then)
     }
 
     /// Where the box's corner lies before any scale or turn (logical).
     fn corner(&self) -> (f32, f32) {
-        let off = self.props.transform(self.hit.transform).offset;
-        (self.hit.rect.x + off.0, self.hit.rect.y + off.1)
+        let off = self.props.transform(self.transform).offset;
+        (self.bounds.x + off.0, self.bounds.y + off.1)
     }
 
     /// `p` on screen (logical) from the box's corner, every scale and
@@ -213,6 +219,32 @@ impl<'a> Anchor<'a> {
             None => q,
         }
     }
+
+    fn rect(&self, rect: Bounds) -> Bounds {
+        let (x, y) = self.corner();
+        let rect = rect.translated(x - self.origin.0, y - self.origin.1);
+        self.matrix().map_or(rect, |m| affine_bounds(rect, m, self.scale))
+    }
+}
+
+/// The enclosing box of a logical rectangle through a paint matrix in
+/// physical pixels.
+fn affine_bounds(b: Bounds, matrix: [f32; 6], scale: f32) -> Bounds {
+    if let [1.0, 0.0, 0.0, 1.0, x, y] = matrix {
+        return b.translated(x / scale, y / scale);
+    }
+    let corners = [(b.x, b.y), (b.right(), b.y), (b.x, b.bottom()), (b.right(), b.bottom())];
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for (x, y) in corners {
+        let [x, y] = crate::gpu::path::apply(matrix, [x * scale, y * scale]);
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    Bounds {
+        x: x0 / scale,
+        y: y0 / scale,
+        width: (x1 - x0) / scale,
+        height: (y1 - y0) / scale,
+    }
 }
 
 /// How an event point maps to where the frame laid out has it for a node
@@ -229,6 +261,15 @@ enum Placing<'a> {
 }
 
 impl Placing<'_> {
+    fn rect(self, b: Bounds) -> Bounds {
+        match self {
+            Self::Shown(a) => a.rect(b),
+            Self::Laid(None) => b,
+            Self::Laid(Some(m)) => affine_bounds(b, m, 1.0),
+            Self::Nowhere((x, y)) => b.translated(x, y),
+        }
+    }
+
     /// `p` on screen in the frame laid out; `None` under a scale of 0.
     fn laid_at(self, p: (f32, f32)) -> Option<(f32, f32)> {
         match self {
@@ -238,20 +279,6 @@ impl Placing<'_> {
             Self::Laid(Some(m)) => {
                 let q = crate::gpu::path::apply(crate::gpu::path::invert(m)?, [p.0, p.1]);
                 Some((q[0], q[1]))
-            }
-        }
-    }
-
-    /// Where `q` of the frame laid out shows on screen: [`Self::laid_at`]
-    /// undone.
-    fn shown_at(self, q: (f32, f32)) -> (f32, f32) {
-        match self {
-            Self::Shown(a) => a.screen((q.0 - a.origin.0, q.1 - a.origin.1)),
-            Self::Laid(None) => q,
-            Self::Nowhere((x, y)) => (q.0 + x, q.1 + y),
-            Self::Laid(Some(m)) => {
-                let p = crate::gpu::path::apply(m, [q.0, q.1]);
-                (p[0], p[1])
             }
         }
     }
@@ -496,22 +523,7 @@ impl<'a> Shown<'a> {
     /// property trees (moved, scaled and turned as drawn), so what is
     /// placed by it lands where it is drawn.
     pub(super) fn rect_on_screen(&self, i: usize, b: Bounds) -> Bounds {
-        let place = self.place(i);
-        if let Placing::Nowhere((x, y)) = place {
-            return b.translated(x, y);
-        }
-        let corners =
-            [(b.x, b.y), (b.right(), b.y), (b.x, b.bottom()), (b.right(), b.bottom())].map(|p| place.shown_at(p));
-        let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-        for (x, y) in corners {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
-        }
-        Bounds {
-            x: x0,
-            y: y0,
-            width: x1 - x0,
-            height: y1 - y0,
-        }
+        self.place(i).rect(b)
     }
 
     /// `p` on screen in the own space of node `i`: from its box's corner
@@ -558,8 +570,8 @@ impl<'a> Shown<'a> {
             Placing::Shown(a) if a.own => Bounds {
                 x: a.origin.0,
                 y: a.origin.1,
-                width: a.hit.rect.width,
-                height: a.hit.rect.height,
+                width: a.bounds.width,
+                height: a.bounds.height,
             },
             _ => laid,
         }
@@ -628,7 +640,7 @@ impl<'a> Shown<'a> {
                     },
                     multiline: *multiline,
                     focused: *focused,
-                    scrolled: t.scrolled(a.props, a.hit.transform),
+                    scrolled: t.scrolled(a.props, a.transform),
                     offsets: *offsets,
                     caret: *caret,
                     selection: *selection,

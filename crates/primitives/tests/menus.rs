@@ -876,6 +876,34 @@ fn a_context_menu_opens_at_the_pointer() {
 }
 
 #[test]
+fn scaled_anchor_context_menu_uses_the_window_pointer() {
+    let open = Signal::new(false);
+    let recorded = Rc::new(std::cell::OnceCell::new());
+    let fixture = Rc::clone(&recorded);
+    let mut s = scenario(move || {
+        let fixture = Rc::clone(&fixture);
+        gui::component::once::component(move || {
+            let cm = ContextMenu::new(open, MenuOptions::DEFAULT);
+            fixture.get_or_init(|| cm);
+            div().size(240.0).padding_left(40.0).padding_top(30.0).child(
+                div()
+                    .size(100.0)
+                    .origin(gui::Origin::At([gui::Calc::px(0.0); 2]))
+                    .scale(0.5)
+                    .child(cm.area(div().size(100.0), Availability::Enabled)),
+            )
+        })
+        .into_element()
+    });
+    s.secondary_click(70.0, 50.0);
+    s.settle().expect("open");
+    assert_eq!(
+        s.read(|| recorded.get().expect("mounted context menu").positioning()),
+        Positioning::At { x: 72.0, y: 50.0 }
+    );
+}
+
+#[test]
 fn a_secondary_press_on_another_area_closes_one_menu_and_opens_the_other() {
     // Areas "Left" (200×200 at 50, 50) and "Right" (200×200 at 400, 50).
     let opens = [Signal::new(false), Signal::new(false)];

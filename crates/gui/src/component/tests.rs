@@ -761,6 +761,7 @@ fn handlers_given_to_one_node_add_up_by_their_rules() {
         f(&ClickEvent {
             x: 0.0,
             y: 0.0,
+            window_position: (0.0, 0.0),
             bounds: crate::geometry::Bounds::default(),
             modifiers: Modifiers::default(),
         });

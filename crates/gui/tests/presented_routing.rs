@@ -20,6 +20,286 @@ use gui::compositor::{Seen, WheelInput, WheelPhase, Wheeled};
 use gui::prelude::*;
 use gui::{ScrollHandle, Signal, div};
 
+#[test]
+fn scaled_anchor_opens_at_the_visible_trigger_edge() {
+    let open = Signal::new(false);
+    let scale = Signal::new(0.5);
+    let top = Signal::new(30.0);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .size(240.0)
+                .padding_left(40.0)
+                .padding_top(move || top.get())
+                .child(
+                    div()
+                        .size(100.0)
+                        .origin(Origin::At([Calc::px(0.0); 2]))
+                        .scale(move || scale.get())
+                        .on_click(move |_| {
+                            open.set(true);
+                            scale.set(0.25);
+                        })
+                        .child(gui::deferred_at(
+                            gui::Positioning::Anchored {
+                                side: gui::Side::Bottom,
+                                align: gui::SideAlign::Start,
+                                offset: 0.0,
+                                match_width: false,
+                                fit_height: false,
+                            },
+                            div().size(30.0).named("scaled popup").invisible(move || !open.get()),
+                        )),
+                )
+        },
+        240,
+        240,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("trigger").expect("present");
+    s.click(70.0, 50.0);
+    s.frame("open and change the committed scale").expect("open");
+    let popup = |s: &Scenario| {
+        s.last()
+            .walk()
+            .find(|n| n.name == Some("scaled popup"))
+            .expect("popup")
+            .bounds(gui::inspect::OUTSIDE)
+    };
+    let opened = popup(&s);
+    s.frame("unchanged open popup").expect("settled");
+    let settled = popup(&s);
+    s.act("move the open trigger", || top.set(85.0));
+    s.frame("first frame with the moved trigger").expect("moved");
+    let moved = popup(&s);
+    assert_eq!(
+        [(opened.x, opened.y), (settled.x, settled.y), (moved.x, moved.y)],
+        [(40.0, 55.0), (40.0, 55.0), (40.0, 110.0)]
+    );
+}
+
+// A full-size page clipped by its thumbnail's small viewport. Lay out the
+// button entirely outside the viewport, then scale it into view.
+#[test]
+fn scaled_hit_preview_routes_click_hover_and_wheel() {
+    let interaction = gui::Interaction::new();
+    let clicked = Signal::new(None);
+    let moved = Signal::new(None);
+    let scroll = ScrollHandle::new();
+    let scale = Signal::new(0.5);
+    let viewport = Signal::new(100.0);
+    let mut s = Scenario::measuring(
+        move || {
+            let button = div()
+                .position(Position::Absolute)
+                .left(120.0)
+                .top(20.0)
+                .size(60.0)
+                .background(gui::color::Color::BLACK)
+                .overflow_y(Overflow::Scroll)
+                .track_scroll(&scroll)
+                .child(div().height(240.0))
+                .aria_label("scaled scroll button")
+                .role(accesskit::Role::Button)
+                .interaction(interaction)
+                .cursor(Cursor::Pointer)
+                .on_pointer_move(move |e| moved.set(Some((e.x - e.bounds.x, e.y - e.bounds.y))))
+                .on_click(move |e| clicked.set(Some((e.x - e.bounds.x, e.y - e.bounds.y))));
+            let page = div()
+                .position(Position::Absolute)
+                .left(0.0)
+                .top(0.0)
+                .width(200.0)
+                .height(120.0)
+                .origin(Origin::At([Calc::px(0.0); 2]))
+                .scale(move || scale.get())
+                .child(button);
+            div().size(240.0).child(
+                div()
+                    .width(move || viewport.get())
+                    .height(60.0)
+                    .overflow(Overflow::Hidden)
+                    .child(page),
+            )
+        },
+        240,
+        240,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("half scale").expect("present");
+    s.hover(70.0, 20.0);
+    assert_eq!(s.cursor(), Cursor::Pointer);
+    assert!(s.read(|| interaction.hovered()));
+    assert_eq!(moved.get_untracked(), Some((20.0, 20.0)));
+    s.click(70.0, 20.0);
+    assert_eq!(clicked.get_untracked(), Some((20.0, 20.0)));
+    assert!(s.wheel(16.0));
+    s.frame("wheel taken in").expect("present");
+    assert!(scroll.offset().1 > 0.0);
+
+    let mut text = gui::text::TextSystem::new();
+    let update = gui::access::tree(s.last(), None, 1.0, "preview", &mut text);
+    let id = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("scaled scroll button"))
+        .expect("button")
+        .0;
+    let tree = accesskit_consumer::Tree::new(update, true);
+    let bounds = tree
+        .state()
+        .node_by_tree_local_id(id, accesskit::TreeId::ROOT)
+        .and_then(|n| n.bounding_box())
+        .expect("accessible bounds");
+    assert_eq!([bounds.x0, bounds.y0, bounds.x1, bounds.y1], [60.0, 10.0, 90.0, 40.0]);
+
+    // Widen the clip to expose the old layout box. The paint stays put.
+    s.act("widen preview clip", || {
+        clicked.set(None);
+        viewport.set(160.0);
+    });
+    s.frame("wider clip").expect("present");
+    s.click(140.0, 40.0);
+    assert_eq!(s.cursor(), Cursor::Default);
+    assert!(!s.read(|| interaction.hovered()));
+    assert_eq!(clicked.get_untracked(), None);
+    assert!(!s.wheel(16.0));
+
+    s.act("collapse scale", || scale.set(0.0));
+    s.frame("zero scale").expect("present");
+    s.click(70.0, 20.0);
+    s.click(0.0, 0.0);
+    assert_eq!(s.cursor(), Cursor::Default);
+    assert_eq!(clicked.get_untracked(), None);
+    assert!(!s.wheel(16.0));
+}
+
+#[test]
+fn scaled_hit_drag_ring_and_ime_follow_the_visible_field() {
+    let scale = Signal::new(1.0);
+    let interaction = gui::Interaction::new();
+    let dragged = Signal::new(None);
+    let field = gui::TextField::new("scale");
+    let mut s = Scenario::measuring(
+        move || {
+            div().size(200.0).background(gui::color::Color::WHITE).child(
+                div()
+                    .position(Position::Absolute)
+                    .left(20.0)
+                    .top(20.0)
+                    .origin(Origin::At([Calc::px(0.0); 2]))
+                    .scale(move || scale.get())
+                    .child(
+                        gui::text_input(&field)
+                            .width(100.0)
+                            .height(40.0)
+                            .interaction(interaction)
+                            .ring(move || {
+                                interaction
+                                    .focus_visible()
+                                    .then_some(Ring::new(4.0, gui::color::Color::BLACK))
+                            }),
+                    )
+                    .child(div().width(100.0).height(40.0).on_drag(move |e| {
+                        if e.phase == gui::DragPhase::End {
+                            dragged.set(Some((e.x - e.bounds.x, e.y - e.bounds.y)));
+                        }
+                    })),
+            )
+        },
+        200,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("full scale").expect("present");
+    s.press(gui::NamedKey::Tab, gui::Modifiers::default());
+    s.frame("keyboard focus").expect("present");
+    assert!(s.read(|| interaction.focus_visible()));
+    let full = s.ime_target().expect("full size caret area").area;
+    assert!(full.width > 0.0 && full.height > 0.0);
+
+    s.act("halve scale", || scale.set(0.5));
+    s.frame("transformed focus").expect("present");
+    let half = s.ime_target().expect("transformed caret area").area;
+    let expected = [
+        20.0 + (full.x - 20.0) * 0.5,
+        20.0 + (full.y - 20.0) * 0.5,
+        full.width * 0.5,
+        full.height * 0.5,
+    ];
+    for (actual, expected) in [half.x, half.y, half.width, half.height].into_iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() < 0.01,
+            "caret area {half:?} at half scale of {full:?}"
+        );
+    }
+    let pixels = s.shot(false).expect("read the focused frame");
+    assert_eq!(pixels.pixel(71, 30).map(|p| p[0]), Some(0), "painted right ring edge");
+    assert_eq!(pixels.pixel(121, 30).map(|p| p[0]), Some(255), "former right ring edge");
+
+    s.drag((30.0, 45.0), (48.0, 52.0));
+    assert_eq!(dragged.get_untracked(), Some((56.0, 24.0)));
+}
+
+#[test]
+#[ignore = "issue 784: pointer-transparent event recipients need presented geometry"]
+fn scaled_pass_through_handler_gets_its_own_coordinates() {
+    let pressed = Signal::new(None);
+    let root = |scale: f32| {
+        div()
+            .size(200.0)
+            .child(
+                div()
+                    .size(100.0)
+                    .origin(Origin::At([Calc::px(0.0); 2]))
+                    .scale(scale)
+                    .pass_through()
+                    .on_mouse_down(move |e| pressed.set(Some((e.x - e.bounds.x, e.y - e.bounds.y))))
+                    .child(div().width(50.0).height(100.0).cursor(Cursor::Pointer)),
+            )
+            .into_element()
+    };
+    let mut input = gui::interact::InputState::default();
+    let mut text = gui::text::TextSystem::new();
+    let frame = gui::layout::layout(
+        &root(0.5),
+        200.0,
+        200.0,
+        input.state(),
+        &mut gui::motion::Motion::default(),
+        &mut text,
+    );
+    let mut painter = gui::paint::Painter::default();
+    painter.record(
+        &frame,
+        &mut text,
+        (200, 200),
+        1.0,
+        gui::color::Color::WHITE,
+        false,
+        &mut gui::compositor::Commit::default(),
+    );
+    let shown = std::sync::Arc::new(gui::compositor::Presented::of(painter.scene(), 1));
+    input.show(Some(shown.clone()));
+    let current = gui::layout::layout(
+        &root(0.25),
+        200.0,
+        200.0,
+        input.state(),
+        &mut gui::motion::Motion::default(),
+        &mut text,
+    );
+    let mut miss = gui::interact::InputState::default();
+    miss.show(Some(shown));
+    miss.mouse_down(&current, &mut text, 35.0, 30.0);
+    assert_eq!(pressed.get_untracked(), None, "the transparent box cannot take a press");
+    input.mouse_down(&current, &mut text, 20.0, 30.0);
+    assert_eq!(pressed.get_untracked(), Some((40.0, 60.0)));
+}
+
 /// The three scroll containers: the page around, and two lists 100 px
 /// square side by side at its top, each scrolling down 300 px.
 #[derive(Clone, Copy)]

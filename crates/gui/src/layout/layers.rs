@@ -7,6 +7,7 @@ use taffy::AvailableSpace;
 
 use crate::element::{ElementKey, Positioning};
 use crate::geometry::{Bounds, NodeId, PathSeg};
+use crate::interact::laid_painted_rect;
 use crate::placement::{EDGE_MARGIN, OVER_MARGIN, fitted_height, over, placed, position};
 use crate::scroll::{Fill, PartAt, Room, ScrollHandle, ScrollOwner};
 use crate::text::TextSystem;
@@ -156,7 +157,7 @@ impl LayoutTree {
     pub(super) fn bounds_at(&self, frame: &Frame, u: u32) -> Option<Bounds> {
         let e = self.extra(u)?;
         let i = self.placed_at(frame, u).or_else(|| frame.index_of(e.id))?;
-        frame.node(i).map(|n| frame.window_rect(i, n.bounds))
+        frame.node(i).map(|n| laid_painted_rect(frame, i, n.bounds))
     }
 
     /// Where node `u` is placed, while its frame slot is live.
@@ -573,7 +574,8 @@ impl LayoutTree {
 pub(super) fn frame_bounds_by_ref(frame: &Frame, owner: usize, target: crate::NodeRef) -> Option<Bounds> {
     let i = frame.ref_index(target)?;
     let n = frame.node(i)?;
-    (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner)).then(|| frame.window_rect(i, n.bounds))
+    (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner))
+        .then(|| laid_painted_rect(frame, i, n.bounds))
 }
 
 impl LayoutTree {
@@ -585,13 +587,13 @@ impl LayoutTree {
         anchor: Option<usize>,
         earlier: usize,
         key: ElementKey,
-    ) -> Option<Bounds> {
+    ) -> Option<usize> {
         let mut root = anchor?;
         let mut owned = BinaryHeap::new();
         loop {
             for (at, node) in frame.subtree(root) {
                 if node.seg.element_key() == Some(key) {
-                    return Some(frame.window_rect(at, node.bounds));
+                    return Some(at);
                 }
                 if earlier == 0 {
                     continue;
@@ -638,11 +640,11 @@ pub(super) fn frame_span_anchor(
     {
         return None;
     }
-    let (at, span) = frame.children(paragraph).find(|(_, child)| {
+    let (_, span) = frame.children(paragraph).find(|(_, child)| {
         *visits = visits.saturating_add(1);
         child.seg == PathSeg::SpanKey(key) && child.span.is_some()
     })?;
-    (!span.span.as_ref()?.fragments.is_empty()).then(|| (span.id, frame.window_rect(at, span.bounds)))
+    (!span.span.as_ref()?.fragments.is_empty()).then_some((span.id, span.bounds))
 }
 
 #[cfg(test)]

@@ -1163,6 +1163,105 @@ fn version_timeline_picking_previews_and_says_which() {
 }
 
 #[test]
+fn scaled_preview_control_in_a_version_thumbnail_takes_a_click() {
+    let clicks = Signal::new(0);
+    let mut s = mount_sized(640, 600, move || {
+        let version = AppVersion {
+            thumbnail: Some(chatcn::computer_use::Screen::new(move || preview_control(clicks))),
+            ..AppVersion::new("v1".to_owned(), 1, "A prompt", NOW)
+        };
+        version_timeline(
+            VersionTimelineProps::default()
+                .versions(vec![version])
+                .thumbnail_width(440.0)
+                .now(Some(NOW)),
+        )
+    });
+    click_scaled_control(&mut s, 88.0 / 440.0);
+    assert_eq!(clicks.get_untracked(), 1);
+    assert!(hears(&mut s, "Button", "Preview action"));
+}
+
+#[test]
+fn scaled_preview_thumbnail_does_not_consume_the_hosts_shortcut() {
+    let host = gui::FocusHandle::new();
+    let preview = gui::FocusHandle::new();
+    let host_keys = Signal::new(0_u32);
+    let preview_keys = Signal::new(0_u32);
+    let mut s = mount_sized(640, 600, move || {
+        let screen = chatcn::computer_use::Screen::new(move || {
+            gui::div()
+                .named("preview-page-origin")
+                .position(Position::Relative)
+                .child(
+                    gui::div()
+                        .position(Position::Absolute)
+                        .left(120.0)
+                        .top(20.0)
+                        .size(40.0)
+                        .track_focus(preview)
+                        .on_click(|_| {})
+                        .on_window_key(move |e| {
+                            if e.is(NamedKey::F2) {
+                                preview_keys.update(|n| *n = n.saturating_add(1));
+                                return true;
+                            }
+                            false
+                        }),
+                )
+                .into_element()
+        });
+        let version = AppVersion {
+            thumbnail: Some(screen),
+            ..AppVersion::new("v1".to_owned(), 1, "A prompt", NOW)
+        };
+        gui::div()
+            .child(
+                gui::div()
+                    .named("focus host")
+                    .size(40.0)
+                    .track_focus(host)
+                    .on_window_key(move |e| {
+                        if e.is(NamedKey::F2) {
+                            host_keys.update(|n| *n = n.saturating_add(1));
+                        }
+                        false
+                    }),
+            )
+            .child(version_timeline(
+                VersionTimelineProps::default()
+                    .versions(vec![version])
+                    .thumbnail_width(440.0)
+                    .now(Some(NOW)),
+            ))
+    });
+    click(&mut s, "focus host");
+    assert!(s.read(|| host.is_focused()), "click focused the host");
+    s.press(NamedKey::F2, Modifiers::default());
+    assert_eq!(preview_keys.get_untracked(), 0);
+    assert_eq!(host_keys.get_untracked(), 1);
+    act(&mut s, || {
+        preview.focus();
+        assert!(
+            host.is_focused(),
+            "a refused focus request leaves the host focused in the same turn"
+        );
+    });
+    assert!(s.read(|| host.is_focused()), "an unclicked preview cannot take focus");
+    for _ in 0..4 {
+        s.press(NamedKey::Tab, Modifiers::default());
+        assert!(
+            !s.read(|| preview.is_focused()),
+            "Tab cannot enter an unclicked preview"
+        );
+    }
+    click_scaled_control(&mut s, 88.0 / 440.0);
+    assert!(s.read(|| preview.is_focused()), "click focused the preview");
+    s.press(NamedKey::F2, Modifiers::default());
+    assert_eq!(preview_keys.get_untracked(), 1);
+}
+
+#[test]
 fn version_timeline_states() {
     let s = mount(|| version_timeline(VersionTimelineProps::default().loading(true)));
     assert!(has(&s, "version-timeline-loading"));
@@ -1520,6 +1619,51 @@ fn db_schema_diagram_lays_out_by_depth_and_ignores_missing_tables() {
 // --- device switcher ---------------------------------------------------------------------------------------------
 
 type Sizes = Log<(DeviceSize, Option<String>)>;
+
+fn preview_control(clicks: Signal<u32>) -> gui::Element {
+    gui::div()
+        .named("preview-page-origin")
+        .position(Position::Relative)
+        .child(
+            gui::div()
+                .position(Position::Absolute)
+                .left(120.0)
+                .top(20.0)
+                .size(40.0)
+                .role(gui::Role::Button)
+                .aria_label("Preview action")
+                .on_click(move |_| clicks.update(|n| *n = n.saturating_add(1))),
+        )
+        .into_element()
+}
+
+fn click_scaled_control(s: &mut gui::Scenario, scale: f32) {
+    assert!(scale > 0.0 && scale < 1.0, "a reduced preview");
+    click_at(s, "preview-page-origin", 140.0 * scale, 40.0 * scale);
+}
+
+#[test]
+fn scaled_preview_control_in_device_switcher_takes_a_click_when_enabled() {
+    let clicks = Signal::new(0);
+    let screen = chatcn::computer_use::Screen::new(move || preview_control(clicks));
+    let (mut s, disabled) = rig(640, 600, false, move |disabled| {
+        let screen = screen.clone();
+        device_switcher(move || {
+            DeviceSwitcherProps::default()
+                .screen_slot(screen.clone())
+                .disabled(disabled.get())
+        })
+        .default_size(DeviceSize::new(1280.0, 640.0))
+    });
+    let scale = bounds(&s, "device-switcher-page").expect("preview bounds").width / 1280.0;
+    click_scaled_control(&mut s, scale);
+    assert_eq!(clicks.get_untracked(), 1);
+    assert!(hears(&mut s, "Button", "Preview action"));
+    act(&mut s, || disabled.set(true));
+    click_scaled_control(&mut s, scale);
+    assert_eq!(clicks.get_untracked(), 1);
+    assert!(!hears(&mut s, "Button", "Preview action"));
+}
 
 fn switcher(log: Sizes, size: DeviceSize) -> DeviceSwitcher {
     device_switcher(

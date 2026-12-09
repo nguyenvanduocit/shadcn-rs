@@ -298,6 +298,8 @@ pub struct Common {
     pub(crate) tab_stop: TabStop,
     /// Clicks pass through this node to whatever is below it.
     pub(crate) pass_through: bool,
+    /// Starts a keyboard scope entered by a pointer press.
+    pub(crate) pointer_focus_scope: bool,
     /// What it states beyond its style, as given fixed: what a screen
     /// reader is told and the flags its subtree inherits. Private: a fixed
     /// value read alone misses what a binding writes over it, so only the
@@ -2358,6 +2360,15 @@ impl<K> Node<K> {
         self
     }
 
+    /// Let a pointer press enter this subtree's keyboard scope. Tab and
+    /// programmatic focus can move within it or leave it. Its window
+    /// shortcuts are eligible while it holds focus.
+    #[must_use]
+    pub fn pointer_focus_scope(mut self) -> Self {
+        self.common.pointer_focus_scope = true;
+        self
+    }
+
     /// Make this node focusable through `handle`, in Tab order.
     #[must_use]
     pub fn track_focus(mut self, handle: FocusHandle) -> Self {
@@ -2838,6 +2849,7 @@ impl<K> Node<K> {
     /// and its ancestors did not take, wherever focus is (a document's
     /// `keydown` listener): a shortcut to a region (the toasts' F8). Return
     /// `true` when handled. A node below a modal layer is not told.
+    /// Inside a [`Self::pointer_focus_scope`], focus must be in that scope.
     #[must_use]
     pub fn on_window_key(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
         let f = self.answered(

@@ -1286,6 +1286,7 @@ fn label(frame: &Frame, i: usize) -> String {
 }
 
 pub(crate) mod shown;
+pub(crate) use shown::laid_painted_rect;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
 
 /// The part of the input method's area a field's shown text alone decides
@@ -2353,6 +2354,7 @@ impl InputState {
     }
 
     fn apply_press_focus(&self, frame: &Frame, chain: &[usize]) {
+        focus::pointer_entry(chain.first().and_then(|&i| frame.behaviour(i)?.keyboard_scope));
         if !chain.first().is_some_and(|&i| disabled(frame, i))
             && let Ok(to) = self.focus_on_press(frame, chain)
         {
@@ -2491,6 +2493,7 @@ impl InputState {
             f(&ClickEvent {
                 x: fx,
                 y: fy,
+                window_position: (x, y),
                 bounds,
                 modifiers: self.modifiers,
             });
@@ -2605,6 +2608,7 @@ impl InputState {
         f(&ClickEvent {
             x,
             y,
+            window_position: point,
             bounds,
             modifiers: self.modifiers,
         });
@@ -2708,10 +2712,12 @@ impl InputState {
             && !pressed_at.is_some_and(|p| Self::within(frame, p, i))
             && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.release.clone())
         {
+            let window_position = (x, y);
             let ((x, y), bounds) = self.shown(frame).event(i, (x, y));
             f(&ClickEvent {
                 x,
                 y,
+                window_position,
                 bounds,
                 modifiers: self.modifiers,
             });
@@ -2755,16 +2761,19 @@ impl InputState {
     /// Run the nearest `on_secondary_click` of node `h`'s chain, a press at
     /// `(x, y)` on screen.
     fn secondary_at(&self, frame: &Frame, h: Option<usize>, x: f32, y: f32) -> Outcome {
+        focus::pointer_entry(h.and_then(|i| frame.behaviour(i)?.keyboard_scope));
         let mut out = Outcome::redraw();
         let Some(h) = h else { return out };
         let target = Reach::Gesture.target(frame, h, |b| b.handlers.secondary_click.is_some());
         if let Some(i) = target
             && let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.secondary_click.clone())
         {
+            let window_position = (x, y);
             let ((x, y), bounds) = self.shown(frame).event(i, (x, y));
             f(&ClickEvent {
                 x,
                 y,
+                window_position,
                 bounds,
                 modifiers: self.modifiers,
             });
@@ -3633,6 +3642,7 @@ impl InputState {
                     f(&ClickEvent {
                         x: fx,
                         y: fy,
+                        window_position: (x, y),
                         bounds,
                         modifiers: self.modifiers,
                     });
@@ -4033,6 +4043,7 @@ impl InputState {
             return out;
         }
         // A key no one on the way took goes to the window's listeners.
+        let keyboard_scope = focused.and_then(|i| frame.behaviour(i)?.keyboard_scope);
         for &slot in &frame.window_keys {
             let Some(i) = frame.at_address(slot) else { continue };
             #[cfg(test)]
@@ -4044,6 +4055,7 @@ impl InputState {
                 && frame.shown(i)
                 && !b.disabled
                 && !self.layers.blocked(frame, i)
+                && b.keyboard_scope.is_none_or(|scope| Some(scope) == keyboard_scope)
                 && f(ev)
             {
                 return Outcome::by(format!("window key {:?} -> {}", ev.key, label(frame, i)));
@@ -4118,10 +4130,13 @@ impl InputState {
             return false;
         };
         // At the middle of its box as the frame on screen shows it.
-        let b = self.shown(frame).bounds(i);
+        let shown = self.shown(frame);
+        let b = shown.bounds(i);
+        let screen = shown.rect_on_screen(i, b);
         f(&ClickEvent {
             x: b.x + b.width / 2.0,
             y: b.y + b.height / 2.0,
+            window_position: (screen.x + screen.width / 2.0, screen.y + screen.height / 2.0),
             bounds: b,
             modifiers,
         });

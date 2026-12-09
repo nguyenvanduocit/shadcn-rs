@@ -192,12 +192,11 @@ impl VersionTimeline {
     bind_setters!(compare: Option<(String, String)>, compare_model, compare, default_compare, on_compare_change);
 }
 
-/// A page drawn at `full` wide and scaled to `width`, clipped to `height`; hidden from the reader.
+/// A page drawn at `full` wide and scaled to `width`, clipped to `height`.
 pub(crate) fn scaled_screen(screen: &Screen, full: f32, width: impl Fn() -> f32 + Copy + 'static, height: f32) -> Div {
     let s = move || if full > 0.0 { width() / full } else { 1.0 };
     div()
-        .aria_hidden(true)
-        .inert(true)
+        .pointer_focus_scope()
         .position(Position::Relative)
         .width(width)
         .height(height)

@@ -1,0 +1,68 @@
+# SCALE-HIT handoff
+
+D282, issue 603, round 1. See [peer research](../research-2026-12-09-scale-hit.md).
+
+## Rule and cause
+
+Targets come from the frame that was on screen when input arrived (ADR-0015 and ADR-0045). Keep hit boxes in layout space and use their transform IDs from that frame. Inverse-map the pointer for the hit shape and handler coordinates, then test the clip chain in its own spaces. A singular transform takes no hits. Handlers receive coordinates in the recipient's layout space. Subtracting the event bounds' origin gives the position in the box.
+
+The engine symptom in the issue did not reproduce on the starting tree. `paint.rs:2307` already puts the paint transform ID in each hit. `clip.rs:407` inverse-maps the pointer and rejects a missing inverse. That route dates to `e7c9e49c` (November 26). `interact/shown.rs:189` inverse-maps delivery in the same presented properties, and `interact/shown.rs:498` forward-maps the IME area. Rings paint in the node's chunk under the same property state. For committed scale and rotation, `access.rs:2233` describes the scaled or rotated rectangle through AccessKit's affine hierarchy. AccessKit uses the stable destination during a motion, per its existing policy.
+
+The preview input gate was the unconditional `inert(true)` on the outer wrappers at `device_switcher.rs:619` and `version_timeline.rs:200`. The device-switcher page now follows the disabled prop, and the version thumbnail accepts input. The transform documentation at `style.rs:1905` now describes presented hit testing.
+
+## Regression coverage
+
+- `presented_routing::scaled_hit_preview_routes_click_hover_and_wheel` puts a scroller entirely outside its ancestor's layout-space clip, then scales it into view. It checks click coordinates, hover, cursor, wheel, AccessKit bounds, the old point with a widened clip, and a later scale of zero.
+- `presented_routing::scaled_hit_drag_ring_and_ime_follow_the_visible_field` measures the focused field before and after scaling. It reads actual pixels at the transformed and former focus ring edges, verifies the caret area, and checks captured drag coordinates.
+- `clip::tests::the_index_finds_what_a_walk_of_the_table_finds` extends the existing dispatch index generator with seed `0x603`, 12 pose edits and 65 probes per pose. The additional referee computes its inverse from declared scale, angle and pivot using double-precision arithmetic. It covers shrinking, enlargement, reflection, rotation and singular scale. It also checks table identity and keeps querying the older snapshot. A snapshot with the matrices stripped misses a known point the real frame hits.
+- `app_builder::scaled_preview_control_in_a_version_thumbnail_takes_a_click` and `app_builder::scaled_preview_control_in_device_switcher_takes_a_click_when_enabled` click a real embedded control in each preview. The device fixture also checks its disabled state.
+
+The two targeted GUI scenarios, the extended generator, and the two chatcn preview scenarios passed plain and with `GUI_COLD_CHECK=1`. The generator and chatcn cold runs reused the binaries that passed their plain runs. A concurrent WGSL validation error initially blocked the GPU-backed runs, including the first chatcn run with the old wrappers. The shader owner corrected the vector comparison. The validation failure is tracked as resolved issue 782.
+
+## Scoped check
+
+`SHADCN_RS_AGENT=SCALE-HIT tools/check.sh` ran with the claimed paths for this task. The eight motion overlay tests, API snapshots and fixtures, ten shadcn doctests, formatting, and the generic-edge scan passed. The initial component-lint step hit the shared virtual-list `EndJumps` compile error tracked in issue 786. The exact lint step passed after the list owner changed the queue type. Primitives doctests, workspace check, strict Clippy and the scoreboard stopped at `--locked` while RESIZE-SYNC updated the macOS display manifests and lockfile. Issue 790 records the scoped check failure.
+
+The follow-up `SHADCN_RS_AGENT=SCALE-HIT cargo check -q --workspace --locked` passed after the lockfile update. The strict Clippy retry stopped on shared RESIZE-SYNC dead-code diagnostics in `compositor/resize.rs` and `gpu/mod.rs` and a `panic!` in `gpu/mod.rs:908`. Issue 793 records the remaining Clippy blocker.
+
+## Remaining scope
+
+Issue 784 is a failure of delivery coordinates on a pointer-transparent recipient. The CPU repro `scaled_pass_through_handler_gets_its_own_coordinates` receives `(20, 30)` at half scale where the handler should receive `(40, 60)`. It fails the same way with `GUI_COLD_CHECK=1` and is marked ignored pending the fix. Hit selection correctly chooses the child and routes to the parent. The parent is missing from the hit table because `paint.rs:2301` gates records on `Frame::takes_pointer`. `interact/shown.rs:146–174` then anchors its event to a different node.
+
+Sequence the `paint.rs` and `interact/shown.rs` changes through their claims. Publish the recipient's own laid rectangle and placed transform ID whenever a shown pointer-transparent node can receive geometry-dependent dispatch. Use the same presented properties and key plus instance identity lookup as ordinary hits. Keep these geometry records out of hit selection and wheel target discovery. Track changes to the geometry records alongside changes to hit records, so matrix-only commits can still share both tables. Resolve the recipient's own record in `Anchor::of` before falling back to ancestors. A focusable pointer-transparent input also needs its `ShownText::Field` record for caret placement. Unignore the regression and add the transparent-recipient case to the dispatch model after the fix. Leave issue 603 open until the delivery contract is covered.
+
+The database schema diagram's manual zoom is an app migration. The existing hit path supports scaling the subtree when that migration is scheduled.
+
+## Round 2
+
+The placed rectangle is the window-space enclosure of the presented trigger's four transformed corners. Declarer, part, reference and span anchors share that conversion. The layout transform is available for unpublished nodes and committed scrolling continues to place anchors that have no affine transform. The layout and event paths share the same identity index and forward mapping. A context menu opened by a pointer takes the original window point from `ClickEvent::window_position`. The receiver's local point continues to use the inverse. The veto for a secondary press on the trigger of a menu that is already open uses `Placed::to_painted_window`, which reads the committed transform.
+
+The permanent anchored-layer regression reproduced y=130 versus y=80 plain and cold before the fix. The review's context-menu binary reproduced (102, 70) versus (72, 50) in both modes. The permanent replacement regressions pass plain and cold, including an opening that changes the committed scale while the earlier scale is on screen. The existing context-menu veto test with a scrolled trigger also passes in both modes.
+
+The dispatch generator now samples eight independent scaled and rotated trigger poses from seed `0xa603` and verifies bottom/start placement. The referee derives the minimum x and maximum y of the transformed rectangle from the two declared basis vectors. It reads the actual panel box after layout. The extended generator and the paragraph span-anchor allocation test passed plain and cold.
+
+The repaired thumbnail probe explicitly clicks a mounted host `FocusHandle`. With the host focused, F2 still reached the thumbnail once, plain and cold. Both app-builder preview wrappers now opt into a pointer-entered focus scope. The layout publishes scope identity with focus and window-key records. The regular focus setter refuses entry without a pointer press, Tab skips unentered scopes, and a window listener inside a scope is eligible while that scope holds focus. The probe checks that the host keeps focus even within the callback that attempts programmatic entry. Tab advances to a host sibling, and an actual scaled click enters the preview and enables its shortcut. All three preview tests passed plain and cold. `focus::tests::tab_builder_visits_scale_with_layers_sharing_a_deep_carrier` also passed both ways.
+
+The first primitive build ran out of space on the shared Build volume, which recovered for the targeted runs. Issue 804 records the interruption. REPLAY-DOCS released the API snapshot after its commit. The snapshot now records `ClickEvent::window_position`, `Placed::to_painted_window` and `Node::pointer_focus_scope`.
+
+The guard granted the paint publisher claim at 17:52 after BACKDROP-ISO finished. At the 18:32 retry, RESIZE-SYNC still held `compositor/mod.rs`, which owns the scene table, commit replacement and `Presented` snapshot. Issue 803 records that claim dependency for issue 784. Publish the recipient geometry as a separately retained table of `HitTarget`, rectangle, transform ID and optional shown text. Carry its replacement through `Commit::tables`, `Commit::clear`, `Commit::is_empty`, `Compositor::apply_at` and `Presented::take_tables`. Sort it by node key so `Anchor::of` can match the exact owner without rebuilding the hit index. The repro now routes a half-scale presentation through a newer quarter-scale layout. The transparent parent still receives `(20, 30)` instead of `(40, 60)` plain and cold. The reproduction is still ignored and issues 603 and 784 remain open for this transport change.
+
+The round 2 scoped `SHADCN_RS_AGENT=SCALE-HIT tools/check.sh <paths>` passed at 18:28 with the GUI API snapshot included. This covers the locked workspace typecheck, seven API fixtures, eight motion walks, 18 doctests, formatting, the generic-edge scan, strict all-target Clippy in chatcn, gui and primitives, and the scoreboard ratchets. An earlier run stopped strict Clippy on RESIZE-SYNC's unused `decline_request` in `compositor/resize.rs`. A retry after that method was wired passed Clippy and flagged the pending API snapshot and a formatting difference. The snapshot and formatting updates cleared those findings. Issues 802 and 807 are resolved.
+
+The guard confirmed the `paint.rs` claim again after BACKDROP-ISO commit `743d4579` and the orchestration note. `Anchor` now holds the geometry and property ID it consumes. The red test also verifies that a press in the transparent parent's visible box outside its hit child reaches no handler on that parent. The miss check passes and the recipient check stays red plain and cold. The three active scaled presentation scenarios and the scoped check passed again by 18:42. The 18:43 and 18:53 guard retries for `compositor/mod.rs` still name RESIZE-SYNC.
+
+## Round 3
+
+Layer layout now places declarer, part, reference and span anchors using `laid_painted_rect` on the frame being laid out. That helper composes scroll, sticky positioning and transforms. The presentation snapshot and its shared hit-key vector are gone from `UiState`. Dispatch continues to read its stamped presentation. Context menus opened by a pointer still use the event's window point.
+
+Before the fix, `scaled_anchor_opens_at_the_visible_trigger_edge` reproduced popup positions `[(40, 80), (40, 55), (40, 55)]` on open, the following frame and the first frame after moving the open trigger. The correct positions are `[(40, 55), (40, 55), (40, 110)]`. Both modes reproduced the lag with the reviewer's 100 px trigger shape. `compare_scaled_anchors` now changes the independently modeled scale and rotation on the opening turn and again while the layer is open. The old snapshot implementation failed the first seeded comparison in both modes with `(89.999985, 150)` instead of `(120, 100)`.
+
+On closing a host dialog, the focus manager can restore a live target inside a pointer focus scope using the typed `FocusMove::Restore` path, including an explicit `return_to`. The public focus setter still gates app requests. The late check for a request made before publication runs before layer focus restoration. `host_dialog_restores_focus_into_an_entered_preview` reproduced focus `None` after close in both modes before the fix. The permanent trace includes an unscoped control, implicit restoration on dismiss and an explicit return target on mouse close.
+
+The interactive device-switcher page and version thumbnail no longer hide their controls from AccessKit. The device preview retains its existing inert behaviour while disabled. The preview regressions check the named button's presence in the accessible tree as well as pointer and keyboard behaviour.
+
+Removing the layout snapshot also addresses the review's two plausible presentation timing and replay findings. Issue 817 tracks a possible leftover entry grant after clicking empty preview space. Issue 818 tracks the nearest-scope rule for nested scopes. The review already filed the other primitive coordinate comparisons as issue 816. Issue 784 remains blocked under the compositor claim and was left outside Round 3, with its red test still ignored. Issue 603 remains open for that coverage.
+
+The filtered post-fix runs passed 23 tests plain and 23 with `GUI_COLD_CHECK=1`. The filters covered the three scaled presentation cases, five focus-chain cases including its seeded scope history, two layer focus cases, the dispatch generator, the Tab and span-layer work bounds, all seven `context_menu` cases and all three `scaled_preview_` app-builder cases.
+
+The scoped `SHADCN_RS_AGENT=SCALE-HIT tools/check.sh <paths>` passed after those runs. It covered the locked workspace typecheck, public API and fixtures, motion walks, doctests, formatting, the generic-edge scan, strict all-target Clippy in chatcn, gui and primitives, and the scoreboard ratchets.

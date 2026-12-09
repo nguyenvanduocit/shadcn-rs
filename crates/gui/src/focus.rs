@@ -549,6 +549,8 @@ struct WindowFocus {
     hand_on: Option<HandOn>,
     /// Focus can move and blur within a single callback, before another settle.
     start: Option<NavigationStart>,
+    /// Keyboard scope authorized by the last pointer press.
+    keyboard_entry: Option<NodeId>,
     /// Published whole by each layout ([`publish`]), and large: shared, so
     /// a check's copy of the entry shares the live set (ADR-0034, S7). A
     /// check's layout publishes a set of its own beside it, never copying
@@ -566,10 +568,12 @@ impl crate::engine::Parts for WindowFocus {
         let Self {
             hand_on,
             start,
+            keyboard_entry,
             focusables,
         } = self;
         crate::engine::whole(hand_on, out);
         crate::engine::whole(start, out);
+        crate::engine::whole(keyboard_entry, out);
         crate::engine::Parts::parts(focusables, out);
     }
 }
@@ -580,6 +584,7 @@ impl crate::engine::ForkClone for WindowFocus {
         Self {
             hand_on: self.hand_on,
             start: self.start,
+            keyboard_entry: self.keyboard_entry,
             focusables: Rc::clone(&self.focusables),
         }
     }
@@ -873,18 +878,20 @@ fn take_hand_on(frame: &Frame, stack: &Stack) -> bool {
     if focused_now() != Some(h.from) || node_of(frame, h.from).is_some() {
         return false;
     }
+    let tab_focus = tab_focus();
     let inside = frame
         .ref_index(h.into)
         .and_then(|owner| {
-            frame
-                .subtree(owner)
-                .find_map(|(i, _)| (!stack.blocked(frame, i) && tabbable(frame, stack, i)).then_some(i))
+            frame.subtree(owner).find_map(|(i, _)| {
+                (!stack.blocked(frame, i) && is_tab_stop(frame, i, tab_focus, || stack.untabbable(frame, i)))
+                    .then_some(i)
+            })
         })
         .and_then(|i| focus_at(frame, i));
     let Some(to) = inside.or(h.or.filter(|&id| node_of(frame, id).is_some())) else {
         return false;
     };
-    engine_focus(frame, Some(to));
+    engine_focus(frame, Some(to), FocusMove::Ordinary);
     true
 }
 
@@ -1009,6 +1016,17 @@ pub fn focus_visible() -> bool {
 /// is left as it is. The ring shows when the modality is `Keyboard`: one
 /// fact decides it, whoever moves focus.
 pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
+    write_focus(id, by_keyboard, FocusMove::Ordinary);
+}
+
+#[derive(Clone, Copy)]
+enum FocusMove {
+    Ordinary,
+    /// Return to a live focus target held across a layer or a refused request.
+    Restore,
+}
+
+fn write_focus(id: Option<FocusId>, by_keyboard: bool, movement: FocusMove) {
     // A closed window's own code, after its close, moves no focus
     // (ADR-0038 rule 3, D083): the write lands in no window, the one below
     // it included.
@@ -1018,8 +1036,18 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
     // Focus asked for a node laid out but not shown does nothing, as
     // `focus()` on an element that is not rendered does nothing in a
     // browser: what holds focus keeps it.
+    let from = root.focused.get_untracked();
     if let Some(id) = id
-        && window_focus(|w| w.is_some_and(|w| w.focusables.hidden.contains(&id)))
+        && window_focus(|w| {
+            w.is_some_and(|w| {
+                w.focusables.hidden.contains(&id)
+                    || matches!(movement, FocusMove::Ordinary)
+                        && w.focusables.keyboard_scope(id).is_some_and(|scope| {
+                            w.keyboard_entry != Some(scope)
+                                && from.and_then(|from| w.focusables.keyboard_scope(from)) != Some(scope)
+                        })
+            })
+        })
     {
         return;
     }
@@ -1032,9 +1060,17 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
                 set_modality(Modality::Keyboard, c);
             }
             let visible = id.is_some() && MODALITY.with(|m| m.get_untracked()) == Modality::Keyboard;
-            if let Some(id) = id {
+            if id.is_some() || from.is_some() {
                 window_focus_mut(|w| {
-                    if let Some(&(_, node, ..)) = w.focusables.paths.iter().find(|p| p.0 == id) {
+                    if let Some(scope) = w.keyboard_entry
+                        && from.and_then(|id| w.focusables.keyboard_scope(id)) == Some(scope)
+                        && id.and_then(|id| w.focusables.keyboard_scope(id)) != Some(scope)
+                    {
+                        w.keyboard_entry = None;
+                    }
+                    if let Some(id) = id
+                        && let Some(&(_, node, ..)) = w.focusables.paths.iter().find(|p| p.0 == id)
+                    {
                         w.start = Some(NavigationStart::Node(node));
                     }
                 });
@@ -1043,6 +1079,12 @@ pub fn set_focus(id: Option<FocusId>, by_keyboard: bool) {
             root.visible.put(visible, c);
         });
     });
+}
+
+pub(crate) fn pointer_entry(scope: Option<NodeId>) {
+    if scope.is_some() || window_focus(|w| w.is_some_and(|w| w.keyboard_entry.is_some())) {
+        window_focus_mut(|w| w.keyboard_entry = scope);
+    }
 }
 
 /// How the user acts now: one fact of the engine (reka's
@@ -1079,6 +1121,8 @@ struct Focusables {
     paths: Vec<(FocusId, NodeId, usize, usize)>,
     /// The first shown target for each handle in the published frame.
     targets: crate::hash::Map<FocusId, usize>,
+    /// The pointer-only keyboard boundary of each scoped focus target.
+    keyboard_scopes: crate::hash::Map<FocusId, NodeId>,
     /// The nodes from each shown one up, through layers, with their last
     /// steps: one buffer, no allocation per node.
     chains: Vec<(NodeId, PathSeg)>,
@@ -1136,6 +1180,10 @@ impl NavigationStart {
 }
 
 impl Focusables {
+    fn keyboard_scope(&self, id: FocusId) -> Option<NodeId> {
+        self.keyboard_scopes.get(&id).copied()
+    }
+
     fn scope_of(&self, id: FocusId) -> Option<NodeId> {
         let prior = self.prior_scope.filter(|(held, _)| *held == id);
         if self.scopes.is_empty() && prior.is_none() {
@@ -1188,6 +1236,7 @@ pub(crate) fn publish(frame: &Frame) {
         f.hidden.clear();
         f.paths.clear();
         f.targets.clear();
+        f.keyboard_scopes.clear();
         f.chains.clear();
         frame.visit_publication(|i, node| {
             if new_order {
@@ -1208,7 +1257,11 @@ pub(crate) fn publish(frame: &Frame) {
                 return;
             };
             if frame.shown(i) {
-                f.targets.entry(id).or_insert(i);
+                if *f.targets.entry(id).or_insert(i) == i
+                    && let Some(scope) = b.keyboard_scope
+                {
+                    f.keyboard_scopes.insert(id, scope);
+                }
                 if held == Some(id) {
                     w.start = Some(NavigationStart::Node(node.id));
                 }
@@ -1364,24 +1417,39 @@ fn focus_at(frame: &Frame, i: usize) -> Option<FocusId> {
     frame.behaviour(i).and_then(|b| b.focus).map(FocusHandle::id)
 }
 
+fn keyboard_scope(frame: &Frame, id: FocusId) -> Option<NodeId> {
+    let cached = window_focus(|window| {
+        let focusables = &window?.focusables;
+        (focusables.of == Some((frame.epoch(), frame.focus_revision))).then(|| focusables.keyboard_scope(id))
+    });
+    cached.unwrap_or_else(|| frame.behaviour(node_of(frame, id)?).and_then(|b| b.keyboard_scope))
+}
+
+/// Read the active keyboard scope once for the entire Tab walk.
+fn tab_focus() -> (Option<FocusId>, Option<NodeId>) {
+    let id = focused_now();
+    (id, id.and_then(|id| window_focus(|w| w?.focusables.keyboard_scope(id))))
+}
+
 /// Whether node `i` is a Tab stop: focusable, shown, not below a modal
 /// layer, and not a focus scope's region (which takes focus as a last
 /// resort, as reka's `tabindex="-1"` content does, but is no stop). A node
 /// out of Tab order ([`crate::Div::tab_stop`]) is one while it holds focus,
 /// so Tab goes on from it.
-fn tabbable(frame: &Frame, stack: &Stack, i: usize) -> bool {
-    is_tab_stop(frame, i, || stack.untabbable(frame, i))
-}
-
-fn is_tab_stop(frame: &Frame, i: usize, untabbable: impl FnOnce() -> bool) -> bool {
+fn is_tab_stop(
+    frame: &Frame,
+    i: usize,
+    (focused, active_scope): (Option<FocusId>, Option<NodeId>),
+    untabbable: impl FnOnce() -> bool,
+) -> bool {
     let Some(b) = frame.behaviour(i) else {
         return false;
     };
-    b.focus
-        .is_some_and(|f| Some(f.id()) == focused_now() || b.tab_stop.get())
+    b.keyboard_scope.is_none_or(|scope| Some(scope) == active_scope)
+        && b.focus.is_some_and(|f| Some(f.id()) == focused || b.tab_stop.get())
         && frame.shown(i)
         && !b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some())
-        && (b.focus.is_some_and(|f| Some(f.id()) == focused_now()) || !untabbable())
+        && (b.focus.is_some_and(|f| Some(f.id()) == focused) || !untabbable())
 }
 
 /// Every Tab stop of `frame` in Tab order: the tree's order, each deferred
@@ -1620,11 +1688,12 @@ fn tab_order_from(
     let mut out = Vec::new();
     let mut pending = Vec::new();
     let mut at = links.get(page).and_then(|l| l.first);
+    let tab_focus = tab_focus();
     while let Some(i) = at {
         crate::interact::visited();
         let Some(node) = links.get(i) else { break };
         let in_live_layer = frame.node(i).is_some_and(|n| live.contains(&frame.layer_number(n)));
-        if i == missing || in_live_layer && is_tab_stop(frame, i, || node.untabbable) {
+        if i == missing || in_live_layer && is_tab_stop(frame, i, tab_focus, || node.untabbable) {
             out.push(i);
         } else if in_live_layer && Some(i) == marker {
             out.push(missing);
@@ -1647,12 +1716,13 @@ fn focused_now() -> Option<FocusId> {
 /// Move focus to `to` as the engine does: with its ring when the user is
 /// at the keyboard, and all of a text field's text selected (reka's
 /// `focus(…, { select: true })`).
-pub(crate) fn engine_focus(frame: &Frame, to: Option<FocusId>) {
+fn engine_focus(frame: &Frame, to: Option<FocusId>, movement: FocusMove) {
     // One commit: focus and the selection of the field it lands in.
     crate::engine::in_turn(|t| {
         crate::engine::commit(t, |_| {
-            set_focus(to, false);
+            write_focus(to, false, movement);
             if let Some(field) = to
+                .filter(|&id| focused_now() == Some(id))
                 .and_then(|id| node_of(frame, id))
                 .and_then(|i| frame.behaviour(i))
                 .and_then(|b| b.field)
@@ -1748,6 +1818,21 @@ pub(crate) struct FocusManager {
 }
 
 impl FocusManager {
+    /// A request made before its focus target was published can only be
+    /// checked once layout supplies that target's scope.
+    fn guard_keyboard_entry(&self, frame: &Frame, stack: &Stack) {
+        let scope = |id| keyboard_scope(frame, id);
+        if let Some(requested) = focused_now().and_then(scope)
+            && !window_focus(|w| w.is_some_and(|w| w.keyboard_entry == Some(requested)))
+            && self.last.and_then(scope) != Some(requested)
+        {
+            let previous = self
+                .last
+                .filter(|id| node_of(frame, *id).is_some_and(|i| !stack.blocked(frame, i)));
+            write_focus(previous, false, FocusMove::Restore);
+        }
+    }
+
     /// Apply the rules to `frame`, whose layers are `stack`. A frame and a
     /// focus already settled cost nothing; otherwise, while no scope opens
     /// or closes, nothing is allocated.
@@ -1758,6 +1843,10 @@ impl FocusManager {
         if !handed && self.settled == Some((key, before)) {
             return Settled::default();
         }
+        // Validate a request made before publication before applying the
+        // layer rules. A closing layer can restore a live target inside a
+        // pointer focus scope even when the dialog held focus in between.
+        self.guard_keyboard_entry(frame, stack);
         let path = |i: usize| frame.node(i).map(|n| n.id);
         let now = || {
             stack
@@ -1817,7 +1906,7 @@ impl FocusManager {
             // where it was, gone, for an enclosing trap's rule below to take
             // back inside it, else for the fixup at the end to drop.
             if to.is_some() {
-                engine_focus(frame, to);
+                engine_focus(frame, to, FocusMove::Restore);
             }
         }
         // Opened: bottom first, so the top one's focus wins.
@@ -1864,7 +1953,7 @@ impl FocusManager {
                     AutoFocus::Keep => None,
                 };
                 if to.is_some() {
-                    engine_focus(frame, to);
+                    engine_focus(frame, to, FocusMove::Ordinary);
                     opening_focus = focused_now();
                     opening_parent = Some(p);
                 }
@@ -1904,7 +1993,7 @@ impl FocusManager {
                 Some(_) => None,
             };
             if let Some(to) = pull {
-                engine_focus(frame, to);
+                engine_focus(frame, to, FocusMove::Ordinary);
             }
         }
         // Focus that came to a node outside a layer asks it to close.

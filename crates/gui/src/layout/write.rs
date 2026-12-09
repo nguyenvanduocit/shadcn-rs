@@ -4,6 +4,7 @@ use taffy::AvailableSpace;
 
 use crate::element::{Element, IntoElement, Positioning, div};
 use crate::geometry::Bounds;
+use crate::interact::laid_painted_rect;
 use crate::motion::Motion;
 use crate::style::Display;
 use crate::text::TextSystem;
@@ -452,6 +453,7 @@ impl LayoutTree {
                         invisible: e.invisible,
                         dormant: e.dormant,
                         inert: false,
+                        keyboard_scope: None,
                         passes: false,
                         disabled: false,
                         block: e.style.display == Display::Block,
@@ -506,6 +508,7 @@ impl LayoutTree {
                     LayerAnchor::Declarer => self.bounds_at(frame, t.declarer),
                     LayerAnchor::Part(key) => self
                         .frame_bounds_by_key(frame, owner, layer, key)
+                        .and_then(|i| frame.node(i).map(|n| laid_painted_rect(frame, i, n.bounds)))
                         .or_else(|| self.bounds_at(frame, t.declarer)),
                     LayerAnchor::Span { text: paragraph, key } => {
                         let owner_id = owner.and_then(|i| frame.node(i)).map(|n| n.id);
@@ -564,7 +567,7 @@ impl LayoutTree {
                             return None;
                         };
                         span = Some(id);
-                        Some(bounds)
+                        frame.index_of(id).map(|i| laid_painted_rect(frame, i, bounds))
                     }
                 };
                 unbuilt = None;
@@ -576,6 +579,7 @@ impl LayoutTree {
                 let (hidden, dormant, inert) = self.shown_at(frame, t.declarer);
                 let inherit = Inherit {
                     inert: t.inert || inert,
+                    keyboard_scope: owner.and_then(|i| frame.behaviour(i)?.keyboard_scope),
                     disabled: t.disabled,
                     invisible: hidden,
                     dormant,

@@ -55,6 +55,22 @@ impl Placed {
             .ok()
             .flatten()
     }
+
+    /// The enclosing window rectangle after the current frame's committed
+    /// scroll, sticky positioning and paint transforms are applied.
+    #[must_use]
+    pub fn to_painted_window(self) -> Option<Bounds> {
+        CURRENT_FRAME
+            .try_with(|current| {
+                let current = current.borrow();
+                let frame = current.as_ref()?;
+                let node = frame.slots.get(self.slot)?.as_ref()?;
+                (node.id == self.id && node.scroller == self.scroller)
+                    .then(|| crate::interact::laid_painted_rect(frame, self.slot.index(), self.bounds))
+            })
+            .ok()
+            .flatten()
+    }
 }
 
 #[cfg(test)]
@@ -810,6 +826,8 @@ pub(crate) struct FrameSpan {
 pub struct Behaviour {
     pub(crate) handlers: Handlers,
     pub(crate) focus: Option<FocusHandle>,
+    /// The nearest keyboard scope that requires a pointer press to enter.
+    pub(crate) keyboard_scope: Option<NodeId>,
     /// It or an ancestor (or the anchor of its deferred subtree) is
     /// disabled ([`crate::Div::disabled`]), as `inert` is inherited and as
     /// a disabled `<fieldset>` disables what it holds: no focus, keys or

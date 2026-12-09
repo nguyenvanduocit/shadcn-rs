@@ -107,7 +107,10 @@ impl ContextMenu {
         let DismissReason::PointerOutside(p) = reason else {
             return false;
         };
-        let area = self.state.with_untracked(|s| s.area.get()).and_then(Placed::to_window);
+        let area = self
+            .state
+            .with_untracked(|s| s.area.get())
+            .and_then(Placed::to_painted_window);
         let inside = area.is_some_and(|b| p.x >= b.x && p.x <= b.right() && p.y >= b.y && p.y <= b.bottom());
         if inside && p.button == PointerButton::Secondary {
             self.at.set(Some((p.x, p.y)));
@@ -125,13 +128,8 @@ impl ContextMenu {
         }
     }
 
-    fn open_from_area(self, x: f32, y: f32) {
-        let placement = self.state.with_untracked(|s| s.area.get());
-        let (x, y) = placement
-            .and_then(|placed| Some((placed.bounds, placed.to_window()?)))
-            .map_or((x, y), |(laid, window)| {
-                (x + (window.x - laid.x), y + (window.y - laid.y))
-            });
+    fn open_from_pointer(self, ev: &gui::ClickEvent) {
+        let (x, y) = ev.window_position;
         self.open_at(x, y);
     }
 
@@ -181,8 +179,8 @@ impl ContextMenu {
                 state.with_untracked(|s| s.area.set(Some(*b)));
             }
         })
-        .on_secondary_click(move |ev| self.open_from_area(ev.x, ev.y))
-        .on_long_press(move |ev| self.open_from_area(ev.x, ev.y))
+        .on_secondary_click(move |ev| self.open_from_pointer(ev))
+        .on_long_press(move |ev| self.open_from_pointer(ev))
         .on_key_down(move |ev| self.key(ev))
     }
 }

@@ -2748,7 +2748,8 @@ mod tests {
     /// finds by the same rule.
     #[test]
     fn the_index_finds_what_a_walk_of_the_table_finds() {
-        let tree = || {
+        let pose = crate::Signal::new((0.5, 30.0));
+        let tree = move || {
             let boxed = |x: f32, y: f32, w: f32, h: f32| {
                 div()
                     .position(crate::style::Position::Absolute)
@@ -2760,7 +2761,7 @@ mod tests {
             };
             div()
                 .width(400.0)
-                .height(300.0)
+                .height(400.0)
                 .child(
                     div()
                         .width(200.0)
@@ -2784,9 +2785,22 @@ mod tests {
                         .child(boxed(10.0, 10.0, 40.0, 40.0).scale(0.5).rotate(45.0)),
                 )
                 .child(boxed(300.0, 20.0, 50.0, 50.0).scale(0.0))
+                // A separate area with a known pivot and a child offset
+                // from it. Its transforms change while the table is kept.
+                .child(
+                    div()
+                        .position(crate::style::Position::Absolute)
+                        .left(280.0)
+                        .top(320.0)
+                        .size(40.0)
+                        .origin(crate::style::Origin::At([crate::style::Calc::px(0.0); 2]))
+                        .scale(move || pose.get().0)
+                        .rotate(move || pose.get().1)
+                        .child(boxed(8.0, 4.0, 28.0, 16.0).cursor(crate::style::Cursor::Grab)),
+                )
                 .into_element()
         };
-        let mut s = crate::app::Scenario::measuring(tree, 400, 300, 1.0).expect("a scenario");
+        let mut s = crate::app::Scenario::measuring(tree, 400, 400, 1.0).expect("a scenario");
         s.frame("shown").expect("a frame");
         let mut seed = 0x9e37_79b9_u32;
         let mut next = || {
@@ -2820,6 +2834,145 @@ mod tests {
             }
         }
         assert!(compared > 1_000, "{compared} points hit something");
+        compare_scale_edits(&mut s, pose);
+        compare_scaled_anchors();
+    }
+
+    fn compare_scaled_anchors() {
+        let pose = crate::Signal::new((0.5_f32, 0.0_f32));
+        let open = crate::Signal::new(false);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div().size(260.0).padding_left(120.0).padding_top(100.0).child(
+                    div()
+                        .width(40.0)
+                        .height(24.0)
+                        .origin(crate::style::Origin::At([crate::style::Calc::px(0.0); 2]))
+                        .scale(move || pose.get().0)
+                        .rotate(move || pose.get().1)
+                        .child(crate::deferred_at(
+                            crate::Positioning::Anchored {
+                                side: crate::Side::Bottom,
+                                align: crate::SideAlign::Start,
+                                offset: 0.0,
+                                match_width: false,
+                                fit_height: false,
+                            },
+                            div()
+                                .size(15.0)
+                                .named("scaled anchor panel")
+                                .invisible(move || !open.get()),
+                        )),
+                )
+            },
+            260,
+            260,
+            1.0,
+        )
+        .expect("scenario");
+        let mut rng = crate::testing::Rng::new(0xa603);
+        for _ in 0..8 {
+            let scale = *rng.pick(&[-0.75, 0.25, 0.5, 1.25]).expect("scale");
+            let angle = *rng.pick(&[-45.0, 0.0, 30.0, 90.0]).expect("angle");
+            s.act("paint the trigger", || {
+                open.set(false);
+                pose.set((scale, angle));
+            });
+            s.frame("show the transform").expect("trigger");
+            let opening = (scale * 0.5, -angle);
+            s.act("change the transform and open the layer", || {
+                pose.set(opening);
+                open.set(true);
+            });
+            s.frame("place layer").expect("panel");
+            assert_scaled_anchor(&s, opening, "opening frame");
+
+            let changed = (-scale, angle + 30.0);
+            s.act("change the transform while the layer is open", || pose.set(changed));
+            s.frame("move open layer").expect("panel");
+            assert_scaled_anchor(&s, changed, "first frame after the open anchor changes");
+        }
+    }
+
+    fn assert_scaled_anchor(s: &crate::Scenario, (scale, angle): (f32, f32), step: &str) {
+        let (sin, cos) = f64::from(angle).to_radians().sin_cos();
+        let scale = f64::from(scale);
+        let (ax, ay) = (40.0 * scale * cos, 40.0 * scale * sin);
+        let (bx, by) = (-24.0 * scale * sin, 24.0 * scale * cos);
+        let expected_x = 120.0 + ax.min(0.0) + bx.min(0.0);
+        let expected_y = 100.0 + ay.max(0.0) + by.max(0.0);
+        let panel = s
+            .last()
+            .walk()
+            .find(|n| n.name == Some("scaled anchor panel"))
+            .expect("panel");
+        let b = panel.bounds(crate::inspect::OUTSIDE);
+        assert!(
+            (f64::from(b.x) - expected_x).abs() < 0.001 && (f64::from(b.y) - expected_y).abs() < 0.001,
+            "{step} for scale {scale}, angle {angle}: got ({}, {}), expected ({expected_x}, {expected_y})",
+            b.x,
+            b.y
+        );
+    }
+
+    /// Invert declared uniform scale and rotation analytically. The
+    /// oracle reads neither the hit boxes nor the paint property tree.
+    fn compare_scale_edits(s: &mut crate::app::Scenario, pose: crate::Signal<(f32, f32)>) {
+        let held = s.presented();
+        let accepts = |hit: &crate::compositor::Hit| hit.cursor == Some(crate::style::Cursor::Grab);
+        // The laid-out child's left edge is x=288. The initial pose
+        // puts the child centre on its other side.
+        let shown_centre = (286.53, 330.70);
+        let mut broken = (*held).clone();
+        for transform in &mut broken.properties.transforms {
+            transform.matrix = None;
+        }
+        assert!(super::HitView::of(&broken, None).hit(shown_centre, accepts).is_none());
+        let mut rng = crate::testing::Rng::new(0x603);
+        for step in 0..12 {
+            let scale = *rng.pick(&[0.25, 0.5, 0.75, -0.5, 1.25]).expect("scale options");
+            let scale = if step % 4 == 0 { 0.0 } else { scale };
+            let degrees = *rng.pick(&[-45.0, 0.0, 30.0, 90.0]).expect("rotation options");
+            s.act("matrix edit", || pose.set((scale, degrees)));
+            s.frame("presented matrix").expect("a frame");
+            let frame = s.presented();
+            assert!(
+                std::sync::Arc::ptr_eq(&held.hits, &frame.hits),
+                "matrix-only edits keep the table"
+            );
+            let view = super::HitView::of(&frame, None);
+            let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+            // Test the child centre as well as random points in its vicinity.
+            let (sample_sin, sample_cos) = degrees.to_radians().sin_cos();
+            let centre = (
+                280.0 + scale * (22.0 * sample_cos - 12.0 * sample_sin),
+                320.0 + scale * (22.0 * sample_sin + 12.0 * sample_cos),
+            );
+            for point in
+                std::iter::once(centre).chain((0..64).map(|_| (240.0 + 90.0 * rng.unit(), 275.0 + 95.0 * rng.unit())))
+            {
+                let (dx, dy) = (f64::from(point.0) - 280.0, f64::from(point.1) - 320.0);
+                let local = (scale != 0.0).then(|| {
+                    (
+                        (dx * cos + dy * sin) / f64::from(scale) - 8.0,
+                        (dy * cos - dx * sin) / f64::from(scale) - 4.0,
+                    )
+                });
+                let expected = local.filter(|(x, y)| (0.0..28.0).contains(x) && (0.0..16.0).contains(y));
+                let actual = view.hit(point, accepts);
+                assert_eq!(
+                    actual.is_some(),
+                    expected.is_some(),
+                    "step {step}, pose {:?}, {point:?}",
+                    (scale, degrees)
+                );
+                if let (Some(hit), Some((x, y))) = (actual, expected) {
+                    let (actual_x, actual_y) = view.local(hit, point).expect("invertible hit");
+                    assert!((f64::from(actual_x) - x).abs() < 0.001 && (f64::from(actual_y) - y).abs() < 0.001);
+                }
+            }
+            assert!(super::HitView::of(&held, None).hit(shown_centre, accepts).is_some());
+        }
     }
 
     /// A frame of one box that takes clicks, made 40 px square in its hit

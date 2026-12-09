@@ -4212,6 +4212,7 @@ mod tests {
         let event = crate::events::ClickEvent {
             x: 0.0,
             y: 0.0,
+            window_position: (0.0, 0.0),
             bounds: crate::geometry::Bounds::default(),
             modifiers: crate::events::Modifiers::default(),
         };

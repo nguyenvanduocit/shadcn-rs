@@ -615,8 +615,8 @@ fn page(
 ) -> Div {
     div()
         .named("device-switcher-page")
-        .aria_hidden(true)
-        .inert(true)
+        .pointer_focus_scope()
+        .inert(move || cx.disabled())
         .position(Position::Relative)
         .width(fw)
         .height(fh)

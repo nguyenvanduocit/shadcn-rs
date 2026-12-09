@@ -1903,8 +1903,9 @@ impl Origin {
 }
 
 /// CSS's individual transforms: where a node's painting moves, how much it
-/// scales and how far it turns, about [`Origin`]. Moving takes the pointer
-/// along, as in CSS; scaling and turning are painted.
+/// scales and how far it turns, about [`Origin`]. Hit testing uses the
+/// transform of the presented frame. A transform with no inverse
+/// cannot take the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Transform {

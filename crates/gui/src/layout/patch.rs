@@ -1672,6 +1672,11 @@ impl LayoutTree {
             _ => None,
         };
         let inert = inherit.inert || own_inert;
+        let keyboard_scope = if common.pointer_focus_scope {
+            Some(ex.id)
+        } else {
+            inherit.keyboard_scope
+        };
         let passes = inherit.passes || own_passes;
         let pass_through = common.pass_through || inert || passes;
         // An inert node keeps its focus id: it holds no focus as one not
@@ -1690,6 +1695,7 @@ impl LayoutTree {
             || ex.behaviour.focus != focus
             || ex.behaviour.field != field
             || ex.behaviour.inert != inert
+            || ex.behaviour.keyboard_scope != keyboard_scope
             || ex.behaviour.disabled != disabled
             || ex.behaviour.pass_through != pass_through
         {
@@ -1699,6 +1705,7 @@ impl LayoutTree {
                     ..common.handlers.clone()
                 },
                 focus,
+                keyboard_scope,
                 disabled,
                 pass_through,
                 cursor: style.cursor,
@@ -1748,6 +1755,7 @@ impl LayoutTree {
             invisible,
             dormant,
             inert,
+            keyboard_scope,
             passes,
             disabled,
             // Hidden, it lays nothing out: its children keep the flow it

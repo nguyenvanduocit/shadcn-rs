@@ -60,6 +60,9 @@ pub struct ClickEvent {
     pub x: f32,
     /// Vertical position mapped into the receiving node's layout space.
     pub y: f32,
+    /// The point in window coordinates. A keyboard or accessibility
+    /// activation uses the centre of the node as shown.
+    pub window_position: (f32, f32),
     /// The box of the node whose handler runs.
     pub bounds: Bounds,
     /// Modifier keys held when the event arrived.

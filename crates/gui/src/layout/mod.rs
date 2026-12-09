@@ -605,6 +605,7 @@ struct Inherit {
     /// It or an ancestor is dormant ([`crate::Div::dormant`]).
     dormant: bool,
     inert: bool,
+    keyboard_scope: Option<NodeId>,
     /// It or an ancestor lets the pointer through ([`crate::Div::pass_through_all`]).
     passes: bool,
     /// It or an ancestor is disabled.
@@ -621,6 +622,7 @@ impl Inherit {
             invisible: false,
             dormant: false,
             inert: false,
+            keyboard_scope: None,
             passes: false,
             disabled: false,
             block: true,
@@ -633,6 +635,7 @@ impl Inherit {
         self.invisible == other.invisible
             && self.dormant == other.dormant
             && self.inert == other.inert
+            && self.keyboard_scope == other.keyboard_scope
             && self.passes == other.passes
             && self.disabled == other.disabled
             && self.block == other.block
