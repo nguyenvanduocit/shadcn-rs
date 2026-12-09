@@ -18,3 +18,8 @@ node_modules/
 /.claude/guard/log.tsv
 /.claude/guard/.lock
 /.claude/guard/ledger.tmp
+
+# Local environment (Datadog keys for gui-telemetry).
+.env
+# Field data pulled from Datadog (tools/field_dd.py).
+/field-cache/
