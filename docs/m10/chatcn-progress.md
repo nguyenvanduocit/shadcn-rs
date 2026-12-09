@@ -41,6 +41,20 @@ thinking-indicator counted once).
 | CHATCN-B31 | Apps SDK 2 (18) | done (D252 coder; group-2 build) | 9e333201 |
 | CHATCN-B33 | Voice 2 (18) | done (D252 coder; group-2 build; 155 scenarios pass plain and cold) | d2ecd94d |
 
+**Paused 2026-12-09 by the user** ("làm tới đây thôi, sau này cần gì thì làm tiếp"): 525 of 847 committed.
+Resume state, all uncommitted in the tree:
+- Group 3 (B34 audio, B35 video, B36 media, B37+B38 image_studio, B39+B40 frames; 130 elements, 173 scenarios) is
+  wired (category `mod.rs`, `gallery/mod.rs`, `tests/it/main.rs`) and compiles. The plain run was fixed by a
+  builder whose summary was lost. The cold run then failed 4 image_studio scenarios, because preview keys
+  compared `ImageSource` by pointer. The fix is written and not yet run: `StudioRaster` builds its image once,
+  `picture_raster_height` keys by pixels, and mask_overlay and sketch_pad now use it. Next steps:
+  1. Rerun the filter `audio:: video:: media:: image_studio frames gallery::` plain and cold, under
+     `perl -e 'alarm 2400; exec @ARGV'`.
+  2. Run clippy and `check.sh`.
+  3. Commit per batch.
+- B41–B52 (effects, adapters, microinteractions, templates, blocks) are CODED and unwired; handoffs in
+  `docs/m10/handoff-CHATCN-B4x.md` and `B5x.md`.
+
 CHATCN-UNWORKAROUND done (1 round, D223): the GUI-SHOW-DEDUP workarounds are gone from agents, code, research and
 workspace; four were kept with reasons, and the `Latest` sweep (about 55 files) and the runs/repo_map leftovers are filed.
 
