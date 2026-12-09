@@ -1,0 +1,110 @@
+{
+  "task": "K4d",
+  "title": "Exit and presence under control nodes",
+  "scope": "Exit and presence under control nodes, as the brief docs/m10/k4d-sup-closeout.md defines it.",
+  "brief": "docs/m10/k4d-sup-closeout.md",
+  "tier": "core",
+  "paths": [
+    "crates/gui/src/app.rs",
+    "crates/gui/src/clock.rs",
+    "crates/gui/src/component.rs",
+    "crates/gui/src/component/control.rs",
+    "crates/gui/src/component/presence.rs",
+    "crates/gui/src/component/presence/k4d.rs",
+    "crates/gui/src/element.rs",
+    "crates/gui/src/engine.rs",
+    "crates/gui/src/engine/turn.rs",
+    "crates/gui/src/layout/mod.rs",
+    "crates/gui/src/layout/patch.rs",
+    "crates/gui/src/layout/write.rs",
+    "crates/gui/src/list/virtual_list.rs",
+    "crates/gui/src/mailbox.rs",
+    "crates/gui/src/members.rs",
+    "crates/gui/src/port.rs",
+    "crates/gui/src/port/tests.rs",
+    "crates/gui/src/reactive/effect.rs",
+    "crates/gui/src/reactive/mod.rs",
+    "crates/gui/src/reactive/runtime.rs",
+    "crates/gui/src/reactive/scope.rs",
+    "crates/gui/src/reactive/tests.rs",
+    "crates/gui/tests/cell_fields.rs",
+    "crates/gui/tests/component_lints.rs",
+    "crates/gui/tests/dispatch_kinds.rs",
+    "crates/gui/tests/dispatch_turn.rs",
+    "crates/gui/tests/k4d_gate.rs",
+    "crates/gui/tests/k4d_presence.rs",
+    "crates/gui/tests/k4d_r1.rs",
+    "crates/gui/tests/k4d_r2.rs",
+    "crates/gui/tests/kept_closures.rs",
+    "crates/gui/tests/obligations.rs",
+    "crates/gui/tests/process_state.rs",
+    "docs/adr/0036-user-code-is-entered-through-one-gate-that-asks-its-owner.md"
+  ],
+  "phase": "build",
+  "round": 5,
+  "cap": 5,
+  "engineer": {
+    "agentId": "e13e039e-4d75-4373-8797-4969682a3f65",
+    "rounds": 1,
+    "nudges": 0
+  },
+  "slots": [],
+  "verifiers": [
+    {
+      "role": "codex",
+      "agentId": "2c0fb2b2-eaef-4b43-9c00-413bbcb8e37d",
+      "findings": [
+        {
+          "severity": "important",
+          "class": "minor",
+          "failure_class": "Nesting and wrappers",
+          "title": "A row inside a never-placed layer keeps its scope until the animation deadline",
+          "path": "crates/gui/src/layout/patch.rs:440",
+          "repro_ran": true,
+          "repro_output": "$ cargo test --locked -p gui --test repro_k4d_codex\nrunning 2 tests\ntest control_inside_never_placed_layer ... FAILED\ntest inner_exit_survives_outer_leave_and_revival ... ok\n\nthread 'control_inside_never_placed_layer' (2729338) panicked at crates/gui/tests/repro_k4d_codex.rs:35:5:\nassertion `left == right` failed: mounts, cleanups at removal, cleanups after deadline\n  left: (1, 0, 1)\n right: (1, 1, 1)\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s",
+          "detail": "D058 requires disposal in the removal frame when every output root is offstage. component.rs:2661 expands the deferred content, and component.rs:2636 splices the show output into its ordinary div. component/control.rs:890 starts the timed exit. component/control.rs:1508 and component/presence.rs:86 stamp the exiting row's root inside that div. In layout/patch.rs:432 the hidden declarer has no retained layer node. Line 440 inspects only the layer content root (the unstamped div), then line 444 skips its contents. The owner is absent from layout/write.rs:113's nominees. component/control.rs:1826 takes the empty-report path, so the original deadline at component/control.rs:1884 drives teardown. The branch mounted once and its cleanup count stayed at zero in the removal frame, reaching one only after advancing the clock. The existing k4d_presence.rs:593 places the deferred wrapper directly in the exiting row's output, so its content root carries the stamp and that test passes. The independent nested leave/revival case passed. The failing case enabled cold checks and observed the public cleanup callback independently of layout's index.\n\nRepro file (failing test):\n```rust\nuse gui::app::Scenario;\nuse gui::component::show;\nuse gui::prelude::*;\nuse gui::{Animation, Display, Positioning, Signal, deferred, div, on_cleanup, text};\nuse std::cell::Cell;\nuse std::rc::Rc;\n\n#[test]\nfn control_inside_never_placed_layer() {\n    let open = Signal::new(true);\n    let mounted = Rc::new(Cell::new(0));\n    let setups = mounted.clone();\n    let ended = Rc::new(Cell::new(0));\n    let observed = ended.clone();\n    let mut s = Scenario::measuring(move || {\n        let observed = observed.clone();\n        let setups = setups.clone();\n        div().child(div().display(Display::None).child(deferred(Positioning::Fill,\n            div().child(show(move || open.get(), move || {\n                let observed = observed.clone();\n                setups.set(setups.get() + 1);\n                on_cleanup(move || observed.set(observed.get() + 1));\n                div().duration_ms(200.0).exit_animation(Animation::exit().fade(0.0)).child(text(\"inside\"))\n            }))\n        ))).into_element()\n    }, 600, 400, 1.0).unwrap();\n    s.check_cold(true);\n    s.play_motion();\n    s.settle().unwrap();\n    s.act(\"remove hidden layer child\".to_owned(), || open.set(false));\n    s.settle().unwrap();\n    let at_removal = ended.get();\n    s.wait(std::time::Duration::from_millis(400));\n    s.settle().unwrap();\n    assert_eq!((mounted.get(), at_removal, ended.get()), (1, 1, 1), \"mounts, cleanups at removal, cleanups after deadline\");\n}\n```",
+          "by": "codex"
+        }
+      ]
+    },
+    {
+      "role": "claude",
+      "agentId": "aa9b87e9-0b3a-476e-bafe-4193ae53a863",
+      "findings": [
+        {
+          "severity": "important",
+          "class": "long-term",
+          "failure_class": "13 Growth per frame and quadratic scans",
+          "title": "Ending hidden exits is quadratic in leaving rows: clearing 32k rows with exits under a hidden ancestor takes ~950 ms, versus ~42 ms without exits and ~250 ms for the visible case including teardown",
+          "path": "crates/gui/src/component/control.rs:1824",
+          "repro_ran": true,
+          "repro_output": "cargo test -p gui --release --test repro_k4d_claude clearing_hidden -- --nocapture --test-threads 1 (1-min load ~18, so absolute times are noisy; the scaling is the evidence)\nn=4000: hidden clear 24.154583ms (ended 4000), visible clear 16.318916ms (ended 4000)\n  visible n=8000: timed teardown of all rows 23.675334ms (ended 8000)\nn=8000: hidden clear 59.566875ms (ended 8000), visible clear 34.680917ms (ended 8000)\n  visible n=16000: timed teardown of all rows 50.927916ms (ended 16000)\nn=16000: hidden clear 220.732208ms (ended 16000), visible clear 68.475667ms (ended 16000)\n  visible n=32000: timed teardown of all rows 104.772375ms (ended 32000)\nn=32000: hidden clear 948.574709ms (ended 32000), visible clear 143.856709ms (ended 32000)\nn=8000: hidden clear, no exits 10.858542ms\nn=16000: hidden clear, no exits 21.426833ms\nn=32000: hidden clear, no exits 41.79525ms\n(an earlier run had the same shape: 4000 -> 23 ms, 8000 -> 60 ms, 16000 -> 217 ms, 32000 -> 967 ms)",
+          "detail": "Workload: a keyed `each` of N rows with exits, inside a container that is display:none (an inactive tab or a collapsed panel), cleared in one write. This is the 'row removed while hidden' path from D046 §4. Each doubling of N costs about 4.3x when the container is hidden. The same N rows without exits (linear, 42 ms at 32k) or with the container visible (linear; 144 ms clear + 105 ms timed teardown at 32k) do not show this. At 100k rows the extrapolation is about 9 s for one frame. The plan targets lists with millions of items.\n\nCode path:\n1. control.rs:1504-1509 resolve_control calls leaving_copy on each of the N leaving rows. presence.rs:84-87 stamps each root's `exit_root`.\n2. layout/patch.rs:237-243 resolve under `hid`: set_exit_root nominates each owner (layout/mod.rs:1233-1255). Because the node is quiet, it nominates again.\n3. layout/write.rs:110-125 report_exit_visibility: no placed root, so it calls leaving_hidden(owner) once per row. control.rs:1808-1818 pushes onto the `HIDDEN` Vec, which now holds N owners and dedupes only against `last()`.\n4. app.rs:938-942 end_hidden_exits (control.rs:1824-1852): for each DUE node, `rows.into_iter().filter(|&r| ... hidden.contains(&owner))` is a linear Vec scan for each of the N leaving rows. That is N*N/2 comparisons on average.\n5. control.rs:1019-1026 `end_now(&offstage)` runs `rows.contains(&e.id)` for each of the N exits against the N offstage ids, another N*N scan.\nOnly these steps differ between the hidden-with-exits run and the two linear controls. leaving_copy and the teardown also run in the visible case, which stays linear. The fix is to make `hidden` and `offstage` hash sets, or to sort them once. The K4d class-13 probe (exit_visibility_queries_only_nominated_roots) counts only placed_at queries and never feeds many leaving rows through end_hidden_exits, so it misses this.\n\nRepro code (crates/gui/tests/repro_k4d_claude.rs, deleted):\n```rust\nfn leaving(d: Div) -> Div { d.duration_ms(200.0).exit_animation(Animation::exit().fade(0.0)) }\nfn clear_rows(n: u32, hidden: bool) -> (Duration, usize) {\n    let rows = Signal::new((0..n).collect::<Vec<u32>>());\n    let ended: Rc<Cell<usize>> = Rc::default();\n    let e = Rc::clone(&ended);\n    let mut s = Scenario::measuring(move || {\n        let e = Rc::clone(&e);\n        div().display(if hidden { Display::None } else { Display::Block })\n            .child(each(move || rows.get(), |r| *r, move |row| {\n                let e = Rc::clone(&e);\n                on_cleanup(move || e.set(e.get() + 1));\n                let _ = row.key();\n                leaving(div()).width(10.0).height(2.0)\n            })).into_element()\n    }, 600, 400, 1.0).expect(\"a scenario\");\n    s.play_motion(); s.settle().expect(\"settled\");\n    let t = Instant::now();\n    s.act(\"clear\".to_owned(), || rows.set(Vec::new()));\n    s.settle().expect(\"settled\");\n    let took = t.elapsed();\n    if !hidden { let t = Instant::now(); s.wait(Duration::from_millis(400)); s.settle().expect(\"settled\"); println!(\"  visible n={n}: timed teardown of all rows {:?} (ended {})\", t.elapsed(), ended.get()); }\n    (took, ended.get())\n}\n// clear_plain(n): the same rows without duration/exit (torn down at once), hidden container.\n#[test] fn clearing_hidden_rows_scales() { for n in [4_000_u32, 8_000, 16_000, 32_000] { let (h, he) = clear_rows(n, true); let (v, ve) = clear_rows(n, false); println!(\"n={n}: hidden clear {h:?} (ended {he}), visible clear {v:?} (ended {ve})\"); } }\n```\nExpected: hidden-with-exits clear is linear in N, like the two controls. Actual: quadratic, about 950 ms at 32k rows.",
+          "by": "claude"
+        }
+      ]
+    }
+  ],
+  "history": [
+    {
+      "round": 4,
+      "verdict": "FAIL",
+      "failureClasses": [
+        "13 Growth per frame and quadratic scans",
+        "Nesting and wrappers"
+      ],
+      "important": 2
+    }
+  ],
+  "lastDesignRound": null,
+  "sent": {
+    "e13e039e-4d75-4373-8797-4969682a3f65": 1795782066783
+  },
+  "retries": {},
+  "resumes": {},
+  "handingOver": false,
+  "steer": [],
+  "note": "round 4 failed and the cap is 4. Close it, or raise the cap, then `sup resume K4d`.",
+  "updated": "2026-11-27T12:21:07.635Z",
+  "resumePhase": "review"
+}

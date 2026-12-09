@@ -1,0 +1,35 @@
+{
+  "status": "blocked",
+  "summary": "Reviewed the existing K4d round 3 diff, historical logs, test coverage, and K4e integration. No r4-findings.md was present. The prior dispatch_kinds log ends at the long matrix's 60-second notice and has no verdict. The round 4 retry is blocked before the test harness can start. No Rust sources were changed. See r4-review.md for direct joint-checkpoint dependencies, outstanding acceptance evidence, and a mixed-visibility case identified by inspection.",
+  "claims": [
+    "Existing presence coverage: k4d_presence exercises overlay revival, simultaneous dynamic exits, toast removal, inertness, focus, cleanup and hidden rows. the_referee_catches_a_missed_revival_and_a_dropped_exit covers injected presence faults.",
+    "Existing lifecycle coverage: k4d_r1 and k4d_r2 exercise owner isolation, timer/mail/port/job/hook delivery, deadline progress on panic, first-run deferral, re-freeze and due order. seeded_freezing compares against a recompute oracle.",
+    "Existing gate coverage: every_site_is_held_by_its_rule, a_pending_commit_answers_and_defers, a_broken_gate_fails_every_arm, a_steady_frame_allocates_nothing, idle_frames_ask_nothing_per_held_entry and no_component_names_the_gate."
+  ],
+  "files": [
+    "docs/m10/runs/K4d/r4-report.json",
+    "docs/m10/runs/K4d/r4-review.md",
+    "docs/m10/runs/K4d/cargo-sample.output",
+    "docs/m10/runs/K4d/dispatch-sample.output",
+    "docs/m10/runs/K4d/dispatch-existing.output",
+    "docs/m10/runs/K4d/dispatch-kinds.output",
+    "docs/m10/runs/K4d/fmt.output",
+    "docs/m10/runs/K4d/clippy.output",
+    "docs/m10/runs/K4d/narrow.output",
+    "docs/m10/runs/K4d/workspace.output",
+    "docs/m10/runs/K4d/workspace-cold.output"
+  ],
+  "tests": [
+    "Round 4 cargo check --tests -p gui and offline retry with CARGO_CACHE_RUSTC_INFO=0: stalled before compilation.",
+    "Round 4 cargo fmt --all --check and direct claimed-file rustfmt check: stalled without a result.",
+    "Round 4 cargo clippy --workspace --all-targets --locked -- -D warnings: stalled without a result.",
+    "Round 4 dispatch_kinds, k4d_gate, k4d_presence, k4d_r1, k4d_r2, component_lints, kept_closures and process_state: Cargo stalled without a result. Direct historical dispatch_kinds binary also stalled in dyld before the harness.",
+    "Round 4 cargo test --workspace --locked plain and with GUI_COLD_CHECK=1: stalled without a result.",
+    "Historical round 3 gui lib plain and cold: 1437 passed and 6 ignored each. Historical primitives suites passed and shadcn lib had 47 passes.",
+    "D045 release benchmark remains incomplete. Historical baseline has 83 successful pages, two pre-existing script failures and four after-page samples."
+  ],
+  "failure_classes": [
+    "Existing evidence reviewed for classes 1, 2, 3, 4, 7, 8, 12, 13, 15 and 16. No new round 4 regression execution was possible."
+  ],
+  "blocked_reason": "The host/build-volume owner must restore reliable access to /Volumes/Build. Cargo was sampled waiting in filesystem open during rustc-info lookup; the cached dispatch binary independently stalled in dyld opening its executable. The engineering manager must coordinate the joint checkpoint with K4e for the directly coupled foreign files listed in r4-review.md. The exact checkpoint must still be built and tested."
+}

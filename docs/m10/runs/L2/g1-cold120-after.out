@@ -1,0 +1,3 @@
+benchmark 5.2: 5000 rows, 60003 nodes, layout pool of 7 threads
+
+cold ×120, mean                                 16.550 ms   39601320 calls / 20400840 misses / 7200000 measures / 6720 jobs

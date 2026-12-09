@@ -1,0 +1,59 @@
+{
+  "status": "done",
+  "summary": "D058 visibility, the cell-field audit, and ADR-0035 drop obligations are ready for round 4 review. A row keeps its exit while any stamped root remains placed. Only nominated owners are queried after successful layout. Held mail and port counters end in their creating world. No changes were staged or committed.",
+  "claims": [
+    "Stamped output roots are checked after final placement, with frozen binding ownership preserved on all descendants. Red first and green after: a_hidden_descendant_does_not_end_its_rows_visible_exit, a_spliced_row_keeps_exiting_with_only_one_root_placed, a_hidden_deferred_sibling_does_not_end_the_in_flow_exit, a_placed_deferred_sibling_keeps_the_row_alive and an_unbuilt_deferred_exit_ends_under_a_hidden_declarer.",
+    "Nominations are sparse, pass-local and deduplicated. A clean visible sibling remains indexed, and abandoned passes publish nothing. exit_visibility_queries_only_nominated_roots checks a quiet update with zero and 1000 unrelated nodes and zero idle queries. an_offstage_row_does_not_end_another_rows_exit preserves separate ownership.",
+    "Audited all 13 reported cell fields and documented the exact guards. a_last_sender_let_go_of_in_a_check_rings_after_the_switch_back now also checks Bell.ended before and after live release. no_field_holds_a_cell_a_check_could_write_live passes in both modes.",
+    "Held mailbox and port counters use Ends; Holding and Homes unwind locally; Off is in a test-only submodule. every_drop_is_classified_and_none_does_engine_work passes in both modes, along with held-work teardown and fork-isolation coverage.",
+    "Integrated checkpoint requires the existing K4e hunks in element.rs and layout/{mod,patch,write}.rs, their layout identity/referee/binding/motion/scroll/layer prerequisites, and the coordinated mailbox/window integration. r4-review.md details the ownership and dependencies. The integrated checkout compiled; there is no staged checkpoint."
+  ],
+  "files": [
+    "crates/gui/src/component/control.rs",
+    "crates/gui/src/component/presence.rs",
+    "crates/gui/src/element.rs",
+    "crates/gui/src/layout/mod.rs",
+    "crates/gui/src/layout/patch.rs",
+    "crates/gui/src/layout/write.rs",
+    "crates/gui/src/mailbox.rs",
+    "crates/gui/src/port.rs",
+    "crates/gui/tests/cell_fields.rs",
+    "crates/gui/tests/k4d_presence.rs",
+    "crates/gui/tests/obligations.rs",
+    "docs/adr/0036-user-code-is-entered-through-one-gate-that-asks-its-owner.md",
+    "docs/issues.tsv (follow-up entries through guard.py)",
+    "docs/m10/runs/K4d/r4-review.md",
+    "docs/m10/runs/K4d/r4-report.json",
+    "docs/m10/runs/K4d/cell-isolation.output",
+    "docs/m10/runs/K4d/cell-isolation-rerun.output",
+    "docs/m10/runs/K4d/mailbox-end-isolation.output",
+    "docs/m10/runs/K4d/obligations-cold.output",
+    "docs/m10/runs/K4d/d058-red.output",
+    "docs/m10/runs/K4d/d058-narrow.output",
+    "docs/m10/runs/K4d/d058-fmt.output",
+    "docs/m10/runs/K4d/d058-clippy.output",
+    "docs/m10/runs/K4d/d058-clippy-final.output",
+    "docs/m10/runs/K4d/d058-clippy-passed.output",
+    "docs/m10/runs/K4d/d058-verify.output",
+    "docs/m10/runs/K4d/d058-check.output"
+  ],
+  "tests": [
+    "Red-first k4d_presence: 5 reproduced failures and 12 passes before D058. All 17 pass plain and with GUI_COLD_CHECK=1 after the fix.",
+    "Narrow matrix plain and GUI_COLD_CHECK=1: 283 passed in each mode across cell_fields, k4d_gate, k4d_presence, k4d_r1, k4d_r2, kept_closures, obligations, process_state, layout unit tests, presence unit tests, mailbox unit tests and port unit tests.",
+    "Final presence and exit_visibility_queries_only_nominated_roots reruns after the empty-nomination fast path: passed plain and cold.",
+    "fork_f1b2, fork_f1b3 and fork_owns_only_its_own passed plain and cold during the cell-field follow-up.",
+    "cargo check --tests -p gui, cargo fmt --all --check and cargo clippy --workspace --all-targets --locked -- -D warnings passed.",
+    "Existing r4 dispatch_kinds completed 5/5. Existing workspace runs passed the GUI lib with 1437 passed and 6 ignored each, then stopped at the cell-fields failure fixed here. Full workspace was not rerun for this review submission.",
+    "D045 full benchmark comparison remains open. One-minute load was above 10 CPUs during verification, so no new performance timings were taken."
+  ],
+  "failure_classes": [
+    "1 panic part-way: existing retained-layout recovery and presence cleanup-panic tests",
+    "3 disposal mid-flight: same-frame cleanup when the final root goes offstage and held-work teardown",
+    "4 ordering: visibility nominates a set; control order still determines teardown",
+    "7 nesting and wrappers: mixed in-flow and deferred roots, hidden descendant and unbuilt deferred root",
+    "8 identity across change: existing overlay revival and K4e retained identity tests",
+    "12 cold isolation: Bell.ended release, fork suites, guarded publication and world-routed waiting counters",
+    "13 growth: zero idle visibility queries and a bound based on affected roots with 1000 unrelated nodes",
+    "16 owner independence: one all-offstage row ends without retiring its visible sibling row"
+  ]
+}

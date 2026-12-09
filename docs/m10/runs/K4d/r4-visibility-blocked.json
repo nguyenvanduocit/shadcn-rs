@@ -1,0 +1,35 @@
+{
+  "status": "blocked",
+  "summary": "Build volume recovered. GUI check, formatting, Clippy and 78 existing narrow tests passed. Reproduced premature teardown of a visible exit when its row also contains a hidden descendant. The layout-to-control visibility report crosses K4e's claim. The reproducer is preserved under the run directory and the finding is assigned to K4e in the ledger. The coordinated checkpoint requirements and historical coverage are in r4-review.md.",
+  "claims": [
+    "a_hidden_descendant_does_not_end_its_rows_visible_exit reproduces the D046 failure. A hidden child's report names the same owner as the visible exit, and end_hidden_exits retires that owner in the removal frame.",
+    "Existing k4d_presence, k4d_r1, k4d_r2 and k4d_gate tests passed on the integrated checkout before the separate red probe.",
+    "The joint checkpoint requires the K4e element, binding, layout, motion, scroll and layer integration, and coordinated mailbox/window hunks. The integrated checkout compiled. The exact checkpoint has yet to be staged and verified."
+  ],
+  "files": [
+    "docs/m10/runs/K4d/r4-report.json",
+    "docs/m10/runs/K4d/r4-review.md",
+    "docs/m10/runs/K4d/mixed-visibility-repro.rs",
+    "docs/m10/runs/K4d/mixed-visibility-red.output",
+    "docs/m10/runs/K4d/check-rerun.output",
+    "docs/m10/runs/K4d/fmt-rerun.output",
+    "docs/m10/runs/K4d/clippy-rerun.output",
+    "docs/m10/runs/K4d/dispatch-running-sample.output",
+    "docs/issues.tsv (one entry via guard.py issue)"
+  ],
+  "tests": [
+    "cargo check --tests -p gui: passed on the integrated tree.",
+    "cargo fmt --all --check: passed.",
+    "cargo clippy --workspace --all-targets --locked -- -D warnings: passed after the supervisor fixed dropping-copy-types in reactive/tests.rs.",
+    "component_lints, k4d_gate, k4d_presence, k4d_r1, k4d_r2, kept_closures and process_state: 78 passed in narrow.output.",
+    "k4d_presence a_hidden_descendant_does_not_end_its_rows_visible_exit: reproduced, failed the visibility assertion immediately after removal. The still-red probe was moved into the run directory pending the fix.",
+    "dispatch_kinds: four tests passed and the fault matrix was still executing at cutoff. Process sampling confirmed it reached the harness and CPU time increased after the 60-second notice.",
+    "cargo test --workspace --locked plain and with GUI_COLD_CHECK=1: both running at cutoff, with no failures reported at that point. Historical r3 GUI lib logged 1437 passed and 6 ignored in each mode.",
+    "D045 performance comparison incomplete. Load exceeded 10 CPUs during verification, so no new timings were taken."
+  ],
+  "failure_classes": [
+    "Mixed visibility under D046 reproduces a structure/lifecycle ordering failure: a row is disposed before its visible exit ends.",
+    "Existing coverage audited for classes 1, 2, 3, 4, 7, 8, 12, 13, 15 and 16."
+  ],
+  "blocked_reason": "The engineering manager owns authorization to change the K4e-owned layout reporting paths, and the architect owns the visibility predicate across a row's exiting roots and layers. Coordinate those decisions with K4e before applying the root-cause fix and verifying the exact joint checkpoint."
+}

@@ -1,0 +1,14 @@
+- 2026-11-27 10:32 r4 started engineer 10108bd5 (claude/claude-opus-5-5 high)
+- 2026-11-27 10:32 engineer 10108bd5 failed ([System Error] You've hit your 5-hour limit · resets 6pm (Asia/Saigon)); rate retry in 2 min
+- 2026-11-27 10:34 resumed engineer 10108bd5 after retry 1
+- 2026-11-27 10:34 Operator replaced the rate-limited engineer with Codex via Paseo in the same round.
+- 2026-11-27 10:34 recovering: build waits on no agent (an earlier transition failed)
+- 2026-11-27 10:34 r4 started engineer e13e039e (codex/gpt-6.2-sol medium)
+- 2026-11-27 10:39 BLOCKED: engineer: The host/build-volume owner must restore reliable access to /Volumes/Build. Cargo was sampled waiting in filesystem open during rustc-info lookup; the cached dispatch binary independently stalled in dyld opening its executable. The engineering manager must coordinate the joint checkpoint with K4e for the directly coupled foreign files listed in r4-review.md. The exact checkpoint must still be built and tested.
+- 2026-11-27 10:47 resumed by the owner (build)
+- 2026-11-27 10:49 BLOCKED: engineer: The engineering manager owns authorization to change the K4e-owned layout reporting paths, and the architect owns the visibility predicate across a row's exiting roots and layers. Coordinate those decisions with K4e before applying the root-cause fix and verifying the exact joint checkpoint.
+- 2026-11-27 11:09 resumed by the owner (build)
+- 2026-11-27 11:17 r4 started hunt-codex 2c0fb2b2 (codex/gpt-6.2-astra high)
+- 2026-11-27 11:17 r4 started hunt-claude aa9b87e9 (claude/claude-opus-5-5 high)
+- 2026-11-27 11:24 r4 review FAIL: 2 important, 0 not fixed, 0 plausible; classes 13 Growth per frame and quadratic scans, Nesting and wrappers
+- 2026-11-27 11:24 CAPPED: round 4 failed and the cap is 4. Close it, or raise the cap, then `sup resume K4d`.
