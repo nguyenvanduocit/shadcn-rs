@@ -18,7 +18,11 @@ use gui::app::Scenario;
 use gui::clock;
 use gui::compositor::{Seen, WheelInput, WheelPhase, Wheeled};
 use gui::prelude::*;
+use gui::window::Input;
 use gui::{ScrollHandle, Signal, div};
+
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
 
 #[test]
 fn scaled_anchor_opens_at_the_visible_trigger_edge() {
@@ -245,7 +249,6 @@ fn scaled_hit_drag_ring_and_ime_follow_the_visible_field() {
 }
 
 #[test]
-#[ignore = "issue 784: pointer-transparent event recipients need presented geometry"]
 fn scaled_pass_through_handler_gets_its_own_coordinates() {
     let pressed = Signal::new(None);
     let root = |scale: f32| {
@@ -298,6 +301,187 @@ fn scaled_pass_through_handler_gets_its_own_coordinates() {
     assert_eq!(pressed.get_untracked(), None, "the transparent box cannot take a press");
     input.mouse_down(&current, &mut text, 20.0, 30.0);
     assert_eq!(pressed.get_untracked(), Some((40.0, 60.0)));
+}
+
+#[test]
+fn scaled_pass_through_field_keeps_its_presented_ime_caret() {
+    let field = gui::TextField::new("scale");
+    let pose = Signal::new(1.0);
+    let mut s = Scenario::measuring(
+        move || {
+            div().size(200.0).padding(20.0).child(
+                gui::text_input(&field)
+                    .width(100.0)
+                    .height(40.0)
+                    .origin(Origin::At([Calc::px(0.0); 2]))
+                    .scale(move || pose.get())
+                    .pass_through(),
+            )
+        },
+        200,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("field").expect("present");
+    s.press(gui::NamedKey::Tab, gui::Modifiers::default());
+    s.frame("keyboard focus").expect("present");
+    s.press(gui::NamedKey::Home, gui::Modifiers::default());
+    s.frame("caret at the start").expect("present");
+    let start = s.ime_target().expect("focused field").area;
+    s.press(gui::NamedKey::End, gui::Modifiers::default());
+    s.frame("caret at the end").expect("present");
+    let full = s.ime_target().expect("focused field").area;
+    assert!(full.right() > start.right(), "the IME area follows the moved caret");
+    assert!(
+        full.height > 0.0 && full.height < 40.0,
+        "the caret occupies a line, {full:?}"
+    );
+
+    s.act("halve scale", || pose.set(0.5));
+    s.frame("scaled field").expect("present");
+    let half = s.ime_target().expect("focused scaled field").area;
+    let expected = [
+        20.0 + (full.x - 20.0) * 0.5,
+        20.0 + (full.y - 20.0) * 0.5,
+        full.width * 0.5,
+        full.height * 0.5,
+    ];
+    for (actual, expected) in [half.x, half.y, half.width, half.height].into_iter().zip(expected) {
+        assert!((actual - expected).abs() < 0.01, "scaled caret {half:?} from {full:?}");
+    }
+}
+
+type RowPress = Signal<Option<(u64, f32, f32)>>;
+
+fn rows_scenario(rows: Signal<Vec<u64>>, scale: Signal<f32>, got: RowPress) -> Scenario {
+    let mut s = Scenario::measuring(
+        move || {
+            div().size(200.0).child(gui::component::each(
+                move || rows.get(),
+                |row| *row,
+                move |row| {
+                    let key = row.key();
+                    div()
+                        .size(100.0)
+                        .origin(Origin::At([Calc::px(0.0); 2]))
+                        .scale(move || scale.get())
+                        .pass_through()
+                        .on_mouse_down(move |e| got.set(Some((key, e.x - e.bounds.x, e.y - e.bounds.y))))
+                        .child(div().width(50.0).height(100.0).cursor(Cursor::Pointer))
+                },
+            ))
+        },
+        200,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    s.frame("rows").expect("present");
+    s
+}
+
+#[test]
+fn unmounted_transparent_row_receives_nothing() {
+    let rows = Signal::new(vec![1, 2]);
+    let got = Signal::new(None);
+    let mut s = rows_scenario(rows, Signal::new(0.5), got);
+    let press = s.queue(Input::MouseDown { x: 10.0, y: 20.0 });
+    s.act("drop row 1", || rows.set(vec![2]));
+    s.frame("dropped").expect("present");
+    s.handle(press);
+    assert_eq!(got.get_untracked(), None);
+    s.click(10.0, 20.0);
+    assert_eq!(got.get_untracked(), Some((2, 20.0, 40.0)));
+}
+
+#[test]
+fn remounted_transparent_row_rejects_the_old_press() {
+    let rows = Signal::new(vec![1, 2]);
+    let got = Signal::new(None);
+    let mut s = rows_scenario(rows, Signal::new(0.5), got);
+    let press = s.queue(Input::MouseDown { x: 10.0, y: 20.0 });
+    s.act("drop row 1", || rows.set(vec![2]));
+    s.frame("dropped").expect("present");
+    s.act("remount row 1", || rows.set(vec![1, 2]));
+    s.frame("remounted").expect("present");
+    s.handle(press);
+    assert_eq!(got.get_untracked(), None);
+    s.click(10.0, 20.0);
+    assert_eq!(got.get_untracked(), Some((1, 20.0, 40.0)));
+}
+
+#[test]
+fn keyed_swap_routes_to_the_shown_transparent_row_in_its_space() {
+    let rows = Signal::new(vec![1, 2]);
+    let scale = Signal::new(0.5);
+    let got = Signal::new(None);
+    let mut s = rows_scenario(rows, scale, got);
+    let press = s.queue(Input::MouseDown { x: 10.0, y: 20.0 });
+    s.act("swap rows", || rows.set(vec![2, 1]));
+    s.frame("swapped").expect("present");
+    s.handle(press);
+    assert_eq!(got.get_untracked(), Some((1, 20.0, 40.0)));
+    let press = s.queue(Input::MouseDown { x: 10.0, y: 20.0 });
+    s.act("shrink after the swap", || scale.set(0.25));
+    s.frame("shrunk").expect("present");
+    s.handle(press);
+    assert_eq!(got.get_untracked(), Some((2, 20.0, 40.0)));
+}
+
+#[test]
+fn recipient_width_edit_keeps_paint_allocation_count() {
+    use gui::{color::Color, compositor::Commit, interact::InputState, layout::LayoutTree};
+    use gui::{motion::Motion, paint::Painter, text::TextSystem};
+
+    fn samples(receiver: bool, matrix_only: bool) -> Vec<u64> {
+        let width = Signal::new(100.0);
+        let scale = Signal::new(0.5);
+        let parent = div()
+            .height(100.0)
+            .origin(Origin::At([Calc::px(0.0); 2]))
+            .pass_through()
+            .width(move || width.get())
+            .scale(move || scale.get());
+        let parent = if receiver { parent.on_mouse_down(|_| {}) } else { parent };
+        let page = div()
+            .size(200.0)
+            .pass_through()
+            .child(parent.child(div().width(50.0).height(100.0).cursor(Cursor::Pointer)))
+            .into_element();
+        let state = InputState::default();
+        let mut tree = LayoutTree::new();
+        let mut painter = Painter::default();
+        let mut text = TextSystem::new();
+        let mut motion = Motion::default();
+        let mut commit = Commit::default();
+        let mut counts = Vec::new();
+        for step in 0..10 {
+            let alternate = step < 8 && step % 2 == 1;
+            if matrix_only {
+                scale.set(if alternate { 0.25 } else { 0.5 });
+            } else {
+                width.set(if alternate { 120.0 } else { 100.0 });
+            }
+            let frame = tree.layout(&page, 200.0, 200.0, state.state(), &mut motion, &mut text);
+            let (_, heap) = gui::heap::measure(|| {
+                painter.record(frame, &mut text, (200, 200), 1.0, Color::WHITE, false, &mut commit);
+            });
+            if step >= 4 {
+                counts.push(heap.expect("counting allocator").allocations);
+            }
+        }
+        counts
+    }
+
+    let passive = samples(false, true);
+    let recipient = samples(true, true);
+    assert_eq!(recipient, passive, "matrix-only allocation count");
+    assert_eq!(recipient, [0; 6], "matrix edits and the steady frame");
+    let passive = samples(false, false);
+    let recipient = samples(true, false);
+    assert_eq!(recipient, passive, "recipient-only width allocation count");
+    assert_eq!(recipient, [0; 6], "width edits and the steady frame");
 }
 
 /// The three scroll containers: the page around, and two lists 100 px

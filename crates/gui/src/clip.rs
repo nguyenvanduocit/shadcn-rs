@@ -2749,6 +2749,8 @@ mod tests {
     #[test]
     fn the_index_finds_what_a_walk_of_the_table_finds() {
         let pose = crate::Signal::new((0.5, 30.0));
+        let width = crate::Signal::new(40.0);
+        let pressed = crate::Signal::new(None);
         let tree = move || {
             let boxed = |x: f32, y: f32, w: f32, h: f32| {
                 div()
@@ -2792,10 +2794,14 @@ mod tests {
                         .position(crate::style::Position::Absolute)
                         .left(280.0)
                         .top(320.0)
-                        .size(40.0)
+                        .width(move || width.get())
+                        .height(40.0)
                         .origin(crate::style::Origin::At([crate::style::Calc::px(0.0); 2]))
                         .scale(move || pose.get().0)
                         .rotate(move || pose.get().1)
+                        .pass_through()
+                        .on_mouse_down(move |e| pressed.set(Some((e.x - e.bounds.x, e.y - e.bounds.y, e.bounds.width))))
+                        .on_wheel(|_| true)
                         .child(boxed(8.0, 4.0, 28.0, 16.0).cursor(crate::style::Cursor::Grab)),
                 )
                 .into_element()
@@ -2834,7 +2840,7 @@ mod tests {
             }
         }
         assert!(compared > 1_000, "{compared} points hit something");
-        compare_scale_edits(&mut s, pose);
+        compare_scale_edits(&mut s, pose, width, pressed);
         compare_scaled_anchors();
     }
 
@@ -2917,12 +2923,17 @@ mod tests {
 
     /// Invert declared uniform scale and rotation analytically. The
     /// oracle reads neither the hit boxes nor the paint property tree.
-    fn compare_scale_edits(s: &mut crate::app::Scenario, pose: crate::Signal<(f32, f32)>) {
+    fn compare_scale_edits(
+        s: &mut crate::app::Scenario,
+        pose: crate::Signal<(f32, f32)>,
+        width: crate::Signal<f32>,
+        pressed: crate::Signal<Option<(f32, f32, f32)>>,
+    ) {
         let held = s.presented();
         let accepts = |hit: &crate::compositor::Hit| hit.cursor == Some(crate::style::Cursor::Grab);
         // The laid-out child's left edge is x=288. The initial pose
         // puts the child centre on its other side.
-        let shown_centre = (286.53, 330.70);
+        let shown_centre = recipient_window(0.5, 30.0, (22.0, 12.0));
         let mut broken = (*held).clone();
         for transform in &mut broken.properties.transforms {
             transform.matrix = None;
@@ -2940,14 +2951,11 @@ mod tests {
                 std::sync::Arc::ptr_eq(&held.hits, &frame.hits),
                 "matrix-only edits keep the table"
             );
+            assert!(std::sync::Arc::ptr_eq(&held.recipients, &frame.recipients));
             let view = super::HitView::of(&frame, None);
             let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
             // Test the child centre as well as random points in its vicinity.
-            let (sample_sin, sample_cos) = degrees.to_radians().sin_cos();
-            let centre = (
-                280.0 + scale * (22.0 * sample_cos - 12.0 * sample_sin),
-                320.0 + scale * (22.0 * sample_sin + 12.0 * sample_cos),
-            );
+            let centre = recipient_window(scale, degrees, (22.0, 12.0));
             for point in
                 std::iter::once(centre).chain((0..64).map(|_| (240.0 + 90.0 * rng.unit(), 275.0 + 95.0 * rng.unit())))
             {
@@ -2971,8 +2979,145 @@ mod tests {
                     assert!((f64::from(actual_x) - x).abs() < 0.001 && (f64::from(actual_y) - y).abs() < 0.001);
                 }
             }
+            s.act("clear observed press", || pressed.set(None));
+            s.click(centre.0, centre.1);
+            let actual = pressed.get_untracked();
+            if scale == 0.0 {
+                assert_eq!(actual, None, "a singular child cannot route to its parent");
+            } else {
+                assert!(
+                    recipient_matches(actual, 40.0),
+                    "step {step}, parent received {actual:?}"
+                );
+                assert!(s.wheel(8.0), "the child's hit reaches the parent's wheel handler");
+            }
+            s.act("clear observed press", || pressed.set(None));
+            let outside_child = recipient_window(scale, degrees, (4.0, 30.0));
+            s.click(outside_child.0, outside_child.1);
+            assert_eq!(pressed.get_untracked(), None, "the parent itself takes no hit");
+            // The miss starts a new notched gesture even at scales where
+            // the points are less than the latch slop apart.
+            s.wait(std::time::Duration::from_millis(600));
+            assert!(!s.wheel(8.0), "the parent alone is no wheel target");
             assert!(super::HitView::of(&held, None).hit(shown_centre, accepts).is_some());
         }
+        let before_width = s.presented();
+        s.act("resize the recipient only", || width.set(64.0));
+        s.frame("recipient wider").expect("a frame");
+        let wider = s.presented();
+        assert!(std::sync::Arc::ptr_eq(&before_width.hits, &wider.hits));
+        assert!(!std::sync::Arc::ptr_eq(&before_width.recipients, &wider.recipients));
+        let (scale, degrees) = pose.get_untracked();
+        let centre = recipient_window(scale, degrees, (22.0, 12.0));
+        s.act("clear observed press", || pressed.set(None));
+        press_in(s, &wider, centre);
+        assert!(recipient_matches(pressed.get_untracked(), 64.0));
+
+        s.act("clear observed press", || pressed.set(None));
+        press_in(s, &held, shown_centre);
+        assert!(recipient_matches(pressed.get_untracked(), 40.0));
+
+        // Removing only recipient geometry preserves the hit, yet the
+        // same delivery referee rejects the coordinates from the fallback.
+        let mut broken = (*held).clone();
+        broken.recipients = std::sync::Arc::default();
+        assert!(super::HitView::of(&broken, None).hit(shown_centre, accepts).is_some());
+        s.act("clear observed press", || pressed.set(None));
+        press_in(s, &std::sync::Arc::new(broken), shown_centre);
+        let actual = pressed.get_untracked();
+        assert!(
+            actual.is_some() && !recipient_matches(actual, 40.0),
+            "broken delivery {actual:?}"
+        );
+        compare_recipient_structure(&mut rng);
+    }
+
+    fn compare_recipient_structure(rng: &mut crate::testing::Rng) {
+        let mut keys = vec![1_u64, 2, 3];
+        let rows = crate::Signal::new(keys.clone());
+        let open = crate::Signal::new(true);
+        let scale = crate::Signal::new(0.5_f32);
+        let pressed = crate::Signal::new(None);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div().size(240.0).child(crate::component::show(
+                    move || open.get(),
+                    move || {
+                        crate::component::each(
+                            move || rows.get(),
+                            |key| *key,
+                            move |row| {
+                                let key = row.key();
+                                div()
+                                    .size(80.0)
+                                    .origin(crate::style::Origin::At([crate::style::Calc::px(0.0); 2]))
+                                    .scale(move || scale.get())
+                                    .pass_through()
+                                    .on_mouse_down(move |e| {
+                                        pressed.set(Some((key, e.x - e.bounds.x, e.y - e.bounds.y)));
+                                    })
+                                    .child(div().width(40.0).height(80.0).cursor(crate::style::Cursor::Grab))
+                            },
+                        )
+                    },
+                ))
+            },
+            240,
+            240,
+            1.0,
+        )
+        .expect("recipient scenario");
+        s.frame("initial keyed recipients").expect("a frame");
+        let mut removed = None;
+        for step in 0..12 {
+            let at = *rng.pick(&[0_usize, 1]).expect("row choice");
+            match step % 3 {
+                0 => keys.rotate_left(at.saturating_add(1)),
+                1 => removed = Some(keys.remove(at)),
+                _ => keys.insert(at, removed.take().expect("removed row")),
+            }
+            let pose = *rng.pick(&[0.25, 0.5, 0.75]).expect("scale choice");
+            s.act("change keyed recipients", || {
+                rows.set(keys.clone());
+                scale.set(pose);
+                pressed.set(None);
+            });
+            s.frame("present changed rows").expect("a frame");
+            let y = if at == 0 { 0.0 } else { 80.0 };
+            s.click(20.0 * pose, y + 30.0 * pose);
+            let key = *keys.get(at).expect("row");
+            assert_eq!(pressed.get_untracked(), Some((key, 20.0, 30.0)), "step {step}");
+        }
+        s.act("hide the recipient list", || {
+            open.set(false);
+            pressed.set(None);
+        });
+        s.frame("hidden list").expect("a frame");
+        s.click(10.0, 15.0);
+        assert_eq!(pressed.get_untracked(), None);
+        s.act("show the recipient list", || {
+            scale.set(0.5);
+            open.set(true);
+        });
+        s.frame("remounted list").expect("a frame");
+        s.click(10.0, 15.0);
+        assert_eq!(pressed.get_untracked(), keys.first().map(|&key| (key, 20.0, 30.0)));
+    }
+
+    fn recipient_window(scale: f32, degrees: f32, (x, y): (f32, f32)) -> (f32, f32) {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        (280.0 + scale * (x * cos - y * sin), 320.0 + scale * (x * sin + y * cos))
+    }
+
+    fn recipient_matches(actual: Option<(f32, f32, f32)>, width: f32) -> bool {
+        actual.is_some_and(|(x, y, w)| (x - 22.0).abs() < 0.001 && (y - 12.0).abs() < 0.001 && w == width)
+    }
+
+    fn press_in(s: &mut crate::Scenario, frame: &std::sync::Arc<crate::compositor::Presented>, (x, y): (f32, f32)) {
+        use crate::compositor::Shown;
+        use crate::window::Input;
+        s.send_shown(Input::MouseDown { x, y }, Shown::Frame(frame.clone()));
+        s.send_shown(Input::MouseUp { x, y }, Shown::Frame(frame.clone()));
     }
 
     /// A frame of one box that takes clicks, made 40 px square in its hit

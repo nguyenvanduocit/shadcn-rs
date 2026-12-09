@@ -21,7 +21,7 @@
 //! only for what it does.
 
 use crate::compositor::motion;
-use crate::compositor::{Hit, HitTarget, NodeKey, Presented, ShownText};
+use crate::compositor::{Hit, HitTarget, NodeKey, Presented, RecipientGeometry, ShownText};
 use crate::geometry::Bounds;
 use crate::layout::{Content, Frame, FrameNode, Scroll};
 use crate::style::{Cursor, ResolvedText};
@@ -144,33 +144,44 @@ struct Anchor<'a> {
 }
 
 impl<'a> Anchor<'a> {
-    /// Node `i` of `frame` as `shown` showed it: its own box, or that of
-    /// its nearest ancestor that took the pointer (a node that takes none
-    /// has no box shown: it goes where that ancestor goes). `None` when
-    /// none of its chain showed one.
+    /// Node `i` of `frame` as `shown` showed it. Both pointer hits and
+    /// transparent recipients can have their own record. A node missing
+    /// from the presentation inherits the space of its nearest recorded ancestor.
     fn of(shown: &'a Presented, keys: &HitKeys, frame: &Frame, i: usize) -> Option<Self> {
         let mut at = Some(i);
         while let Some(k) = at {
             visited();
-            if let Some((place, hit)) = keys.find(&shown.hits, frame, k) {
-                let b = frame.node(k).map(|n| n.bounds(SIGHT)).unwrap_or_default();
-                let text = (k == i)
-                    .then(|| {
-                        let at = shown.texts.binary_search_by_key(&place, |e| e.0).ok()?;
-                        shown.texts.get(at).map(|e| &e.1)
-                    })
-                    .flatten();
+            let node = frame.node(k)?;
+            let own = k == i;
+            let geometry = if let Some((place, hit)) = keys.find(&shown.hits, frame, k) {
+                let text = if own {
+                    shown
+                        .texts
+                        .binary_search_by_key(&place, |e| e.0)
+                        .ok()
+                        .and_then(|at| shown.texts.get(at).map(|e| &e.1))
+                } else {
+                    None
+                };
+                Some((hit.rect, hit.transform, text))
+            } else {
+                RecipientGeometry::find(&shown.recipients, NodeKey::of(node.id))
+                    .filter(|r| node_of(frame, r.target) == Some(k))
+                    .map(|r| (r.rect, r.transform, r.text.as_ref().filter(|_| own)))
+            };
+            if let Some((bounds, transform, text)) = geometry {
+                let b = node.bounds(SIGHT);
                 return Some(Self {
                     props: &shown.properties,
                     scale: if shown.scale > 0.0 { shown.scale } else { 1.0 },
-                    bounds: hit.rect,
-                    transform: hit.transform,
-                    own: k == i,
+                    bounds,
+                    transform,
+                    own,
                     origin: (b.x, b.y),
                     text,
                 });
             }
-            at = frame.node(k).and_then(|n| n.parent);
+            at = node.parent;
         }
         None
     }
@@ -558,7 +569,7 @@ impl<'a> Shown<'a> {
     /// (its size), where the frame laid out has the node (the origin its
     /// points are given from, [`Self::to_node`]), so a point and the box
     /// it is in are one frame's. A node that showed no box of its own
-    /// (it takes no pointer, or was made since) has its box as laid out.
+    /// has its box as laid out.
     pub(super) fn bounds(&self, i: usize) -> Bounds {
         self.box_of(i, self.place(i))
     }

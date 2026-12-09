@@ -26,7 +26,9 @@ use std::time::Duration;
 use crate::clock;
 use crate::color::Color;
 use crate::compositor::Commit;
-use crate::compositor::{Compositing, Hit, MovingNode, NodeKey, ScrollNode, ShownText, ThumbNode};
+use crate::compositor::{
+    Compositing, Hit, HitTarget, MovingNode, NodeKey, RecipientGeometry, ScrollNode, ShownText, ThumbNode,
+};
 use crate::effects;
 use crate::figure::{Path, PathBuilder, PathStyle, Stroke, fitted_dash};
 use crate::geometry::{Bounds, NodeId};
@@ -178,6 +180,9 @@ pub struct Painter {
     /// Scratch: the tables' texts as made, by the place of their box in
     /// the hit table ([`Compositing::texts`]).
     texts: Vec<(u32, Arc<ShownText>)>,
+    /// Previous recipient tables, kept until the painter can reuse their
+    /// allocation after the compositor lets them go.
+    retired_recipients: std::collections::VecDeque<Arc<[RecipientGeometry]>>,
     /// Focused inputs, whose caret blinks.
     blinkers: Vec<usize>,
     /// Scratch: the nodes a record visits.
@@ -221,6 +226,7 @@ pub struct Painter {
 struct TablesWork {
     scrollers: Vec<ScrollNode>,
     hits: Vec<Hit>,
+    recipients: Vec<RecipientGeometry>,
     moving: Vec<MovingNode>,
     /// Per frame node: the scroll container it is in, whether a wheel
     /// handler is on it or an ancestor below that container, and the
@@ -918,6 +924,28 @@ fn is_blinker(node: &FrameNode) -> bool {
 /// The box the compositor hit-tests a node by.
 fn hit_box(node: &FrameNode) -> HitBox {
     (node.space(SIGHT), node.look.shape, node.look.hit_slop)
+}
+
+/// A shown, pointer-transparent node can still receive a routed event or
+/// hold the focus that positions an input method.
+fn receives_geometry(frame: &Frame, i: usize, node: &FrameNode) -> bool {
+    !node.look.invisible
+        && frame.behaviour(i).is_some_and(|b| {
+            let h = &b.handlers;
+            b.pass_through
+                && !b.inert
+                && (b.focus.is_some()
+                    || b.field.is_some()
+                    || h.click.is_some()
+                    || h.mouse_down.is_some()
+                    || h.drag.is_some()
+                    || h.secondary_click.is_some()
+                    || h.pointer.is_some()
+                    || h.wheel.is_some()
+                    || h.long_press.is_some()
+                    || h.release.is_some()
+                    || h.touch.is_some())
+        })
 }
 
 /// `b` (laid out in the window) from the corner of `node`'s border box.
@@ -2060,12 +2088,25 @@ impl Painter {
         Ok(compositing)
     }
 
-    /// Whether node `i`'s box the compositor hit-tests changed.
+    /// Whether node `i`'s input geometry or cursor changed.
     fn hit_changed(&self, frame: &Frame, i: usize, node: &FrameNode) -> bool {
+        let takes = frame.takes_pointer(i);
         self.modal_regions.binary_search(&i).is_ok()
             != crate::layer::shown_policy(frame, i).is_some_and(|l| l.is_modal())
-            || frame.takes_pointer(i).then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
+            || takes.then(|| hit_box(node)) != self.hit_rect.get(i).copied().flatten()
+            || !takes && self.recipient_changed(frame, i, node)
             || self.cursor_at(frame, i, node) != self.cursor_of.get(i).copied().flatten()
+    }
+
+    // The rewrite already compares placed transform IDs, and text_changed
+    // checks text even when this box stays the same.
+    fn recipient_changed(&self, frame: &Frame, i: usize, node: &FrameNode) -> bool {
+        let was = RecipientGeometry::find(&self.compositing.recipients, NodeKey::of(node.id));
+        if receives_geometry(frame, i, node) {
+            was.is_none_or(|r| r.rect != node.space(SIGHT) || r.target.owner != crate::interact::owner_of(frame, i))
+        } else {
+            was.is_some()
+        }
     }
 
     /// The cursor node `i` shows: its own, or its parent's as the last
@@ -2082,7 +2123,7 @@ impl Painter {
     /// ([`ShownText`]).
     fn text_changed(&self, frame: &Frame, i: usize, node: &FrameNode) -> bool {
         let was = self.shown_text.get(i).and_then(Option::as_deref);
-        if frame.takes_pointer(i) {
+        if frame.takes_pointer(i) || receives_geometry(frame, i, node) {
             let content = self.placed.get(i).map_or(0, |p| p.content);
             !shows_text(frame, i, node, content, was)
         } else {
@@ -2123,6 +2164,7 @@ impl Painter {
         let TablesWork {
             scrollers,
             hits,
+            recipients,
             moving,
             scroller_of,
             wheel_below,
@@ -2132,6 +2174,7 @@ impl Painter {
         } = &mut work;
         scrollers.clear();
         hits.clear();
+        recipients.clear();
         moving.clear();
         grids.clear();
         drawings.clear();
@@ -2180,6 +2223,7 @@ impl Painter {
         let TablesWork {
             scrollers,
             hits,
+            recipients,
             moving,
             scroller_of,
             wheel_below,
@@ -2198,7 +2242,7 @@ impl Painter {
                 effect: 0,
                 scroller: None,
                 wheel: false,
-                target: crate::compositor::HitTarget {
+                target: HitTarget {
                     key: NodeKey::new(0),
                     slot: None,
                     owner: None,
@@ -2277,6 +2321,7 @@ impl Painter {
             *at = within;
         }
         let takes = frame.takes_pointer(i);
+        let receives = !takes && receives_geometry(frame, i, node);
         if takes && let Some(entry) = shown_drawing(node) {
             drawings.push((NodeKey::of(node.id), entry));
         }
@@ -2286,19 +2331,21 @@ impl Painter {
         // The text its box shows input: the one the last tables had,
         // while it shows the same.
         let was = self.shown_text_was.get_mut(i).and_then(Option::take);
-        let text = takes
+        let text = (takes || receives)
             .then(|| match was {
                 Some(t) if shows_text(frame, i, node, p.content, Some(&t)) => Some(t),
                 _ => shown_text(frame, i, node, p.content).map(Arc::new),
             })
             .flatten();
-        if let (Some(t), Ok(at)) = (&text, u32::try_from(hits.len())) {
-            self.texts.push((at, Arc::clone(t)));
-        }
-        if let Some(at) = self.shown_text.get_mut(i) {
-            *at = text;
-        }
+        let target = || HitTarget {
+            key: NodeKey::of(node.id),
+            slot: frame.address(i),
+            owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
+        };
         if takes {
+            if let (Some(t), Ok(at)) = (&text, u32::try_from(hits.len())) {
+                self.texts.push((at, Arc::clone(t)));
+            }
             let (rect, shape, slop) = hit_box(node);
             hits.push(Hit {
                 rect,
@@ -2309,15 +2356,21 @@ impl Painter {
                 effect: p.effect,
                 scroller: within,
                 wheel: routes_wheel,
-                target: crate::compositor::HitTarget {
-                    key: NodeKey::of(node.id),
-                    slot: frame.address(i),
-                    owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
-                },
+                target: target(),
                 cursor,
                 drawing: matches!(node.content, Content::Drawn(_)),
                 below_modal: node_layer < floor,
             });
+        } else if receives {
+            recipients.push(RecipientGeometry {
+                target: target(),
+                rect: node.space(SIGHT),
+                transform: p.transform,
+                text: text.clone(),
+            });
+        }
+        if let Some(at) = self.shown_text.get_mut(i) {
+            *at = text;
         }
         if let Some(m) = &node.moving {
             if let Some(grid) = GridChange::of(node, scale) {
@@ -2485,6 +2538,7 @@ impl Painter {
     /// when what it indexes changed: a scroller's place or a hit's reach,
     /// not an offset (at the cost of the comparison already made).
     fn keep_compositing(&mut self) {
+        self.keep_recipients();
         let c = &mut self.compositing;
         let work = &mut self.tables_work;
         let (scrollers, hits) = (&work.scrollers, &work.hits);
@@ -2513,6 +2567,35 @@ impl Painter {
         if c.texts.len() != self.texts.len() || !c.texts.iter().zip(&self.texts).all(|(a, b)| same(a, b)) {
             c.texts = std::sync::Arc::from(self.texts.as_slice());
         }
+    }
+
+    /// Reuse table storage only after its presentation and commit readers
+    /// let go. A count change clears the old size class, and retained old
+    /// frames can pin at most a timeline's worth of buffers in this pool.
+    fn keep_recipients(&mut self) {
+        let next = &mut self.tables_work.recipients;
+        next.sort_unstable_by_key(|r| r.target.key);
+        let current = &mut self.compositing.recipients;
+        if **current == **next {
+            return;
+        }
+        if current.len() != next.len() {
+            self.retired_recipients.clear();
+            *current = Arc::from(next.as_slice());
+            return;
+        }
+        for retired in &mut self.retired_recipients {
+            if let Some(table) = Arc::get_mut(retired) {
+                table.clone_from_slice(next);
+                std::mem::swap(current, retired);
+                return;
+            }
+        }
+        if self.retired_recipients.len() == crate::compositor::KEPT {
+            self.retired_recipients.pop_front();
+        }
+        self.retired_recipients
+            .push_back(std::mem::replace(current, Arc::from(next.as_slice())));
     }
 
     fn keep_sticky(&mut self, frame: &Frame) {
@@ -4021,6 +4104,25 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
     {
         return Some("modal floor differs in the compositor hit or scroll table".into());
     }
+    let recipients_a = &a.compositing.recipients;
+    let recipients_b = &b.compositing.recipients;
+    if recipients_a.len() != recipients_b.len() {
+        return Some("pointer-transparent recipient table has a different length".into());
+    }
+    for (x, y) in recipients_a.iter().zip(recipients_b.iter()) {
+        let origin_a = a.properties.transform(x.transform).offset;
+        let origin_b = b.properties.transform(y.transform).offset;
+        if x.target.key != y.target.key
+            || x.rect.translated(origin_a.0, origin_a.1) != y.rect.translated(origin_b.0, origin_b.1)
+            || !a
+                .properties
+                .matrices(x.transform, 0)
+                .eq(b.properties.matrices(y.transform, 0))
+            || !same_recipient_text(x, &a.properties, y, &b.properties)
+        {
+            return Some(format!("recipient geometry differs at {:?}", x.target.key));
+        }
+    }
     type Shown<'s> = (Vec<&'s Item>, Vec<crate::scene::Depends>);
     /// A chunk's items the window shows, under all its state depends on,
     /// read as values ([`Properties::depends`]: every clip, transform and
@@ -4133,6 +4235,23 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
         }
     }
     None
+}
+
+/// Cold text comparisons read the scroll transform's value. Its ID is
+/// assigned by each painter independently, like the border box's ID.
+fn same_recipient_text(x: &RecipientGeometry, a: &Properties, y: &RecipientGeometry, b: &Properties) -> bool {
+    let (Some(left), Some(right)) = (&x.text, &y.text) else {
+        return x.text.is_none() && y.text.is_none();
+    };
+    let without_scroll_id = |t: &ShownText| {
+        let mut t = t.clone();
+        if let ShownText::Field { scrolls, .. } = &mut t {
+            *scrolls = None;
+        }
+        t
+    };
+    left.scrolled(a, x.transform) == right.scrolled(b, y.transform)
+        && without_scroll_id(left) == without_scroll_id(right)
 }
 
 #[cfg(test)]
@@ -4801,6 +4920,48 @@ mod tests {
             scene_differs(&frame, &a, &placed).is_some(),
             "a parent clip's transform differs"
         );
+    }
+
+    #[test]
+    fn the_cold_referee_rejects_a_broken_recipient_table() {
+        use crate::prelude::*;
+
+        let field = crate::TextField::new("cold");
+        let mut s = crate::Scenario::measuring(
+            move || crate::text_input(&field).size(100.0).scale(0.5).pass_through(),
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        s.frame("transparent field").expect("a frame");
+        let scene = s.parts().0.clone();
+        let frame = s.last();
+        assert_eq!(scene_differs(frame, &scene, &scene.clone()), None);
+
+        let mut dropped = scene.clone();
+        dropped.compositing.recipients = Arc::default();
+        assert!(scene_differs(frame, &scene, &dropped).is_some(), "a dropped table");
+
+        let mut moved = scene.clone();
+        let row = Arc::make_mut(&mut moved.compositing.recipients)
+            .first_mut()
+            .expect("a recipient");
+        row.rect.x += 4.0;
+        assert!(scene_differs(frame, &scene, &moved).is_some(), "a shifted rectangle");
+
+        let mut changed_text = scene.clone();
+        let text = Arc::make_mut(&mut changed_text.compositing.recipients)
+            .first_mut()
+            .and_then(|row| row.text.as_mut())
+            .expect("presented text");
+        let content = match Arc::make_mut(text) {
+            ShownText::Field { content, .. } => Some(content),
+            _ => None,
+        }
+        .expect("field text");
+        *content = Arc::from("warm");
+        assert!(scene_differs(frame, &scene, &changed_text).is_some(), "different text");
     }
 
     fn square(at: f32, size: f32) -> Bounds {

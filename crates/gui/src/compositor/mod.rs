@@ -353,6 +353,37 @@ pub struct HitTarget {
     pub(crate) owner: Option<crate::reactive::OwnerId>,
 }
 
+/// Published geometry of a pointer-transparent node that can receive input.
+#[derive(Clone, Debug)]
+pub(crate) struct RecipientGeometry {
+    pub(crate) target: HitTarget,
+    /// Border box in the node's paint space.
+    pub(crate) rect: Bounds,
+    pub(crate) transform: u32,
+    pub(crate) text: Option<Arc<ShownText>>,
+}
+
+impl PartialEq for RecipientGeometry {
+    fn eq(&self, other: &Self) -> bool {
+        self.target == other.target
+            && self.rect == other.rect
+            && self.transform == other.transform
+            && match (&self.text, &other.text) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl RecipientGeometry {
+    /// The table is published in node key order.
+    pub(crate) fn find(table: &[Self], key: NodeKey) -> Option<&Self> {
+        let i = table.binary_search_by_key(&key, |r| r.target.key).ok()?;
+        table.get(i)
+    }
+}
+
 gui_api! {
     internal
     /// A node whose opacity and transform the compositor moves.
@@ -411,6 +442,8 @@ pub struct Compositing {
     pub scrollers: Arc<[ScrollNode]>,
     /// Pointer targets in painting order.
     pub hits: Arc<[Hit]>,
+    /// Geometry for delivery by node key. The hit and wheel indexes use `hits`.
+    pub(crate) recipients: Arc<[RecipientGeometry]>,
     /// Nodes with compositor-driven transforms or opacity.
     pub moving: Arc<[MovingNode]>,
     /// The text of each box of `hits` that shows text input hits into
@@ -429,6 +462,7 @@ impl Default for Compositing {
             drawings: Arc::default(),
             scrollers: Arc::from(Vec::new()),
             hits: Arc::from(Vec::new()),
+            recipients: Arc::default(),
             moving: Arc::from(Vec::new()),
             texts: Arc::from(Vec::new()),
             index: Arc::default(),
@@ -810,6 +844,7 @@ pub struct Commit {
     pub(crate) sticky: Option<Arc<sticky::Table>>,
     /// Replacement hit regions when they changed.
     pub hits: Option<Arc<[Hit]>>,
+    pub(crate) recipients: Option<Arc<[RecipientGeometry]>>,
     /// Replacement motion records when they changed.
     pub moving: Option<Arc<[MovingNode]>>,
     /// Replacement text geometry when it changed.
@@ -854,6 +889,7 @@ impl Commit {
         self.scroll_writes.clear();
         self.sticky = None;
         self.hits = None;
+        self.recipients = None;
         self.moving = None;
         self.texts = None;
         self.drawings = None;
@@ -899,6 +935,7 @@ impl Commit {
         self.scrollers = replaced(&before.scrollers, &nc.scrollers).then(|| Arc::clone(&nc.scrollers));
         self.sticky = (!Arc::ptr_eq(&before.sticky, &nc.sticky)).then(|| Arc::clone(&nc.sticky));
         self.hits = replaced(&before.hits, &nc.hits).then(|| Arc::clone(&nc.hits));
+        self.recipients = replaced(&before.recipients, &nc.recipients).then(|| Arc::clone(&nc.recipients));
         self.moving = replaced(&before.moving, &nc.moving).then(|| Arc::clone(&nc.moving));
         self.texts = replaced(&before.texts, &nc.texts).then(|| Arc::clone(&nc.texts));
         self.drawings = (!Arc::ptr_eq(&before.drawings, &nc.drawings)).then(|| Arc::clone(&nc.drawings));
@@ -914,6 +951,7 @@ impl Commit {
             && self.scrollers.is_none()
             && self.sticky.is_none()
             && self.hits.is_none()
+            && self.recipients.is_none()
             && self.moving.is_none()
             && self.texts.is_none()
             && self.drawings.is_none()
@@ -1038,6 +1076,7 @@ gui_api! {
         /// before while unchanged; its property trees are its own, brought up
         /// from the frame its buffer last held by the entries written since.
         pub hits: Arc<[Hit]>,
+        pub(crate) recipients: Arc<[RecipientGeometry]>,
         /// Scroll offsets as they appeared in the presented frame.
         pub scrollers: Arc<[ScrollNode]>,
         /// The text its boxes showed ([`Compositing::texts`]), shared as its
@@ -1095,6 +1134,7 @@ impl Presented {
     /// and its scale.
     pub(crate) fn take_tables(&mut self, scene: &Scene) {
         self.hits = Arc::clone(&scene.compositing.hits);
+        self.recipients = Arc::clone(&scene.compositing.recipients);
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
         self.scroll.index = Some(Arc::clone(&scene.compositing.index));
         self.texts = Arc::clone(&scene.compositing.texts);
@@ -2034,6 +2074,9 @@ impl Compositor {
         }
         if let Some(h) = commit.hits.take() {
             scene.compositing.hits = h;
+        }
+        if let Some(r) = commit.recipients.take() {
+            scene.compositing.recipients = r;
         }
         if let Some(m) = commit.moving.take() {
             scene.compositing.moving = m;
