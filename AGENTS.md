@@ -220,6 +220,53 @@ its goals. See the [architecture research](docs/research-2026-11-21.md) for desi
 [engineering](docs/engineering.md) for the catalogue of engineering problems (problem, why it is hard, our
 approach, status, source); update its entry when a task changes an ADR's status.
 
+## The guard and its hooks: fix it when it costs you work (D306)
+
+The guard is process tooling, and it must never cost work for nothing (the user, 2026-11-27: block only what
+is needed, never stupidly). A wrong block, a crash, a wrong summary or a judge error is a guard bug. Fix it
+in the same turn instead of working around it or waiting.
+
+What is wired (`.claude/` is not committed; the files are shared live by every agent):
+- `.claude/settings.json` runs `guard.py --hook` on SessionStart (prints the goal and active tasks), and
+  on PreToolUse for agent launches (`Agent`, `SendMessage`, `mcp__paseo__create_agent`,
+  `mcp__paseo__send_agent_prompt`: round cap on `[guard:TASK rN]`) and `Bash` (`shell_source_write`: no shell
+  rewrites of source, stash, restore, reset --hard, clean, branches, worktrees, `/tmp`, foreign target dirs).
+  It also runs the status line (`--statusline`). These hooks run for Claude agents only. Codex agents get
+  the CLI checks but not the hooks.
+- `.claude/guard/guard.py` CLI: ledger (`ledger.json`), `issue`/`resolve`/`rehome` (`docs/issues.tsv`),
+  `decide` (`docs/decisions.tsv`), and the `done` gate. Every action is a row in `.claude/guard/log.tsv`.
+- Judge: `guard.py rehome` asks Jev (`typesafe/jev-1.13`, OpenRouter Decisions API, key `OPENROUTER_API_KEY`
+  from the env or the repo `.env`) whether the note gives a checkable reason, and how severe the finding is.
+  It logs a `JEV` row with `would=allow|warn|block` and blocks nothing (shadow mode). Errors are
+  `JEV-ERR` rows and fail open. `guard.py jev-replay` re-judges past re-homes into
+  `docs/m10/jev-rehome-replay.tsv`, and that file is the evidence behind the thresholds.
+
+Fix it yourself, without asking:
+- A shell-rule false block or a missed write, a parse error, a crash, a wrong summary or status line, a
+  Jev request the API now rejects, a timeout. Also prompt wording, when a replay shows the new wording
+  separates better.
+
+Ask first: the engineering-manager decides, and the change is recorded as a `Dnnn`.
+- A new gate or block. A change to what a rule is for. Rehome thresholds (cite a `jev-replay` run).
+  Moving Jev from shadow to blocking. Removing a rule. Putting an LLM judge on a hot path: a hook on every
+  `Bash` call stays a deterministic command hook. LLM or agent hooks (Claude Code `prompt`/`agent` types,
+  or Jev) go only where calls are rare, and they stay advisory until a replay supports them.
+
+Never:
+- Dodge a correct block (python, perl or heredoc writes into source; hand edits of `ledger.json` or
+  `log.tsv` to change rounds, caps or history; `GUARD_JEV=off` for your own re-home).
+- Leave `guard.py` failing. It runs on every Claude agent's every `Bash` call.
+
+How to fix it:
+1. Add the failing case first. Shell commands go in `SHELL_DENY`/`SHELL_ALLOW`; rehome-policy cases go in
+   the table in `selftest()`. Show that `python3 .claude/guard/guard.py selftest` fails.
+2. Fix with Edit/Write (the source rule applies to the guard too). Keep the edit small and finish it in one
+   go.
+3. Run `python3 .claude/guard/guard.py selftest`: PASS, exit 0. It makes two live Jev calls, about
+   $0.0001, and skips them without a key.
+4. Leave a trail, because `.claude/` is not committed: run `guard.py issue GUARD minor "<what broke, what
+   changed>"`, then `guard.py resolve N fixed "selftest PASS"`.
+
 ## Verification
 
 - **Local is the source of truth (the user, 2026-11-30).** Every test, check and benchmark runs locally;
