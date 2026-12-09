@@ -137,6 +137,9 @@ struct State {
     /// whichever of the two runs first.
     /// The world's that made the tabs: a check writes none of live tabs'.
     asked: gui::engine::WorldCell<Option<(gui::focus::FocusId, f32)>>,
+    /// The tabs' claim on the window's automatic page (D315), held by the
+    /// root's scope; a panel labels it with its site.
+    page: std::rc::Weak<gui::profile::AutoPage>,
 }
 
 /// A tabs' state: made once in its root's body, `Copy`.
@@ -316,6 +319,26 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
                     .with(|v| tabs_bounds.with(|b| b.get(v).is_some()))
                     .unwrap_or(false)
         });
+        // The automatic page (ADR-0051 3.6, D315): claimed here, released
+        // as the root's scope ends. Named by the selected value when it is a
+        // `&'static str`; any other value is named by its panel's site
+        // ([`Tabs::panel`]). Never by the tab's text.
+        let claim = Rc::new(gui::profile::auto_page());
+        let page = Rc::downgrade(&claim);
+        gui::on_cleanup(move || drop(claim));
+        let held = page.clone();
+        gui::Effect::new(move || {
+            let Some(claim) = held.upgrade() else { return };
+            match value.with(|v| {
+                let any: &dyn std::any::Any = v;
+                any.downcast_ref::<&'static str>().copied()
+            }) {
+                Some(Some(name)) => claim.name(name),
+                // No value selected: no page. Another type: its panel's site.
+                None => claim.clear(),
+                Some(None) => {}
+            }
+        });
         let tabs = Self {
             value,
             roving: Roving::new(first.keymap(), direction),
@@ -326,6 +349,7 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
             state: Signal::new(State {
                 options: Rc::clone(&options),
                 asked: gui::engine::WorldCell::new("the tab asked for (`Tabs`)", None),
+                page,
             }),
         };
         // The keymap follows the caller's orientation and wrap.
@@ -595,7 +619,21 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
     pub fn panel(self, d: Div, value: &T) -> Element {
         let d = d.role(gui::Role::TabPanel).focusable();
         let selected = self.selection(value);
+        // A value that is not a static name labels the page by its panel's
+        // site, taken in the panel's setup (D315).
+        let by_site = std::any::TypeId::of::<T>() != std::any::TypeId::of::<&'static str>();
+        let page = self.state.with_untracked(|s| s.page.clone());
         if gui::untracked(|| self.options()).keep_mounted {
+            if by_site {
+                let site = gui::profile::page_site();
+                gui::Effect::new(move || {
+                    if selected.get()
+                        && let Some(claim) = page.upgrade()
+                    {
+                        claim.site(site);
+                    }
+                });
+            }
             return self
                 .link(value)
                 .content(d, true)
@@ -604,6 +642,15 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
                 .into_element();
         }
         let at = value.clone();
-        gui::component::show(move || selected.get(), move || self.link(&at).content(d.clone(), true)).into_element()
+        gui::component::show(
+            move || selected.get(),
+            move || {
+                if by_site && let Some(claim) = page.upgrade() {
+                    claim.site(gui::profile::page_site());
+                }
+                self.link(&at).content(d.clone(), true)
+            },
+        )
+        .into_element()
     }
 }

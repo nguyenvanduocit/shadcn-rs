@@ -83,6 +83,20 @@ impl SidebarProps {
 struct SidebarState {
     props: Computed<SidebarProps>,
     open: once::UseModel<bool>,
+    /// The sidebar's claim on the window's automatic page (D315), held by
+    /// the provider's scope: the active menu button labels it.
+    page: gui::Signal<std::rc::Rc<PageClaim>>,
+}
+
+/// The provider's claim on the page, and which menu button labelled it last
+/// (`0`: none), so a button that stops being active clears only its own
+/// label, whatever order the buttons' effects run in.
+struct PageClaim {
+    claim: std::rc::Weak<gui::profile::AutoPage>,
+    holder: gui::engine::WorldCell<u32>,
+    issued: gui::engine::WorldCell<u32>,
+    /// Bumped when the holder unmounts: the active buttons label again.
+    epoch: gui::Signal<u32>,
 }
 impl SidebarState {
     fn icons(self) -> bool {
@@ -118,6 +132,19 @@ pub struct SidebarCx<'s> {
     brand: Brand<'s>,
 }
 
+/// The sidebar's claim on the automatic page, held by the calling scope.
+fn claim_page() -> gui::Signal<std::rc::Rc<PageClaim>> {
+    let claim = std::rc::Rc::new(gui::profile::auto_page());
+    let page = gui::Signal::new(std::rc::Rc::new(PageClaim {
+        claim: std::rc::Rc::downgrade(&claim),
+        holder: gui::engine::WorldCell::new("the sidebar's page label", 0),
+        issued: gui::engine::WorldCell::new("the sidebar's menu buttons", 0),
+        epoch: gui::Signal::new(0),
+    }));
+    gui::on_cleanup(move || drop(claim));
+    page
+}
+
 /// Shares the open state and sidebar options with the parts created by the layout builder.
 pub fn sidebar_provider<M>(
     open: impl Into<Bind<bool>>,
@@ -127,9 +154,11 @@ pub fn sidebar_provider<M>(
     let open = open.into();
     let props = Prop(props.into_value());
     once::component(move || {
+        let page = claim_page();
         let state = SidebarState {
             props: Computed::new(move || props.get()),
             open: once::use_model(open),
+            page,
         };
         build(SidebarCx {
             state,
@@ -695,11 +724,23 @@ pub struct SidebarMenuButton {
     root: Div,
     tooltip: Option<Prop<SidebarMenuButtonProps>>,
     state: Option<SidebarState>,
+    /// While active, the page it names (D315): its `named(..)`, else its site.
+    page: Option<ActivePage>,
+}
+
+/// What an active menu button tells the sidebar's page claim.
+struct ActivePage {
+    active: std::rc::Rc<dyn Fn() -> bool>,
+    name: Option<&'static str>,
+    site: gui::profile::PageSite,
 }
 impl SidebarMenuButton {
     /// Sets the node name used by inspection and test queries.
     pub fn named(mut self, name: &'static str) -> Self {
         self.root = self.root.named(name);
+        if let Some(page) = &mut self.page {
+            page.name = Some(name);
+        }
         self
     }
     /// Adds the supplied child at this position in the component.
@@ -724,6 +765,50 @@ impl Styled for SidebarMenuButton {
 }
 impl IntoElement for SidebarMenuButton {
     fn into_element(self) -> Element {
+        if let (Some(state), Some(page)) = (self.state, self.page) {
+            let id = state.page.with_untracked(|c| {
+                let id = c.issued.get().saturating_add(1);
+                c.issued.set(id);
+                id
+            });
+            // A label must not outlive what set it: as the labelling button
+            // unmounts, its label goes, and the epoch makes every remaining
+            // active button label again (so the result has no effect order).
+            gui::on_cleanup(move || {
+                if !state.page.is_alive() {
+                    return;
+                }
+                state.page.with_untracked(|c| {
+                    if c.holder.get() == id {
+                        c.holder.set(0);
+                        if let Some(claim) = c.claim.upgrade() {
+                            claim.clear();
+                        }
+                        if c.epoch.is_alive() {
+                            c.epoch.update(|e| *e = e.wrapping_add(1));
+                        }
+                    }
+                });
+            });
+            let epoch = state.page.with_untracked(|c| c.epoch);
+            gui::Effect::new(move || {
+                epoch.get();
+                let active = page.active.as_ref()();
+                state.page.with_untracked(|c| {
+                    let Some(claim) = c.claim.upgrade() else { return };
+                    if active {
+                        c.holder.set(id);
+                        match page.name {
+                            Some(name) => claim.name(name),
+                            None => claim.site(page.site),
+                        }
+                    } else if c.holder.get() == id {
+                        c.holder.set(0);
+                        claim.clear();
+                    }
+                });
+            });
+        }
         let Some(props) = self.tooltip else {
             return self.root.into_element();
         };
@@ -746,6 +831,7 @@ pub fn sidebar_menu_button<M>(props: impl IntoValue<SidebarMenuButtonProps, M>) 
 fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -> SidebarMenuButton {
     let design = crate::use_design();
     let has_tooltip = !matches!(&value,Value::Fixed(v) if v.tooltip.is_none());
+    let value_fixed_inactive = matches!(&value, Value::Fixed(v) if v.active.is_none());
     let props = Prop(value);
     let t = use_theme();
     let i = Interaction::new();
@@ -823,7 +909,10 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
                 t.text(design.text().body).line_height
             }
         })
-        .font_weight(move || if active() { 500 } else { 400 })
+        .font_weight({
+            let active = active.clone();
+            move || if active() { 500 } else { 400 }
+        })
         .background(move || {
             if bg() {
                 t.color(ColorRole::SidebarAccent)
@@ -846,9 +935,15 @@ fn menu_button(sb: Option<SidebarState>, value: Value<SidebarMenuButtonProps>) -
                 Shadows::new()
             }
         });
+    let labels = sb.is_some() && !value_fixed_inactive;
     SidebarMenuButton {
         root: ring_on(root, i).dim_disabled(i, 0.5),
         tooltip: has_tooltip.then_some(props),
+        page: labels.then(|| ActivePage {
+            active: std::rc::Rc::new(active),
+            name: None,
+            site: gui::profile::page_site(),
+        }),
         state: sb,
     }
 }
