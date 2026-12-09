@@ -780,11 +780,7 @@ impl LayoutTree {
                     reason,
                 };
                 if frame.row_faults.insert(id, fault) != Some(fault) && !self.detached {
-                    eprintln!(
-                        "gui: {} in list `{}`, row `{}` at {}",
-                        reason, source.list, source.component, source.site
-                    );
-                    crate::field::row_role_fault(fault);
+                    crate::access::report_row_fault(fault);
                 }
             } else {
                 frame.row_faults.remove(&id);

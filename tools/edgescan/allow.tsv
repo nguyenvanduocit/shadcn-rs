@@ -50,7 +50,6 @@ crates/gui/src/element.rs	Node<K>::aria_selected	closure	the setter closure coer
 crates/gui/src/element.rs	Node<K>::aria_expanded	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
 crates/gui/src/element.rs	Node<K>::aria_row_count	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
 crates/gui/src/element.rs	Node<K>::aria_row_index	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
-crates/gui/src/element.rs	Node<K>::virtual_item_position	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
 crates/gui/src/element.rs	Node<K>::aria_pos_in_set	closure	the two setter closures coerce to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for them
 crates/gui/src/element.rs	Node<K>::aria_orientation	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
 crates/gui/src/element.rs	Node<K>::aria_value_range	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
@@ -226,7 +225,7 @@ crates/shadcn/src/questionnaire.rs	*	debt=15	pre-scan sites, issue 755
 crates/shadcn/src/radio_group.rs	*	debt=2	pre-scan sites, issue 755
 crates/shadcn/src/range_calendar.rs	*	debt=6	pre-scan sites, issue 755
 crates/shadcn/src/resizable.rs	*	debt=6	pre-scan sites, issue 755
-crates/shadcn/src/select.rs	*	debt=16	pre-scan sites, issue 755
+crates/shadcn/src/select.rs	*	debt=15	pre-scan sites, issue 755
 crates/shadcn/src/sidebar.rs	*	debt=15	pre-scan sites, issue 755
 crates/shadcn/src/slider.rs	*	debt=2	pre-scan sites, issue 755
 crates/shadcn/src/sonner.rs	*	debt=3	pre-scan sites, issue 755

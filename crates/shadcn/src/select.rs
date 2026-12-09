@@ -40,7 +40,6 @@ use primitives::Availability;
 use primitives::collection::Items;
 use primitives::listbox::{Bound, Choice, Options, Source};
 use primitives::select::Select;
-use primitives::visually_hidden::{Hidden, visually_hidden};
 
 use crate::design::use_design;
 use crate::dropdown_menu::{MenuItem, menu_row};
@@ -392,18 +391,17 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
                     move |row| {
                         let flat = data.get_untracked();
                         match flat.0.row(row) {
-                            Some(Row::Label(_)) => {
-                                let target = gui::NodeRef::new();
+                            Some(Row::Label { .. }) => {
                                 let label = move || {
                                     data.with(|flat| flat.0.heading(usize::try_from(row.index()).ok()?))
                                         .map_or_else(String::new, read_label)
                                 };
-                                primitives::select::group(
-                                    div().named("select-group").child(group_label(label, target)),
-                                    target,
-                                )
+                                div()
+                                    .named("select-group")
+                                    .role(gui::Role::GenericContainer)
+                                    .child(group_label(label))
                             }
-                            Some(Row::Separator) => primitives::select::separator(
+                            Some(Row::Separator { .. }) => primitives::select::separator(
                                 crate::dropdown_menu::menu_separator(use_theme())
                                     .named("select-separator")
                                     .role(gui::Role::Splitter),
@@ -416,12 +414,9 @@ impl<'s, M: SelectModel> SelectCx<'s, M> {
                                     row,
                                     item.value.clone(),
                                     item.body.as_ref().map_or_else(Vec::new, |body| body()),
-                                    |d| {
-                                        let d = describe_group(d, move || data.with(|flat| flat.0.item_group(row)));
-                                        match &item.class {
-                                            Some(class) => class(d),
-                                            None => d,
-                                        }
+                                    |d| match &item.class {
+                                        Some(class) => class(d),
+                                        None => d,
                                     },
                                 )
                             }
@@ -643,6 +638,7 @@ impl<M: SelectModel> Copy for ContentCx<'_, M> {}
 
 impl<'s, M: SelectModel> ContentCx<'s, M> {
     /// A named group whose heading and options occupy separate display rows.
+    #[track_caller]
     pub fn group<L>(
         self,
         label: impl IntoValue<String, L>,
@@ -652,7 +648,7 @@ impl<'s, M: SelectModel> ContentCx<'s, M> {
         items(ContentCx::new(), &mut SelectSlots::new(&mut entries));
         OptionPart {
             brand: self.brand,
-            entry: Entry::Group(label.into_value(), entries),
+            entry: Entry::Group(label.into_value(), entries, std::panic::Location::caller()),
         }
     }
 
@@ -717,16 +713,53 @@ fn content_key(value: impl Hash) -> u64 {
 #[derive(Clone)]
 enum Entry {
     Item(Item),
-    Group(Value<String>, Vec<Entry>),
+    Group(Value<String>, Vec<Entry>, &'static std::panic::Location<'static>),
     Separator,
     Dynamic(Rc<dyn Fn() -> Vec<Entry>>),
-    Branch(u64, Vec<Entry>),
+    Branch {
+        key: u64,
+        changes_body: bool,
+        children: Vec<Entry>,
+    },
+}
+
+#[derive(Clone, Copy, Default)]
+struct DescriptionKeys {
+    path: Option<u64>,
+    variant: Option<u64>,
+    item: Option<u64>,
+}
+
+impl DescriptionKeys {
+    fn branch(self, key: u64, changes_body: bool) -> Self {
+        let path = Some(content_key((self.path, key, changes_body)));
+        if changes_body {
+            Self {
+                path,
+                variant: Some(content_key((self.variant, key))),
+                ..self
+            }
+        } else {
+            Self {
+                path,
+                item: Some(content_key((self.item, key))),
+                ..self
+            }
+        }
+    }
+
+    fn body(self) -> Option<u64> {
+        match (self.variant, self.item) {
+            (None, None) => None,
+            keys => Some(content_key(keys)),
+        }
+    }
 }
 
 enum Row {
     Item { index: usize, group: Option<usize> },
-    Label(Value<String>),
-    Separator,
+    Label { label: Value<String>, key: gui::ElementKey },
+    Separator { group: Option<usize> },
 }
 
 #[derive(Default)]
@@ -739,34 +772,74 @@ struct Flat {
 impl Flat {
     fn new(entries: &[Entry]) -> Self {
         let mut flat = Self::default();
-        flat.extend(entries, None, None);
+        flat.extend(
+            entries,
+            None,
+            DescriptionKeys::default(),
+            &mut std::collections::HashMap::new(),
+        );
         flat
     }
 
-    fn extend(&mut self, entries: &[Entry], group: Option<usize>, revision: Option<u64>) {
-        for (slot, entry) in entries.iter().enumerate() {
+    fn extend(
+        &mut self,
+        entries: &[Entry],
+        group: Option<usize>,
+        keys: DescriptionKeys,
+        headings: &mut std::collections::HashMap<u64, u64>,
+    ) {
+        for entry in entries {
             match entry {
                 Entry::Item(item) => {
                     let index = self.items.len();
                     self.display_rows.push(self.rows.len());
                     let mut item = item.clone();
                     if item.body.is_some() {
-                        item.revision = revision;
+                        item.revision = keys.body();
                     }
                     self.items.push(item);
                     self.rows.push(Row::Item { index, group });
                 }
-                Entry::Group(label, children) => {
+                Entry::Group(label, children, site) => {
                     let heading = self.rows.len();
-                    self.rows.push(Row::Label(label.clone()));
-                    self.extend(children, Some(heading), revision);
+                    let fixed = match label {
+                        Value::Fixed(label) => Some(label.as_str()),
+                        Value::Bound(_) => None,
+                    };
+                    let base = content_key((
+                        "select-heading",
+                        keys.path,
+                        site.file(),
+                        site.line(),
+                        site.column(),
+                        fixed,
+                    ));
+                    let occurrence = headings.entry(base).or_default();
+                    let key = content_key((base, *occurrence));
+                    *occurrence = occurrence.saturating_add(1);
+                    self.rows.push(Row::Label {
+                        label: label.clone(),
+                        key,
+                    });
+                    // A record outside this boundary describes the group.
+                    // The body follows its own record key and explicit variants.
+                    self.extend(
+                        children,
+                        Some(heading),
+                        DescriptionKeys { item: None, ..keys },
+                        headings,
+                    );
                 }
-                Entry::Separator => self.rows.push(Row::Separator),
+                Entry::Separator => self.rows.push(Row::Separator { group }),
                 Entry::Dynamic(describe) => {
-                    self.extend(&describe(), group, Some(content_key((revision, slot))));
+                    self.extend(&describe(), group, keys, headings);
                 }
-                Entry::Branch(key, children) => {
-                    self.extend(children, group, Some(content_key((revision, key))));
+                Entry::Branch {
+                    key,
+                    changes_body,
+                    children,
+                } => {
+                    self.extend(children, group, keys.branch(*key, *changes_body), headings);
                 }
             }
         }
@@ -778,23 +851,16 @@ impl Flat {
 
     fn heading(&self, row: usize) -> Option<Value<String>> {
         match self.rows.get(row)? {
-            Row::Label(label) => Some(label.clone()),
-            Row::Item { .. } | Row::Separator => None,
-        }
-    }
-
-    fn item_group(&self, row: ListRow) -> Option<Value<String>> {
-        match self.rows.get(usize::try_from(row.index()).ok()?)? {
-            Row::Item { group: Some(group), .. } => self.heading(*group),
-            _ => None,
+            Row::Label { label, .. } => Some(label.clone()),
+            Row::Item { .. } | Row::Separator { .. } => None,
         }
     }
 
     fn key(&self, row: u64) -> gui::ElementKey {
         match usize::try_from(row).ok().and_then(|i| self.rows.get(i)) {
             Some(Row::Item { index, .. }) => self.items.get(*index).map_or(row, |item| item.key()),
-            Some(Row::Label(_)) => gui::key_of(&format!("select-heading/{row}")),
-            Some(Row::Separator) => gui::key_of(&format!("select-separator/{row}")),
+            Some(Row::Label { key, .. }) => *key,
+            Some(Row::Separator { .. }) => gui::key_of(&format!("select-separator/{row}")),
             None => row,
         }
     }
@@ -838,7 +904,14 @@ impl Options<String> for Flat {
     fn item_at_row(&self, row: usize) -> Option<usize> {
         match self.rows.get(row)? {
             Row::Item { index, .. } => Some(*index),
-            Row::Label(_) | Row::Separator => None,
+            Row::Label { .. } | Row::Separator { .. } => None,
+        }
+    }
+
+    fn heading_of_row(&self, row: usize) -> Option<usize> {
+        match self.rows.get(row)? {
+            Row::Label { .. } => Some(row),
+            Row::Item { group, .. } | Row::Separator { group } => *group,
         }
     }
 }
@@ -899,7 +972,7 @@ impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
         self.describe(move |slots| {
             for item in items() {
                 let key = key(&item);
-                slots.branch(content_key(&key), |slots| {
+                slots.branch(content_key(&key), false, |slots| {
                     view(slots.cx, slots, SelectRow { item, key })
                 });
             }
@@ -914,14 +987,18 @@ impl<'s, M: SelectModel> SelectSlots<'_, 's, M> {
     ) {
         self.describe(move |slots| {
             let key = which();
-            slots.branch(content_key(&key), |slots| view(slots.cx, slots, &key));
+            slots.branch(content_key(&key), true, |slots| view(slots.cx, slots, &key));
         });
     }
 
-    fn branch(&mut self, key: u64, view: impl FnOnce(&mut SelectSlots<'_, '_, M>)) {
+    fn branch(&mut self, key: u64, changes_body: bool, view: impl FnOnce(&mut SelectSlots<'_, '_, M>)) {
         let mut entries = Vec::new();
         view(&mut SelectSlots::new(&mut entries));
-        self.entries.push(Entry::Branch(key, entries));
+        self.entries.push(Entry::Branch {
+            key,
+            changes_body,
+            children: entries,
+        });
     }
 
     fn describe(&mut self, view: impl for<'r> Fn(&mut SelectSlots<'_, 'r, M>) + 'static) {
@@ -956,7 +1033,7 @@ impl<V: Clone, K: Clone> SelectRow<V, K> {
     }
 }
 
-fn group_label(label: impl Fn() -> String + 'static, target: gui::NodeRef) -> Div {
+fn group_label(label: impl Fn() -> String + 'static) -> Div {
     let th = use_theme();
     let design = use_design();
     div()
@@ -966,7 +1043,7 @@ fn group_label(label: impl Fn() -> String + 'static, target: gui::NodeRef) -> Di
         .padding_y(move || design.select().label_y)
         .text_size(12.0)
         .line_height(16.0)
-        .child(primitives::select::group_label(text_bound(label), target))
+        .child(text_bound(label))
 }
 
 fn read_label(label: Value<String>) -> String {
@@ -974,21 +1051,6 @@ fn read_label(label: Value<String>) -> String {
         Value::Fixed(text) => text,
         Value::Bound(read) => read(),
     }
-}
-
-fn describe_group(row: Div, group: impl Fn() -> Option<Value<String>> + Copy + 'static) -> Div {
-    let target = gui::NodeRef::new();
-    row.described_by(move || group().map(|_| target).into_iter().collect::<gui::element::Targets>())
-        .child(show(
-            move || group().is_some(),
-            move || {
-                // Keep the relation resolvable when the group's heading is scrolled out.
-                visually_hidden(
-                    div().child(text_bound(move || group().map_or_else(String::new, read_label)).node_ref(target)),
-                    Hidden::Visually,
-                )
-            },
-        ))
 }
 
 /// An option description. Call [`Self::finish`] to place it in its viewport or group.
@@ -1408,6 +1470,7 @@ mod tests {
                                     );
                                     slots.push(c.separator());
                                     slots.push(c.group("Vegetables", |g, r| r.push(g.item("leek", "Leek").finish())));
+                                    slots.push(c.group("Grains", |g, r| r.push(g.item("oats", "Oats").finish())));
                                 })
                                 .finish(),
                             ]
@@ -1450,35 +1513,113 @@ mod tests {
             .iter()
             .filter(|(_, n)| n.role() == gui::Role::Group)
             .collect();
-        assert_eq!(groups.len(), 2, "both groups are told");
-        let text_of = |id: &accesskit::NodeId| nodes.get(id).and_then(|n| n.value()).map(str::to_owned);
-        let names: Vec<Vec<Option<String>>> = groups
-            .iter()
-            .map(|(_, g)| g.labelled_by().iter().map(text_of).collect())
-            .collect();
-        assert_eq!(
-            names,
-            [vec![Some("Orchard".to_owned())], vec![Some("Vegetables".to_owned())]],
-            "the labelled group is named by its label; each group owns one label"
-        );
-        for (name, group) in [("Apple", "Orchard"), ("Pear", "Orchard"), ("Leek", "Vegetables")] {
-            let option = nodes
-                .values()
-                .find(|n| n.role() == gui::Role::ListBoxOption && n.label() == Some(name))
+        assert_eq!(groups.len(), 3, "all groups are told");
+        for (name, group) in [
+            ("Apple", "Orchard"),
+            ("Pear", "Orchard"),
+            ("Leek", "Vegetables"),
+            ("Oats", "Grains"),
+        ] {
+            let (id, _) = nodes
+                .iter()
+                .find(|(_, n)| n.role() == gui::Role::ListBoxOption && n.label() == Some(name))
                 .expect("option");
             assert!(
-                option
-                    .described_by()
-                    .iter()
-                    .filter_map(text_of)
-                    .any(|label| label == group),
-                "{name} refers to its group label {group}"
+                enclosing_group(&tree, *id).and_then(accesskit::Node::label) == Some(group),
+                "{name} belongs to group {group}"
             );
         }
         assert!(
             !tree.nodes.iter().any(|(_, n)| n.role() == gui::Role::Splitter),
             "the separator is hidden from assistive technology"
         );
+    }
+
+    #[test]
+    fn a_keyed_select_body_moves_between_groups_without_remounting() {
+        let moved = Signal::new(false);
+        let reverse = Signal::new(false);
+        PROBES.set((0, 0));
+        let mut scene = Scenario::measuring(
+            move || {
+                select(Bind::<Option<String>>::default(), move |cx| {
+                    vec![
+                        cx.value("Choose"),
+                        cx.content_layout(move |_, slots| {
+                            slots.dynamic(
+                                || (),
+                                move |c, slots, ()| {
+                                    let mut groups = [(false, "First"), (true, "Second")];
+                                    if reverse.get() {
+                                        groups.reverse();
+                                    }
+                                    for (destination, name) in groups {
+                                        slots.push(c.group(name, |c, rows| {
+                                            if destination {
+                                                rows.push(c.item("stay", "Stay").finish());
+                                            }
+                                            rows.each(
+                                                move || {
+                                                    if moved.get() == destination {
+                                                        vec!["moving"]
+                                                    } else {
+                                                        vec![]
+                                                    }
+                                                },
+                                                |v| *v,
+                                                |c, rows, row| {
+                                                    rows.push(
+                                                        c.item(row.key(), "Moving").body(|| vec![probe()]).finish(),
+                                                    )
+                                                },
+                                            );
+                                        }));
+                                    }
+                                },
+                            );
+                        })
+                        .finish(),
+                    ]
+                })
+                .default_open(true)
+                .width(180.0)
+            },
+            400,
+            300,
+            1.0,
+        )
+        .unwrap();
+        let mut group_ids = None;
+        for (destination, reordered, expected) in [
+            (false, false, "First"),
+            (true, false, "Second"),
+            (true, true, "Second"),
+            (false, true, "First"),
+        ] {
+            scene.act("edit the group order and move the keyed option", || {
+                moved.set(destination);
+                reverse.set(reordered);
+            });
+            scene.settle().unwrap();
+            assert_eq!(PROBES.get(), (1, 0));
+            let tree = gui::access::tree(scene.last(), None, 1.0, "w", &mut gui::text::TextSystem::new());
+            let (id, _) = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == gui::Role::ListBoxOption && n.label() == Some("Moving"))
+                .unwrap();
+            assert_eq!(
+                enclosing_group(&tree, *id).and_then(accesskit::Node::label),
+                Some(expected)
+            );
+            let ids = tree
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == gui::Role::Group)
+                .map(|(id, group)| (group.label().unwrap().to_owned(), *id))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(&ids, group_ids.get_or_insert_with(|| ids.clone()));
+        }
     }
 
     #[test]
@@ -1579,6 +1720,16 @@ mod tests {
         assert_eq!(list.active_descendant(), Some(apple.0));
     }
 
+    fn enclosing_group(tree: &accesskit::TreeUpdate, mut id: accesskit::NodeId) -> Option<&accesskit::Node> {
+        loop {
+            let (parent, node) = tree.nodes.iter().find(|(_, node)| node.children().contains(&id))?;
+            if node.role() == gui::Role::Group {
+                return Some(node);
+            }
+            id = *parent;
+        }
+    }
+
     fn grouped_select(open: Signal<bool>) -> Scenario {
         Scenario::measuring(
             move || {
@@ -1586,15 +1737,25 @@ mod tests {
                     vec![
                         cx.value("Choose"),
                         cx.content(|c| {
-                            vec![c.group("Options", |g, rows| {
-                                for i in 0..10_000 {
-                                    let label = match i {
-                                        8_000 | 8_001 => "Zebra".to_owned(),
-                                        _ => format!("Option {i}"),
-                                    };
-                                    rows.push(g.item(format!("v{i}"), label).finish());
-                                }
-                            })]
+                            [
+                                ("Fruit", 0..3_333),
+                                ("Vegetables", 3_333..6_666),
+                                ("Wildlife", 6_666..10_000),
+                            ]
+                            .into_iter()
+                            .map(|(name, range)| {
+                                c.group(name, |g, rows| {
+                                    for i in range {
+                                        let label = match i {
+                                            0 => "Apple".to_owned(),
+                                            8_000 | 8_001 => "Zebra".to_owned(),
+                                            _ => format!("Option {i}"),
+                                        };
+                                        rows.push(g.item(format!("v{i}"), label).finish());
+                                    }
+                                })
+                            })
+                            .collect()
                         })
                         .finish(),
                     ]
@@ -1619,12 +1780,17 @@ mod tests {
         let active = list.active_descendant().expect("active descendant");
         let (_, item) = tree.nodes.iter().find(|(id, _)| *id == active).expect("mounted option");
         assert_eq!(item.size_of_set(), Some(10_000));
-        assert!(
-            tree.nodes
-                .iter()
-                .any(|(id, node)| item.described_by().contains(id) && node.value() == Some("Options"))
-        );
-        item.position_in_set()
+        let position = item.position_in_set()?;
+        let expected_group = match position {
+            0..3_333 => "Fruit",
+            3_333..6_666 => "Vegetables",
+            _ => "Wildlife",
+        };
+        let group = enclosing_group(&tree, active).expect("option's group");
+        assert_eq!(group.label(), Some(expected_group));
+        assert_eq!(group.size_of_set(), None);
+        assert!(item.described_by().is_empty());
+        Some(position)
     }
 
     #[test]
@@ -1634,30 +1800,32 @@ mod tests {
         scene.settle().expect("closed");
         scene.act("open", || open.set(true));
         scene.settle().expect("open");
-        assert_eq!(active_set_position(&mut scene), Some(1));
+        assert_eq!(active_set_position(&mut scene), Some(0));
     }
 
     #[test]
     fn a_large_select_reveals_unmounted_options_by_key_and_typeahead() {
         use gui::events::NamedKey;
 
-        let mut scene = grouped_select(Signal::new(true));
+        let open = Signal::new(true);
+        let mut scene = grouped_select(open);
         scene.settle().expect("open");
         assert!(scene.last().walk().filter(|n| n.name == Some("select-item")).count() < 60);
-        for (key, position) in [
-            (NamedKey::End, 10_000),
-            (NamedKey::Home, 1),
-            (NamedKey::PageDown, 10_000),
-        ] {
+        for (key, position) in [(NamedKey::End, 9_999), (NamedKey::Home, 0), (NamedKey::PageDown, 9_999)] {
             scene.press(key, Default::default());
             scene.settle().expect("navigated");
             assert_eq!(active_set_position(&mut scene), Some(position));
         }
-        for position in [8_001, 8_002] {
+        for position in [8_000, 8_001] {
             scene.type_text("z");
             scene.settle().expect("typed");
             assert_eq!(active_set_position(&mut scene), Some(position));
         }
+        scene.press(NamedKey::Home, Default::default());
+        scene.act("close after crossing groups", || open.set(false));
+        scene.settle().expect("closed");
+        let tree = gui::access::tree(scene.last(), None, 1.0, "w", &mut gui::text::TextSystem::new());
+        assert!(tree.nodes.iter().all(|(_, node)| node.role() != gui::Role::Group));
     }
 
     #[test]
@@ -1880,7 +2048,7 @@ mod tests {
                 let rank = ranked.position_in_set().expect("full set position");
                 assert_eq!(ranked.size_of_set(), Some(data.len()));
                 let value = node.label().and_then(|v| v.parse::<u32>().ok());
-                assert_eq!(value, rank.checked_sub(1).and_then(|i| data.get(i)).map(|&(v, _)| v));
+                assert_eq!(value, data.get(rank).map(|&(v, _)| v));
             }
             if turn.is_multiple_of(3) {
                 scene.press(NamedKey::End, Default::default());

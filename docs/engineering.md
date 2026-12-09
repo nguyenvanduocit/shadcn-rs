@@ -203,6 +203,8 @@ Cập nhật lần cuối: 2026-12-07.
 - **Bài toán.** Một node đổi thì chỉ gửi node đó (thêm cha nếu danh sách con đổi), không gửi cả cây.
 - **Cách giải.** Giữ input a11y của từng node. Scroll chỉ gửi transform của container. Id dựa trên đường đi của node
   nên ổn định qua các lần dựng lại.
+- **Danh sách ảo có nhóm (D278).** Cây AccessKit giữ tiêu đề cùng các hàng đang được dựng trong mỗi nhóm.
+  Mã nhóm dựa trên khoá của tiêu đề. Vị trí của lựa chọn vẫn tính trên toàn danh sách và được gửi theo chỉ số từ 0.
 - **Trạng thái.** Xây xong. Còn mở phần đóng góp adapter và kiểm tra tay bằng screen reader.
 - **Nguồn.** [ADR-0021](adr/0021-accessibility-sends-only-what-changed.md).
 

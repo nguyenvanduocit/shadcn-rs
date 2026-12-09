@@ -814,9 +814,9 @@ fn a_virtual_list_says_how_many_rows_it_has_and_where_each_is() {
     for item in &items {
         assert_eq!(item.size_of_set(), Some(usize::try_from(ROWS).unwrap()));
         let at = item.position_in_set().unwrap();
-        assert_eq!(item.row_index(), Some(at - 1));
+        assert_eq!(item.row_index(), Some(at));
     }
-    assert_eq!(items[0].position_in_set(), Some(1));
+    assert_eq!(items[0].position_in_set(), Some(0));
 }
 
 #[test]
@@ -843,7 +843,7 @@ fn a_row_that_names_its_role_carries_its_index_itself() {
         .collect();
     assert!(!rows.is_empty());
     assert_eq!(rows[2].row_index(), Some(2));
-    assert_eq!(rows[2].position_in_set(), Some(3));
+    assert_eq!(rows[2].position_in_set(), Some(2));
     assert_eq!(rows[2].size_of_set(), Some(usize::try_from(ROWS).unwrap()));
     let table = u.nodes.iter().find(|(_, n)| n.role() == Role::Table).unwrap();
     assert_eq!(table.1.row_count(), Some(usize::try_from(ROWS).unwrap()));
@@ -936,7 +936,7 @@ fn a_second_outermost_item_moves_the_semantic_slot_back_to_its_wrapper() {
             let (_, slot) = u
                 .nodes
                 .iter()
-                .find(|(_, n)| n.position_in_set() == Some(1))
+                .find(|(_, n)| n.position_in_set() == Some(0))
                 .expect("slot");
             assert_eq!(slot.size_of_set(), usize::try_from(ROWS).ok());
             if doubled {
@@ -944,7 +944,7 @@ fn a_second_outermost_item_moves_the_semantic_slot_back_to_its_wrapper() {
                 assert_eq!(labelled("second").expect("second").role(), Role::GenericContainer);
                 assert_eq!(slot.role(), Role::Row);
             } else {
-                assert_eq!(first.position_in_set(), Some(1));
+                assert_eq!(first.position_in_set(), Some(0));
                 assert_eq!(first.is_selected(), Some(true));
                 assert!(labelled("second").is_none());
             }
@@ -1014,7 +1014,7 @@ fn a_heading_and_separator_are_outside_the_virtual_item_set() {
         .filter(|(_, n)| n.role() == Role::ListBoxOption)
         .map(|(_, n)| (n.position_in_set(), n.size_of_set()))
         .collect();
-    assert_eq!(items, [(Some(1), Some(3)), (Some(2), Some(3)), (Some(3), Some(3))]);
+    assert_eq!(items, [(Some(0), Some(3)), (Some(1), Some(3)), (Some(2), Some(3))]);
     for role in [Role::Heading, Role::Splitter] {
         let (_, n) = tree.nodes.iter().find(|(_, n)| n.role() == role).unwrap();
         assert_eq!((n.position_in_set(), n.size_of_set()), (None, None));
@@ -1185,19 +1185,22 @@ fn the_focused_and_the_active_rows_stay_when_scrolled_out_of_view() {
     assert_eq!(state.pinned(), [3, 800], "focus and the active row stay built");
     let u = full(&mut s);
     assert_eq!(u.focus, focused_id, "focus is still on the row");
-    let positions: Vec<usize> = u
-        .nodes
-        .iter()
-        .filter(|(_, n)| n.role() == Role::ListItem)
-        .filter_map(|(_, n)| n.position_in_set())
-        .collect();
-    assert!(positions.contains(&4) && positions.contains(&801), "{positions:?}");
+    let tree = Tree::new(u.clone(), true);
+    let mut pending = vec![tree.state().root()];
+    let mut positions = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.role() == Role::ListItem {
+            positions.extend(node.position_in_set());
+        }
+        pending.extend(node.children().rev());
+    }
+    assert!(positions.contains(&3) && positions.contains(&800), "{positions:?}");
     assert_eq!(
         positions.first(),
-        Some(&4),
+        Some(&3),
         "a pinned row above is read before the window"
     );
-    assert_eq!(positions.last(), Some(&801), "one below, after it");
+    assert_eq!(positions.last(), Some(&800), "one below, after it");
     let top = s.locate("row 500").unwrap();
     assert!(top.1 > 0.0, "the window shows row 500");
     assert!(s.locate("row 3").unwrap().1 < 0.0, "the pinned row is not shown");
@@ -1206,7 +1209,7 @@ fn the_focused_and_the_active_rows_stay_when_scrolled_out_of_view() {
     let row3 = u
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == Role::ListItem && n.position_in_set() == Some(4))
+        .find(|(_, n)| n.role() == Role::ListItem && n.position_in_set() == Some(3))
         .map(|(id, _)| *id)
         .unwrap();
     let out = s.send(Input::Act(ActionRequest {

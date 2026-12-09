@@ -363,6 +363,10 @@ pub trait Options<T>: Items {
     fn item_at_row(&self, row: usize) -> Option<usize> {
         (row < self.len()).then_some(row)
     }
+    /// Display index of this row's group heading, including for the heading itself.
+    fn heading_of_row(&self, _row: usize) -> Option<usize> {
+        None
+    }
     /// The index of the option valued `value` (O(n); the highlight asks
     /// only when the options changed under it).
     fn position(&self, value: &T) -> Option<usize>

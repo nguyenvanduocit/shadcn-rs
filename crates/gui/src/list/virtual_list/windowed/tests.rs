@@ -158,6 +158,590 @@ fn list_anchor_reader_scroll_cancels_unused_alignment() {
 
 struct GroupedRows<F>(F);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GroupRow {
+    Heading(u64),
+    Option(u64),
+    Separator(u64),
+}
+
+impl GroupRow {
+    fn key(self) -> u64 {
+        match self {
+            Self::Heading(key) | Self::Option(key) | Self::Separator(key) => key,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GroupData(Signal<Vec<GroupRow>>, Option<GroupEdits>);
+
+#[derive(Clone, Copy)]
+struct GroupEdits {
+    fault: Signal<Option<u64>>,
+    dispose_on: Signal<Option<u64>>,
+    list: ListState,
+}
+
+impl ListRows for GroupData {
+    fn row_count(&self) -> u64 {
+        self.0.with(|rows| u64::try_from(rows.len()).unwrap())
+    }
+
+    fn item_count(&self) -> usize {
+        self.0
+            .with(|rows| rows.iter().filter(|row| matches!(row, GroupRow::Option(_))).count())
+    }
+
+    fn item_position(&self, index: usize) -> Option<usize> {
+        self.0.with(|rows| {
+            matches!(rows.get(index)?, GroupRow::Option(_)).then(|| {
+                rows[..=index]
+                    .iter()
+                    .filter(|row| matches!(row, GroupRow::Option(_)))
+                    .count()
+            })
+        })
+    }
+
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        if let Some(edits) = self.1
+            && edits.dispose_on.get() == Some(row)
+            && crate::reactive::phase() == crate::reactive::Phase::Render
+        {
+            edits.list.dispose();
+        }
+        self.0.with(|rows| {
+            let row = usize::try_from(row).ok()?;
+            assert!(
+                !self
+                    .1
+                    .is_some_and(|edits| rows.get(row).is_some_and(|r| edits.fault.get() == Some(r.key()))),
+                "seeded group lookup failure"
+            );
+            let at = rows
+                .get(..=row)?
+                .iter()
+                .rposition(|r| !matches!(r, GroupRow::Option(_)))?;
+            matches!(rows[at], GroupRow::Heading(_)).then(|| u64::try_from(at).unwrap())
+        })
+    }
+}
+
+fn group_lists(scene: &mut Scenario) -> accesskit::TreeUpdate {
+    scene.pipeline_mut().access_update(1.0, "grouped list")
+}
+
+struct GroupChanges;
+
+impl accesskit_consumer::TreeChangeHandler for GroupChanges {
+    fn node_added(&mut self, _: &accesskit_consumer::NodeRef<'_>) {}
+    fn node_updated(&mut self, _: &accesskit_consumer::NodeRef<'_>, _: &accesskit_consumer::NodeRef<'_>) {}
+    fn focus_moved(
+        &mut self,
+        _: Option<&accesskit_consumer::NodeRef<'_>>,
+        _: Option<&accesskit_consumer::NodeRef<'_>>,
+    ) {
+    }
+    fn node_removed(&mut self, _: &accesskit_consumer::NodeRef<'_>) {}
+}
+
+fn check_group_tree(
+    tree: &accesskit_consumer::Tree,
+    rows: &[GroupRow],
+    renamed: bool,
+    fault: Option<u64>,
+) -> HashMap<u64, accesskit_consumer::FullNodeId> {
+    use accesskit_consumer::{FilterResult, NodeRef};
+    let filter = |node: &NodeRef<'_>| {
+        if node.role() == Role::GenericContainer {
+            FilterResult::ExcludeNode
+        } else {
+            FilterResult::Include
+        }
+    };
+    let mut todo = vec![tree.state().root()];
+    let mut built = HashMap::new();
+    let mut groups = Vec::new();
+    while let Some(node) = todo.pop() {
+        todo.extend(node.children());
+        if node.role() == Role::Group {
+            groups.push(node);
+        }
+        if let Some(key) = node
+            .data()
+            .label()
+            .and_then(|s| s.strip_prefix("row "))
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            assert!(built.insert(key, node).is_none());
+        }
+    }
+    let total = rows.iter().filter(|row| matches!(row, GroupRow::Option(_))).count();
+    let mut expected = HashMap::<u64, Vec<_>>::new();
+    let mut heading = None;
+    let mut rank = 0_usize;
+    for &row in rows {
+        let key = row.key();
+        match row {
+            GroupRow::Heading(_) => heading = Some(key),
+            GroupRow::Separator(_) => heading = None,
+            GroupRow::Option(_) => {
+                if let Some(node) = built.get(&key) {
+                    assert_eq!(
+                        node.filtered_parent(&filter)
+                            .is_some_and(|parent| parent.role() == Role::Group),
+                        heading.is_some() && fault != Some(key),
+                        "row {key}"
+                    );
+                    assert_eq!(node.data().position_in_set(), Some(rank), "row {key}");
+                    assert_eq!(node.size_of_set_from_container(&filter), Some(total), "row {key}");
+                }
+                rank = rank.saturating_add(1);
+            }
+        }
+        if fault != Some(key)
+            && let Some(h) = heading
+            && let Some(node) = built.get(&key)
+        {
+            expected.entry(h).or_default().push(node);
+        }
+    }
+    assert_eq!(groups.len(), expected.len(), "synthetic groups");
+    let mut ids = HashMap::new();
+    for (key, members) in expected {
+        let label = if renamed && key == 0 {
+            "renamed".to_owned()
+        } else {
+            format!("heading {key}")
+        };
+        let group = groups
+            .iter()
+            .find(|g| g.data().label() == Some(&label))
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {label:?} in {:?}",
+                    groups.iter().map(|g| g.data().label()).collect::<Vec<_>>()
+                )
+            });
+        ids.insert(key, group.id());
+        assert!(group.data().position_in_set().is_none() && group.data().size_of_set().is_none());
+        assert!(group.data().transform().is_none());
+        assert_eq!(
+            members.first().map(|node| node.data().label()),
+            Some(Some(format!("row {key}").as_str()))
+        );
+        let children: Vec<_> = group.children().collect();
+        let parents: Vec<_> = members.iter().map(|node| node.parent().unwrap().id()).collect();
+        assert_eq!(
+            children.iter().map(|node| node.id()).collect::<Vec<_>>(),
+            parents,
+            "ordered members"
+        );
+        let bounds = children
+            .iter()
+            .filter_map(|node| node.raw_bounds())
+            .reduce(|a, b| a.union(b));
+        assert_eq!(group.raw_bounds(), bounds);
+    }
+    ids
+}
+
+#[test]
+fn list_group_seeded_projection_matches_model() {
+    crate::testing::run_seeded(4, &[666], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let mut model = Vec::new();
+        for group in 0..12 {
+            let key = 100 * group;
+            model.push(GroupRow::Heading(key));
+            let size = match group {
+                0 => 48,
+                1 => 8,
+                _ => rng.below(36),
+            };
+            model.extend((1..=size).map(|i| GroupRow::Option(key + i)));
+            model.push(GroupRow::Separator(key + 98));
+            model.push(GroupRow::Option(key + 99));
+        }
+        let rows = Signal::new(model.clone());
+        let renamed = Signal::new(false);
+        let open = Signal::new(true);
+        let list = ListState::new(24.0);
+        let edits = GroupEdits {
+            fault: Signal::new(None),
+            dispose_on: Signal::new(None),
+            list,
+        };
+        let moved_row_builds = Rc::new(Cell::new(0_u32));
+        let builds = Rc::clone(&moved_row_builds);
+        let mut scene = Scenario::measuring(
+            move || {
+                crate::component::show(
+                    move || open.get(),
+                    move || {
+                        let builds = Rc::clone(&builds);
+                        virtual_each(
+                            &list,
+                            GroupData(rows, Some(edits)),
+                            move |i| rows.with(|rows| rows[usize::try_from(i).unwrap()].key()),
+                            move |row| {
+                                let key = row.key();
+                                if key == 101 && !crate::engine::forking() {
+                                    builds.set(builds.get().saturating_add(1));
+                                }
+                                let kind = rows.with_untracked(|r| r[usize::try_from(row.index_untracked()).unwrap()]);
+                                let root = div().height(24.0).aria_label(format!("row {key}"));
+                                match kind {
+                                    GroupRow::Heading(_) => {
+                                        root.role(Role::GenericContainer).child(text_bound(move || {
+                                            if key == 0 && renamed.get() {
+                                                "renamed".to_owned()
+                                            } else {
+                                                format!("heading {key}")
+                                            }
+                                        }))
+                                    }
+                                    GroupRow::Option(_) => root.role(Role::ListBoxOption),
+                                    GroupRow::Separator(_) => root.role(Role::Splitter),
+                                }
+                            },
+                        )
+                        .role(Role::ListBox)
+                        .height(crate::pct(100.0))
+                    },
+                )
+                .into_element()
+            },
+            300,
+            120,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let mut tree = accesskit_consumer::Tree::new(group_lists(&mut scene), true);
+        let mut previous = check_group_tree(&tree, &model, false, None);
+        for step in 0..36 {
+            let at = rng.below(u64::try_from(model.len()).unwrap());
+            if step % 9 == 3 {
+                scene.resize(300, if step % 2 == 0 { 120 } else { 216 }).unwrap();
+            }
+            if step == 8 {
+                scene.act("show both groups at the edit boundary", || list.scroll_to_row(45));
+                scene.settle().unwrap();
+                tree.update_and_process_changes(group_lists(&mut scene), &mut GroupChanges);
+            }
+            let before_builds = moved_row_builds.get();
+            scene.act(format!("group seed {seed}, step {step}"), || match step % 9 {
+                0 => {
+                    list.scroll_to_row(if step == 0 { 24 } else { at });
+                }
+                1 => {
+                    renamed.set(true);
+                    if step == 1 {
+                        edits.fault.set(Some(25));
+                    }
+                }
+                2 => {
+                    edits.fault.set(None);
+                    list.set_active(Some(at));
+                }
+                3 => {}
+                4 => {
+                    list.splice(0, 0, 2);
+                    model.splice(..0, [GroupRow::Heading(10_000 + step), GroupRow::Option(11_000 + step)]);
+                    rows.set(model.clone());
+                }
+                5 => {
+                    list.splice(0, 2, 0);
+                    model.drain(..2);
+                    rows.set(model.clone());
+                }
+                6 => {
+                    list.scroll_to_row(list.anchor().row.saturating_sub(1));
+                }
+                7 => {
+                    list.scroll_to_row(list.anchor().row.saturating_add(5));
+                }
+                _ => {
+                    let next = model.iter().position(|row| *row == GroupRow::Heading(100)).unwrap() + 1;
+                    if matches!(model.get(next), Some(GroupRow::Option(_))) {
+                        let boundary = model.iter().position(|row| *row == GroupRow::Separator(98)).unwrap();
+                        let member = model.remove(next);
+                        model.insert(boundary, member);
+                        list.splice(u64::try_from(next).unwrap(), 1, 0);
+                        list.splice(u64::try_from(boundary).unwrap(), 0, 1);
+                        rows.set(model.clone());
+                    }
+                    list.set_active(None);
+                }
+            });
+            scene.settle().unwrap();
+            if step == 8 {
+                assert!(before_builds > 0, "the moving row was built before the edit");
+                assert_eq!(
+                    moved_row_builds.get(),
+                    before_builds,
+                    "moving the same key keeps its body"
+                );
+            }
+            tree.update_and_process_changes(group_lists(&mut scene), &mut GroupChanges);
+            let next = check_group_tree(&tree, &model, step >= 1, (step == 1).then_some(25));
+            for (key, id) in &next {
+                if let Some(before) = previous.get(key) {
+                    assert_eq!(id, before, "identity of heading {key}");
+                }
+            }
+            previous = next;
+            if step == 18 {
+                scene.pipeline_mut().access_reset();
+                let full = group_lists(&mut scene);
+                scene.pipeline_mut().access_reset();
+                let repeat = group_lists(&mut scene);
+                assert_eq!(repeat.nodes, full.nodes, "stable projection order");
+                tree = accesskit_consumer::Tree::new(full, true);
+                assert_eq!(check_group_tree(&tree, &model, true, None), previous);
+            }
+        }
+        if seed.is_multiple_of(2) {
+            let target = if scene.read(|| list.window().contains(&1)) {
+                u64::try_from(model.len()).unwrap().saturating_sub(1)
+            } else {
+                1
+            };
+            scene.act("dispose from the next far-group lookup", || {
+                edits.dispose_on.set(Some(target));
+                list.set_active(Some(target));
+            });
+        } else {
+            scene.act("unmount the grouped list", || open.set(false));
+        }
+        scene.settle().unwrap();
+        if seed.is_multiple_of(2) {
+            assert!(!scene.read(|| list.is_alive()));
+        }
+        tree.update_and_process_changes(group_lists(&mut scene), &mut GroupChanges);
+        assert!(check_group_tree(&tree, &[], false, None).is_empty());
+    });
+}
+
+struct ControlledGroups {
+    mode: Signal<u8>,
+    list: ListState,
+}
+
+impl ListRows for ControlledGroups {
+    fn row_count(&self) -> u64 {
+        1_000
+    }
+
+    fn item_position(&self, row: usize) -> Option<usize> {
+        (!row.is_multiple_of(3)).then(|| row.saturating_sub(row / 3))
+    }
+
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        match (self.mode.get(), row) {
+            (1, 1) => panic!("group read"),
+            (2, 1) => return None,
+            (3, 0) if self.list.peek(|s| s.pins.active()) != Some(Some(998)) => self.list.set_active(Some(998)),
+            _ => {}
+        }
+        Some(row.saturating_sub(row % 3))
+    }
+}
+
+#[test]
+fn list_group_recovers_from_panics_late_faults_and_reentry() {
+    let list = ListState::new(24.0);
+    let mode = Signal::new(0);
+    let mut s = scenario(move || {
+        virtual_each(
+            &list,
+            ControlledGroups { mode, list },
+            |i| i,
+            |r| {
+                let key = r.key();
+                let row = div().height(24.0).aria_label(format!("row {key}"));
+                if key.is_multiple_of(3) {
+                    row.role(Role::GenericContainer)
+                        .child(crate::text(format!("heading {key}")))
+                } else {
+                    row.role(Role::ListBoxOption)
+                }
+            },
+        )
+        .height(120.0)
+        .role(Role::ListBox)
+        .into_element()
+    });
+    let grouped = |s: &mut Scenario, key| {
+        let tree = s.pipeline_mut().access_tree(1.0, "controlled groups");
+        let row = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(&format!("row {key}")))
+            .unwrap()
+            .0;
+        let wrapper = tree.nodes.iter().find(|(_, n)| n.children().contains(&row)).unwrap().0;
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Group && n.children().contains(&wrapper))
+    };
+    assert!(grouped(&mut s, 2));
+    for state in [1, 0, 2, 0, 3] {
+        s.act("change the group reader", || mode.set(state));
+        s.settle().unwrap();
+        assert_eq!(grouped(&mut s, 1), !matches!(state, 1 | 2));
+        assert_eq!(grouped(&mut s, 2), state != 2, "a failed read affects only its row");
+    }
+    assert!(grouped(&mut s, 998));
+    assert!(s.read(|| list.pinned().contains(&996)));
+    s.act("warm a window away from the heading", || {
+        list.set_prefetch(0.0);
+        list.scroll_to_row(500);
+    });
+    s.settle().unwrap();
+    s.act("the first window row fails its group read", || {
+        mode.set(1);
+        list.scroll().unwrap().set_reach((0.0, 0.0));
+        list.scroll_to_row(1);
+    });
+    s.settle().unwrap();
+    assert_eq!(s.read(|| list.window().start), 1);
+    assert!(!grouped(&mut s, 1));
+    assert!(grouped(&mut s, 2));
+    assert!(s.read(|| list.pinned().contains(&0)));
+}
+
+struct DisposeOnGroupRead(ListState);
+
+impl ListRows for DisposeOnGroupRead {
+    fn row_count(&self) -> u64 {
+        1_100_000
+    }
+
+    fn item_position(&self, row: usize) -> Option<usize> {
+        (row != 0).then_some(row)
+    }
+
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        if row == 900 && crate::reactive::phase() == crate::reactive::Phase::Render {
+            self.0.dispose();
+        }
+        Some(0)
+    }
+}
+
+#[test]
+fn list_group_disposal_during_planning_retires_published_groups() {
+    let list = ListState::new(24.0);
+    let mut scene = scenario(move || {
+        virtual_each(
+            &list,
+            DisposeOnGroupRead(list),
+            |i| i,
+            |row| {
+                let d = div().height(24.0);
+                if row.key() == 0 {
+                    d.role(Role::GenericContainer).child(crate::text("Heading"))
+                } else {
+                    d.role(Role::ListBoxOption)
+                }
+            },
+        )
+        .role(Role::ListBox)
+        .height(120.0)
+        .into_element()
+    });
+    let update = group_lists(&mut scene);
+    assert!(update.nodes.iter().any(|(_, n)| n.role() == Role::Group));
+    let mut tree = accesskit_consumer::Tree::new(update, true);
+    scene.act("plan a far active row that disposes the list", || {
+        list.set_active(Some(900))
+    });
+    scene.settle().unwrap();
+    assert!(!scene.read(|| list.is_alive()));
+    tree.update_and_process_changes(group_lists(&mut scene), &mut GroupChanges);
+    assert!(check_group_tree(&tree, &[], false, None).is_empty());
+}
+
+#[test]
+fn list_group_nested_lists_in_a_layer_keep_their_own_groups() {
+    let outer = ListState::new(64.0);
+    let inner = ListState::new(16.0);
+    let hidden = Signal::new(false);
+    let model = Signal::new(vec![GroupRow::Heading(0), GroupRow::Option(1)]);
+    let mut scene = scenario(move || {
+        div()
+            .child(crate::deferred(
+                crate::Positioning::At { x: 10.0, y: 10.0 },
+                div().width(200.0).aria_hidden(move || hidden.get()).child(
+                    virtual_each(
+                        &outer,
+                        GroupData(model, None),
+                        |i| i,
+                        move |outer_row| {
+                            let row = div().height(64.0);
+                            if outer_row.key() == 0 {
+                                return row.role(Role::GenericContainer).child(crate::text("Outer"));
+                            }
+                            row.role(Role::ListBoxOption).aria_label("outer option").child(
+                                virtual_each(
+                                    &inner,
+                                    GroupData(model, None),
+                                    |i| i,
+                                    |inner_row| {
+                                        let row = div().height(16.0);
+                                        if inner_row.key() == 0 {
+                                            row.role(Role::GenericContainer).child(crate::text("Inner"))
+                                        } else {
+                                            row.role(Role::ListBoxOption).aria_label("inner option")
+                                        }
+                                    },
+                                )
+                                .role(Role::ListBox)
+                                .height(40.0),
+                            )
+                        },
+                    )
+                    .role(Role::ListBox)
+                    .height(144.0),
+                ),
+            ))
+            .into_element()
+    });
+    for hide in [false, true, false] {
+        scene.act("change the group's ancestor visibility", || hidden.set(hide));
+        scene.settle().unwrap();
+        let update = scene.pipeline_mut().access_tree(1.0, "nested groups");
+        let groups: Vec<_> = update.nodes.iter().filter(|(_, n)| n.role() == Role::Group).collect();
+        assert_eq!(groups.len(), if hide { 0 } else { 2 });
+        for (_, group) in groups {
+            let name = group.label().unwrap();
+            let option = update
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.label()
+                        == Some(if name == "Outer" {
+                            "outer option"
+                        } else {
+                            "inner option"
+                        })
+                })
+                .unwrap()
+                .0;
+            let wrapper = update
+                .nodes
+                .iter()
+                .find(|(_, n)| n.children().contains(&option))
+                .unwrap()
+                .0;
+            assert!(group.children().contains(&wrapper));
+        }
+    }
+}
+
 impl<F: Fn() -> u64> ListRows for GroupedRows<F> {
     fn row_count(&self) -> u64 {
         self.0().saturating_add(1)
@@ -216,7 +800,7 @@ fn list_anchor_dormant_options_wake_with_full_set_positions() {
         s.act("wake the existing list", || open.set(true));
         s.settle().unwrap();
         let options = option_positions(&mut s);
-        assert!(options.contains(&("row 1".to_owned(), Some(1), usize::try_from(count).ok())));
+        assert!(options.contains(&("row 1".to_owned(), Some(0), usize::try_from(count).ok())));
         let sizes = since(before);
         let reports = s.take_reports();
         let bindings: u64 = reports.iter().map(|r| r.bindings).sum();
@@ -3052,7 +3636,8 @@ fn disposed_state_then_duplicate_key() {
     let state = ListState::new(24.0);
     let dup = Signal::new(false);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(move |i| if i == 99 && dup.get() { 98 } else { i });
-    super::check_keys(state, Rc::new(|| 100), key, std::panic::Location::caller());
+    let source = crate::access::RowSource::of(&key);
+    super::check_keys(state, Rc::new(|| 100), key, source);
     assert!(crate::component::take_duplicate_keys().is_empty());
     state.dispose();
     dup.set(true);

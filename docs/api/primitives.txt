@@ -4169,6 +4169,7 @@ pub fn [primitives::collection::Item<T>]::availability(&self, usize) -> primitiv
 pub fn [primitives::collection::Item<T>]::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
 pub fn [primitives::collection::Item<T>]::focusable(&self, usize) -> bool
 pub fn [primitives::collection::Item<T>]::focusable(&self, usize) -> bool
+pub fn [primitives::collection::Item<T>]::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn [primitives::collection::Item<T>]::is_empty(&self) -> bool
 pub fn [primitives::collection::Item<T>]::is_empty(&self) -> bool
 pub fn [primitives::collection::Item<T>]::item_at_row(&self, usize) -> core::option::Option<usize>
@@ -4199,6 +4200,7 @@ pub fn alloc::vec::Vec<primitives::select::Known<T>>::availability(&self, usize)
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::focusable(&self, usize) -> bool
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::focusable(&self, usize) -> bool
+pub fn alloc::vec::Vec<primitives::select::Known<T>>::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::is_empty(&self) -> bool
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::is_empty(&self) -> bool
 pub fn alloc::vec::Vec<primitives::select::Known<T>>::item_at_row(&self, usize) -> core::option::Option<usize>
@@ -4741,6 +4743,8 @@ pub fn primitives::command::FlatRows::focus(&self, usize) -> core::option::Optio
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
+pub fn primitives::command::FlatRows::heading_of_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::command::FlatRows::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
@@ -5584,6 +5588,7 @@ pub fn primitives::listbox::Listbox<T, M>::value(self) -> M
 pub fn primitives::listbox::Listbox<T, M>::virtual_content(self, gui::element::Div) -> gui::element::Div
 pub fn primitives::listbox::Listbox<T, M>::virtual_option<O: primitives::listbox::Options<T> + ?core::marker::Sized>(self, gui::element::Div, &O, usize) -> gui::element::Div
 pub fn primitives::listbox::Options::focus(&self, usize) -> core::option::Option<gui::focus::FocusHandle>
+pub fn primitives::listbox::Options::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::Options::item_at_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::Options::position(&self, &T) -> core::option::Option<usize> where T: core::cmp::PartialEq
 pub fn primitives::listbox::Options::row_count(&self) -> usize
@@ -5597,6 +5602,8 @@ pub fn primitives::listbox::OptionsFn<'s, A, L, V>::focus(&self, usize) -> core:
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::focusable(&self, usize) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::focusable(&self, usize) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::focusable(&self, usize) -> bool
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::heading_of_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::listbox::OptionsFn<'s, A, L, V>::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
 pub fn primitives::listbox::OptionsFn<'s, A, L, V>::is_empty(&self) -> bool
@@ -6142,6 +6149,7 @@ pub fn primitives::select::Select<T, M>::fmt(&self, &mut core::fmt::Formatter<'_
 pub fn primitives::select::Select<T, M>::focus(&self) -> core::option::Option<gui::focus::FocusHandle>
 pub fn primitives::select::Select<T, M>::focus(&self) -> core::option::Option<gui::focus::FocusHandle>
 pub fn primitives::select::Select<T, M>::form_data(self) -> primitives::form::FormData where M: primitives::form::Submit
+pub fn primitives::select::Select<T, M>::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn primitives::select::Select<T, M>::holds(self, &T) -> bool
 pub fn primitives::select::Select<T, M>::is_empty(self) -> bool
 pub fn primitives::select::Select<T, M>::is_highlighted(self, &T) -> bool
@@ -6172,8 +6180,6 @@ pub fn primitives::select::Select<T, M>::value(&self) -> M
 pub fn primitives::select::Select<T, M>::value(self) -> M
 pub fn primitives::select::Select<T, M>::value_part(self) -> gui::access::NodeRef
 pub fn primitives::select::Select<T, M>::viewport(self, gui::element::Div) -> gui::element::Div
-pub fn primitives::select::group(gui::element::Div, gui::access::NodeRef) -> gui::element::Div
-pub fn primitives::select::group_label<K>(gui::element::Node<K>, gui::access::NodeRef) -> gui::element::Node<K>
 pub fn primitives::select::separator(gui::element::Div) -> gui::element::Div
 pub fn primitives::selection::Rows::assert_fields_are_eq(&self)
 pub fn primitives::selection::Rows::choose<I: primitives::collection::Items + ?core::marker::Sized>(&mut self, &I, usize, primitives::selection::SelectionBehavior)
@@ -6729,6 +6735,8 @@ pub fn primitives::tree::Rows<N, K>::focusable(&self, usize) -> bool
 pub fn primitives::tree::Rows<N, K>::focusable(&self, usize) -> bool
 pub fn primitives::tree::Rows<N, K>::focusable(&self, usize) -> bool
 pub fn primitives::tree::Rows<N, K>::get(&self, usize) -> core::option::Option<&primitives::tree::Row<N, K>>
+pub fn primitives::tree::Rows<N, K>::heading_of_row(&self, usize) -> core::option::Option<usize>
+pub fn primitives::tree::Rows<N, K>::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::tree::Rows<N, K>::index_of(&self, &K) -> core::option::Option<usize>
 pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool
 pub fn primitives::tree::Rows<N, K>::is_empty(&self) -> bool

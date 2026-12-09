@@ -68,6 +68,17 @@ Option 3.
   that support to AccessKit's adapters** as part of this decision, not after it.
 - Scroll actions (`ScrollIntoView`, scroll by page) from the screen reader move the list's anchor and build the rows
   that come into view.
+- **Grouped rows (D278, LIST-GROUP, 2026-12-09).** The data declares groups through `ListRows::group_heading`.
+  A built row of group G is a child of a group node that only the accessibility tree has. Its id is hashed from
+  the list column and the heading key, in domain 3 with bit 61 set. The node has `Role::Group`, the heading's
+  rendered text as its label, and the union of its children's boxes with no transform. It carries no set size,
+  so options keep listbox-wide `position_in_set`/`size_of_set`, as Chromium numbers options through groups in a
+  listbox. The node exists exactly while one of G's rows is built. The list pins G's heading row whenever a member
+  is built, so the group always holds its heading. The group node is created, updated and removed in the same
+  delta as the rows. A shift inside a group sends what an ungrouped shift sends.
+  AccessKit receives zero-based positions, while the public ARIA rank and `ListRows::item_position` are one-based.
+  The listbox publishes the total option count so adapters can find it through the group.
+  Design: `docs/m10/design-2026-12-09-list-group.md`.
 
 **IME.** `set_ime_cursor_area` is set every frame the caret or composition moves, not only on focus. It uses the
 editor's composition area, as Masonry calls it after layout.

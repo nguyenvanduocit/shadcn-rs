@@ -372,6 +372,16 @@ impl Attrs {
     pub(crate) fn told(&self) -> Semantics {
         self.semantics.clone()
     }
+
+    fn row_place(&mut self, (rank, group): VirtualRowPlace) {
+        self.semantics.row_index = rank.and_then(|p| p.checked_sub(1));
+        self.semantics.row_group = group;
+    }
+
+    fn listbox_state(&mut self, (count, active): (usize, Option<crate::access::NodeRef>)) {
+        self.semantics.row_count = Some(count);
+        self.semantics.relations.active_descendant = active;
+    }
 }
 
 /// One attribute given bound: which setter (the last setter of an
@@ -490,6 +500,24 @@ impl<T: AsRef<str> + ?Sized> crate::value::Convert<Option<String>> for &T {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowGroup {
+    Member {
+        key: ElementKey,
+        heading: bool,
+    },
+    /// A failed read leaves this row bare without ending its neighbours' run.
+    Fault,
+}
+
+impl RowGroup {
+    pub(crate) fn is_heading(self) -> bool {
+        matches!(self, Self::Member { heading: true, .. })
+    }
+}
+
+pub(crate) type VirtualRowPlace = (Option<usize>, Option<RowGroup>);
+
 /// What a node is to assistive technology, as the ARIA attributes say it on
 /// the web: its role, its name, and its state. A node that sets no role
 /// takes the one its content implies (`crate::access`).
@@ -511,6 +539,7 @@ pub struct Semantics {
     /// This row's place among them, from 0 (`aria-rowindex`, and
     /// `aria-posinset` unless [`Self::set`] says otherwise).
     pub row_index: Option<usize>,
+    pub(crate) row_group: Option<RowGroup>,
     /// Its place in its set, from 1, and the set's size (`aria-posinset`,
     /// `aria-setsize`): an option among the options of a list that holds
     /// headings too.
@@ -2452,10 +2481,8 @@ impl<K> Node<K> {
         self.attr("aria_row_index", row, |a, v| a.semantics.row_index = Some(v))
     }
 
-    pub(crate) fn virtual_item_position(self, position: impl Fn() -> Option<usize> + 'static) -> Self {
-        self.attr("aria_row_index", position, |a, rank: Option<usize>| {
-            a.semantics.row_index = rank.and_then(|p| p.checked_sub(1))
-        })
+    pub(crate) fn virtual_row_place(self, position: impl Fn() -> VirtualRowPlace + 'static) -> Self {
+        self.attr("aria_row_index", position, Attrs::row_place)
     }
 
     /// Its place in its set, from 1, of `size` (`aria-posinset`, `aria-setsize`):
@@ -3118,6 +3145,13 @@ impl<K> Node<K> {
         self.attr("active_descendant", node, |a, v| {
             a.semantics.relations.active_descendant = v;
         })
+    }
+
+    /// Publish a virtual listbox's total option count and active descendant
+    /// from the same data snapshot.
+    #[must_use]
+    pub fn virtual_listbox_state(self, state: impl Fn() -> (usize, Option<crate::access::NodeRef>) + 'static) -> Self {
+        self.attr("active_descendant", state, Attrs::listbox_state)
     }
 }
 

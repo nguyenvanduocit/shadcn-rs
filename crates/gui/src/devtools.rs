@@ -1503,9 +1503,9 @@ fn a11y(frame: &Frame, update: &accesskit::TreeUpdate, root: Option<usize>) -> S
                 line.push_str(&format!(" rows={rows}"));
             }
             if let (Some(at), Some(of)) = (node.position_in_set(), node.size_of_set()) {
-                line.push_str(&format!(" {at}/{of}"));
+                line.push_str(&format!(" {}/{of}", at.saturating_add(1)));
             } else if let Some(at) = node.position_in_set() {
-                line.push_str(&format!(" #{at}"));
+                line.push_str(&format!(" #{}", at.saturating_add(1)));
             }
             if let Some(sel) = node.text_selection() {
                 line.push_str(&format!(

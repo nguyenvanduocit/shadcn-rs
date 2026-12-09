@@ -329,10 +329,11 @@ struct Plan {
 /// as the plan read them ([`ListState::check_pins`]): one of them changed
 /// mid-pass (a sibling's layout callback writing its signal) reruns the
 /// source, and is no stale plan.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Signalled {
     rows: u64,
     active: Option<Option<u64>>,
+    headings: Vec<u64>,
 }
 
 /// A list's heights lent to be reordered off the UI thread
@@ -1615,22 +1616,44 @@ impl ListState {
         me
     }
 
-    /// Let its state go now: it is inert from here on.
+    /// Let its state go. A request made while rendering is applied after layout,
+    /// when teardown can wake the readers of the list.
     pub fn dispose(self) {
-        // `try_with`: dropped as the thread's state is torn down, it is gone.
-        let Ok(Some(s)) = LISTS.try_with(|l| l.with_mut(|l| l.remove(self.0))) else {
+        // At thread teardown the list slab may already be gone.
+        let Ok(Some((version, thumb, thumb_shown, height, no_scrollbar))) = LISTS.try_with(|lists| {
+            lists.with(|lists| {
+                lists.read(self.0, |s| {
+                    (s.version, s.thumb, s.thumb_shown, s.height, s.no_scrollbar)
+                })
+            })
+        }) else {
             return;
         };
-        // Mark readers dirty before unlinking the signals. A pending value
-        // comparison would lose its dependency if an outer batch is still open.
+        if crate::reactive::field_phase() == crate::reactive::Phase::Render {
+            self.defer_disposal();
+            return;
+        }
         crate::reactive::batch(|| {
-            crate::reactive::trigger(|| {
-                s.version.with(|_| ());
-                s.thumb.with(|_| ());
-                s.thumb_shown.with(|_| ());
-                s.height.with(|_| ());
-                s.no_scrollbar.with(|_| ());
+            // Preflight and wake readers before removing the state. If
+            // disposal re-enters from a pure getter, leave the entire list
+            // alive until the queued teardown can wake those readers.
+            let wake = crate::engine::attempt(|| {
+                crate::reactive::trigger(|| {
+                    version.with(|_| ());
+                    thumb.with(|_| ());
+                    thumb_shown.with(|_| ());
+                    height.with(|_| ());
+                    no_scrollbar.with(|_| ());
+                });
             });
+            if let Err(failure) = wake {
+                self.defer_disposal();
+                failure.dismiss();
+                return;
+            }
+            let Ok(Some(s)) = LISTS.try_with(|l| l.with_mut(|l| l.remove(self.0))) else {
+                return;
+            };
             s.version.dispose_quietly();
             s.thumb.dispose_quietly();
             s.thumb_shown.dispose_quietly();
@@ -1639,6 +1662,10 @@ impl ListState {
             s.active_from.dispose_quietly();
             s.scroll.dispose();
         });
+    }
+
+    fn defer_disposal(self) {
+        crate::component::queue_after_layout(crate::engine::Site::AfterLayout, None, move || self.dispose());
     }
 
     /// Whether its owner has not ended.
@@ -2305,6 +2332,7 @@ impl ListState {
         focus: Option<(u64, ElementKey)>,
         w: Window,
         rows: u64,
+        source: &dyn ListRows,
         key: &dyn Fn(u64) -> ElementKey,
     ) -> (Option<KeyedRow>, Vec<KeyedRow>, Signalled) {
         let focus = focus.and_then(|(row, k)| {
@@ -2318,12 +2346,30 @@ impl ListState {
         let Some((active, from_signal)) = self.active_read() else {
             return (None, Vec::new(), Signalled::default());
         };
+        let (around, prepared) = self.read(|s| (s.pins.around(), prepared_window(s))).unwrap_or_default();
+        let mut pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows, prepared);
+        // In valid data only the first row can need a heading above the
+        // window. A failed read leaves that answer unknown, so use the
+        // first successful row's answer.
+        let first_heading = (w.first..w.last).find_map(|row| windowed::read_group_heading(source, row));
+        let headings = pins
+            .iter()
+            .copied()
+            .filter_map(|row| windowed::read_group_heading(source, row).flatten())
+            .chain(first_heading.flatten())
+            .filter(|&h| !(w.first..w.last).contains(&h))
+            .collect::<Vec<_>>();
+        if !headings.is_empty() {
+            pins.extend_from_slice(&headings);
+            pins.sort_unstable();
+            pins.dedup();
+        }
         let read = Signalled {
             rows,
             active: from_signal.then_some(active),
+            headings,
         };
-        let (around, prepared) = self.read(|s| (s.pins.around(), prepared_window(s))).unwrap_or_default();
-        let pins = pin_rows(focus.map(|(r, _)| r), active, around, w, rows, prepared)
+        let pins = pins
             .into_iter()
             .map(|r| match focus {
                 Some((f, k)) if f == r => (r, k),
@@ -2955,9 +3001,12 @@ impl ListState {
         // The inputs the source tracks by their own signals, as the plan
         // read them (a change of one since reruns it); those behind the
         // version, as they stand.
-        let read = built.read;
+        let read = &built.read;
         let active = read.active.unwrap_or(set_active);
-        let want = pin_rows(focus.map(|(r, _)| r), active, around, w, read.rows, prepared);
+        let mut want = pin_rows(focus.map(|(r, _)| r), active, around, w, read.rows, prepared);
+        want.extend_from_slice(&read.headings);
+        want.sort_unstable();
+        want.dedup();
         let have: Vec<u64> = built.pins.iter().map(|(r, _)| *r).collect();
         assert_eq!(
             have, want,
@@ -2995,7 +3044,8 @@ impl ListState {
     /// What a render builds from the state as it stands and the data it is
     /// given, `rows` rows keyed `key`: worked out, nothing written (the
     /// layout hook takes it in, [`Self::take`]).
-    fn plan(&self, rows: u64, key: &dyn Fn(u64) -> ElementKey) -> Plan {
+    fn plan(&self, source: &dyn ListRows, key: &dyn Fn(u64) -> ElementKey) -> Plan {
+        let rows = source.row_count();
         let followed = self.followed(rows, key);
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
         let (mut window, total, focus_row, rev, shape, ext, coordinates, anchor) = self
@@ -3025,7 +3075,7 @@ impl ListState {
             window_pivot(coordinates.as_ref(), &mut window, ext, &keys, anchor)
         });
         let focus = self.noted_focus(window, &keys).or(focus_row);
-        let (focus, pins, read) = self.pins_for(focus, window, rows, key);
+        let (focus, pins, read) = self.pins_for(focus, window, rows, source, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
         let tail = ext
             .as_ref()
@@ -3088,7 +3138,7 @@ impl ListState {
                 plan: Rc::clone(&p),
                 extents: s.extents.clone(),
             });
-            Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read);
+            Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read.clone());
             s.pins.adopt_focus_row(p.focus);
             p.rebased || p.followed.is_some() || s.request.is_some() || wants_end(s)
         })?;
@@ -3575,7 +3625,7 @@ mod tests {
         let list = ListState::new(24.0);
         list.sync_len(1_000);
         let marker = Windowed(list);
-        let plan = list.plan(1_000, &|i| i);
+        let plan = list.plan(&|| 1_000, &|i| i);
         let pivot = plan.pivot.expect("plan pivot");
         LISTS.with_borrow(|lists| {
             lists.write(list.0, |s| {

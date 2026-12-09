@@ -1130,7 +1130,7 @@ fn scroll_area_virtualizer_a11y() {
     let row = update
         .nodes
         .iter()
-        .find(|(_, n)| n.role() == accesskit::Role::ListItem && n.position_in_set() == Some(2))
+        .find(|(_, n)| n.role() == accesskit::Role::ListItem && n.position_in_set() == Some(1))
         .expect("row 1");
     assert_eq!(row.1.size_of_set(), Some(1000), "each row its place in all of them");
 }

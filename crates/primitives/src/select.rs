@@ -6,13 +6,14 @@
 //! caller's ([`Bound`] over the part's `UseModel`). Its parts add the
 //! behaviour to the look's nodes: [`Select::trigger_bound`], [`Select::content_bound`],
 //! [`Select::viewport`], [`Select::option`], [`Select::scroll_button`], and
-//! the free [`group`], [`group_label`] and [`separator`]. The look reads
+//! the free [`separator`]. The look reads
 //! [`Select::is_open`], [`Select::is_empty`], [`Select::shown`],
 //! [`Select::holds`], [`Select::is_highlighted`], [`Select::anchor`] and
 //! [`Select::can_scroll`].
 //!
 //! Options are data, available even while the popup sleeps. The look lays
 //! display rows on a window and builds each row when it comes into the window.
+//! The data's [`Options::heading_of_row`] declares the groups.
 //!
 //! # Keys
 //!
@@ -222,6 +223,10 @@ impl<T: Eq + std::hash::Hash> Options<T> for IndexedOptions<T> {
     fn item_at_row(&self, row: usize) -> Option<usize> {
         self.source.item_at_row(row)
     }
+
+    fn heading_of_row(&self, row: usize) -> Option<usize> {
+        self.source.heading_of_row(row)
+    }
 }
 
 #[derive(Clone)]
@@ -294,6 +299,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> ListRows for Selec
 
     fn item_position(&self, index: usize) -> Option<usize> {
         self.options()?.item_at_row(index)?.checked_add(1)
+    }
+
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        let heading = self.options()?.heading_of_row(usize::try_from(row).ok()?)?;
+        u64::try_from(heading).ok()
     }
 }
 
@@ -1039,11 +1049,16 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             .role(gui::Role::ListBox)
             .aria_multiselectable(M::MULTIPLE)
             .track_focus(self.content)
-            .active_descendant(move || {
-                let options = self.options()?;
-                let index = self.list.index_tracked(&*options)?;
-                let value = options.value(index)?;
-                Some(self.option_nodes.get(&value, gui::NodeRef::new))
+            .virtual_listbox_state(move || {
+                let Some(options) = self.options() else {
+                    return (0, None);
+                };
+                let active = self
+                    .list
+                    .index_tracked(&*options)
+                    .and_then(|index| options.value(index))
+                    .map(|value| self.option_nodes.get(&value, gui::NodeRef::new));
+                (options.len(), active)
             })
             .tab_stop(false)
             .dormant(move || !self.open.get())
@@ -1119,21 +1134,6 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height())
         }
     }
-}
-
-/// `d` as a group of options (`role=group`), named by its label: `label`
-/// is the node [`group_label`] gives the label inside it; a group without
-/// one is unnamed (`SelectGroup.vue:24-31`).
-#[must_use]
-pub fn group(d: Div, label: gui::NodeRef) -> Div {
-    d.role(gui::Role::Group).labelled_by(label)
-}
-
-/// `d` as the label of its group: plain text, never focused nor chosen;
-/// `label` is the node its [`group`] is named by (`SelectLabel.vue:20-26`).
-#[must_use]
-pub fn group_label<K>(d: gui::element::Node<K>, label: gui::NodeRef) -> gui::element::Node<K> {
-    d.node_ref(label)
 }
 
 /// `d` as a separator between options: decorative, hidden from assistive

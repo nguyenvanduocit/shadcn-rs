@@ -9870,6 +9870,8 @@ pub fn (A, B, C, D)::inert() -> bool
 pub fn (A, B, C, D)::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn E::into_child(self) -> gui::layout::lay::Entry
 pub fn E::into_child(self) -> gui::layout::lay::Entry
+pub fn F::group_heading(&self, u64) -> core::option::Option<u64>
+pub fn F::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn F::item_count(&self) -> usize
 pub fn F::item_count(&self) -> usize
 pub fn F::item_position(&self, usize) -> core::option::Option<usize>
@@ -12088,6 +12090,7 @@ pub fn gui::element::Node<K>::underline_offset<M>(self, impl gui::value::IntoVal
 pub fn gui::element::Node<K>::underline_offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::underline_offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::element::Node<K>::underline_offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
+pub fn gui::element::Node<K>::virtual_listbox_state(self, impl core::ops::function::Fn() -> (usize, core::option::Option<gui::access::NodeRef>) + 'static) -> Self
 pub fn gui::element::Node<K>::when(self, bool, impl core::ops::function::FnOnce(Self) -> Self) -> Self
 pub fn gui::element::Node<K>::when(self, bool, impl core::ops::function::FnOnce(Self) -> Self) -> Self
 pub fn gui::element::Node<K>::when(self, bool, impl core::ops::function::FnOnce(Self) -> Self) -> Self
@@ -14262,6 +14265,7 @@ pub fn gui::list::ListRow::is_pinned(&self) -> bool
 pub fn gui::list::ListRow::is_pinned(&self) -> bool
 pub fn gui::list::ListRow::key(&self) -> gui::element::ElementKey
 pub fn gui::list::ListRow::key(&self) -> gui::element::ElementKey
+pub fn gui::list::ListRows::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn gui::list::ListRows::item_count(&self) -> usize
 pub fn gui::list::ListRows::item_position(&self, usize) -> core::option::Option<usize>
 pub fn gui::list::ListRows::row_count(&self) -> u64
@@ -14429,6 +14433,7 @@ pub fn gui::list::virtual_list::ListLayout::eq(&self, &gui::list::virtual_list::
 pub fn gui::list::virtual_list::ListLayout::eq(&self, &gui::list::virtual_list::ListLayout) -> bool
 pub fn gui::list::virtual_list::ListLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::list::virtual_list::ListLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::virtual_list::ListRows::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn gui::list::virtual_list::ListRows::item_count(&self) -> usize
 pub fn gui::list::virtual_list::ListRows::item_position(&self, usize) -> core::option::Option<usize>
 pub fn gui::list::virtual_list::ListRows::row_count(&self) -> u64
@@ -20276,7 +20281,7 @@ shape struct gui::element::InputMode non_exhaustive
 shape struct gui::element::InputSpec opaque private_fields
 shape struct gui::element::Node opaque private_fields
 shape struct gui::element::Relations non_exhaustive
-shape struct gui::element::Semantics non_exhaustive
+shape struct gui::element::Semantics non_exhaustive private_fields
 shape struct gui::element::Span opaque private_fields
 shape struct gui::element::SpanActs opaque private_fields
 shape struct gui::element::TextSpec opaque private_fields

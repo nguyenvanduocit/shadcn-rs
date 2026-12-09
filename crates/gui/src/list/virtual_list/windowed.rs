@@ -125,13 +125,16 @@ impl ListState {
     /// it. Tracks what moves the window ([`super::State::version`]) and
     /// what `rows` and `key` read. The plan it is worked out from is kept
     /// for the layout hook.
-    fn slots(self, rows: u64, key: &dyn Fn(u64) -> ElementKey) -> Vec<Slot> {
+    fn slots(self, rows: &dyn ListRows, key: &dyn Fn(u64) -> ElementKey) -> Vec<Slot> {
         // Its owner ended: it holds no rows.
         let Some((version, end_space)) = self.peek(|s| (s.version, s.end_space)) else {
             return Vec::new();
         };
         let at = version.with(|v| *v);
         let plan = self.plan(rows, key);
+        if !self.is_alive() {
+            return Vec::new();
+        }
         let w = plan.window;
         let (before, after) = plan.pins.split_at(plan.pins_before.min(plan.pins.len()));
         let pin = |&(row, key): &(u64, ElementKey)| Slot::Row { row, key, pinned: true };
@@ -143,7 +146,7 @@ impl ListState {
             pinned: false,
         }));
         out.extend(after.iter().map(pin));
-        if w.last >= rows && end_space > 0.0 {
+        if w.last >= plan.rows && end_space > 0.0 {
             out.push(Slot::End {
                 height: end_space.to_bits(),
             });
@@ -189,11 +192,12 @@ fn check_keys(
     s: ListState,
     rows: Rc<dyn ListRows>,
     key: Rc<dyn Fn(u64) -> ElementKey>,
-    site: &'static std::panic::Location<'static>,
+    source: crate::access::RowSource,
 ) {
     use std::cell::{Cell, RefCell};
     let reported: RefCell<Vec<ElementKey>> = RefCell::new(Vec::new());
     let too_large = Cell::new(false);
+    let group_fault = Cell::new(false);
     let _check = crate::reactive::Effect::new(move || {
         // Its state was disposed: no list to check (nor plan to work out).
         if s.peek(|_| ()).is_none() {
@@ -204,7 +208,7 @@ fn check_keys(
             if !too_large.replace(true) {
                 report_duplicate(DuplicateKey {
                     node: "virtual_each",
-                    site,
+                    site: source.site,
                     key: format!("not checked: {n} rows, over {KEYS_CHECKED_MAX}"),
                     count: 0,
                 });
@@ -216,6 +220,19 @@ fn check_keys(
             let c = seen.entry(key(i)).or_insert(0);
             *c = c.saturating_add(1);
         }
+        // A speculative check must not fail the source or report a grouping
+        // fault for a snapshot the application could not finish reading.
+        if let Ok(bad) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| noncontiguous(&*rows, n)))
+            && !group_fault.replace(bad)
+            && bad
+        {
+            crate::access::report_row_fault(crate::access::RowFault {
+                list: source.list,
+                component: source.component,
+                site: source.site,
+                reason: "group-not-contiguous",
+            });
+        }
         let mut repeated: Vec<(ElementKey, u32)> = seen.into_iter().filter(|&(_, c)| c > 1).collect();
         repeated.sort_unstable();
         // What the window builds as things stand (worked out as its source
@@ -224,7 +241,7 @@ fn check_keys(
         let shown = if repeated.is_empty() {
             Vec::new()
         } else {
-            let plan = crate::reactive::untracked(|| s.plan(n, &*key));
+            let plan = crate::reactive::untracked(|| s.plan(&*rows, &*key));
             plan.keys
                 .into_iter()
                 .chain(plan.pins.into_iter().map(|(_, k)| k))
@@ -238,7 +255,7 @@ fn check_keys(
             }
             report_duplicate(DuplicateKey {
                 node: "virtual_each",
-                site,
+                site: source.site,
                 key: format!("{k:?}"),
                 count,
             });
@@ -246,6 +263,18 @@ fn check_keys(
         was.clear();
         was.extend(repeated.iter().map(|&(k, _)| k));
     });
+}
+
+#[cfg(debug_assertions)]
+fn noncontiguous(rows: &dyn ListRows, count: u64) -> bool {
+    let mut previous = None;
+    let mut bad = false;
+    for row in 0..count {
+        let heading = rows.group_heading(row);
+        bad |= heading.is_some_and(|h| h > row || (h != row && heading != previous));
+        previous = heading;
+    }
+    bad
 }
 
 /// The display rows of a virtual list and their positions among accessible items.
@@ -261,6 +290,13 @@ pub trait ListRows {
     /// One-based rank in the item set, or None for a decorative row.
     fn item_position(&self, index: usize) -> Option<usize> {
         index.checked_add(1)
+    }
+
+    /// The heading row of this row's group, or none for an ungrouped row.
+    /// A heading returns its own index, and every member follows it contiguously.
+    /// Both the window and each mounted row track this read.
+    fn group_heading(&self, _row: u64) -> Option<u64> {
+        None
     }
 }
 
@@ -310,16 +346,17 @@ pub fn virtual_each_in<E: IntoElement>(
     LISTS.with_borrow(|lists| lists.write(s.0, |st| st.windowed = true));
     let rows: Rc<dyn ListRows> = Rc::new(rows);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(key);
+    let row_source = crate::access::RowSource::of(&view);
     #[cfg(debug_assertions)]
-    check_keys(s, Rc::clone(&rows), Rc::clone(&key), std::panic::Location::caller());
+    check_keys(s, Rc::clone(&rows), Rc::clone(&key), row_source);
     let source = {
         let rows = Rc::clone(&rows);
-        move || s.slots(rows.row_count(), &*key)
+        let key = Rc::clone(&key);
+        move || s.slots(&*rows, &*key)
     };
-    let row_source = crate::access::RowSource::of(&view);
     let positions = Rc::clone(&rows);
     let built = each(source, Slot::key, move |r: RowOf| match r.item_untracked() {
-        Slot::Row { key, .. } => placed(r, key, &view, row_source, Rc::clone(&positions)),
+        Slot::Row { key: row_key, .. } => placed(r, row_key, &view, row_source, Rc::clone(&positions), Rc::clone(&key)),
         Slot::End { .. } => end(r),
     });
     let scroller = viewport(
@@ -376,12 +413,11 @@ fn placed<E: IntoElement>(
     view: &impl Fn(ListRow) -> E,
     source: crate::access::RowSource,
     rows: Rc<dyn ListRows>,
+    key: Rc<dyn Fn(u64) -> ElementKey>,
 ) -> Element {
     let pinned = move || r.with_item(|s| matches!(s, Slot::Row { pinned: true, .. }));
     let built = view(ListRow { row: r, key: k }).into_element();
-    let wrapper = div()
-        .key(k)
-        .virtual_item_position(move || rows.item_position(usize::try_from(row_of(r)).ok()?));
+    let wrapper = div().key(k).virtual_row_place(move || row_place(r, &*rows, &*key));
     row_wrapper(wrapper, built, source)
         .flex(Flex::NONE)
         .width(pct(100.0))
@@ -393,6 +429,38 @@ fn placed<E: IntoElement>(
             }
         })
         .into_element()
+}
+
+fn row_place(r: RowOf, rows: &dyn ListRows, key: &dyn Fn(u64) -> ElementKey) -> crate::element::VirtualRowPlace {
+    use crate::element::RowGroup;
+    let row = row_of(r);
+    let rank = usize::try_from(row).ok().and_then(|i| rows.item_position(i));
+    let group = match crate::engine::attempt(|| {
+        let heading = rows.group_heading(row).filter(|&h| h <= row)?;
+        Some(RowGroup::Member {
+            key: key(heading),
+            heading: heading == row,
+        })
+    }) {
+        Ok(group) => group,
+        Err(failure) => {
+            failure.dismiss();
+            Some(RowGroup::Fault)
+        }
+    };
+    (rank, group)
+}
+
+/// Read the earlier heading a row needs pinned. On failure the plan can
+/// ask the next healthy row instead.
+pub(super) fn read_group_heading(rows: &dyn ListRows, row: u64) -> Option<Option<u64>> {
+    match crate::engine::attempt(|| rows.group_heading(row)) {
+        Ok(heading) => Some(heading.filter(|&h| h < row)),
+        Err(failure) => {
+            failure.dismiss();
+            None
+        }
+    }
 }
 
 /// The room below the last row, as tall as its item says.

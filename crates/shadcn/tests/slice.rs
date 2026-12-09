@@ -597,7 +597,7 @@ fn a_highlight_move_in_a_million_row_command_builds_two_rows() {
         let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
         let active = tree.nodes.iter().find_map(|(_, n)| n.active_descendant());
         let option = tree.nodes.iter().find(|(id, _)| Some(*id) == active);
-        assert_eq!(option.and_then(|(_, n)| n.position_in_set()), Some(step + 2));
+        assert_eq!(option.and_then(|(_, n)| n.position_in_set()), Some(step + 1));
         assert!(
             rebuilt <= 2,
             "step {step}: {rebuilt} rows built again for one highlight move"

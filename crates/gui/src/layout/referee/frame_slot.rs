@@ -275,6 +275,7 @@ struct Sample {
     offset_writes: u64,
     rebases: u64,
     access_sent: usize,
+    group_nodes: Option<usize>,
     prop_writes: usize,
     chunks_recorded: usize,
     table_walks: usize,
@@ -311,6 +312,7 @@ fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample,
         offset_writes: crate::scroll::offset_writes().saturating_sub(offsets_before),
         rebases: crate::list::virtual_list::REBASES.get().saturating_sub(rebases_before),
         access_sent: 0,
+        group_nodes: None,
         prop_writes: report.paint.prop_writes,
         chunks_recorded: report.paint.recorded,
         table_walks: report.paint.table_walks,
@@ -532,6 +534,148 @@ fn list_shift(rows: u32, down: bool, probe_placements: bool) -> Result<WindowShi
 
 fn wheel_in_window(delta: f32) -> Result<Sample, ScenarioError> {
     wheel_in_window_with_rows(delta, 1_000_000)
+}
+
+#[derive(Clone, Copy)]
+struct MeasuredGroups {
+    stride: u64,
+    prefix: u64,
+    moved: Option<(u64, u64)>,
+}
+
+impl crate::list::ListRows for MeasuredGroups {
+    fn row_count(&self) -> u64 {
+        1_000_000
+    }
+
+    fn item_position(&self, index: usize) -> Option<usize> {
+        let row = u64::try_from(index).ok()?;
+        let is_heading = self.group_heading(row) == Some(row);
+        let mut headings = row.checked_sub(self.prefix).map_or(0, |row| row / self.stride + 1);
+        headings += u64::from(self.moved.is_some_and(|(from, to)| (to..from).contains(&row)));
+        (!is_heading).then(|| index + 1 - usize::try_from(headings).unwrap())
+    }
+
+    fn group_heading(&self, row: u64) -> Option<u64> {
+        let local = row.checked_sub(self.prefix)?;
+        let heading = row - local % self.stride;
+        if let Some((from, to)) = self.moved
+            && (heading == from || (to..from).contains(&row))
+        {
+            return Some(to);
+        }
+        Some(heading)
+    }
+}
+
+fn group_measure_scene(window: u32, data: MeasuredGroups) -> Result<(Scenario, ListState), ScenarioError> {
+    use crate::list::ListRows;
+    let list = ListState::new(24.0);
+    let height = (window - 2) * 24;
+    let s = Scenario::measuring(
+        move || {
+            virtual_each(
+                &list,
+                data,
+                |i| i,
+                move |row| {
+                    let i = row.key();
+                    let d = div().height(24.0);
+                    if data.group_heading(i) == Some(i) {
+                        d.role(crate::Role::GenericContainer).child(crate::text("Heading"))
+                    } else {
+                        d.aria_hidden(true)
+                    }
+                },
+            )
+            .role(crate::Role::ListBox)
+            .height(crate::convert::u32_to_f32(height))
+        },
+        SIZE.0,
+        height,
+        1.0,
+    )?;
+    Ok((s, list))
+}
+
+fn group_frame_measure(window: u32, data: MeasuredGroups, down: bool, wheel: bool) -> Result<Sample, ScenarioError> {
+    let (mut s, list) = group_measure_scene(window, data)?;
+    s.settle()?;
+    s.act("warm grouped interior", || {
+        if !wheel {
+            list.set_prefetch(0.0);
+        }
+        list.hide_scrollbar(true);
+        list.scroll_to_row(513);
+    });
+    s.settle()?;
+    let mut sample = if wheel {
+        s.hover(8.0, 8.0);
+        measure_wheel(&mut s, 4.0, true)?
+    } else {
+        s.act("warm the old reach", || {
+            list.scroll().unwrap().set_reach((0.0, if down { -24.0 } else { 24.0 }));
+            list.set_prefetch(0.001);
+        });
+        s.settle()?;
+        let before = s.read(|| list.window());
+        let sample = measure_list(&mut s, |s| {
+            s.act("shift one row", || {
+                list.scroll().unwrap().set_reach((0.0, if down { 24.0 } else { -24.0 }));
+                list.set_prefetch(0.0);
+            });
+        })?;
+        let after = s.read(|| list.window());
+        let shift = if down {
+            before.start + 1..before.end + 1
+        } else {
+            before.start - 1..before.end - 1
+        };
+        assert_eq!(after, shift);
+        sample
+    };
+    let nodes = s.pipeline_mut().access_tree(1.0, "grouped frame measure").nodes;
+    sample.group_nodes = Some(nodes.iter().filter(|(_, n)| n.role() == crate::Role::Group).count());
+    Ok(sample)
+}
+
+fn group_scroll_through() -> Result<(), ScenarioError> {
+    let data = MeasuredGroups {
+        stride: 3,
+        prefix: 0,
+        moved: None,
+    };
+    let (mut s, list) = group_measure_scene(5, data)?;
+    s.settle()?;
+    let mut maximum = 0;
+    let mut last = 0;
+    for row in (513..1_000_000).step_by(31_247) {
+        s.act("visit another group", || {
+            list.set_prefetch(0.0);
+            list.scroll_to_row(row);
+        });
+        s.settle()?;
+        let expected = s.read(|| {
+            list.window()
+                .chain(list.pinned())
+                .map(|row| row / 3)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        });
+        let p = s.pipeline_mut();
+        let _ = p.access_update(1.0, "group scroll");
+        let full = p.access_tree(1.0, "group scroll");
+        assert_eq!(p.access_stats().nodes, full.nodes.len(), "kept nodes at row {row}");
+        last = full
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == crate::Role::Group)
+            .count();
+        assert_eq!(last, expected, "groups kept for the actual window at {row}");
+        maximum = maximum.max(last);
+    }
+    println!("FRAME-MEASURE group_scroll_through: group_nodes {maximum} kept_groups {last}");
+    Ok(())
 }
 
 fn wheel_in_window_with_rows(delta: f32, rows: u64) -> Result<Sample, ScenarioError> {
@@ -1405,8 +1549,11 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
         } else {
             String::new()
         };
+        let groups = sample
+            .group_nodes
+            .map_or_else(String::new, |n| format!(" group_nodes {n}"));
         println!(
-            "FRAME-MEASURE {case}: setups {} unmounts {} bindings {} placed {} hit_visits {} walk_visits {} alloc {} frame_alloc {} offset_writes {} access_sent {} rebases {}{insert_visits}",
+            "FRAME-MEASURE {case}: setups {} unmounts {} bindings {} placed {} hit_visits {} walk_visits {} alloc {} frame_alloc {} offset_writes {} access_sent {} rebases {}{insert_visits}{groups}",
             sample.setups,
             sample.unmounts,
             sample.bindings,
@@ -1458,6 +1605,59 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
         assert_eq!(shift.placed, window.sample.placed);
         assert_eq!((shift.offset_writes, shift.access_sent, shift.rebases), (0, 3, 0));
     }
+    for rows in [5, 50, 500] {
+        for down in [true, false] {
+            let direction = if down { "down" } else { "up" };
+            let data = MeasuredGroups {
+                stride: 2_000,
+                prefix: 0,
+                moved: None,
+            };
+            let shift = group_frame_measure(rows, data, down, false)?;
+            report(&format!("group_shift_in_{direction}_w{rows}"), &shift, false);
+            assert_eq!(shift.group_nodes, Some(1));
+            assert_eq!(shift.placed, window.sample.placed);
+            assert_eq!((shift.offset_writes, shift.access_sent, shift.rebases), (0, 3, 0));
+        }
+    }
+    for (case, down, head_enters, access_sent) in [
+        ("group_cross_heading_down", true, true, 7),
+        ("group_cross_last_down", true, false, 8),
+        ("group_cross_up", false, false, 8),
+    ] {
+        for stride in [3, 100] {
+            for rows in [5, 50, 500] {
+                let end = 512 + u64::from(rows);
+                let boundary = if head_enters { end } else { 513 };
+                let prefix = boundary % stride;
+                // Isolate the intended boundary from the opposite edge of the window.
+                let moved = if head_enters {
+                    (512..=513).find(|row| row % stride == prefix).map(|from| (from, 511))
+                } else {
+                    (end % stride == prefix).then_some((end, end - 1))
+                };
+                let data = MeasuredGroups { stride, prefix, moved };
+                let shift = group_frame_measure(rows, data, down, false)?;
+                report(&format!("{case}_g{stride}_w{rows}"), &shift, false);
+                assert_eq!(
+                    (shift.access_sent, shift.offset_writes, shift.rebases),
+                    (access_sent, 0, 0)
+                );
+            }
+        }
+    }
+    let data = MeasuredGroups {
+        stride: 100,
+        prefix: 0,
+        moved: None,
+    };
+    let group_wheel = group_frame_measure(6, data, true, true)?;
+    report("group_wheel_visible", &group_wheel, false);
+    assert_eq!(
+        (group_wheel.placed, group_wheel.offset_writes, group_wheel.access_sent),
+        (1, 1, 1)
+    );
+    group_scroll_through()?;
     for rows in [5, 50, 500] {
         eprintln!("list rebase of {rows} rows: {:?}", rebase_frame(rows)?);
     }

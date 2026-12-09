@@ -57,7 +57,7 @@ use accesskit::{
     TreeUpdate,
 };
 
-use crate::element::{InputType, Relations, Semantics};
+use crate::element::{ElementKey, InputType, Relations, RowGroup, Semantics};
 use crate::focus::FocusId;
 use crate::geometry::Bounds;
 use crate::layout::{Behaviour, Content, Frame, FrameNode, ReadAt, Since, input_text};
@@ -91,7 +91,7 @@ impl RowSource {
     }
 }
 
-/// A mounted virtual row whose semantic roots disagree with its list's model.
+/// A virtual row whose semantics or group disagree with its list's contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RowFault {
@@ -103,6 +103,14 @@ pub struct RowFault {
     pub site: &'static std::panic::Location<'static>,
     /// Mismatch between the mounted row and its declared semantics.
     pub reason: &'static str,
+}
+
+pub(crate) fn report_row_fault(fault: RowFault) {
+    eprintln!(
+        "gui: {} in list `{}`, row `{}` at {}",
+        fault.reason, fault.list, fault.component, fault.site
+    );
+    crate::field::row_role_fault(fault);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +213,12 @@ fn run_id(parent: NodeId, index: usize) -> NodeId {
     let mut h = hasher();
     (parent.0, index, "run").hash(&mut h);
     NodeId((h.finish() & ((1 << 62) - 1)) | (2 << 62))
+}
+
+fn group_id(column: NodeId, heading: ElementKey) -> NodeId {
+    let mut h = hasher();
+    (column.0, heading).hash(&mut h);
+    NodeId((h.finish() & ((1 << 61) - 1)) | (3 << 62) | (1 << 61))
 }
 
 fn marked_run_id(parent: NodeId, run: &MarkedRun) -> NodeId {
@@ -317,6 +331,7 @@ struct Inputs<'f> {
     row_count: Option<usize>,
     /// Its index among its list's rows.
     row_index: Option<usize>,
+    row_group: Option<RowGroup>,
     /// Its place in its set, from 1, and the set's size when known.
     set: Option<(usize, Option<usize>)>,
     /// It is a modal layer's region (`aria-modal`).
@@ -358,6 +373,7 @@ impl Inputs<'_> {
             range: self.range.map(|r| Cow::Owned(r.into_owned())),
             row_count: self.row_count,
             row_index: self.row_index,
+            row_group: self.row_group,
             set: self.set,
             modal: self.modal,
             hidden: self.hidden,
@@ -380,6 +396,25 @@ struct Kept {
     told: Told,
     /// The update that last saw it.
     stamp: u64,
+}
+
+#[derive(PartialEq)]
+struct GroupKept {
+    parent: NodeId,
+    key: ElementKey,
+    children: Vec<NodeId>,
+    bounds: Bounds,
+    label: String,
+}
+
+impl GroupKept {
+    fn node(&self) -> Node {
+        let mut node = Node::new(Role::Group);
+        node.set_children(self.children.clone());
+        node.set_bounds(rect(self.bounds));
+        node.set_label(self.label.as_str());
+        node
+    }
 }
 
 #[derive(PartialEq)]
@@ -429,6 +464,7 @@ struct Read {
     /// How its inputs differ from those last sent (all, when it is new).
     dirty: Dirty,
     focus: Option<FocusId>,
+    group_changed: bool,
 }
 
 /// The tree a screen reader holds, kept so each frame reads and sends only
@@ -448,6 +484,7 @@ pub struct Accessibility {
     speech: announcement::Sent,
     last_sent_focus: Option<NodeId>,
     kept: foldhash::HashMap<NodeId, Kept>,
+    groups: foldhash::HashMap<NodeId, GroupKept>,
     window: Option<WindowKept>,
     stamp: u64,
     /// Where it read the frame's change log up to.
@@ -494,6 +531,7 @@ impl Accessibility {
         self.speech = announcement::Sent::default();
         self.last_sent_focus = None;
         self.kept.clear();
+        self.groups.clear();
         self.window = None;
         self.read = ReadAt::default();
     }
@@ -524,6 +562,7 @@ impl Accessibility {
             nodes: self
                 .kept
                 .len()
+                .saturating_add(self.groups.len())
                 .saturating_add(1)
                 .saturating_add(self.runs)
                 .saturating_add(speech_nodes),
@@ -559,14 +598,17 @@ impl Accessibility {
         // at all: only their child list).
         let mut emit: Vec<(usize, Dirty)> = Vec::new();
         let mut window_moved = false;
+        let mut nodes = Vec::new();
         let visited = match log {
-            Since::Logged(log) if !full => self.patch(frame, log, floor_changed, &mut emit, &mut window_moved),
+            Since::Logged(log) if !full => {
+                self.patch(frame, log, floor_changed, &mut emit, &mut nodes, &mut window_moved)
+            }
             Since::Logged(_) | Since::Rebuilt | Since::FellBehind => {
                 window_moved = true;
-                self.walk(frame, &mut emit)
+                self.walk(frame, &mut emit, &mut nodes)
             }
         };
-        let mut nodes = Vec::with_capacity(emit.len());
+        nodes.reserve(emit.len());
         let mut paragraphs = Vec::new();
         match log {
             Since::Logged(log) if !full => {
@@ -655,7 +697,8 @@ impl Accessibility {
         }
         // A node whose relation's target came or went is told again.
         if !self.relating.is_empty() {
-            let relating: Vec<NodeId> = self.relating.iter().copied().collect();
+            let mut relating: Vec<NodeId> = self.relating.iter().copied().collect();
+            relating.sort_unstable_by_key(|id| id.0);
             for id in relating {
                 let Some(k) = self.kept.get_mut(&id).filter(|k| !k.inputs.relations.is_empty()) else {
                     self.relating.remove(&id);
@@ -713,6 +756,7 @@ impl Accessibility {
             nodes: self
                 .kept
                 .len()
+                .saturating_add(self.groups.len())
                 .saturating_add(1)
                 .saturating_add(self.runs)
                 .saturating_add(speech_nodes),
@@ -730,7 +774,7 @@ impl Accessibility {
     }
 
     /// Read every node of `frame`; how many were read.
-    fn walk(&mut self, frame: &Frame, emit: &mut Vec<(usize, Dirty)>) -> usize {
+    fn walk(&mut self, frame: &Frame, emit: &mut Vec<(usize, Dirty)>, groups: &mut Vec<(NodeId, Node)>) -> usize {
         let stamp = self.stamp;
         let count = frame.capacity_used();
         self.slots.clear();
@@ -799,10 +843,11 @@ impl Accessibility {
             }
         }
         for i in 0..count {
-            if self.relist(i) {
+            if self.relist(frame, i, groups) {
                 emit.push((i, Dirty::No));
             }
         }
+        self.groups.retain(|_, g| self.kept.contains_key(&g.parent));
         frame.len()
     }
 
@@ -843,6 +888,7 @@ impl Accessibility {
         log: &[crate::layout::SlotChange],
         floor_changed: bool,
         emit: &mut Vec<(usize, Dirty)>,
+        groups: &mut Vec<(NodeId, Node)>,
         window: &mut bool,
     ) -> usize {
         use crate::layout::SlotChange;
@@ -904,6 +950,13 @@ impl Accessibility {
                     todo.push(p);
                 }
                 up = frame.node(p).and_then(|n| n.parent);
+                if frame
+                    .behaviour(p)
+                    .and_then(|b| b.semantics.row_group)
+                    .is_some_and(RowGroup::is_heading)
+                {
+                    relist.extend(up);
+                }
             }
         }
         todo.sort_unstable_by_key(|&i| (frame.above(i).count(), i));
@@ -941,10 +994,14 @@ impl Accessibility {
                     *at = now;
                 }
                 let parent = frame.node(j).and_then(|n| n.parent);
+                if r.group_changed {
+                    relist.extend(parent);
+                }
                 match (old, r.slot) {
                     (Some(o), None) => {
                         if let Some(k) = self.kept.remove(&o.id) {
                             self.runs = self.runs.saturating_sub(k.run_count());
+                            self.forget_groups(&k.children);
                         }
                         match parent {
                             Some(p) => relist.push(p),
@@ -980,7 +1037,7 @@ impl Accessibility {
         relist.sort_unstable();
         relist.dedup();
         for p in relist {
-            if self.relist(p) {
+            if self.relist(frame, p, groups) {
                 emit.push((p, Dirty::No));
             }
         }
@@ -1042,6 +1099,22 @@ impl Accessibility {
                 kids.extend(frame.children(i).filter_map(|(child, _)| u32::try_from(child).ok()));
             }
         }
+        // Removing the last text child has no current slot to walk from.
+        let mut names = Vec::new();
+        for &i in relist.iter() {
+            let mut up = Some(i);
+            while let Some(p) = up {
+                up = frame.node(p).and_then(|node| node.parent);
+                if frame
+                    .behaviour(p)
+                    .and_then(|b| b.semantics.row_group)
+                    .is_some_and(RowGroup::is_heading)
+                {
+                    names.extend(up);
+                }
+            }
+        }
+        relist.extend(names);
     }
 
     fn remove_projection(&mut self, i: usize, id: NodeId, todo: &mut Vec<usize>) {
@@ -1055,6 +1128,7 @@ impl Accessibility {
         }
         if let Some(kept) = self.kept.remove(&id) {
             self.runs = self.runs.saturating_sub(kept.run_count());
+            self.forget_groups(&kept.children);
         }
         if let Some(kids) = self.kids.get_mut(i) {
             kids.clear();
@@ -1080,6 +1154,7 @@ impl Accessibility {
             slot: None,
             dirty: Dirty::No,
             focus: None,
+            group_changed: false,
         };
         let Some(n) = frame.node(i) else { return NONE };
         let parent = match n.parent {
@@ -1110,8 +1185,11 @@ impl Accessibility {
         if !inputs.relations.is_empty() {
             self.relating.insert(id);
         }
+        let mut group_changed = inputs.row_group.is_some();
         let dirty = match self.kept.get_mut(&id) {
             Some(k) => {
+                group_changed = k.inputs.row_group != inputs.row_group
+                    || (inputs.row_group.is_some() && k.inputs.bounds != inputs.bounds);
                 debug_assert!(
                     k.stamp != stamp,
                     "two nodes share the accessibility id {id:?} ({})",
@@ -1165,6 +1243,7 @@ impl Accessibility {
             }),
             dirty,
             focus: b.focus.map(|h| h.id()),
+            group_changed,
         }
     }
 
@@ -1203,28 +1282,97 @@ impl Accessibility {
 
     /// Bring the kept child list of node `i` (if shown) to its shown
     /// children; whether it changed.
-    fn relist(&mut self, i: usize) -> bool {
+    fn relist(&mut self, frame: &Frame, i: usize, emit: &mut Vec<(NodeId, Node)>) -> bool {
         let Some(slot) = self.slots.get(i).copied().flatten() else {
             return false;
         };
         self.list.clear();
-        if let Some(kids) = self.kids.get(i) {
-            self.list.extend(kids.iter().filter_map(|&c| {
-                self.slots
-                    .get(usize::try_from(c).unwrap_or(usize::MAX))
-                    .copied()
-                    .flatten()
-                    .map(|s| s.id)
-            }));
+        let mut projected = foldhash::HashSet::default();
+        let mut run: Option<(NodeId, GroupKept)> = None;
+        for &child in self.kids.get(i).into_iter().flatten() {
+            let Ok(at) = usize::try_from(child) else { continue };
+            let Some(id) = self.slots.get(at).copied().flatten().map(|s| s.id) else {
+                continue;
+            };
+            let Some(k) = self.kept.get(&id) else { continue };
+            let group = k.inputs.row_group;
+            let bounds = k.inputs.bounds;
+            if group == Some(RowGroup::Fault) {
+                self.list.push(id);
+                continue;
+            }
+            if let Some(RowGroup::Member { key, heading: false }) = group
+                && let Some((_, active)) = &mut run
+                && key == active.key
+            {
+                active.children.push(id);
+                active.bounds = active.bounds.union(&bounds);
+                continue;
+            }
+            Self::keep_group(&mut self.groups, &self.kept, run.take(), emit);
+            if let Some(RowGroup::Member { key, heading: true }) = group {
+                let gid = group_id(slot.id, key);
+                if projected.insert(gid) {
+                    self.list.push(gid);
+                    run = Some((
+                        gid,
+                        GroupKept {
+                            parent: slot.id,
+                            key,
+                            children: vec![id],
+                            bounds,
+                            label: text_within(frame, at),
+                        },
+                    ));
+                    continue;
+                }
+                debug_assert!(
+                    self.groups.get(&gid).is_none_or(|old| old.key == key),
+                    "group id collision"
+                );
+            }
+            self.list.push(id);
         }
+        Self::keep_group(&mut self.groups, &self.kept, run, emit);
         let Some(k) = self.kept.get_mut(&slot.id) else {
             return false;
         };
         if k.children == self.list {
             false
         } else {
+            for removed in k.children.iter().filter(|id| !projected.contains(id)) {
+                if self.groups.get(removed).is_some_and(|g| g.parent == slot.id) {
+                    self.groups.remove(removed);
+                }
+            }
             k.children.clone_from(&self.list);
             true
+        }
+    }
+
+    fn keep_group(
+        groups: &mut foldhash::HashMap<NodeId, GroupKept>,
+        kept: &foldhash::HashMap<NodeId, Kept>,
+        run: Option<(NodeId, GroupKept)>,
+        emit: &mut Vec<(NodeId, Node)>,
+    ) {
+        let Some((id, group)) = run else { return };
+        debug_assert!(!kept.contains_key(&id), "group id overlaps a frame node");
+        debug_assert!(
+            groups
+                .get(&id)
+                .is_none_or(|old| old.parent == group.parent && old.key == group.key),
+            "group id collision"
+        );
+        if groups.get(&id) != Some(&group) {
+            emit.push((id, group.node()));
+            groups.insert(id, group);
+        }
+    }
+
+    fn forget_groups(&mut self, children: &[NodeId]) {
+        for id in children {
+            self.groups.remove(id);
         }
     }
 
@@ -1413,6 +1561,9 @@ impl Accessibility {
         if self.window != other.window {
             return Some("the window node".to_owned());
         }
+        if self.groups != other.groups {
+            return Some("virtual list groups".to_owned());
+        }
         if self.kept.len() != other.kept.len() {
             return Some(format!("{} nodes kept against {}", self.kept.len(), other.kept.len()));
         }
@@ -1505,6 +1656,7 @@ fn inputs_of<'f>(
         range: s.range.as_ref().map(Cow::Borrowed),
         row_count: s.row_count,
         row_index,
+        row_group: s.row_group,
         set: place.map(|(at, of)| (at, Some(of))).or_else(|| {
             let rank = match projection {
                 Some(RowRole::Item(index)) => Some(*index),
@@ -1665,12 +1817,17 @@ fn node_of(inputs: &Inputs<'_>, has_inline_text: bool) -> Node {
     }
     if let Some(rows) = inputs.row_count {
         node.set_row_count(rows);
+        if inputs.role == Role::ListBox {
+            node.set_size_of_set(rows);
+        }
     }
     if let Some(row) = inputs.row_index {
         node.set_row_index(row);
     }
     if let Some((at, of)) = inputs.set {
-        node.set_position_in_set(at);
+        if let Some(index) = at.checked_sub(1) {
+            node.set_position_in_set(index);
+        }
         if let Some(of) = of {
             node.set_size_of_set(of);
         }

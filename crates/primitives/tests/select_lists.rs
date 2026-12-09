@@ -161,7 +161,7 @@ fn dump(update: &TreeUpdate) -> String {
             line.push_str(&format!(" level={}", level + 1));
         }
         if let (Some(at), Some(of)) = (n.position_in_set(), n.size_of_set()) {
-            line.push_str(&format!(" {at}/{of}"));
+            line.push_str(&format!(" {}/{of}", at.saturating_add(1)));
         }
         if let Some(expanded) = n.is_expanded() {
             line.push_str(&format!(" expanded={expanded}"));
