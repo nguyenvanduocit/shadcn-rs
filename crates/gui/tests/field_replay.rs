@@ -4,6 +4,7 @@ use gui::field::{Stuck, Trial, Watch, replay_with_watch};
 use gui::prelude::*;
 
 const HEADER: &str = "gui-input-log 3\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n";
+const RECORDED_HEADER: &str = "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n";
 
 fn short_watch() -> Watch {
     Watch {
@@ -306,7 +307,7 @@ fn damaged_incident_reports_its_line() {
 fn foreign_environment_is_context_for_divergence() {
     let text = format!("{HEADER}env 0000000000000000\n");
     assert_eq!(replay(&text, || || div().into_element()), Replayed::Clean);
-    let text = format!("{text}0 obs frame 7 0000000000000042\n");
+    let text = format!("{RECORDED_HEADER}env 0000000000000000\n0 obs turn\n0 obs frame 7 0000000000000042\n");
     assert!(matches!(replay(&text, || || div().into_element()),
         Replayed::Diverged { frame: 7, why, .. } if why.contains("env differs")));
 }
@@ -318,23 +319,23 @@ fn timer_page(delay: u64) -> impl Fn() -> gui::Element + Clone {
 }
 
 #[test]
-fn timed_incident_checks_the_clock_at_its_own_position() {
+fn timed_incident_uses_the_last_turn_before_its_position() {
     let mut rng = gui::testing::Rng::new(24);
     for _ in 0..3 {
         let due = 40 + rng.below(20);
         let after_due = due + 1;
         let next = after_due + 1;
         let setup = move || timer_page(due);
-        let prefix = format!("{HEADER}0 obs grant 0\n0 obs commit\n");
-        let control = format!("{prefix}{after_due} move 10 10\n");
+        let prefix = format!("{RECORDED_HEADER}0 obs turn\n0 obs turn\n0 obs grant 0\n0 obs commit\n");
+        let control = format!("{prefix}{after_due} obs turn\n");
         let Replayed::Diverged { why, .. } = replay(&control, setup) else {
             panic!("the control must observe the timer panic");
         };
         let signature = why.strip_prefix("unexpected incident ").expect("timer signature");
-        let at_end = format!("{prefix}{after_due} incident panic {signature} frame 1\nend clean\n");
-        assert!(matches!(replay(&at_end, setup), Replayed::Reproduced { line: 8, .. }));
-        let after = format!("{prefix}{after_due} incident panic {signature} frame 1\n{next} move 10 10\n");
-        assert!(matches!(replay(&after, setup), Replayed::Reproduced { line: 8, .. }));
+        let at_end = format!("{control}{next} incident panic {signature} frame 1\nend clean\n");
+        assert!(matches!(replay(&at_end, setup), Replayed::Reproduced { line: 11, .. }));
+        let after = format!("{control}{next} incident panic {signature} frame 1\n{next} move 10 10\n");
+        assert!(matches!(replay(&after, setup), Replayed::Reproduced { line: 11, .. }));
         let early = format!("{prefix}5 incident panic {signature} frame 1\n{after_due} move 10 10\n");
         let round_trip = gui::compositor::input_log::InputLog::parse(&early)
             .expect("timed log")
@@ -344,7 +345,7 @@ fn timed_incident_checks_the_clock_at_its_own_position() {
         );
         assert!(matches!(
             replay(&early, setup),
-            Replayed::Diverged { frame: 1, line: 8, .. }
+            Replayed::Diverged { frame: 1, line: 10, .. }
         ));
     }
 }
@@ -366,25 +367,25 @@ fn header_is_installed_before_setup() {
 
 #[test]
 fn digest_mismatch_names_the_frame_and_line() {
-    let log = format!("{HEADER}0 obs grant 0\n0 obs frame 1 000000000000002a\n");
+    let log = format!("{RECORDED_HEADER}0 obs turn\n0 obs turn\n0 obs grant 0\n0 obs frame 1 000000000000002a\n");
     assert!(matches!(
         replay(&log, || || div().into_element()),
-        Replayed::Diverged { frame: 1, line: 7, .. }
+        Replayed::Diverged { frame: 1, line: 9, .. }
     ));
 }
 
 #[test]
 fn digest_without_a_grant_names_the_missing_frame() {
-    let log = format!("{HEADER}0 obs frame 7 0000000000000042\n");
+    let log = format!("{RECORDED_HEADER}0 obs turn\n0 obs frame 7 0000000000000042\n");
     assert!(matches!(
         replay(&log, || || div().into_element()),
-        Replayed::Diverged {frame: 7, line: 6, why} if why.contains("no replay digest")
+        Replayed::Diverged {frame: 7, line: 7, why} if why.contains("no replay digest")
     ));
 }
 
 #[test]
 fn absent_mail_names_the_address() {
-    let log = format!("{HEADER}0 obs mail 42 3\n");
+    let log = format!("{RECORDED_HEADER}0 obs turn\n0 obs turn\n0 obs mail 42 3\n");
     let result = replay(&log, || || div().into_element());
     assert!(matches!(result, Replayed::Diverged { why, .. } if why.contains("mail 42 3")));
 }
@@ -590,7 +591,11 @@ fn worker_origin_matches_live_across_replay_processes() {
     let wall = log
         .lines()
         .find_map(|line| line.strip_prefix("wall "))
-        .expect("recorded epoch");
+        .expect("recorded epoch")
+        .parse::<u128>()
+        .expect("epoch in nanoseconds");
+    let start = log.lines().find_map(logged_turn_time).expect("setup turn");
+    let expected_wall = wall + u128::from(start);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
         .join(format!("field-origin-{}.log", std::process::id()));
@@ -608,7 +613,7 @@ fn worker_origin_matches_live_across_replay_processes() {
             .expect("replay child");
         let observed = String::from_utf8(output.stdout).expect("worker output");
         assert!(
-            output.status.success() && observed.contains(&format!("job {live:016x} 0 {wall}")),
+            output.status.success() && observed.contains(&format!("job {live:016x} {start} {expected_wall}")),
             "{observed}\n{log}"
         );
     }
@@ -664,6 +669,419 @@ fn rows(more: bool) -> gui::Element {
     }
 }
 
+type TurnTrace = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, u64)>>>;
+
+#[expect(clippy::expect_used, reason = "the test records callback times")]
+fn turn_stamp(trace: &TurnTrace, name: &'static str) {
+    trace
+        .lock()
+        .expect("callback trace")
+        .push((name, gui::clock::current_nanos()));
+}
+
+fn delayed_click_page(trace: TurnTrace) -> impl Fn() -> gui::Element + Clone {
+    use std::time::Duration;
+
+    turn_stamp(&trace, "setup");
+    let first = std::rc::Rc::new(std::cell::Cell::new(true));
+    let transition = gui::Signal::new(false);
+    let expanded = gui::Signal::new(false);
+    move || {
+        let trace = trace.clone();
+        let first = first.clone();
+        div()
+            .size(100.0)
+            .border(1.0)
+            .border_color(gui::Color::WHITE)
+            .duration_ms(400.0)
+            .transition(Properties::BORDER_COLOR)
+            .on_click(move |_| {
+                if first.replace(false) {
+                    turn_stamp(&trace, "first click");
+                    std::thread::sleep(Duration::from_millis(40));
+                } else {
+                    turn_stamp(&trace, "second click");
+                    transition.set(true);
+                    let trace = trace.clone();
+                    gui::clock::after(Duration::from_millis(40), move || {
+                        turn_stamp(&trace, "timer");
+                        expanded.set(true);
+                    });
+                }
+            })
+            .child(gui::component::show(move || expanded.get(), || div().size(20.0)))
+            .into_element()
+            .restyle(move |style| style.when(transition.get(), |style| style.border_color(gui::Color::BLACK)))
+    }
+}
+
+fn await_turn_fixture(ready: impl Fn() -> bool) {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    while !ready() {
+        assert!(start.elapsed() < Duration::from_secs(10), "UI turn fixture timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn delayed_click_replays_exact_callback_times() {
+    use gui::compositor::input_log::Event;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    if !in_isolated_process("delayed_click_replays_exact_callback_times") {
+        return;
+    }
+    let live = TurnTrace::default();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-replay-turn-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    let (send, recv) = mpsc::sync_channel(1);
+    let options = gui::RunOptions::default()
+        .field(Some(gui::field::FieldConfig::new(&dir, gui::field::app!())))
+        .on_frame(Some(gui::app::FrameObserver::new({
+            let live = live.clone();
+            move |report| {
+                if live.lock().expect("live trace").len() == 4 {
+                    send.try_send(report.number).ok();
+                }
+            }
+        })));
+    let mut app = gui::offscreen(
+        {
+            let live = live.clone();
+            move || delayed_click_page(live)
+        },
+        options,
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("offscreen window");
+    await_turn_fixture(|| app.presented().commit > 0);
+    app.send(Event::Moved(30.0, 30.0));
+    for _ in 0..2 {
+        app.send(Event::Primary(true));
+        app.send(Event::Primary(false));
+    }
+    let frame = recv.recv_timeout(Duration::from_secs(5)).expect("frame after timer");
+    let observation = format!(" obs frame {frame} ");
+    let cutoff = || {
+        std::fs::read_dir(&dir).ok()?.flatten().find_map(|file| {
+            let log = std::fs::read_to_string(file.path()).ok()?;
+            let at = log.find(&observation)?;
+            let end = log[at..].find('\n')?;
+            Some(log[..at + end + 1].to_owned())
+        })
+    };
+    await_turn_fixture(|| cutoff().is_some());
+    let log = cutoff().expect("log through the frame after the timer");
+    drop(app);
+    let replayed = TurnTrace::default();
+    let result = replay(&log, {
+        let replayed = Arc::clone(&replayed);
+        move || delayed_click_page(replayed)
+    });
+    let live = live.lock().expect("live trace");
+    let replayed = replayed.lock().expect("replay trace");
+    assert_eq!(
+        (result, replayed.as_slice()),
+        (Replayed::Clean, live.as_slice()),
+        "{log}"
+    );
+}
+
+#[test]
+fn input_turn_reads_one_time_with_telemetry_off() {
+    use gui::compositor::input_log::Event;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    if !in_isolated_process("input_turn_reads_one_time_with_telemetry_off") {
+        return;
+    }
+    let (send, recv) = mpsc::channel();
+    let mut app = gui::offscreen(
+        move || {
+            let before = gui::clock::current_nanos();
+            std::thread::sleep(Duration::from_millis(5));
+            send.send((before, gui::clock::current_nanos())).ok();
+            move || {
+                div()
+                    .size(100.0)
+                    .on_click(move |_| {
+                        let before = gui::clock::current_nanos();
+                        std::thread::sleep(Duration::from_millis(5));
+                        send.send((before, gui::clock::current_nanos())).ok();
+                    })
+                    .into_element()
+            }
+        },
+        gui::RunOptions::default(),
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("offscreen window");
+    assert!(app.field_writer_name().is_none());
+    let (before, after) = recv.recv_timeout(Duration::from_secs(5)).expect("setup callback");
+    assert_eq!(before, after, "elapsed time advanced inside setup");
+    await_turn_fixture(|| app.presented().commit > 0);
+    app.send(Event::Moved(30.0, 30.0));
+    app.send(Event::Primary(true));
+    app.send(Event::Primary(false));
+    let (before, after) = recv.recv_timeout(Duration::from_secs(5)).expect("input callback");
+    assert_eq!(before, after, "elapsed time advanced inside the input turn");
+}
+
+fn cleanup_sample(send: &std::sync::mpsc::Sender<(u64, u64)>) {
+    let before = gui::clock::current_nanos();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    send.send((before, gui::clock::current_nanos())).ok();
+}
+
+#[test]
+fn mailbox_sender_drop_reads_one_turn_time() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Capture(mpsc::Sender<(u64, u64)>);
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            cleanup_sample(&self.0);
+        }
+    }
+
+    if !in_isolated_process("mailbox_sender_drop_reads_one_turn_time") {
+        return;
+    }
+    let (sample_tx, sample_rx) = mpsc::channel();
+    let (mail_tx, mail_rx) = mpsc::channel();
+    let app = gui::offscreen(
+        move || {
+            let capture = Capture(sample_tx);
+            let mailbox = gui::mailbox::mailbox(move |(): ()| {
+                std::hint::black_box(&capture);
+            });
+            mail_tx.send(mailbox).ok();
+            || div().size(100.0).into_element()
+        },
+        gui::RunOptions::default(),
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("window");
+    assert!(app.field_writer_name().is_none());
+    drop(mail_rx.recv_timeout(Duration::from_secs(5)).expect("mailbox"));
+    let (before, after) = sample_rx.recv_timeout(Duration::from_secs(5)).expect("mailbox cleanup");
+    assert_eq!(before, after, "mailbox cleanup ran outside the pinned turn");
+}
+
+#[test]
+fn shutdown_unmount_reads_one_turn_time() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    if !in_isolated_process("shutdown_unmount_reads_one_turn_time") {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-close-turn-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    for recording in [false, true] {
+        let (send, recv) = mpsc::channel();
+        let config = recording.then(|| gui::field::FieldConfig::new(&dir, gui::field::app!()));
+        let app = gui::offscreen(
+            move || {
+                move || {
+                    gui::component::on_unmounted(move || cleanup_sample(&send));
+                    div().size(100.0).into_element()
+                }
+            },
+            gui::RunOptions::default().field(config),
+            (100, 100),
+            1.0,
+            Duration::from_millis(16),
+        )
+        .expect("window");
+        await_turn_fixture(|| app.presented().commit > 0);
+        drop(app);
+        let (before, after) = recv.recv_timeout(Duration::from_secs(5)).expect("unmount callback");
+        assert_eq!(
+            before, after,
+            "unmount ran outside the pinned turn, recording={recording}"
+        );
+    }
+}
+
+fn mailbox_cleanup_page(
+    trace: TurnTrace,
+    export: Option<std::sync::mpsc::Sender<gui::mailbox::Sender<()>>>,
+) -> impl FnOnce() -> gui::Element + Clone {
+    struct Capture(TurnTrace);
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            turn_stamp(&self.0, "mailbox cleanup");
+        }
+    }
+    let capture = Capture(trace);
+    let mailbox = gui::mailbox::mailbox(move |(): ()| {
+        std::hint::black_box(&capture);
+    });
+    if let Some(export) = export {
+        export.send(mailbox).ok();
+    }
+    || div().size(100.0).into_element()
+}
+
+#[test]
+fn replay_releases_mailbox_at_the_observed_end() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    if !in_isolated_process("replay_releases_mailbox_at_the_observed_end") {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-mail-end-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    let (send, recv) = mpsc::channel();
+    let live = TurnTrace::default();
+    let app = gui::offscreen(
+        {
+            let live = live.clone();
+            move || mailbox_cleanup_page(live, Some(send))
+        },
+        gui::RunOptions::default().field(Some(gui::field::FieldConfig::new(&dir, gui::field::app!()))),
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("window");
+    let sender = recv.recv_timeout(Duration::from_secs(5)).expect("exported mailbox");
+    await_turn_fixture(|| app.presented().commit > 0);
+    drop(sender);
+    let capture = || {
+        std::fs::read_dir(&dir).ok()?.flatten().find_map(|file| {
+            let log = std::fs::read_to_string(file.path()).ok()?;
+            let i = log.find(" obs mail-ended ")?;
+            let end = i.checked_add(log.get(i..)?.find('\n')?)?;
+            Some(log.get(..=end)?.to_owned())
+        })
+    };
+    await_turn_fixture(|| capture().is_some() && !live.lock().expect("live trace").is_empty());
+    let capture = capture().expect("recorded sender end");
+    drop(app);
+    let replayed = TurnTrace::default();
+    let outcome = replay(&capture, {
+        let replayed = replayed.clone();
+        // In replay the last sender is gone already during setup.
+        move || mailbox_cleanup_page(replayed, None)
+    });
+    assert_eq!(outcome, Replayed::Clean, "{capture}");
+    let live = live.lock().expect("live trace");
+    assert_eq!(live.len(), 1);
+    assert_eq!(*replayed.lock().expect("replay trace"), *live, "{capture}");
+    assert!(
+        capture
+            .lines()
+            .rev()
+            .find_map(logged_turn_time)
+            .is_some_and(|t| t == live[0].1)
+    );
+}
+
+fn logged_turn_time(line: &str) -> Option<u64> {
+    let (millis, nanos) = line.strip_suffix(" obs turn")?.split_once('.')?;
+    let millis = millis.parse::<u64>().ok()?;
+    let nanos = nanos.parse::<u64>().ok()?;
+    millis.checked_mul(1_000_000)?.checked_add(nanos)
+}
+
+#[test]
+fn recovery_drag_callbacks_read_logged_turns() {
+    use gui::compositor::input_log::Event;
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
+    if !in_isolated_process("recovery_drag_callbacks_read_logged_turns") {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-recovery-turn-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    for attempt in 0..16 {
+        let path = dir.join(attempt.to_string());
+        let live = TurnTrace::default();
+        let options = gui::RunOptions::default().field(Some(gui::field::FieldConfig::new(&path, gui::field::app!())));
+        let mut app = gui::offscreen(
+            {
+                let live = live.clone();
+                move || {
+                    let shown = gui::Signal::new(false);
+                    move || {
+                        div()
+                            .size(100.0)
+                            .on_drag(move |_| {
+                                turn_stamp(&live, "drag");
+                                shown.set(!shown.get_untracked());
+                            })
+                            .child(gui::component::show(move || shown.get(), || div().size(12.0)))
+                            .into_element()
+                    }
+                }
+            },
+            options,
+            (100, 100),
+            1.0,
+            Duration::from_millis(16),
+        )
+        .expect("window");
+        await_turn_fixture(|| app.presented().commit > 0);
+        app.send(Event::Moved(20.0, 20.0));
+        app.send(Event::Primary(true));
+        for i in 0..240_u16 {
+            if i == 60 {
+                app.panic_render();
+            }
+            app.send(Event::Moved(20.0 + f32::from(i % 59), 30.0));
+            std::thread::sleep(Duration::from_micros(150));
+        }
+        app.send(Event::Primary(false));
+        let cut = || {
+            std::fs::read_dir(&path).ok()?.flatten().find_map(|file| {
+                let log = std::fs::read_to_string(file.path()).ok()?;
+                let restored = log.find(" obs restored\n")?;
+                let frame = log[restored..].rfind(" obs frame ")?.checked_add(restored)?;
+                let end = log[frame..].find('\n')?.checked_add(frame)?;
+                let log = log.get(..end)?;
+                let frame_stamp = log.lines().last()?.split_once(' ')?.0;
+                let last = logged_turn_time(&format!("{frame_stamp} obs turn"))?;
+                Some((last, log.to_owned()))
+            })
+        };
+        await_turn_fixture(|| cut().is_some());
+        let (last, log) = cut().expect("frame after recovery");
+        let turns: BTreeSet<_> = log.lines().filter_map(logged_turn_time).collect();
+        let live = live.lock().expect("callback trace").clone();
+        let covered: Vec<_> = live.iter().filter(|(_, at)| *at <= last).collect();
+        assert!(!covered.is_empty(), "the drag ran in attempt {attempt}");
+        for (name, at) in covered {
+            assert!(
+                turns.contains(at),
+                "attempt {attempt}: live {name} read {at} ns outside a logged turn (preceding turn: {:?})",
+                turns.range(..=*at).next_back()
+            );
+        }
+    }
+}
+
 #[test]
 fn setup_timer_keeps_its_delay_after_a_late_window_start() {
     use std::time::Duration;
@@ -680,7 +1098,12 @@ fn setup_timer_keeps_its_delay_after_a_late_window_start() {
     std::thread::sleep(Duration::from_millis(950));
     let log = record_digests("late-setup", setup, 1);
     assert_eq!(replay(&log, setup), Replayed::Clean, "{log}");
-    assert!(log.lines().any(|line| line.starts_with("setup-ns ")), "{log}");
+    assert!(
+        log.lines()
+            .find_map(|line| line.split_once(" obs "))
+            .is_some_and(|(_, body)| body == "turn"),
+        "{log}"
+    );
 }
 
 #[test]
@@ -714,14 +1137,58 @@ fn presentation_hover_starts_its_timer_at_the_ui_turn() {
         }
     };
     let log = format!(
-        "{HEADER}setup-ns 0\n0 resize 100 100 1\n10 obs grant 20\n11 obs commit\n12 obs drawn 1 20\n\
-         25 obs seen 1\n25 move 50 50\n30 wheel pixels 0 -70 changed\n\
-         990 obs drawn 2 1000\n995 obs grant 1005\n996 obs commit\n\
-         1004 obs hover 2\n1010 obs grant 1020\n1011 obs commit\n\
-         1050 obs grant 1060\n1051 obs commit\n"
+        "{RECORDED_HEADER}0 obs turn\n0 obs turn\n0 resize 100 100 1\n10 obs turn\n10 obs grant 20\n11 obs commit\n12 obs drawn 1 20\n\
+         25 obs turn\n25 obs seen 1\n25 move 50 50\n30 wheel pixels 0 -70 changed\n\
+         990 obs drawn 2 1000\n995 obs turn\n995 obs grant 1005\n996 obs commit\n\
+         1004 obs turn\n1000 obs hover 2\n1010 obs turn\n1010 obs grant 1020\n1011 obs commit\n\
+         1050 obs turn\n1050 obs grant 1060\n1051 obs commit\n"
     );
     assert_eq!(replay(&log, setup), Replayed::Clean, "{log}");
-    assert_eq!(*samples.lock().expect("samples"), [1_034_000_000]);
+    assert_eq!(*samples.lock().expect("samples"), [1_050_000_000]);
+}
+
+#[test]
+fn recorded_format_three_requires_a_new_recording() {
+    let log = format!("{HEADER}950 obs grant 970\n");
+    assert!(matches!(replay(&log, || || div().into_element()),
+        Replayed::Diverged { why, .. } if why == "log format 3 predates UI turn samples; record it again"));
+}
+
+#[test]
+fn steady_idle_second_writes_no_field_lines() {
+    use std::time::Duration;
+
+    if !in_isolated_process("steady_idle_second_writes_no_field_lines") {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-replay-idle-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    let options = gui::RunOptions::default().field(Some(gui::field::FieldConfig::new(&dir, gui::field::app!())));
+    let app = gui::offscreen(
+        || || div().size(100.0).into_element(),
+        options,
+        (100, 100),
+        1.0,
+        Duration::from_millis(16),
+    )
+    .expect("window");
+    await_turn_fixture(|| app.presented().commit > 0);
+    let drawn = format!(" obs drawn {} ", app.presented().frame);
+    let capture = || {
+        std::fs::read_dir(&dir).ok()?.flatten().find_map(|file| {
+            let contents = std::fs::read_to_string(file.path()).ok()?;
+            contents.contains(&drawn).then_some(contents)
+        })
+    };
+    await_turn_fixture(|| capture().is_some());
+    // Give the idle loop a chance to consume the presentation wake.
+    std::thread::sleep(Duration::from_millis(50));
+    let before = capture().expect("idle capture");
+    std::thread::sleep(Duration::from_secs(1));
+    let after = capture().expect("idle capture after one second");
+    assert_eq!(before, after);
 }
 
 #[test]

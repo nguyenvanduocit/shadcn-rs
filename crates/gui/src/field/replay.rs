@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::{RunOptions, Scenario};
-use crate::compositor::input_log::{Event, InputLog, Told};
+use crate::compositor::input_log::{Event, FIELD_MAGIC, InputLog, Observation, Told, V3_MAGIC};
 
 /// The first incident reproduced or the first observation that differed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -364,7 +364,11 @@ impl Driver {
             } else if !rest.starts_with("incident-count ") && !rest.starts_with("report ") {
                 let mut words = rest.split_whitespace();
                 match words.next() {
-                    Some("obs") if !matches!(words.next(), Some("grant" | "mail" | "hover")) => {}
+                    Some("obs")
+                        if !matches!(
+                            words.next(),
+                            Some("turn" | "grant" | "mail" | "mail-ended" | "hover" | "diverted" | "restored")
+                        ) => {}
                     Some("paste") => {}
                     _ => last_action = number,
                 }
@@ -714,16 +718,27 @@ fn watch_result(recv: &mpsc::Receiver<Playback>, origin: &Origins, watch: Watch)
 }
 
 fn origins_from(text: &str) -> Result<(InputLog, Arc<Origins>), String> {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let magic = lines.next();
+    if magic == Some(V3_MAGIC)
+        && lines.any(|line| line.split_once(' ').is_some_and(|(_, body)| body.starts_with("obs ")))
+    {
+        return Err("log format 3 predates UI turn samples; record it again".to_owned());
+    }
     let log = InputLog::parse(text)?;
-    // Older captures lack a setup stamp and keep the original zero origin.
-    let setup = log
-        .field
-        .as_ref()
-        .and_then(crate::compositor::input_log::FieldFacts::setup_stamp)
-        .map(str::parse::<u64>)
-        .transpose()
-        .map_err(|_| "invalid setup time")?
-        .unwrap_or_default();
+    let setup = match log.observed.first() {
+        None => 0,
+        Some(turn) if magic == Some(FIELD_MAGIC) && turn.what == Observation::Turn && turn.after == 0 => {
+            Duration::try_from_secs_f64(turn.at)
+                .ok()
+                .and_then(|time| time.as_nanos().try_into().ok())
+                .ok_or("invalid setup turn time")?
+        }
+        _ => return Err("recorded field log must start with the setup turn".to_owned()),
+    };
     let mut seed = 0x9e37_79b9_7f4a_7c15;
     let mut epoch = crate::clock::script_epoch();
     if let Some(facts) = &log.field {
@@ -805,6 +820,9 @@ fn session<C: FnOnce() -> crate::Element + Clone + 'static>(
     let mut driver = Driver::new(text, &log);
     TRACE.with_borrow_mut(|t| *t = Some(trace));
     super::enter(None);
+    if !log.observed.is_empty() {
+        crate::mailbox::order_sender_ends();
+    }
     // A live app terminates the UI thread after the turn has reported
     // its first panic. Stop at the same boundary and keep the report.
     let outcome = crate::engine::attempt(|| {
@@ -1344,59 +1362,130 @@ mod tests {
         crate::testing::run_seeded(8, &[], |seed| {
             let mut rng = crate::testing::Rng::new(seed);
             let start = 950 + rng.below(1000);
-            let setup_stamp = start * 1_000_000;
             let grant = start + 10;
             let present = start + 20 + rng.below(20);
-            let press = present + 5 + rng.below(50);
-            let timer = 1 + rng.below(5);
-            let next = press + timer + 5 + rng.below(10);
+            let press = present + 5;
+            let setup_delay = press + 1 - start;
+            let down_turn = press + 2 + rng.below(20);
+            let up_turn = down_turn + 1;
+            let timer = 2 + rng.below(5);
+            let next = up_turn + 1;
+            let next_turn = up_turn + timer + rng.below(10);
             let log = format!(
-                "gui-input-log 3\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\nsetup-ns {setup_stamp}\n\
-                 {grant} obs grant {present}\n{} obs commit\n\
-                 {press} move 10 10\n{press} down\n{press} up\n\
-                 {next} obs grant {}\n{} obs commit\n",
-                grant + 1,
-                next + 8,
-                next + 1
+                "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\n\
+                 {start} obs turn\n{grant} obs turn\n{grant} obs grant {present}\n{grant} obs commit\n\
+                 {} obs turn\n{press} move 10 10\n{down_turn} obs turn\n{press} down\n\
+                 {up_turn} obs turn\n{press} up\n{next_turn} obs turn\n{next} obs grant {}\n{next_turn} obs commit\n\
+                 {} obs turn\n",
+                press - 1,
+                next_turn + 8,
+                next_turn + 1,
             );
-            let samples = Arc::new(Mutex::new(Vec::new()));
-            let outcome = replay(&log, {
-                let samples = Arc::clone(&samples);
-                move || {
-                    assert_eq!(crate::clock::current_nanos(), setup_stamp);
-                    let setup_samples = Arc::clone(&samples);
-                    crate::clock::after(Duration::from_millis(15), move || {
-                        setup_samples
-                            .lock()
-                            .expect("setup timer sample")
-                            .push((crate::clock::current_nanos(), crate::clock::frame_nanos()));
-                    });
-                    move || {
-                        let samples = Arc::clone(&samples);
-                        div()
-                            .size(100.0)
-                            .on_click(move |_| {
-                                let read = || (crate::clock::current_nanos(), crate::clock::frame_nanos());
-                                samples.lock().expect("samples").push(read());
-                                let samples = Arc::clone(&samples);
-                                crate::clock::after(Duration::from_millis(timer), move || {
-                                    samples.lock().expect("samples").push(read());
-                                });
-                            })
-                            .into_element()
-                    }
-                }
-            });
+            let observe = |log: &str| recorded_turn_samples(log, setup_delay, timer);
+            let expected = [
+                (start * 1_000_000, 0),
+                (down_turn * 1_000_000, present * 1_000_000),
+                (up_turn * 1_000_000, present * 1_000_000),
+                (next_turn * 1_000_000, present * 1_000_000),
+            ];
+            let (outcome, samples) = observe(&log);
             assert_eq!(outcome, Replayed::Clean, "{log}");
-            assert_eq!(
-                *samples.lock().expect("samples"),
-                [
-                    ((start + 15) * 1_000_000, present * 1_000_000),
-                    (press * 1_000_000, present * 1_000_000),
-                    ((press + timer) * 1_000_000, present * 1_000_000),
-                ],
-                "{log}"
-            );
+            assert_eq!(samples, expected, "{log}");
+
+            for (turn, stamp) in [(down_turn, press), (next_turn, next)] {
+                let broken = log.replace(&format!("{turn} obs turn\n"), &format!("{stamp} obs turn\n"));
+                let (outcome, samples) = observe(&broken);
+                assert_eq!(outcome, Replayed::Clean, "{broken}");
+                assert_ne!(samples, expected, "substituting a producer stamp must change the trace");
+            }
         });
+    }
+
+    #[test]
+    fn generated_recovery_turns_flush_held_drag_moves() {
+        use crate::events::DragPhase;
+
+        crate::testing::run_seeded(8, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let divert = 30 + rng.below(30);
+            let restore = divert + 10 + rng.below(30);
+            let log = format!(
+                "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\n\
+                 0 obs turn\n1 obs turn\n0 resize 100 100 1\n2 obs turn\n1 obs grant 3\n3 obs commit\n\
+                 5 obs turn\n4 move 10 10\n7 obs turn\n6 down\n8 move 35 10\n\
+                 {divert} obs turn\n9 obs diverted\n{} move 65 10\n{restore} obs turn\n{} obs restored\n",
+                divert + 1,
+                divert + 2,
+            );
+            let run = |log: &str| {
+                let trace = Arc::new(Mutex::new(Vec::new()));
+                let replayed = replay(log, {
+                    let trace = Arc::clone(&trace);
+                    move || {
+                        move || {
+                            div()
+                                .size(100.0)
+                                .on_drag(move |drag| {
+                                    if matches!(drag.phase, DragPhase::Start | DragPhase::Move) {
+                                        trace
+                                            .lock()
+                                            .expect("drag trace")
+                                            .push((drag.window_position.0, crate::clock::current_nanos()));
+                                    }
+                                })
+                                .into_element()
+                        }
+                    }
+                });
+                assert_eq!(replayed, Replayed::Clean, "{log}");
+                trace.lock().expect("drag trace").clone()
+            };
+            let expected = [
+                (10.0, 7_000_000),
+                (35.0, divert * 1_000_000),
+                (65.0, restore * 1_000_000),
+            ];
+            assert_eq!(run(&log), expected, "{log}");
+            for turn in [divert, restore] {
+                let unpinned = log.replace(&format!("{turn} obs turn\n"), "");
+                assert_ne!(run(&unpinned), expected, "the held move must read its handoff's turn");
+            }
+        });
+    }
+
+    fn recorded_turn_samples(log: &str, setup_delay: u64, timer: u64) -> (Replayed, Vec<(u64, u64)>) {
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let outcome = replay(log, {
+            let samples = Arc::clone(&samples);
+            move || {
+                samples
+                    .lock()
+                    .expect("setup sample")
+                    .push((crate::clock::current_nanos(), 0));
+                let setup_samples = Arc::clone(&samples);
+                crate::clock::after(Duration::from_millis(setup_delay), move || {
+                    setup_samples
+                        .lock()
+                        .expect("setup timer sample")
+                        .push((crate::clock::current_nanos(), crate::clock::frame_nanos()));
+                });
+                move || {
+                    let samples = Arc::clone(&samples);
+                    div()
+                        .size(100.0)
+                        .on_click(move |_| {
+                            let read = || (crate::clock::current_nanos(), crate::clock::frame_nanos());
+                            samples.lock().expect("samples").push(read());
+                            let samples = Arc::clone(&samples);
+                            crate::clock::after(Duration::from_millis(timer), move || {
+                                samples.lock().expect("samples").push(read());
+                            });
+                        })
+                        .into_element()
+                }
+            }
+        });
+        let samples = samples.lock().expect("samples").clone();
+        (outcome, samples)
     }
 }

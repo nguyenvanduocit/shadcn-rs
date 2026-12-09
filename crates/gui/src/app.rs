@@ -844,23 +844,8 @@ impl Pipeline {
         self.turn(|p| p.rehover_shown(shown)).unwrap_or_default()
     }
 
-    fn converge_idle(&mut self, shown: &Shown) -> bool {
-        use crate::compositor::{Seen, input_log};
-        let seen = shown.seen();
-        if !crate::field::hover_ready(seen) {
-            return false;
-        }
-        let _sample = if !matches!(shown, Shown::Gone(_)) && self.checked != Some(self.hover_key(shown)) {
-            let frame = match seen {
-                Seen::BeforeFirst => None,
-                Seen::Frame(frame) => Some(frame),
-            };
-            let observation = input_log::Observation::Hover(frame);
-            Some(crate::field::sample(input_log::Line::Observed(observation)))
-        } else {
-            None
-        };
-        self.converge(shown)
+    fn hover_changed(&self, shown: &Shown) -> bool {
+        !matches!(shown, Shown::Gone(_)) && self.checked != Some(self.hover_key(shown))
     }
 
     /// [`Self::converge`], inside its turn.
@@ -1260,7 +1245,10 @@ impl Pipeline {
         scale: f32,
         report: &mut FrameReport,
     ) {
-        self.turn(|p| p.draw_frame(target, begin, size, scale, report, true));
+        self.turn(|p| {
+            p.draw_frame(target, begin, size, scale, report);
+            p.converge(&target.presented());
+        });
     }
 
     /// [`Self::draw_with`], inside its turn.
@@ -1271,7 +1259,6 @@ impl Pipeline {
         size: (u32, u32),
         scale: f32,
         report: &mut FrameReport,
-        hover_inline: bool,
     ) {
         // The profile's clock reads, only while it is on (D300).
         let profiling = crate::profile::wire::is_on();
@@ -1452,13 +1439,6 @@ impl Pipeline {
         let vsync = target.waited();
         let commit_took = tc.map_or(Duration::ZERO, |tc| t3.duration_since(tc).saturating_sub(vsync));
         self.text.end_frame();
-        // A compositor that draws inline presented the commit already: the
-        // boxes under a resting pointer are compared as it shows them. The
-        // render thread's shows later, at the vblank the UI's idle timer
-        // waits for ([`Self::converge`]).
-        if hover_inline {
-            self.converge(&target.presented());
-        }
         let drawn = target.drawn();
         self.held = target.held();
         report.number = self.frames;
@@ -1896,8 +1876,14 @@ impl Pipeline {
     /// The last sender of the mailbox at `at` went (`mailbox::let_go`):
     /// one turn, as what it lets go of (its handler and what it captured)
     /// is user code's.
-    fn mail_ended(&mut self, at: mailbox::Address) -> bool {
-        self.turn(|_| mailbox::let_go(at)).unwrap_or_default()
+    pub(crate) fn mail_ended(&mut self, at: mailbox::Address) -> bool {
+        if !mailbox::end_can_release(at) {
+            return mailbox::let_go(at);
+        }
+        self.turn(|_| mailbox::let_go(at));
+        let changed = crate::component::take_due();
+        self.stale |= changed;
+        changed
     }
 
     /// `Self::mail`, waiting up to `wait` for the value (a replay's
@@ -1911,9 +1897,8 @@ impl Pipeline {
         (got, changed)
     }
 
-    /// Run due timers and say whether a frame is due. One turn
-    /// (`Self::turn`): each timer runs in the window that set it.
-    fn idle(&mut self) -> Wake {
+    /// Run due timers within the window's turn and collect their writes.
+    fn drain_timers(&mut self) -> bool {
         let timers = self
             .turn(|p| {
                 let timers = clock::run_due_timers();
@@ -1923,15 +1908,22 @@ impl Pipeline {
             .unwrap_or_default();
         let changed = crate::component::take_due();
         self.stale |= changed;
+        timers || changed
+    }
+
+    /// Run due timers and say whether a frame is due.
+    fn idle(&mut self) -> Wake {
+        let changed = self.drain_timers();
         // A motion the compositor runs alone ends: the UI lays out its end.
         let settled = self
             .motion
             .wake_at()
             .filter(|_| !clock::scripted())
-            .map(|at| (at <= clock::current_nanos(), clock::instant_of(at)));
+            .map(clock::instant_of)
+            .map(|at| (at <= Instant::now(), at));
         let ended = settled.is_some_and(|(due, _)| due);
         Wake {
-            redraw: timers || changed || ended || std::mem::take(&mut self.dirty),
+            redraw: changed || ended || std::mem::take(&mut self.dirty),
             animating: self.animating,
             next_timer: clock::next_deadline()
                 .into_iter()
@@ -2288,7 +2280,7 @@ impl WindowHandler for Live {
             .pipeline
             .turn(|pipeline| {
                 // Live hover follows presentation in the idle turn.
-                pipeline.draw_frame(target, begin, size, scale, &mut self.report, false);
+                pipeline.draw_frame(target, begin, size, scale, &mut self.report);
                 drawn = true;
                 crate::field::stage_frame(&self.report);
                 title.map(|title| {
@@ -2441,6 +2433,14 @@ impl WindowHandler for Live {
     }
 
     fn idle(&mut self, target: &mut dyn Compose) -> Wake {
+        use crate::compositor::{Seen, input_log};
+
+        let at = Instant::now();
+        let _turn = clock::Turn::at(at);
+        let timers_due = clock::timers_due();
+        if timers_due {
+            crate::field::turn(at);
+        }
         let mut wake = self.pipeline.idle();
         // Hover converges on the frame on screen now, and is worked out
         // again at the vblank from which the next frame entered changes
@@ -2448,7 +2448,21 @@ impl WindowHandler for Live {
         // however late the UI hears of it. Both from one look at the
         // timeline: a frame entering between two would be missed.
         let (now, next) = target.shown_and_next();
-        if self.pipeline.converge_idle(&now) || crate::component::take_due() {
+        let seen = now.seen();
+        let hover = if self.pipeline.hover_changed(&now) && crate::field::hover_ready(seen) {
+            if !timers_due {
+                crate::field::turn(at);
+            }
+            let frame = match seen {
+                Seen::BeforeFirst => None,
+                Seen::Frame(frame) => Some(frame),
+            };
+            crate::field::record(at, input_log::Line::Observed(input_log::Observation::Hover(frame)));
+            self.pipeline.converge(&now)
+        } else {
+            false
+        };
+        if hover || crate::component::take_due() {
             wake.redraw = true;
         }
         if let Some(next) = next {
@@ -2479,6 +2493,24 @@ impl WindowHandler for Live {
     }
 }
 
+impl window::UiHandler for Live {
+    fn window(&mut self) -> &mut dyn WindowHandler {
+        self
+    }
+
+    fn drain_timers(&mut self) -> bool {
+        self.pipeline.drain_timers()
+    }
+
+    fn idle(&mut self, target: &mut dyn Compose) -> Wake {
+        WindowHandler::idle(self, target)
+    }
+
+    fn mail_end_can_run(&self, at: mailbox::Address) -> bool {
+        mailbox::end_can_release(at)
+    }
+}
+
 /// Open a window titled `title` and run the app until it is closed.
 ///
 /// The app runs on its own UI thread (ADR-0015): `setup` runs there first,
@@ -2496,7 +2528,11 @@ where
         crate::field::run_replay(log, setup, options);
     }
     let field = crate::field::FieldConfig::configured(options.field.take());
-    window::run_field(title, move || live(setup, options), field)
+    window::run_field(
+        title,
+        window::UiStart::App(Box::new(move || live(setup, options))),
+        field,
+    )
 }
 
 /// [`run`], returning once the window has closed instead of ending the
@@ -2522,7 +2558,11 @@ where
         crate::field::run_replay(log, setup, options);
     }
     let field = crate::field::FieldConfig::configured(options.field.take());
-    window::run_field_until_closed(title, move || live(setup, options), field)
+    window::run_field_until_closed(
+        title,
+        window::UiStart::App(Box::new(move || live(setup, options))),
+        field,
+    )
 }
 
 /// The app as [`run`] runs it, on its UI and render threads with no window
@@ -2544,11 +2584,17 @@ where
     C: FnOnce() -> Element + Clone + 'static,
 {
     let field = crate::field::FieldConfig::configured(options.field.take());
-    window::Offscreen::start_field(move || live(setup, options), size, scale, interval, field)
+    window::Offscreen::start_field(
+        window::UiStart::App(Box::new(move || live(setup, options))),
+        size,
+        scale,
+        interval,
+        field,
+    )
 }
 
 /// The window's handler, made on the UI thread: `setup` runs there first.
-fn live<C>(setup: impl FnOnce() -> C, options: RunOptions) -> Box<dyn WindowHandler>
+fn live<C>(setup: impl FnOnce() -> C, options: RunOptions) -> Box<Live>
 where
     C: FnOnce() -> Element + Clone + 'static,
 {
@@ -2571,7 +2617,9 @@ where
     }
     // The devtools' reports name the signals each frame wrote and read.
     let mut pipeline = {
-        let _sample = crate::field::sample(crate::compositor::input_log::Line::Setup);
+        let at = Instant::now();
+        let _turn = clock::Turn::at(at);
+        crate::field::turn(at);
         Pipeline::made(debug.log || attached.is_some(), |t| {
             crate::environment::put_reduced_motion(t, reduced);
             decoration::decorate(chrome, decorations, setup())
@@ -2712,7 +2760,6 @@ pub struct Queued {
 struct ReplayWindow {
     chrome: reactive::Signal<Chrome>,
     access: bool,
-    hover_as_logged: bool,
 }
 
 impl Scenario {
@@ -2783,11 +2830,7 @@ impl Scenario {
             size,
             blank,
             scale,
-            Some(ReplayWindow {
-                chrome,
-                access: false,
-                hover_as_logged: false,
-            }),
+            Some(ReplayWindow { chrome, access: false }),
         )
     }
 
@@ -2822,12 +2865,6 @@ impl Scenario {
     /// (`Self::mail_logged`), from now on: a frame delivers none.
     pub(crate) fn mail_as_logged(&mut self) {
         self.logged_mail = true;
-    }
-
-    pub(crate) fn hover_as_logged(&mut self) {
-        if let Some(field) = &mut self.field {
-            field.hover_as_logged = true;
-        }
     }
 
     #[cfg(test)]
@@ -3006,7 +3043,20 @@ impl Scenario {
     /// A frame whose main frame is granted, then `between` runs (wheels
     /// the render thread takes while the UI builds), then the UI answers.
     fn render_granted(&mut self, between: impl FnOnce(&mut Self)) -> Result<FrameReport, ScenarioError> {
-        self.render_for(clock::current_nanos(), between)
+        self.render_inline(clock::current_nanos(), between)
+    }
+
+    fn render_inline(
+        &mut self,
+        present_at: u64,
+        between: impl FnOnce(&mut Self),
+    ) -> Result<FrameReport, ScenarioError> {
+        let report = self.render_for(present_at, between)?;
+        // Synthetic field schedules have no presentation observations.
+        if self.field.is_some() {
+            self.pipeline.converge(&self.headless.shown());
+        }
+        Ok(report)
     }
 
     /// A frame granted for `present_at` (nanoseconds on the frame clock),
@@ -3030,7 +3080,7 @@ impl Scenario {
         }
         let begin = self.headless.begin(present_at);
         if self.field.is_some() {
-            crate::field::begin_frame(None);
+            crate::field::begin_frame();
         }
         between(self);
         if let Some(field) = &self.field {
@@ -3040,7 +3090,7 @@ impl Scenario {
                 .turn(|pipeline| {
                     use crate::field::replay::{WatchPhase, phase};
                     let previous = (report.number == 0).then(|| phase(WatchPhase::Setup));
-                    pipeline.draw_frame(headless, begin, size, scale, report, !field.hover_as_logged);
+                    pipeline.draw_frame(headless, begin, size, scale, report);
                     if let Some(previous) = previous {
                         phase(previous);
                     }
@@ -3071,10 +3121,9 @@ impl Scenario {
         self.render_granted(between)
     }
 
-    /// A main frame granted for `present_at` (nanoseconds on the frame
-    /// clock), as a recorded log's grant says (ADR-0033).
+    /// A synthetic frame granted for `present_at` on the frame clock.
     pub(crate) fn frame_for(&mut self, present_at: u64) -> Result<FrameReport, ScenarioError> {
-        self.render_for(present_at, |_| {})
+        self.render_inline(present_at, |_| {})
     }
 
     pub(crate) fn frame_for_input(
@@ -5280,7 +5329,7 @@ mod tests {
         let size = (400, 100);
         handler.resized((400.0, 100.0));
 
-        let begin = target.begin(clock::current_nanos());
+        let begin = target.begin(0_u64);
         handler.frame(&mut target, begin, size, 1.0);
         handler.input(Input::PointerMoved { x: 50.0, y: 20.0 }, &target.shown());
         assert_eq!(std::mem::take(&mut *log.borrow_mut()), ["A true"]);
@@ -5288,7 +5337,7 @@ mod tests {
         swapped.set(true);
         // Make the new presentation available before the live frame call
         // returns, so the frame's own convergence would see it.
-        let begin = target.begin(clock::current_nanos());
+        let begin = target.begin(1_u64);
         handler.frame(&mut target, begin, size, 1.0);
         assert!(log.borrow().is_empty(), "frame converged hover: {:?}", log.borrow());
 

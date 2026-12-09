@@ -106,7 +106,8 @@ use crate::window::Input;
 
 /// The log format's version, the header's first line.
 const V2_MAGIC: &str = "gui-input-log 2";
-pub(crate) const FIELD_MAGIC: &str = "gui-input-log 3";
+pub(crate) const V3_MAGIC: &str = "gui-input-log 3";
+pub(crate) const FIELD_MAGIC: &str = "gui-input-log 4";
 
 /// A wheel phase's name in the log, and back.
 const WHEEL_PHASES: [(WheelPhase, &str); 9] = [
@@ -330,6 +331,8 @@ pub struct Stamped {
 /// its resampled drag is sampled at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Observation {
+    /// Elapsed time sampled by the UI before running the turn.
+    Turn,
     /// It granted the UI a main frame, pulling what it scrolled, to be
     /// presented at this time (seconds since recording began; `None` in a
     /// log written by hand: when the replay grants it).
@@ -368,6 +371,8 @@ pub enum Observation {
     /// mailbox's next value here, and no mail anywhere else; the value is
     /// what its sender sends the replay (the log holds where, not what).
     Mail(u64, u64),
+    /// The UI took notice that this mailbox's final sender went away.
+    MailEnded(u64, u64),
     /// The events from here on were routed in the frame numbered so, as
     /// the platform found it on screen as each came; `None`: before the
     /// first.
@@ -423,12 +428,6 @@ pub struct FieldFacts {
     pub clean: bool,
 }
 
-impl FieldFacts {
-    pub(crate) fn setup_stamp(&self) -> Option<&str> {
-        self.header.iter().find_map(|line| line.strip_prefix("setup-ns "))
-    }
-}
-
 pub(crate) fn incident_fields(rest: &str) -> Result<(&str, u64, u64), String> {
     let mut words = rest.split_whitespace();
     let bad = || "want incident <kind> <16-digit hex signature> frame <number>".to_owned();
@@ -468,8 +467,8 @@ impl InputLog {
             .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
         let mut field = match lines.next() {
             Some((_, V2_MAGIC)) => None,
-            Some((_, FIELD_MAGIC)) => Some(FieldFacts::default()),
-            _ => return Err("not a version 2 or 3 input log".to_owned()),
+            Some((_, V3_MAGIC | FIELD_MAGIC)) => Some(FieldFacts::default()),
+            _ => return Err("not a version 2, 3 or 4 input log".to_owned()),
         };
         let mut header = Header {
             platform: Platform::Other,
@@ -550,9 +549,7 @@ impl InputLog {
                     }
                     header.source.push_str(&text);
                 }
-                "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" | "setup-ns"
-                    if let Some(facts) = &mut field =>
-                {
+                "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" if let Some(facts) = &mut field => {
                     facts.header.push(line.to_owned());
                 }
                 "field" if rest.is_empty() && field.is_some() => explicit_field = true,
@@ -595,7 +592,12 @@ impl InputLog {
     #[must_use]
     #[cfg(any(test, feature = "testing"))]
     pub fn write(&self) -> String {
-        let mut out = header_text(&self.header, FIELD_MAGIC);
+        let magic = if self.observed.iter().any(|o| o.what == Observation::Turn) {
+            FIELD_MAGIC
+        } else {
+            V3_MAGIC
+        };
+        let mut out = header_text(&self.header, magic);
         if let Some(field) = &self.field {
             // Real recordings carry field facts. Mark an explicitly empty
             // field log so it still round-trips as distinct from a plain log.
@@ -666,6 +668,7 @@ impl InputLog {
 /// One observation's line, `at` seconds since recording began.
 fn observation_line(at: f64, what: Observation) -> String {
     let what = match what {
+        Observation::Turn => "turn".to_owned(),
         Observation::Grant(None) => "grant".to_owned(),
         Observation::Grant(Some(p)) => format!("grant {:.6}", p * 1000.0),
         Observation::Committed => "commit".to_owned(),
@@ -679,6 +682,7 @@ fn observation_line(at: f64, what: Observation) -> String {
         Observation::Uncommitted => "uncommitted".to_owned(),
         Observation::Settled => "settled".to_owned(),
         Observation::Mail(site, nth) => format!("mail {site:016x} {nth}"),
+        Observation::MailEnded(site, nth) => format!("mail-ended {site:016x} {nth}"),
         Observation::Seen(Some(n)) => format!("seen {n}"),
         Observation::Seen(None) => "seen none".to_owned(),
         Observation::Hover(Some(n)) => format!("hover {n}"),
@@ -694,6 +698,7 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
     let time = |ms: &str| Ok::<f64, String>(ms.parse::<f64>().map_err(|_| format!("not a time: {ms}"))? / 1000.0);
     let words: Vec<&str> = rest.split_whitespace().collect();
     Ok(match words.as_slice() {
+        ["turn"] => Observation::Turn,
         ["grant"] => Observation::Grant(None),
         ["grant", ms] => Observation::Grant(Some(time(ms)?)),
         ["commit"] => Observation::Committed,
@@ -707,6 +712,10 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
         ["uncommitted"] => Observation::Uncommitted,
         ["settled"] => Observation::Settled,
         ["mail", site, nth] => Observation::Mail(
+            u64::from_str_radix(site, 16).map_err(|_| format!("not a mailbox site: {site}"))?,
+            nth.parse().map_err(|_| format!("not a mailbox number: {nth}"))?,
+        ),
+        ["mail-ended", site, nth] => Observation::MailEnded(
             u64::from_str_radix(site, 16).map_err(|_| format!("not a mailbox site: {site}"))?,
             nth.parse().map_err(|_| format!("not a mailbox number: {nth}"))?,
         ),
@@ -1872,7 +1881,6 @@ enum Output {
 /// A line the recorder writes: an event, an observation, or a grant for a
 /// frame presented then.
 pub(crate) enum Line {
-    Setup,
     Event(Event),
     Observed(Observation),
     Grant(Instant),
@@ -1884,12 +1892,18 @@ pub(crate) enum Line {
     Wake,
 }
 
+/// A platform event carried to its UI turn with the producer's context.
+pub(crate) struct StampedEvent {
+    pub(crate) at: Instant,
+    pub(crate) seen: super::Seen,
+    pub(crate) event: Event,
+}
+
 impl Line {
     pub(crate) fn text(self, at: Instant, start: Instant, redacted: bool) -> String {
         let since = |t: Instant| t.saturating_duration_since(start).as_secs_f64();
         let t = since(at);
         match self {
-            Self::Setup => format!("setup-ns {}", at.saturating_duration_since(start).as_nanos()),
             Self::Event(mut event) => {
                 if redacted {
                     redact(&mut event);
@@ -1971,7 +1985,7 @@ impl Recorder {
     /// When the file cannot be made or the writing thread cannot start.
     pub fn start(path: &Path, header: &Header) -> std::io::Result<Self> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        file.write_all(header_text(header, FIELD_MAGIC).as_bytes())?;
+        file.write_all(header_text(header, V3_MAGIC).as_bytes())?;
         file.flush()?;
         let (tx, rx) = mpsc::channel::<(Instant, Line)>();
         let start = Instant::now();
@@ -2001,11 +2015,6 @@ impl Recorder {
                 tx.send(crate::window::ToUi::Record(at, line)).ok();
             }
         }
-    }
-
-    /// `event` arrived at `at`.
-    pub fn record(&self, at: Instant, event: &Event) {
-        self.send(at, Line::Event(event.clone()));
     }
 
     /// The render thread did `what` now, after the events it recorded.
@@ -2092,17 +2101,7 @@ impl Route {
         self.seen = None;
     }
 
-    pub(crate) fn renderer_lost(&self) {
-        if let Some(r) = &self.recorder
-            && matches!(r.0, Output::Field(_))
-        {
-            r.record(Instant::now(), &Event::Told(Told::Lost));
-        }
-    }
-
-    /// `event`, taken at `at`, routed in `seen`: logged, after the frame
-    /// when it is another than the last event's.
-    pub(crate) fn record(&mut self, at: Instant, event: &Event, seen: super::Seen) {
+    fn write_event(&mut self, at: Instant, event: Event, seen: super::Seen) {
         let Some(r) = &self.recorder else { return };
         let seen = match seen {
             super::Seen::Frame(n) => Some(n),
@@ -2112,7 +2111,44 @@ impl Route {
             r.observe(Observation::Seen(seen));
             self.seen = Some(seen);
         }
-        r.record(at, event);
+        r.send(at, Line::Event(event));
+    }
+
+    /// Field input is written by the UI, in the turn taking the message.
+    /// The standalone compositor recorder still writes in producer order.
+    pub(crate) fn handoff(&mut self, at: Instant, event: Option<Event>, seen: super::Seen) -> Option<Event> {
+        let event = event?;
+        if self.field() {
+            Some(event)
+        } else {
+            self.write_event(at, event, seen);
+            None
+        }
+    }
+
+    pub(crate) fn field(&self) -> bool {
+        matches!(self.recorder.as_ref(), Some(Recorder(Output::Field(_))))
+    }
+
+    pub(crate) fn handoff_mail(&self, at: crate::mailbox::Address, rung: crate::mailbox::Rung) -> Option<Instant> {
+        if self.field() {
+            Some(Instant::now())
+        } else {
+            if rung == crate::mailbox::Rung::Sent {
+                self.observe(Observation::Mail(at.site, at.nth));
+            }
+            None
+        }
+    }
+
+    pub(crate) fn render_event(&mut self, at: Instant, event: Option<Event>, seen: super::Seen) {
+        let Some(event) = event else { return };
+        if let Some(Recorder(Output::Field(tx))) = &self.recorder {
+            tx.send(crate::window::ToUi::RecordEvent(StampedEvent { at, seen, event }))
+                .ok();
+        } else {
+            self.write_event(at, event, seen);
+        }
     }
 
     /// The render thread did `what` now.
@@ -2155,7 +2191,9 @@ impl Route {
     /// `at`: the time what the render thread held is settled to, the
     /// `diverted` line's.
     pub(crate) fn divert(&mut self, at: Instant, hand_on: impl FnOnce(&mut Self)) {
-        self.observe_at(at, Observation::Diverted);
+        if !self.field() {
+            self.observe_at(at, Observation::Diverted);
+        }
         self.wheeled = false;
         hand_on(self);
         self.through = false;
@@ -2166,7 +2204,9 @@ impl Route {
     pub(crate) fn restore(&mut self) -> bool {
         if !self.through {
             self.through = true;
-            self.observe(Observation::Restored);
+            if !self.field() {
+                self.observe(Observation::Restored);
+            }
         }
         std::mem::take(&mut self.wheeled)
     }

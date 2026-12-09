@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::compositor::input_log::{Event, FIELD_MAGIC, Header, Line, Observation, Told, header_text};
+use crate::compositor::input_log::{Event, FIELD_MAGIC, Header, Line, Observation, StampedEvent, Told, header_text};
 use crate::engine::Site;
 use crate::inspect::{Change, FrameReport, Timings};
 use crate::reactive::{OwnerId, Phase};
@@ -1017,6 +1017,7 @@ pub(crate) const HOP_BUDGET: Duration = Duration::from_millis(50);
 struct Live {
     sender: Option<Sender>,
     drawn: u64,
+    seen: Option<crate::compositor::Seen>,
     frames: [Summary; HISTORY],
     next: usize,
     pending: bool,
@@ -1087,6 +1088,7 @@ fn enter(sender: Option<Sender>) {
         *live = Some(Live {
             sender,
             drawn: 0,
+            seen: None,
             frames: std::array::from_fn(|_| Summary::default()),
             next: 0,
             pending: false,
@@ -1133,6 +1135,22 @@ pub(crate) fn record(at: Instant, line: Line) {
     });
 }
 
+pub(crate) fn record_event(StampedEvent { at, seen, event }: StampedEvent) {
+    with_live(|live| {
+        if let Some(sender) = &live.sender {
+            if live.seen != Some(seen) {
+                let frame = match seen {
+                    crate::compositor::Seen::BeforeFirst => None,
+                    crate::compositor::Seen::Frame(frame) => Some(frame),
+                };
+                sender.send(at, Line::Observed(Observation::Seen(frame)));
+                live.seen = Some(seen);
+            }
+            sender.send(at, Line::Event(event));
+        }
+    });
+}
+
 /// The UI can see the renderer's timeline before it consumes the queued draw
 /// record. That record wakes the UI again, with the draw now ordered before
 /// the hover turn that uses it.
@@ -1143,11 +1161,8 @@ pub(crate) fn hover_ready(seen: crate::compositor::Seen) -> bool {
     with_live(|live| live.sender.is_none() || frame <= live.drawn).unwrap_or(true)
 }
 
-/// Pin the UI turn's elapsed time and record the same sample if enabled.
-pub(crate) fn sample(line: Line) -> crate::clock::ElapsedSample {
-    let at = Instant::now();
-    record(at, line);
-    crate::clock::sample_elapsed(at)
+pub(crate) fn turn(at: Instant) {
+    record(at, Line::Observed(Observation::Turn));
 }
 
 pub(crate) fn stage_access_nodes(nodes: usize) {
@@ -1168,16 +1183,13 @@ pub(crate) fn paste(text: Option<&str>) {
     });
 }
 
-pub(crate) fn begin_frame(own_grant: Option<Instant>) {
+pub(crate) fn begin_frame() {
     with_live(|live| {
         live.frame = live.frame.saturating_add(1);
         if live.sender.is_none() {
             replay::start_frame(live.frame);
         }
         live.access_nodes = 0;
-        if let (Some(sender), Some(present)) = (&live.sender, own_grant) {
-            sender.send(Instant::now(), Line::Grant(present));
-        }
     });
 }
 
@@ -1494,7 +1506,7 @@ mod tests {
             1.0,
         )
         .expect("scenario");
-        begin_frame(None);
+        begin_frame();
         let report = scenario.frame("own text geometry").expect("frame");
         finish_frame(0, Some(&report));
         LIVE.with_borrow_mut(Option::take);
@@ -1636,7 +1648,7 @@ mod tests {
                 }],
                 ..FrameReport::default()
             };
-            begin_frame(None);
+            begin_frame();
             stage_frame(&report);
             finish_frame(0, Some(&report));
         }
@@ -1797,7 +1809,7 @@ mod tests {
             number: 1,
             ..FrameReport::default()
         };
-        begin_frame(None);
+        begin_frame();
         stage_frame(&report);
         stage_access_nodes(7);
         panic(Panic {
@@ -1934,7 +1946,7 @@ mod tests {
             if number == 12 {
                 report.timings.layout = Duration::from_millis(60);
             }
-            begin_frame(None);
+            begin_frame();
             stage_frame(&report);
             finish_frame(0, Some(&report));
         }

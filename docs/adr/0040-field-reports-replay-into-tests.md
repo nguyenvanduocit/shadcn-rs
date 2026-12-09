@@ -1,8 +1,10 @@
 # 0040. Field reports replay into tests
 
-Status: accepted 2026-11-30 (D117, approved by the owner; architect, field data loop). Ledger: FIELD-REC = FIELD-1..3, FIELD-REPLAY = FIELD-4..6. Extends ADR-0015 and ADR-0033's input log (format version 3),
+Status: accepted 2026-11-30 (D117, approved by the owner; architect, field data loop). Amended 2026-12-09 by
+[ADR-0050](0050-a-ui-turn-reads-one-logged-time.md) (D289), which introduces field log format 4 and logged UI turn time.
+Ledger: FIELD-REC = FIELD-1..3, FIELD-REPLAY = FIELD-4..6. Extends ADR-0015 and ADR-0033's input log,
 ADR-0023's frame report and hang log, and ADR-0028's mismatch record ("Sampling in release": the record and its
-diagnostics port are defined here). Changes no component code. Not yet built.
+diagnostics port are defined here). Changes no component code.
 
 ## Goal
 
@@ -31,9 +33,9 @@ the same order, with the same inputs, and every frame digest matches the recorde
 the UI thread reads from outside `gui`'s deterministic core comes through a logged boundary, and the replay feeds the
 log in its recorded order.
 
-- **Owner:** `gui`. The input log's single producer (ADR-0033: the render thread, or the platform under the one
-  switching lock) writes the order. A new module, `gui::field`, owns the session, incidents, redaction, signatures and
-  replay.
+- **Owner:** `gui`. The render or platform thread stamps the input and hands its record to the UI with the message.
+  The UI writes the order of the turns it handles. `gui::field` owns the session, incidents, redaction, signatures
+  and replay.
 - **The boundary**, and where each source is logged:
 
 | Source the UI thread reads | Logged as | Exists today |
@@ -42,7 +44,9 @@ log in its recorded order.
 | What the platform says about the window (resize, focus, visible, chrome, a11y on or off, quit) | `told` lines | yes |
 | Render thread decisions (grant, commit, drawn, seen, diverted) | `obs` lines | yes |
 | Mail from other threads, including `spawn` answers | `obs mail <site> <nth>`: the order only | yes (`window.rs:1110-1135`) |
+| Final mailbox sender went away | `obs mail-ended <site> <nth>` | yes (ADR-0050) |
 | Frame time and wall time | `grant <ms>` per main frame; header `wall <epoch>` | grant yes, wall no |
+| Elapsed time as read by app code | `<T> obs turn` before each UI turn's work | yes (ADR-0050) |
 | `gui::random` with no seed set | header `seed <origin>` (`random.rs:19-31`) | no |
 | Clipboard paste (a synchronous input read, ADR-0028) | `paste <len>` (content only if the app opts in) | no |
 | Settings read when focus returns (text smoothing, `focused()`, `app.rs:1920`) | `told settings <...>` | no |
@@ -60,15 +64,17 @@ log in its recorded order.
 
 ## What a field report contains
 
-A report is a **session log**: the input log, format version 3, with the incident lines in it. It stays text with one
+A report is a **session log**: the field input log, format version 4, with the incident lines in it. It stays text with one
 line per fact (ADR-0015's reason: a log can be read, cut and written by hand), and it replays through the one routing
 (`Router::route`, `compositor/replay.rs`).
 
-- **Header** (version 2's lines plus new ones): `gui-input-log 3`; platform; `window <w> <h> <scale>`; `build <app
+- **Header:** `gui-input-log 4`; platform; `window <w> <h> <scale>`; `build <app
   name> <app version> <app commit|->`, taken by a macro in the app's crate (`gui::field::app!()`); `gui <version>
   <commit|->` from `option_env!("GUI_COMMIT")`; `profile release|debug`; `seed <origin>`; `wall <unix ns>`; `content
   redacted|full`; `env <fingerprint>`.
 - **Body:** the existing event, `obs` and `told` lines. Added:
+  - `<T> obs turn`: the pinned elapsed sample from the start of a UI turn. The first body line gives setup's time.
+    Each later turn line comes before the app work and any message record for that turn.
   - `<t> obs frame <n> <digest>`: one line per main frame. Before F4 the digest is FNV-1a over counts already in the
     `FrameReport`: rendered instances, layout `placements`, misses and measures, the `LayoutDiff` counts, chunks
     recorded, and the a11y update's node count. After F4 it is the content hashes F4 keeps on snapshots.
@@ -116,7 +122,9 @@ To be confirmed by performance-dx-lead, who owns the budgets. Proposed:
 same closure `gui::run` takes, so an app gets replay without writing anything. `gui::run` checks `GUI_REPLAY` first,
 like `GUI_RECORD_INPUT` and `GUI_DEVTOOLS`, and then runs the replay instead of opening a window.
 
-- The scenario clock is set to the header's wall time and seeds `gui::random` with the header's origin.
+- The header sets the wall time and random seed. Replay takes setup's elapsed time from the first `obs turn`.
+- Each later `obs turn` installs elapsed time and drains all timers due at that sample. Producer stamps still drive
+  compositor routing and motion. Recorded format-3 field logs require a new recording.
 - Each line is fed in order through `Router::route`, the compositor's wheel and gesture handling, and the UI turn.
   This is the path `compositor/replay.rs` drives today for its probe scene, now driven with the app's root.
 - A main frame runs at each `grant`, with the frame time the grant names. With no `obs` lines (a hand-written or

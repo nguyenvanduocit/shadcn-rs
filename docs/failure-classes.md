@@ -202,3 +202,11 @@ Each class names the question to ask and where it bit us.
     the reason back set it again?
     *MSG-SCROLL r1: the scroll handle's end hold survived a consumed `scroll_to_end` and `follow_tail(false)`, so
     a growing reply dragged a free reader; wheeling back to the end did not re-arm it.*
+38. **A recorded time that is not the time the recorded work read.** For each logged UI turn, does replay
+    install the sample that the live consumer read? Queue work behind a slow handler and put a timer deadline
+    between the producer's stamp and the consumer's turn, including for a frame grant. Compare the exact live
+    and replay callback times and check that two reads in a live turn agree with telemetry off.
+    Check held drag callbacks during renderer recovery and app cleanup during mailbox retirement or window close
+    for the same guarantee.
+    *REPLAY-DOCS Claude r1 and issue 810: replay armed a timer at the input's producer stamp, so it expired
+    before a frame whose live counterpart still held the timer.*

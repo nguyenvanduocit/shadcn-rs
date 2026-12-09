@@ -218,10 +218,8 @@ pub trait WindowHandler {
     fn mail(&mut self, at: crate::mailbox::Address) -> bool {
         crate::mailbox::deliver_one(at, std::time::Duration::ZERO).got()
     }
-    /// The last sender of the mailbox at `at` went: let go of it once all
-    /// it was sent is delivered. No value is taken, so it is not input and
-    /// no log has it (Codex K4g r3 h3 1). Return `true` when a frame must
-    /// follow.
+    /// The final mailbox sender went. Release the handler when all values
+    /// have been delivered. Return `true` when a frame must follow.
     fn mail_ended(&mut self, at: crate::mailbox::Address) -> bool {
         crate::mailbox::let_go(at)
     }
@@ -265,29 +263,87 @@ pub trait WindowHandler {
     fn window_actions(&mut self) -> Vec<WindowAction>;
 }
 
+/// The UI loop can open the app's pipeline for timers before dispatching a message.
+pub(crate) trait UiHandler {
+    fn window(&mut self) -> &mut dyn WindowHandler;
+    fn drain_timers(&mut self) -> bool {
+        clock::run_due_timers()
+    }
+
+    fn idle(&mut self, target: &mut dyn Compose) -> Wake {
+        let _turn = clock::Turn::at(Instant::now());
+        self.window().idle(target)
+    }
+
+    fn mail_end_can_run(&self, _at: crate::mailbox::Address) -> bool {
+        true
+    }
+}
+
+impl UiHandler for Box<dyn WindowHandler> {
+    fn window(&mut self) -> &mut dyn WindowHandler {
+        self.as_mut()
+    }
+}
+
+#[cfg(test)]
+impl UiHandler for &mut dyn WindowHandler {
+    fn window(&mut self) -> &mut dyn WindowHandler {
+        *self
+    }
+}
+
+pub(crate) enum UiStart {
+    App(Box<dyn FnOnce() -> Box<dyn UiHandler> + Send>),
+    Custom(Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>),
+}
+
+impl UiStart {
+    fn start(self) -> Box<dyn UiHandler> {
+        match self {
+            Self::App(start) => start(),
+            Self::Custom(start) => {
+                let at = Instant::now();
+                let _turn = clock::Turn::at(at);
+                crate::field::turn(at);
+                Box::new(start())
+            }
+        }
+    }
+}
+
 /// What the UI thread is told.
 pub(crate) enum ToUi {
     /// An event, when it arrived (for a drag's resampling alone), what the
     /// compositor scrolled that rides with it (ADR-0033: the render thread
     /// hands every input on; straight from the platform, nothing), and
     /// what was on screen then.
+    #[cfg(test)]
     Input(Input, Instant, Pulled, Seen),
+    RoutedInput(Input, Instant, Pulled, Seen, Option<input_log::Event>),
     /// What the platform told of its window, in one order with the input
     /// (ADR-0033), and what the compositor scrolled that rides with it.
-    Told(input_log::Told, Pulled),
+    Told(input_log::Told, Pulled, Option<input_log::StampedEvent>),
     Render(FromRender),
+    Frame(MainFrame, Option<Instant>),
     /// The mailbox at this address has a value, in one order with the
     /// input (ADR-0033), and what the compositor scrolled that rides with it.
-    Mail(crate::mailbox::Address, Pulled),
-    /// The last sender of the mailbox at this address went: not input,
-    /// never logged, in no order with the input (the mailbox is let go of
-    /// only once every value sent was delivered, whichever comes first).
-    MailEnded(crate::mailbox::Address),
+    Mail(crate::mailbox::Address, Pulled, Option<Instant>),
+    /// The final sender went, after the mailbox's value notifications.
+    MailEnded(crate::mailbox::Address, Option<Instant>),
     SlowInput(Duration),
     Record(Instant, input_log::Line),
+    RecordEvent(input_log::StampedEvent),
     /// The app stops (an offscreen window dropped, a test's end).
     Quit,
 }
+
+// The carried recovery stamp grows both enums from 264 to 280 bytes on macOS arm64 (D303).
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const _: () = {
+    assert!(std::mem::size_of::<ToUi>() == 280);
+    assert!(std::mem::size_of::<FromRender>() == 280);
+};
 
 /// What the UI thread tells the platform thread.
 #[derive(Debug)]
@@ -399,17 +455,53 @@ impl Compose for RenderLink {
 /// that cannot serve, straight from the platform ([`Forwarding`]).
 fn as_handled(msg: ToUi) -> ToUi {
     match msg {
+        ToUi::Render(FromRender::Begin(token)) => ToUi::Frame(token, None),
+        ToUi::Render(FromRender::Grant(token, at)) => ToUi::Frame(token, Some(at)),
         ToUi::Render(FromRender::Input {
             input,
             at,
             sent: _,
             shown,
             pulled,
-        }) => ToUi::Input(input, at, pulled, shown),
-        ToUi::Render(FromRender::Told { told, pulled }) => ToUi::Told(told, pulled),
-        ToUi::Render(FromRender::Mail { at, pulled }) => ToUi::Mail(at, pulled),
+            event,
+        }) => ToUi::RoutedInput(input, at, pulled, shown, event),
+        ToUi::Render(FromRender::Told { told, pulled, record }) => ToUi::Told(told, pulled, record),
+        ToUi::Render(FromRender::Mail {
+            at,
+            rung: crate::mailbox::Rung::Ended,
+            stamp,
+            ..
+        }) => ToUi::MailEnded(at, stamp),
+        ToUi::Render(FromRender::Mail { at, pulled, stamp, .. }) => ToUi::Mail(at, pulled, stamp),
+        #[cfg(test)]
+        ToUi::Input(input, at, pulled, shown) => ToUi::RoutedInput(input, at, pulled, shown, None),
         other => other,
     }
+}
+
+fn start_ui_turn(handler: &mut dyn UiHandler, wants: &mut bool) -> (clock::Turn, Instant) {
+    let at = Instant::now();
+    let turn = clock::Turn::at(at);
+    crate::field::turn(at);
+    if clock::timers_due() {
+        *wants |= handler.drain_timers();
+    }
+    (turn, at)
+}
+
+fn held_work_turn(
+    handler: &mut dyn UiHandler,
+    wants: &mut bool,
+    pending: Option<HeldMove>,
+    pulled_scroll: bool,
+) -> Option<(clock::Turn, Instant)> {
+    (pending.is_some() || pulled_scroll).then(|| start_ui_turn(handler, wants))
+}
+
+fn quit_turn(handler: &mut dyn UiHandler, wants: &mut bool) -> clock::Turn {
+    let (turn, at) = start_ui_turn(handler, wants);
+    crate::field::record(at, input_log::Line::Event(input_log::Event::Told(Said::Quit)));
+    turn
 }
 
 /// Pointer moves while a button is held, resampled at each frame (ADR-0015,
@@ -421,7 +513,7 @@ fn as_handled(msg: ToUi) -> ToUi {
 #[derive(Clone, Debug, Default)]
 pub struct PointerResampler {
     /// (nanoseconds on the frame clock, x, y), oldest first.
-    samples: Vec<(u64, f32, f32)>,
+    samples: smallvec::SmallVec<[(u64, f32, f32); 16]>,
     /// A sample came since the last frame took one.
     fresh: bool,
 }
@@ -433,11 +525,11 @@ const RESAMPLE_MAX_PREDICTION: f32 = 0.008;
 impl PointerResampler {
     /// The pointer was at `(x, y)` at `at` on the frame clock.
     pub fn push(&mut self, at: impl crate::clock::Moment, x: f32, y: f32) {
-        self.samples.push((at.nanos(), x, y));
-        self.fresh = true;
-        if self.samples.len() > 16 {
+        if self.samples.len() == self.samples.inline_size() {
             self.samples.remove(0);
         }
+        self.samples.push((at.nanos(), x, y));
+        self.fresh = true;
     }
 
     /// Whether a move waits for a frame.
@@ -600,13 +692,13 @@ impl OwnFrames {
 /// The UI thread's loop: run frames when granted (past the render thread's
 /// last recovery, on its own tick, [`OwnFrames`]), input as it arrives,
 /// timers and mail when due, and say what the platform must show.
-pub(crate) fn ui_loop(
-    handler: &mut dyn WindowHandler,
+fn run_turns(
+    handler: &mut dyn UiHandler,
     rx: &Receiver<ToUi>,
     link: &mut RenderLink,
     platform: &dyn Fn(ToPlatform),
     title: &str,
-) {
+) -> clock::Turn {
     let mut size = (0_u32, 0_u32);
     let mut scale = 1.0_f32;
     let mut wants = false;
@@ -666,14 +758,15 @@ pub(crate) fn ui_loop(
     };
     loop {
         let wake = handler.idle(link);
-        while access && let Some(update) = handler.next_access_delta() {
+        let window = handler.window();
+        while access && let Some(update) = window.next_access_delta() {
             platform(ToPlatform::Access(Box::new(update)));
         }
         // Hover converged on the frame on screen as the handler idled (a
         // timer at a frame's vblank, a frame entered): the cursor follows
         // it with no input, as Blink's fake mouse move updates hover and
         // the cursor after layout (`local_frame_view.cc:2146-2150`).
-        follow(handler, edge, &mut cursor, &mut ime);
+        follow(window, edge, &mut cursor, &mut ime);
         wants |= wake.redraw || wake.animating;
         if wants && !asked && size.0 > 0 && size.1 > 0 {
             match &mut own {
@@ -714,7 +807,7 @@ pub(crate) fn ui_loop(
                     }
                 };
                 if gone && ahead.is_empty() {
-                    return;
+                    return quit_turn(handler, &mut wants);
                 }
                 placed = true;
                 continue;
@@ -725,37 +818,31 @@ pub(crate) fn ui_loop(
                 Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(m) => m,
                     Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => return quit_turn(handler, &mut wants),
                 },
                 None => match rx.recv() {
                     Ok(m) => m,
-                    Err(_) => return,
+                    Err(_) => return quit_turn(handler, &mut wants),
                 },
             }
         };
         let msg = as_handled(msg);
         // While its latch is on its way back, input waits for it.
         if returning
-            && match &msg {
-                // These records wait with the input they describe. Frame
-                // grants and renderer notifications continue through the latch.
-                ToUi::Record(_, input_log::Line::Event(event)) => !matches!(event, input_log::Event::Told(Said::Lost)),
-                ToUi::Record(
-                    _,
-                    input_log::Line::Observed(input_log::Observation::Seen(_) | input_log::Observation::Mail(..)),
-                )
-                | ToUi::Input(..)
-                | ToUi::Told(..)
-                | ToUi::Mail(..)
-                | ToUi::Render(FromRender::Wheel { .. }) => true,
-                _ => false,
-            }
+            && matches!(
+                &msg,
+                ToUi::RoutedInput(..)
+                    | ToUi::Told(..)
+                    | ToUi::Mail(..)
+                    | ToUi::MailEnded(..)
+                    | ToUi::Render(FromRender::Wheel { .. })
+            )
         {
             held_back.push_back(msg);
             continue;
         }
         match msg {
-            ToUi::Input(input, at, pulled, presented) => {
+            ToUi::RoutedInput(input, at, pulled, presented, event) => {
                 if let Some(l) = &link.latency {
                     l.lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -766,13 +853,32 @@ pub(crate) fn ui_loop(
                 {
                     // A drag: one move a frame, resampled, under the frame
                     // it came under.
-                    if let Some(first) = held.push(clock::nanos(at), x, y, presented) {
+                    let first = held.push(clock::nanos(at), x, y, presented);
+                    let _turn = held_work_turn(handler, &mut wants, first, !pulled.is_empty());
+                    let handler = handler.window();
+                    if let Some(event) = event {
+                        crate::field::record_event(input_log::StampedEvent {
+                            at,
+                            seen: presented,
+                            event,
+                        });
+                    }
+                    if let Some(first) = first {
                         send_move(handler, first);
                     }
                     handler.take_scroll(pulled);
                     // The move waits for a frame.
                     wants = true;
                     continue;
+                }
+                let _turn = start_ui_turn(handler, &mut wants);
+                let handler = handler.window();
+                if let Some(event) = event {
+                    crate::field::record_event(input_log::StampedEvent {
+                        at,
+                        seen: presented,
+                        event,
+                    });
                 }
                 // Anything else goes after the moves held before it, and
                 // after what the wheels before it scrolled.
@@ -801,13 +907,18 @@ pub(crate) fn ui_loop(
                 wants |= handler.input(input, &timeline.resolve(presented));
                 follow(handler, edge, &mut cursor, &mut ime);
             }
-            ToUi::Render(FromRender::Begin(token)) => {
+            ToUi::Frame(token, stamp) => {
+                let (_turn, at) = start_ui_turn(handler, &mut wants);
+                let handler = handler.window();
                 asked = false;
                 wants = false;
                 interval = token.interval;
                 let field = crate::field::enabled();
                 if field {
-                    crate::field::begin_frame(own.as_ref().map(|_| clock::instant_of(token.present_at)));
+                    if let Some(stamp) = stamp.or_else(|| own.as_ref().map(|_| at)) {
+                        crate::field::record(stamp, input_log::Line::Grant(clock::instant_of(token.present_at)));
+                    }
+                    crate::field::begin_frame();
                 }
                 if let Some(due) = held.sample(token.present_at) {
                     send_move(handler, due);
@@ -835,10 +946,17 @@ pub(crate) fn ui_loop(
             }
             ToUi::Render(FromRender::Wheel {
                 input,
+                at,
                 shown: under,
                 pulled,
+                event,
                 ..
             }) => {
+                let _turn = start_ui_turn(handler, &mut wants);
+                let handler = handler.window();
+                if let Some(event) = event {
+                    crate::field::record_event(input_log::StampedEvent { at, seen: under, event });
+                }
                 if let Some(last) = held.flush() {
                     wants |= send_move(handler, last);
                 }
@@ -853,8 +971,15 @@ pub(crate) fn ui_loop(
                 pulled,
                 gesture,
                 returning: back,
+                stamp,
             }) => {
-                if let Some(last) = held.flush() {
+                let last = held.flush();
+                let _turn = held_work_turn(handler, &mut wants, last, !pulled.is_empty());
+                if let Some(at) = stamp {
+                    crate::field::record(at, input_log::Line::Observed(input_log::Observation::Diverted));
+                }
+                let handler = handler.window();
+                if let Some(last) = last {
                     wants |= send_move(handler, last);
                 }
                 wants |= handler.take_scroll(pulled);
@@ -868,28 +993,46 @@ pub(crate) fn ui_loop(
             // with it, in its order.
             ToUi::Render(FromRender::Returned(gesture)) => {
                 if let Some(g) = gesture {
-                    handler.take_gesture(g);
+                    handler.window().take_gesture(g);
                 }
                 returning = false;
             }
             // Input comes through the render thread again, after all the
             // UI took straight: its gesture goes back with the route, and
             // the input that came since waits for it there (ADR-0033).
-            ToUi::Render(FromRender::Restored) => {
-                if let Some(last) = held.flush() {
+            ToUi::Render(FromRender::Restored(stamp)) => {
+                let last = held.flush();
+                let _turn = held_work_turn(handler, &mut wants, last, false);
+                if let Some(at) = stamp {
+                    crate::field::record(at, input_log::Line::Observed(input_log::Observation::Restored));
+                }
+                let handler = handler.window();
+                if let Some(last) = last {
                     wants |= send_move(handler, last);
                 }
                 link.tx.send(ToRender::Latch(handler.hand_gesture())).ok();
             }
             // Made input by [`as_handled`].
-            ToUi::Render(FromRender::Input { .. } | FromRender::Told { .. } | FromRender::Mail { .. }) => {}
+            ToUi::Render(
+                FromRender::Input { .. }
+                | FromRender::Told { .. }
+                | FromRender::Mail { .. }
+                | FromRender::Begin(_)
+                | FromRender::Grant(..),
+            ) => {}
+            #[cfg(test)]
+            ToUi::Input(..) => {}
             ToUi::Render(FromRender::Drawn(f)) => link.feedback = *f,
             // Frames entered the timeline: the handler's idle follows it
             // (hover, at each frame's vblank).
             ToUi::Render(FromRender::Presented) => link.presented.look(),
             ToUi::Render(FromRender::Spare(c)) => link.spare = Some(c),
-            ToUi::Render(FromRender::Lost) => {
-                handler.renderer_lost();
+            ToUi::Render(lost @ (FromRender::Lost | FromRender::LostAt(_))) => {
+                let _turn = start_ui_turn(handler, &mut wants);
+                if let FromRender::LostAt(at) = lost {
+                    crate::field::record(at, input_log::Line::Event(input_log::Event::Told(Said::Lost)));
+                }
+                handler.window().renderer_lost();
                 wants = true;
             }
             // The render thread gave up: the UI stays, the one owner of
@@ -919,7 +1062,12 @@ pub(crate) fn ui_loop(
             }
             // In order with the input around it: the moves held before it
             // go first, then what the compositor scrolled before it.
-            ToUi::Told(told, pulled) => {
+            ToUi::Told(told, pulled, record) => {
+                let (turn, _) = start_ui_turn(handler, &mut wants);
+                let handler = handler.window();
+                if let Some(record) = record {
+                    crate::field::record_event(record);
+                }
                 if let Some(last) = held.flush() {
                     wants |= send_move(handler, last);
                 }
@@ -958,11 +1106,19 @@ pub(crate) fn ui_loop(
                         wants = true;
                     }
                     Said::Settings(_) | Said::Paste { .. } => {}
-                    Said::Quit => return,
+                    Said::Quit => return turn,
                 }
             }
             // In order with the input around it, as told is.
-            ToUi::Mail(at, pulled) => {
+            ToUi::Mail(at, pulled, stamp) => {
+                let _turn = start_ui_turn(handler, &mut wants);
+                let handler = handler.window();
+                if let Some(stamp) = stamp {
+                    crate::field::record(
+                        stamp,
+                        input_log::Line::Observed(input_log::Observation::Mail(at.site, at.nth)),
+                    );
+                }
                 if let Some(last) = held.flush() {
                     wants |= send_move(handler, last);
                 }
@@ -970,13 +1126,33 @@ pub(crate) fn ui_loop(
                 wants |= handler.mail(at);
                 follow(handler, edge, &mut cursor, &mut ime);
             }
-            // Runs no handler: no input around it to keep order with.
-            ToUi::MailEnded(at) => wants |= handler.mail_ended(at),
+            ToUi::MailEnded(at, stamp) => {
+                let _turn = handler.mail_end_can_run(at).then(|| start_ui_turn(handler, &mut wants));
+                if let Some(stamp) = stamp {
+                    crate::field::record(
+                        stamp,
+                        input_log::Line::Observed(input_log::Observation::MailEnded(at.site, at.nth)),
+                    );
+                }
+                wants |= handler.window().mail_ended(at);
+            }
             ToUi::SlowInput(took) => crate::field::slow_input(took),
             ToUi::Record(at, line) => crate::field::record(at, line),
-            ToUi::Quit => return,
+            ToUi::RecordEvent(event) => crate::field::record_event(event),
+            ToUi::Quit => return quit_turn(handler, &mut wants),
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn ui_loop(
+    mut handler: &mut dyn WindowHandler,
+    rx: &Receiver<ToUi>,
+    link: &mut RenderLink,
+    platform: &dyn Fn(ToPlatform),
+    title: &str,
+) {
+    drop(run_turns(&mut handler, rx, link, platform, title));
 }
 
 /// Run the UI thread's own loop over `messages`, then quit, for `handler`:
@@ -1000,7 +1176,7 @@ pub(crate) fn run_ui_loop(handler: &mut dyn WindowHandler, messages: Vec<ToUi>) 
 }
 
 #[cfg(any(test, feature = "testing"))]
-pub(crate) fn measure_live_frames(handler: &mut dyn WindowHandler, frames: usize) -> Option<crate::heap::ThreadHeap> {
+pub(crate) fn measure_live_frames(handler: &mut dyn UiHandler, frames: usize) -> Option<crate::heap::ThreadHeap> {
     let (tx, render) = mpsc::channel();
     let mut link = RenderLink {
         tx,
@@ -1017,6 +1193,7 @@ pub(crate) fn measure_live_frames(handler: &mut dyn WindowHandler, frames: usize
                 scale: 1.0,
             },
             Pulled::default(),
+            None,
         ))
         .ok();
         for _ in 0..frames {
@@ -1026,10 +1203,10 @@ pub(crate) fn measure_live_frames(handler: &mut dyn WindowHandler, frames: usize
         tx.send(ToUi::Quit).ok();
         rx
     };
-    ui_loop(handler, &queued(160), &mut link, &|_| {}, "field probe");
+    drop(run_turns(handler, &queued(160), &mut link, &|_| {}, "field probe"));
     for _ in render.try_iter() {}
     let rx = queued(frames);
-    crate::heap::measure(|| ui_loop(handler, &rx, &mut link, &|_| {}, "field probe")).1
+    crate::heap::measure(|| drop(run_turns(handler, &rx, &mut link, &|_| {}, "field probe"))).1
 }
 
 /// The threads of an app, and what links them.
@@ -1099,7 +1276,6 @@ impl Threads {
         let sent = Instant::now();
         self.forwarding.send(|route| {
             if route.through {
-                let event = event.map(Box::new);
                 self.to_render
                     .send(ToRender::Input {
                         input,
@@ -1110,11 +1286,10 @@ impl Threads {
                     })
                     .ok();
             } else {
-                // Taken here: logged here.
-                if let Some(e) = &event {
-                    route.record(at, e, shown);
-                }
-                self.to_ui.send(ToUi::Input(input, at, Pulled::default(), shown)).ok();
+                let event = route.handoff(at, event, shown);
+                self.to_ui
+                    .send(ToUi::RoutedInput(input, at, Pulled::default(), shown, event))
+                    .ok();
             }
         });
     }
@@ -1143,7 +1318,7 @@ impl Threads {
                     told,
                     at,
                     shown,
-                    event: event.map(Box::new),
+                    event,
                     resize,
                 };
                 // A dead render thread cannot relay orderly shutdown.
@@ -1155,20 +1330,22 @@ impl Threads {
                     ..
                 })) = sent
                 {
-                    if let Some(event) = event {
-                        route.record(at, &event, shown);
-                    }
-                    self.to_ui.send(ToUi::Quit).ok();
+                    let record =
+                        route
+                            .handoff(at, event, shown)
+                            .map(|event| input_log::StampedEvent { at, seen: shown, event });
+                    self.to_ui.send(ToUi::Told(Said::Quit, Pulled::default(), record)).ok();
                 }
                 through
             } else {
-                if let Some(e) = &event {
-                    route.record(at, e, shown);
-                }
+                let record =
+                    route
+                        .handoff(at, event, shown)
+                        .map(|event| input_log::StampedEvent { at, seen: shown, event });
                 if let Some(own) = crate::compositor::thread::own_part(&told, resize) {
                     self.to_render.send(own).ok();
                 }
-                self.to_ui.send(ToUi::Told(told, Pulled::default())).ok();
+                self.to_ui.send(ToUi::Told(told, Pulled::default(), record)).ok();
                 false
             }
         })
@@ -1189,17 +1366,21 @@ impl Threads {
                         precise: wheel.precise,
                         phase: wheel.phase,
                         shown: wheel.shown,
-                        event: event.map(Box::new),
+                        event,
                     })
                     .ok();
             } else {
-                if let Some(e) = &event {
-                    route.record(wheel.at, e, wheel.shown);
-                }
+                let event = route.handoff(wheel.at, event, wheel.shown);
                 route.took_wheel(wheel.precise, wheel.phase);
                 let input = Input::diverted_wheel(wheel.point, wheel.delta, wheel.at, wheel.precise, wheel.phase);
                 self.to_ui
-                    .send(ToUi::Input(input, wheel.at, Pulled::default(), wheel.shown))
+                    .send(ToUi::RoutedInput(
+                        input,
+                        wheel.at,
+                        Pulled::default(),
+                        wheel.shown,
+                        event,
+                    ))
                     .ok();
             }
         });
@@ -1272,7 +1453,7 @@ fn spawn(
     pace: Pace,
     interval: Duration,
     title: String,
-    start: Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>,
+    start: UiStart,
     platform: Box<dyn Fn(ToPlatform) + Send>,
     diagnostics: Diagnostics,
 ) -> std::io::Result<Threads> {
@@ -1374,26 +1555,25 @@ fn spawn(
             let _exit = field_sender.as_ref().map(crate::field::Sender::track_thread_exit);
             note(&noted, "ui", priority::set_current(ThreadType::Ui));
             crate::field::enter_ui(field_sender);
+            crate::mailbox::order_sender_ends();
             crate::mailbox::wake_with(Arc::new(move |at, rung| {
-                // A last sender's going is no value: straight to the UI,
-                // unlogged (Codex K4g r3 h3 1).
-                if rung == crate::mailbox::Rung::Ended {
-                    mail.send(ToUi::MailEnded(at)).ok();
-                    return;
-                }
                 mail_route.send(|route| {
                     if route.through {
-                        mail_render.send(ToRender::Mail(at)).ok();
+                        mail_render.send(ToRender::Mail(at, rung)).ok();
                     } else {
-                        // Taken here: logged here.
-                        route.observe(input_log::Observation::Mail(at.site, at.nth));
-                        mail.send(ToUi::Mail(at, Pulled::default())).ok();
+                        let stamp = route.handoff_mail(at, rung);
+                        let message = match rung {
+                            crate::mailbox::Rung::Sent => ToUi::Mail(at, Pulled::default(), stamp),
+                            crate::mailbox::Rung::Ended => ToUi::MailEnded(at, stamp),
+                        };
+                        mail.send(message).ok();
                     }
                 });
             }));
-            let mut handler = start();
-            ui_loop(handler.as_mut(), &ui_rx, &mut link, platform.as_ref(), &title);
+            let mut handler = start.start();
+            let _close_turn = run_turns(handler.as_mut(), &ui_rx, &mut link, platform.as_ref(), &title);
             render_quit.send(ToRender::Quit).ok();
+            drop(handler);
         })?;
     let (field, ui) = match field {
         Some(session) => (Some((session, ui_thread)), None),
@@ -1483,11 +1663,11 @@ fn measure_steady_resize_overhead() {
             const SAMPLES: u32 = 10_000;
             let sync = resize::Sync::new();
             let sample = |run: &mut dyn FnMut()| {
-                let start = clock::current_time();
+                let start = Instant::now();
                 for _ in 0..SAMPLES {
                     run();
                 }
-                clock::current_time().saturating_sub(start).as_secs_f64() / f64::from(SAMPLES)
+                start.elapsed().as_secs_f64() / f64::from(SAMPLES)
             };
             let locked = sample(&mut || {
                 std::hint::black_box(sync.surface_available_locked());
@@ -1538,7 +1718,7 @@ impl NativeKeyPairs {
 
 struct Platform {
     title: String,
-    start: Option<Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>>,
+    start: Option<UiStart>,
     state: Option<WindowState>,
     /// The pointer and the modifiers, which input is routed with.
     router: Router,
@@ -1581,7 +1761,11 @@ struct Platform {
 /// owns it. Ends the process when the window closes; [`run_until_closed`]
 /// returns instead.
 pub fn run(title: &str, start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static) -> ! {
-    run_field(title, start, crate::field::FieldConfig::configured(None))
+    run_field(
+        title,
+        UiStart::Custom(Box::new(start)),
+        crate::field::FieldConfig::configured(None),
+    )
 }
 
 /// [`run`], returning once the window has closed: the UI thread has ended
@@ -1598,14 +1782,14 @@ pub fn run_until_closed(
     title: &str,
     start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
 ) -> Result<(), String> {
-    run_field_until_closed(title, start, crate::field::FieldConfig::configured(None))
+    run_field_until_closed(
+        title,
+        UiStart::Custom(Box::new(start)),
+        crate::field::FieldConfig::configured(None),
+    )
 }
 
-pub(crate) fn run_field(
-    title: &str,
-    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
-    field: Option<crate::field::FieldConfig>,
-) -> ! {
+pub(crate) fn run_field(title: &str, start: UiStart, field: Option<crate::field::FieldConfig>) -> ! {
     match run_field_until_closed(title, start, field) {
         Ok(()) => std::process::exit(0),
         Err(e) => {
@@ -1617,7 +1801,7 @@ pub(crate) fn run_field(
 
 pub(crate) fn run_field_until_closed(
     title: &str,
-    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+    start: UiStart,
     field: Option<crate::field::FieldConfig>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
@@ -1625,7 +1809,7 @@ pub(crate) fn run_field_until_closed(
         .map_err(|e| format!("failed to create event loop: {e}"))?;
     let mut platform = Platform {
         title: title.to_owned(),
-        start: Some(Box::new(start)),
+        start: Some(start),
         state: None,
         router: Router::default(),
         key_pairs: NativeKeyPairs::default(),
@@ -2100,7 +2284,7 @@ impl Platform {
     /// size until the UI commits one laid out at the new size and scale,
     /// which the UI takes in order with the input around it.
     fn resized(&mut self, reported: Option<(u32, u32)>) {
-        let at = clock::instant_of(clock::current_nanos());
+        let at = Instant::now();
         let scale = self.scale();
         let Some(s) = &mut self.state else { return };
         let size = reported.unwrap_or_else(|| {
@@ -2130,29 +2314,29 @@ impl Platform {
             let expected_cleanup = Duration::ZERO;
             let request = sync.arm(deadline, expected_cleanup);
             #[cfg(all(target_os = "macos", feature = "testing"))]
-            let before_flags = clock::current_time();
+            let before_flags = Instant::now();
             s.resize_transaction(true);
             #[cfg(all(target_os = "macos", feature = "testing"))]
-            let enable = clock::current_time().saturating_sub(before_flags);
+            let enable = before_flags.elapsed();
             if !s.threads.told_resizing(told, at, shown, self.recording, Some(request)) {
                 sync.decline();
             }
             #[cfg(all(target_os = "macos", feature = "testing"))]
-            let before_wait = clock::current_time();
+            let before_wait = clock::start().elapsed();
             #[cfg(target_os = "macos")]
             let mut present = Duration::ZERO;
             let result = sync.wait_with(request, expected_present, &mut |drawn| {
                 #[cfg(target_os = "macos")]
-                let start = clock::current_time();
+                let start = Instant::now();
                 let size = drawn.present(true);
                 #[cfg(target_os = "macos")]
                 {
-                    present = clock::current_time().saturating_sub(start);
+                    present = start.elapsed();
                 }
                 size
             });
             #[cfg(target_os = "macos")]
-            let after_wait = clock::current_time();
+            let after_wait = clock::start().elapsed();
             s.resize_transaction(false);
             sync.finish(request);
             let presented = result.presented();
@@ -2166,7 +2350,7 @@ impl Platform {
             }
             s.threads.to_render.send(ToRender::Wake).ok();
             #[cfg(target_os = "macos")]
-            let after_cleanup = clock::current_time();
+            let after_cleanup = clock::start().elapsed();
             #[cfg(target_os = "macos")]
             {
                 s.resize_cleanup_times.rotate_left(1);
@@ -2370,7 +2554,7 @@ impl ApplicationHandler<UserEvent> for Platform {
             live_resize_check: std::env::args_os().any(|arg| arg == "--resize-check").then(|| {
                 #[cfg(target_os = "macos")]
                 measure_steady_resize_overhead();
-                let now = clock::instant_of(clock::current_nanos());
+                let now = Instant::now();
                 LiveResizeCheck {
                     sent: 0,
                     observed: 0,
@@ -2391,7 +2575,7 @@ impl ApplicationHandler<UserEvent> for Platform {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(s) = &mut self.state else { return };
         let Some(check) = &mut s.live_resize_check else { return };
-        let now = clock::instant_of(clock::current_nanos());
+        let now = Instant::now();
         if now < check.next {
             event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
             return;
@@ -2556,10 +2740,10 @@ impl ApplicationHandler<UserEvent> for Platform {
                     && let Some(sync) = &s.resize
                 {
                     #[cfg(target_os = "macos")]
-                    let start = clock::current_time();
+                    let start = Instant::now();
                     if sync.present_late().is_some() {
                         #[cfg(target_os = "macos")]
-                        s.note_resize_present(clock::current_time().saturating_sub(start));
+                        s.note_resize_present(start.elapsed());
                         s.threads.to_render.send(ToRender::Wake).ok();
                     }
                 }
@@ -2638,11 +2822,11 @@ impl Offscreen {
         scale: f32,
         interval: Duration,
     ) -> Result<Self, String> {
-        Self::start_field(start, size, scale, interval, None)
+        Self::start_field(UiStart::Custom(Box::new(start)), size, scale, interval, None)
     }
 
     pub(crate) fn start_field(
-        start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+        start: UiStart,
         size: (u32, u32),
         scale: f32,
         interval: Duration,
@@ -2674,7 +2858,7 @@ impl Offscreen {
             Pace::Ticker(interval),
             interval,
             "offscreen".to_owned(),
-            Box::new(start),
+            start,
             Box::new(|_| {}),
             Diagnostics {
                 log: Some(Arc::clone(&log)),
@@ -2926,7 +3110,7 @@ impl ResizeScript {
             Pace::Surface { callbacks: None },
             interval,
             "scripted resize".to_owned(),
-            start,
+            UiStart::Custom(start),
             Box::new(|_| {}),
             Diagnostics {
                 resize: Some(Arc::clone(&sync)),
@@ -2934,7 +3118,7 @@ impl ResizeScript {
             },
         )
         .map_err(|e| e.to_string())?;
-        let at = clock::instant_of(clock::current_nanos());
+        let at = Instant::now();
         threads.told(Said::Resized { size, scale }, at, Seen::BeforeFirst, false);
         Ok(Self {
             threads,
@@ -2944,14 +3128,16 @@ impl ResizeScript {
     }
 
     pub(crate) fn resize(&self, size: (u32, u32), scale: f32, wait: bool) -> Option<(u32, u32)> {
-        let at = clock::instant_of(clock::current_nanos());
+        let at = Instant::now();
         let shown = self.threads.presented.seen_at(clock::nanos(at));
         if !wait {
             self.threads.told(Said::Resized { size, scale }, at, shown, false);
             return None;
         }
         let request = self.sync.arm(
-            clock::current_time().saturating_add(resize::bound(Some(self.interval))),
+            clock::start()
+                .elapsed()
+                .saturating_add(resize::bound(Some(self.interval))),
             Duration::ZERO,
         );
         if !self
@@ -2982,7 +3168,7 @@ impl ResizeScript {
     }
 
     pub(crate) fn wheel(&self, point: (f32, f32), delta: (f32, f32), phase: crate::compositor::WheelPhase) {
-        let at = clock::instant_of(clock::current_nanos());
+        let at = Instant::now();
         let shown = self.threads.presented.seen_at(clock::nanos(at));
         self.threads.wheel(
             Wheel {
@@ -3156,7 +3342,9 @@ mod tests {
         thread.divert();
         threads.input(up.clone(), at, Seen::Frame(5), Some(input_log::Event::Primary(false)));
         assert!(
-            ui_rx.try_iter().any(|m| matches!(m, ToUi::Input(i, ..) if i == up)),
+            ui_rx
+                .try_iter()
+                .any(|m| matches!(m, ToUi::RoutedInput(i, ..) if i == up)),
             "the release went straight to the UI"
         );
         let until = Instant::now() + Duration::from_secs(5);
@@ -3218,6 +3406,7 @@ mod tests {
                 sent: now,
                 shown: shown(1),
                 pulled: pulled(take),
+                event: None,
             })
         };
         for msg in [
@@ -3228,6 +3417,7 @@ mod tests {
                 pulled: pulled(4),
                 gesture: None,
                 returning: false,
+                stamp: None,
             }),
             ToUi::Input(Input::MouseUp { x: 30.0, y: 10.0 }, now, pulled(5), shown(1)),
             ToUi::Quit,
@@ -3275,6 +3465,7 @@ mod tests {
                 pulled: pulled(1),
                 gesture: None,
                 returning: true,
+                stamp: None,
             }),
             ToUi::Input(Input::MouseDown { x: 1.0, y: 1.0 }, now, pulled(2), shown(1)),
             ToUi::Render(FromRender::Lost),
@@ -3725,6 +3916,147 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct TurnCounter {
+        frames: usize,
+        moves: usize,
+    }
+
+    impl super::WindowHandler for TurnCounter {
+        fn frame(&mut self, _: &mut dyn super::Compose, _: super::MainFrame, _: (u32, u32), _: f32) {
+            self.frames = self.frames.saturating_add(1);
+        }
+        fn take_scroll(&mut self, _: crate::compositor::Pulled) -> bool {
+            false
+        }
+        fn take_gesture(&mut self, _: crate::compositor::HandedGesture) {}
+        fn input(&mut self, input: super::Input, _: &super::Shown) -> bool {
+            self.moves = self
+                .moves
+                .saturating_add(usize::from(matches!(input, super::Input::PointerMoved { .. })));
+            false
+        }
+        fn cursor(&self) -> super::Cursor {
+            super::Cursor::Default
+        }
+        fn ime_target(&mut self) -> Option<super::ImeTarget> {
+            None
+        }
+        fn access_update(&mut self, _: f32, _: &str) -> accesskit::TreeUpdate {
+            accesskit::TreeUpdate {
+                nodes: Vec::new(),
+                tree: None,
+                tree_id: accesskit::TreeId::ROOT,
+                focus: accesskit::NodeId(0),
+            }
+        }
+        fn access_reset(&mut self) {}
+        fn idle(&mut self, _: &mut dyn super::Compose) -> super::Wake {
+            super::Wake {
+                redraw: false,
+                animating: false,
+                next_timer: None,
+            }
+        }
+        fn focused(&mut self) -> bool {
+            false
+        }
+        fn renderer_lost(&mut self) {}
+        fn chrome(&mut self, _: super::Chrome) -> bool {
+            false
+        }
+        fn window_actions(&mut self) -> Vec<super::WindowAction> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn recording_steady_hover_and_drag_turns_allocates_nothing() {
+        use super::{FromRender, Input, MainFrame, Pulled, RenderLink, ToUi, input_log};
+        use crate::field::{FieldConfig, Session};
+        use std::sync::mpsc;
+        use std::time::Instant;
+
+        const FRAMES: usize = 120;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("field-turn-allocations-{}", std::process::id()));
+        let config = FieldConfig::new(&dir, crate::field::app!());
+        let header = input_log::Header {
+            platform: input_log::Platform::Other,
+            size: (100, 100),
+            scale: 1.0,
+            source: String::new(),
+        };
+        let session = Session::start(config, &header).expect("field recorder");
+        crate::field::enter_ui(Some(session.sender.clone()));
+        assert!(crate::field::enabled());
+        let at = Instant::now();
+        let (render, _render_rx) = mpsc::channel();
+        let mut link = RenderLink {
+            tx: render,
+            feedback: super::Feedback::default(),
+            presented: kept(&[1]),
+            spare: None,
+            latency: None,
+        };
+        let routed = |input, event| ToUi::RoutedInput(input, at, Pulled::default(), shown(1), Some(event));
+        let queued = |frames, motion, drag| {
+            let (sender, receiver) = mpsc::channel();
+            if drag {
+                sender
+                    .send(routed(
+                        Input::MouseDown { x: 10.0, y: 10.0 },
+                        input_log::Event::Primary(true),
+                    ))
+                    .ok();
+            }
+            for _ in 0..frames {
+                if motion {
+                    sender
+                        .send(routed(
+                            Input::PointerMoved { x: 20.0, y: 10.0 },
+                            input_log::Event::Moved(20.0, 10.0),
+                        ))
+                        .ok();
+                }
+                sender
+                    .send(ToUi::Render(FromRender::Grant(
+                        MainFrame::at(crate::clock::nanos(at)),
+                        at,
+                    )))
+                    .ok();
+            }
+            sender.send(ToUi::Quit).ok();
+            receiver
+        };
+        for (case, motion, drag) in [("steady", false, false), ("hover", true, false), ("drag", true, true)] {
+            super::ui_loop(
+                &mut TurnCounter::default(),
+                &queued(1, motion, drag),
+                &mut link,
+                &|_| {},
+                "warm field turns",
+            );
+            let receiver = queued(FRAMES, motion, drag);
+            let mut counter = TurnCounter::default();
+            let ((), allocations) = crate::heap::allocations(|| {
+                super::ui_loop(&mut counter, &receiver, &mut link, &|_| {}, "field turns");
+            });
+            assert_eq!(counter.frames, FRAMES, "{case}");
+            assert_eq!(counter.moves, FRAMES * usize::from(motion), "{case}");
+            assert_eq!(allocations, 0, "{case}");
+            println!("{case}: {FRAMES} frames, {allocations} UI allocations");
+        }
+        session.finish();
+        std::fs::remove_dir_all(dir).expect("fixture directory");
+        println!(
+            "ToUi={} FromRender={}",
+            std::mem::size_of::<ToUi>(),
+            std::mem::size_of::<FromRender>()
+        );
+    }
+
     #[test]
     fn held_moves_keep_the_frame_they_came_under_and_go_before_what_follows() {
         use std::sync::mpsc;
@@ -3800,9 +4132,11 @@ mod tests {
                     dy: 40.0,
                     target: None,
                 },
+                at: now,
                 sent: now,
                 shown: shown(2),
                 pulled: none(),
+                event: None,
             }),
             ToUi::Quit,
         ] {
@@ -3936,6 +4270,7 @@ mod tests {
                     scale: 1.0,
                 },
                 crate::compositor::Pulled::default(),
+                None,
             ),
             ToUi::Render(FromRender::Drawn(Box::new(super::Feedback {
                 drawn,

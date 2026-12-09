@@ -71,7 +71,7 @@ pub(crate) enum ToRender {
         precise: bool,
         phase: super::WheelPhase,
         shown: Seen,
-        event: Option<Box<input_log::Event>>,
+        event: Option<input_log::Event>,
     },
     /// Input for the UI (every input but the wheel goes through here, an
     /// assistive technology's action too, ADR-0033), stamped `at` with the
@@ -85,7 +85,7 @@ pub(crate) enum ToRender {
         at: Instant,
         sent: Instant,
         shown: Seen,
-        event: Option<Box<input_log::Event>>,
+        event: Option<input_log::Event>,
     },
     /// What the platform told the UI of its window (resized, focused,
     /// shown, its decorations, a screen reader, closing), in one order with
@@ -96,7 +96,7 @@ pub(crate) enum ToRender {
         told: input_log::Told,
         at: Instant,
         shown: Seen,
-        event: Option<Box<input_log::Event>>,
+        event: Option<input_log::Event>,
         resize: Option<resize::Request>,
     },
     /// The window is this many physical pixels now: its surface is
@@ -146,7 +146,7 @@ pub(crate) enum ToRender {
     /// Another thread sent a value to the mailbox at this address: handed
     /// on to the UI as input is, logged here, so the UI takes it in order
     /// with the input and a replay where the log has it (ADR-0033).
-    Mail(crate::mailbox::Address),
+    Mail(crate::mailbox::Address, crate::mailbox::Rung),
     /// Fault injection (tests, the stress check): lose the GPU device as a
     /// driver reset would, or panic as a bug in the render thread would.
     LoseDevice,
@@ -195,12 +195,15 @@ pub(crate) enum PanicStage {
 /// What the render thread tells the UI thread.
 pub(crate) enum FromRender {
     Begin(MainFrame),
+    /// A recorded grant, with the render thread's producer stamp.
+    Grant(MainFrame, Instant),
     /// A commit was drawn: what the renderer did and holds (boxed: the
     /// other messages are small).
     Drawn(Box<Feedback>),
     /// The render thread was made afresh and holds nothing: the next commit
     /// must carry everything.
     Lost,
+    LostAt(Instant),
     /// The render thread cannot go on, and why.
     Failed(String),
     /// A commit applied, emptied: the UI's next frame writes into it.
@@ -211,8 +214,10 @@ pub(crate) enum FromRender {
     /// the UI routes it from there, and may consume it.
     Wheel {
         input: Input,
+        at: Instant,
         sent: Instant,
         shown: Seen,
+        event: Option<input_log::Event>,
         /// What the compositor scrolled since the last hand-off: the UI
         /// takes it in first (ADR-0033).
         pulled: Pulled,
@@ -227,18 +232,22 @@ pub(crate) enum FromRender {
         sent: Instant,
         shown: Seen,
         pulled: Pulled,
+        event: Option<input_log::Event>,
     },
     /// What the platform told of its window ([`ToRender::Told`]), handed on
     /// as input is.
     Told {
         told: input_log::Told,
         pulled: Pulled,
+        record: Option<input_log::StampedEvent>,
     },
     /// A value for the mailbox at `at` ([`ToRender::Mail`]), handed on as
     /// input is.
     Mail {
         at: crate::mailbox::Address,
+        rung: crate::mailbox::Rung,
         pulled: Pulled,
+        stamp: Option<Instant>,
     },
     /// Input stops going through the render thread ([`Forwarding`]): what
     /// the compositor scrolled and had not handed on (its gesture's
@@ -249,6 +258,7 @@ pub(crate) enum FromRender {
     Diverted {
         pulled: Pulled,
         gesture: Option<super::HandedGesture>,
+        stamp: Option<Instant>,
         /// The UI's own latch is on its way to the render thread (it was
         /// handed back as input came through, [`Self::Restored`]): it
         /// comes back ([`Self::Returned`]), and the UI holds its input
@@ -264,7 +274,7 @@ pub(crate) enum FromRender {
     /// sent straight before this: the UI hands its wheel gesture back
     /// ([`ToRender::Latch`]) and latches none it hands, so one side holds
     /// a gesture's latch at a time (ADR-0033).
-    Restored,
+    Restored(Option<Instant>),
     /// The timeline has frames the UI has not looked at: it reads them
     /// there ([`super::OnScreen::look`]). Sent once until it looks, so a
     /// stalled UI holds one message and no frame.
@@ -377,10 +387,10 @@ impl Forwarding {
     /// Input goes through the render thread again; `tell` runs under the
     /// lock, after everything sent straight. Whether a wheel went to the
     /// UI while diverted ([`input_log::Route::took_wheel`]).
-    fn restore(&self, tell: impl FnOnce()) -> bool {
+    fn restore(&self, tell: impl FnOnce(Option<Instant>)) -> bool {
         let mut route = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if !route.through {
-            tell();
+            tell(route.field().then(Instant::now));
         }
         route.restore()
     }
@@ -785,7 +795,7 @@ impl RenderThread {
             return None;
         }
         let resize = self.resize.as_ref()?;
-        (self.resize_to.is_none() && !self.layout_matches() && clock::current_time() < resize.deadline)
+        (self.resize_to.is_none() && !self.layout_matches() && clock::start().elapsed() < resize.deadline)
             .then(|| clock::start().checked_add(resize.deadline))
             .flatten()
     }
@@ -821,7 +831,9 @@ impl RenderThread {
             return;
         }
         let resize = self.resize.get_or_insert_with(|| ResizeEpisode {
-            deadline: clock::current_time().saturating_add(resize::bound(Some(self.timing.vsync.interval()))),
+            deadline: clock::start()
+                .elapsed()
+                .saturating_add(resize::bound(Some(self.timing.vsync.interval()))),
             request: None,
             fell_back: false,
             grant: None,
@@ -865,7 +877,7 @@ impl RenderThread {
 
     /// Take in what comes until `until`: `false` when told to quit.
     fn wait_until(&mut self, until: Instant) -> bool {
-        while clock::instant_of(clock::current_nanos()) < until {
+        while Instant::now() < until {
             match self.next(Some(until)) {
                 Ok(msg) => {
                     if !self.handle(msg) {
@@ -888,7 +900,7 @@ impl RenderThread {
         let Some(f) = self.forwarding.clone() else { return };
         // What it held is settled to now, the time the log's `diverted`
         // has, so a replay settles it to the same.
-        let now = clock::current_nanos();
+        let now = clock::nanos(Instant::now());
         f.divert(clock::instant_of(now), |route| {
             // Fault injection: a panic as it begins to divert, under the
             // switch's lock, nothing handed on yet.
@@ -912,13 +924,12 @@ impl RenderThread {
             // wheel it takes meanwhile is routed with no latch.
             let returning = self.awaiting_latch;
             self.latch_out |= returning;
-            if !pulled.is_empty() || gesture.is_some() || returning {
-                (self.to_ui)(FromRender::Diverted {
-                    pulled,
-                    gesture,
-                    returning,
-                });
-            }
+            (self.to_ui)(FromRender::Diverted {
+                pulled,
+                gesture,
+                returning,
+                stamp: route.field().then(|| clock::instant_of(now)),
+            });
             // Each taken here is logged here, as it is handed on: what
             // waited and went back on the queue as the latch came
             // (the oldest), then what still waits for it, then the
@@ -930,7 +941,7 @@ impl RenderThread {
                 std::mem::take(&mut self.deferred).into_iter().partition(|m| {
                     matches!(
                         m,
-                        ToRender::Input { .. } | ToRender::Wheel { .. } | ToRender::Told { .. } | ToRender::Mail(_)
+                        ToRender::Input { .. } | ToRender::Wheel { .. } | ToRender::Told { .. } | ToRender::Mail(..)
                     )
                 });
             self.deferred = kept;
@@ -948,15 +959,14 @@ impl RenderThread {
                         shown,
                         event,
                     } => {
-                        if let Some(e) = &event {
-                            route.record(at, e, shown);
-                        }
+                        let event = route.handoff(at, event, shown);
                         (self.to_ui)(FromRender::Input {
                             input,
                             at,
                             sent,
                             shown,
                             pulled: Pulled::default(),
+                            event,
                         });
                     }
                     // The UI scrolls it, in order with the rest.
@@ -970,9 +980,7 @@ impl RenderThread {
                         shown,
                         event,
                     } => {
-                        if let Some(e) = &event {
-                            route.record(at, e, shown);
-                        }
+                        let event = route.handoff(at, event, shown);
                         route.took_wheel(precise, phase);
                         (self.to_ui)(FromRender::Input {
                             input: Input::diverted_wheel(point, delta, at, precise, phase),
@@ -980,6 +988,7 @@ impl RenderThread {
                             sent,
                             shown,
                             pulled: Pulled::default(),
+                            event,
                         });
                     }
                     // The UI's part handed on in order; the thread's own
@@ -991,22 +1000,26 @@ impl RenderThread {
                         event,
                         resize,
                     } => {
-                        if let Some(e) = &event {
-                            route.record(at, e, shown);
-                        }
+                        let record = route.handoff(at, event, shown).map(|event| input_log::StampedEvent {
+                            at,
+                            seen: shown,
+                            event,
+                        });
                         if let Some(own) = own_part(&told, resize) {
                             self.deferred.push_back(own);
                         }
                         (self.to_ui)(FromRender::Told {
                             told,
                             pulled: Pulled::default(),
+                            record,
                         });
                     }
-                    ToRender::Mail(at) => {
-                        route.observe(input_log::Observation::Mail(at.site, at.nth));
+                    ToRender::Mail(at, rung) => {
                         (self.to_ui)(FromRender::Mail {
                             at,
+                            rung,
                             pulled: Pulled::default(),
+                            stamp: route.handoff_mail(at, rung),
                         });
                     }
                     // The UI's latch, on its way here as it diverts: back
@@ -1038,7 +1051,7 @@ impl RenderThread {
         let Some(f) = self.forwarding.clone() else { return };
         // A wheel the UI took meanwhile stops a fling handed on, as a new
         // gesture stops it in the compositor (ADR-0033, "Accepted motion").
-        if f.restore(|| (self.to_ui)(FromRender::Restored)) {
+        if f.restore(|stamp| (self.to_ui)(FromRender::Restored(stamp))) {
             self.compositor.stop_fling();
         }
         self.awaiting_latch = true;
@@ -1053,7 +1066,7 @@ impl RenderThread {
         let undrawn = self.gpu.lost() || !self.visible || self.occluded_until.is_some();
         if undrawn && self.compositor.gesture_moving() {
             // Logged with the time it settled to, which a replay settles to.
-            let now = clock::current_nanos();
+            let now = clock::nanos(Instant::now());
             self.compositor.settle_gesture(now);
             if let Some(f) = &self.forwarding {
                 f.send(|route| route.observe_at(clock::instant_of(now), input_log::Observation::Settled));
@@ -1061,12 +1074,9 @@ impl RenderThread {
         }
     }
 
-    /// Write `event`, taken at `at` and routed in `shown`, to the input
-    /// log being recorded.
-    fn record(&self, at: Instant, event: Option<Box<input_log::Event>>, shown: Seen) {
-        if let (Some(f), Some(e)) = (&self.forwarding, event) {
-            f.send(|route| route.record(at, &e, shown));
-        }
+    fn handoff(&self, at: Instant, event: Option<input_log::Event>, shown: Seen) -> Option<input_log::Event> {
+        let f = self.forwarding.as_ref()?;
+        f.send(|route| route.handoff(at, event, shown))
     }
 
     /// Write what it did now to the input log being recorded.
@@ -1126,7 +1136,15 @@ impl RenderThread {
         if diverted.is_err()
             && let Some(f) = &self.forwarding
         {
-            f.divert(Instant::now(), |_| {});
+            let at = Instant::now();
+            f.divert(at, |route| {
+                (self.to_ui)(FromRender::Diverted {
+                    pulled: Pulled::default(),
+                    gesture: None,
+                    returning: false,
+                    stamp: route.field().then_some(at),
+                })
+            });
         }
         (self.to_ui)(FromRender::Failed(why));
     }
@@ -1162,9 +1180,17 @@ impl RenderThread {
         // A main frame for the full commit.
         self.wants = true;
         if let Some(f) = &self.forwarding {
-            f.send(|route| route.renderer_lost());
+            f.send(|route| {
+                let message = if route.field() {
+                    FromRender::LostAt(Instant::now())
+                } else {
+                    FromRender::Lost
+                };
+                (self.to_ui)(message);
+            });
+        } else {
+            (self.to_ui)(FromRender::Lost);
         }
-        (self.to_ui)(FromRender::Lost);
     }
 
     /// Whether it has a device: a lost one is made again, the committed
@@ -1340,7 +1366,7 @@ impl RenderThread {
             if self
                 .resize
                 .as_ref()
-                .is_some_and(|resize| !resize.fell_back && clock::current_time() >= resize.deadline)
+                .is_some_and(|resize| !resize.fell_back && clock::start().elapsed() >= resize.deadline)
             {
                 break;
             }
@@ -1418,7 +1444,7 @@ impl RenderThread {
         if self.awaiting_latch
             && matches!(
                 msg,
-                ToRender::Input { .. } | ToRender::Wheel { .. } | ToRender::Told { .. } | ToRender::Mail(_)
+                ToRender::Input { .. } | ToRender::Wheel { .. } | ToRender::Told { .. } | ToRender::Mail(..)
             )
         {
             self.waiting.push_back(msg);
@@ -1514,7 +1540,7 @@ impl RenderThread {
                 event,
             } => {
                 self.settle_undrawn();
-                self.record(at, event, shown);
+                let event = self.handoff(at, event, shown);
                 let pulled = self.compositor.pull();
                 (self.to_ui)(FromRender::Input {
                     input,
@@ -1522,6 +1548,7 @@ impl RenderThread {
                     sent,
                     shown,
                     pulled,
+                    event,
                 });
             }
             ToRender::Wheel {
@@ -1534,7 +1561,6 @@ impl RenderThread {
                 shown,
                 event,
             } => {
-                self.record(at, event, shown);
                 let w = super::WheelInput {
                     point,
                     delta,
@@ -1546,12 +1572,15 @@ impl RenderThread {
                 match self.compositor.dispatch_wheel(w) {
                     super::Dispatched::Ui(input) => {
                         // Handed on as input is.
+                        let event = self.handoff(at, event, shown);
                         let pulled = self.compositor.pull();
                         (self.to_ui)(FromRender::Wheel {
                             input,
+                            at,
                             sent,
                             shown,
                             pulled,
+                            event,
                         });
                         return true;
                     }
@@ -1561,6 +1590,9 @@ impl RenderThread {
                         self.wants = true;
                     }
                     super::Dispatched::Nothing => {}
+                }
+                if let Some(f) = &self.forwarding {
+                    f.send(|route| route.render_event(at, event, shown));
                 }
             }
             // Its own part taken in, then handed on as input is, after
@@ -1573,7 +1605,9 @@ impl RenderThread {
                 resize,
             } => {
                 self.settle_undrawn();
-                self.record(at, event, shown);
+                let record =
+                    self.handoff(at, event, shown)
+                        .map(|event| input_log::StampedEvent { at, seen: shown, event });
                 match &told {
                     input_log::Told::Resized { size, scale } => self.begin_resize(*size, *scale, resize),
                     input_log::Told::Visible(v) => {
@@ -1582,15 +1616,27 @@ impl RenderThread {
                     _ => {}
                 }
                 let pulled = self.compositor.pull();
-                (self.to_ui)(FromRender::Told { told, pulled });
+                (self.to_ui)(FromRender::Told { told, pulled, record });
             }
             // Handed on as input is, after what the wheels taken before
             // it moved, and logged where it is taken.
-            ToRender::Mail(at) => {
-                self.settle_undrawn();
-                self.observe(input_log::Observation::Mail(at.site, at.nth));
-                let pulled = self.compositor.pull();
-                (self.to_ui)(FromRender::Mail { at, pulled });
+            ToRender::Mail(at, rung) => {
+                let pulled = if rung == crate::mailbox::Rung::Sent {
+                    self.settle_undrawn();
+                    self.compositor.pull()
+                } else {
+                    Pulled::default()
+                };
+                let stamp = self
+                    .forwarding
+                    .as_ref()
+                    .and_then(|f| f.send(|route| route.handoff_mail(at, rung)));
+                (self.to_ui)(FromRender::Mail {
+                    at,
+                    rung,
+                    pulled,
+                    stamp,
+                });
             }
             // Configured by the next frame, with only the last of those
             // that came meanwhile.
@@ -1699,7 +1745,7 @@ impl RenderThread {
                                 return None;
                             }
                             if self.resize_to.is_some() {
-                                return Some((clock::instant_of(clock::current_nanos()), None));
+                                return Some((Instant::now(), None));
                             }
                         }
                         Err(RecvTimeoutError::Timeout) => break,
@@ -1864,8 +1910,12 @@ impl RenderThread {
         self.granted = Some(Instant::now());
         match &self.forwarding {
             Some(f) => f.send(|route| {
-                route.grant(present);
-                (self.to_ui)(FromRender::Begin(token));
+                if route.field() {
+                    (self.to_ui)(FromRender::Grant(token, Instant::now()));
+                } else {
+                    route.grant(present);
+                    (self.to_ui)(FromRender::Begin(token));
+                }
             }),
             None => (self.to_ui)(FromRender::Begin(token)),
         }
@@ -1895,7 +1945,7 @@ impl RenderThread {
             .as_ref()
             .is_some_and(|resize| !resize.fell_back || reconfigured || self.layout_matches());
         let vsync = if resize_turn {
-            Some((clock::instant_of(clock::current_nanos()), None))
+            Some((Instant::now(), None))
         } else {
             self.wait_vsync()
         };
@@ -2236,7 +2286,8 @@ mod tests {
                         ..
                     } => format!("WheelAt {:?} {dx} {dy} {} {:?}", step.point, step.precise, step.phase),
                     FromRender::Input { input, .. } => format!("{input:?}"),
-                    other => format!("other {}", matches!(other, FromRender::Diverted { .. })),
+                    FromRender::Diverted { .. } => "diverted".to_owned(),
+                    _ => "other".to_owned(),
                 };
                 to_ui.lock().unwrap_or_else(PoisonError::into_inner).push(name);
             }),
@@ -2284,6 +2335,7 @@ mod tests {
         assert_eq!(
             *ui.lock().unwrap_or_else(PoisonError::into_inner),
             [
+                "diverted",
                 "MouseDown { x: 1.0, y: 2.0 }",
                 "WheelAt (1.0, 2.0) 0 3 true Changed",
                 "MouseUp { x: 1.0, y: 2.0 } straight"
@@ -2326,6 +2378,7 @@ mod tests {
         assert_eq!(
             *ui.lock().unwrap_or_else(PoisonError::into_inner),
             [
+                "diverted",
                 "MouseDown { x: 1.0, y: 2.0 }",
                 "WheelAt (1.0, 2.0) 0 4 false None",
                 "MouseUp { x: 1.0, y: 2.0 }"
@@ -2357,7 +2410,7 @@ mod tests {
                 let name = match m {
                     FromRender::Diverted { returning, .. } => format!("diverted returning {returning}"),
                     FromRender::Returned(_) => "returned".to_owned(),
-                    FromRender::Restored => "restored".to_owned(),
+                    FromRender::Restored(_) => "restored".to_owned(),
                     _ => "other".to_owned(),
                 };
                 to_ui.lock().unwrap_or_else(PoisonError::into_inner).push(name);
@@ -2383,7 +2436,13 @@ mod tests {
         assert!(through(), "restored once it is back");
         assert_eq!(
             *ui.lock().unwrap_or_else(PoisonError::into_inner),
-            ["restored", "diverted returning true", "returned", "restored"]
+            [
+                "diverted returning false",
+                "restored",
+                "diverted returning true",
+                "returned",
+                "restored",
+            ]
         );
     }
 

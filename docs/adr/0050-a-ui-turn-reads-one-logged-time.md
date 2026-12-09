@@ -1,7 +1,8 @@
 # ADR-0050: A UI turn reads one logged time
 
-Status: proposed 2026-12-09 (architect, REPLAY-DOCS design step, D289). Not yet built. A perf-DX consult is pending on
-the two hot-path additions in §7. Amends ADR-0040: its boundary table gains a row, the session log goes to format
+Status: accepted 2026-12-09 (D289, REPLAY-TURN). The performance conditions are recorded in D303.
+Amended 2026-12-10 to cover route handoff, final-sender cleanup and shutdown.
+Amends ADR-0040: its boundary table gains a row, the session log goes to format
 version 4, and the clock rule in "How replay reproduces" changes. Amends ADR-0015: the UI thread's elapsed clock is
 one sample per turn. Design notes: [handoff-replay-docs, "Design step (architect)"](../m10/handoff-replay-docs.md).
 Reviews behind it: [Claude r1](../m10/review-replay-docs-r1-claude.md), [Codex r1](../m10/review-replay-docs-r1-codex.md).
@@ -28,9 +29,9 @@ code). Round 1 (setup timer) and round 2 (presentation hover) were two more inst
 **Every UI turn reads one elapsed time: the sample taken when the turn starts. The log records that sample before
 anything the turn does. Replay moves the UI's elapsed clock only to logged turn samples.**
 
-- A **turn** is one step of `window::ui_loop` that can run app code. That means app setup, an idle step that runs a
-  due timer or converges hover, and the handling of one message: input, told, mail, a wheel the compositor hands on,
-  or a main frame.
+- A **turn** is one step of `window::ui_loop` that can run app code. This includes app setup, an idle step that runs
+  a due timer or converges hover, message handling that can dispatch app work, and cleanup that can run app code
+  when a mailbox or window closes.
 - **Owner:** `gui::clock` owns the turn sample (`clock::Turn`, a guard). `window::ui_loop` and `app::run` take it,
   once per turn. `gui::field` writes the line. `compositor::replay` installs it.
 - The frame clock does not change. `FRAME_TIME` stays the grant's presentation time for a main frame. Between
@@ -47,15 +48,21 @@ anything the turn does. Replay moves the UI's elapsed clock only to logged turn 
      UI publishes. Clock reads on threads that run no turn (platform, render) are not pinned.
 2. **The line rides with its work.** A line whose work the UI does is carried inside the message that does it,
    not in a separate `ToUi::Record` sent before it. That covers an event routed to the UI, its `seen` line, a
-   wheel the compositor hands on, `obs mail`, a told event and a grant. The UI writes the line in the turn that
+   wheel the compositor hands on, `obs mail`, `obs mail-ended`, a route change (`diverted`, `restored`),
+   a told event and a grant. The UI writes the line in the turn that
    handles the message, after the turn line. The producer still stamps it with its own `Instant`, and the
    compositor's replay keeps using that stamp for routing, wheel and fling physics and drag resampling.
-   `ToUi::Record` stays only for lines the UI does no work for: drawn, committed, settled, diverted, restored,
+   `ToUi::Record` stays only for lines the UI does no work for: drawn, committed, settled,
    uncommitted, and a wheel the compositor kept.
 3. **The log, format version 4.** A turn writes `<T> obs turn` before its first line and before its first piece of
    app work. T uses the time format every line already uses. The rules for when a turn writes it:
    - Setup is turn 0. Its line is the first body line.
-   - A message turn always writes it, except for a drag move the UI holds for resampling, which runs no app code.
+   - A message writes it when it can run app code. A held drag sample or a route change opens a turn when it flushes
+     a held move or applies a nonempty scroll pull. A route change with neither still records the route decision.
+   - An end notice follows the mailbox's values through the same queue. When the notice releases a handler, dropping
+     its captures can run app code and requires a turn. A notice with values still held records the end and defers
+     the cleanup to the turn that delivers the last value. Replay uses the logged end notice. A quit turn keeps
+     its pin through the window handler's destruction.
    - An idle turn writes it only when it runs a timer or converges hover.
    - The `setup-ns` header line is gone. `obs hover <n|none>` stays, but only as the logged *decision*: which
      presentation the idle turn converged on, a read of the render thread's timeline. Its time comes from its turn.
@@ -111,18 +118,21 @@ anything the turn does. Replay moves the UI's elapsed clock only to logged turn 
   `after(10 ms)` fires at the next idle turn. This is the same rule `FRAME_TIME` already follows for a frame: one
   turn, one time.
 - Every message turn costs one more log line with telemetry on (§7).
-- The message enums the UI handles gain a small optional line batch. The protocol between render and UI changes
+- The message enums the UI handles carry typed recording data. The protocol between render and UI changes
   (ADR-0033's one queue keeps its order).
 
-## 7. Performance (consult performance-dx-lead before building)
+## 7. Performance (D303)
 
-- UI thread, every turn: one `Instant::now()` and one TLS write. Reads of `clock::current()` become a TLS read
-  instead of `Instant::now()`, which is cheaper. Off: no other cost.
+- UI thread, every turn: one `Instant::now()` and one TLS write. Reads of `clock::current()` use the pinned TLS sample.
+  Checking for due timers is unconditional. Recording checks for an installed sender before writing.
 - With telemetry on, one more line per message turn, about 20 bytes. Held drag moves are exempt, so hover moves at
   120 Hz add about 2.4 kB/s while moving. That is against ADR-0040's proposed budget of 2 MB per hour of typical use.
   Fallback, if perf-DX rejects the volume: put the sample on the turn's first line as a suffix (`<stamp>+<lag>`).
   The rule stays the same.
-- No allocation per steady frame: the line batch is an `Option` of a small inline array.
+- Typed message fields carry the producer stamp and recording data. On macOS arm64, `ToUi` and `FromRender` each
+  measure 280 bytes with recovery stamps, 16 bytes above the baseline and within D303's 32-byte growth limit.
+  The recording path allocates nothing per steady, hover or drag frame after warm-up, and a steady
+  idle second emits no lines. The [REPLAY-TURN handoff](../m10/handoff-replay-turn.md) records the measurements.
 
 ## 8. Verification
 

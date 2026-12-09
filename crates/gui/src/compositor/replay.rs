@@ -1366,11 +1366,7 @@ pub(crate) fn play(
 ) -> Result<std::collections::BTreeMap<u64, Shown>, String> {
     // Mail is delivered where the log took it, and nowhere else.
     let synthetic = field.is_some() && log.observed.is_empty();
-    let advance_clock = if field.is_some() && !synthetic {
-        clock::advance_recorded
-    } else {
-        clock::advance_to
-    };
+    let recorded_turns = field.is_some() && !synthetic;
     if !synthetic {
         s.mail_as_logged();
     } else {
@@ -1402,17 +1398,6 @@ pub(crate) fn play(
     };
     // The log draws its frames itself.
     let draws = log.observed.iter().any(|o| matches!(o.what, Observation::Drawn(..)));
-    // Field captures with a setup stamp also log idle UI hover turns.
-    let hover_as_logged = field.is_some()
-        && !synthetic
-        && log
-            .field
-            .as_ref()
-            .and_then(super::input_log::FieldFacts::setup_stamp)
-            .is_some();
-    if hover_as_logged {
-        s.hover_as_logged();
-    }
     let unpresented: crate::hash::Set<_> = log
         .observed
         .iter()
@@ -1455,7 +1440,11 @@ pub(crate) fn play(
             .and_then(|d| u64::try_from(d.as_nanos()).ok())
             .unwrap_or(u64::MAX)
     };
-    let advance = |s: &mut Scenario, seconds| s.advance_replay(Duration::from_nanos(nanos(seconds)), advance_clock);
+    let advance = |s: &mut Scenario, seconds| {
+        if !recorded_turns {
+            s.advance_replay(Duration::from_nanos(nanos(seconds)), clock::advance_to);
+        }
+    };
     let mut next_frame = 0;
     for (index, (line, line_at)) in lines(log).into_iter().enumerate() {
         if let Some(field) = &mut field {
@@ -1473,14 +1462,22 @@ pub(crate) fn play(
             }
         }
         match line {
+            Line::Observed(Observation::Turn) => {
+                // The first turn supplied the sample before setup ran.
+                if let Some(field) = &field
+                    && index != 0
+                {
+                    field.action();
+                    s.advance_replay(Duration::from_nanos(nanos(line_at)), clock::advance_turn);
+                }
+            }
             Line::Event(e) => {
                 if let Some(field) = &field
                     && !matches!(e.event, Event::Told(_))
                 {
                     field.input();
                 }
-                // The event stamp advances elapsed time. In field replay
-                // only a main frame grant supplies the next frame sample.
+                // The producer stamp is still used by motion and resampling.
                 let now = nanos(e.at);
                 advance(s, e.at);
                 if let Some(field) = &field
@@ -1602,6 +1599,9 @@ pub(crate) fn play(
                 }
             }
             Line::Observed(Observation::Diverted) => {
+                if let Some(field) = &field {
+                    field.action();
+                }
                 // As the live render thread diverted: its gesture settled
                 // into what it hands on, then that and its latch to the UI.
                 flush(s, &mut held);
@@ -1625,6 +1625,9 @@ pub(crate) fn play(
             // back, and the compositor latches it before the input after;
             // a fling handed on stops if a wheel reached the UI meanwhile.
             Line::Observed(Observation::Restored) => {
+                if let Some(field) = &field {
+                    field.action();
+                }
                 flush(s, &mut held);
                 #[cfg(test)]
                 let before = owners(s);
@@ -1676,6 +1679,12 @@ pub(crate) fn play(
                     s.mail_logged(at, Duration::from_secs(5));
                 }
             }
+            Line::Observed(Observation::MailEnded(site, nth)) => {
+                if let Some(field) = &field {
+                    field.action();
+                }
+                s.pipeline_mut().mail_ended(crate::mailbox::Address { site, nth });
+            }
             // Drawn live before the render thread had any commit: an empty
             // window, which input routed in it finds nothing in, as live
             // (the replay's own compositor already holds the app's first
@@ -1698,7 +1707,7 @@ pub(crate) fn play(
                 let h = s.parts().1;
                 h.draw_observed(present, !unpresented.contains(&n));
                 let shown = s.shown();
-                if !hover_as_logged {
+                if !recorded_turns {
                     s.pipeline_mut().converge(&shown);
                 }
                 frames.insert(n, shown);
@@ -1718,9 +1727,6 @@ pub(crate) fn play(
                 s.pipeline_mut().converge(&shown);
             }
             Line::Observed(Observation::Grant(present)) => {
-                // The UI's clock ran on to the grant, and the timers due by
-                // then ran first, as live (Codex r12 5a: one due between
-                // the last input and the grant went in the frame there).
                 advance(s, line_at);
                 if let Some(field) = &field {
                     field.action();

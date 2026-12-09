@@ -107,6 +107,8 @@ pub(crate) struct Sync {
     inner: Mutex<Slot>,
     changed: Condvar,
     status: AtomicU64,
+    #[cfg(test)]
+    now: fn() -> Duration,
 }
 
 impl Sync {
@@ -118,7 +120,25 @@ impl Sync {
             }),
             changed: Condvar::new(),
             status: AtomicU64::new(0),
+            #[cfg(test)]
+            now: || clock::start().elapsed(),
         }
+    }
+
+    #[cfg(test)]
+    fn scripted() -> Self {
+        clock::script_fresh(Duration::ZERO);
+        Self {
+            now: clock::current_time,
+            ..Self::new()
+        }
+    }
+
+    fn now(&self) -> Duration {
+        #[cfg(test)]
+        return (self.now)();
+        #[cfg(not(test))]
+        clock::start().elapsed()
     }
 
     fn lock(&self) -> MutexGuard<'_, Slot> {
@@ -170,9 +190,7 @@ impl Sync {
     /// or when this draw belongs to an obsolete request.
     pub(crate) fn publish(&self, request: Request, drawn: &mut Option<Drawn>) -> bool {
         let mut slot = self.lock();
-        if !matches!(slot.state, State::Waiting(waiting) if waiting == request)
-            || clock::current_time() >= request.deadline
-        {
+        if !matches!(slot.state, State::Waiting(waiting) if waiting == request) || self.now() >= request.deadline {
             return false;
         }
         let Some(drawn) = drawn.take() else { return false };
@@ -231,7 +249,7 @@ impl Sync {
             match &slot.state {
                 State::Ready(ready, _) if *ready == request => {
                     if let State::Ready(_, drawn) = std::mem::replace(&mut slot.state, State::Idle) {
-                        let remaining = request.deadline.saturating_sub(clock::current_time());
+                        let remaining = request.deadline.saturating_sub(self.now());
                         if remaining.is_zero() || expected_present > remaining {
                             #[cfg(any(target_os = "macos", windows, test, feature = "testing"))]
                             {
@@ -258,7 +276,7 @@ impl Sync {
                     return Wait::Unavailable;
                 }
                 State::Waiting(waiting) if *waiting == request => {
-                    let remaining = request.deadline.saturating_sub(clock::current_time());
+                    let remaining = request.deadline.saturating_sub(self.now());
                     if remaining.is_zero() {
                         slot.state = State::Idle;
                         return Wait::TimedOut;
@@ -328,8 +346,7 @@ mod tests {
 
     #[test]
     fn ready_drawable_that_cannot_fit_is_deferred() {
-        clock::script(Duration::ZERO);
-        let slot = Sync::new();
+        let slot = Sync::scripted();
         let request = slot.arm(Duration::from_millis(33), Duration::ZERO);
         clock::advance_to(Duration::from_millis(25));
         assert!(slot.publish(request, &mut Some(Drawn::Presented((96, 80)))));
@@ -345,8 +362,7 @@ mod tests {
 
     #[test]
     fn timeout_leaves_room_for_handler_cleanup() {
-        clock::script(Duration::ZERO);
-        let slot = Sync::new();
+        let slot = Sync::scripted();
         let request = slot.arm(Duration::from_millis(33), Duration::from_millis(2));
         clock::advance_to(Duration::from_millis(31));
         assert!(!slot.publish(request, &mut Some(Drawn::Presented((96, 80)))));
@@ -356,22 +372,20 @@ mod tests {
 
     #[test]
     fn cleanup_reserve_learns_a_late_timeout_wake() {
-        clock::script(Duration::ZERO);
-        let slot = Sync::new();
+        let slot = Sync::scripted();
         let request = slot.arm(Duration::from_millis(33), Duration::from_millis(2));
         clock::advance_to(Duration::from_millis(35));
         let result = slot.wait_with(request, Duration::ZERO, &mut |drawn| drawn.present(true));
-        let woke = clock::current_time();
+        let woke = slot.now();
         clock::advance_to(Duration::from_millis(36));
-        let sample = result.cleanup_sample(request, woke, clock::current_time());
+        let sample = result.cleanup_sample(request, woke, slot.now());
         let next = slot.arm(Duration::from_millis(69), sample.max(Duration::from_millis(2)));
         assert_eq!(next.deadline, Duration::from_millis(64));
     }
 
     #[test]
     fn expired_ready_drawable_is_declined() {
-        clock::script(Duration::ZERO);
-        let slot = Sync::new();
+        let slot = Sync::scripted();
         let request = slot.arm(Duration::from_millis(33), Duration::ZERO);
         assert!(slot.publish(request, &mut Some(Drawn::Presented((96, 80)))));
         clock::advance_to(Duration::from_millis(34));
@@ -388,10 +402,7 @@ mod tests {
         // reached its deadline by construction.
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             let slot = Sync::new();
-            let request = slot.arm(
-                clock::current_time().saturating_add(Duration::from_secs(60)),
-                Duration::ZERO,
-            );
+            let request = slot.arm(slot.now().saturating_add(Duration::from_secs(60)), Duration::ZERO);
             let mut handed = false;
             let mut shown = false;
             for point in order {
@@ -409,7 +420,7 @@ mod tests {
             assert_eq!(shown, order == [0, 1, 2], "{order:?}");
         }
         let slot = Sync::new();
-        let expired = slot.arm(clock::current_time(), Duration::ZERO);
+        let expired = slot.arm(slot.now(), Duration::ZERO);
         assert_eq!(slot.wait(expired), None);
     }
 }

@@ -351,9 +351,9 @@ fn current() -> Duration {
         .unwrap_or_else(|| crate::field::replay::origins().map_or_else(|| start().elapsed(), |origin| origin.time()))
 }
 
-pub(crate) struct ElapsedSample(Option<Duration>);
+pub(crate) struct Turn(Option<Duration>);
 
-impl Drop for ElapsedSample {
+impl Drop for Turn {
     fn drop(&mut self) {
         ELAPSED.with(|elapsed| {
             elapsed.set(Elapsed {
@@ -364,13 +364,15 @@ impl Drop for ElapsedSample {
     }
 }
 
-pub(crate) fn sample_elapsed(at: Instant) -> ElapsedSample {
-    let sampled = Some(at.saturating_duration_since(start()));
-    ELAPSED.with(|elapsed| {
-        let previous = elapsed.get();
-        elapsed.set(Elapsed { sampled, ..previous });
-        ElapsedSample(previous.sampled)
-    })
+impl Turn {
+    pub(crate) fn at(at: Instant) -> Self {
+        let sampled = Some(at.saturating_duration_since(start()));
+        ELAPSED.with(|elapsed| {
+            let previous = elapsed.get();
+            elapsed.set(Elapsed { sampled, ..previous });
+            Self(previous.sampled)
+        })
+    }
 }
 
 /// Whether a script drives the clock ([`script`]).
@@ -379,9 +381,8 @@ pub fn scripted() -> bool {
     ELAPSED.with(Cell::get).scripted.is_some() || crate::field::replay::origins().is_some()
 }
 
-/// The time on the clock now, exact: real time, or where a script set it.
-/// For what measures spans (a swipe's speed, a countdown's time left),
-/// which `f32` seconds quantize after days of uptime.
+/// The exact elapsed time. A live UI turn reads its start sample throughout
+/// the turn. A replay or Scenario reads the last sample it installed.
 #[must_use]
 pub fn current_time() -> Duration {
     current()
@@ -537,8 +538,9 @@ pub fn advance_to(to: Duration) -> bool {
 
 /// Replay the UI's elapsed time. Input refresh and timer turns still sample
 /// motion at the last main frame's time, as they do in a live window.
-pub(crate) fn advance_recorded(to: Duration) -> bool {
-    advance_with(to, set_elapsed)
+pub(crate) fn advance_turn(to: Duration) -> bool {
+    set_elapsed(to);
+    run_due_timers()
 }
 
 fn advance_with(to: Duration, set_time: fn(Duration)) -> bool {
@@ -669,6 +671,11 @@ pub fn run_due_timers() -> bool {
     }
     all.finish();
     ran
+}
+
+pub(crate) fn timers_due() -> bool {
+    let now = current();
+    TIMERS.with(|t| t.borrow().timers.iter().any(|timer| timer.due <= now && !timer.held()))
 }
 
 /// When the last timer due by `by` on the clock is due, if one is pending.
