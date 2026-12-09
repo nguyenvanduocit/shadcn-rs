@@ -24,6 +24,41 @@ use crate::reactive::Signal;
 use crate::window::Input;
 
 #[test]
+fn access_tree_mismatch_names_the_lowest_node() {
+    fn run() -> (Option<String>, Vec<NodeId>) {
+        let mut scenario = Scenario::measuring(|| div().role(Role::Group), 100, 100, 1.0).expect("a frame");
+        scenario.settle().expect("settled");
+        let frame = scenario.pipeline().frame();
+        let mut fixture = Accessibility::default();
+        let _ = fixture.update(frame, None, 1.0, "page", &mut crate::text::TextSystem::new());
+        let (_, entry) = fixture.kept.into_iter().next().expect("a kept node");
+        let mut left = Accessibility::default();
+        let mut right = Accessibility::default();
+        for i in crate::testing::drain_order_keys() {
+            for (tree, children) in [(&mut left, vec![]), (&mut right, vec![NodeId(100)])] {
+                tree.kept.insert(
+                    NodeId(u64::from(i)),
+                    Kept {
+                        inputs: entry.inputs.clone(),
+                        children,
+                        runs: Vec::new(),
+                        inline: None,
+                        told: Told::default(),
+                        stamp: 0,
+                    },
+                );
+            }
+        }
+        (left.differs_from(&right), left.kept.keys().copied().collect())
+    }
+    let [a, b] = crate::testing::DRAIN_HASH_SEEDS.map(|seed| crate::testing::with_hash_seed(seed, run));
+    assert_eq!(a.0.as_deref(), Some("node #0's children: [] against [#100]"));
+    assert_eq!(a.0, b.0);
+    // The retained tree still uses foldhash's per-instance seed.
+    assert_ne!(a.1, b.1);
+}
+
+#[test]
 fn frame_slot_modal_at_same_ordinal_hides_retained_layer() {
     let lower = Signal::new(true);
     let mut s = Scenario::measuring(

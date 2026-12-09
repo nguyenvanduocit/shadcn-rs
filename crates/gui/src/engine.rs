@@ -1476,11 +1476,35 @@ impl<T: ForkData> ForkClone for Vec<T> {
 /// Sealed (S7): only `gui` states how a value comes apart, for the
 /// containers a piece holds (`Vec`, `Option`, maps and sets, cells, pairs)
 /// and its own types.
+///
+/// A hash table in a piece uses [`crate::hash::Fixed`] so replay can
+/// reproduce its teardown. A standard map built with `RandomState` is
+/// rejected:
+///
+/// ```compile_fail,E0277
+/// gui::engine_local! {
+///     [Fresh] static M: std::cell::RefCell<std::collections::HashMap<u8, Box<u8>>> =
+///         Default::default();
+/// }
+/// ```
+///
+/// Caller-supplied hashers are rejected too:
+///
+/// ```compile_fail,E0277
+/// type AppHasher = std::hash::BuildHasherDefault<std::hash::DefaultHasher>;
+/// gui::engine_local! {
+///     [Fresh] static M: std::cell::RefCell<std::collections::HashMap<u8, u8, AppHasher>> =
+///         Default::default();
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be taken apart by an engine piece",
+    note = "for a map, use gui::hash::Map, BTreeMap or Vec (D280); for a hash set, use gui::hash::Set"
+)]
 pub trait Parts: parts_seal::Sealed + 'static {
     /// Its drop runs no app code (review r16, decision 4): the inert std
     /// types (`String`, `Box<str>`, the scalars, a `Weak`, a `Copy` cell)
-    /// and the containers of only those, with a hasher that has no drop
-    /// glue. A container of inert values goes whole, one box: dropping it
+    /// and the containers of only those. A container of inert values goes whole, one box: dropping it
     /// frees memory and nothing else, so it can fault only as a std drop
     /// would, and splitting it would cost a box per element for no
     /// guarantee. A function, not a constant, so that `Box<str>` can be
@@ -1613,16 +1637,15 @@ impl<A: Parts, B: Parts> Parts for (A, B) {
     }
 }
 
-impl<K: Parts, V: Parts, S: 'static> parts_seal::Sealed for std::collections::HashMap<K, V, S> {}
-impl<K: Parts, V: Parts, S: 'static> Parts for std::collections::HashMap<K, V, S> {
+impl<K: Parts, V: Parts> parts_seal::Sealed for crate::hash::Map<K, V> {}
+impl<K: Parts, V: Parts> Parts for crate::hash::Map<K, V> {
     fn inert() -> bool {
-        K::inert() && V::inert() && !std::mem::needs_drop::<S>()
+        K::inert() && V::inert()
     }
     /// Whole, one box, if inert. Else each key and value taken apart in
     /// turn, as a `Vec`'s elements (one destructor per box: Codex r15-5).
-    /// The map itself, emptied, goes last, whole: its hasher is a caller's
-    /// value too, and nothing is dropped here (Codex r15-1: a drop in the
-    /// drain ran before the switch's watch).
+    /// The emptied map goes last. Its fixed hasher makes the bucket order
+    /// reproducible on replay (D280).
     fn parts(mut self, out: &mut Vec<Box<dyn Any>>) {
         if Self::inert() {
             return whole(self, out);
@@ -1637,10 +1660,10 @@ impl<K: Parts, V: Parts, S: 'static> Parts for std::collections::HashMap<K, V, S
     }
 }
 
-impl<K: Parts, S: 'static> parts_seal::Sealed for std::collections::HashSet<K, S> {}
-impl<K: Parts, S: 'static> Parts for std::collections::HashSet<K, S> {
+impl<K: Parts> parts_seal::Sealed for crate::hash::Set<K> {}
+impl<K: Parts> Parts for crate::hash::Set<K> {
     fn inert() -> bool {
-        K::inert() && !std::mem::needs_drop::<S>()
+        K::inert()
     }
     /// As a map's: whole if inert; else each key, then the set, emptied,
     /// whole.
@@ -1714,28 +1737,6 @@ parts_whole!(
     crate::layer::LayerHandle,
     crate::mailbox::Address,
 );
-
-/// A map of values `gui` does not know (a caller's keys), taken apart one
-/// destructor per box: each key, then each value, on its own (ADR-0034,
-/// S9; Codex r15-5: a key and its value in one box would run the value's
-/// drop in the key's unwind, past the first fault).
-pub(crate) fn map_apart<K: 'static, V: 'static, S: 'static>(
-    mut map: std::collections::HashMap<K, V, S>,
-    out: &mut Vec<Box<dyn Any>>,
-) {
-    if std::mem::needs_drop::<(K, V)>() {
-        for (k, v) in map.drain() {
-            if std::mem::needs_drop::<K>() {
-                out.push(Box::new(k));
-            }
-            if std::mem::needs_drop::<V>() {
-                out.push(Box::new(v));
-            }
-        }
-    }
-    // The map, emptied, whole: its hasher is dropped under the catch too.
-    out.push(Box::new(map));
-}
 
 impl<T: ?Sized + 'static> parts_seal::Sealed for std::sync::Weak<T> {}
 impl<T: ?Sized + 'static> Parts for std::sync::Weak<T> {
@@ -1886,7 +1887,7 @@ impl Parts for crate::text::TextSystem {
 /// inside the caller's borrow (ADR-0034, S7).
 #[cfg(debug_assertions)]
 struct Overlay<K, V> {
-    map: foldhash::HashMap<K, Option<V>>,
+    map: crate::hash::Map<K, Option<V>>,
     displaced: Vec<V>,
 }
 
@@ -1894,7 +1895,7 @@ struct Overlay<K, V> {
 impl<K, V> Default for Overlay<K, V> {
     fn default() -> Self {
         Self {
-            map: foldhash::HashMap::default(),
+            map: crate::hash::Map::default(),
             displaced: Vec::new(),
         }
     }
@@ -1917,7 +1918,7 @@ impl<K, V> Default for Overlay<K, V> {
 /// let _ = gui::engine::ForkMap::<u64, u8>::default();
 /// let _ = gui::engine::ForkMap::<std::any::TypeId, u8>::default();
 /// ```
-pub trait ForkKey: Copy + Eq + std::hash::Hash + sealed::Sealed + 'static {}
+pub trait ForkKey: Copy + Ord + std::hash::Hash + sealed::Sealed + 'static {}
 
 // Their `sealed::Sealed` is data's ([`ForkData`]).
 macro_rules! fork_keys {
@@ -1956,7 +1957,7 @@ fork_keys!(
 /// `ForkSlab`'s shadow copies are, and Compose's state records made on a
 /// snapshot's first write.
 pub struct ForkMap<K: ForkKey, V: ForkValue> {
-    map: foldhash::HashMap<K, V>,
+    map: crate::hash::Map<K, V>,
     #[cfg(debug_assertions)]
     fork: Option<Overlay<K, V>>,
 }
@@ -1964,9 +1965,23 @@ pub struct ForkMap<K: ForkKey, V: ForkValue> {
 impl<K: ForkKey, V: ForkValue> Default for ForkMap<K, V> {
     fn default() -> Self {
         Self {
-            map: foldhash::HashMap::default(),
+            map: crate::hash::Map::default(),
             #[cfg(debug_assertions)]
             fork: None,
+        }
+    }
+}
+
+impl<K: ForkKey, V: ForkValue> Drop for ForkMap<K, V> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<V>() && self.map.len() > 1 {
+            let mut entries: Vec<_> = self.map.drain().collect();
+            entries.sort_unstable_by_key(|(key, _)| *key);
+            let mut drops = Gather::new();
+            for (_, value) in entries {
+                drops.run(|| drop(value));
+            }
+            drops.finish();
         }
     }
 }
@@ -1974,13 +1989,13 @@ impl<K: ForkKey, V: ForkValue> Default for ForkMap<K, V> {
 impl<K: ForkKey, V: ForkValue> ForkMap<K, V> {
     /// The running fork's writes, if one runs.
     #[cfg(debug_assertions)]
-    fn overlay(&self) -> Option<&foldhash::HashMap<K, Option<V>>> {
+    fn overlay(&self) -> Option<&crate::hash::Map<K, Option<V>>> {
         self.fork.as_ref().map(|o| &o.map)
     }
 
     #[cfg(not(debug_assertions))]
     #[expect(clippy::unused_self, reason = "the release half of a debug-only overlay")]
-    const fn overlay(&self) -> Option<&foldhash::HashMap<K, Option<V>>> {
+    const fn overlay(&self) -> Option<&crate::hash::Map<K, Option<V>>> {
         None
     }
 
@@ -2142,10 +2157,11 @@ impl<K: ForkKey, V: ForkValue> Logged for ForkMap<K, V> {
         if let Some(o) = self.fork.as_mut() {
             let Overlay { map, displaced } = std::mem::take(o);
             let mut made: Vec<Box<dyn Any>> = Vec::with_capacity(map.len().saturating_add(displaced.len()));
-            // Keys are `Copy` (ForkKey): no drop of theirs to isolate.
-            // Each value taken apart (S9, Codex r17 1): never a container
-            // in one box.
-            for v in map.into_values().flatten() {
+            // Ascending engine key, then displaced values in push order
+            // (D280). Each value is taken apart (S9).
+            let mut written: Vec<_> = map.into_iter().filter_map(|(k, v)| Some((k, v?))).collect();
+            written.sort_unstable_by_key(|(k, _)| *k);
+            for (_, v) in written {
                 v.split(&mut made);
             }
             for v in displaced {
@@ -2303,7 +2319,7 @@ type Shadow<T> = std::rc::Rc<RefCell<Option<T>>>;
 #[derive(Default)]
 struct ForkPart<T> {
     open: bool,
-    shadow: RefCell<foldhash::HashMap<(u32, u32), Shadow<T>>>,
+    shadow: RefCell<crate::hash::Map<(u32, u32), Shadow<T>>>,
     /// The fork's own entries, numbered `FORK_SLOT | index` in the world
     /// that made them ([`SlabId::world`]): never reused within it, so an
     /// index and a world name one entry, and a handle one check made names
@@ -2713,7 +2729,9 @@ impl<T: ForkValue> ForkSlab<T> {
         for v in std::mem::take(&mut self.fork.displaced) {
             put(v);
         }
-        for s in shadow.into_values() {
+        let mut shadow: Vec<_> = shadow.into_iter().collect();
+        shadow.sort_unstable_by_key(|(id, _)| *id);
+        for (_, s) in shadow {
             if let Some(v) = s.borrow_mut().take() {
                 put(v);
             }

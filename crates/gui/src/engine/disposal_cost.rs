@@ -13,8 +13,8 @@
 
 use super::FreshValue;
 use super::frame::in_cold_frame;
+use crate::hash::{Map, Set};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::time::Duration;
 
 const ENTRIES: u64 = 1_000_000;
@@ -37,15 +37,15 @@ impl Drop for Fresh {
 }
 
 crate::engine_local! {
-    [Fresh] static STRINGS: RefCell<HashMap<u64, String>> = RefCell::default();
-    [Fresh] static VALUES: RefCell<HashMap<u64, Box<Fresh>>> = RefCell::default();
+    [Fresh] static STRINGS: RefCell<Map<u64, String>> = RefCell::default();
+    [Fresh] static VALUES: RefCell<Map<u64, Box<Fresh>>> = RefCell::default();
 }
 
-fn strings() -> HashMap<u64, String> {
+fn strings() -> Map<u64, String> {
     (0..ENTRIES).map(|i| (i, i.to_string())).collect()
 }
 
-fn values() -> HashMap<u64, Box<Fresh>> {
+fn values() -> Map<u64, Box<Fresh>> {
     (0..ENTRIES).map(|i| (i, Box::new(Fresh(i)))).collect()
 }
 
@@ -101,8 +101,8 @@ fn boxes<T: super::Parts>(value: T) -> usize {
 /// however many elements; one that may run app code, one box per value.
 #[test]
 fn inert_values_go_whole_and_caller_values_one_box_each() {
-    use std::collections::{BTreeMap, HashSet, VecDeque};
-    let strings: HashMap<u64, String> = (0..1000).map(|i| (i, i.to_string())).collect();
+    use std::collections::{BTreeMap, VecDeque};
+    let strings: Map<u64, String> = (0..1000).map(|i| (i, i.to_string())).collect();
     assert_eq!(boxes(strings), 1, "a map of strings is inert");
     let names: Vec<Box<str>> = (0..100).map(|i| i.to_string().into_boxed_str()).collect();
     assert_eq!(boxes(names), 1, "boxed strs are inert");
@@ -117,9 +117,9 @@ fn inert_values_go_whole_and_caller_values_one_box_each() {
         })
         .collect();
     assert_eq!(boxes(nested), 1, "containers of inert values are inert");
-    let set: HashSet<String> = (0..100).map(|i| i.to_string()).collect();
+    let set: Set<String> = (0..100).map(|i| i.to_string()).collect();
     assert_eq!(boxes(set), 1);
-    let values: HashMap<u64, Box<Fresh>> = (0..100).map(|i| (i, Box::new(Fresh(i)))).collect();
+    let values: Map<u64, Box<Fresh>> = (0..100).map(|i| (i, Box::new(Fresh(i)))).collect();
     assert_eq!(boxes(values), 101, "each caller value, then the emptied map");
     let fresh: Vec<Fresh> = (0..100).map(Fresh).collect();
     assert_eq!(boxes(fresh), 100, "each caller value on its own");

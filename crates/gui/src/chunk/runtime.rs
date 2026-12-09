@@ -703,13 +703,13 @@ struct CoveragePass {
 type GroupKey = (u8, u32, Vec<(u64, u64, u64, u64)>);
 
 pub(crate) struct Runtime {
-    kinds: foldhash::HashMap<KindId, Box<dyn Erased>>,
+    kinds: crate::hash::Map<KindId, Box<dyn Erased>>,
     pipes: Pipes,
     frame_layout: wgpu::BindGroupLayout,
     composite: wgpu::RenderPipeline,
     composite_layout: wgpu::BindGroupLayout,
     pub(crate) store: Store,
-    slots: foldhash::HashMap<u64, Slot>,
+    slots: crate::hash::Map<u64, Slot>,
     prepared: foldhash::HashMap<u64, u32>,
     draws: Vec<Prepared>,
     computes: Vec<(u64, Vec<ComputeCmd>, Option<super::ReadbackTo>)>,
@@ -741,6 +741,50 @@ pub(crate) struct Runtime {
     alignment: u32,
     /// Chunks brought up to date in the last frame.
     pub(crate) updated: usize,
+}
+
+fn take_ordered<K, V, Order: Ord>(map: &mut crate::hash::Map<K, V>, key: fn(&K) -> Order) -> Vec<(K, V)> {
+    let mut entries: Vec<_> = map.drain().collect();
+    entries.sort_unstable_by_key(|(k, _)| key(k));
+    entries
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_chunk_state_teardown_uses_engine_key_order() {
+    use std::{cell::RefCell, rc::Rc};
+    struct State(u8, Rc<RefCell<Vec<u8>>>);
+    impl Drop for State {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+    for seed in crate::testing::DRAIN_HASH_SEEDS {
+        crate::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut slots = crate::hash::Map::default();
+            for key in crate::testing::drain_order_keys() {
+                slots.insert(u64::from(key), State(key, Rc::clone(&log)));
+            }
+            for (_, slot) in take_ordered(&mut slots, |key| *key) {
+                drop(slot);
+            }
+            assert_eq!(log.take(), (0..64).collect::<Vec<_>>());
+        });
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        let mut drops = crate::engine::Gather::new();
+        for (_, kind) in take_ordered(&mut self.kinds, |kind| kind.0) {
+            drops.run(|| drop(kind));
+        }
+        for (_, slot) in take_ordered(&mut self.slots, |key| *key) {
+            drops.run(|| drop(slot));
+        }
+        drops.finish();
+    }
 }
 
 impl Runtime {
@@ -839,7 +883,7 @@ impl Runtime {
             frame: &frame_layout,
             pipes: &mut pipes,
         };
-        let mut kinds: foldhash::HashMap<KindId, Box<dyn Erased>> = foldhash::HashMap::default();
+        let mut kinds: crate::hash::Map<KindId, Box<dyn Erased>> = crate::hash::Map::default();
         let own_kinds: [Maker; 7] = [
             make::<crate::canvas::tile::Tiles>,
             make::<crate::canvas::boxes::Boxes>,
@@ -866,7 +910,7 @@ impl Runtime {
             composite,
             composite_layout,
             store: Store::new(),
-            slots: foldhash::HashMap::default(),
+            slots: crate::hash::Map::default(),
             prepared: foldhash::HashMap::default(),
             draws: Vec::new(),
             computes: Vec::new(),
@@ -956,7 +1000,10 @@ impl Runtime {
 
     /// Forget every chunk and every byte uploaded: what comes next is built cold.
     fn forget(&mut self) {
-        self.slots.clear();
+        let mut drops = crate::engine::Gather::new();
+        for (_, slot) in take_ordered(&mut self.slots, |key| *key) {
+            drops.run(|| drop(slot));
+        }
         self.store = Store::new();
         self.groups.clear();
         self.prepared.clear();
@@ -967,6 +1014,7 @@ impl Runtime {
         self.uniforms.clear();
         self.main_group = None;
         self.cov_group = None;
+        drops.finish();
     }
 
     /// Chunk `item` drawn alone into a texture of its own size, from the
@@ -1749,21 +1797,24 @@ impl Runtime {
     pub(crate) fn end_frame(&mut self) {
         self.frame = self.frame.saturating_add(1);
         let frame = self.frame;
-        let stale: Vec<u64> = self
+        let mut stale: Vec<u64> = self
             .slots
             .iter()
             .filter(|(_, s)| frame.saturating_sub(s.seen) >= SLOT_FRAMES)
             .map(|(k, _)| *k)
             .collect();
+        stale.sort_unstable();
+        let mut drops = crate::engine::Gather::new();
         for k in stale {
             if let Some(s) = self.slots.remove(&k) {
-                self.release(s);
+                drops.run(|| self.release(s));
             }
         }
         self.groups
             .retain(|_, (_, used)| frame.saturating_sub(*used) < SLOT_FRAMES);
         self.store.end_frame();
         self.updated = 0;
+        drops.finish();
     }
 
     /// Chunks it keeps, and the bytes their GPU data takes.

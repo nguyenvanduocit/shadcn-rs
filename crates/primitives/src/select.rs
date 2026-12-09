@@ -79,7 +79,7 @@
 //!   "Group 5: third review fixes", item 3).
 
 use gui::engine::{WorldCell, WorldRefCell};
-use std::collections::HashMap;
+use gui::hash::Map;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -174,7 +174,62 @@ struct Window<T> {
 
 struct IndexedOptions<T> {
     source: Rc<dyn Options<T>>,
-    positions: HashMap<T, usize>,
+    positions: Map<T, usize>,
+}
+
+impl<T> Drop for IndexedOptions<T> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<T>() {
+            let mut keys: Vec<_> = self.positions.drain().collect();
+            keys.sort_unstable_by_key(|(_, index)| *index);
+            for (key, _) in keys {
+                drop(key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_select_options_release_keys_in_position_order() {
+    use std::cell::Cell;
+    #[derive(Clone)]
+    struct Key(u8, Rc<Cell<Vec<u8>>>);
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl std::hash::Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            std::hash::Hash::hash(&self.0, h);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            let mut log = self.1.take();
+            log.push(self.0);
+            self.1.set(log);
+        }
+    }
+    for seed in [0x51ed, 0xd280_0000_ffff] {
+        gui::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let order: Vec<_> = (0..16_u8).map(|id| id.rotate_left(3)).collect();
+            let options = IndexedOptions {
+                source: Rc::new(Vec::<Known<Key>>::new()),
+                positions: order
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(index, id)| (Key(id, Rc::clone(&log)), index))
+                    .collect(),
+            };
+            drop(options);
+            assert_eq!(log.take(), order);
+        });
+    }
 }
 
 impl<T> Items for IndexedOptions<T> {
@@ -386,7 +441,7 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         });
         let source = Computed::new(move || {
             let source = source();
-            let mut positions = HashMap::with_capacity(source.len());
+            let mut positions = Map::with_capacity_and_hasher(source.len(), Default::default());
             for index in 0..source.len() {
                 if let Some(value) = source.value(index) {
                     positions.entry(value).or_insert(index);

@@ -825,6 +825,7 @@ impl LayoutTree {
             frame.row_faults.remove(&id);
         }
         let mut pending = std::mem::take(&mut self.row_nominees);
+        let mut reports = Vec::new();
         for slot in pending.drain() {
             let Some(ex) = self.extra(slot) else { continue };
             let Some(source) = ex.element.common().and_then(|c| c.virtual_row) else {
@@ -882,7 +883,7 @@ impl LayoutTree {
                     reason,
                 };
                 if frame.row_faults.insert(id, fault) != Some(fault) && !self.detached {
-                    crate::access::report_row_fault(fault);
+                    reports.push((id, fault));
                 }
             } else {
                 frame.row_faults.remove(&id);
@@ -892,6 +893,10 @@ impl LayoutTree {
             }
         }
         self.row_nominees = pending;
+        super::frame::order_row_faults(&mut reports);
+        for (_, fault) in reports {
+            crate::access::report_row_fault(fault);
+        }
     }
 
     /// Collect visible item roles within this list's row, stopping at nested lists.

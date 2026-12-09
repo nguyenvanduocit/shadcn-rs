@@ -3773,6 +3773,49 @@ fn an_output_clip_its_chunks_clips_do_not_lie_in_stops_a_debug_build() {
     gpu.render(&scene, &Changed::all(), &mut text);
 }
 
+#[test]
+#[cfg(debug_assertions)]
+fn audit_r2_output_clip_fault_names_the_first_invalid_layer() {
+    for seed in crate::testing::DRAIN_HASH_SEEDS {
+        crate::testing::with_hash_seed(seed, || {
+            let mut gpu = gpu();
+            let mut text = Glyphs::for_os();
+            let mut scene = Scene::new((64, 64), 1.0, Some(Color::WHITE));
+            let clip = scene.add_clip(
+                Clip {
+                    bounds: rect(0.0, 0.0, 32.0, 64.0),
+                    radius: Corners::default(),
+                    curve: crate::shape::ROUND,
+                },
+                0,
+            );
+            for _ in 0..8 {
+                let effect = scene.add_effect(filtered(EffectNode {
+                    region: whole_region(64),
+                    clip,
+                    ..EffectNode::default()
+                }));
+                scene.push_under(
+                    State {
+                        effect,
+                        ..State::default()
+                    },
+                    vec![Item::Rect {
+                        bounds: rect(0.0, 0.0, 64.0, 64.0),
+                        color: Color::BLACK,
+                    }],
+                );
+            }
+            let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                gpu.render(&scene, &Changed::all(), &mut text);
+            }))
+            .expect_err("there are eight invalid clips");
+            let said = fault.downcast_ref::<String>().expect("a diagnostic");
+            assert!(said.contains("drawn in layer 1 under clip"), "{said}");
+        });
+    }
+}
+
 /// A layer whose output clip alone changes, from a rounded clip to the
 /// square one it lies in: the rounded one now lies inside the layer, its
 /// corners in the texels, so the texture is drawn again (a texture kept

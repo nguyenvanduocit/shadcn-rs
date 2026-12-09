@@ -890,7 +890,7 @@ pub struct Frame {
     sticky_by_scroller: foldhash::HashMap<Slot, foldhash::HashSet<Slot>>,
     publication_order: RefCell<PublicationOrder>,
     pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
-    pub(crate) row_faults: foldhash::HashMap<NodeId, crate::access::RowFault>,
+    pub(crate) row_faults: crate::hash::Map<NodeId, crate::access::RowFault>,
     /// Shared with the layout tree, which keeps each node's.
     pub(crate) behaviour: Vec<Option<Rc<Behaviour>>>,
     /// Layers presented above the main tree in stacking order.
@@ -1752,9 +1752,12 @@ impl Frame {
         nodes
     }
 
-    /// Mounted virtual rows with ambiguous item roles or inconsistent positions.
+    /// Mounted virtual rows with ambiguous item roles or inconsistent
+    /// positions, in ascending node order.
     pub fn row_role_faults(&self) -> impl Iterator<Item = &crate::access::RowFault> {
-        self.row_faults.values()
+        let mut faults: Vec<_> = self.row_faults.iter().map(|(&node, fault)| (node, fault)).collect();
+        order_row_faults(&mut faults);
+        faults.into_iter().map(|(_, fault)| fault)
     }
 
     pub(crate) fn ref_index(&self, name: crate::NodeRef) -> Option<usize> {
@@ -1908,5 +1911,33 @@ impl Frame {
     #[must_use]
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
         self.by_id.get(&id).copied()
+    }
+}
+
+pub(super) fn order_row_faults<T>(faults: &mut [(NodeId, T)]) {
+    faults.sort_unstable_by_key(|(node, _)| *node);
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_row_diagnostics_follow_node_order() {
+    for seed in crate::testing::DRAIN_HASH_SEEDS {
+        crate::testing::with_hash_seed(seed, || {
+            let mut frame = Frame::default();
+            for id in crate::testing::drain_order_keys() {
+                let node = NodeId::from_published(u64::from(id) << 32 | 1).expect("a node");
+                let fault = if id == 0 { "first" } else { "later" };
+                frame.row_faults.insert(
+                    node,
+                    crate::access::RowFault {
+                        list: "fixture",
+                        component: fault,
+                        site: std::panic::Location::caller(),
+                        reason: fault,
+                    },
+                );
+            }
+            assert_eq!(frame.row_role_faults().next().map(|f| f.reason), Some("first"));
+        });
     }
 }

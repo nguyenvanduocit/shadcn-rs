@@ -600,3 +600,61 @@ fn a_release_its_flags_cannot_reach_is_a_named_fault() {
     s.dispose_quietly();
     assert!(!s.is_alive());
 }
+#[test]
+fn audit_r2_selector_sweeps_and_releases_keys_in_flag_order() {
+    use std::{cell::RefCell, rc::Rc};
+    struct Key(u8, Rc<RefCell<Vec<u8>>>, bool);
+    impl Clone for Key {
+        fn clone(&self) -> Self {
+            Self(self.0, Rc::clone(&self.1), true)
+        }
+    }
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl std::hash::Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            std::hash::Hash::hash(&self.0, h);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            if self.2 {
+                self.1.borrow_mut().push(self.0);
+            }
+        }
+    }
+    for (seed, count) in crate::testing::DRAIN_HASH_SEEDS
+        .into_iter()
+        .flat_map(|seed| [(seed, 12), (seed, 17)])
+    {
+        std::thread::spawn(move || {
+            crate::testing::with_hash_seed(seed, || {
+                let selector = super::Selector::new();
+                let log = Rc::default();
+                let order: Vec<_> = crate::testing::drain_order_keys().into_iter().take(count).collect();
+                for &id in &order {
+                    let owner = crate::Scope::detached();
+                    let key = Key(id, Rc::clone(&log), false);
+                    owner.run(|| {
+                        crate::reactive::Effect::new(move || {
+                            assert!(!selector.is(&key));
+                        })
+                    });
+                    owner.dispose();
+                }
+                // The 17th query sweeps the first sixteen. The final flag
+                // lives until explicit disposal.
+                let swept = if count == 17 { 16 } else { 0 };
+                assert_eq!(log.take(), order.iter().copied().take(swept).collect::<Vec<_>>());
+                selector.dispose();
+                assert_eq!(log.take(), order.into_iter().skip(swept).collect::<Vec<_>>());
+            })
+        })
+        .join()
+        .expect("selector fixture completed");
+    }
+}

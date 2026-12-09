@@ -53566,3 +53566,946 @@ date	commit	case	key	value	note
 2026-12-09 12:38	5803a9af	gui-span/span_layers remove	layout_misses	1	SCORE-HYPHEN baseline
 2026-12-09 12:38	5803a9af	gui-span/span_layers remove	span_anchor_visits	0	SCORE-HYPHEN baseline
 2026-12-09 12:38	5803a9af	gui-span/span_layers remove	misplaced_frames	0	SCORE-HYPHEN baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	alloc	3319	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	bytes	1.48893e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	frame_alloc	2714	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	bindings	118	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	instr	1.55032e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=1000	unmounts	78	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	alloc	3276	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	bytes	1.50738e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	frame_alloc	2671	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	bindings	115	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	instr	5.7657e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/command filter n=10000	unmounts	78	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	alloc	2508	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	bytes	598133	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	instr	2.89932e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	alloc	388	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	bytes	186339	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	instr	2.24061e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	alloc	3973	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	bytes	1.16451e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	frame_alloc	2398	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	bindings	9	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	instr	3.19198e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	alloc	2714	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	bytes	629992	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	frame_alloc	1714	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	instr	2.94327e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	alloc	390	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	bytes	188151	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	frame_alloc	258	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	instr	2.22187e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	alloc	3391	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	bytes	1.08334e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	bindings	9	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	instr	3.03298e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	alloc	2506	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	bytes	597613	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	instr	2.87034e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	alloc	386	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	bytes	186339	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	instr	2.2034e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	alloc	3993	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	bytes	1.17283e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	frame_alloc	2398	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	bindings	9	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	instr	3.39405e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned first open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	alloc	2714	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	bytes	634307	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	frame_alloc	1714	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	instr	2.96657e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	alloc	388	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	bytes	188041	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	frame_alloc	258	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	instr	2.22259e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select aligned close n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	alloc	7928	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	bytes	4.42297e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	frame_alloc	5779	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	bindings	499	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	instr	3.8311e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=1000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	alloc	25912	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	bytes	4.72803e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	frame_alloc	5763	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	bindings	499	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	instr	4.91679e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/options mount n=10000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	alloc	185	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	bytes	83779	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	frame_alloc	56	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	instr	2.38312e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	alloc	1548	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	bytes	397741	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	frame_alloc	971	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	instr	1.49217e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=1000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	alloc	312	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	bytes	158565	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	frame_alloc	168	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	instr	1.10065e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=1000	unmounts	1	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	alloc	1548	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	bytes	397245	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	frame_alloc	971	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	instr	1.50152e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open n=10000	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	alloc	310	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	bytes	158453	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	frame_alloc	168	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	bindings	3	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	instr	1.08591e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select close n=10000	unmounts	1	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=1000	availability_reads	104	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=1000	value_reads	113	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=1000	bindings	441	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open disabled prefix n=10000	availability_reads	104	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open disabled prefix n=10000	value_reads	113	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open disabled prefix n=10000	bindings	440	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=10000	availability_reads	104	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=10000	value_reads	113	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/select open far selection n=10000	bindings	441	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	alloc	287	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	bytes	103005	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	frame_alloc	140	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	bindings	8	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	instr	1.71042e+06	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=5	unmounts	1	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	alloc	1211	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	bytes	505122	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	frame_alloc	1048	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	bindings	12	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	instr	1.41681e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change kept n=500	unmounts	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	alloc	1305	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	bytes	673201	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	frame_alloc	1133	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	bindings	8	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	instr	1.41293e+07	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	setups	0	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:48	40d5f2c0	slice/tab change not kept n=500	unmounts	1	RANDOMSTATE-AUDIT baseline
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	alloc	3319	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	bytes	1.48893e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	frame_alloc	2714	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	bindings	118	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	instr	1.63e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=1000	unmounts	78	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	alloc	3275	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	bytes	1.50417e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	frame_alloc	2670	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	bindings	115	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	instr	5.78808e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/command filter n=10000	unmounts	78	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	alloc	2508	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	bytes	598133	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	instr	3.1128e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	alloc	390	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	bytes	186451	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	instr	2.39471e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	alloc	3973	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	bytes	1.16451e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	frame_alloc	2398	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	bindings	9	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	instr	3.32679e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	alloc	2717	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	bytes	631056	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	frame_alloc	1714	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	instr	3.16803e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	alloc	392	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	bytes	188263	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	frame_alloc	258	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	instr	2.49747e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	alloc	3391	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	bytes	1.08334e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	bindings	9	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	instr	3.58956e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	alloc	2508	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	bytes	597677	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	instr	3.03143e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	alloc	389	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	bytes	186451	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	instr	2.43491e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	alloc	3993	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	bytes	1.17283e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	frame_alloc	2398	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	bindings	9	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	instr	3.57209e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned first open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	alloc	2714	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	bytes	634371	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	frame_alloc	1714	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	instr	3.02546e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	alloc	392	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	bytes	188265	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	frame_alloc	258	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	instr	2.27022e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select aligned close n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	alloc	7928	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	bytes	4.42297e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	frame_alloc	5779	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	bindings	499	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	instr	3.89516e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=1000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	alloc	25912	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	bytes	4.72803e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	frame_alloc	5763	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	bindings	499	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	instr	4.7748e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/options mount n=10000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	alloc	185	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	bytes	83779	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	frame_alloc	56	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	instr	2.42194e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	alloc	1548	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	bytes	397853	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	frame_alloc	971	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	instr	1.62112e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=1000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	alloc	310	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	bytes	158453	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	frame_alloc	168	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	instr	1.20574e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=1000	unmounts	1	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	alloc	1548	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	bytes	397853	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	frame_alloc	971	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	instr	1.58205e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open n=10000	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	alloc	312	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	bytes	158565	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	frame_alloc	168	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	bindings	3	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	instr	1.27478e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select close n=10000	unmounts	1	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=1000	availability_reads	104	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=1000	value_reads	113	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=1000	bindings	441	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open disabled prefix n=10000	availability_reads	104	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open disabled prefix n=10000	value_reads	113	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open disabled prefix n=10000	bindings	440	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=10000	availability_reads	104	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=10000	value_reads	113	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/select open far selection n=10000	bindings	441	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	alloc	285	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	bytes	102413	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	frame_alloc	139	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	bindings	8	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	instr	1.75056e+06	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=5	unmounts	1	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	alloc	1211	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	bytes	505122	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	frame_alloc	1048	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	bindings	12	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	instr	1.44113e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change kept n=500	unmounts	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	alloc	1305	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	bytes	673729	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	frame_alloc	1133	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	bindings	8	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	instr	1.43812e+07	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	setups	0	RANDOMSTATE-AUDIT after D280
+2026-12-09 12:59	40d5f2c0	slice/tab change not kept n=500	unmounts	1	RANDOMSTATE-AUDIT after D280
+2026-12-09 13:45	171b3525	slice/command filter n=1000	alloc	3319	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	bytes	1.48893e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	frame_alloc	2714	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	bindings	118	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	instr	1.54512e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=1000	unmounts	78	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	alloc	3275	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	bytes	1.50417e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	frame_alloc	2670	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	bindings	115	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	instr	5.75598e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/command filter n=10000	unmounts	78	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	alloc	3415	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	bytes	1.08684e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	frame_alloc	1929	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	instr	3.12478e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	alloc	2508	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	bytes	598629	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	instr	2.9982e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	alloc	388	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	bytes	186339	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	instr	2.42415e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	alloc	3973	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	bytes	1.16451e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	frame_alloc	2398	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	bindings	9	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	instr	3.66301e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	alloc	2712	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	bytes	629928	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	frame_alloc	1714	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	instr	3.23049e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	alloc	392	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	bytes	188263	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	frame_alloc	258	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	instr	2.51602e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	alloc	3391	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	bytes	1.08334e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	instr	3.08004e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	alloc	2508	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	bytes	597677	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	instr	3.03904e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	alloc	388	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	bytes	186339	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	instr	2.35615e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	alloc	3993	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	bytes	1.17283e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	frame_alloc	2398	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	bindings	9	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	instr	3.37166e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned first open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	alloc	2717	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	bytes	634371	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	frame_alloc	1714	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	instr	3.15134e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	alloc	390	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	bytes	188153	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	frame_alloc	258	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	instr	2.3488e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select aligned close n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	alloc	3041	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	bytes	1.43274e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	frame_alloc	2871	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	bindings	135	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	instr	8.04291e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	alloc	7928	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	bytes	4.42198e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	frame_alloc	5779	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	bindings	499	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	instr	3.98028e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	alloc	25910	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	bytes	4.72692e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	frame_alloc	5761	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	bindings	499	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	instr	5.2345e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/options mount n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	alloc	547	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	bytes	145366	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	frame_alloc	283	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	instr	3.68007e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	alloc	185	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	bytes	83779	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	frame_alloc	56	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	instr	2.40009e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	alloc	1548	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	bytes	397245	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	frame_alloc	971	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	instr	1.61038e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	alloc	312	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	bytes	158565	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	frame_alloc	168	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	instr	1.20105e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=1000	unmounts	1	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	alloc	1548	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	bytes	397245	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	frame_alloc	971	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	instr	1.51287e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	alloc	312	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	bytes	158565	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	frame_alloc	168	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	bindings	3	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	instr	1.223e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select close n=10000	unmounts	1	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=1000	bindings	440	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=1000	bindings	441	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open disabled prefix n=10000	bindings	440	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/select open far selection n=10000	bindings	441	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	alloc	203	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	bytes	57479	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	frame_alloc	58	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	bindings	12	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	instr	1.61569e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=5	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	alloc	285	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	bytes	102413	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	frame_alloc	140	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	bindings	8	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	instr	1.71901e+06	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=5	unmounts	1	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	alloc	1217	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	bytes	505258	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	frame_alloc	1048	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	bindings	12	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	instr	1.44795e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change kept n=500	unmounts	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	alloc	1298	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	bytes	673040	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	frame_alloc	1133	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	bindings	8	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	instr	1.40882e+07	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	setups	0	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:45	171b3525	slice/tab change not kept n=500	unmounts	1	RANDOMSTATE-AUDIT r2 initial
+2026-12-09 13:54	171b3525	slice/command filter n=1000	alloc	3319	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	bytes	1.48887e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	frame_alloc	2714	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	bindings	118	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	instr	1.57512e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=1000	unmounts	78	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	alloc	3276	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	bytes	1.50732e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	frame_alloc	2671	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	bindings	115	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	instr	5.75922e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/command filter n=10000	unmounts	78	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	alloc	3413	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	bytes	1.08673e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	instr	3.14979e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	alloc	2506	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	bytes	598629	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	instr	2.95809e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	alloc	386	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	bytes	186227	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	instr	2.23219e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	alloc	3971	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	bytes	1.1644e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	frame_alloc	2396	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	bindings	9	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	instr	3.22737e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	alloc	2715	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	bytes	630880	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	frame_alloc	1714	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	instr	2.97554e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	alloc	390	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	bytes	188263	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	frame_alloc	258	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	instr	2.23494e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	alloc	3391	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	bytes	1.08334e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	instr	3.00004e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	alloc	2506	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	bytes	597613	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	instr	2.8352e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	alloc	388	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	bytes	186339	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	instr	2.22626e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	alloc	3993	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	bytes	1.17283e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	frame_alloc	2398	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	bindings	9	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	instr	3.30983e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned first open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	alloc	2714	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	bytes	634259	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	frame_alloc	1714	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	instr	2.95553e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	alloc	390	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	bytes	188153	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	frame_alloc	258	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	instr	2.20762e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select aligned close n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	alloc	3041	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	bytes	1.43265e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	frame_alloc	2871	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	bindings	135	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	instr	8.0274e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	alloc	7928	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	bytes	4.42167e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	frame_alloc	5779	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	bindings	499	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	instr	3.73744e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	alloc	25910	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	bytes	4.72661e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	frame_alloc	5761	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	bindings	499	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	instr	4.90122e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/options mount n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	alloc	549	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	bytes	145430	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	frame_alloc	283	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	instr	3.64354e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	alloc	185	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	bytes	83779	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	frame_alloc	56	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	instr	2.3669e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	alloc	1548	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	bytes	397805	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	frame_alloc	971	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	instr	1.50786e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	alloc	310	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	bytes	158453	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	frame_alloc	168	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	instr	1.12367e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=1000	unmounts	1	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	alloc	1548	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	bytes	397741	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	frame_alloc	971	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	instr	1.495e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	alloc	310	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	bytes	158453	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	frame_alloc	168	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	bindings	3	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	instr	1.12031e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select close n=10000	unmounts	1	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=1000	bindings	440	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=1000	bindings	441	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open disabled prefix n=10000	bindings	440	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/select open far selection n=10000	bindings	441	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	alloc	205	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	bytes	58071	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	frame_alloc	58	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	bindings	12	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	instr	1.66685e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=5	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	alloc	287	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	bytes	103005	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	frame_alloc	140	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	bindings	8	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	instr	1.70567e+06	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=5	unmounts	1	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	alloc	1211	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	bytes	505122	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	frame_alloc	1048	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	bindings	12	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	instr	1.41607e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change kept n=500	unmounts	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	alloc	1297	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	bytes	672904	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	frame_alloc	1133	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	bindings	8	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	instr	1.39694e+07	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	setups	0	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:54	171b3525	slice/tab change not kept n=500	unmounts	1	RANDOMSTATE-AUDIT r2 expanded audit
+2026-12-09 13:58	171b3525	slice/command filter n=1000	alloc	3319	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	bytes	1.48887e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	frame_alloc	2714	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	bindings	118	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	instr	1.56858e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=1000	unmounts	78	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	alloc	3275	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	bytes	1.50411e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	frame_alloc	2670	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	bindings	115	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	instr	5.77636e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/command filter n=10000	unmounts	78	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	alloc	3415	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	bytes	1.08684e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	frame_alloc	1929	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	instr	3.20853e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	alloc	2508	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	bytes	598133	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	instr	3.13591e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	alloc	390	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	bytes	186451	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	instr	2.4834e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	alloc	3973	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	bytes	1.16451e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	frame_alloc	2398	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	bindings	9	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	instr	3.67213e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	alloc	2714	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	bytes	629992	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	frame_alloc	1714	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	instr	3.22247e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	alloc	390	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	bytes	188263	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	frame_alloc	258	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	instr	2.44514e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=1000 row=900	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	alloc	3391	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	bytes	1.08334e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	frame_alloc	1927	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	bindings	9	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	instr	2.98796e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	alloc	2508	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	bytes	597677	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	frame_alloc	1703	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	instr	3.113e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	alloc	389	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	bytes	186451	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	frame_alloc	258	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	instr	2.45753e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=0	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	alloc	3993	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	bytes	1.17283e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	frame_alloc	2398	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	bindings	9	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	instr	3.40872e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned first open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	alloc	2714	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	bytes	634371	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	frame_alloc	1714	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	instr	3.22136e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned open n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	alloc	392	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	bytes	188265	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	frame_alloc	258	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	instr	2.47547e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select aligned close n=10000 row=9000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	alloc	3041	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	bytes	1.43265e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	frame_alloc	2871	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	bindings	135	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	instr	7.98715e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	alloc	7928	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	bytes	4.42167e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	frame_alloc	5779	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	bindings	499	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	instr	3.89842e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	alloc	25912	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	bytes	4.72672e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	frame_alloc	5763	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	bindings	499	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	instr	5.1052e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/options mount n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	alloc	547	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	bytes	145366	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	frame_alloc	283	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	instr	3.6728e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	alloc	185	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	bytes	83779	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	frame_alloc	56	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	instr	2.40242e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	alloc	1548	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	bytes	397853	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	frame_alloc	971	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	instr	1.68099e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=1000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	alloc	310	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	bytes	158453	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	frame_alloc	168	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	instr	1.2389e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=1000	unmounts	1	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	alloc	1549	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	bytes	397853	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	frame_alloc	971	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	instr	1.58634e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open n=10000	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	alloc	312	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	bytes	158565	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	frame_alloc	168	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	bindings	3	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	instr	1.25421e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select close n=10000	unmounts	1	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=1000	bindings	440	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=1000	availability_reads	104	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=1000	value_reads	113	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=1000	bindings	441	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open disabled prefix n=10000	bindings	440	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=10000	availability_reads	104	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=10000	value_reads	113	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/select open far selection n=10000	bindings	441	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	alloc	197	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	bytes	57246	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	frame_alloc	58	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	bindings	12	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	instr	1.46655e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=5	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	alloc	287	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	bytes	103005	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	frame_alloc	140	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	bindings	8	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	instr	1.75799e+06	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=5	unmounts	1	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	alloc	1217	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	bytes	505258	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	frame_alloc	1048	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	bindings	12	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	instr	1.43944e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change kept n=500	unmounts	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	alloc	1303	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	bytes	673040	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	frame_alloc	1133	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	bindings	8	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	instr	1.40711e+07	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	setups	0	RANDOMSTATE-AUDIT r2 final
+2026-12-09 13:58	171b3525	slice/tab change not kept n=500	unmounts	1	RANDOMSTATE-AUDIT r2 final

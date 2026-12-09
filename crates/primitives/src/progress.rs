@@ -22,12 +22,12 @@
 //!   language.
 //! - **Indicator.** Decoration; it carries no ARIA (`ProgressIndicator.vue:18-26`).
 
+use gui::hash::Set;
 #[expect(
     clippy::disallowed_types,
     reason = "diagnostics reported once per call site, per thread: no part's state"
 )]
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::panic::Location;
 
 use gui::{Div, Role, ValueRange};
@@ -37,7 +37,7 @@ gui::engine_local! {
     /// Reported live only (a fork is no live render), so a fork sees an
     /// empty set of its own.
     #[expect(clippy::disallowed_types, reason = "diagnostics reported once per call site, per thread: no part's state")]
-    [Fresh] static REPORTED: RefCell<HashSet<(&'static Location<'static>, bool)>> = RefCell::new(HashSet::new());
+    [Fresh] static REPORTED: RefCell<Set<(&'static Location<'static>, bool)>> = RefCell::default();
 }
 
 /// The max a bar has unless told otherwise.

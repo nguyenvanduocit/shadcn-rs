@@ -1567,7 +1567,9 @@ impl Accessibility {
         if self.kept.len() != other.kept.len() {
             return Some(format!("{} nodes kept against {}", self.kept.len(), other.kept.len()));
         }
-        for (id, k) in &self.kept {
+        let mut nodes: Vec<_> = self.kept.iter().collect();
+        nodes.sort_unstable_by_key(|(id, _)| **id);
+        for (id, k) in nodes {
             let Some(o) = other.kept.get(id) else {
                 return Some(format!("node {id:?} is not in the tree read whole"));
             };

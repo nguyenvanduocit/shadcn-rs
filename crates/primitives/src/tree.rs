@@ -60,12 +60,13 @@
 //!   choice by key and copies the item, `useSelectionBehavior.ts:28-35`).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::rc::Rc;
 
 use gui::events::{KeyEvent, NamedKey};
 use gui::focus::FocusId;
+use gui::hash::Map;
 use gui::list::{ListState, virtual_each};
 use gui::{Computed, Direction, Div, Element, FocusHandle, IntoElement, Signal, Toggled};
 
@@ -165,12 +166,162 @@ pub struct Row<N, K> {
 #[derive(Debug)]
 pub struct Rows<N, K> {
     rows: Vec<Row<N, K>>,
-    index: HashMap<K, usize>,
+    index: TreeIndex<K, usize>,
+}
+
+/// The tree owns the keys it indexes. Tear them down in reverse insertion
+/// order, including keys in caches whose last reader ends (D280).
+struct TreeIndex<K, V> {
+    map: Map<K, (usize, V)>,
+}
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for TreeIndex<K, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut entries: Vec<_> = self.map.iter().collect();
+        entries.sort_unstable_by_key(|(_, (at, _))| *at);
+        f.debug_map()
+            .entries(entries.into_iter().map(|(key, (_, value))| (key, value)))
+            .finish()
+    }
+}
+impl<K, V> Default for TreeIndex<K, V> {
+    fn default() -> Self {
+        Self { map: Map::default() }
+    }
+}
+
+impl<K: Eq + Hash, V> TreeIndex<K, V> {
+    fn insert(&mut self, key: K, value: V) {
+        use std::collections::hash_map::Entry;
+        let at = self.map.len();
+        match self.map.entry(key) {
+            Entry::Occupied(mut entry) => entry.get_mut().1 = value,
+            Entry::Vacant(entry) => {
+                entry.insert((at, value));
+            }
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.map.get(key).map(|(_, value)| value)
+    }
+}
+
+impl<K, V> Drop for TreeIndex<K, V> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<(K, V)>() {
+            let mut entries: Vec<_> = self.map.drain().collect();
+            entries.sort_unstable_by_key(|(_, (at, _))| std::cmp::Reverse(*at));
+            for (key, (_, value)) in entries {
+                drop(key);
+                drop(value);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_tree_indexes_drop_caller_keys_in_reverse_insertion_order() {
+    use std::cell::Cell;
+    struct Key(u8, Rc<Cell<Vec<u8>>>);
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            let mut log = self.1.take();
+            log.push(self.0);
+            self.1.set(log);
+        }
+    }
+    for seed in [0x51ed, 0xd280_0000_ffff] {
+        gui::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut index = TreeIndex::default();
+            let order: Vec<_> = (0..64_u8).map(|i| i.rotate_left(3)).collect();
+            for &id in &order {
+                index.insert(Key(id, Rc::clone(&log)), ());
+            }
+            drop(index);
+            assert_eq!(log.take(), order.into_iter().rev().collect::<Vec<_>>());
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_propagation_releases_descendant_keys_in_tree_order() {
+    use std::cell::Cell;
+    #[derive(Clone)]
+    struct Key(u8, Option<Rc<Cell<Vec<u8>>>>);
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            if let Some(log) = &self.1 {
+                let mut entries = log.take();
+                entries.push(self.0);
+                log.set(entries);
+            }
+        }
+    }
+    for seed in [0x51ed, 0xd280_0000_ffff] {
+        gui::testing::with_hash_seed(seed, || {
+            let scope = gui::Scope::detached();
+            let log = Rc::default();
+            let drop_log = Rc::clone(&log);
+            let data = TreeData::new(
+                Rc::new(|| vec![0_u8]),
+                Rc::new(|node: &u8| (*node == 0).then(|| (1..17).collect())),
+                Rc::new(move |node| Key(*node, Some(Rc::clone(&drop_log)))),
+                Rc::new(ToString::to_string),
+                Rc::new(|_| Availability::Enabled),
+            );
+            let value = Signal::new((1..17).map(|id| Key(id, None)).collect::<Vec<_>>());
+            let expanded = Signal::new(vec![Key(0, None)]);
+            let tree = scope.run(|| {
+                Tree::new(
+                    data,
+                    Bound::new(value),
+                    Bound::new(expanded),
+                    TreeConfig::default().propagate(true),
+                    Direction::Ltr.into(),
+                )
+            });
+            let rows = tree.rows_untracked();
+            let _ = log.take();
+            tree.propagate(&rows, 0, &vec![Key(0, None)]);
+            assert!(value.get_untracked().is_empty());
+            assert_eq!(log.take(), (1..17).collect::<Vec<_>>());
+            scope.dispose();
+        });
+    }
 }
 
 impl<N, K: Clone + Eq + Hash> Rows<N, K> {
     fn new(rows: Vec<Row<N, K>>) -> Self {
-        let index = rows.iter().enumerate().map(|(i, r)| (r.key.clone(), i)).collect();
+        let mut index = TreeIndex::default();
+        for (i, row) in rows.iter().enumerate() {
+            index.insert(row.key.clone(), i);
+        }
         Self { rows, index }
     }
 
@@ -318,7 +469,7 @@ pub struct Tree<N: 'static, K: 'static, M: Choice<K>> {
     list: ListCore<K>,
     rows: Computed<Shared<Rows<N, K>>>,
     /// The keys some of whose descendants are chosen (propagated, several).
-    mixed: Computed<Shared<HashSet<K>>>,
+    mixed: Computed<Shared<TreeIndex<K, ()>>>,
     /// The row that is the tree's Tab stop: the focused one, else the last.
     stop: Signal<Option<K>>,
     /// Each row's focus, by its key: issued as the row is first built, let
@@ -370,7 +521,8 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
             virtual_rows: gui::Holder::new(),
         });
         let rows = Computed::new(move || {
-            let open: HashSet<K> = expanded.get().into_iter().collect();
+            let expanded = expanded.get();
+            let open: HashSet<&K> = expanded.iter().collect();
             let data = state.with_untracked(|s| s.data.clone());
             Shared(Rc::new(Rows::new(flatten(&data, &open))))
         });
@@ -383,15 +535,16 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
         let mixed = Computed::new(move || {
             let value = value.get();
             let propagate = state.with_untracked(|s| s.config.propagate);
-            let mut mixed = HashSet::new();
+            let mut mixed = TreeIndex::default();
             if M::MULTIPLE && propagate {
                 let parents = parents.with(|p| Rc::clone(&p.0));
                 for k in value.values() {
                     let mut at = parents.get(&k);
                     while let Some(p) = at {
-                        if !mixed.insert(p.clone()) {
+                        if mixed.get(p).is_some() {
                             break;
                         }
+                        mixed.insert(p.clone(), ());
                         at = parents.get(p);
                     }
                 }
@@ -477,7 +630,7 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
         if self.value.get().holds(&row.key) {
             return Toggled::True;
         }
-        if row.has_children && self.mixed.with(|m| m.0.contains(&row.key)) {
+        if row.has_children && self.mixed.with(|m| m.0.get(&row.key).is_some()) {
             return Toggled::Mixed;
         }
         Toggled::False
@@ -546,20 +699,21 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
         let Some(row) = rows.get(index) else { return };
         let data = self.state.with_untracked(|s| s.data.clone());
         let on = !was.holds(&row.key);
-        let below: HashSet<K> = descendants(&data, &row.node).into_iter().collect();
+        let below = descendants(&data, &row.node);
         self.value.update(|m| {
             let mut all = m.values();
-            let mut held: HashSet<K> = all.iter().cloned().collect();
+            if !on {
+                let below: HashSet<&K> = below.iter().collect();
+                all.retain(|k| !below.contains(k));
+            }
+            let mut held: HashSet<&K> = all.iter().collect();
+            let mut added = Vec::new();
             if on {
-                // In the tree's order, after what was chosen.
-                for k in descendants(&data, &row.node) {
-                    if held.insert(k.clone()) {
-                        all.push(k);
+                for k in &below {
+                    if held.insert(k) {
+                        added.push(k);
                     }
                 }
-            } else {
-                all.retain(|k| !below.contains(k));
-                held.retain(|k| !below.contains(k));
             }
             // A parent is chosen once all its children are, up the rows.
             let mut at = row.parent;
@@ -569,14 +723,18 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
                 let full = !kids.is_empty() && kids.iter().all(|k| held.contains(&(data.key)(k)));
                 let has = held.contains(&parent.key);
                 if full && !has {
-                    held.insert(parent.key.clone());
-                    all.push(parent.key.clone());
+                    held.insert(&parent.key);
+                    added.push(&parent.key);
                 } else if !full && has {
                     held.remove(&parent.key);
-                    all.retain(|k| *k != parent.key);
                 }
                 at = parent.parent;
             }
+            let keep: Vec<_> = all.iter().map(|key| held.contains(key)).collect();
+            let added: Vec<K> = added.into_iter().filter(|key| held.contains(key)).cloned().collect();
+            let mut keep = keep.into_iter();
+            all.retain(|_| keep.next() == Some(true));
+            all.extend(added);
             m.hold(all);
         });
     }
@@ -793,7 +951,7 @@ fn is_below<N, K>(rows: &Rows<N, K>, at: usize, of: usize) -> bool {
 }
 
 /// The open part of `data` as rows, depth first, without recursion.
-fn flatten<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>, open: &HashSet<K>) -> Vec<Row<N, K>> {
+fn flatten<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>, open: &HashSet<&K>) -> Vec<Row<N, K>> {
     let mut rows = Vec::new();
     // Each level's nodes left to walk, reversed so the next is at the end,
     // with that level's depth, parent row and size.
@@ -848,8 +1006,8 @@ fn descendants<N, K>(data: &TreeData<N, K>, node: &N) -> Vec<K> {
 }
 
 /// Each node's parent, over the whole tree, without recursion.
-fn parents_of<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>) -> HashMap<K, K> {
-    let mut parents = HashMap::new();
+fn parents_of<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>) -> TreeIndex<K, K> {
+    let mut parents = TreeIndex::default();
     let mut stack: Vec<N> = (data.roots)();
     while let Some(n) = stack.pop() {
         if let Some(kids) = (data.children)(&n) {

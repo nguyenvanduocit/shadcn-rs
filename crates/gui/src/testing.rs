@@ -29,6 +29,49 @@ use crate::prelude::*;
 
 mod motion_check;
 pub use motion_check::MotionCheck;
+
+crate::engine_local! {
+    [Shared("tests vary hash table construction across entire checks")] static HASH_SEED: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(crate::hash::SEED) };
+}
+
+pub(crate) fn hash_seed() -> u64 {
+    // Test configuration is set before any of the tables are built.
+    // Looking it up never initializes TLS, enters a piece, or records
+    // an engine-state read in a piece's initializer (ADR-0034, S8).
+    HASH_SEED
+        .try_initialized(std::cell::Cell::get)
+        .unwrap_or(crate::hash::SEED)
+}
+
+/// Run `f` with the given seed for newly constructed `gui::hash`
+/// hashers, including those constructed by a check. Existing hashers
+/// keep their seed. Restores the previous seed even if `f` panics.
+pub fn with_hash_seed<R>(seed: u64, f: impl FnOnce() -> R) -> R {
+    struct Restore(u64);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HASH_SEED.set(self.0);
+        }
+    }
+
+    let _restore = Restore(HASH_SEED.replace(seed));
+    f()
+}
+
+#[cfg(test)]
+pub(crate) const DRAIN_HASH_SEEDS: [u64; 2] = [0x51ed, 0xd280_0000_ffff];
+
+#[cfg(test)]
+pub(crate) fn drain_order_keys() -> Vec<u8> {
+    let mut keys: Vec<_> = (0..64).collect();
+    let mut rng = Rng::new(0xd280);
+    for i in (1..64).rev() {
+        keys.swap(i, rng.index(i.saturating_add(1)));
+    }
+    keys
+}
 #[cfg(debug_assertions)]
 pub(crate) use motion_check::{check_backdrops, ui_epoch, ui_written};
 

@@ -6,8 +6,8 @@
 #![expect(clippy::panic, reason = "values whose drop panics, as the reproducers need")]
 #![expect(clippy::expect_used, reason = "a reproducer that cannot run is a failed test")]
 
+use gui::hash::Map;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -27,18 +27,13 @@ impl Drop for Marker {
     }
 }
 
-/// An app's hasher whose drop, in a check, writes a registered cell.
-#[derive(Default)]
-struct AppHasher;
+/// An app value whose drop, in a check, writes a registered cell.
+/// The former caller hasher is now a compile-fail example on `Parts`.
+struct WritesCopy;
 
-impl std::hash::BuildHasher for AppHasher {
-    type Hasher = std::collections::hash_map::DefaultHasher;
-    fn build_hasher(&self) -> Self::Hasher {
-        std::collections::hash_map::DefaultHasher::new()
-    }
-}
+impl gui::engine::FreshValue for WritesCopy {}
 
-impl Drop for AppHasher {
+impl Drop for WritesCopy {
     fn drop(&mut self) {
         if gui::engine::forking() {
             COPY.set(Some(Rc::new(Marker)));
@@ -47,7 +42,7 @@ impl Drop for AppHasher {
 }
 
 gui::engine_local! {
-    [Fresh] static MAP: RefCell<HashMap<u8, u8, AppHasher>> = RefCell::default();
+    [Fresh] static MAP: RefCell<Map<u8, WritesCopy>> = RefCell::default();
     [Fork] static COPY: RefCell<Option<Rc<Marker>>> = RefCell::default();
 }
 
@@ -55,7 +50,9 @@ gui::engine_local! {
 fn the_switch_runs_no_destructor_a_drain_wrote() {
     MAP.with(|_| ());
     COPY.with(|_| ());
-    let ended = std::panic::catch_unwind(|| gui::testing::in_check(|| MAP.with(|_| ())));
+    let ended = std::panic::catch_unwind(|| {
+        gui::testing::in_check(|| MAP.with_borrow_mut(|m| m.insert(0, WritesCopy)));
+    });
     assert!(ended.is_ok(), "the check ends: the drain reached a fixed point");
     assert_eq!(RESTORE_DROPS.load(SeqCst), 0, "a user Drop ran inside restore");
 }
@@ -191,7 +188,7 @@ impl Drop for Value {
 }
 
 gui::engine_local! {
-    [Fresh] static PAIRS: RefCell<HashMap<Key, Value>> = RefCell::default();
+    [Fresh] static PAIRS: RefCell<Map<Key, Value>> = RefCell::default();
 }
 
 /// Since review r16 (S2 revised): the key's drop faults, the value is

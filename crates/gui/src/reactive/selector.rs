@@ -24,13 +24,13 @@
 //! - A check (ADR-0034) reads a live selector's whole value instead of a
 //!   flag: it makes no flag in the live map, and its answer is the same.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
 use std::rc::Rc;
 
 use super::{Signal, runtime};
 use crate::engine::WorldRefCell;
+use crate::hash::Map;
 
 #[cfg(test)]
 #[path = "selector_tests.rs"]
@@ -41,8 +41,25 @@ const SWEEP_FROM: usize = 16;
 
 /// A selector's flags by key, and the size at which the next insert sweeps.
 struct Flags<K> {
-    map: HashMap<K, Signal<bool>>,
+    map: Map<K, Signal<bool>>,
     sweep_at: usize,
+    closed: bool,
+}
+
+impl<K> Drop for Flags<K> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<K>() {
+            // A check-created selector may reach its last table handle
+            // in the runtime drain. The runtime owns its signals there.
+            let mut keys: Vec<_> = self.map.drain().collect();
+            keys.sort_unstable_by_key(|(_, flag)| flag.key());
+            let mut drops = crate::engine::Gather::new();
+            for (key, _) in keys {
+                drops.run(|| drop(key));
+            }
+            drops.finish();
+        }
+    }
 }
 
 type Table<K> = Rc<WorldRefCell<Flags<K>>>;
@@ -109,8 +126,9 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
         let table: Table<K> = Rc::new(WorldRefCell::new(
             "a selector's flags",
             Flags {
-                map: HashMap::new(),
+                map: Map::default(),
                 sweep_at: SWEEP_FROM,
+                closed: false,
             },
         ));
         // The flags are the selector's, not their readers': they go with
@@ -204,24 +222,27 @@ impl<K: Eq + Hash + Clone + 'static> Selector<K> {
             // A check: the live map is not its to write.
             return self.value.with(|v| v.as_ref() == Some(key));
         }
-        let (flag, dropped) = table.with_mut(|f| {
-            if let Some(flag) = f.map.get(key).copied().filter(Signal::is_alive) {
-                return (flag, Vec::new());
+        let mut dropped = Vec::new();
+        let flag = table.with_mut(|f| {
+            if f.closed {
+                return None;
             }
-            let dropped = if f.map.len() >= f.sweep_at {
-                sweep(f)
-            } else {
-                Vec::new()
-            };
+            if let Some(flag) = f.map.get(key).copied().filter(Signal::is_alive) {
+                return Some(flag);
+            }
+            if f.map.len() >= f.sweep_at {
+                dropped = sweep(f);
+            }
             let on = self.value.with_untracked(|v| v.as_ref() == Some(key));
             let flag = super::detached(|| Signal::new(on));
+            if let Some(stale) = f.map.remove_entry(key) {
+                dropped.push(stale);
+            }
             f.map.insert(key.clone(), flag);
-            (flag, dropped)
+            Some(flag)
         });
-        for gone in dropped {
-            gone.dispose_quietly();
-        }
-        flag.get()
+        dispose_flags(dropped);
+        flag.map_or_else(|| self.value.with(|v| v.as_ref() == Some(key)), |flag| flag.get())
     }
 
     /// What is selected (tracked whole: re-runs on every move).
@@ -288,26 +309,28 @@ const fn broken() -> bool {
 
 /// Drop the flags nothing reads from `f`; the next sweep waits for twice
 /// those kept. The dropped ones, to dispose once `f` is let go.
-fn sweep<K>(f: &mut Flags<K>) -> Vec<Signal<bool>> {
-    let mut dropped = Vec::new();
-    f.map.retain(|_, flag| {
-        let (index, _) = flag.key();
-        let read = flag.is_alive() && runtime::with(|rt| rt.sub_count(index) > 0);
-        if !read {
-            dropped.push(*flag);
-        }
-        read
-    });
+fn sweep<K: Eq + Hash>(f: &mut Flags<K>) -> Vec<(K, Signal<bool>)> {
+    let dropped = f
+        .map
+        .extract_if(|_, flag| {
+            let (index, _) = flag.key();
+            !flag.is_alive() || runtime::with(|rt| rt.sub_count(index) == 0)
+        })
+        .collect();
     f.sweep_at = f.map.len().saturating_mul(2).max(SWEEP_FROM);
-    by_slot(&mut dropped);
     dropped
 }
 
-/// `flags` in arena order: what they are disposed in, so the free list
-/// hands their slots out alike in every run, never in the map's hash
-/// order (failure class 4; ADR-0034, S6: a run's id stream).
-fn by_slot(flags: &mut [Signal<bool>]) {
-    flags.sort_unstable_by_key(Signal::key);
+/// Drop caller keys and dispose their flags in arena order, with the
+/// table borrow released so a destructor can re-enter the selector.
+fn dispose_flags<K>(mut flags: Vec<(K, Signal<bool>)>) {
+    flags.sort_unstable_by_key(|(_, flag)| flag.key());
+    let mut drops = crate::engine::Gather::new();
+    for (key, flag) in flags {
+        drops.run(|| drop(key));
+        drops.run(|| flag.dispose_quietly());
+    }
+    drops.finish();
 }
 
 /// Dispose every flag of `table` (its selector ends).
@@ -315,9 +338,9 @@ fn release<K>(table: &Table<K>) {
     if !table.is_here() {
         return;
     }
-    let mut flags: Vec<Signal<bool>> = table.with_mut(|f| f.map.drain().map(|(_, flag)| flag).collect());
-    by_slot(&mut flags);
-    for flag in flags {
-        flag.dispose_quietly();
-    }
+    let flags = table.with_mut(|f| {
+        f.closed = true;
+        f.map.drain().collect()
+    });
+    dispose_flags(flags);
 }

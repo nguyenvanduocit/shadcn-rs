@@ -12,10 +12,558 @@
 )]
 
 use super::{ForkMap, ForkSlab, SlabId, in_cold_frame};
-use crate::testing::{Rng, run_seeded};
+use crate::testing::{DRAIN_HASH_SEEDS, Rng, run_seeded, with_hash_seed};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
+
+use crate::holder::Keyed;
+use crate::reactive::Scope;
+use crate::testing::drain_order_keys;
+
+/// Log an actual destructor, optionally faulting after its one record.
+struct DropRecord {
+    id: u8,
+    panics: bool,
+    log: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Drop for DropRecord {
+    fn drop(&mut self) {
+        self.log.borrow_mut().push(self.id);
+        assert!(!self.panics, "drop {}", self.id);
+    }
+}
+
+impl super::FreshValue for DropRecord {}
+
+/// Cloned handles share the final drop so the log identifies the stored
+/// identity even when the fixture supplies an equivalent key to retain.
+struct Key(u8, Rc<DropRecord>);
+
+#[derive(Debug)]
+struct TracedKey {
+    id: u8,
+    tag: u8,
+    clones: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Clone for TracedKey {
+    fn clone(&self) -> Self {
+        self.clones.borrow_mut().push(self.id);
+        Self {
+            id: self.id,
+            tag: self.tag,
+            clones: Rc::clone(&self.clones),
+        }
+    }
+}
+
+impl PartialEq for TracedKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for TracedKey {}
+impl std::hash::Hash for TracedKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.id, state);
+    }
+}
+
+#[test]
+fn audit_r2_keyed_clones_in_issue_order() {
+    for seed in DRAIN_HASH_SEEDS {
+        with_hash_seed(seed, || {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            let clones = Rc::default();
+            for id in drain_order_keys() {
+                memo.get(
+                    &TracedKey {
+                        id,
+                        tag: 0,
+                        clones: Rc::clone(&clones),
+                    },
+                    || id,
+                );
+            }
+            let _ = clones.take();
+            memo.retain(|_, _| true);
+            assert_eq!(clones.take(), drain_order_keys());
+            scope.dispose();
+        });
+    }
+}
+
+#[test]
+fn audit_r2_keyed_reissue_stores_the_new_key_object() {
+    for seed in DRAIN_HASH_SEEDS {
+        with_hash_seed(seed, || {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            let clones = Rc::default();
+            for id in 0..65 {
+                memo.get(
+                    &TracedKey {
+                        id,
+                        tag: 0,
+                        clones: Rc::clone(&clones),
+                    },
+                    || id,
+                );
+            }
+            let reissue = || {
+                memo.retain(|key, _| key.id != 0);
+                let key = TracedKey {
+                    id: 0,
+                    tag: 1,
+                    clones: Rc::clone(&clones),
+                };
+                memo.get(&key, || 99);
+                memo.retain(|key, &value| {
+                    if key.id == 0 {
+                        assert_eq!((key.tag, value), (1, 99));
+                    }
+                    true
+                });
+            };
+            in_cold_frame(reissue);
+            reissue();
+            scope.dispose();
+        });
+    }
+}
+
+#[test]
+fn audit_r2_keyed_removals_allow_reentry_and_keep_the_memo_whole() {
+    struct KeyWithDrop {
+        id: u8,
+        owned: bool,
+        log: Rc<RefCell<Vec<(u8, usize)>>>,
+        memo: Keyed<Self, u8>,
+    }
+    impl PartialEq for KeyWithDrop {
+        fn eq(&self, other: &Self) -> bool {
+            self.id == other.id
+        }
+    }
+    impl Eq for KeyWithDrop {}
+    impl std::hash::Hash for KeyWithDrop {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            std::hash::Hash::hash(&self.id, h);
+        }
+    }
+    impl Clone for KeyWithDrop {
+        fn clone(&self) -> Self {
+            Self {
+                id: self.id,
+                owned: !self.owned,
+                log: Rc::clone(&self.log),
+                memo: self.memo,
+            }
+        }
+    }
+    impl Drop for KeyWithDrop {
+        fn drop(&mut self) {
+            if self.owned {
+                let len = self.memo.len();
+                self.log.borrow_mut().push((self.id, len));
+                assert!(self.id != 1, "recorded key drop");
+            }
+        }
+    }
+    for seed in DRAIN_HASH_SEEDS {
+        with_hash_seed(seed, || {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            let log = Rc::default();
+            let key = |id| KeyWithDrop {
+                id,
+                owned: false,
+                log: Rc::clone(&log),
+                memo,
+            };
+            // Cross the old 64-entry fold twice, including once during removal.
+            for id in 0..128 {
+                memo.get(&key(id), || id);
+            }
+            let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                memo.retain(|k, _| k.id == 0);
+            }));
+            let trace = log.take();
+            let live = (
+                memo.len(),
+                memo.peek(&key(0)),
+                (1..128).all(|id| memo.peek(&key(id)).is_none()),
+            );
+            scope.dispose();
+            let fault = fault.expect_err("one destructor panicked");
+            assert_eq!(super::said_of(&fault), "recorded key drop");
+            assert_eq!(trace, (1..128).rev().map(|id| (id, 1)).collect::<Vec<_>>());
+            assert_eq!(live, (1, Some(0), true));
+        });
+    }
+}
+
+#[test]
+fn audit_r2_fork_slab_drops_shadows_in_slot_order() {
+    crate::engine_local! {
+        [Fork(log)] static SHADOWS: RefCell<ForkSlab<Made>> = RefCell::default();
+    }
+    for seed in DRAIN_HASH_SEEDS {
+        std::thread::spawn(move || {
+            with_hash_seed(seed, || {
+                let (tx, rx) = channel();
+                let ids: Vec<_> =
+                    SHADOWS.with_borrow_mut(|s| (0..8).map(|id| s.insert(Made(Kind::Quiet(id), tx.clone()))).collect());
+                let ended = super::fork(|| {
+                    for &index in &[4, 1, 6, 2, 7, 0, 5, 3] {
+                        let id = ids.get(index).copied().expect("a live slot");
+                        SHADOWS.with_borrow(|s| {
+                            s.write(id, |v| {
+                                v.0 = Kind::Panics(u8::try_from(index).expect("small index"));
+                            })
+                        });
+                    }
+                });
+                assert_eq!(
+                    rx.try_iter().collect::<Vec<_>>(),
+                    (0..8).map(|id| format!("drop {id}")).collect::<Vec<_>>()
+                );
+                let super::Ended::Faulted(fault) = ended else {
+                    panic!("drop faults expected")
+                };
+                assert_eq!(fault.message, "drop 0 fails");
+                assert_eq!(
+                    fault.later.into_iter().map(|f| f.message).collect::<Vec<_>>(),
+                    (1..8).map(|id| format!("drop {id} fails")).collect::<Vec<_>>()
+                );
+            })
+        })
+        .join()
+        .expect("the fixture ran");
+    }
+}
+
+#[test]
+fn audit_r2_live_fork_map_drops_in_key_order() {
+    for seed in DRAIN_HASH_SEEDS {
+        with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut map = ForkMap::<u8, super::AppHandle<dyn std::any::Any>>::default();
+            for id in drain_order_keys() {
+                map.replace(id, super::AppHandle::new(Rc::new(marker(id, &log, false))));
+            }
+            drop(map);
+            assert_eq!(log.take(), (0..64).collect::<Vec<_>>());
+        });
+    }
+}
+
+impl Clone for Key {
+    fn clone(&self) -> Self {
+        Self(self.0, Rc::clone(&self.1))
+    }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for Key {}
+
+impl std::hash::Hash for Key {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        std::hash::Hash::hash(&self.0, h);
+    }
+}
+
+impl Key {
+    fn issue(memo: Keyed<Self, u8>, record: DropRecord) {
+        let id = record.id;
+        assert_eq!(memo.get(&Self(id, Rc::new(record)), || id), id);
+    }
+}
+
+crate::engine_local! {
+    [Fresh] static DRAIN_FRESH: RefCell<crate::hash::Map<u8, DropRecord>> = RefCell::default();
+    [Fork(log)] static DRAIN_FORK: RefCell<ForkMap<u8, super::AppHandle<dyn std::any::Any>>> = RefCell::default();
+    [Fork(log)] static DRAIN_SLAB: RefCell<ForkSlab<super::AppHandle<dyn std::any::Any>>> = RefCell::default();
+}
+
+fn record_fixture(
+    hash_seed: u64,
+    play: impl FnOnce(&[u8], Rc<RefCell<Vec<u8>>>, bool) -> super::Ended<()> + Send + 'static,
+    panics: bool,
+) -> (Vec<u8>, Vec<String>) {
+    std::thread::spawn(move || {
+        with_hash_seed(hash_seed, || {
+            let log = Rc::default();
+            let end = play(&drain_order_keys(), Rc::clone(&log), panics);
+            let faults = match end {
+                super::Ended::Kept(()) => Vec::new(),
+                super::Ended::Faulted(f) => {
+                    assert_eq!(f.phase, super::frame::Phase::Disposal);
+                    std::iter::once(f.message)
+                        .chain(f.later.into_iter().map(|f| f.message))
+                        .collect()
+                }
+                _ => panic!("drain fixture did not finish"),
+            };
+            let said = log.take();
+            (said, faults)
+        })
+    })
+    .join()
+    .expect("drain fixture ran")
+}
+
+fn assert_drain_order(
+    play: impl FnOnce(&[u8], Rc<RefCell<Vec<u8>>>, bool) -> super::Ended<()> + Send + Copy + 'static,
+    want: Vec<u8>,
+    panics: bool,
+) {
+    let faults = want
+        .iter()
+        .filter(|&&id| panics && id < 2)
+        .map(|id| format!("drop {id}"))
+        .collect();
+    let [a, b] = DRAIN_HASH_SEEDS.map(|seed| record_fixture(seed, play, panics));
+    assert_eq!(a, (want, faults));
+    assert_eq!(a, b);
+}
+
+fn marker(id: u8, log: &Rc<RefCell<Vec<u8>>>, panics: bool) -> DropRecord {
+    DropRecord {
+        id,
+        panics: panics && id < 2,
+        log: Rc::clone(log),
+    }
+}
+
+fn hold_record(record: DropRecord) -> Box<dyn FnOnce()> {
+    Box::new(move || drop(record))
+}
+
+#[test]
+fn check_drain_drops_reactive_cleanups_in_reverse_first_write_order() {
+    let want = (64..68).rev().chain(drain_order_keys().into_iter().rev()).collect();
+    assert_drain_order(
+        |keys, log, panics| {
+            let live: Vec<_> = (0..64).map(|_| Scope::detached()).collect();
+            super::fork(move || {
+                for &id in keys {
+                    live[usize::from(id)].run(|| crate::reactive::on_release(hold_record(marker(id, &log, panics))));
+                }
+                // A repeated write preserves the first position.
+                live[usize::from(keys[0])].run(|| crate::reactive::on_release(|| {}));
+                for id in 64..68 {
+                    Scope::detached().run(|| crate::reactive::on_release(hold_record(marker(id, &log, panics))));
+                }
+            })
+        },
+        want,
+        true,
+    );
+}
+
+#[test]
+fn check_drain_drops_component_instances_in_reverse_first_log_order() {
+    assert_drain_order(
+        |keys, log, panics| {
+            use crate::component::tests::{live_instance_slot, log_instance_drop};
+            let slots: Vec<_> = (0..64).map(|_| live_instance_slot()).collect();
+            super::fork(move || {
+                for &id in keys {
+                    log_instance_drop(|| hold_record(marker(id, &log, panics)), slots[usize::from(id)]);
+                }
+                log_instance_drop(|| Box::new(|| {}), slots[usize::from(keys[0])]);
+            })
+        },
+        drain_order_keys().into_iter().rev().collect(),
+        true,
+    );
+}
+
+#[test]
+fn keyed_retain_asks_in_issue_order() {
+    assert_drain_order(
+        |keys, log, _| {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            let storage_drops = Rc::default();
+            let written = crate::Signal::new(None);
+            for &id in keys {
+                Key::issue(memo, marker(id, &storage_drops, false));
+            }
+            memo.retain(|key, &id| {
+                assert_eq!(memo.peek(key), Some(id));
+                written.set(Some(id));
+                log.borrow_mut().push(id);
+                true
+            });
+            assert_eq!(written.get(), keys.last().copied());
+            scope.dispose();
+            super::Ended::Kept(())
+        },
+        drain_order_keys(),
+        false,
+    );
+}
+
+#[test]
+fn keyed_retain_preserves_an_identity_reissued_by_the_predicate() {
+    let scope = Scope::detached();
+    let memo = scope.run(Keyed::new);
+    let signal = crate::Signal::new(0);
+    for id in drain_order_keys() {
+        assert_eq!(memo.get(&id, || u16::from(id)), u16::from(id));
+    }
+    let mut called = Vec::new();
+    memo.retain(|&key, &identity| {
+        called.push(key);
+        assert_eq!(memo.peek(&key), Some(identity));
+        signal.set(key);
+        if key == 17 {
+            memo.retain(|&other, _| other != key);
+            assert_eq!(memo.get(&key, || 1000), 1000);
+            return false;
+        }
+        true
+    });
+    assert_eq!(called, drain_order_keys());
+    assert_eq!(memo.peek(&17), Some(1000));
+    assert_eq!(Some(signal.get()), called.last().copied());
+    scope.dispose();
+}
+
+#[test]
+fn keyed_retain_ends_cleanly_if_its_scope_is_disposed() {
+    assert_drain_order(
+        |keys, log, _| {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            for &id in keys {
+                Key::issue(memo, marker(id, &log, false));
+            }
+            let mut scope = Some(scope);
+            memo.retain(|_, _| {
+                if let Some(scope) = scope.take() {
+                    scope.dispose();
+                }
+                true
+            });
+            assert!(memo.is_empty());
+            super::Ended::Kept(())
+        },
+        drain_order_keys().into_iter().rev().collect(),
+        false,
+    );
+}
+
+#[test]
+fn keyed_retain_ten_thousand_keys_has_two_snapshot_allocations() {
+    let scope = Scope::detached();
+    let memo = scope.run(Keyed::new);
+    for key in 0..10_000_u64 {
+        assert_eq!(memo.get(&key, || key), key);
+    }
+    let ((), allocations) = crate::heap::allocations(|| memo.retain(|_, _| true));
+    assert_eq!(allocations, 2);
+    assert_eq!(memo.len(), 10_000);
+    scope.dispose();
+}
+
+#[test]
+fn keyed_keys_drop_in_reverse_issue_order() {
+    let want: Vec<_> = drain_order_keys().into_iter().chain(64..68).rev().collect();
+    assert_drain_order(
+        |keys, log, _| {
+            let scope = Scope::detached();
+            let memo = scope.run(Keyed::new);
+            // Cross the original layer's fold boundary.
+            for id in keys.iter().copied().chain(64..68) {
+                Key::issue(memo, marker(id, &log, false));
+            }
+            scope.dispose();
+            super::Ended::Kept(())
+        },
+        want,
+        false,
+    );
+}
+
+#[test]
+fn keyed_keys_drop_in_reverse_issue_order_in_a_check() {
+    assert_drain_order(
+        |keys, log, panics| {
+            super::fork(move || {
+                let memo = Scope::detached().run(Keyed::new);
+                for id in keys.iter().copied().chain(64..68) {
+                    Key::issue(memo, marker(id, &log, panics));
+                }
+            })
+        },
+        drain_order_keys().into_iter().chain(64..68).rev().collect(),
+        true,
+    );
+}
+
+#[test]
+fn fork_map_drain_splits_values_in_key_order() {
+    const DISPLACED: [u8; 4] = [67, 64, 66, 65];
+    assert_drain_order(
+        |keys, log, panics| {
+            DRAIN_FORK.with(|_| ());
+            super::fork(move || {
+                DRAIN_FORK.with_borrow_mut(|m| {
+                    for &id in keys {
+                        m.replace(id, super::AppHandle::new(Rc::new(marker(id, &log, panics))));
+                    }
+                    for id in DISPLACED {
+                        m.replace(id, super::AppHandle::new(Rc::new(marker(id, &log, false))));
+                        m.forget(&id);
+                    }
+                })
+            })
+        },
+        (0..64).chain(DISPLACED).collect(),
+        true,
+    );
+}
+
+#[test]
+fn fresh_map_teardown_is_the_same_under_two_hash_seeds() {
+    // Run successive constructions on one thread. A per-instance
+    // counter could start at the same value on newly spawned threads.
+    DRAIN_FRESH.with(|_| ());
+    let run = |seed| {
+        with_hash_seed(seed, || {
+            let log = Rc::default();
+            in_cold_frame(|| {
+                DRAIN_FRESH.with_borrow_mut(|m| {
+                    for id in drain_order_keys() {
+                        m.insert(id, marker(id, &log, false));
+                    }
+                })
+            });
+            log.take()
+        })
+    };
+    for seed in DRAIN_HASH_SEEDS {
+        let a = run(seed);
+        let b = run(seed);
+        let mut ids = a.clone();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..64).collect::<Vec<_>>());
+        assert_eq!(a, b, "replay at the same hash seed {seed}");
+    }
+    assert_ne!(run(DRAIN_HASH_SEEDS[0]), run(DRAIN_HASH_SEEDS[1]));
+}
 
 crate::engine_local! {
     [Fork(log)] static MAP: RefCell<ForkMap<u64, u32>> = RefCell::default();
@@ -231,6 +779,15 @@ impl Drop for Made {
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Make(Kind),
+    Drain {
+        site: DrainSite,
+        id: u8,
+        panics: bool,
+    },
+    Retain(u8),
+    Reissue(u8),
+    Selector(u8),
+    EndMemo,
     /// A write to live state, which the switch puts back.
     Write,
     /// A live release asked for by the body, numbered.
@@ -239,6 +796,94 @@ enum Step {
     Doom,
     /// The check cancelled by its owner (S10): wins over a doom.
     Cancel,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DrainSite {
+    Reactive,
+    Component,
+    Keyed,
+    ForkMap(u8),
+    SlabShadow(u8),
+    Fresh,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DrainTrace {
+    dropped: Vec<u8>,
+    asked: Vec<u8>,
+    faults: Vec<u8>,
+    selector: Vec<u8>,
+    reissued: Vec<u8>,
+}
+
+/// Model from the app's step history. The registration sequence in
+/// `run` fixes the reverse order of pieces. Values within each piece
+/// follow its own rule based on these steps.
+fn expect_drain(steps: &[Step]) -> (DrainTrace, Vec<u8>) {
+    let mut trace = DrainTrace::default();
+    let mut reactive = Vec::new();
+    let mut component = Vec::new();
+    let mut memo = Vec::new();
+    let mut fork = BTreeMap::new();
+    let mut shadows = BTreeMap::new();
+    let mut fresh = Vec::new();
+    let mut fresh_fault = None;
+    for step in steps {
+        match *step {
+            Step::Drain { site, id, panics } => match site {
+                DrainSite::Reactive => reactive.push((id, panics)),
+                DrainSite::Component => component.push((id, panics)),
+                DrainSite::Keyed => memo.push((id, panics)),
+                DrainSite::ForkMap(key) => {
+                    fork.insert(key, (id, panics));
+                }
+                DrainSite::SlabShadow(slot) => {
+                    shadows.insert(slot, (id, panics));
+                }
+                DrainSite::Fresh => {
+                    fresh.push(id);
+                    if panics {
+                        assert!(fresh_fault.replace(id).is_none());
+                    }
+                }
+            },
+            Step::Selector(id) => trace.selector.push(id),
+            Step::Reissue(id) => trace.reissued.push(id),
+            Step::Retain(mask) => {
+                trace.asked.extend(memo.iter().map(|&(id, _)| id));
+                for &(id, panics) in memo.iter().rev() {
+                    if !retained(id, panics, mask) {
+                        trace.dropped.push(id);
+                    }
+                }
+                memo.retain(|&(id, panics)| retained(id, panics, mask));
+            }
+            // The check owns its memo through the drain even if its
+            // scope has ended, so the same owned keys are still pending.
+            Step::EndMemo | Step::Make(_) | Step::Write | Step::Enqueue(_) | Step::Doom | Step::Cancel => {}
+        }
+    }
+    trace.faults.extend(fresh_fault);
+    for (id, panics) in fork
+        .into_values()
+        .chain(shadows.into_values())
+        .chain(memo.into_iter().rev())
+        .chain(component.into_iter().rev())
+        .chain(reactive.into_iter().rev())
+    {
+        trace.dropped.push(id);
+        if panics {
+            trace.faults.push(id);
+        }
+    }
+    (trace, fresh)
+}
+
+fn retained(id: u8, panics: bool, mask: u8) -> bool {
+    // Panicking values are left for the check's drain so it can isolate
+    // each panic and the body can finish all its steps.
+    panics || id & mask != 0
 }
 
 /// What a run is expected to end as, by the decisions (S1, S2, S5, S9):
@@ -253,7 +898,7 @@ struct Expected {
     faults: usize,
 }
 
-fn expect(steps: &[Step], body_panics: bool) -> Expected {
+fn expect(steps: &[Step], body_panics: bool, drain_faults: usize) -> Expected {
     let mut said = Vec::new();
     let mut released = Vec::new();
     let mut doomed = false;
@@ -265,7 +910,12 @@ fn expect(steps: &[Step], body_panics: bool) -> Expected {
             Step::Enqueue(i) => released.push(format!("release {i}")),
             Step::Doom => doomed = true,
             Step::Cancel => cancelled = true,
-            Step::Write => {}
+            Step::Write
+            | Step::Drain { .. }
+            | Step::Retain(_)
+            | Step::Reissue(_)
+            | Step::Selector(_)
+            | Step::EndMemo => {}
         }
     }
     // The disposal loop: a round drops what the last made, in order; a
@@ -273,8 +923,8 @@ fn expect(steps: &[Step], body_panics: bool) -> Expected {
     // in a row is a runaway; a panicking drop is a fault, recorded, and the
     // disposal goes on (S2, review r16): the first fault is the report, and
     // only a runaway sets the rest aside (never dropped).
-    let mut fault = None;
-    let mut faults = 0;
+    let mut fault = (drain_faults != 0).then_some("Disposal");
+    let mut faults = drain_faults;
     let mut rounds = 0;
     loop {
         let batch = std::mem::take(&mut pending);
@@ -331,60 +981,184 @@ fn expect(steps: &[Step], body_panics: bool) -> Expected {
 }
 
 /// Run one generated check on a thread of its own, and say how it ended.
-fn run(steps: Vec<Step>, body_panics: bool) -> Expected {
+fn run(steps: Vec<Step>, body_panics: bool, hash_seed: u64) -> (Expected, DrainTrace, Vec<u8>) {
     std::thread::spawn(move || {
-        let (tx, rx) = channel();
-        let body = tx.clone();
-        let ended = super::fork(move || {
-            for s in steps {
-                match s {
-                    Step::Make(k) => {
-                        V3.with_borrow_mut(|v| v.insert(Made(k, body.clone())));
-                    }
-                    Step::Write => V3_LIVE.set(true),
-                    Step::Enqueue(i) => {
-                        let tx = body.clone();
-                        super::when_live(move || {
-                            let _sent = tx.send(format!("release {i}"));
-                        });
-                    }
-                    Step::Doom => super::drop_fork("v3"),
-                    Step::Cancel => super::cancel_check(),
+        with_hash_seed(hash_seed, || {
+            let (tx, rx) = channel();
+            let body = tx.clone();
+            let dropped = Rc::default();
+            let fresh = Rc::default();
+            let asked = RefCell::new(Vec::new());
+            let selector_log = Rc::default();
+            let mut reissued = Vec::new();
+            let selector = crate::reactive::Selector::new();
+            for &step in &steps {
+                if let Step::Selector(id) = step {
+                    let owner = Scope::detached();
+                    let key = Key(id, Rc::new(marker(id, &selector_log, false)));
+                    owner.run(|| {
+                        crate::reactive::Effect::new(move || {
+                            assert!(!selector.is(&key));
+                        })
+                    });
+                    owner.dispose();
                 }
             }
-            assert!(!body_panics, "the body fails");
-        });
-        let faults = match &ended {
-            super::Ended::Faulted(f) => 1 + f.later.len(),
-            _ => 0,
-        };
-        let outcome = match &ended {
-            super::Ended::Kept(()) => String::from("kept"),
-            super::Ended::Dropped(_) => String::from("dropped"),
-            super::Ended::Panicked(_) => String::from("panicked"),
-            super::Ended::Faulted(f) => format!("faulted {:?}", f.phase),
-            super::Ended::Poisoned => String::from("poisoned"),
-            super::Ended::Cancelled => String::from("cancelled"),
-        };
-        // The live releases, after the switch, as the pipeline runs them.
-        let _failed = std::panic::catch_unwind(super::run_releases);
-        assert!(!V3_LIVE.get(), "the live state is whole");
-        assert_eq!(V3.with_borrow(|v| v.len()), 0, "the live slab is whole");
-        drop(tx);
-        Expected {
-            outcome,
-            said: rx.try_iter().collect(),
-            poisoned: super::frame::poisoned().is_some(),
-            faults,
-        }
+            selector.dispose();
+            let mut panicking_keys = [false; 256];
+            // Register in one order, independent of the step ordering.
+            let live_scopes: Vec<_> = (0..steps.len()).map(|_| Scope::detached()).collect();
+            let live_instances: Vec<_> = (0..steps.len())
+                .map(|_| crate::component::tests::live_instance_slot())
+                .collect();
+            Scope::detached().run(Keyed::<Key, u8>::new);
+            let inherited_scope = Scope::detached();
+            let inherited = inherited_scope.run(Keyed::new);
+            let clones = Rc::default();
+            let make_key = |id, tag| TracedKey {
+                id,
+                tag,
+                clones: Rc::clone(&clones),
+            };
+            for id in 0..96 {
+                inherited.get(&make_key(id, 0), || id);
+            }
+            let shadows: Vec<_> = DRAIN_SLAB.with_borrow_mut(|slab| {
+                (0..32)
+                    .map(|_| slab.insert(super::AppHandle::new(Rc::new(()))))
+                    .collect()
+            });
+            DRAIN_FORK.with(|_| ());
+            DRAIN_FRESH.with(|_| ());
+            V3.with(|_| ());
+
+            let ended = super::fork(|| {
+                let memo_scope = Scope::detached();
+                let memo = memo_scope.run(Keyed::new);
+                for s in steps {
+                    match s {
+                        Step::Make(k) => {
+                            V3.with_borrow_mut(|v| v.insert(Made(k, body.clone())));
+                        }
+                        Step::Write => V3_LIVE.set(true),
+                        Step::Enqueue(i) => {
+                            let tx = body.clone();
+                            super::when_live(move || {
+                                let _sent = tx.send(format!("release {i}"));
+                            });
+                        }
+                        Step::Doom => super::drop_fork("v3"),
+                        Step::Cancel => super::cancel_check(),
+                        Step::Drain { site, id, panics } => {
+                            let log = if matches!(site, DrainSite::Fresh) {
+                                &fresh
+                            } else {
+                                &dropped
+                            };
+                            let record = DropRecord {
+                                id,
+                                panics,
+                                log: Rc::clone(log),
+                            };
+                            let index = usize::from(id);
+                            match site {
+                                DrainSite::Reactive => live_scopes
+                                    .get(index)
+                                    .expect("a generated scope")
+                                    .run(|| crate::reactive::on_release(hold_record(record))),
+                                DrainSite::Component => crate::component::tests::log_instance_drop(
+                                    || hold_record(record),
+                                    *live_instances.get(index).expect("a generated instance"),
+                                ),
+                                DrainSite::Keyed => {
+                                    *panicking_keys.get_mut(index).expect("a generated key") = panics;
+                                    Key::issue(memo, record);
+                                }
+                                DrainSite::ForkMap(key) => DRAIN_FORK.with_borrow_mut(|m| {
+                                    m.replace(key, super::AppHandle::new(Rc::new(record)));
+                                }),
+                                DrainSite::SlabShadow(slot) => DRAIN_SLAB.with_borrow(|slab| {
+                                    let slot = *shadows.get(usize::from(slot)).expect("a shadow slot");
+                                    slab.write(slot, |value| *value = super::AppHandle::new(Rc::new(record)));
+                                }),
+                                DrainSite::Fresh => DRAIN_FRESH.with_borrow_mut(|m| {
+                                    m.insert(id, record);
+                                }),
+                            }
+                        }
+                        Step::Retain(mask) => memo.retain(|_, &id| {
+                            asked.borrow_mut().push(id);
+                            let panics = *panicking_keys.get(usize::from(id)).expect("an issued key");
+                            retained(id, panics, mask)
+                        }),
+                        Step::Reissue(id) => {
+                            inherited.retain(|key, _| key.id != id);
+                            inherited.get(&make_key(id, 1), || 100);
+                            inherited.retain(|key, &value| {
+                                if key.id == id {
+                                    assert_eq!((key.tag, value), (1, 100));
+                                    reissued.push(key.id);
+                                }
+                                true
+                            });
+                        }
+                        Step::Selector(_) => {}
+                        Step::EndMemo => memo_scope.dispose(),
+                    }
+                }
+                assert!(!body_panics, "the body fails");
+            });
+            let (faults, drain_faults) = match &ended {
+                super::Ended::Faulted(f) => (
+                    1 + f.later.len(),
+                    std::iter::once(f)
+                        .chain(&f.later)
+                        .filter_map(|f| f.message.strip_prefix("drop ")?.parse().ok())
+                        .collect(),
+                ),
+                _ => (0, Vec::new()),
+            };
+            let outcome = match &ended {
+                super::Ended::Kept(()) => String::from("kept"),
+                super::Ended::Dropped(_) => String::from("dropped"),
+                super::Ended::Panicked(_) => String::from("panicked"),
+                super::Ended::Faulted(f) => format!("faulted {:?}", f.phase),
+                super::Ended::Poisoned => String::from("poisoned"),
+                super::Ended::Cancelled => String::from("cancelled"),
+            };
+            // The live releases, after the switch, as the pipeline runs them.
+            let _failed = std::panic::catch_unwind(super::run_releases);
+            assert!(!V3_LIVE.get(), "the live state is whole");
+            assert_eq!(V3.with_borrow(|v| v.len()), 0, "the live slab is whole");
+            for id in 0..96 {
+                assert_eq!(
+                    inherited.peek(&make_key(id, 0)),
+                    Some(id),
+                    "the inherited memo is whole"
+                );
+            }
+            inherited_scope.dispose();
+            drop(tx);
+            (
+                Expected {
+                    outcome,
+                    said: rx.try_iter().collect(),
+                    poisoned: super::frame::poisoned().is_some(),
+                    faults,
+                },
+                DrainTrace {
+                    dropped: dropped.take(),
+                    asked: asked.into_inner(),
+                    faults: drain_faults,
+                    reissued,
+                    selector: selector_log.take(),
+                },
+                fresh.take(),
+            )
+        })
     })
     .join()
-    .unwrap_or_else(|_| Expected {
-        outcome: String::from("the thread panicked"),
-        said: Vec::new(),
-        poisoned: false,
-        faults: 0,
-    })
+    .expect("the generated check ran")
 }
 
 fn kind(rng: &mut Rng, i: u8) -> Kind {
@@ -419,10 +1193,56 @@ fn generated_checks_end_as_the_decisions_say() {
                 _ => Step::Doom,
             });
         }
+        let selector_count = if rng.chance(0.5) { 12 } else { 17 };
+        steps.extend(drain_order_keys().into_iter().take(selector_count).map(Step::Selector));
+        let mut fresh_fault = false;
+        for id in 0..32_u8 {
+            let site = match rng.below(9) {
+                0 => DrainSite::Reactive,
+                1 => DrainSite::Component,
+                2 => DrainSite::Keyed,
+                3 => DrainSite::ForkMap(id.rotate_left(3)),
+                4 => DrainSite::Fresh,
+                5 => DrainSite::SlabShadow(id.wrapping_mul(13) % 32),
+                6 => {
+                    steps.push(Step::Reissue(u8::try_from(rng.below(96)).expect("a live key")));
+                    continue;
+                }
+                _ => {
+                    steps.push(Step::Retain(u8::try_from(rng.below(8)).expect("a small mask")));
+                    continue;
+                }
+            };
+            let mut panics = rng.chance(0.25);
+            if matches!(site, DrainSite::Fresh) {
+                panics &= !fresh_fault;
+                fresh_fault |= panics;
+            }
+            steps.push(Step::Drain { site, id, panics });
+        }
+        steps.push(Step::Reissue(u8::try_from(rng.below(96)).expect("a live key")));
+        steps.push(Step::EndMemo);
         let body_panics = rng.chance(0.2);
-        let want = expect(&steps, body_panics);
-        let got = run(steps.clone(), body_panics);
-        assert_eq!(got, want, "seed {seed}: {steps:?}, body panics: {body_panics}");
+        let (order, fresh) = expect_drain(&steps);
+        let want = expect(&steps, body_panics, order.faults.len());
+        let mut repeat = None;
+        for hash_seed in [DRAIN_HASH_SEEDS[0], DRAIN_HASH_SEEDS[0], DRAIN_HASH_SEEDS[1]] {
+            let (got, observed_order, mut observed_fresh) = run(steps.clone(), body_panics, hash_seed);
+            assert_eq!(
+                got, want,
+                "seed {seed}/{hash_seed}: {steps:?}, body panics: {body_panics}"
+            );
+            assert_eq!(observed_order, order, "seed {seed}/{hash_seed}: {steps:?}");
+            if hash_seed == DRAIN_HASH_SEEDS[0] {
+                assert_eq!(
+                    repeat.get_or_insert_with(|| observed_fresh.clone()),
+                    &observed_fresh,
+                    "fresh replay, seed {seed}"
+                );
+            }
+            observed_fresh.sort_unstable();
+            assert_eq!(observed_fresh, fresh, "fresh ownership, seed {seed}/{hash_seed}");
+        }
     });
 }
 

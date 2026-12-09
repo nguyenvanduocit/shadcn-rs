@@ -449,7 +449,7 @@ pub(super) struct Plan {
     fx: Vec<Fx>,
     routes: Vec<Route>,
     root: Vec<Entry>,
-    layers: foldhash::HashMap<u32, LayerPlan>,
+    layers: crate::hash::Map<u32, LayerPlan>,
     /// The canvas's entries.
     shown: Vec<Shown>,
     /// Each chunk's effects, innermost first, and the chunks under each
@@ -1000,7 +1000,7 @@ impl GpuRenderer {
         let mut routes = Vec::with_capacity(scene.chunks.len());
         let mut place = Vec::with_capacity(scene.chunks.len());
         let mut root: Vec<Entry> = Vec::new();
-        let mut layers: foldhash::HashMap<u32, LayerPlan> = foldhash::HashMap::default();
+        let mut layers: crate::hash::Map<u32, LayerPlan> = crate::hash::Map::default();
         for (i, (c, chain)) in scene.chunks.iter().zip(&chains).enumerate() {
             let route = self.route(scene, c, chain, &fx);
             routes.push(route);
@@ -1112,8 +1112,9 @@ impl GpuRenderer {
                 .collect(),
             dirty: Vec::new(),
         };
-        let ids: Vec<u32> = plan.layers.keys().copied().collect();
+        let mut ids: Vec<u32> = plan.layers.keys().copied().collect();
         if cfg!(debug_assertions) || self.cold_plan {
+            ids.sort_unstable();
             for &l in &ids {
                 check_output_clip(scene, &plan, l);
             }

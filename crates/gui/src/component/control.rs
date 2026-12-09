@@ -383,7 +383,7 @@ where
             held: Vec::new(),
             reported: Vec::new(),
             left: Vec::new(),
-            leaving_by_key: HashMap::new(),
+            leaving_by_key: LeavingIndex::default(),
             core: Core::new(self.site, self.name),
         })
     }
@@ -439,7 +439,7 @@ struct Rows<T: 'static, K: 'static> {
     left: Vec<Option<Kept<T, K>>>,
     /// Each leaving row's slot and instance by its identity in the source
     /// (key, occurrence): a revival finds it in O(1) (K4d r1, D).
-    leaving_by_key: HashMap<(K, u32), (usize, Id)>,
+    leaving_by_key: LeavingIndex<K>,
     core: Core,
 }
 
@@ -455,6 +455,89 @@ impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
             leaving_by_key: self.leaving_by_key.clone(),
             core: self.core.clone(),
         }
+    }
+}
+
+type LeavingEntry<K> = (Rc<(K, u32)>, (usize, Id));
+
+struct LeavingIndex<K>(crate::hash::Map<Rc<(K, u32)>, (usize, Id)>);
+
+impl<K> Default for LeavingIndex<K> {
+    fn default() -> Self {
+        Self(crate::hash::Map::default())
+    }
+}
+
+fn leaving_instance_order<K>((_, (_, instance)): &LeavingEntry<K>) -> (usize, u32) {
+    (instance.slot, instance.generation)
+}
+
+impl<K> Clone for LeavingIndex<K> {
+    fn clone(&self) -> Self {
+        // A check's copy shares the keys. No caller Clone, Hash or Eq
+        // runs when the instance copies this index.
+        Self(self.0.clone())
+    }
+}
+
+impl<K> Drop for LeavingIndex<K> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<K>() {
+            let mut keys: Vec<_> = self.0.drain().collect();
+            keys.sort_unstable_by_key(leaving_instance_order);
+            let mut drops = crate::engine::Gather::new();
+            for (key, _) in keys {
+                drops.run(|| drop(key));
+            }
+            drops.finish();
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_leaving_index_shares_keys_and_drops_in_instance_order() {
+    struct Key(u8, Rc<RefCell<Vec<(bool, u8)>>>);
+    impl Clone for Key {
+        fn clone(&self) -> Self {
+            self.1.borrow_mut().push((true, self.0));
+            Self(self.0, Rc::clone(&self.1))
+        }
+    }
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            self.0.hash(h);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push((false, self.0));
+        }
+    }
+    for seed in crate::testing::DRAIN_HASH_SEEDS {
+        crate::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut index = LeavingIndex::default();
+            for id in crate::testing::drain_order_keys() {
+                let slot = usize::from(id);
+                index.0.insert(
+                    Rc::new((Key(id, Rc::clone(&log)), 0)),
+                    (slot, Id { slot, generation: 1 }),
+                );
+            }
+            let copy = index.clone();
+            assert!(log.take().is_empty());
+            drop(copy);
+            assert!(log.take().is_empty());
+            drop(index);
+            assert_eq!(log.take(), (0..64).map(|id| (false, id)).collect::<Vec<_>>());
+        });
     }
 }
 
@@ -633,9 +716,9 @@ where
             let kept = self.left.get_mut(e.row.slot).and_then(Option::take);
             let identity = kept.as_ref().map(|k| (k.key.clone(), k.occ));
             if let Some(identity) = &identity
-                && self.leaving_by_key.get(identity) == Some(&(e.row.slot, e.id))
+                && self.leaving_by_key.0.get(identity) == Some(&(e.row.slot, e.id))
             {
-                self.leaving_by_key.remove(identity);
+                self.leaving_by_key.0.remove(identity);
             }
             self.core.end_one(me, &mut all, n, &e, &mut at);
         }
@@ -690,7 +773,9 @@ where
             let before = next.get(&row.inst).copied().flatten();
             if nominated {
                 let slot = self.core.start_exit(me, row.inst, row.ident, before, now);
-                self.leaving_by_key.insert((row.key.clone(), row.occ), (slot, row.inst));
+                self.leaving_by_key
+                    .0
+                    .insert(Rc::new((row.key.clone(), row.occ)), (slot, row.inst));
                 if self.left.len() <= slot {
                     self.left.resize_with(slot.saturating_add(1), || None);
                 }
@@ -712,7 +797,7 @@ where
     fn forget_left(&mut self) {
         if self.core.exits.is_empty() && self.core.slots > 0 {
             self.left.clear();
-            self.leaving_by_key.clear();
+            drop(std::mem::take(&mut self.leaving_by_key));
             self.core.free.clear();
             self.core.slots = 0;
         }
@@ -724,7 +809,7 @@ where
         if self.core.exits.is_empty() || suppressed(Suppress::Revive) {
             return None;
         }
-        let (slot, inst) = self.leaving_by_key.remove(&(key.clone(), occ))?;
+        let (slot, inst) = self.leaving_by_key.0.remove(&(key.clone(), occ))?;
         if self.left.get(slot).and_then(Option::as_ref).map(|k| k.inst) != Some(inst) {
             return None;
         }
@@ -2175,7 +2260,7 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
         held: Vec::new(),
         reported: Vec::new(),
         left: Vec::new(),
-        leaving_by_key: HashMap::new(),
+        leaving_by_key: LeavingIndex::default(),
         core,
     };
     state.merge();
@@ -2258,7 +2343,7 @@ crate::engine::engine_local! {
     /// nodes captured (a drag, a touch) is released.
     [Fresh] static FROZE: Cell<bool> = const { Cell::new(false) };
     /// Per-owner exit durations from the completed live layout (D058, D144).
-    [Fresh] static REPORTED: RefCell<foldhash::HashMap<crate::reactive::OwnerId, Option<u64>>> = RefCell::default();
+    [Fresh] static REPORTED: RefCell<crate::hash::Map<crate::reactive::OwnerId, Option<u64>>> = RefCell::default();
 }
 
 /// Layout reports the longest placed exit. Cold uses its copy of the ledger.

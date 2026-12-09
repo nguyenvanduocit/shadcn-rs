@@ -12,8 +12,8 @@
 //! mounts its new instance before the old one leaves: the old one's leaving
 //! finds the slot is no longer its own and leaves it be.
 
+use crate::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 
 use crate::engine::{WorldCell, WorldRefCell};
 use std::fmt;
@@ -705,8 +705,8 @@ pub struct Keyed<K: 'static, V: 'static> {
 
 /// What a [`Keyed`] remembers: not reactive state, since nothing reads it
 /// tracked (an answer for a key never changes while it is kept).
-struct Memo<K, V> {
-    map: Layered<K, Entry<V>>,
+struct Memo<K, V: Copy> {
+    map: Layered<K, V>,
     /// Map operations so far: the measure of the work, for tests.
     #[cfg(any(test, feature = "testing"))]
     work: u64,
@@ -714,183 +714,158 @@ struct Memo<K, V> {
     next: u64,
 }
 
-/// A map whose copy costs O(1) and whose writes after a copy cost what
-/// they change: a fork's first write to a memo saves a copy of it
-/// ([`MEMOS`], ADR-0028 rule 4), and a memo of a million keys must not be
-/// copied for one insert (Codex 7, F1 review 6). A shared base, and the
-/// writes since in a layer of their own (`None`: taken out). The layer is
-/// folded into the base once it holds [`LAYER`] writes and nothing shares
-/// either, which is always so live (a write costs amortised O(1)). The
-/// persistent structures' path copying (Driscoll et al., 1989), at the one
-/// level a hash map needs.
-///
-/// A check's copy ([`Self::overlaid`]) shares the live base and layer
-/// read-only and writes an overlay of its own (ADR-0034, S7): its first
-/// write copies no live key, every key operation runs in the check's body
-/// (the [`Keyed`] method its code called), and its drain hands back the
-/// overlay one entry per box ([`Self::parts`], S9).
-struct Layered<K, V> {
-    base: Rc<HashMap<K, V>>,
-    layer: Rc<HashMap<K, Option<V>>>,
-    /// A check's writes over the live base and layer (`None` taken out);
-    /// `None` live, and in a memo a check made, which owns its maps.
-    over: Option<HashMap<K, Option<V>>>,
-    len: usize,
+/// A live memo owns one table. A check shares it read-only and stores
+/// its writes separately (ADR-0034 S7). A removal masks a live entry by
+/// its generation, so a tombstone needs neither a copy of the caller's
+/// key nor a table merge.
+struct Layered<K, V: Copy> {
+    base: Rc<Map<K, Entry<V>>>,
+    over: Option<MemoOverlay<K, V>>,
 }
 
-/// How many writes a [`Layered`] keeps beside its base before folding them in.
-const LAYER: usize = 64;
+struct MemoOverlay<K, V: Copy> {
+    entries: Map<K, Entry<V>>,
+    removed: crate::hash::Set<u64>,
+}
 
-impl<K: Eq + std::hash::Hash + Clone, V: Clone> Layered<K, V> {
+impl<K: Eq + std::hash::Hash, V: Copy> Layered<K, V> {
     fn new() -> Self {
         Self {
             base: Rc::default(),
-            layer: Rc::default(),
             over: None,
-            len: 0,
         }
     }
 
-    /// A check's copy of a live map: its base and layer shared (O(1), no
-    /// key touched), its writes in an overlay of its own. Only a live map
-    /// is copied, which has no overlay.
     fn overlaid(&self) -> Self {
         Self {
             base: Rc::clone(&self.base),
-            layer: Rc::clone(&self.layer),
-            over: Some(HashMap::new()),
-            len: self.len,
+            over: Some(MemoOverlay {
+                entries: Map::default(),
+                removed: crate::hash::Set::default(),
+            }),
         }
     }
 
-    /// `k` as the base and layer have it.
-    fn lower(&self, k: &K) -> Option<&V> {
-        match self.layer.get(k) {
-            Some(v) => v.as_ref(),
-            None => self.base.get(k),
-        }
-    }
-
-    fn get(&self, k: &K) -> Option<&V> {
-        if let Some(o) = &self.over
-            && let Some(v) = o.get(k)
+    fn get(&self, key: &K) -> Option<&Entry<V>> {
+        if let Some(over) = &self.over
+            && let Some(entry) = over.entries.get(key)
         {
-            return v.as_ref();
+            return Some(entry);
         }
-        self.lower(k)
+        self.base.get(key).filter(|entry| self.shows_base(entry))
+    }
+
+    fn shows_base(&self, entry: &Entry<V>) -> bool {
+        self.over
+            .as_ref()
+            .is_none_or(|over| !over.removed.contains(&entry.generation))
     }
 
     fn len(&self) -> usize {
-        self.len
+        self.over.as_ref().map_or(self.base.len(), |over| {
+            self.base
+                .len()
+                .saturating_sub(over.removed.len())
+                .saturating_add(over.entries.len())
+        })
     }
 
-    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        let over = self.over.as_ref();
-        let layer = &self.layer;
-        let shown = move |k: &K| over.is_none_or(|o| !o.contains_key(k));
+    fn iter(&self) -> impl Iterator<Item = (&K, &Entry<V>)> {
         self.base
             .iter()
-            .filter(move |(k, _)| !layer.contains_key(*k) && shown(k))
-            .chain(
-                layer
-                    .iter()
-                    .filter(move |(k, _)| shown(k))
-                    .filter_map(|(k, v)| v.as_ref().map(|v| (k, v))),
-            )
-            .chain(
-                over.into_iter()
-                    .flat_map(HashMap::iter)
-                    .filter_map(|(k, v)| v.as_ref().map(|v| (k, v))),
-            )
+            .filter(|(_, entry)| self.shows_base(entry))
+            .chain(self.over.iter().flat_map(|over| over.entries.iter()))
     }
 
-    /// Where a write goes: a check's overlay; live, the layer (folded
-    /// first once full).
-    fn top(&mut self) -> &mut HashMap<K, Option<V>> {
-        if self.over.is_none() {
-            self.fold();
+    /// Holds are updated only in live scopes. A check asks for an identity
+    /// without taking a hold, and disposes none of the live holds.
+    fn live_entry_mut(&mut self, key: &K) -> Option<&mut Entry<V>> {
+        if self.over.is_some() {
+            return None;
         }
-        match &mut self.over {
-            Some(o) => o,
-            None => Rc::make_mut(&mut self.layer),
-        }
+        Rc::get_mut(&mut self.base)?.get_mut(key)
     }
 
-    /// The layer folded into the base, once it is full and nothing shares
-    /// either (live: always so).
-    fn fold(&mut self) {
-        if self.layer.len() < LAYER {
-            return;
-        }
-        if let (Some(base), Some(layer)) = (Rc::get_mut(&mut self.base), Rc::get_mut(&mut self.layer)) {
-            for (k, v) in layer.drain() {
-                match v {
-                    Some(v) => base.insert(k, v),
-                    None => base.remove(&k),
-                };
-            }
-        }
-    }
-
-    fn write(&mut self, k: K, v: Option<V>) {
-        // A removal leaves a tombstone over what is under the top map.
-        let under = match self.over {
-            Some(_) => self.lower(&k).is_some(),
-            None => self.base.contains_key(&k),
+    /// The caller has checked that this key has no active identity.
+    fn insert(&mut self, key: &mut Option<K>, entry: Entry<V>) {
+        let map = match &mut self.over {
+            Some(over) => Some(&mut over.entries),
+            None => Rc::get_mut(&mut self.base),
         };
-        let top = self.top();
-        if v.is_none() && !under {
-            top.remove(&k);
-        } else {
-            top.insert(k, v);
+        if let Some(map) = map
+            && let Some(candidate) = key.take()
+        {
+            map.insert(candidate, entry);
         }
     }
 
-    fn get_mut(&mut self, k: &K) -> Option<&mut V> {
-        let v = self.get(k)?.clone();
-        let top = self.top();
-        if !top.contains_key(k) {
-            top.insert(k.clone(), Some(v));
+    fn remove_entry(&mut self, key: &K) -> Option<K> {
+        let Some(over) = &mut self.over else {
+            return Rc::get_mut(&mut self.base)?.remove_entry(key).map(|(key, _)| key);
+        };
+        if let Some((key, _)) = over.entries.remove_entry(key) {
+            // Any equal live entry was already masked before this key was issued.
+            return Some(key);
         }
-        top.get_mut(k).and_then(Option::as_mut)
-    }
-
-    fn insert(&mut self, k: K, v: V) -> Option<V> {
-        let old = self.get(&k).cloned();
-        if old.is_none() {
-            self.len = self.len.saturating_add(1);
+        if let Some(entry) = self.base.get(key) {
+            over.removed.insert(entry.generation);
         }
-        self.write(k, Some(v));
-        old
-    }
-
-    fn remove_entry(&mut self, k: &K) -> Option<(K, V)> {
-        let old = self.get(k)?.clone();
-        self.write(k.clone(), None);
-        self.len = self.len.saturating_sub(1);
-        Some((k.clone(), old))
+        None
     }
 }
 
-impl<K: 'static, V: 'static> Layered<K, V> {
-    /// Taken apart for a check's drain (ADR-0034, S9): a map it owns, one
-    /// entry per box; one it shares with the live memo let go of here.
-    /// Shared, the handle's drop only counts down (another holds it, so no
-    /// key drops and no code runs); handed back instead, a runaway check
-    /// would set it aside, and it would pin the live maps shared for good,
-    /// so they would never fold again.
-    fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
-        use crate::engine::map_apart;
-        match Rc::try_unwrap(self.base) {
-            Ok(base) => map_apart(base, out),
-            Err(shared) => drop(shared),
+impl<K, V: Copy> Layered<K, V> {
+    /// Keys owned by exactly one of the tables, latest issue first (D280).
+    /// A check that shares its base takes only its overlay's entries.
+    fn take_keys(&mut self) -> Vec<(std::cmp::Reverse<u64>, K)> {
+        let over = self.over.as_mut().map(|over| &mut over.entries);
+        let base = Rc::get_mut(&mut self.base);
+        let mut keys = Vec::with_capacity(
+            over.as_ref()
+                .map_or(0, |map| map.len())
+                .saturating_add(base.as_ref().map_or(0, |map| map.len())),
+        );
+        for map in over.into_iter().chain(base) {
+            keys.extend(
+                map.drain()
+                    .map(|(key, entry)| (std::cmp::Reverse(entry.generation), key)),
+            );
         }
-        match Rc::try_unwrap(self.layer) {
-            Ok(layer) => map_apart(layer, out),
-            Err(shared) => drop(shared),
+        keys.sort_unstable_by_key(|(generation, _)| *generation);
+        keys
+    }
+}
+
+impl<K, V: Copy> Drop for Layered<K, V> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<K>() {
+            let mut drops = crate::engine::Gather::new();
+            for (_, key) in self.take_keys() {
+                drops.run(|| drop(key));
+            }
+            drops.finish();
         }
-        if let Some(over) = self.over {
-            map_apart(over, out);
+    }
+}
+
+impl<K: 'static, V: Copy + 'static> Layered<K, V> {
+    /// A check drops each caller key under its own catch (S9). Inert maps
+    /// go whole. Shared handles count down immediately so quarantine
+    /// cannot pin the live memo's storage.
+    fn parts(mut self, out: &mut Vec<Box<dyn std::any::Any>>) {
+        if std::mem::needs_drop::<K>() {
+            out.extend(
+                self.take_keys()
+                    .into_iter()
+                    .map(|(_, key)| -> Box<dyn std::any::Any> { Box::new(key) }),
+            );
+        } else {
+            if let Some(over) = self.over.take() {
+                crate::engine::whole(over, out);
+            }
+            if let Some(base) = Rc::get_mut(&mut self.base) {
+                crate::engine::whole(std::mem::take(base), out);
+            }
         }
     }
 }
@@ -904,24 +879,26 @@ struct Entry<V> {
     generation: u64,
 }
 
-impl<K: Eq + std::hash::Hash + Clone, V: Copy> Memo<K, V> {
-    /// `value` kept for `key` unless an identity is already kept for it
-    /// (an `issue` that asked for its own key): the one kept.
-    fn keep(&mut self, key: &K, value: V, holders: u32) -> Entry<V> {
-        if let Some(e) = self.map.get_mut(key) {
-            e.holders = e.holders.saturating_add(holders);
-            return *e;
+impl<K: Eq + std::hash::Hash, V: Copy> Memo<K, V> {
+    /// Keep the new identity unless app code issued one first. Leave an
+    /// unused key with its caller so its drop runs outside the memo borrow.
+    fn keep(&mut self, key: &mut Option<K>, value: V) -> V {
+        let Some(candidate) = key.as_ref() else { return value };
+        if let Some(entry) = self.map.get(candidate) {
+            return entry.value;
         }
-        let key = key.clone();
-        let generation = self.next;
-        self.next = self.next.saturating_add(1);
-        let e = Entry {
-            value,
-            holders,
-            generation,
-        };
-        self.map.insert(key, e);
-        e
+        self.map.insert(
+            key,
+            Entry {
+                value,
+                holders: 0,
+                generation: self.next,
+            },
+        );
+        if key.is_none() {
+            self.next = self.next.saturating_add(1);
+        }
+        value
     }
 }
 
@@ -1098,7 +1075,8 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
             Some(Some(v)) => v,
             Some(None) => {
                 let v = issue();
-                self.write(|m| m.keep(key, v, 0).value).unwrap_or(v)
+                let mut candidate = Some(key.clone());
+                self.write(|m| m.keep(&mut candidate, v)).unwrap_or(v)
             }
             None => issue(),
         }
@@ -1132,7 +1110,14 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
             let v = self.get_in_batch(key, issue);
             #[cfg(any(test, feature = "testing"))]
             self.count(1);
-            if let Some(generation) = self.write(|m| m.keep(key, v, 1).generation) {
+            if let Some(generation) = self
+                .write(|m| {
+                    let entry = m.map.live_entry_mut(key)?;
+                    entry.holders = entry.holders.saturating_add(1);
+                    Some(entry.generation)
+                })
+                .flatten()
+            {
                 let key = key.clone();
                 crate::reactive::on_release(move || self.release_hold(&key, generation));
             }
@@ -1146,7 +1131,7 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
         #[cfg(any(test, feature = "testing"))]
         self.count(1);
         let gone = self
-            .write(|m| match m.map.get_mut(key) {
+            .write(|m| match m.map.live_entry_mut(key) {
                 Some(e) if e.generation == generation => {
                     e.holders = e.holders.saturating_sub(1);
                     if e.holders == 0 { m.map.remove_entry(key) } else { None }
@@ -1157,39 +1142,62 @@ impl<K: Eq + std::hash::Hash + Clone + 'static, V: Copy + 'static> Keyed<K, V> {
         drop(gone);
     }
 
-    /// Let go of each key `keep` refuses: asked for again, it is issued a
-    /// new identity. `keep` must not ask this map.
+    /// Ask `keep` about the kept identities in issue order. Let go of
+    /// refused identities latest first. An identity issued by `keep`
+    /// stays even when it replaces one the predicate refused.
     pub fn retain(self, mut keep: impl FnMut(&K, &V) -> bool) {
+        let keep: &mut dyn FnMut(&K, &V) -> bool = &mut keep;
+        self.retain_in_order(keep);
+    }
+
+    fn retain_in_order(self, keep: &mut dyn FnMut(&K, &V) -> bool) {
         // `keep` runs with nothing borrowed (it may trigger what reads this
         // map); what it refused is taken out after, and dropped after that.
         crate::reactive::batch(|| {
-            let Some(held) = self.read(|m| {
-                m.map
-                    .iter()
-                    .map(|(k, e)| (k.clone(), e.value, e.generation))
-                    .collect::<Vec<_>>()
-            }) else {
+            // Keep owned clones outside the read closure. If a later
+            // clone panics, earlier clones drop after the borrow unwinds.
+            let mut held = Vec::new();
+            if self
+                .read(|m| {
+                    let mut keys = Vec::with_capacity(m.map.len());
+                    keys.extend(m.map.iter());
+                    keys.sort_unstable_by_key(|(_, entry)| entry.generation);
+                    held.reserve_exact(keys.len());
+                    held.extend(
+                        keys.into_iter()
+                            .map(|(key, entry)| (key.clone(), entry.value, entry.generation, false)),
+                    );
+                })
+                .is_none()
+            {
                 return;
-            };
+            }
             #[cfg(any(test, feature = "testing"))]
             self.count(u64::try_from(held.len()).unwrap_or(u64::MAX));
-            let refused: Vec<(K, u64)> = held
-                .into_iter()
-                .filter(|(k, v, _)| !keep(k, v))
-                .map(|(k, _, g)| (k, g))
-                .collect();
+            for (k, v, _, refused) in &mut held {
+                *refused = !keep(k, v);
+            }
             // Only the identities it was shown: one issued since stays.
-            let gone = self.write(|m| {
-                refused
-                    .iter()
-                    .filter_map(|(k, g)| {
-                        let same = m.map.get(k).is_some_and(|e| e.generation == *g);
-                        if same { m.map.remove_entry(k) } else { None }
-                    })
-                    .collect::<Vec<_>>()
-            });
-            drop(gone);
-            drop(refused);
+            let mut gone = Vec::new();
+            if held.iter().any(|(_, _, _, refused)| *refused) {
+                self.write(|m| {
+                    for (key, _, generation, _) in held.iter().rev().filter(|(_, _, _, refused)| *refused) {
+                        if m.map.get(key).is_some_and(|entry| entry.generation == *generation)
+                            && let Some(key) = m.map.remove_entry(key)
+                        {
+                            gone.push(key);
+                        }
+                    }
+                });
+            }
+            let mut drops = crate::engine::Gather::new();
+            for key in gone {
+                drops.run(|| drop(key));
+            }
+            for snapshot in held.into_iter().rev() {
+                drops.run(|| drop(snapshot));
+            }
+            drops.finish();
         });
     }
 
@@ -1220,6 +1228,24 @@ mod tests {
 
     use super::*;
     use crate::reactive::Scope;
+
+    #[test]
+    fn audit_r2_ten_thousand_owned_keys_use_one_teardown_allocation() {
+        let mut entries = Layered::new();
+        for generation in 0..10_000 {
+            let mut key = Some(generation.to_string());
+            entries.insert(
+                &mut key,
+                Entry {
+                    value: (),
+                    holders: 0,
+                    generation,
+                },
+            );
+        }
+        let ((), allocations) = crate::heap::allocations(|| drop(entries));
+        assert_eq!(allocations, 1);
+    }
 
     /// A mount that never ran its register (a cold re-render's, whose
     /// effects are dropped) never runs its undo either: a count it keeps
@@ -1469,17 +1495,12 @@ mod tests {
         owner.dispose();
     }
 
-    /// ADR-0034 S9: a memo a check made holds its keys in two maps (its
-    /// base, and the layer of writes since it folded). Dropped whole, a
-    /// key panicking in the base's drop and another in the layer's, in the
-    /// same unwind, abort the process; taken apart one key per box, every
-    /// one is dropped (S2, review r16): the first is the check's fault and
-    /// each other follows it.
+    /// ADR-0034 S9: a memo a check made takes apart every owned key.
     #[cfg(debug_assertions)]
     #[test]
     fn panicking_keys_of_a_memo_a_check_made_are_each_dropped_in_one_report() {
         let armed = Arc::new(AtomicBool::new(true));
-        let n = u32::try_from(LAYER).expect("a small number") + 1;
+        let n = 65_u32;
         let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::engine::in_cold_frame(|| {
                 let made: Keyed<Bomb, u32> = Scope::new().run(Keyed::new);
@@ -1498,17 +1519,6 @@ mod tests {
             each,
             "every key dropped: {said}"
         );
-    }
-
-    /// How many writes a live memo keeps beside its base, and whether
-    /// anything but it holds its base or layer.
-    fn layering(keyed: Keyed<u32, u32>) -> (usize, bool) {
-        keyed
-            .read(|m| {
-                let shared = Rc::strong_count(&m.map.base) > 1 || Rc::strong_count(&m.map.layer) > 1;
-                (m.map.layer.len(), shared)
-            })
-            .expect("a live memo")
     }
 
     /// A value whose drop panics: a check's, in a piece it enters after
@@ -1533,19 +1543,14 @@ mod tests {
         [Fresh] static BOOMS: std::cell::RefCell<Vec<Boom>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
-    /// ADR-0034 S2, S7: a check that wrote over a live memo shares its base
-    /// and layer; another value the check made faults as it drops. A shared
-    /// handle a runaway set aside would pin the live maps (shared, they
-    /// never fold again: every live write after grows the layer). The drain
-    /// lets such a handle go as it takes the memo apart (a count-down, which
-    /// runs no code), and the disposal goes on past the fault (review r16),
-    /// so the live memo folds as before.
+    /// ADR-0034 S2, S7: a faulted check releases its share of the live
+    /// memo, so the memo can still accept writes without a key clone.
     #[cfg(debug_assertions)]
     #[test]
-    fn a_live_memo_a_faulted_check_wrote_folds_again() {
+    fn a_live_memo_a_faulted_check_wrote_accepts_new_keys() {
         let owner = Scope::new();
         let plain: Keyed<u32, u32> = owner.run(Keyed::new);
-        let n = u32::try_from(LAYER).expect("a small number");
+        let n = 64_u32;
         for k in 0..n {
             plain.get(&k, || k);
         }
@@ -1557,16 +1562,11 @@ mod tests {
         }))
         .expect_err("the check faults");
         assert!(said(&p).contains("a check faulted (Disposal of BOOMS"), "{}", said(&p));
-        assert!(!layering(plain).1, "nothing of the check's holds the live maps");
+        assert_eq!(plain.read(|m| Rc::strong_count(&m.map.base)), Some(1));
         for k in n..n * 3 {
             plain.get(&k, || k);
         }
-        let (layer, shared) = layering(plain);
-        assert!(
-            layer <= LAYER && !shared,
-            "the live memo folds: {layer} writes beside its base"
-        );
-        assert_eq!((plain.len(), plain.peek(&10_000)), (LAYER * 3, None));
+        assert_eq!((plain.len(), plain.peek(&10_000)), (192, None));
         owner.dispose();
     }
 

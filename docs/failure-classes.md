@@ -29,7 +29,9 @@ Each class names the question to ask and where it bit us.
 
 4. **Unordered iteration.** Does any observable order (teardown, cleanup, events, reports) come from a
    `HashMap`, a `HashSet`, thread timing or an address? It must come from insertion order or the tree.
-   *K4a: teardown order of an `each` followed `HashMap` order and changed from run to run.*
+   *K4a: teardown order of an `each` followed `HashMap` order and changed from run to run. Issue 138 (D280):
+   check drains and `Keyed::retain` followed `RandomState` and foldhash per-instance order. The fix sorts by a
+   sequence the engine owns, never by a caller's key, and tests the drain under two hash seeds.*
 5. **Laws the bound does not promise.** `PartialEq` need not be reflexive (`NaN`). A `&T` need not be
    immutable (`Cell`, `RefCell`, atomics). `Clone` need not be cheap. `Send` work may run on another thread.
    *K4a: an unchanged `NaN` item failed the cold check. F1b: a `Cell` row written through a collection

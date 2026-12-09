@@ -661,6 +661,7 @@ impl core::clone::Clone for gui::geometry::PathSeg
 impl core::clone::Clone for gui::gesture::Gesture
 impl core::clone::Clone for gui::gesture::Phase
 impl core::clone::Clone for gui::gpu::GpuOptions
+impl core::clone::Clone for gui::hash::Fixed
 impl core::clone::Clone for gui::heap::Heap
 impl core::clone::Clone for gui::heap::ThreadHeap
 impl core::clone::Clone for gui::holder::Registration
@@ -2173,6 +2174,7 @@ impl core::default::Default for gui::geometry::Bounds
 impl core::default::Default for gui::geometry::NodeId
 impl core::default::Default for gui::geometry::NodePath
 impl core::default::Default for gui::gpu::GpuOptions
+impl core::default::Default for gui::hash::Fixed
 impl core::default::Default for gui::inspect::Footprint
 impl core::default::Default for gui::inspect::FrameReport
 impl core::default::Default for gui::inspect::LayoutDiff
@@ -2527,6 +2529,7 @@ impl core::fmt::Debug for gui::gesture::Gesture
 impl core::fmt::Debug for gui::gesture::Phase
 impl core::fmt::Debug for gui::gpu::GpuError
 impl core::fmt::Debug for gui::gpu::GpuOptions
+impl core::fmt::Debug for gui::hash::Fixed
 impl core::fmt::Debug for gui::heap::Heap
 impl core::fmt::Debug for gui::heap::ThreadHeap
 impl core::fmt::Debug for gui::holder::Registration
@@ -2875,6 +2878,7 @@ impl core::fmt::Display for gui::reactive::LateWrite
 impl core::fmt::Display for gui::reactive::Phase
 impl core::fmt::Display for gui::reactive::SignalRef
 impl core::fmt::Display for gui::scene::Drawn
+impl core::hash::BuildHasher for gui::hash::Fixed
 impl core::hash::Hash for gui::TextRange
 impl core::hash::Hash for gui::TextRange
 impl core::hash::Hash for gui::access::NodeRef
@@ -3544,6 +3548,7 @@ impl core::marker::Freeze for gui::gesture::Gesture
 impl core::marker::Freeze for gui::gesture::Phase
 impl core::marker::Freeze for gui::gpu::GpuError
 impl core::marker::Freeze for gui::gpu::GpuOptions
+impl core::marker::Freeze for gui::hash::Fixed
 impl core::marker::Freeze for gui::heap::Heap
 impl core::marker::Freeze for gui::heap::ThreadHeap
 impl core::marker::Freeze for gui::holder::Registration
@@ -4060,6 +4065,7 @@ impl core::marker::Send for gui::gesture::Phase
 impl core::marker::Send for gui::gpu::GpuError
 impl core::marker::Send for gui::gpu::GpuOptions
 impl core::marker::Send for gui::gpu::GpuRenderer
+impl core::marker::Send for gui::hash::Fixed
 impl core::marker::Send for gui::heap::Heap
 impl core::marker::Send for gui::heap::ThreadHeap
 impl core::marker::Send for gui::holder::Registration
@@ -4993,6 +4999,7 @@ impl core::marker::Sync for gui::gesture::Gesture
 impl core::marker::Sync for gui::gesture::Phase
 impl core::marker::Sync for gui::gpu::GpuError
 impl core::marker::Sync for gui::gpu::GpuOptions
+impl core::marker::Sync for gui::hash::Fixed
 impl core::marker::Sync for gui::heap::Heap
 impl core::marker::Sync for gui::heap::ThreadHeap
 impl core::marker::Sync for gui::holder::Registration
@@ -5527,6 +5534,7 @@ impl core::marker::Unpin for gui::gesture::Phase
 impl core::marker::Unpin for gui::gpu::GpuError
 impl core::marker::Unpin for gui::gpu::GpuOptions
 impl core::marker::Unpin for gui::gpu::GpuRenderer
+impl core::marker::Unpin for gui::hash::Fixed
 impl core::marker::Unpin for gui::heap::Heap
 impl core::marker::Unpin for gui::heap::ThreadHeap
 impl core::marker::Unpin for gui::holder::Registration
@@ -6095,6 +6103,7 @@ impl core::marker::UnsafeUnpin for gui::gesture::Phase
 impl core::marker::UnsafeUnpin for gui::gpu::GpuError
 impl core::marker::UnsafeUnpin for gui::gpu::GpuOptions
 impl core::marker::UnsafeUnpin for gui::gpu::GpuRenderer
+impl core::marker::UnsafeUnpin for gui::hash::Fixed
 impl core::marker::UnsafeUnpin for gui::heap::Heap
 impl core::marker::UnsafeUnpin for gui::heap::ThreadHeap
 impl core::marker::UnsafeUnpin for gui::holder::Registration
@@ -6632,6 +6641,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::RefUnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::RefUnwindSafe for gui::hash::Fixed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::heap::Heap
 impl core::panic::unwind_safe::RefUnwindSafe for gui::heap::ThreadHeap
 impl core::panic::unwind_safe::RefUnwindSafe for gui::holder::Registration
@@ -7138,6 +7148,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Gesture
 impl core::panic::unwind_safe::UnwindSafe for gui::gesture::Phase
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuError
 impl core::panic::unwind_safe::UnwindSafe for gui::gpu::GpuOptions
+impl core::panic::unwind_safe::UnwindSafe for gui::hash::Fixed
 impl core::panic::unwind_safe::UnwindSafe for gui::heap::Heap
 impl core::panic::unwind_safe::UnwindSafe for gui::heap::ThreadHeap
 impl core::panic::unwind_safe::UnwindSafe for gui::holder::Registration
@@ -8250,21 +8261,21 @@ impl<K, V> !core::marker::Send for gui::holder::Keyed<K, V>
 impl<K, V> !core::marker::Send for gui::holder::Keyed<K, V>
 impl<K, V> !core::marker::Sync for gui::holder::Keyed<K, V>
 impl<K, V> !core::marker::Sync for gui::holder::Keyed<K, V>
-impl<K, V> core::marker::Freeze for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::marker::Freeze, core::option::Option<Overlay<K, V>>: core::marker::Freeze
+impl<K, V> core::marker::Freeze for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::marker::Freeze, core::option::Option<Overlay<K, V>>: core::marker::Freeze
 impl<K, V> core::marker::Freeze for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::Freeze
 impl<K, V> core::marker::Freeze for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::Freeze
-impl<K, V> core::marker::Send for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::marker::Send, core::option::Option<Overlay<K, V>>: core::marker::Send
-impl<K, V> core::marker::Sync for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::marker::Sync, core::option::Option<Overlay<K, V>>: core::marker::Sync
-impl<K, V> core::marker::Unpin for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::marker::Unpin, core::option::Option<Overlay<K, V>>: core::marker::Unpin
+impl<K, V> core::marker::Send for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::marker::Send, core::option::Option<Overlay<K, V>>: core::marker::Send
+impl<K, V> core::marker::Sync for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::marker::Sync, core::option::Option<Overlay<K, V>>: core::marker::Sync
+impl<K, V> core::marker::Unpin for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::marker::Unpin, core::option::Option<Overlay<K, V>>: core::marker::Unpin
 impl<K, V> core::marker::Unpin for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::Unpin
 impl<K, V> core::marker::Unpin for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::Unpin
-impl<K, V> core::marker::UnsafeUnpin for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::marker::UnsafeUnpin, core::option::Option<Overlay<K, V>>: core::marker::UnsafeUnpin
+impl<K, V> core::marker::UnsafeUnpin for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::marker::UnsafeUnpin, core::option::Option<Overlay<K, V>>: core::marker::UnsafeUnpin
 impl<K, V> core::marker::UnsafeUnpin for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::UnsafeUnpin
 impl<K, V> core::marker::UnsafeUnpin for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::marker::UnsafeUnpin
-impl<K, V> core::panic::unwind_safe::RefUnwindSafe for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::panic::unwind_safe::RefUnwindSafe, core::option::Option<Overlay<K, V>>: core::panic::unwind_safe::RefUnwindSafe
+impl<K, V> core::panic::unwind_safe::RefUnwindSafe for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::panic::unwind_safe::RefUnwindSafe, core::option::Option<Overlay<K, V>>: core::panic::unwind_safe::RefUnwindSafe
 impl<K, V> core::panic::unwind_safe::RefUnwindSafe for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::panic::unwind_safe::RefUnwindSafe
 impl<K, V> core::panic::unwind_safe::RefUnwindSafe for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::panic::unwind_safe::RefUnwindSafe
-impl<K, V> core::panic::unwind_safe::UnwindSafe for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, foldhash::fast::RandomState>: core::panic::unwind_safe::UnwindSafe, core::option::Option<Overlay<K, V>>: core::panic::unwind_safe::UnwindSafe
+impl<K, V> core::panic::unwind_safe::UnwindSafe for gui::engine::ForkMap<K, V> where std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>: core::panic::unwind_safe::UnwindSafe, core::option::Option<Overlay<K, V>>: core::panic::unwind_safe::UnwindSafe
 impl<K, V> core::panic::unwind_safe::UnwindSafe for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::panic::unwind_safe::UnwindSafe
 impl<K, V> core::panic::unwind_safe::UnwindSafe for gui::holder::Keyed<K, V> where core::marker::PhantomData<fn() -> (K, V)>: core::panic::unwind_safe::UnwindSafe
 impl<K: 'static, V: 'static> core::clone::Clone for gui::holder::Keyed<K, V>
@@ -8285,13 +8296,14 @@ impl<K: core::cmp::Eq + core::hash::Hash + core::clone::Clone + core::fmt::Debug
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkClone> gui::engine::ForkMap<K, V>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkClone> gui::engine::LogMut<'_, gui::engine::ForkMap<K, V>>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> core::default::Default for gui::engine::ForkMap<K, V>
+impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> core::ops::drop::Drop for gui::engine::ForkMap<K, V>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> gui::engine::ForkMap<K, V>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> gui::engine::LogMut<'_, gui::engine::ForkMap<K, V>>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> gui::engine::Logged for gui::engine::ForkMap<K, V>
 impl<K: gui::engine::ForkKey, V: gui::engine::ForkValue> gui::engine::Logged for gui::engine::ForkMap<K, V>
-impl<K: gui::engine::Parts, S: 'static> gui::engine::Parts for std::collections::hash::set::HashSet<K, S>
-impl<K: gui::engine::Parts, V: gui::engine::Parts, S: 'static> gui::engine::Parts for std::collections::hash::map::HashMap<K, V, S>
 impl<K: gui::engine::Parts, V: gui::engine::Parts> gui::engine::Parts for alloc::collections::btree::map::BTreeMap<K, V>
+impl<K: gui::engine::Parts, V: gui::engine::Parts> gui::engine::Parts for gui::hash::Map<K, V>
+impl<K: gui::engine::Parts> gui::engine::Parts for gui::hash::Set<K>
 impl<K> !core::marker::Send for gui::Selector<K>
 impl<K> !core::marker::Send for gui::Selector<K>
 impl<K> !core::marker::Send for gui::element::Node<K>
@@ -12994,6 +13006,7 @@ pub fn gui::engine::ForkMap<K, V>::contains_key(&self, &K) -> bool
 pub fn gui::engine::ForkMap<K, V>::default() -> Self
 pub fn gui::engine::ForkMap<K, V>::drain(&mut self) -> alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>
 pub fn gui::engine::ForkMap<K, V>::drain(&mut self) -> alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>
+pub fn gui::engine::ForkMap<K, V>::drop(&mut self)
 pub fn gui::engine::ForkMap<K, V>::entry_mut(&mut self, K) -> &mut V where V: core::default::Default
 pub fn gui::engine::ForkMap<K, V>::forget(&mut self, &K)
 pub fn gui::engine::ForkMap<K, V>::get(&self, &K) -> core::option::Option<&V>
@@ -13591,6 +13604,14 @@ pub fn gui::gpu::GpuRenderer::resize(&mut self, (u32, u32))
 pub fn gui::gpu::GpuRenderer::set_raster_blocking(&mut self, bool)
 pub fn gui::gpu::GpuRenderer::shown_stages(&self) -> alloc::sync::Arc<[gui::scene_types::LayerStage]>
 pub fn gui::gpu::GpuRenderer::wake_on_lost(&self, impl core::ops::function::Fn() + core::marker::Send + 'static)
+pub fn gui::hash::Fixed::build_hasher(&self) -> Self::Hasher
+pub fn gui::hash::Fixed::clone(&self) -> gui::hash::Fixed
+pub fn gui::hash::Fixed::default() -> Self
+pub fn gui::hash::Fixed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::hash::Map<K, V>::inert() -> bool
+pub fn gui::hash::Map<K, V>::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
+pub fn gui::hash::Set<K>::inert() -> bool
+pub fn gui::hash::Set<K>::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn gui::heap::Heap::assert_fields_are_eq(&self)
 pub fn gui::heap::Heap::clone(&self) -> gui::heap::Heap
 pub fn gui::heap::Heap::eq(&self, &gui::heap::Heap) -> bool
@@ -17089,10 +17110,6 @@ pub fn i8::inert() -> bool
 pub fn i8::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn isize::inert() -> bool
 pub fn isize::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
-pub fn std::collections::hash::map::HashMap<K, V, S>::inert() -> bool
-pub fn std::collections::hash::map::HashMap<K, V, S>::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
-pub fn std::collections::hash::set::HashSet<K, S>::inert() -> bool
-pub fn std::collections::hash::set::HashSet<K, S>::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
 pub fn std::time::Instant::nanos(self) -> u64
 pub fn u128::inert() -> bool
 pub fn u128::parts(self, &mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>)
@@ -19599,6 +19616,7 @@ pub mod gui::focus
 pub mod gui::geometry
 pub mod gui::gesture
 pub mod gui::gpu
+pub mod gui::hash
 pub mod gui::heap
 pub mod gui::holder
 pub mod gui::icon
@@ -19813,6 +19831,7 @@ pub struct gui::geometry::NodeId(_)
 pub struct gui::geometry::NodePath(pub alloc::rc::Rc<[gui::geometry::PathSeg]>, _)
 pub struct gui::gpu::GpuError(_)
 pub struct gui::gpu::GpuRenderer
+pub struct gui::hash::Fixed(_)
 pub struct gui::holder::Holder<T: 'static>
 pub struct gui::holder::Iter<'a, T>
 pub struct gui::holder::Keyed<K: 'static, V: 'static>
@@ -19952,7 +19971,7 @@ pub trait gui::element::IntoElement
 pub trait gui::element::View
 pub trait gui::engine::ForkClone: gui::engine::ForkValue + gui::engine::sealed::Sealed + 'static
 pub trait gui::engine::ForkData: core::marker::Copy + gui::engine::fork_data::Sealed + 'static
-pub trait gui::engine::ForkKey: core::marker::Copy + core::cmp::Eq + core::hash::Hash + gui::engine::sealed::Sealed + 'static
+pub trait gui::engine::ForkKey: core::marker::Copy + core::cmp::Ord + core::hash::Hash + gui::engine::sealed::Sealed + 'static
 pub trait gui::engine::ForkValue: gui::engine::value_seal::Sealed + 'static
 pub trait gui::engine::FreshValue: 'static
 pub trait gui::engine::Logged: gui::engine::sealed::Sealed + 'static
@@ -20040,6 +20059,9 @@ pub type gui::element::WheelHandler = alloc::rc::Rc<dyn core::ops::function::Fn(
 pub type gui::engine::AppHandle<T>::Target = T
 pub type gui::engine::LogMut<'_, L>::Target = L
 pub type gui::engine::Slot::Inner: 'static
+pub type gui::hash::Fixed::Hasher = foldhash::fast::FoldHasher<'static>
+pub type gui::hash::Map<K, V> = std::collections::hash::map::HashMap<K, V, gui::hash::Fixed>
+pub type gui::hash::Set<K> = std::collections::hash::set::HashSet<K, gui::hash::Fixed>
 pub type gui::heap::Counting<A> = smelt_perf::alloc::Counting<A>
 pub type gui::holder::Iter<'a, T>::Item = &'a T
 pub type gui::layer::DismissHandler = alloc::rc::Rc<dyn core::ops::function::Fn(&gui::layer::DismissReason) -> gui::layer::Dismiss>
@@ -20334,6 +20356,7 @@ shape struct gui::geometry::NodePath opaque private_fields
 shape struct gui::gpu::GpuError opaque private_fields
 shape struct gui::gpu::GpuOptions non_exhaustive
 shape struct gui::gpu::GpuRenderer opaque private_fields
+shape struct gui::hash::Fixed opaque private_fields
 shape struct gui::heap::Heap non_exhaustive
 shape struct gui::heap::ThreadHeap non_exhaustive
 shape struct gui::holder::Holder opaque private_fields

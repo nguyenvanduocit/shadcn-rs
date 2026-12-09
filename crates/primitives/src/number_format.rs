@@ -31,12 +31,12 @@
 //! The formatters a format needs are built once per thread and format, and
 //! shared.
 
+use gui::hash::Map;
 #[expect(
     clippy::disallowed_types,
     reason = "a per-thread cache of resolved formats, keyed by their options: no component's state"
 )]
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use fixed_decimal::{Decimal, FloatPrecision, Sign};
@@ -223,7 +223,7 @@ gui::engine_local! {
     /// Resolved formats, by their options: a cache, so a fork reads none
     /// and warms none (it resolves its own).
     #[expect(clippy::disallowed_types, reason = "a per-thread cache of resolved formats, keyed by their options: no component's state")]
-    [Fresh] static RESOLVED: RefCell<HashMap<Key, Rc<Resolved>>> = RefCell::new(HashMap::new());
+    [Fresh] static RESOLVED: RefCell<Map<Key, Rc<Resolved>>> = RefCell::default();
 }
 
 /// The unit's names in `locale`, `width` wide: the first of the unit

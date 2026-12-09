@@ -463,8 +463,8 @@ Two independent oracles, so that what we did not imagine is found:
     publishes its own set, and live refills its set in place.
   - List, scroll and columns states share their large groups (keys and pins, waiting holders, the scroll layout, the
     widths) and their callbacks (`Rc`, `Weak`, ids). Columns overlay their observed widths.
-  - `Keyed` memos share the live base and layer read-only and write an explicit overlay. Key operations run in the
-    body only, and the drain hands back one box per key (`ForkSlab::by_parts`).
+  - `Keyed` memos share one live table read-only. A check's overlay owns its new keys and masks removed live
+    entries by issue generation. Key operations run in the body only, and the drain hands back one box per key.
   - The tooltip's `OPEN` holds an id; close callbacks live in a replace-only map their live owner writes.
 - S9 covers `[Fresh]` pieces: `Parts` takes their values apart one box per element.
 - S10. A check is cancelled by `cancel_check` or by a `CancelFlag` its owner sets from any thread. It unwinds at its
@@ -601,6 +601,31 @@ Two independent oracles, so that what we did not imagine is found:
     entries of `ROOTS` and `VIEWS` in a debug build (median of 41): an empty check took 113 µs at 10 entries and
     133 µs at 10,000; the first write to a root added 68 µs at 10 entries and nothing measurable at 10,000; to a
     view, 12 µs and nothing measurable. It fails if the cost at 10,000 exceeds 8 times the cost at 10.
+
+## Drain order never comes from a hasher (D280, 2026-12-09)
+
+Issue 138: the drains of `reactive` (`drain_cold` over `logged_nodes`), `component` (`drain_cold` over `logged`),
+`holder` (`Layered::parts`, `Keyed::retain`) and `ForkMap::drain`, and `Parts` for a caller's `HashMap`/`HashSet`,
+took app values apart in bucket order. Their hashers were seeded by the OS (std `RandomState`) or per instance
+(foldhash's random state), so the order of destructors and the first fault (S2) changed from run to run.
+Design note: `docs/m10/design-2026-12-09-randomstate-audit.md`. These rules amend S2 and S9:
+
+1. **Every engine map is reproducible.** Maps and sets in `gui`, `primitives` and `shadcn` use `gui::hash::{Map,
+   Set}`, which hash with a fixed seed (`gui::hash::Fixed`, as Bevy's `FixedHasher`). Clippy `disallowed-types`
+   bans the std and foldhash random-state types in the three crates.
+2. **A drain that runs app code has a defined order.** The order is reverse first insertion, by a sequence number
+   the engine already holds: the check log index, or `Keyed`'s `Entry::generation`. Where there is none, it is
+   ascending engine key (`ForkKey`, which is now `Ord`; a slot id). It is never the hasher's order and never the
+   operation history. A caller's key is never compared, so generic keys need no `Ord`. `Keyed::retain` calls its
+   predicate in issue order.
+3. **`Parts` takes apart only containers whose order the engine owns:** `Vec`, `VecDeque`, `BTreeMap`, and
+   `HashMap`/`HashSet` with `gui::hash::Fixed`. S9's "a hasher that has no drop glue" narrows to that one hasher. A
+   `[Fresh]` piece that holds a std `RandomState` map does not compile, and the error names the fix.
+4. App code that iterates its own std map, which the engine never walks, is outside this contract, like an app's
+   own `rand`.
+
+A new drain states its order under rule 2. Revisit when replay across targets is required, or when a string-keyed
+map fed by untrusted text needs a seed (it would come from `gui::random`, which keeps replay).
 
 ## Order
 

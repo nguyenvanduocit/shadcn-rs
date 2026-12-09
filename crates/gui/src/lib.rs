@@ -74,6 +74,7 @@ pub mod focus;
 pub mod geometry;
 pub mod gesture;
 pub mod gpu;
+pub mod hash;
 pub mod heap;
 pub mod holder;
 pub mod icon;

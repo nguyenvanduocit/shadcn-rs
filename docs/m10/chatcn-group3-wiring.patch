@@ -1,0 +1,441 @@
+diff --git a/crates/chatcn/src/audio/mod.rs b/crates/chatcn/src/audio/mod.rs
+index d1dd2a0c..a85c5b06 100644
+--- a/crates/chatcn/src/audio/mod.rs
++++ b/crates/chatcn/src/audio/mod.rs
+@@ -1 +1,48 @@
+ //! Audio: the elements of chatcn's Audio category, laid out as [`crate::composer`] is.
++
++mod pronunciation_dictionary;
++pub use pronunciation_dictionary::{pronunciation_dictionary, PronunciationDictionaryProps, PronunciationKind, PronunciationRule};
++mod lyrics_editor;
++pub use lyrics_editor::{lyrics_editor, LyricsEditorProps, LyricsSectionKind, LyricsSection, estimate_lyric_syllables};
++mod chapter_waveform;
++pub use chapter_waveform::{chapter_waveform, ChapterWaveformProps, ChapterWaveformChapter};
++mod speaker_lanes;
++pub use speaker_lanes::{speaker_lanes, SpeakerLanesProps, SpeakerLane, SpeakerLaneSegment};
++mod lyrics_sync;
++pub use lyrics_sync::{lyrics_sync, LyricsSyncProps, LyricsSyncWord, LyricsSyncLine};
++mod dubbing_panel;
++pub use dubbing_panel::{dubbing_panel, DubbingPanelProps, DubLanguage, DubSpeaker, DubLine, DubTrack};
++mod music_composer;
++pub use music_composer::{music_composer, MusicComposerProps, MusicParams};
++mod song_card;
++pub use song_card::{song_card, SongCardProps, AudioStatus, AudioTake, SongCardLayout};
++mod stem_mixer;
++pub use stem_mixer::{stem_mixer, StemMixerProps, Stem, StemChannel, StemMix, stem_gain};
++mod multitrack_timeline;
++pub use multitrack_timeline::{multitrack_timeline, MultitrackTimelineProps, TimelineTrack, TimelineClip, TimelineGrid, TimelineLoop};
++mod waveform_region_editor;
++pub use waveform_region_editor::{waveform_region_editor, WaveformRegionEditorProps, WaveRegion};
++mod spectrogram;
++pub use spectrogram::{spectrogram, SpectrogramProps};
++mod level_meter;
++pub use level_meter::{level_meter, LevelMeterProps, LevelMeterOrientation, level_meter_db};
++mod audio_ab_switch;
++pub use audio_ab_switch::{audio_ab_switch, AudioAbSwitchProps, AudioAbTake, AudioAbChoice};
++mod record_button;
++pub use record_button::{record_button, RecordButtonProps};
++mod tts_studio;
++pub use tts_studio::{tts_studio, TtsStudioProps, StudioTake, StudioParagraph, StudioRequest, studio_sentence_at};
++mod audio_tags;
++pub use audio_tags::{audio_tags, AudioTagsProps, AudioTagInfo, AudioTagsSize, AudioScriptPart, parse_script, strip_tags, tag_query_at, audio_tag_text};
++mod voice_design;
++pub use voice_design::{voice_design, VoiceDesignProps, VoiceDesignPreview, VoiceDesignRequest, VoiceDesignStatus};
++mod voice_clone_flow;
++pub use voice_clone_flow::{voice_clone_flow, VoiceCloneFlowProps, CloneSampleAnalysis, CloneSample, VoiceCloneStep, VoiceCloneRequest};
++mod voice_library;
++pub use voice_library::{voice_library, VoiceLibraryProps, SpeechVoice, VoiceLibraryFilters};
++mod speech_settings;
++pub use speech_settings::{speech_settings, SpeechSettingsProps, SpeechValues, SpeechPreset, SpeechSettingKey};
++mod sfx_generator;
++pub use sfx_generator::{sfx_generator, SfxGeneratorProps, SfxVariation};
++mod audio_overview;
++pub use audio_overview::{audio_overview, AudioOverviewProps, OverviewHost, OverviewSource, OverviewTurn, AudioOverviewStatus, OverviewQuestion, OverviewAnswer, OverviewTransport};
+diff --git a/crates/chatcn/src/frames/mod.rs b/crates/chatcn/src/frames/mod.rs
+index 52325cf4..c4f594cb 100644
+--- a/crates/chatcn/src/frames/mod.rs
++++ b/crates/chatcn/src/frames/mod.rs
+@@ -1 +1,81 @@
+ //! Frames: the elements of chatcn's Frames category, laid out as [`crate::composer`] is.
++
++mod plain_screen;
++mod site_widget;
++mod phone_keyboard;
++mod search_page;
++mod text_thread;
++mod issue_thread;
++mod control_glow;
++mod touch_playback;
++mod inbox_frame;
++mod home_widgets;
++mod meeting_grid;
++mod car_display;
++mod keyboard;
++mod spatial_window;
++mod team_chat_frame;
++mod menubar_popover;
++mod paper_frame;
++mod device_stack;
++mod annotated_screenshot;
++
++mod zoom_inset;
++mod og_templates;
++mod lock_screen_notification;
++mod editor_window;
++mod device_preview;
++mod phone_island;
++mod exploded_screen;
++mod fold_frame;
++mod phone_frame;
++mod tablet_frame;
++mod laptop_frame;
++mod monitor_frame;
++mod watch_frame;
++mod browser_frame;
++mod app_window;
++mod terminal_window;
++mod device_tilt;
++mod screen_recording;
++mod chat_share_card;
++
++pub use plain_screen::{FrameSize, FrameBezel, FrameWidth, FrameSlot, FrameOptions, FrameInsets, FrameComposer, FrameChrome, frame_viewport, FrameStatusBar, PlainScreenProps, plain_screen, FrameStep, FrameScriptOptions, FrameScript, use_frame_script, frame_script};
++pub use site_widget::{SiteWidgetProps, WidgetAuthor, WidgetSource, widget_message, widget_sources, widget_chips, widget_handoff, site_widget};
++pub use phone_keyboard::{PhoneKeyboardMode, PhoneKeyboardProps, phone_keyboard, PhoneKeyboardEvent, PhoneKeyboardStory, use_keyboard_script};
++pub use search_page::{SearchFrameResult, SearchFrameAnswer, SearchCitation, parse_citations, matches_domain, SearchPageProps, search_page};
++pub use text_thread::{TextThreadProps, ThreadTint, ThreadCard, TextThreadMessage, text_thread, ThreadScriptEvent, ThreadScriptState, thread_at, use_thread_script};
++pub use issue_thread::{IssueFrameStatus, IssueFrameActor, IssueFrameCheck, IssueFrameEventKind, IssueFrameEvent, IssueFrameIssue, IssueThreadProps, issue_thread};
++pub use control_glow::{ControlGlowState, ControlGlowProps, control_glow};
++pub use touch_playback::{TouchPlaybackKind, TouchPlaybackAction, TouchPlaybackState, TouchPlaybackProps, swipe_duration, touch_playback};
++pub use inbox_frame::{InboxThread, InboxDraftState, InboxDraft, InboxFrameProps, inbox_frame};
++pub use home_widgets::{HomeWidgetSize, HomeWidgetTone, HomeWidgetPlacement, HomeScreenProps, LockScreenProps, home_widget, home_screen, lock_screen, widget_gauge, widget_progress, widget_list, widget_label, widget_swap};
++pub use meeting_grid::{MeetingPerson, MeetingAssistant, MeetingCaption, MeetingNoteKind, MeetingNote, MeetingGridProps, meeting_grid};
++pub use car_display::{CarScreen, CarTilePlace, CarDockItem, CarMapStop, CarDisplayProps, CarDockProps, CarMapProps, CarVoiceBarProps, car_display, car_grid, car_tile, car_action, car_dock, car_map, car_voice_bar};
++pub use keyboard::{KeyboardVariant, KeyboardView, KeyboardModifiers, KeyboardFunctionRow, KeyboardProps, keyboard, TypeAlongState, use_type_along};
++pub use spatial_window::{SpatialOffset, SpatialWindowProps, spatial_ornament_button, spatial_window};
++pub use team_chat_frame::{TeamFrameChannel, TeamFrameStatus, TeamFrameReaction, TeamFrameMessage, TeamChatFrameProps, team_chat_frame};
++pub use menubar_popover::{MenubarPopoverProps, menubar_popover};
++pub use paper_frame::{PaperSize, PaperOrientation, PaperTone, PaperFrameProps, paper_frame};
++pub use device_stack::{DeviceStackSide, DeviceStackFinish, DeviceStackProps, device_stack};
++pub use annotated_screenshot::{ScreenshotRegion, ScreenshotCallout, ScreenshotNotes, AnnotatedScreenshotProps, annotated_screenshot};
++
++pub use zoom_inset::{ZoomRegion, ZoomInsetPlacement, ZoomInsetProps, zoom_inset};
++pub use og_templates::{OgTheme, OgStyle, OgDocsProps, OgModelSpec, OgModelProps, OgChangeKind, OgChange, OgChangelogProps, OgTemplatePreviewProps, og_docs, og_model, og_changelog, og_template_preview};
++pub use lock_screen_notification::{NotificationStatus, NotificationAction, LockScreenNotificationData, LockScreenNotificationProps, lock_screen_notification};
++pub use editor_window::{EditorChange, EditorTab, EditorPosition, EditorChanges, EditorSeverity, EditorDiagnostic, EditorSuggestion, EditorWindowProps, EditorCodeProps, EditorStatusBarProps, editor_window, editor_code, editor_status_bar};
++pub use device_preview::{PreviewDevice, DevicePreviewProps, device_preview};
++pub use phone_island::{IslandStatus, IslandForm, IslandAssistant, IslandPlatform, IslandAction, PhoneIslandProps, phone_island};
++pub use exploded_screen::{ExplodedLabels, ExplodedLayer, ExplodedScreenProps, exploded_screen};
++pub use fold_frame::{FoldPosture, FoldFrameProps, fold_frame};
++pub use phone_frame::{FrameFinish, DeviceOrientation, DeviceScreenTone, HardwareFrameOptions, PhoneView, PhoneCutout, PhoneStatusLayout, PhoneStatusBarProps, PhoneFrameProps, PhoneFlipProps, phone_status_bar, phone_frame, phone_flip};
++pub use tablet_frame::{TabletFrameProps, tablet_frame};
++pub use laptop_frame::{LaptopView, TrackpadTap, LaptopFrameProps, laptop_frame};
++pub use monitor_frame::{MonitorVariant, MonitorFrameProps, monitor_frame};
++pub use watch_frame::{WatchFace, WatchFrameProps, watch_frame};
++pub use browser_frame::{BrowserTab, BrowserLoading, BrowserFrameProps, browser_address, browser_frame};
++pub use app_window::{WindowControlStyle, WindowControlsProps, AppWindowProps, window_controls, app_window};
++pub use terminal_window::{TerminalWindowTab, TerminalCursorShape, TerminalWindowProps, terminal_window, terminal_cursor};
++pub use device_tilt::{DeviceTiltMode, TiltAngles, DeviceTiltProps, tilt_angles, device_tilt};
++pub use screen_recording::{RecordingPoint, RecordingTarget, RecordingInput, RecordingScript, RecordingBuilder, recording, RecordingResolver, ScreenRecordingProps, screen_recording};
++pub use chat_share_card::{ChatShareVariant, ChatShareSize, ChatShareTheme, ChatShareMessage, ChatShareCardProps, chat_share_card, export_chat_share_card};
+diff --git a/crates/chatcn/src/gallery/mod.rs b/crates/chatcn/src/gallery/mod.rs
+index 34e470fe..52a2cb9d 100644
+--- a/crates/chatcn/src/gallery/mod.rs
++++ b/crates/chatcn/src/gallery/mod.rs
+@@ -12,6 +12,7 @@
+ pub mod agents;
+ pub mod app_builder;
+ pub mod apps_sdk;
++pub mod audio;
+ pub mod billing;
+ pub mod chat_layouts;
+ pub mod code;
+@@ -23,9 +24,12 @@ pub mod content;
+ pub mod conversation;
+ pub mod data;
+ pub mod evals;
++pub mod frames;
+ pub mod generative_ui;
++pub mod image_studio;
+ pub mod knowledge;
+ pub mod marketing;
++pub mod media;
+ pub mod observability;
+ pub mod planning;
+ pub mod playground;
+@@ -35,6 +39,7 @@ pub mod runs;
+ pub mod safety;
+ pub mod settings;
+ pub mod shell;
++pub mod video;
+ pub mod voice;
+ pub mod workspace;
+ pub mod writing;
+@@ -194,6 +199,26 @@ pub const PAGES: &[Category] = &[
+         title: "Apps SDK",
+         pages: apps_sdk::PAGES,
+     },
++    Category {
++        title: "Audio",
++        pages: audio::PAGES,
++    },
++    Category {
++        title: "Video",
++        pages: video::PAGES,
++    },
++    Category {
++        title: "Media",
++        pages: media::PAGES,
++    },
++    Category {
++        title: "Image studio",
++        pages: image_studio::PAGES,
++    },
++    Category {
++        title: "Frames",
++        pages: frames::PAGES,
++    },
+ ];
+ 
+ /// Every built page, with its category's title.
+diff --git a/crates/chatcn/src/image_studio/mod.rs b/crates/chatcn/src/image_studio/mod.rs
+index 6032a1fe..28f13c13 100644
+--- a/crates/chatcn/src/image_studio/mod.rs
++++ b/crates/chatcn/src/image_studio/mod.rs
+@@ -1 +1,81 @@
+ //! Image studio: the elements of chatcn's Image studio category, laid out as [`crate::composer`] is.
++
++mod studio_parts;
++pub use studio_parts::{StudioRaster, StudioStatus};
++mod palette_extract;
++pub use palette_extract::{PaletteExtractProps, PaletteSwatch, PaletteShift, PaletteStatus, PaletteRequest, extract_palette, palette_extract};
++mod character_sheet;
++pub use character_sheet::{CharacterSheetProps, CharacterView, CharacterGuides, character_sheet};
++mod layer_stack;
++pub use layer_stack::{LayerStackProps, StudioLayer, layer_stack};
++mod remix_lineage;
++pub use remix_lineage::{RemixLineageProps, LineageOrientation, LineageNode, remix_lineage};
++mod describe_image;
++pub use describe_image::{DescribeImageProps, DescribeImageSource, DescribeImageRequest, DescribeImageStatus, describe_image};
++mod preference_pair;
++pub use preference_pair::{PreferencePairProps, PreferenceImage, PreferencePairItem, PreferenceChoice, PreferenceHotkeys, preference_pair};
++mod collection_board;
++pub use collection_board::{CollectionBoardProps, CollectionImage, CollectionBoard, CollectionFolder, collection_board};
++mod prompt_history;
++pub use prompt_history::{PromptHistoryProps, PromptHistoryEntry, prompt_history};
++mod node_canvas;
++pub use node_canvas::{NodeCanvasProps, CanvasPortId, CanvasPort, CanvasNode, CanvasEdge, CanvasViewport, CanvasWireColor, NodeCanvasApi, NodeRenderContext, node_canvas};
++mod node_card_set;
++pub use node_card_set::{MEDIA_NODE_SPECS, MediaNodeSpec, NodeCardProps, NodePaletteProps, node_card, node_palette};
++mod image_export_dialog;
++pub use image_export_dialog::{ImageExportDialogProps, ExportFormat, ExportScale, ExportSettings, ExportStatus, ExportRequest, image_export_dialog};
++mod mask_overlay;
++pub use mask_overlay::{MaskOverlayProps, MaskSource, MaskMode, MaskMarch, mask_overlay};
++mod click_segment;
++pub use click_segment::{ClickSegmentProps, SegmentMode, SegmentPoint, SegmentResult, SegmentRequest, click_segment};
++mod background_remover;
++pub use background_remover::{BackgroundRemoverProps, CutoutTool, MaskStroke, CutoutBackground, CutoutExport, cutout, background_remover};
++mod outpaint_canvas;
++pub use outpaint_canvas::{OutpaintCanvasProps, OutpaintFrame, OutpaintAspect, outpaint_canvas};
++mod relight_sphere;
++pub use relight_sphere::{RelightSphereProps, RelightValue, RelightPreviewProps, relight_preview, relight_sphere};
++mod camera_angle_gizmo;
++pub use camera_angle_gizmo::{CameraAngleGizmoProps, CameraDistance, CameraAngle, camera_angle_gizmo};
++mod sketch_pad;
++pub use sketch_pad::{SketchPadProps, SketchTool, SketchColor, SketchItem, SketchSnapshot, sketch_pad};
++mod realtime_canvas;
++pub use realtime_canvas::{RealtimeCanvasProps, RealtimeStatus, RealtimeFrame, RealtimeOutput, realtime_canvas};
++
++mod generation_parts;
++pub use generation_parts::{StudioAnswer, StudioImage};
++mod text_in_image_edit;
++pub use text_in_image_edit::{TextInImageEditProps, ImageTextBounds, ImageTextRegion, ImageTextRequest, ImageTextChange, text_in_image_edit};
++mod generation_feed;
++pub use generation_feed::{GenerationFeedProps, GenerationGroup, GenerationOpen, generation_feed};
++mod generation_lightbox;
++pub use generation_lightbox::{GenerationLightboxProps, generation_lightbox};
++mod variation_actions;
++pub use variation_actions::{VariationActionsProps, ActionShortcut, ActionStatus, VariationAction, VariationRequest, VariationVariant, variation_actions};
++mod quad_grid_select;
++pub use quad_grid_select::{QuadGridSelectProps, QuadAction, QuadRequest, quad_grid_select};
++mod edit_history_strip;
++pub use edit_history_strip::{EditHistoryStripProps, EditHistoryStep, edit_history_strip};
++mod upscale_compare;
++pub use upscale_compare::{UpscaleCompareProps, UpscaleStatus, upscale_compare};
++mod inpaint_brush;
++pub use inpaint_brush::{InpaintBrushProps, InpaintTool, InpaintMask, inpaint_brush};
++mod imagine_bar;
++pub use imagine_bar::{ImagineBarProps, ImagineParams, ImagineStyle, ImagineStatus, ImagineVariant, ImagineRequest, ImagineEnhance, parse_flags, imagine_bar};
++mod prompt_builder;
++pub use prompt_builder::{PromptBuilderProps, PromptBuilderRow, PromptTerms, TermWeight, WeightedTerm, WeightRange, compile_prompt, prompt_builder};
++mod image_model_picker;
++pub use image_model_picker::{ImageModelPickerProps, StudioImageModel, ImageModelLayout, image_model_picker};
++mod resolution_picker;
++pub use resolution_picker::{ResolutionPickerProps, ResolutionSize, ResolutionValue, ResolutionChoice, resolution_choice, resolution_picker};
++mod batch_stepper;
++pub use batch_stepper::{BatchStepperProps, BatchStepperVariant, BatchAspect, BatchFrame, batch_stepper};
++mod reference_tray;
++pub use reference_tray::{ReferenceTrayProps, ReferenceKind, StudioReference, ReferenceInput, ReferenceBatch, ReferenceRejection, reference_tray};
++mod moodboard;
++pub use moodboard::{MoodboardProps, MoodboardItem, MoodboardImport, moodboard_code, moodboard};
++mod generation_metadata;
++pub use generation_metadata::{GenerationMetadataProps, ImageParameters, MetadataField, MetadataVariant, generation_metadata};
++mod moderation_blur_gate;
++pub use moderation_blur_gate::{ModerationBlurGateProps, ModerationPolicy, moderation_blur_gate};
++mod provenance_badge;
++pub use provenance_badge::{ProvenanceBadgeProps, ProvenanceStatus, ProvenanceVariant, ProvenanceEntry, provenance_badge};
+diff --git a/crates/chatcn/src/media/mod.rs b/crates/chatcn/src/media/mod.rs
+index 47147f22..05d07bf1 100644
+--- a/crates/chatcn/src/media/mod.rs
++++ b/crates/chatcn/src/media/mod.rs
+@@ -1 +1,22 @@
+ //! Media: the elements of chatcn's Media category, laid out as [`crate::composer`] is.
++
++mod image_generation;
++pub use image_generation::{GenerationStatus, ImageGenerationAction, GeneratedImage, ImageGenerationProps, image_generation};
++mod image_edit_region;
++pub use image_edit_region::{ImageEditMode, MaskPoint, MaskRect, MaskStroke, ChatcnMaskSelection, ImageRegionEdit, ImageEditRegionProps, image_edit_region};
++mod video_generation;
++pub use video_generation::{VideoResolution, VideoPlayerProps, VideoGenerationProps, video_player, video_generation};
++mod media_gallery;
++pub use media_gallery::{MediaKind, MediaFilter, MediaItem, MediaVideoView, MediaGalleryProps, media_gallery};
++mod tool_image_gen;
++pub use tool_image_gen::{ToolImageGenProps, tool_image_gen, tool_image_gen_renderers};
++mod image_loader;
++pub use image_loader::{MediaRatio, ImageLoaderStatus, ImageLoaderVariant, ImageLoaderProps, image_loader};
++mod image_compare;
++pub use image_compare::{CompareImage, ImageCompareOrientation, ImageCompareProps, image_compare};
++mod aspect_ratio_picker;
++pub use aspect_ratio_picker::{AspectRatioOption, AspectRatioLayout, AspectRatioPickerProps, aspect_ratio_picker};
++mod style_picker;
++pub use style_picker::{StylePreview, StylePreset, StylePickerProps, style_picker};
++mod generation_settings;
++pub use generation_settings::{GenerationModel, GenerationRange, GenerationSettingsValue, GenerationSettingsVariant, GenerationSettingsProps, generation_settings};
+diff --git a/crates/chatcn/src/video/mod.rs b/crates/chatcn/src/video/mod.rs
+index 02be455c..9601358c 100644
+--- a/crates/chatcn/src/video/mod.rs
++++ b/crates/chatcn/src/video/mod.rs
+@@ -1 +1,49 @@
+ //! Video: the elements of chatcn's Video category, laid out as [`crate::composer`] is.
++
++mod parts;
++pub use parts::{ClipSource, VideoFrame, VideoMarker, VideoPoint, VideoSpan};
++
++mod timecode;
++pub use timecode::{timecode, TimecodeProps, FrameRate, TimecodeVariant, TimecodeSize, to_timecode, from_timecode, seconds_to_frame, frame_to_seconds};
++mod loop_card;
++pub use loop_card::{loop_card, LoopCardProps, LoopCardMode, LoopCardStatus};
++mod audio_lanes;
++pub use audio_lanes::{audio_lanes, AudioLanesProps, AudioLaneKind, AudioLaneClip, AudioLane};
++mod caption_editor;
++pub use caption_editor::{caption_editor, CaptionEditorProps, CaptionCue, trim_caption_cue};
++mod reference_elements;
++pub use reference_elements::{reference_elements, ReferenceElementsProps, ReferenceKind, ReferenceStatus, ReferenceElement};
++mod lipsync_panel;
++pub use lipsync_panel::{lipsync_panel, LipsyncPanelProps, LipsyncStatus, LipsyncFit, LipsyncView, LipsyncFace, LipsyncVoice, LipsyncIssue, LipsyncResult};
++mod video_player_pro;
++pub use video_player_pro::{video_player_pro, VideoPlayerProProps, VideoPlayerStatus, VideoPlayerLabels, clip_view, player_controls};
++mod frame_scrubber;
++pub use frame_scrubber::{frame_scrubber, FrameScrubberProps, ScrubberVariant, ScrubberStatus, VideoTimeFormat};
++mod clip_timeline;
++pub use clip_timeline::{clip_timeline, ClipTimelineProps, TimelineTrackKind, TimelineTrack, TimelineClip, ClipTimelineLabels};
++mod render_filmstrip;
++pub use render_filmstrip::{render_filmstrip, RenderFilmstripProps, FilmstripFrameStatus, FilmstripStatus, FilmstripLayout, FilmstripFrame};
++mod video_compare;
++pub use video_compare::{video_compare, VideoCompareProps, VideoCompareLayout, CompareTakeStatus, CompareVariant, VideoCompareLabels};
++mod shot_storyboard;
++pub use shot_storyboard::{shot_storyboard, ShotStoryboardProps, StoryboardStatus, StoryboardShot, ShotStoryboardLabels};
++mod shot_sequencer;
++pub use shot_sequencer::{shot_sequencer, ShotSequencerProps, SequenceTransition, SequenceExportStatus, SequenceShot, ShotSequencerLabels, SequenceExport, sequence_duration};
++mod asset_viewer_3d;
++pub use asset_viewer_3d::{asset_viewer_3d, AssetViewer3dProps, AssetViewerStatus, AssetShading, AssetMatcap, AssetMesh, AssetExport, AssetViewerLabels, parse_obj, lathe_mesh};
++mod video_prompt_bar;
++pub use video_prompt_bar::{video_prompt_bar, VideoPromptBarProps, VideoPromptVariant, VideoPromptStatus, VideoFrameSlot, VideoPromptParams, VideoGenerationRequest};
++mod keyframe_strip;
++pub use keyframe_strip::{keyframe_strip, KeyframeStripProps, Keyframe, KeyframeKind, KeyframeStatus, KeyframeStripLabels};
++mod camera_motion_picker;
++pub use camera_motion_picker::{camera_motion_picker, CameraMotionPickerProps, CameraMoveId, CameraDirection, CameraMove, CameraMoveInfo, describe_camera_moves};
++mod motion_brush;
++pub use motion_brush::{motion_brush, MotionBrushProps, MotionDab, MotionRegion, MotionBrushLabels, rasterize_regions};
++mod motion_path;
++pub use motion_path::{motion_path, MotionPathProps, MotionPathPoint, MotionPathLabels, EasingCurve, sample_path, cubic_bezier};
++mod duration_picker;
++pub use duration_picker::{duration_picker, DurationPickerProps, VideoModelLimits, duration_timeline};
++mod extend_clip;
++pub use extend_clip::{extend_clip, ExtendClipProps, ExtendClipStatus, ExtendClipRequest};
++mod generation_queue;
++pub use generation_queue::{generation_queue, GenerationQueueProps, QueueJobStatus, QueueJob, GenerationQueueLabels};
+diff --git a/crates/chatcn/tests/it/main.rs b/crates/chatcn/tests/it/main.rs
+index 2e82ffe0..910451a7 100644
+--- a/crates/chatcn/tests/it/main.rs
++++ b/crates/chatcn/tests/it/main.rs
+@@ -14,6 +14,7 @@ mod agents;
+ mod app_builder;
+ mod apps_sdk;
+ mod apps_sdk_batch31;
++mod audio;
+ mod billing;
+ mod chat_layouts;
+ mod code;
+@@ -26,10 +27,15 @@ mod content;
+ mod conversation;
+ mod data;
+ mod evals;
++mod frames;
++mod frames_b40;
+ mod gallery;
+ mod generative_ui;
++mod image_studio;
++mod image_studio_more;
+ mod knowledge;
+ mod marketing;
++mod media;
+ mod observability;
+ mod planning;
+ mod playground;
+@@ -38,6 +44,7 @@ mod runs;
+ mod safety;
+ mod settings;
+ mod shell;
++mod video;
+ mod voice;
+ mod voice_b33;
+ mod workspace;
+diff --git a/crates/chatcn/tests/it/support/mod.rs b/crates/chatcn/tests/it/support/mod.rs
+index a745d305..17212d92 100644
+--- a/crates/chatcn/tests/it/support/mod.rs
++++ b/crates/chatcn/tests/it/support/mod.rs
+@@ -91,22 +91,18 @@ pub fn texts(s: &Scenario) -> Vec<String> {
+ 
+ /// The text runs inside the first node named `name` (itself included), joined by spaces.
+ pub fn text_in(s: &Scenario, name: &str) -> Option<String> {
+-    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
+-    let root = nodes.iter().position(|n| n.name == Some(name))?;
+-    let under = |mut i: usize| loop {
+-        if i == root {
+-            return true;
+-        }
+-        match nodes.get(i).and_then(|n| n.parent) {
+-            Some(p) => i = p,
+-            None => return false,
+-        }
+-    };
+-    let runs: Vec<String> = nodes
+-        .iter()
+-        .enumerate()
+-        .filter(|(i, _)| under(*i))
+-        .filter_map(|(_, n)| match &n.content {
++    // A node's `parent` is a frame address, not a position in the walk (the two part once slots are
++    // reused), so the climb goes through the frame's own addresses.
++    let frame = s.last();
++    let root = frame.index_of(frame.walk().find(|n| n.name == Some(name))?.id)?;
++    let runs: Vec<String> = frame
++        .walk()
++        .filter(|n| {
++            frame
++                .index_of(n.id)
++                .is_some_and(|i| frame.ancestors(i).any(|a| a == root))
++        })
++        .filter_map(|n| match &n.content {
+             gui::layout::Content::Text { content, .. } => Some(content.to_string()),
+             _ => None,
+         })

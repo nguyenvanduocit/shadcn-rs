@@ -3540,7 +3540,7 @@ pub(crate) struct ColdLog {
     wrote: Vec<String>,
     undo: Vec<Undo>,
     /// Each live node the frame wrote, and where its record is in `undo`.
-    logged_nodes: std::collections::HashMap<usize, usize>,
+    logged_nodes: crate::hash::Map<usize, usize>,
     /// Each live link the frame wrote, and where its record is in `undo`.
     logged_links: std::collections::HashMap<usize, usize>,
     /// Live nodes whose value the frame replaced with its own.
@@ -3677,11 +3677,15 @@ impl Runtime {
         }
         let mut made: Vec<Box<dyn Any>> = Vec::new();
         let Some(log) = self.cold.as_deref() else { return made };
-        let own: Vec<(usize, bool)> = log
-            .logged_nodes
-            .keys()
-            .map(|&i| (i, log.owned.contains(&i)))
-            .chain((0..self.fork_nodes.len()).map(|k| (k | FORK_NODE, true)))
+        // Fork slots were created after the inherited slots. Their indices
+        // follow creation order, and the undo log follows first writes.
+        let own: Vec<(usize, bool)> = (0..self.fork_nodes.len())
+            .rev()
+            .map(|k| (k | FORK_NODE, true))
+            .chain(log.undo.iter().rev().filter_map(|step| match *step {
+                Undo::Node(i, _) => Some((i, log.owned.contains(&i))),
+                Undo::Link(..) => None,
+            }))
             .collect();
         for (i, whole) in own {
             let Some(n) = self.slot_mut(i) else { continue };
@@ -3860,7 +3864,7 @@ fn cold_enter() -> Box<dyn Any> {
         rt.cold = Some(Box::new(ColdLog {
             wrote: Vec::new(),
             undo: Vec::new(),
-            logged_nodes: std::collections::HashMap::new(),
+            logged_nodes: crate::hash::Map::default(),
             logged_links: std::collections::HashMap::new(),
             owned: std::collections::HashSet::new(),
             distrusted: std::collections::HashSet::new(),

@@ -8,6 +8,54 @@ use super::*;
 use crate::element::{div, text};
 use crate::styled::Styled;
 
+#[test]
+fn audit_r2_context_values_drop_in_type_order() {
+    struct Mark(u8, Rc<RefCell<Vec<u8>>>);
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+    struct Kind<const I: u8>;
+    let mut types = [
+        (TypeId::of::<Kind<0>>(), 0),
+        (TypeId::of::<Kind<1>>(), 1),
+        (TypeId::of::<Kind<2>>(), 2),
+        (TypeId::of::<Kind<3>>(), 3),
+        (TypeId::of::<Kind<4>>(), 4),
+        (TypeId::of::<Kind<5>>(), 5),
+        (TypeId::of::<Kind<6>>(), 6),
+        (TypeId::of::<Kind<7>>(), 7),
+    ];
+    types.sort_unstable();
+    for seed in crate::testing::DRAIN_HASH_SEEDS {
+        crate::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut values = ContextValues::default();
+            for &(ty, id) in types.iter().rev() {
+                values.0.insert(ty, Rc::new(Mark(id, Rc::clone(&log))));
+            }
+            drop(values);
+            assert_eq!(log.take(), types.iter().map(|&(_, id)| id).collect::<Vec<_>>());
+        });
+    }
+}
+
+/// Write a live instance's slot for the first time, then let its check
+/// copy own a destructor in a mounted hook that never ran.
+#[cfg(debug_assertions)]
+pub(crate) fn log_instance_drop(id: impl FnOnce() -> Box<dyn FnOnce()>, slot: usize) {
+    with_tree(|t| {
+        t.log(slot);
+        t.slab[slot].as_mut().expect("a live instance").mounted.push(id());
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn live_instance_slot() -> usize {
+    create(None, Scope::detached(), "drain-order fixture", false).slot
+}
+
 /// A root owned by a scope of the test's own ([`Root::new`] needs an
 /// owner): the scope lives as long as the test's thread, so the root ends
 /// with its last handle, as these tests expect.

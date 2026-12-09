@@ -45,7 +45,7 @@
 //! selected tab has been laid out (`Tabs/TabsIndicator.vue:34-71`). The
 //! look draws a bar from it ([`Tabs::indicator_part`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -144,7 +144,7 @@ pub struct Tabs<T: 'static> {
     value: UseModel<T>,
     roving: Roving<T>,
     /// Each mounted tab's border box, as last laid out.
-    tabs: Signal<HashMap<T, Bounds>>,
+    tabs: Signal<TabBounds<T>>,
     /// The list's padding box, as last laid out.
     list: Signal<Option<Bounds>>,
     /// Whether the indicator has a place: what its part's presence reads,
@@ -155,6 +155,124 @@ pub struct Tabs<T: 'static> {
     /// as the last of them leaves.
     links: gui::Keyed<T, (NodeRef, NodeRef)>,
     state: Signal<State>,
+}
+
+struct TabBounds<T> {
+    entries: gui::hash::Map<T, (u64, Bounds)>,
+    next: u64,
+}
+
+impl<T> Default for TabBounds<T> {
+    fn default() -> Self {
+        Self {
+            entries: gui::hash::Map::default(),
+            next: 0,
+        }
+    }
+}
+
+impl<T: Clone + Eq + Hash> Clone for TabBounds<T> {
+    fn clone(&self) -> Self {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_unstable_by_key(|(_, (index, _))| *index);
+        Self {
+            entries: entries.into_iter().map(|(key, &value)| (key.clone(), value)).collect(),
+            next: self.next,
+        }
+    }
+}
+
+impl<T: Clone + Eq + Hash> TabBounds<T> {
+    fn get(&self, key: &T) -> Option<&Bounds> {
+        self.entries.get(key).map(|(_, bounds)| bounds)
+    }
+
+    fn set(&mut self, key: &T, bounds: Bounds) {
+        if let Some((_, have)) = self.entries.get_mut(key) {
+            *have = bounds;
+        } else {
+            self.entries.insert(key.clone(), (self.next, bounds));
+            self.next = self.next.saturating_add(1);
+        }
+    }
+
+    fn absent(&self, present: &HashSet<&T>) -> Vec<u64> {
+        let mut ordered: Vec<_> = self.entries.iter().collect();
+        ordered.sort_unstable_by_key(|(_, (index, _))| *index);
+        ordered
+            .into_iter()
+            .filter_map(|(key, (index, _))| (!present.contains(key)).then_some(*index))
+            .collect()
+    }
+
+    fn take(&mut self, absent: &[u64]) -> Vec<(T, (u64, Bounds))> {
+        let mut removed: Vec<_> = self
+            .entries
+            .extract_if(|_, (index, _)| absent.binary_search(index).is_ok())
+            .collect();
+        removed.sort_unstable_by_key(|(_, (index, _))| std::cmp::Reverse(*index));
+        removed
+    }
+}
+
+impl<T> Drop for TabBounds<T> {
+    fn drop(&mut self) {
+        if std::mem::needs_drop::<T>() {
+            let mut entries: Vec<_> = self.entries.drain().collect();
+            entries.sort_unstable_by_key(|(_, (index, _))| std::cmp::Reverse(*index));
+            for (key, _) in entries {
+                drop(key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audit_r2_tab_bounds_release_keys_in_reverse_issue_order() {
+    use std::{cell::Cell, rc::Rc};
+    #[derive(Clone)]
+    struct Key(u8, Option<Rc<Cell<Vec<u8>>>>);
+    impl PartialEq for Key {
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    impl Eq for Key {}
+    impl Hash for Key {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            self.0.hash(h);
+        }
+    }
+    impl Drop for Key {
+        fn drop(&mut self) {
+            if let Some(log) = &self.1 {
+                let mut entries = log.take();
+                entries.push(self.0);
+                log.set(entries);
+            }
+        }
+    }
+    for seed in [0x51ed, 0xd280_0000_ffff] {
+        gui::testing::with_hash_seed(seed, || {
+            let log = Rc::default();
+            let mut bounds = TabBounds::default();
+            let order: Vec<_> = (0..16_u8).map(|id| id.rotate_left(3)).collect();
+            for id in &order {
+                bounds.set(&Key(*id, Some(Rc::clone(&log))), Bounds::default());
+            }
+            let keep: Vec<_> = order.iter().copied().take(4).map(|id| Key(id, None)).collect();
+            #[expect(clippy::mutable_key_type, reason = "the drop log does not participate in Hash or Eq")]
+            let present = keep.iter().collect();
+            let _ = log.take();
+            for (key, _) in bounds.take(&bounds.absent(&present)) {
+                drop(key);
+            }
+            assert_eq!(log.take(), order.iter().copied().skip(4).rev().collect::<Vec<_>>());
+            drop(bounds);
+            assert_eq!(log.take(), order.iter().copied().take(4).rev().collect::<Vec<_>>());
+        });
+    }
 }
 
 impl<T: 'static> Clone for Tabs<T> {
@@ -190,10 +308,13 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
     ) -> Self {
         let options: Rc<dyn Fn() -> TabsOptions> = Rc::new(options);
         let first = gui::untracked(|| options());
-        let tabs_bounds: Signal<HashMap<T, Bounds>> = Signal::new(HashMap::new());
+        let tabs_bounds: Signal<TabBounds<T>> = Signal::new(TabBounds::default());
         let list: Signal<Option<Bounds>> = Signal::labeled("tabs list bounds", None);
         let placed = gui::Computed::new(move || {
-            list.with(Option::is_some) && value.with(|v| tabs_bounds.with(|b| b.contains_key(v))).unwrap_or(false)
+            list.with(Option::is_some)
+                && value
+                    .with(|v| tabs_bounds.with(|b| b.get(v).is_some()))
+                    .unwrap_or(false)
         });
         let tabs = Self {
             value,
@@ -234,7 +355,6 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
         // changed them makes a set of them once (linear work), in buffers
         // kept from pass to pass.
         let last: std::cell::Cell<Vec<T>> = std::cell::Cell::default();
-        let present: std::cell::Cell<HashSet<T>> = std::cell::Cell::default();
         tabs.roving.items().on_laid_out(move |now| {
             if !tabs.tabs.is_alive() {
                 return;
@@ -244,13 +364,15 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
             if !same {
                 seen.clear();
                 seen.extend(now.iter().map(|i| i.value.clone()));
-                let mut set = present.take();
-                set.clear();
-                set.extend(seen.iter().cloned());
-                if tabs.tabs.with_untracked(|b| b.keys().any(|v| !set.contains(v))) {
-                    tabs.tabs.update(|b| b.retain(|v, _| set.contains(v)));
+                let set = seen.iter().collect();
+                let absent = tabs.tabs.with_untracked(|bounds| bounds.absent(&set));
+                if !absent.is_empty() {
+                    let mut removed = Vec::new();
+                    tabs.tabs.update(|bounds| removed = bounds.take(&absent));
+                    for (key, _) in removed {
+                        drop(key);
+                    }
                 }
-                present.set(set);
             }
             last.set(seen);
         });
@@ -323,7 +445,9 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
     #[must_use]
     #[cfg(any(test, feature = "testing"))]
     pub fn kept_tabs(self) -> usize {
-        self.tabs.with_untracked(HashMap::len).max(self.links.len())
+        self.tabs
+            .with_untracked(|bounds| bounds.entries.len())
+            .max(self.links.len())
     }
 
     /// The nodes of `value`'s tab and panel, held by the calling mount's
@@ -445,7 +569,7 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
             .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if self.tabs.is_alive() && self.tabs.with_untracked(|t| t.get(&measured) != Some(b)) {
                     self.tabs.update(|t| {
-                        t.insert(measured.clone(), *b);
+                        t.set(&measured, *b);
                     });
                 }
             })

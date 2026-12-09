@@ -586,7 +586,24 @@ crate::engine::fork_data_struct! {
 
 crate::engine::parts_whole!(Id);
 
-type Context = Rc<HashMap<TypeId, Rc<dyn Any>>>;
+type Context = Rc<ContextValues>;
+
+#[derive(Clone, Default)]
+struct ContextValues(crate::hash::Map<TypeId, Rc<dyn Any>>);
+
+impl Drop for ContextValues {
+    fn drop(&mut self) {
+        if self.0.len() > 1 {
+            let mut values: Vec<_> = self.0.drain().collect();
+            values.sort_unstable_by_key(|(ty, _)| *ty);
+            let mut drops = crate::engine::Gather::new();
+            for (_, value) in values {
+                drops.run(|| drop(value));
+            }
+            drops.finish();
+        }
+    }
+}
 
 struct Instance {
     generation: u32,
@@ -732,7 +749,7 @@ enum TreeUndo {
 #[cfg(debug_assertions)]
 struct TreeLog {
     undo: Vec<TreeUndo>,
-    logged: std::collections::HashSet<usize>,
+    logged: crate::hash::Set<usize>,
     /// The live instances running while the frame runs.
     current: Vec<Id>,
 }
@@ -743,7 +760,7 @@ fn tree_cold_enter() -> Box<dyn Any> {
     with_tree(|t| {
         t.cold = Some(Box::new(TreeLog {
             undo: Vec::new(),
-            logged: std::collections::HashSet::new(),
+            logged: crate::hash::Set::default(),
             current: std::mem::take(&mut t.current),
         }));
     });
@@ -1051,19 +1068,18 @@ impl Tree {
         let Some(log) = self.cold.as_deref() else {
             return Vec::new();
         };
-        let slots: Vec<usize> = log.logged.iter().copied().collect();
-        let mut made: Vec<Box<dyn Any>> = slots
-            .into_iter()
-            .filter_map(|i| self.slab.get_mut(i).and_then(Option::take))
-            .map(|i| -> Box<dyn Any> { Box::new(i) })
-            .collect();
-        made.extend(
-            self.fork_slab
-                .iter_mut()
-                .filter_map(Option::take)
-                .map(|i| -> Box<dyn Any> { Box::new(i) }),
-        );
-        made
+        // Both the created slots and the first-write records carry their
+        // sequence already. Drain each latest first (D280).
+        self.fork_slab
+            .iter_mut()
+            .rev()
+            .filter_map(Option::take)
+            .chain(log.undo.iter().rev().filter_map(|step| {
+                let TreeUndo::Slot(i, _) = *step;
+                self.slab.get_mut(i).and_then(Option::take)
+            }))
+            .map(|instance| -> Box<dyn Any> { Box::new(instance) })
+            .collect()
     }
 
     /// Put back what the cold frame changed, by moves (ADR-0034, S1): the
@@ -2849,7 +2865,7 @@ pub fn provide<T: 'static>(value: T) {
     };
     with_tree(|t| {
         if let Some(i) = t.get_mut(id) {
-            Rc::make_mut(&mut i.context).insert(TypeId::of::<T>(), value);
+            Rc::make_mut(&mut i.context).0.insert(TypeId::of::<T>(), value);
         }
     });
 }
@@ -2866,7 +2882,7 @@ pub fn use_context<T: Clone + 'static>() -> Option<T> {
     #[cfg(debug_assertions)]
     crate::engine::no_component_context();
     let key = TypeId::of::<T>();
-    let local = current().and_then(|id| with_tree(|t| t.get(id).and_then(|i| i.context.get(&key).cloned())));
+    let local = current().and_then(|id| with_tree(|t| t.get(id).and_then(|i| i.context.0.get(&key).cloned())));
     let any = local.or_else(|| GLOBAL.with_borrow(|g| g.get(&key).map(crate::engine::AppHandle::rc)))?;
     any.downcast_ref::<T>().cloned()
 }
@@ -2900,7 +2916,7 @@ pub fn instances() -> Vec<InstanceInfo> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod slice_tests;

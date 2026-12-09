@@ -14,12 +14,12 @@
 //! page that is gone; the report makes the wiring bug as visible as reka's
 //! throw does in a console.
 
+use gui::hash::Set;
 #[expect(
     clippy::disallowed_types,
     reason = "diagnostics reported once per call site, per thread: no part's state"
 )]
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::panic::Location;
 
 /// A part found outside the root it needs.
@@ -40,7 +40,7 @@ gui::engine_local! {
     /// What was reported already: (part, root, place). Reported live only
     /// (a fork is no live render), so a fork sees an empty set of its own.
     #[expect(clippy::disallowed_types, reason = "diagnostics reported once per call site, per thread: no part's state")]
-    [Fresh] static REPORTED: RefCell<HashSet<(&'static str, &'static str, &'static Location<'static>)>> = RefCell::new(HashSet::new());
+    [Fresh] static REPORTED: RefCell<Set<(&'static str, &'static str, &'static Location<'static>)>> = RefCell::default();
 
     /// What was reported since the last [`take_missing_roots`], in order.
     #[expect(clippy::disallowed_types, reason = "diagnostics reported once per call site, per thread: no part's state")]
