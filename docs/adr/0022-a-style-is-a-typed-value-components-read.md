@@ -283,6 +283,15 @@ primitives::pressable(i, on_click, disabled)
   - type → text shaping;
   - colours, shapes, rings, shadows and decorations → paint;
   - opacity and transform → property (ADR-0013's phase: the render thread's property trees; no chunk is re-recorded).
+- **Groups are cut by who changes a value, not by phase** (2026-12-09).
+  - `Theme` is the brand, and `Design` is the style. A style changes geometry and paint together, so one group may
+    hold both: `Field` has padding beside fill tones, and many `Parts` structs mix gaps with tones.
+  - Phases are kept apart in the bindings. Each binding dirties only its own phase. A binding that gives an equal
+    value writes nothing: the `PartialEq` cutoff of `gui::value`'s `Bound::eval`.
+  - So a paint-only edit of a mixed group reruns that group's layout readers, and nothing lays out
+    (`crates/shadcn/tests/theme_reactive.rs`, `a_paint_edit_in_a_mixed_group_lays_out_nothing`, plain and cold).
+    The cost is those reruns, not phase work.
+  - A mixed group is split only under "Revisit when" (group signals in profiles).
 - **No component renders** on hover, focus, a theme switch or a style switch. Opening mounts an overlay's content
   once.
   - Light ↔ dark writes `scheme`; only the bindings that resolve a `Tone` (`t.ink`) rerun.

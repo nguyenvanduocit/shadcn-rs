@@ -216,6 +216,55 @@ fn switching_theme_or_scheme_renders_and_lays_out_nothing() {
     assert!(r.is_ok_and(|r| r.layout.misses > 0), "a height lays out");
 }
 
+/// A field-like node binding its padding (layout) and its fill (paint) from the one `Design::field` group.
+fn field_swatch(_: usize) -> ComponentElement {
+    once::component(|| {
+        let (t, d) = (use_theme(), use_design());
+        div()
+            .named("field")
+            .height(24.0)
+            .padding_x(move || d.field().padding[0])
+            .padding_y(move || d.field().padding[1])
+            .background(move || t.ink(d.field().fill))
+            .into_element()
+    })
+}
+
+/// `Design::field` holds layout (padding) and paint (fill tones) in one group. A paint-only edit of it reruns the
+/// layout bindings that read the group, but each gives an equal value, which the binding cutoff does not write
+/// (`gui::value`, `Bound::eval`): nothing lays out. The extra reruns are the cost of the mixed group.
+#[test]
+fn a_paint_edit_in_a_mixed_group_lays_out_nothing() {
+    let (render, installed) = app(|| div().display(Display::Flex).children((0..8).map(field_swatch)));
+    let mut s = Scenario::measuring(render, 400, 100, 1.0).expect("a scenario");
+    s.settle().expect("a frame");
+    let (t, d) = installed.get().expect("the app installed its theme");
+    s.take_reports();
+    let (_padding, padding) = runs(move || {
+        std::hint::black_box(d.field().padding);
+    });
+
+    // Vega's fill is clear in light; dark gives it a tone, so the fill edit below shows.
+    switch(&mut s, "dark", &|| t.update(|t| t.scheme = Scheme::Dark));
+    let before = background(&s, "field");
+    assert_eq!(padding.get(), 1, "a scheme switch reruns no reader of the field group");
+
+    switch(&mut s, "field fill", &|| {
+        d.update(|d| d.field.fill = Tone::role(ColorRole::Muted))
+    });
+    assert_ne!(background(&s, "field"), before, "the fill edit repaints the fields");
+    assert_eq!(
+        padding.get(),
+        2,
+        "a paint-only edit reruns the group's layout readers: the cost of a mixed group"
+    );
+
+    // A padding edit of the same group lays out.
+    s.act("field padding", || d.update(|d| d.field.padding = [12.0, 6.0]));
+    let r = s.frame("field padding");
+    assert!(r.is_ok_and(|r| r.layout.misses > 0), "a padding edit lays out");
+}
+
 #[test]
 fn a_subtree_override_follows_an_app_wide_switch() {
     let inner: Installed = Rc::new(Cell::new(None));
