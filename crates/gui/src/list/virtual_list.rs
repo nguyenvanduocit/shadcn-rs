@@ -2837,6 +2837,8 @@ impl ListState {
             // The rows not built take the mean of those measured, which the
             // heights keep themselves ([`ExtentTree::estimate`]). Every
             // laid-out row contributes, including pins outside the window.
+            #[cfg(feature = "testing")]
+            let mut laid_out_rows = 0_u64;
             for (j, child) in l.children.iter().enumerate() {
                 let item = row_of_child(w.first, &s.built, j);
                 let Some(row) = (if !s.windowed || item.map(|(_, key)| key) == child.key {
@@ -2848,11 +2850,17 @@ impl ListState {
                 }) else {
                     continue;
                 };
+                #[cfg(feature = "testing")]
+                {
+                    laid_out_rows = laid_out_rows.saturating_add(1);
+                }
                 let height = units(child.bounds.height);
                 if s.extents.set(row, height) {
                     note_measured(s, row, height);
                 }
             }
+            #[cfg(feature = "testing")]
+            crate::testing::note_resize_rows(laid_out_rows);
             if let Some(coords) = &mut s.coordinates {
                 coords.extents = s.extents.clone();
                 s.window.top = coords.pivot.at(&s.extents, w.first);

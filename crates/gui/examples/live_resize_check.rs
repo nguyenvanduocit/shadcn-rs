@@ -224,7 +224,7 @@ mod mac {
         let mut edge = None;
         let mut longest_present_ns = 0.0_f64;
         let mut longest_handler_ns = 0.0_f64;
-        let mut longest_split = ("0ns", "0ns", "0ns");
+        let mut longest_split = ("0ns", "0ns", "0ns", "0ns");
         let mut budget_declines = 0_u32;
         let mut driver_failed = false;
         for line in stderr.lines() {
@@ -246,7 +246,8 @@ mod mac {
                         let (flags, rest) = rest.split_once(" total ")?;
                         let (total, rest) = rest.split_once(" bound ")?;
                         let (bound, layer) = rest.split_once(" pinned ")?;
-                        let (layer, decline) = layer.split_once(" budget-decline ")?;
+                        let (layer, rest) = layer.split_once(" budget-decline ")?;
+                        let (decline, cleanup) = rest.split_once(" cleanup ")?;
                         if decline == "true" {
                             budget_declines = budget_declines.saturating_add(1);
                         }
@@ -254,7 +255,7 @@ mod mac {
                         let total_ns = nanos(total)?;
                         if total_ns > longest_handler_ns {
                             longest_handler_ns = total_ns;
-                            longest_split = (wait, present, flags);
+                            longest_split = (wait, present, flags, cleanup);
                         }
                         Some((
                             texture == format!("Some(({size})") && layer.ends_with("live true"),
@@ -288,9 +289,9 @@ mod mac {
             );
             pass &= ok;
         }
-        let (wait, present, flags) = longest_split;
+        let (wait, present, flags, cleanup) = longest_split;
         println!(
-            "Longest present {:.3} ms. Longest handler {:.3} ms (wait {wait}, present {present}, flags {flags}). D6 declines {budget_declines}.",
+            "Longest present {:.3} ms. Longest handler {:.3} ms (wait {wait}, present {present}, enable flags {flags}, cleanup {cleanup}). Budget declines {budget_declines}.",
             longest_present_ns / 1_000_000.0,
             longest_handler_ns / 1_000_000.0
         );

@@ -24,6 +24,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::task::Poll;
 
 use super::chunks::{Seg, line_and_stops};
 use super::clips::{ClipKeys, ClipTree, ENTRY, IDENTITY, KeyTarget, compose, intersect, mapped};
@@ -32,7 +33,9 @@ use super::path::{self, Paint};
 use super::read::{BackdropInput, ReadSource, ReadTarget};
 use super::record;
 use super::words::Table;
-use super::{Extra, GpuRenderer, Op, SLUG, SlugKey, Texture, glyph_matrix, icon_parts, phys, push_op, radii, rgba};
+use super::{
+    Extra, GpuRenderer, Op, Readback, SLUG, SlugKey, Texture, glyph_matrix, icon_parts, phys, push_op, radii, rgba,
+};
 use crate::color::Color;
 use crate::figure::{Path, PathStyle};
 use crate::geometry::Bounds;
@@ -41,6 +44,40 @@ use crate::scene::{Changed, ChunkId, Clip, Drawn, Gradient, Item, Marks, PixelRe
 use crate::style::{Corners, Filter};
 use crate::text::gamma::MaskGamma;
 use crate::text::{GlyphKey, Glyphs};
+
+pub(crate) struct Capture {
+    out: Option<Pixels>,
+    bands: std::collections::VecDeque<(BandRows, Readback)>,
+}
+
+impl Capture {
+    pub(crate) fn try_finish(&mut self) -> Poll<Option<Pixels>> {
+        while let Some((rows, readback)) = self.bands.front() {
+            let Poll::Ready(part) = readback.try_read() else {
+                return Poll::Pending;
+            };
+            if part.and_then(|part| rows.copy(&part, self.out.as_mut()?)).is_none() {
+                return Poll::Ready(None);
+            }
+            self.bands.pop_front();
+        }
+        Poll::Ready(self.out.take())
+    }
+}
+
+struct BandRows {
+    target: std::ops::Range<usize>,
+    source: std::ops::Range<usize>,
+}
+
+impl BandRows {
+    fn copy(&self, part: &Pixels, out: &mut Pixels) -> Option<()> {
+        out.data_mut()
+            .get_mut(self.target.clone())?
+            .copy_from_slice(part.data().get(self.source.clone())?);
+        Some(())
+    }
+}
 
 /// Inputs to a local path, in physical pixels before the draw transform.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -850,13 +887,10 @@ fn capture_band(reads: &[std::ops::Range<u32>], top: u32, height: u32, size: u32
 }
 
 impl GpuRenderer {
-    /// Ready for a frame: the text settings, the curve text check, this
-    /// frame's tables, the images kept chunks show.
+    /// Ready for a frame: the text settings, this frame's tables and the
+    /// images kept chunks show.
     fn begin(&mut self, text: &mut Glyphs) {
         self.sync_text(text);
-        if self.banded_ok.is_none() {
-            self.banded_ok = Some(self.slug_self_test(text));
-        }
         self.fr.reset();
         self.data.begin();
         self.pump_raster(text);
@@ -2336,6 +2370,16 @@ impl GpuRenderer {
         overlay: Option<&Scene>,
         text: &mut Glyphs,
     ) -> Option<Pixels> {
+        self.capture_bands(scene, overlay, text, false)?.out
+    }
+
+    pub(super) fn capture_bands(
+        &mut self,
+        scene: &Scene,
+        overlay: Option<&Scene>,
+        text: &mut Glyphs,
+        asynchronous: bool,
+    ) -> Option<Capture> {
         let (w, h) = (scene.size.0.max(1), scene.size.1.max(1));
         let max = self.device.limits().max_texture_dimension_2d;
         if w > max {
@@ -2390,6 +2434,7 @@ impl GpuRenderer {
         let tables = self.tables.clone();
         self.tables.write_whole(scene, &plan, &self.kept, &self.clip_tree);
         let mut out = Pixels::new(w, h)?;
+        let mut bands = std::collections::VecDeque::new();
         let target = self.offscreen((w, band));
         let mut built = Built::default();
         let mut top = 0;
@@ -2434,14 +2479,20 @@ impl GpuRenderer {
                 parts: vec![(None, ops)],
             });
             self.submit(&passes, Some(&target));
-            let part = self.read_back(&target, (w, band))?;
             let row = usize::try_from(w.saturating_mul(4)).ok()?;
             let start = usize::try_from(top).ok()?.saturating_mul(row);
             let len = usize::try_from(rows).ok()?.saturating_mul(row);
             let source = usize::try_from(top.saturating_sub(read_top)).ok()?.saturating_mul(row);
-            out.data_mut()
-                .get_mut(start..start.saturating_add(len))?
-                .copy_from_slice(part.data().get(source..source.saturating_add(len))?);
+            let rows = BandRows {
+                target: start..start.saturating_add(len),
+                source: source..source.saturating_add(len),
+            };
+            let readback = self.begin_read_back(&target, (w, band));
+            if asynchronous {
+                bands.push_back((rows, readback));
+            } else {
+                rows.copy(&readback.wait(&self.device)?, &mut out)?;
+            }
             top = end;
         }
         // A capture is not a frame: what the last frame did stays as it was.
@@ -2449,7 +2500,10 @@ impl GpuRenderer {
         self.unpark_tree();
         self.tables = tables;
         self.tables.relay();
-        Some(out.with_scale(scene.scale))
+        Some(Capture {
+            out: Some(out.with_scale(scene.scale)),
+            bands,
+        })
     }
 
     /// Merge overlapping read domains in row order. When a domain fits a
@@ -3299,7 +3353,19 @@ impl GpuRenderer {
             (&self.globals.buffer, self.globals.generation),
             (&self.pclips.buffer, self.pclips.generation),
         );
-        bytes = bytes.saturating_add(std::mem::take(&mut self.data.store.uploaded));
+        let data_uploaded = std::mem::take(&mut self.data.store.uploaded);
+        #[cfg(feature = "testing")]
+        {
+            let resident = std::mem::take(&mut self.data.store.resident_uploaded);
+            let m4 = std::mem::take(&mut self.data.store.m4_uploaded);
+            if (resident != 0 || m4 != 0)
+                && let Some(super::Surface::Virtual(surface)) = self.window.as_ref().map(|window| &window.surface)
+                && let Some(display) = &surface.script
+            {
+                display.note_chart_upload(resident, m4);
+            }
+        }
+        bytes = bytes.saturating_add(data_uploaded);
         let stride = self.uniform_stride;
         let pass_offset = |i: usize| u32::try_from(u64::try_from(i).unwrap_or(0).saturating_mul(stride)).unwrap_or(0);
         // Icons into their coverage pages first: the frame's passes read them.

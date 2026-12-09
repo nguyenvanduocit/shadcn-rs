@@ -1433,6 +1433,8 @@ struct WindowState {
     resize_layers: Option<gui_display::ResizeLayers>,
     #[cfg(target_os = "macos")]
     resize_present_times: [Duration; 16],
+    #[cfg(target_os = "macos")]
+    resize_cleanup_times: [Duration; 16],
     size_told: Option<((u32, u32), f32)>,
     visible: bool,
     #[cfg(feature = "testing")]
@@ -1480,18 +1482,27 @@ fn measure_steady_resize_overhead() {
         .spawn(|| {
             const SAMPLES: u32 = 10_000;
             let sync = resize::Sync::new();
-            let start = clock::current_time();
-            for _ in 0..SAMPLES {
+            let sample = |run: &mut dyn FnMut()| {
+                let start = clock::current_time();
+                for _ in 0..SAMPLES {
+                    run();
+                }
+                clock::current_time().saturating_sub(start).as_secs_f64() / f64::from(SAMPLES)
+            };
+            let locked = sample(&mut || {
+                std::hint::black_box(sync.surface_available_locked());
+            });
+            let atomic = sample(&mut || {
                 std::hint::black_box(sync.surface_available(None));
-            }
-            let slot = clock::current_time().saturating_sub(start).checked_div(SAMPLES);
-            gui_display::transaction(|| {});
-            let start = clock::current_time();
-            for _ in 0..SAMPLES {
-                gui_display::transaction(|| {});
-            }
-            let transaction = clock::current_time().saturating_sub(start).checked_div(SAMPLES);
-            eprintln!("steady resize overhead {slot:?} per idle slot check, {transaction:?} per empty CATransaction");
+            });
+            let present = || { std::hint::black_box(()); };
+            gui_display::transaction(present);
+            let explicit = sample(&mut || resize::present_metal(std::hint::black_box(true), present));
+            let direct = sample(&mut || resize::present_metal(std::hint::black_box(false), present));
+            eprintln!(
+                "steady resize overhead before/after {:.1}/{:.1} ns per step, {:.3}/{:.3} µs per present wrapper (no GPU submission)",
+                locked * 1e9, atomic * 1e9, explicit * 1e6, direct * 1e6
+            );
         })
         .ok();
 }
@@ -2113,7 +2124,11 @@ impl Platform {
             let expected_present = s.resize_present_times.iter().copied().max().unwrap_or_default();
             #[cfg(not(target_os = "macos"))]
             let expected_present = Duration::ZERO;
-            let request = sync.arm(deadline);
+            #[cfg(target_os = "macos")]
+            let expected_cleanup = s.resize_cleanup_times.iter().copied().max().unwrap_or_default();
+            #[cfg(not(target_os = "macos"))]
+            let expected_cleanup = Duration::ZERO;
+            let request = sync.arm(deadline, expected_cleanup);
             #[cfg(all(target_os = "macos", feature = "testing"))]
             let before_flags = clock::current_time();
             s.resize_transaction(true);
@@ -2136,11 +2151,10 @@ impl Platform {
                 }
                 size
             });
-            #[cfg(all(target_os = "macos", feature = "testing"))]
+            #[cfg(target_os = "macos")]
             let after_wait = clock::current_time();
             s.resize_transaction(false);
-            #[cfg(all(target_os = "macos", feature = "testing"))]
-            let after_flags = clock::current_time();
+            sync.finish(request);
             let presented = result.presented();
             #[cfg(target_os = "macos")]
             if presented.is_some() {
@@ -2151,19 +2165,27 @@ impl Platform {
                 self.proxy.send_event(UserEvent::PresentLateResize).ok();
             }
             s.threads.to_render.send(ToRender::Wake).ok();
+            #[cfg(target_os = "macos")]
+            let after_cleanup = clock::current_time();
+            #[cfg(target_os = "macos")]
+            {
+                s.resize_cleanup_times.rotate_left(1);
+                if let Some(sample) = s.resize_cleanup_times.last_mut() {
+                    *sample = result.cleanup_sample(request, after_wait, after_cleanup);
+                }
+            }
             #[cfg(all(target_os = "macos", feature = "testing"))]
             if let Some(check) = &mut s.live_resize_check {
-                let end = clock::current_time();
-                let total = end.saturating_sub(Duration::from_nanos(clock::nanos(at)));
+                let total = after_cleanup.saturating_sub(Duration::from_nanos(clock::nanos(at)));
+                let cleanup = after_cleanup.saturating_sub(after_wait);
                 let wait = after_wait.saturating_sub(before_wait).saturating_sub(present);
-                let flags = enable.saturating_add(after_flags.saturating_sub(after_wait));
                 let layers = gui_display::layer_geometry(u64::from(s.window.id()), s.resize_layers.as_ref());
                 let physical = (f64::from(size.0), f64::from(size.1));
                 let pinned = !layers.is_empty() && layers.iter().all(|layer| layer.pinned && layer.pixels == physical);
                 let live = layers.iter().any(|layer| layer.live_resize);
                 let budget_decline = result == resize::Wait::PresentWouldOverrun;
                 eprintln!(
-                    "resize {size:?} presented {presented:?} wait {wait:?} present {present:?} flags {flags:?} total {total:?} bound {bound:?} pinned {pinned} live {live} budget-decline {budget_decline}"
+                    "resize {size:?} presented {presented:?} wait {wait:?} present {present:?} flags {enable:?} total {total:?} bound {bound:?} pinned {pinned} live {live} budget-decline {budget_decline} cleanup {cleanup:?}"
                 );
                 check.observed = check.observed.saturating_add(1);
                 if presented != Some(size) || total > bound || !pinned {
@@ -2340,6 +2362,8 @@ impl ApplicationHandler<UserEvent> for Platform {
             resize_layers,
             #[cfg(target_os = "macos")]
             resize_present_times: [Duration::from_millis(4); 16],
+            #[cfg(target_os = "macos")]
+            resize_cleanup_times: [Duration::from_micros(100); 16],
             size_told: None,
             visible: true,
             #[cfg(feature = "testing")]
@@ -2926,9 +2950,10 @@ impl ResizeScript {
             self.threads.told(Said::Resized { size, scale }, at, shown, false);
             return None;
         }
-        let request = self
-            .sync
-            .arm(clock::current_time().saturating_add(resize::bound(Some(self.interval))));
+        let request = self.sync.arm(
+            clock::current_time().saturating_add(resize::bound(Some(self.interval))),
+            Duration::ZERO,
+        );
         if !self
             .threads
             .told_resizing(Said::Resized { size, scale }, at, shown, false, Some(request))

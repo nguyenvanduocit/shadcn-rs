@@ -46,6 +46,16 @@ pub struct VirtualPresent {
     pub at: Duration,
 }
 
+/// Bytes written by the two chart upload paths.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ChartUploads {
+    /// Resident sample pages, including their reduction pyramids.
+    pub resident: u64,
+    /// Per-width M4 parameters, page runs and column boundaries.
+    pub m4: u64,
+}
+
 #[cfg(feature = "testing")]
 #[derive(Clone)]
 pub(crate) struct VirtualDisplay(Arc<(Mutex<VirtualOutput>, Condvar)>);
@@ -58,6 +68,7 @@ struct VirtualOutput {
     visible: Option<(wgpu::Texture, bool)>,
     later: Option<(wgpu::Texture, bool)>,
     presents: Vec<VirtualPresent>,
+    chart_uploaded: ChartUploads,
     variant: ResizeVariant,
 }
 
@@ -72,6 +83,7 @@ impl VirtualDisplay {
                 visible: None,
                 later: None,
                 presents: Vec::new(),
+                chart_uploaded: ChartUploads::default(),
                 variant: ResizeVariant::Normal,
             }),
             Condvar::new(),
@@ -88,6 +100,12 @@ impl VirtualDisplay {
 
     pub(crate) fn variant(&self) -> ResizeVariant {
         self.output().variant
+    }
+
+    pub(crate) fn note_chart_upload(&self, resident: u64, m4: u64) {
+        let mut output = self.output();
+        output.chart_uploaded.resident = output.chart_uploaded.resident.saturating_add(resident);
+        output.chart_uploaded.m4 = output.chart_uploaded.m4.saturating_add(m4);
     }
 
     pub(crate) fn resize(&self, size: (u32, u32)) {
@@ -337,6 +355,11 @@ impl VirtualWindow {
         std::mem::take(&mut self.display.output().presents)
     }
 
+    /// Drain chart upload bytes since the last call.
+    pub fn take_chart_uploads(&self) -> ChartUploads {
+        std::mem::take(&mut self.display.output().chart_uploaded)
+    }
+
     /// Drain reports produced by the UI pipeline.
     pub fn take_reports(&self) -> Vec<VirtualFrameReport> {
         self.reports.try_iter().collect()
@@ -399,6 +422,21 @@ pub struct VirtualFrameReport {
     pub frame: crate::inspect::FrameReport,
     /// Structural changes made during the frame.
     pub structure: crate::component::StructureStats,
+    /// The number of row layouts reported by the list window itself.
+    pub list_rows: u64,
+}
+
+#[cfg(feature = "testing")]
+crate::engine_local! {
+    [Shared("a resize fixture measures only the live list's reported row layouts")]
+    static RESIZE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "testing")]
+pub(crate) fn note_resize_rows(rows: u64) {
+    if !crate::engine::is_cold() {
+        RESIZE_ROWS.try_initialized(|count| count.set(count.get().saturating_add(rows)));
+    }
 }
 
 #[cfg(feature = "testing")]
@@ -418,11 +456,13 @@ impl crate::window::WindowHandler for ResizeFixture {
             Err(_) => {}
         }
         let before = crate::component::structure_stats();
+        RESIZE_ROWS.with(|count| count.set(0));
         self.pipeline.draw_with(target, begin, size, scale, &mut self.report);
         self.send
             .send(VirtualFrameReport {
                 frame: self.report.clone(),
                 structure: crate::component::structure_stats().since(before),
+                list_rows: RESIZE_ROWS.with(std::cell::Cell::get),
             })
             .ok();
     }
@@ -488,25 +528,32 @@ impl crate::window::WindowHandler for ResizeFixture {
     }
 }
 
-/// A retained million-row list next to a plot with a million samples,
-/// shared by the scripted measure and the native resize check.
+/// A retained million-row list next to a plot with a million samples.
 #[cfg(feature = "testing")]
 pub fn resize_workload() -> Box<dyn Fn() -> Element> {
+    resize_workload_with(1_000_000, 1_000_000)
+}
+
+/// The same resize workload with independent list and chart sizes.
+#[cfg(feature = "testing")]
+pub fn resize_workload_with(row_count: u64, sample_count: i64) -> Box<dyn Fn() -> Element> {
     use crate::chunk::plot::{line, plot, series};
     use crate::list::{ListState, virtual_each};
 
-    const COUNT: i64 = 1_000_000;
     let points = series();
-    let xs: Vec<_> = (0..COUNT).collect();
-    let ys: Vec<_> = (0..COUNT)
-        .map(|i| f64::from(u32::try_from(i.rem_euclid(97)).unwrap_or(0)) / 96.0)
-        .collect();
-    points.append(&xs, &ys);
+    for start in (0..sample_count).step_by(250_000) {
+        let xs: Vec<_> = (start..start.saturating_add(250_000).min(sample_count)).collect();
+        let ys: Vec<_> = xs
+            .iter()
+            .map(|i| f64::from(u32::try_from(i.rem_euclid(97)).unwrap_or(0)) / 96.0)
+            .collect();
+        points.append(&xs, &ys);
+    }
     let list = ListState::new(20.0);
     Box::new(move || {
         let rows = virtual_each(
             &list,
-            || COUNT.unsigned_abs(),
+            move || row_count,
             |i| i,
             |row| {
                 let color = if row.key().is_multiple_of(2) {
@@ -518,7 +565,7 @@ pub fn resize_workload() -> Box<dyn Fn() -> Element> {
             },
         );
         let graph = plot()
-            .x(0, COUNT)
+            .x(100_000, 900_000)
             .y(0.0, 1.0)
             .mark(line(points).color(Color::hex(0x065b9b)))
             .build();

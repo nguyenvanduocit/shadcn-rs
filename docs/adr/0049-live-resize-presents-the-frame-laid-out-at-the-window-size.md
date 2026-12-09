@@ -92,10 +92,9 @@ while the window is visible:
 3. `gui_display::present_with_transaction(window, true)` on the window's metal layers.
 4. Send the size and `n` in the same message to the render thread, so order with input holds. `n` is never logged:
    a replay has no platform thread waiting.
-5. Wait on the condvar until the state is `Ready(n)` or `Declined(n)`, or until `now + E ≥ sent + B`, where E is
-   the present estimate below.
+5. Wait on the condvar until the state is `Ready(n)` or `Declined(n)`, or until `now + C ≥ sent + B`.
 6. Under the lock:
-   - `Ready`, taken while `now + E ≤ sent + B`: present the texture (`queue.present`) **while holding the lock**,
+   - `Ready`, taken before the wait cutoff and while `now + E + C ≤ sent + B`: present the texture (`queue.present`) **while holding the lock**,
      inside AppKit's transaction. wgpu-hal commits, waits until scheduled and calls `drawable.present()` on this
      thread.
    - `Ready` taken later than that (D6): not presented in this transaction. It is resolved under the lock as D6
@@ -104,17 +103,16 @@ while the window is visible:
    - Set `Idle` in every case.
 7. `present_with_transaction(window, false)`.
 
-**What B bounds (D6, D301).** B bounds the main thread's wait plus the estimated present, not the measured present.
+**What B bounds (D6, D301).** B bounds the main thread's wait plus E for an admitted present plus C, the maximum of the last 16 cleanup samples (seeded at 100 µs), measured from the wait cutoff on a timeout so they include the condvar wake delay.
 wgpu-hal's transaction present calls `waitUntilScheduled`, which has no timeout
 (`wgpu-hal-30.0.2/src/metal/mod.rs:820-823`; Zed's present is just as unbounded). So no code of ours can cap the
 present itself.
 
 - **The estimate.** E is the maximum of the last 16 measured Metal presents on this window, and 4 ms before any
   present has been measured.
-- **The guarantee.** The handler's time (wait plus present) is at most B whenever the present P ≤ E.
-- **The overrun.** A present slower than every one of the last 16 can push one handler past B, by P − E. That
-  present enters the window of 16, so the next handler's E absorbs it. Overruns therefore come one at a time, each
-  after a new maximum, never as a run.
+- **The guarantee.** The wait, present and cleanup fit B when the actual present and cleanup fit E and C.
+- **The overrun.** A present or cleanup slower than its estimate can push a handler past B. Each sample
+  enters its window of 16 for the next handler.
 - **Measured (live, round 3).** At load about 5, the longest handler was 9.4 ms (wait 4.8, present 4.5) against
   B = 33.3 ms, with zero D6 declines. At load about 13, the present peaked at 12.9 ms.
 
@@ -124,11 +122,10 @@ present itself.
   the acquire comes after it. It blits and submits. Then it locks:
   - if the state is `Waiting(latest n)`, it sets `Ready` and notifies;
   - otherwise it presents the texture itself.
-- Every present the render thread makes on macOS runs inside an explicit `gui_display::transaction(|| …)`
-  (`CATransaction` begin/commit). A texture that was acquired while main held the flag is then shown at once from
-  this thread too, and never stranded in a thread without a run loop.
-- Before it configures or acquires, it takes the lock. Main presents under that lock, so wgpu-core never sees a
-  configure or acquire while main holds a texture (`PreviousOutputExists`, `AlreadyAcquired`).
+- A texture acquired during or across a native resize handler is presented from render inside an explicit
+  `CATransaction`. Acquire samples the handler bit and generation on both sides of the Metal call.
+- Before it configures or acquires, it checks the slot's atomic generation and drawable bit. The bit stays set
+  until main presents or discards the texture, preventing `PreviousOutputExists` and `AlreadyAcquired`.
 - It answers `Declined(n)` at once in these cases:
   - the window is occluded;
   - there is no window;
@@ -137,7 +134,7 @@ present itself.
 
 **Why this cannot deadlock.**
 
-- The main thread waits only on the condvar, and only up to B − E. Its only lock is the slot, which it holds for a
+- The main thread waits only on the condvar, up to the deadline minus C. Its only lock is the slot, which it holds for a
   present. That present waits for the GPU to schedule, never for our threads.
 - The render thread never waits on the main thread. It takes the slot lock, which main holds only for the length of
   a present.
@@ -220,8 +217,8 @@ rows 16–18 to ADR-0029's site table, citing this ADR, as was done for sites 13
 - **Steady frames** gain an empty `CATransaction` begin/commit per macOS present (about a microsecond) and one
   uncontended mutex per present on macOS and Windows. **perf-DX consult required.**
 - **A resize step** costs what it costs today: one UI layout at the new size and one draw. The list window lays out
-  O(visible) rows. The chart's data chunks are not uploaded again, because only its viewport and uniforms change
-  (ADR-0018).
+  O(visible) rows. The chart's resident samples are not uploaded again (ADR-0018). Only its per-width M4
+  parameters are, at O(columns + pages in view) bytes (§11, D305).
 - **The main-thread wait** is at most B, during a resize only. A drag over an app within budget moves at display
   rate. A drag over an app that is always over budget moves at 1/B or faster (30 Hz at 60 Hz) and shows pinned
   content. That is accepted.
@@ -295,12 +292,26 @@ rows 16–18 to ADR-0029's site table, citing this ADR, as was done for sites 13
   Every step is judged by the referee, and with `GUI_COLD_CHECK=1` it matches a cold rebuild. Fallback counts
   depend on timing (class 25): recorded, never gated.
 - **Slot model test.** Every interleaving of the three transition points (deposit, timeout, drop) through `testing`
-  step hooks: no orphaned texture, no configure while one is out, and main never waits past B − E.
+  step hooks: no orphaned texture, no configure while one is out, and the wait reserves C while
+  admitting a ready present also reserves E.
 - **`RESIZE-MEASURE`** (`crates/gui/tests/resize_measure.rs`, in `tools/measures.txt`). Over 64 resize steps on a
   million-row virtual list beside a million-point chart, it records per step:
   - `setups`, `unmounts` and `bindings`, which stay flat (gated);
-  - laid-out rows, at most visible rows plus overscan;
-  - chart chunk uploads, exactly 0;
+  - **list rows (D305, issue 826):** the list window's own count of rows laid out in the step, at most its visible
+    rows plus its overscan at the step's size (gated). This is counted by the list window, never derived from the
+    frame's placed-node total.
+  - **placed nodes (D305, issue 826):** `FrameReport.visits.placed`, the total of every placed node (chart,
+    containers, rows). It is recorded, not capped. It is gated on not depending on the list's length: the harness
+    runs the same 64 steps at 1,000 and at 1,000,000 rows, and the per-step totals must be equal.
+  - **chart uploads (D305, issue 825):**
+    - Resident sample bytes uploaded: exactly 0 (gated).
+    - Per-width M4 parameters (column boundaries, page runs, the params blocks; `chunk/kinds/m4.rs:395-425`
+      through `M4State::update`) are allowed, because M4 decimates by pixel column and its column map is a
+      function of the width.
+    - Their bytes must be O(columns + pages in view), never O(samples), and are gated the same way: equal per-step
+      bytes at 1,000,000 and 10,000,000 resident samples over the same view and widths.
+    - They are recorded as `bytes`, under the usual +20 % WARN. (Measured: 2,056 bytes plain and 2,312 bytes cold
+      at step 1.)
   - presents, exactly 1 per completed step on the scripted platform at budget;
   - main-thread waits.
 - **Failure class 36** is added to `docs/failure-classes.md`: *a presented frame whose size differs from the size
@@ -318,7 +329,7 @@ plus chart app.
 - **PASS** when, on a quiet machine:
   - every size had an in-transaction frame of that size;
   - every layer reads top-left;
-  - no wait exceeded B − E, and handlers over B (wait plus present) stay within §12's overrun rate.
+  - waits respect the deadline minus C, and handlers over B stay within §12's overrun rate.
 - A manual drag of each edge is also checked against rune's protocol
   (`references/rune/crates/rune/examples/live_resize_check.rs`).
 - Windows, Wayland and X11 live checks run the same example on those machines when available (§13).

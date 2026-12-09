@@ -35,12 +35,13 @@ use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use super::resize;
 use super::{Commit, Compositor, MainFrame, Pulled, Seen, input_log};
 use crate::clock::{self, Vsync};
-use crate::gpu::GpuRenderer;
+use crate::gpu::{Capture, GpuRenderer};
 use crate::image::Pixels;
 use crate::scene::{Drawn, Held, Renderer, Scene};
 use crate::text::Glyphs;
@@ -488,6 +489,7 @@ pub(crate) struct RenderThread {
     resize_sync: Option<Arc<resize::Sync>>,
     resize_request: Option<resize::Request>,
     surface_events: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
+    captures: Vec<(Capture, Sender<Option<Pixels>>)>,
     /// Wayland: the frame callback came since the last present, and when.
     called_back: bool,
     callback_at: Option<Instant>,
@@ -647,6 +649,7 @@ const REBUILD_MAX: Duration = Duration::from_secs(5);
 /// How often a device being made is looked for, the thread meanwhile
 /// asleep on its channel.
 const REMAKE_POLL: Duration = Duration::from_millis(4);
+const CAPTURE_POLL: Duration = Duration::from_millis(1);
 
 impl RenderThread {
     pub(crate) fn new(
@@ -690,6 +693,7 @@ impl RenderThread {
             resize_sync: None,
             resize_request: None,
             surface_events: None,
+            captures: Vec::new(),
             called_back: true,
             callback_at: None,
             log,
@@ -721,6 +725,8 @@ impl RenderThread {
         sync: Option<Arc<resize::Sync>>,
         surface_events: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
     ) -> Self {
+        #[cfg(target_os = "macos")]
+        self.gpu.track_resize(sync.clone());
         self.resize_sync = sync;
         self.surface_events = surface_events;
         self
@@ -831,12 +837,24 @@ impl RenderThread {
     /// The next message: one deferred first, then what the channel has,
     /// waiting until `until` (none: for as long as it takes).
     fn next(&mut self, until: Option<Instant>) -> Result<ToRender, RecvTimeoutError> {
-        if let Some(m) = self.deferred.pop_front() {
-            return Ok(m);
+        if let Some(message) = self.deferred.pop_front() {
+            self.finish_captures();
+            return Ok(message);
         }
-        match until {
-            Some(t) => self.rx.recv_timeout(t.saturating_duration_since(Instant::now())),
-            None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        loop {
+            let now = Instant::now();
+            let capture_wake = (!self.captures.is_empty())
+                .then(|| now.checked_add(CAPTURE_POLL))
+                .flatten()
+                .filter(|wake| until.is_none_or(|deadline| *wake < deadline));
+            let message = match capture_wake.or(until) {
+                Some(t) => self.rx.recv_timeout(t.saturating_duration_since(now)),
+                None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            self.finish_captures();
+            if capture_wake.is_none() || !matches!(message, Err(RecvTimeoutError::Timeout)) {
+                return message;
+            }
         }
     }
 
@@ -1166,6 +1184,9 @@ impl RenderThread {
         if !self.gpu.lost() {
             return true;
         }
+        for (_, reply) in self.captures.drain(..) {
+            reply.send(None).ok();
+        }
         self.decline_resize();
         let now = Instant::now();
         if let Some(rx) = &self.remaking {
@@ -1249,6 +1270,25 @@ impl RenderThread {
         while self.step() {}
     }
 
+    fn finish_captures(&mut self) {
+        if self.captures.is_empty() {
+            return;
+        }
+        let polled = self.gpu.poll_capture();
+        self.captures.retain_mut(|(capture, reply)| {
+            let result = if polled {
+                capture.try_finish()
+            } else {
+                Poll::Ready(None)
+            };
+            let Poll::Ready(pixels) = result else {
+                return true;
+            };
+            reply.send(pixels).ok();
+            false
+        });
+    }
+
     /// One turn of [`Self::serve`]: sleep until there is something to
     /// draw, take in what came, and draw a frame if one is due; `false` to
     /// quit.
@@ -1264,6 +1304,7 @@ impl RenderThread {
         // A lost device: one being made is looked for, another tried
         // when due; neither blocks (Codex r12 2). Paused while hidden.
         let lost = !self.ensure_device();
+        self.finish_captures();
         let retry = if !lost {
             None
         } else if self.remaking.is_some() {
@@ -1590,11 +1631,20 @@ impl RenderThread {
                 }
             }
             ToRender::Capture(overlay, reply) => {
-                let pixels = self
-                    .ensure_device()
-                    .then(|| self.compositor.capture(&mut self.gpu, overlay.as_ref()))
-                    .flatten();
-                reply.send(pixels).ok();
+                let pending = if self.ensure_device() {
+                    let capture =
+                        self.gpu
+                            .begin_capture(&self.compositor.shown, overlay.as_ref(), &mut self.compositor.glyphs);
+                    self.compositor.publish_layers(&self.gpu);
+                    capture
+                } else {
+                    None
+                };
+                if let Some(capture) = pending {
+                    self.captures.push((capture, reply));
+                } else {
+                    reply.send(None).ok();
+                }
             }
             #[cfg(feature = "testing")]
             ToRender::ReadVirtual(texture, reply) => {
@@ -3084,14 +3134,86 @@ mod tests {
         let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(17));
         let slot = Arc::new(resize::Sync::new());
         thread.resize_sync = Some(slot.clone());
-        let first = slot.arm(clock::current_time().saturating_add(Duration::from_secs(60)));
+        let first = slot.arm(
+            clock::current_time().saturating_add(Duration::from_secs(60)),
+            Duration::ZERO,
+        );
         thread.begin_resize((1, 64), 1.0, Some(first));
-        let request = slot.arm(clock::current_time().saturating_add(Duration::from_secs(60)));
+        let request = slot.arm(
+            clock::current_time().saturating_add(Duration::from_secs(60)),
+            Duration::ZERO,
+        );
         thread.begin_resize((0, 64), 1.0, Some(request));
         assert!(!slot.publish(request, &mut Some(resize::Drawn::Presented((1, 64)))));
         assert_eq!(slot.wait(request), None);
         assert!(thread.surface_available());
         assert!(thread.resize.as_ref().unwrap().request.is_none());
+    }
+
+    #[test]
+    fn capture_finishes_without_waiting_for_next_frame_tick() {
+        use crate::compositor::input_log::{Event, Told};
+        use crate::element::IntoElement;
+        let mut window = crate::app::offscreen(
+            || || crate::element::div().into_element(),
+            crate::app::RunOptions::default(),
+            (64, 64),
+            1.0,
+            Duration::from_secs(4),
+        )
+        .unwrap();
+        let until = clock::current_time().saturating_add(Duration::from_secs(8));
+        while window.presented().frame == 0 && clock::current_time() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(window.presented().frame > 0, "warm frame");
+        window.send(Event::Told(Told::Resized {
+            size: (96, 80),
+            scale: 1.0,
+        }));
+        assert!(window.capture_within(Duration::from_millis(750)).is_some());
+    }
+
+    #[test]
+    fn capture_finishes_while_resize_slot_is_armed() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(17));
+        assert!(thread.frame());
+        let expected = thread.compositor.capture(&mut thread.gpu, None).unwrap();
+        let slot = Arc::new(resize::Sync::new());
+        thread.resize_sync = Some(slot.clone());
+        let request = slot.arm(Duration::MAX, Duration::ZERO);
+        let (reply, pixels) = std::sync::mpsc::channel();
+        assert!(thread.handle(ToRender::Capture(None, reply)));
+        assert!(matches!(pixels.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+        assert!(slot.publish(request, &mut Some(resize::Drawn::Presented((64, 64)))));
+        let until = clock::current_time().saturating_add(Duration::from_millis(250));
+        while !thread.captures.is_empty() && clock::current_time() < until {
+            thread.finish_captures();
+            std::thread::sleep(CAPTURE_POLL);
+        }
+        let actual = pixels.try_recv().unwrap().unwrap();
+        assert_eq!(actual.data(), expected.data());
+        assert_eq!(slot.wait(request), Some((64, 64)));
+    }
+
+    #[test]
+    fn armed_capture_skips_blocking_self_test() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(17));
+        let slot = Arc::new(resize::Sync::new());
+        thread.resize_sync = Some(slot.clone());
+        let request = slot.arm(Duration::MAX, Duration::ZERO);
+        assert!(
+            thread.gpu.adapter_tested(),
+            "adapter checked before the render thread starts"
+        );
+        let (reply, pixels) = std::sync::mpsc::channel();
+        assert!(thread.handle(ToRender::Capture(None, reply)));
+        let until = Instant::now().checked_add(Duration::from_millis(250)).unwrap();
+        assert!(thread.wait_until(until));
+        assert!(pixels.try_recv().unwrap().is_some());
+        slot.finish(request);
     }
 
     #[test]

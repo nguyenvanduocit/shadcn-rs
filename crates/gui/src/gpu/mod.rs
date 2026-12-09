@@ -149,8 +149,7 @@ impl Remake {
     pub(crate) fn make(self) -> Result<Remade, GpuError> {
         let adapter = pollster::block_on(self.instance.request_adapter(&adapter_options(None)))
             .map_err(|e| GpuError(format!("adapter: {e}")))?;
-        let mut gpu = GpuRenderer::with_adapter(&self.instance, &adapter, self.format, self.options, self.wake)?;
-        gpu.test_adapter();
+        let gpu = GpuRenderer::with_adapter(&self.instance, &adapter, self.format, self.options, self.wake)?;
         Ok(Remade { gpu, adapter })
     }
 }
@@ -214,6 +213,8 @@ struct Window {
     surface: Surface,
     config: wgpu::SurfaceConfiguration,
     frame: Option<Frame>,
+    #[cfg(target_os = "macos")]
+    resize_sync: Option<Arc<crate::compositor::resize::Sync>>,
     /// Whether an unused drawable may be kept across frames.
     keep_unused_frame: bool,
     /// The canvas was copied onto this frame's texture.
@@ -302,7 +303,11 @@ pub(crate) enum Fault {
 
 /// A frame texture taken from a [`Surface`].
 enum Frame {
-    Os(wgpu::SurfaceTexture),
+    Os {
+        texture: wgpu::SurfaceTexture,
+        #[cfg(target_os = "macos")]
+        in_transaction: bool,
+    },
     #[cfg(any(test, feature = "testing"))]
     Virtual(wgpu::Texture),
 }
@@ -310,7 +315,7 @@ enum Frame {
 impl Frame {
     fn texture(&self) -> &wgpu::Texture {
         match self {
-            Self::Os(t) => &t.texture,
+            Self::Os { texture, .. } => &texture.texture,
             #[cfg(any(test, feature = "testing"))]
             Self::Virtual(t) => t,
         }
@@ -367,10 +372,18 @@ impl Window {
     /// Ask the surface for its next texture once, and how long that took.
     fn try_take(&mut self, device: &wgpu::Device) -> (Taken, std::time::Duration) {
         let asked = std::time::Instant::now();
+        #[cfg(target_os = "macos")]
+        let stamp = self.resize_sync.as_ref().map(|sync| sync.acquisition_stamp());
         let taken = match &mut self.surface {
             Surface::Os { surface, .. } => match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
-                    Taken::Frame(Frame::Os(t))
+                    Taken::Frame(Frame::Os {
+                        texture: t,
+                        #[cfg(target_os = "macos")]
+                        in_transaction: stamp
+                            .zip(self.resize_sync.as_ref())
+                            .is_some_and(|(before, sync)| sync.transaction_acquire(before)),
+                    })
                 }
                 wgpu::CurrentSurfaceTexture::Outdated => Taken::Outdated,
                 wgpu::CurrentSurfaceTexture::Lost => Taken::Lost,
@@ -502,7 +515,11 @@ impl Window {
         self.stale = false;
         self.presents = self.presents.saturating_add(1);
         match frame {
-            Frame::Os(t) => {
+            Frame::Os {
+                texture: t,
+                #[cfg(target_os = "macos")]
+                in_transaction,
+            } => {
                 #[cfg(target_os = "macos")]
                 {
                     let t = if let Some((sync, request)) = waiting {
@@ -522,7 +539,7 @@ impl Window {
                     } else {
                         t
                     };
-                    gui_display::transaction(|| queue.present(t));
+                    crate::compositor::resize::present_metal(in_transaction, || queue.present(t));
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -580,6 +597,18 @@ impl Virtual {
 }
 
 impl GpuRenderer {
+    #[cfg(test)]
+    pub(crate) fn adapter_tested(&self) -> bool {
+        self.banded_ok.is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn track_resize(&mut self, sync: Option<Arc<crate::compositor::resize::Sync>>) {
+        if let Some(window) = &mut self.window {
+            window.resize_sync = sync;
+        }
+    }
+
     pub(crate) fn prepare_resize(&mut self, size: (u32, u32)) {
         if let Some(window) = &mut self.window
             && !window.keep_unused_frame
@@ -1059,6 +1088,8 @@ impl GpuRenderer {
             surface: Surface::Os { surface, window },
             config,
             frame: None,
+            #[cfg(target_os = "macos")]
+            resize_sync: None,
             keep_unused_frame: adapter.get_info().backend != wgpu::Backend::Metal,
             blitted: false,
             stale: true,
@@ -1080,6 +1111,8 @@ impl GpuRenderer {
                 window: size,
                 ..Virtual::default()
             }),
+            #[cfg(target_os = "macos")]
+            resize_sync: None,
             config: wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 format: renderer.format,
@@ -1264,10 +1297,7 @@ impl GpuRenderer {
     /// reads a frame back, milliseconds of waiting on the GPU. They test
     /// the adapter, not the text, so the OS's text settings serve, and the
     /// UI's are taken in at the first frame.
-    pub(crate) fn test_adapter(&mut self) {
-        if self.banded_ok.is_some() {
-            return;
-        }
+    fn test_adapter(&mut self) {
         let mut text = Glyphs::for_os();
         self.sync_text(&text);
         self.banded_ok = Some(self.slug_self_test(&mut text));
@@ -1541,7 +1571,7 @@ impl GpuRenderer {
         let side = options.atlas_side.clamp(64, limits.max_texture_dimension_2d);
         let max_pages = options.max_pages.clamp(1, limits.max_texture_array_layers.min(64));
         let storage_usage = wgpu::BufferUsages::STORAGE;
-        Ok(Self {
+        let mut gpu = Self {
             instance: instance.clone(),
             options,
             lost,
@@ -1640,7 +1670,9 @@ impl GpuRenderer {
             images: FrameCache::default(),
             waited: std::time::Duration::ZERO,
             frame: 1,
-        })
+        };
+        gpu.test_adapter();
+        Ok(gpu)
     }
 
     /// The window is `size` physical pixels now: its surface is configured
@@ -2013,8 +2045,7 @@ impl GpuRenderer {
         texture(&self.device, &self.queue, &self.layouts.extra, size, self.format, None)
     }
 
-    /// Read `texture` (`size`, this renderer's format) back.
-    fn read_back(&self, texture: &wgpu::Texture, size: (u32, u32)) -> Option<Pixels> {
+    fn begin_read_back(&self, texture: &wgpu::Texture, size: (u32, u32)) -> Readback {
         let row = size.0.saturating_mul(4);
         let padded = row.div_ceil(256).saturating_mul(256);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2046,24 +2077,32 @@ impl GpuRenderer {
         let slice = buffer.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| drop(tx.send(r)));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
-        rx.recv().ok()?.ok()?;
-        let mapped = slice.get_mapped_range().ok()?;
-        let bgra = self.format == wgpu::TextureFormat::Bgra8Unorm;
-        let mut data = Vec::with_capacity(usize::try_from(row.saturating_mul(size.1)).ok()?);
-        for line in mapped.chunks(usize::try_from(padded).ok()?) {
-            let line = line.get(..usize::try_from(row).ok()?)?;
-            if bgra {
-                for [b, g, r, a] in line.as_chunks::<4>().0 {
-                    data.extend_from_slice(&[*r, *g, *b, *a]);
-                }
-            } else {
-                data.extend_from_slice(line);
-            }
+        Readback {
+            buffer,
+            rx,
+            size,
+            row,
+            padded,
+            bgra: self.format == wgpu::TextureFormat::Bgra8Unorm,
         }
-        drop(mapped);
-        buffer.unmap();
-        Pixels::from_vec(size.0, size.1, data)
+    }
+
+    /// Read `texture` (`size`, this renderer's format) back synchronously.
+    fn read_back(&self, texture: &wgpu::Texture, size: (u32, u32)) -> Option<Pixels> {
+        self.begin_read_back(texture, size).wait(&self.device)
+    }
+
+    pub(crate) fn poll_capture(&self) -> bool {
+        foreign(|| self.device.poll(wgpu::PollType::Poll)).is_ok()
+    }
+
+    pub(crate) fn begin_capture(
+        &mut self,
+        scene: &Scene,
+        overlay: Option<&Scene>,
+        text: &mut Glyphs,
+    ) -> Option<Capture> {
+        self.capture_bands(scene, overlay, text, true)
     }
 
     /// Draw `scene` into the canvas and wait for the GPU to finish it,
@@ -2226,6 +2265,54 @@ impl Renderer for GpuRenderer {
 
     fn capture(&mut self, scene: &Scene, overlay: Option<&Scene>, text: &mut Glyphs) -> Option<Pixels> {
         self.capture_scene(scene, overlay, text)
+    }
+}
+
+pub(crate) use frame::Capture;
+
+struct Readback {
+    buffer: wgpu::Buffer,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    size: (u32, u32),
+    row: u32,
+    padded: u32,
+    bgra: bool,
+}
+
+impl Readback {
+    fn wait(&self, device: &wgpu::Device) -> Option<Pixels> {
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        self.rx.recv().ok()?.ok()?;
+        self.pixels()
+    }
+
+    fn try_read(&self) -> std::task::Poll<Option<Pixels>> {
+        use std::sync::mpsc::TryRecvError;
+        use std::task::Poll;
+        match self.rx.try_recv() {
+            Ok(Ok(())) => Poll::Ready(self.pixels()),
+            Err(TryRecvError::Empty) => Poll::Pending,
+            _ => Poll::Ready(None),
+        }
+    }
+
+    fn pixels(&self) -> Option<Pixels> {
+        let mapped = self.buffer.slice(..).get_mapped_range().ok()?;
+        let row = usize::try_from(self.row).ok()?;
+        let mut data = Vec::with_capacity(usize::try_from(self.row.saturating_mul(self.size.1)).ok()?);
+        for line in mapped.chunks(usize::try_from(self.padded).ok()?) {
+            let line = line.get(..row)?;
+            if self.bgra {
+                for [b, g, r, a] in line.as_chunks::<4>().0 {
+                    data.extend_from_slice(&[*r, *g, *b, *a]);
+                }
+            } else {
+                data.extend_from_slice(line);
+            }
+        }
+        drop(mapped);
+        self.buffer.unmap();
+        Pixels::from_vec(self.size.0, self.size.1, data)
     }
 }
 

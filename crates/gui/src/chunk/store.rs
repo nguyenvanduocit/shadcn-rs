@@ -184,6 +184,10 @@ pub(crate) struct Store {
     generation: u64,
     /// Bytes written this frame, and since the last flush.
     pub uploaded: u64,
+    #[cfg(feature = "testing")]
+    pub(crate) resident_uploaded: u64,
+    #[cfg(feature = "testing")]
+    pub(crate) m4_uploaded: u64,
     since_flush: u64,
     frame: u64,
     belt: Option<wgpu::util::StagingBelt>,
@@ -202,6 +206,10 @@ impl Store {
             pages: crate::hash::Map::default(),
             generation: 0,
             uploaded: 0,
+            #[cfg(feature = "testing")]
+            resident_uploaded: 0,
+            #[cfg(feature = "testing")]
+            m4_uploaded: 0,
             since_flush: 0,
             frame: 0,
         }
@@ -456,6 +464,8 @@ impl Store {
         queue: &wgpu::Queue,
         series: &SeriesSnapshot,
     ) -> Vec<ResidentPage> {
+        #[cfg(feature = "testing")]
+        let before = self.uploaded;
         let precise = series.precise();
         let mut out = Vec::new();
         for (page, n, at) in series.pages() {
@@ -472,6 +482,12 @@ impl Store {
                 x_first: d.x.first().copied().unwrap_or(0),
                 x_last: d.x.get(n.saturating_sub(1)).copied().unwrap_or(0),
             });
+        }
+        #[cfg(feature = "testing")]
+        {
+            self.resident_uploaded = self
+                .resident_uploaded
+                .saturating_add(self.uploaded.saturating_sub(before));
         }
         out
     }

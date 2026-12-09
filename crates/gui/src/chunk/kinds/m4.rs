@@ -407,12 +407,12 @@ impl M4State {
         ) else {
             return false;
         };
-        up.write(params, 0, bytemuck::bytes_of(&m4));
+        up.write_m4(params, 0, bytemuck::bytes_of(&m4));
         for (i, g) in gangs.iter().enumerate() {
             let block = BLOCK.saturating_mul(u64::try_from(i).unwrap_or(0).saturating_add(1));
-            up.write(params, block, bytemuck::bytes_of(g));
+            up.write_m4(params, block, bytemuck::bytes_of(g));
         }
-        up.write(pps_buf, 0, bytemuck::cast_slice(&pps));
+        up.write_m4(pps_buf, 0, bytemuck::cast_slice(&pps));
         let b: Vec<u32> = columns
             .bounds
             .iter()
@@ -421,8 +421,8 @@ impl M4State {
                 [hi, lo]
             })
             .collect();
-        up.write(bounds_buf, 0, words(&b));
-        up.write(table_buf, 0, words(&table));
+        up.write_m4(bounds_buf, 0, words(&b));
+        up.write_m4(table_buf, 0, words(&table));
         self.runs = runs.into_iter().map(|(r, _)| r).collect();
         self.gang = pipes.gang;
         self.n = n;

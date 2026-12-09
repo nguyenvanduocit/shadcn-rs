@@ -465,6 +465,17 @@ impl ChunkUpload<'_> {
         self.store.write(self.device, self.queue, buffer, offset, data);
     }
 
+    pub(crate) fn write_m4(&mut self, buffer: BufferId, offset: u64, data: &[u8]) {
+        #[cfg(feature = "testing")]
+        let before = self.store.uploaded;
+        self.write(buffer, offset, data);
+        #[cfg(feature = "testing")]
+        {
+            let bytes = self.store.uploaded.saturating_sub(before);
+            self.store.m4_uploaded = self.store.m4_uploaded.saturating_add(bytes);
+        }
+    }
+
     /// A texture of `size` and `format` in `slot`.
     pub fn texture(
         &mut self,
