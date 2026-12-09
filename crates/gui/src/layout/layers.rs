@@ -6,10 +6,45 @@ use taffy::AvailableSpace;
 use crate::element::{ElementKey, Positioning};
 use crate::geometry::{Bounds, NodeId, PathSeg};
 use crate::placement::{EDGE_MARGIN, OVER_MARGIN, fitted_height, over, placed, position};
-use crate::scroll::{PartAt, Room, ScrollHandle, ScrollOwner};
+use crate::scroll::{Fill, PartAt, Room, ScrollHandle, ScrollOwner};
 use crate::text::TextSystem;
 
 use super::{BoxStyle, Frame, LayerTodo, LayoutTree, Len, Node, set_style};
+
+struct ScrollPart<'a> {
+    handle: ScrollHandle,
+    part: PartAt,
+    bounds: Bounds,
+    scroller: &'a Node,
+}
+
+impl ScrollPart<'_> {
+    fn content_bounds(&self) -> Bounds {
+        Bounds {
+            y: self.bounds.y + self.part.content_start,
+            height: self.part.viewport,
+            ..self.bounds
+        }
+    }
+}
+
+struct OverTarget {
+    part: PartAt,
+    viewport: Bounds,
+    content: Bounds,
+    below: f32,
+    depths: (f32, f32),
+}
+
+impl OverTarget {
+    fn same_scan_inputs(&self, next: &Self) -> bool {
+        let row = |p: PartAt| (p.child, p.row_height, p.in_row, p.height);
+        row(self.part) == row(next.part)
+            && self.content.y == next.content.y
+            && self.below == next.below
+            && self.depths == next.depths
+    }
+}
 
 /// Each layer retains the two rebuilds for the current request on its own
 /// scroll handle. The owner can replace that request without replacing the layer.
@@ -212,12 +247,13 @@ impl LayoutTree {
                 let rebuilds = budget.map_or(0, |b| b.rebuilds);
                 let bounds = |tree: &Self, node: &Node| {
                     layer_part
-                        .and_then(|r| tree.bounds_by_ref(node, r, (0.0, 0.0)))
+                        .and_then(|r| tree.bounds_by_ref(node, r, (0.0, 0.0), None))
                         .unwrap_or_default()
                 };
                 let mut part = bounds(self, node);
                 let natural = over(a, anchor_part, part, size, viewport, direction, min_height, None);
                 let width = opening
+                    .as_ref()
                     .and_then(|o| o.width)
                     .unwrap_or_else(|| natural.min_width.max(size.0));
                 let mut s = base;
@@ -231,14 +267,23 @@ impl LayoutTree {
                     }
                 }
                 let awake = self.extra(node.user).is_some_and(|e| !e.dormant && !e.invisible);
-                let scan = |tree: &Self, node: &Node, layer_height: f32| {
-                    let owner = owner.as_ref().filter(|_| awake && !tree.detached)?;
-                    let (handle, part, scroller, children) = tree.scroll_part(node, layer_part?, (0.0, 0.0))?;
-                    if Some(handle) != scroll {
-                        return None;
+                let aligning = owner.as_ref().filter(|_| awake && !self.detached && opening.is_some());
+                let overlays = aligning.map(|owner| owner.alignment_overlays()).unwrap_or_default();
+                let target = |tree: &Self, node: &Node, measured: &ScrollPart<'_>, report_faults| {
+                    let content = measured.content_bounds();
+                    OverTarget {
+                        part: measured.part,
+                        viewport: measured.bounds,
+                        content,
+                        below: (node.layout().size.height - content.bottom()).max(0.0),
+                        depths: tree.alignment_overlay_depths(node, measured, overlays, report_faults),
                     }
-                    let top = f64::from(scroller.y + part.content_start);
-                    let bottom = f64::from((layer_height - scroller.y - part.content_start - part.viewport).max(0.0));
+                };
+                let scan = |measured: &ScrollPart<'_>, target: &OverTarget| {
+                    let owner = aligning?;
+                    let part = target.part;
+                    let top = f64::from(target.content.y);
+                    let bottom = f64::from(target.below);
                     let middle = f64::from(a.y + a.height / 2.0);
                     let margin = f64::from(viewport.y + OVER_MARGIN);
                     let limit = f64::from(viewport.bottom() - OVER_MARGIN);
@@ -251,14 +296,23 @@ impl LayoutTree {
                         part,
                         needs,
                         available,
-                        &|index| children.get(index).map(|c| c.layout().size.height),
+                        target.depths,
+                        &|index| measured.scroller.children.get(index).map(|c| c.layout().size.height),
                         rebuilds,
                     )?;
                     fill.room.above += top;
                     fill.room.below += bottom;
-                    Some((part, fill))
+                    Some(fill)
                 };
-                let fill = scan(self, node, size.1);
+                let fill = layer_part.filter(|_| aligning.is_some()).and_then(|reference| {
+                    let measured = self.scroll_part(node, reference, (0.0, 0.0))?;
+                    if Some(measured.handle) != scroll {
+                        return None;
+                    }
+                    let target = target(self, node, &measured, true);
+                    let fill = scan(&measured, &target)?;
+                    Some((target, fill))
+                });
                 let room = fill
                     .as_ref()
                     .map(|(_, f)| f.room)
@@ -276,40 +330,39 @@ impl LayoutTree {
                     lay(tree, node, style);
                 };
                 cut(self, node, o.height, room.is_some());
-                // Rows hug their main axis at the fixed width. If a row
-                // nevertheless resized, decide once from the cut layout.
-                let target = |tree: &Self, node: &Node| {
-                    layer_part.and_then(|target| {
-                        tree.scroll_part(node, target, (0.0, 0.0))
-                            .map(|(_, part, scroller, _)| (part, scroller))
-                    })
-                };
-                let mut final_part = fill.as_ref().and_then(|_| target(self, node));
-                let mut room = room;
-                if let (Some((first, fill)), Some((part, _))) = (&fill, final_part)
-                    && fill.more == (0, 0)
-                    && (first.row_height, first.in_row, first.height) != (part.row_height, part.in_row, part.height)
-                    && let Some((_, measured)) = scan(self, node, node.layout().size.height)
-                {
-                    debug_assert_eq!(measured.more, (0, 0), "Over rows hug their main axis");
-                    let updated = decide(bounds(self, node), Some(measured.room));
-                    if updated.height != o.height {
-                        cut(self, node, updated.height, true);
-                        final_part = target(self, node);
+                // The width scan proposes the cut. Only its still-current
+                // measurements can decide which rows to mount.
+                let refresh = |tree: &Self, node: &Node, prior: &mut OverTarget, fill: &mut Fill| {
+                    let measured = tree.scroll_part(node, layer_part?, (0.0, 0.0))?;
+                    let next = target(tree, node, &measured, false);
+                    let changed = !prior.same_scan_inputs(&next);
+                    if changed {
+                        *fill = scan(&measured, &next)?;
                     }
-                    o = updated;
-                    room = Some(measured.room);
-                }
+                    *prior = next;
+                    Some(changed)
+                };
                 #[cfg(test)]
                 let already_aligned = fill.is_none() && room.is_some();
+                let fill = fill.and_then(|(mut target, mut fill)| {
+                    if refresh(self, node, &mut target, &mut fill)? {
+                        let updated = decide(bounds(self, node), Some(fill.room));
+                        if updated.height != o.height {
+                            cut(self, node, updated.height, true);
+                            refresh(self, node, &mut target, &mut fill)?;
+                        }
+                        o = updated;
+                    }
+                    Some((target, fill))
+                });
                 if !self.detached {
                     if let Some(owner) = owner {
-                        if let Some((first, fill)) = fill {
+                        if let Some((target, fill)) = fill {
                             if fill.more != (0, 0) && budget.as_mut().is_some_and(OverBudget::reserve) {
                                 self.rebuild_over = true;
                                 scroll_on_open = Some(LayerScroll::Extend {
                                     owner,
-                                    part: first,
+                                    part: target.part,
                                     width,
                                     more: fill.more,
                                 });
@@ -329,17 +382,20 @@ impl LayoutTree {
                                         self.over_alignment_round_fault = Some(owner_id);
                                     }
                                 }
-                                if let Some((part, viewport)) = final_part {
-                                    let room = room.unwrap_or(fill.room);
-                                    let target = o.part_y - viewport.y;
-                                    let insets = owner.overlay_insets(part, target);
-                                    let y = if insets == (0.0, 0.0) {
-                                        target
-                                    } else {
-                                        o.overlay_target(viewport, part.height, insets)
-                                    };
-                                    scroll_on_open = Some(LayerScroll::Owned { owner, part, y, room });
-                                }
+                                let part = target.part;
+                                let y = o.part_y - target.viewport.y;
+                                let insets = owner.overlay_insets(part, y, target.depths);
+                                let y = if insets == (0.0, 0.0) {
+                                    y
+                                } else {
+                                    part.content_start + o.overlay_target(target.content, part.height, insets)
+                                };
+                                scroll_on_open = Some(LayerScroll::Owned {
+                                    owner,
+                                    part,
+                                    y,
+                                    room: fill.room,
+                                });
                             }
                         }
                     } else if let Some(handle) = scroll {
@@ -357,9 +413,11 @@ impl LayoutTree {
                             scroll_on_open = Some(LayerScroll::Pixels(handle, o.scroll));
                         }
                         Some(super::OverFault::Realigns) if already_aligned => {
-                            if let Some((part, viewport)) = target(self, node) {
-                                let local = f64::from(part.row_top) + f64::from(part.in_row) + f64::from(viewport.y)
-                                    - f64::from(o.part_y);
+                            if let Some(measured) = layer_part.and_then(|r| self.scroll_part(node, r, (0.0, 0.0))) {
+                                let part = measured.part;
+                                let local =
+                                    f64::from(part.row_top) + f64::from(part.in_row) + f64::from(measured.bounds.y)
+                                        - f64::from(o.part_y);
                                 scroll_on_open =
                                     Some(LayerScroll::Realign(handle, crate::convert::f64_to_f32(local.max(0.0))));
                             }
@@ -396,12 +454,7 @@ impl LayoutTree {
     }
 
     /// The part's measured position inside its direct scrolling child.
-    fn scroll_part<'a>(
-        &self,
-        node: &'a Node,
-        target: crate::NodeRef,
-        at: (f32, f32),
-    ) -> Option<(ScrollHandle, PartAt, Bounds, &'a [Node])> {
+    fn scroll_part<'a>(&self, node: &'a Node, target: crate::NodeRef, at: (f32, f32)) -> Option<ScrollPart<'a>> {
         let layout = node.layout();
         if let Some(handle) = self.extra(node.user).and_then(|e| e.behaviour.scroll) {
             let content_start = layout.border.top + layout.padding.top;
@@ -414,7 +467,7 @@ impl LayoutTree {
                 .fold(content_start, f32::max);
             let (child, row_top, row_height, in_row, height) =
                 node.children.iter().enumerate().find_map(|(i, child)| {
-                    let b = self.bounds_by_ref(child, target, (0.0, 0.0))?;
+                    let b = self.bounds_by_ref(child, target, (0.0, 0.0), None)?;
                     Some((
                         i,
                         child.layout().location.y,
@@ -423,9 +476,9 @@ impl LayoutTree {
                         b.height,
                     ))
                 })?;
-            return Some((
+            return Some(ScrollPart {
                 handle,
-                PartAt {
+                part: PartAt {
                     child,
                     in_row,
                     height,
@@ -435,14 +488,14 @@ impl LayoutTree {
                     content_start,
                     viewport,
                 },
-                Bounds {
+                bounds: Bounds {
                     x: at.0,
                     y: at.1,
                     width: layout.size.width,
                     height: layout.size.height,
                 },
-                &node.children,
-            ));
+                scroller: node,
+            });
         }
         node.children.iter().find_map(|child| {
             let loc = child.layout().location;
@@ -450,9 +503,46 @@ impl LayoutTree {
         })
     }
 
+    /// Measure the two overlaid edges in the same layer space as the viewport.
+    /// A cut changes geometry, so only the first lookup reports invalid refs.
+    fn alignment_overlay_depths(
+        &self,
+        layer: &Node,
+        measured: &ScrollPart<'_>,
+        (top, bottom): (Option<crate::NodeRef>, Option<crate::NodeRef>),
+        report_faults: bool,
+    ) -> (f32, f32) {
+        let content = measured.content_bounds();
+        let read = |reference, site| {
+            let reference = reference?;
+            let bounds = self.bounds_by_ref(layer, reference, (0.0, 0.0), Some(measured.scroller.user));
+            if bounds.is_none() && report_faults {
+                crate::field::fault("over-overlay-ref", site, "layout");
+            }
+            bounds
+        };
+        let top = read(top, "Positioning::Over.top_overlay")
+            .map_or(0.0, |b| (b.bottom() - content.y).clamp(0.0, content.height));
+        let bottom = read(bottom, "Positioning::Over.bottom_overlay")
+            .map_or(0.0, |b| (content.bottom() - b.y).clamp(0.0, content.height));
+        (top, bottom)
+    }
+
     /// The referenced box relative to the layer's origin, before placement.
-    fn bounds_by_ref(&self, node: &Node, target: crate::NodeRef, at: (f32, f32)) -> Option<Bounds> {
+    fn bounds_by_ref(
+        &self,
+        node: &Node,
+        target: crate::NodeRef,
+        at: (f32, f32),
+        excluded: Option<u32>,
+    ) -> Option<Bounds> {
+        if excluded == Some(node.user) {
+            return None;
+        }
         if self.extra(node.user)?.behaviour.semantics.node == Some(target) {
+            if excluded.is_some_and(|child| self.is_layout_ancestor(node.user, child)) {
+                return None;
+            }
             let size = node.layout().size;
             return Some(Bounds {
                 x: at.0,
@@ -463,8 +553,18 @@ impl LayoutTree {
         }
         node.children.iter().find_map(|child| {
             let loc = child.layout().location;
-            self.bounds_by_ref(child, target, (at.0 + loc.x, at.1 + loc.y))
+            self.bounds_by_ref(child, target, (at.0 + loc.x, at.1 + loc.y), excluded)
         })
+    }
+
+    fn is_layout_ancestor(&self, ancestor: u32, mut child: u32) -> bool {
+        while let Some(extra) = self.extra(child) {
+            child = extra.parent;
+            if child == ancestor {
+                return true;
+            }
+        }
+        false
     }
 }
 

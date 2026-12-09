@@ -557,10 +557,8 @@ fn popup_window<M: SelectModel>(
     .flex_shrink(1.0)
     .role(gui::Role::GenericContainer);
     let viewport = if position == SelectPosition::ItemAligned {
-        let depths = Rc::new(gui::engine::WorldCell::new(
-            "a select's scroll overlay depths",
-            (0.0, 0.0),
-        ));
+        let (top, bottom) = (gui::NodeRef::new(), gui::NodeRef::new());
+        state.set_alignment_overlays(Some(top), Some(bottom));
         gui::column(|lay| {
             lay.fit(1.0, list);
             for up in [true, false] {
@@ -569,23 +567,9 @@ fn popup_window<M: SelectModel>(
                 } else {
                     Edge::End(Offset::ZERO)
                 };
-                let depths = Rc::clone(&depths);
                 let button = scroll_button(select, up)
+                    .node_ref(if up { top } else { bottom })
                     .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
-                    .on_measured(move |gui::Placed { bounds, .. }| {
-                        let (top, bottom) = depths.get();
-                        let next = if up {
-                            (bounds.height, bottom)
-                        } else {
-                            (top, bounds.height)
-                        };
-                        if next != (top, bottom) {
-                            depths.set(next);
-                            // Dormant buttons still lay out. During alignment the list
-                            // uses zero for an edge without scroll room.
-                            state.set_alignment_overlay_insets(next.0, next.1);
-                        }
-                    })
                     .dormant(move || {
                         if up {
                             !select.can_scroll().0
@@ -2029,13 +2013,13 @@ mod tests {
     }
 
     fn assert_keyboard_option_visible(scene: &Scenario, label: &str) {
-        let item = scene
-            .last()
+        let frame = scene.last();
+        let item = frame
             .walk()
             .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
             .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), label).is_some())
-            .expect("built highlighted option")
-            .bounds(gui::inspect::OUTSIDE);
+            .expect("built highlighted option");
+        let item = gui::testing::window_bounds(frame, item);
         let viewport = visible_select_bounds(scene, "select-viewport");
         assert!(
             item.y >= viewport.y && item.bottom() <= viewport.bottom(),
@@ -2105,7 +2089,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 720"]
     fn item_aligned_select_clears_the_resized_overlay_on_opening() {
         let open = Signal::new(false);
         let icon_size = Signal::new(16.0);
@@ -2133,13 +2116,13 @@ mod tests {
 
     fn aligned_option_bounds(scene: &Scenario, row: usize) -> gui::Bounds {
         let label = format!("Option {row}");
-        scene
-            .last()
+        let frame = scene.last();
+        let item = frame
             .walk()
             .filter(|n| n.name == Some("select-item-text") && !n.look.invisible)
             .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), &label).is_some())
-            .expect("visible anchor in the opening frame")
-            .bounds(gui::inspect::OUTSIDE)
+            .expect("visible anchor in the opening frame");
+        gui::testing::window_bounds(frame, item)
     }
 
     fn assert_item_aligned_on_open(row: usize, grouped: bool, mixed: bool, scale: f32) {

@@ -506,7 +506,7 @@ struct State {
     requests: u64,
     alignment: Option<Alignment>,
     aligned: Option<Aligned>,
-    alignment_overlay_insets: (f32, f32),
+    alignment_overlays: (Option<crate::NodeRef>, Option<crate::NodeRef>),
     window: Window,
     windowed: bool,
     coordinates: Option<Coordinates>,
@@ -720,7 +720,7 @@ impl crate::engine::Parts for State {
             requests,
             alignment,
             aligned,
-            alignment_overlay_insets,
+            alignment_overlays,
             window,
             windowed,
             coordinates,
@@ -774,7 +774,7 @@ impl crate::engine::Parts for State {
             requests,
             alignment,
             aligned,
-            alignment_overlay_insets,
+            alignment_overlays,
             window,
             windowed,
             viewport,
@@ -828,7 +828,7 @@ impl crate::engine::ForkClone for State {
             requests,
             alignment,
             aligned,
-            alignment_overlay_insets,
+            alignment_overlays,
             window,
             windowed,
             coordinates,
@@ -873,7 +873,7 @@ impl crate::engine::ForkClone for State {
             requests: *requests,
             alignment: *alignment,
             aligned: *aligned,
-            alignment_overlay_insets: *alignment_overlay_insets,
+            alignment_overlays: *alignment_overlays,
             window: *window,
             windowed: *windowed,
             coordinates: coordinates.clone(),
@@ -1571,7 +1571,7 @@ impl ListState {
             requests: 0,
             alignment: None,
             aligned: None,
-            alignment_overlay_insets: (0.0, 0.0),
+            alignment_overlays: (None, None),
             window: Window::default(),
             windowed: false,
             coordinates: None,
@@ -2384,15 +2384,17 @@ impl ListState {
         self.moved(Move::Jump);
     }
 
-    /// Set the top and bottom overlay depths in logical pixels, measured
-    /// inward from the scroll viewport's edges. When opening a
-    /// [`crate::Positioning::Over`] layer, the aligned part clears an edge's
-    /// overlay when the viewport can scroll farther toward that edge.
-    /// Set this before opening. Nonpositive or nonfinite depths omit the
-    /// overlay. When both insets cannot fit, the top inset takes priority.
-    pub fn set_alignment_overlay_insets(&self, top: f32, bottom: f32) {
-        let depth = |px: f32| if px.is_finite() { px.max(0.0) } else { 0.0 };
-        self.write(|s| s.alignment_overlay_insets = (depth(top), depth(bottom)));
+    /// Replace the top and bottom overlays for the next
+    /// [`crate::Positioning::Over`] alignment. Each ref names a node in the
+    /// same layer outside the scroller and its ancestor chain. An invalid ref
+    /// reports a field fault and contributes zero depth. `None` omits an edge.
+    ///
+    /// Placement reads their laid-out depths from the scroll viewport's
+    /// content edges. An edge without scroll room contributes zero. When
+    /// both insets cannot fit, the top takes priority. An open layer keeps
+    /// its alignment when an overlay resizes. A disposed list ignores this call.
+    pub fn set_alignment_overlays(&self, top: Option<crate::NodeRef>, bottom: Option<crate::NodeRef>) {
+        LISTS.with_borrow(|lists| lists.write(self.0, |s| s.alignment_overlays = (top, bottom)));
     }
 
     /// Scroll to `anchor`: the viewport shows it exactly once the rows
@@ -3239,9 +3241,12 @@ fn planned_part(s: &State, part: PartAt) -> Option<(&Plan, KeyedRow)> {
 }
 
 impl ScrollOwner for ListState {
-    fn overlay_insets(&self, part: PartAt, y: f32) -> (f32, f32) {
+    fn alignment_overlays(&self) -> (Option<crate::NodeRef>, Option<crate::NodeRef>) {
+        self.peek(|s| s.alignment_overlays).unwrap_or_default()
+    }
+
+    fn overlay_insets(&self, part: PartAt, y: f32, (top, bottom): (f32, f32)) -> (f32, f32) {
         self.peek(|s| {
-            let (top, bottom) = s.alignment_overlay_insets;
             if (top, bottom) == (0.0, 0.0) {
                 return None;
             }
@@ -3293,6 +3298,7 @@ impl ScrollOwner for ListState {
         part: PartAt,
         needs: (f64, f64),
         available: f64,
+        (top, bottom): (f32, f32),
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<Fill> {
@@ -3307,7 +3313,6 @@ impl ScrollOwner for ListState {
                 return None;
             }
             let end = plan.pins_before.saturating_add(plan.keys.len());
-            let (top, bottom) = s.alignment_overlay_insets;
             let half = (f64::from(part.height) / 2.0).min(available / 2.0);
             let overlay = |inset: f32, room_in_row: f64| {
                 let inset = f64::from(inset).min(available);
@@ -3317,7 +3322,7 @@ impl ScrollOwner for ListState {
             let (above, up, add_up) = scan_alignment_side(
                 (plan.pins_before..part.child).rev().map_while(height),
                 needs.0,
-                overlay(top, f64::from(part.content_start) + f64::from(part.in_row)),
+                overlay(top, f64::from(part.in_row)),
                 w.first,
                 rebuilds,
             );

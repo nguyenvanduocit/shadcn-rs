@@ -135,7 +135,8 @@ pub(crate) struct OverOpening {
 
 /// Interprets a virtual scroller's local coordinates for layer placement.
 pub(crate) trait ScrollOwner {
-    fn overlay_insets(&self, part: PartAt, y: f32) -> (f32, f32);
+    fn alignment_overlays(&self) -> (Option<crate::NodeRef>, Option<crate::NodeRef>);
+    fn overlay_insets(&self, part: PartAt, y: f32, depths: (f32, f32)) -> (f32, f32);
     fn room(&self) -> Option<Room>;
     fn opening(&self) -> Option<OverOpening>;
     fn fill(
@@ -143,6 +144,7 @@ pub(crate) trait ScrollOwner {
         part: PartAt,
         needs: (f64, f64),
         available: f64,
+        depths: (f32, f32),
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<Fill>;

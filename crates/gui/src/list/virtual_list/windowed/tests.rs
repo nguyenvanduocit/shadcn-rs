@@ -18,6 +18,7 @@ use crate::inspect::OUTSIDE;
 use crate::layout::Content;
 use crate::list::Anchor;
 use crate::reactive::{Signal, on_cleanup};
+use crate::scroll::ScrollOwner;
 use crate::window::Input;
 
 const MILLIONS: u64 = 10_000_000;
@@ -348,7 +349,32 @@ enum OpeningFixture {
     Wrapping { trigger_width: f32 },
     BrokenOwner,
     Prepared(u64),
-    Unpadded,
+    Overlays(OpeningOverlays),
+}
+
+#[derive(Clone, Copy)]
+struct OpeningOverlays {
+    heights: Signal<(f32, f32)>,
+    top: Signal<Option<crate::NodeRef>>,
+    bottom: crate::NodeRef,
+    padding: f32,
+    inset_fraction: f32,
+    inset_px: f32,
+    wrapper: Option<crate::NodeRef>,
+}
+
+impl OpeningOverlays {
+    fn new(heights: (f32, f32)) -> Self {
+        Self {
+            heights: Signal::new(heights),
+            top: Signal::new(Some(crate::NodeRef::new())),
+            bottom: crate::NodeRef::new(),
+            padding: 0.0,
+            inset_fraction: 0.0,
+            inset_px: 0.0,
+            wrapper: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -426,14 +452,44 @@ impl AlignedOpening {
                         )
                 },
                 |viewport| {
-                    if matches!(fixture, OpeningFixture::Unpadded) {
-                        viewport
+                    if let OpeningFixture::Overlays(overlays) = fixture {
+                        viewport.padding(overlays.padding)
                     } else {
                         viewport.padding(6.0)
                     }
                 },
             )
             .width(140.0);
+            let list = if let OpeningFixture::Overlays(overlays) = fixture {
+                use crate::layout::engine::{Anchor, Edge, Offset};
+
+                let offset = Offset {
+                    fraction: overlays.inset_fraction,
+                    px: overlays.inset_px,
+                };
+                crate::column(|lay| {
+                    lay.fit(1.0, list);
+                    lay.overlay(
+                        Anchor {
+                            y: Edge::Start(offset),
+                            ..Anchor::FILL
+                        },
+                        div()
+                            .node_ref(move || overlays.top.get())
+                            .height(move || overlays.heights.get().0),
+                    );
+                    lay.overlay(
+                        Anchor {
+                            y: Edge::End(offset),
+                            ..Anchor::FILL
+                        },
+                        div().node_ref(overlays.bottom).height(move || overlays.heights.get().1),
+                    );
+                })
+                .node_ref(overlays.wrapper)
+            } else {
+                list
+            };
             if matches!(fixture, OpeningFixture::Prepared(_)) {
                 crate::deferred_at(
                     move || {
@@ -758,8 +814,12 @@ fn list_anchor_referee_catches_over_deferring_widening() {
 struct NeverEnough(ListState);
 
 impl crate::scroll::ScrollOwner for NeverEnough {
-    fn overlay_insets(&self, part: crate::scroll::PartAt, y: f32) -> (f32, f32) {
-        self.0.overlay_insets(part, y)
+    fn alignment_overlays(&self) -> (Option<crate::NodeRef>, Option<crate::NodeRef>) {
+        self.0.alignment_overlays()
+    }
+
+    fn overlay_insets(&self, part: crate::scroll::PartAt, y: f32, depths: (f32, f32)) -> (f32, f32) {
+        self.0.overlay_insets(part, y, depths)
     }
 
     fn room(&self) -> Option<crate::scroll::Room> {
@@ -775,10 +835,11 @@ impl crate::scroll::ScrollOwner for NeverEnough {
         part: crate::scroll::PartAt,
         needs: (f64, f64),
         available: f64,
+        depths: (f32, f32),
         height: &dyn Fn(usize) -> Option<f32>,
         rebuilds: u8,
     ) -> Option<crate::scroll::Fill> {
-        let mut measured = self.0.fill(part, needs, available, height, rebuilds)?;
+        let mut measured = self.0.fill(part, needs, available, depths, height, rebuilds)?;
         measured.more = (1, 0);
         Some(measured)
     }
@@ -1055,10 +1116,14 @@ fn assert_aligned(s: &Scenario, part: crate::NodeRef) {
 }
 
 fn part_centre(s: &Scenario, part: crate::NodeRef) -> f32 {
+    let selected = part_bounds(s, part);
+    selected.y + selected.height / 2.0
+}
+
+fn part_bounds(s: &Scenario, part: crate::NodeRef) -> crate::Bounds {
     let frame = s.last();
     let i = frame.ref_index(part).expect("aligned part");
-    let selected = frame.window_rect(i, frame.node(i).expect("aligned part's node").bounds(OUTSIDE));
-    selected.y + selected.height / 2.0
+    frame.window_rect(i, frame.node(i).expect("aligned part's node").bounds(OUTSIDE))
 }
 
 #[test]
@@ -1150,15 +1215,12 @@ fn open_overlay_list(
     insets: (f32, f32),
 ) -> (f32, crate::Bounds) {
     let opening = AlignedOpening::new(row);
-    opening.state.set_alignment_overlay_insets(insets.0, insets.1);
-    let mut s = Scenario::measuring(
-        move || div().child(opening.trigger(rows, height, middle, OpeningFixture::Unpadded)),
-        300,
-        300,
-        1.0,
-    )
-    .unwrap();
-    s.frame("closed").unwrap();
+    let overlays = OpeningOverlays::new(insets);
+    opening.state.set_alignment_overlays(
+        overlays.top.get().filter(|_| insets.0 > 0.0),
+        (insets.1 > 0.0).then_some(overlays.bottom),
+    );
+    let mut s = overlay_scenario(opening, overlays, rows, height, middle);
     let before = structure_stats();
     s.act("open at the edge", || opening.start());
     s.frame("overlay clamp").unwrap();
@@ -1169,6 +1231,259 @@ fn open_overlay_list(
         part_centre(&s, opening.part),
         opening.state.scroll().unwrap().layout().unwrap().bounds,
     )
+}
+
+fn overlay_scenario(
+    opening: AlignedOpening,
+    overlays: OpeningOverlays,
+    rows: u64,
+    height: impl Fn(u64) -> f32 + Copy + 'static,
+    middle: f32,
+) -> Scenario {
+    let mut s = Scenario::measuring(
+        move || div().child(opening.trigger(rows, height, middle, OpeningFixture::Overlays(overlays))),
+        300,
+        300,
+        1.0,
+    )
+    .unwrap();
+    s.frame("closed").unwrap();
+    s
+}
+
+#[test]
+fn list_align_edge_overlay_refs_replace_and_clear() {
+    let opening = AlignedOpening::new(9000);
+    let overlays = OpeningOverlays::new((52.0, 52.0));
+    let top = overlays.top.get();
+    opening.state.set_alignment_overlays(None, Some(overlays.bottom));
+    opening.state.set_alignment_overlays(top, None);
+    let mut s = overlay_scenario(opening, overlays, 10_000, |_| 16.0, 12.0);
+    s.act("open with the replacement refs", || opening.start());
+    s.frame("top only").unwrap();
+    assert_eq!(part_centre(&s, opening.part), 70.0);
+    s.act("close and clear both edges", || {
+        opening.open.set(false);
+        opening.state.set_alignment_overlays(None, None);
+    });
+    s.frame("closed").unwrap();
+    s.act("reopen without overlays", || opening.start());
+    s.frame("neither edge").unwrap();
+    assert_eq!(part_centre(&s, opening.part), 18.0);
+}
+
+#[test]
+fn list_align_edge_overlay_rejects_stale_external_and_scrolled_refs() {
+    for source in 0..3 {
+        let opening = AlignedOpening::new(9000);
+        let overlays = OpeningOverlays::new((52.0, 0.0));
+        let invalid = match source {
+            0 => overlays.top.get().unwrap(),
+            1 => opening.value,
+            _ => opening.part,
+        };
+        opening.state.set_alignment_overlays(Some(invalid), None);
+        let mut s = overlay_scenario(opening, overlays, 10_000, |_| 16.0, 12.0);
+        if source == 0 {
+            s.act("place the original overlay", || opening.start());
+            s.frame("original overlay").unwrap();
+            assert!(s.last().ref_index(invalid).is_some());
+            s.act("unmount the original overlay", || opening.open.set(false));
+            s.frame("original overlay is gone").unwrap();
+            assert!(s.last().ref_index(invalid).is_none());
+        }
+        s.act("open after the overlay ref was replaced", || {
+            overlays.top.set(Some(crate::NodeRef::new()));
+            opening.start();
+        });
+        s.frame("invalid edge has zero depth").unwrap();
+        assert_eq!(part_centre(&s, opening.part), 18.0, "invalid ref source {source}");
+    }
+}
+
+#[test]
+fn list_align_edge_overlay_reports_an_invalid_ref_to_the_field_log() {
+    // The recorded signature includes over-overlay-ref, the top edge site and layout phase.
+    let log = concat!(
+        "gui-input-log 3\nwindow 300 300 1\n",
+        "0 obs grant 0\n0 obs commit\n",
+        "1 incident over-overlay-ref b3aa3ebf32ed7c3f frame 1 ",
+        "site Positioning::Over.top_overlay phase layout location -\n",
+    );
+    for ancestor in [false, true] {
+        let result = crate::field::replay(log, move || {
+            let opening = AlignedOpening::new(80);
+            let (reference, fixture) = if ancestor {
+                let wrapper = crate::NodeRef::new();
+                let overlays = OpeningOverlays {
+                    wrapper: Some(wrapper),
+                    ..OpeningOverlays::new((16.0, 0.0))
+                };
+                (wrapper, OpeningFixture::Overlays(overlays))
+            } else {
+                (opening.value, OpeningFixture::Regular)
+            };
+            opening.state.set_alignment_overlays(Some(reference), None);
+            opening.start();
+            move || {
+                div()
+                    .child(opening.trigger(128, |_| 16.0, 12.0, fixture))
+                    .into_element()
+            }
+        });
+        assert!(
+            matches!(result, crate::field::Replayed::Reproduced { .. }),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn list_align_edge_overlay_rejects_a_scroller_ancestor() {
+    let opening = AlignedOpening::new(9000);
+    let wrapper = crate::NodeRef::new();
+    let overlays = OpeningOverlays {
+        wrapper: Some(wrapper),
+        ..OpeningOverlays::new((16.0, 0.0))
+    };
+    opening.state.set_alignment_overlays(Some(wrapper), None);
+    let mut s = overlay_scenario(opening, overlays, 10_000, |_| 16.0, 12.0);
+    s.act("open with the scroller's parent registered as its overlay", || {
+        opening.start()
+    });
+    s.frame("ancestor contributes zero depth").unwrap();
+    assert_eq!(part_centre(&s, opening.part), 18.0);
+}
+
+#[test]
+fn list_align_edge_overlay_discards_extension_for_an_overlay_above_the_cut() {
+    assert_overlay_above_cut_does_not_extend(120.0);
+}
+
+fn assert_overlay_above_cut_does_not_extend(offset: f32) {
+    let run = |registered| {
+        let opening = AlignedOpening::new(9000);
+        let overlays = OpeningOverlays {
+            inset_fraction: 0.5,
+            inset_px: -offset,
+            ..OpeningOverlays::new((16.0, 0.0))
+        };
+        let top = overlays.top.get().unwrap();
+        if registered {
+            opening.state.set_alignment_overlays(Some(top), None);
+        }
+        let height = |k| if (8700..9000).contains(&k) { 0.25 } else { 16.0 };
+        let mut s = overlay_scenario(opening, overlays, 9013, height, 12.0);
+        let before = structure_stats();
+        s.act("open against the top of the window", || opening.start());
+        s.frame("opening cut").unwrap();
+        let viewport = opening.state.scroll().unwrap().layout().unwrap().bounds;
+        let overlay = part_bounds(&s, top);
+        assert!(overlay.bottom() <= viewport.y, "{overlay:?} over {viewport:?}");
+        (
+            since(before).mounts,
+            s.over_alignment_rebuilds(),
+            part_centre(&s, opening.part),
+            viewport,
+        )
+    };
+    let baseline = run(false);
+    assert_eq!((baseline.0, baseline.1), (78, 0), "opening without an overlay");
+    assert_eq!(run(true), baseline, "an overlay above the cut cannot widen the window");
+}
+
+#[test]
+fn list_align_edge_overlay_ignores_a_late_registration_after_disposal() {
+    let removed = ListState::new(16.0);
+    removed.set_alignment_overlays(Some(crate::NodeRef::new()), None);
+    removed.dispose();
+    let current = ListState::new(16.0);
+    let refs = (None, Some(crate::NodeRef::new()));
+    current.set_alignment_overlays(refs.0, refs.1);
+    removed.set_alignment_overlays(Some(crate::NodeRef::new()), None);
+    assert_eq!(current.alignment_overlays(), refs);
+    assert_eq!(removed.alignment_overlays(), (None, None));
+    current.dispose();
+}
+
+#[test]
+fn list_align_edge_overlay_uses_the_cut_viewport_content_edges() {
+    for top in [true, false] {
+        let opening = AlignedOpening::new(9000);
+        let overlays = OpeningOverlays {
+            padding: 6.0,
+            inset_fraction: 0.125,
+            ..OpeningOverlays::new((20.0, 20.0))
+        };
+        let refs = if top {
+            (overlays.top.get(), None)
+        } else {
+            (None, Some(overlays.bottom))
+        };
+        opening.state.set_alignment_overlays(refs.0, refs.1);
+        let mut s = overlay_scenario(opening, overlays, 10_000, |_| 16.0, if top { 12.0 } else { 284.0 });
+        s.act("open with a cut-dependent overlay position", || opening.start());
+        s.frame("cut content box").unwrap();
+        let edge = part_bounds(&s, refs.0.or(refs.1).unwrap());
+        let expected = if top { edge.bottom() + 8.0 } else { edge.y - 8.0 };
+        assert!((part_centre(&s, opening.part) - expected).abs() < 0.02, "{edge:?}");
+    }
+}
+
+#[test]
+fn list_align_edge_overlay_is_zero_at_the_data_edges() {
+    let (first, _) = open_overlay_list(10_000, 0, |_| 16.0, 12.0, (52.0, 0.0));
+    assert_eq!(first, open_overlay_list(10_000, 0, |_| 16.0, 12.0, (0.0, 0.0)).0);
+    let (last, _) = open_overlay_list(10_000, 9_999, |_| 16.0, 284.0, (0.0, 52.0));
+    assert_eq!(last, open_overlay_list(10_000, 9_999, |_| 16.0, 284.0, (0.0, 0.0)).0);
+}
+
+#[test]
+fn list_align_edge_overlay_resize_in_the_opening_turn() {
+    assert_resized_overlay(1_000_000, 900_000, 52.0, true);
+    assert_resized_overlay(10_000, 9_000, 52.0, false);
+}
+
+fn assert_resized_overlay(rows: u64, row: u64, resized: f32, top: bool) {
+    let opening = AlignedOpening::new(row);
+    let heights = |depth| if top { (depth, 0.0) } else { (0.0, depth) };
+    let initial = heights(16.0);
+    let overlays = OpeningOverlays::new(initial);
+    if top {
+        opening.state.set_alignment_overlays(overlays.top.get(), None);
+    } else {
+        opening.state.set_alignment_overlays(None, Some(overlays.bottom));
+    }
+    let mut s = overlay_scenario(opening, overlays, rows, |_| 16.0, if top { 12.0 } else { 284.0 });
+    s.act("resize overlay and open", || {
+        overlays.heights.set(heights(resized));
+        opening.start();
+    });
+    s.frame("opening frame").unwrap();
+    let overlay = if top {
+        overlays.top.get().unwrap()
+    } else {
+        overlays.bottom
+    };
+    let edge = part_bounds(&s, overlay);
+    assert_eq!(edge.height, resized);
+    let expected = if top { edge.bottom() + 8.0 } else { edge.y - 8.0 };
+    assert_eq!(
+        part_centre(&s, opening.part),
+        expected,
+        "opening clears the resized overlay"
+    );
+
+    let frame = s.last();
+    let row_id = frame.node(frame.ref_index(opening.part).unwrap()).unwrap().id;
+    let before = structure_stats();
+    s.act("resize after opening", || overlays.heights.set(heights(resized + 8.0)));
+    s.frame("the open list keeps its alignment").unwrap();
+    assert_eq!(part_bounds(&s, overlay).height, resized + 8.0);
+    let frame = s.last();
+    assert_eq!(frame.node(frame.ref_index(opening.part).unwrap()).unwrap().id, row_id);
+    assert_eq!(since(before).unmounts, 0);
+    assert_eq!(part_centre(&s, opening.part), expected);
 }
 
 #[test]
@@ -1195,7 +1510,7 @@ fn assert_subpixel_overlay(rows: u64, row: u64, prefix: u64, short: f32) {
 }
 
 #[test]
-fn list_align_edge_overlay_bounds_oversized_and_nonfinite_insets() {
+fn list_align_edge_overlay_bounds_oversized_insets() {
     assert_oversized_overlays(10_000, 9_000, 1000.0);
 }
 
@@ -1204,8 +1519,6 @@ fn assert_oversized_overlays(rows: u64, row: u64, oversized: f32) {
         ((oversized, 0.0), 282.0),
         ((0.0, oversized), 18.0),
         ((oversized, oversized), 282.0),
-        ((0.0, f32::INFINITY), 138.0),
-        ((f32::NAN, 0.0), 138.0),
     ] {
         let (y, viewport) = open_overlay_list(rows, row, |_| 16.0, 138.0, insets);
         assert_eq!((viewport.y, viewport.bottom()), (10.0, 290.0));
@@ -1318,6 +1631,8 @@ fn list_anchor_seeded_opens_with_mixed_heights() {
         let short = [0.125, 0.25, 0.5][usize::try_from(rng.below(3)).unwrap()];
         assert_subpixel_overlay(1000, row, prefix, short);
         assert_oversized_overlays(10_000, 9_000, 500.0 + overlay);
+        assert_resized_overlay(rows, 32 + rng.below(rows - 64), overlay + 16.0, rng.below(2) == 0);
+        assert_overlay_above_cut_does_not_extend(120.0 + f32::from(u16::try_from(rng.below(20)).unwrap()));
     });
 }
 
