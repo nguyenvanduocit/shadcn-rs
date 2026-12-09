@@ -1261,13 +1261,14 @@ mod tests {
         (s, state)
     }
 
-    /// The messages built: id and the top of their box.
+    /// The messages built: id and the top of their box in window coordinates.
     fn built(s: &Scenario) -> Vec<(String, f32)> {
-        s.last()
+        let frame = s.last();
+        frame
             .walk()
             .filter_map(|n| match &n.content {
                 Content::Text { content, .. } if content.starts_with('m') => {
-                    Some((content.to_string(), n.bounds(gui::inspect::OUTSIDE).y))
+                    Some((content.to_string(), gui::testing::window_bounds(frame, n).y))
                 }
                 _ => None,
             })
