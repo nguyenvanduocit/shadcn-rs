@@ -849,6 +849,13 @@ impl Writes<'_> {
         }
     }
 
+    fn clip_bounds(&mut self, id: u32, owner: &FrameNode) {
+        if let Some(mut clip) = usize::try_from(id).ok().and_then(|i| self.props.clips.get(i)).copied() {
+            clip.clip.bounds = crate::clip::clip_box(owner);
+            self.clip(id, clip);
+        }
+    }
+
     fn effect(&mut self, id: u32, e: EffectNode) {
         let old = put(&mut self.props.effects, id, e);
         if let (Some(u), Some(old)) = (&mut self.undo, old) {
@@ -2755,6 +2762,18 @@ impl Painter {
             );
             id
         } else {
+            // A viewport can resize while its clipped nodes keep their chunks.
+            // Refresh the clip's padding box when placing the viewport itself.
+            // Layout gives every direct child the same inherited clipper.
+            // The next frame node is the first child if its parent is this one.
+            if frame
+                .next_of(i)
+                .and_then(|next| frame.node(next))
+                .is_some_and(|child| child.parent == Some(i) && child.clipper == Some(i))
+                && let Some(&(id, _)) = self.clips.by_key.get(&key(node.id, Role::Clip))
+            {
+                w.clip_bounds(id, node);
+            }
             0
         };
         Placed {
@@ -4114,6 +4133,67 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
 #[expect(clippy::arithmetic_side_effects, reason = "test rooms are far from overflowing")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resizing_a_former_clip_owner_does_no_gpu_work() {
+        use crate::div;
+        use crate::prelude::*;
+        use crate::style::{Overflow, Position};
+
+        let overflow = crate::Signal::new(Overflow::Hidden);
+        let height = crate::Signal::new(180.0);
+        let mut scene = crate::Scenario::measuring(
+            move || {
+                div().child(
+                    div()
+                        .position(Position::Relative)
+                        .width(140.0)
+                        .height(move || height.get())
+                        .overflow(move || overflow.get())
+                        .child(
+                            div()
+                                .position(Position::Absolute)
+                                .top(0.0)
+                                .left(0.0)
+                                .width(60.0)
+                                .height(200.0)
+                                .background(Color::BLACK),
+                        ),
+                )
+            },
+            300,
+            400,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        assert!(scene.parts().0.chunks.iter().any(|chunk| chunk.state.clip != 0));
+        scene.act("remove overflow clipping", || overflow.set(Overflow::Visible));
+        scene.settle().unwrap();
+        assert!(scene.parts().0.chunks.iter().all(|chunk| chunk.state.clip == 0));
+        let before = scene.parts().1.gpu.read_canvas().unwrap();
+
+        scene.act("shrink the former clip owner", || height.set(110.0));
+        let report = scene.frame("shrink without clipping").unwrap();
+        let after = scene.parts().1.gpu.read_canvas().unwrap();
+        assert!(before == after, "resizing the wrapper leaves the framebuffer identical");
+        assert_eq!(
+            (
+                report.paint.prop_writes,
+                report.drawn.clips_written,
+                report.drawn.uploaded,
+                report.drawn.damage
+            ),
+            (0, 0, 0, 0),
+            "the former clip contributes no property writes, uploads or redraws",
+        );
+
+        scene.act("restore overflow clipping", || overflow.set(Overflow::Hidden));
+        scene.settle().unwrap();
+        let committed = scene.compositor().committed();
+        let clip = committed.properties.clip(committed.chunks[0].state.clip).unwrap();
+        assert_eq!(clip.clip.bounds.height.to_bits(), 110.0_f32.to_bits());
+    }
 
     #[test]
     fn fx_stroke_pattern_geometry_is_bounded_and_rejects_invalid_widths() {

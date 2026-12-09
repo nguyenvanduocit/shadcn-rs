@@ -348,6 +348,81 @@ fn check_group_tree(
 }
 
 #[test]
+fn list_group_bound_height_refreshes_the_pinned_heading_clip() {
+    let rows = Signal::new(
+        std::iter::once(GroupRow::Heading(0))
+            .chain((1..=100).map(GroupRow::Option))
+            .collect::<Vec<_>>(),
+    );
+    let height = Signal::new(216.0);
+    let list = ListState::new(24.0);
+    let mut scene = Scenario::measuring(
+        move || {
+            div()
+                .child(
+                    virtual_each(
+                        &list,
+                        GroupData(rows, None),
+                        move |i| rows.with(|rows| rows[usize::try_from(i).unwrap()].key()),
+                        |row| {
+                            let body = div().width(100.0).height(24.0);
+                            if row.key() == 0 {
+                                body.role(Role::GenericContainer).child(crate::text("heading"))
+                            } else {
+                                body.role(Role::ListBoxOption)
+                            }
+                        },
+                    )
+                    .role(Role::ListBox)
+                    .height(move || height.get()),
+                )
+                .into_element()
+        },
+        300,
+        400,
+        1.0,
+    )
+    .unwrap();
+    scene.settle().unwrap();
+    scene.act("scroll the heading out of the window", || list.scroll_to_row(60));
+    scene.settle().unwrap();
+    assert!(!scene.read(|| list.window().contains(&0)));
+    assert!(scene.read(|| list.pinned().contains(&0)));
+
+    let mut previous = None;
+    for expected in [216.0, 120.0, 216.0] {
+        scene.act("set the bound list height", || height.set(expected));
+        scene.settle().unwrap();
+        let committed = scene.compositor().committed();
+        let heading = committed
+            .chunks
+            .iter()
+            .find(|chunk| {
+                chunk
+                    .display
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, crate::scene::Item::Glyph { .. }))
+            })
+            .expect("the pinned heading keeps its chunk");
+        let heights: Vec<_> = committed
+            .properties
+            .clip_chain(heading.state.clip)
+            .map(|(_, clip)| clip.clip.bounds.height)
+            .collect();
+        assert_eq!(heights, [expected, expected], "viewport and outer list clips");
+        if let Some((id, display)) = &previous {
+            assert_eq!(heading.id, *id);
+            assert!(
+                std::sync::Arc::ptr_eq(&heading.display, display),
+                "the heading keeps its recording"
+            );
+        }
+        previous = Some((heading.id, heading.display.clone()));
+    }
+}
+
+#[test]
 fn list_group_seeded_projection_matches_model() {
     crate::testing::run_seeded(4, &[666], |seed| {
         let mut rng = crate::testing::Rng::new(seed);
@@ -366,6 +441,10 @@ fn list_group_seeded_projection_matches_model() {
         }
         let rows = Signal::new(model.clone());
         let renamed = Signal::new(false);
+        let height = Signal::new(120.0);
+        let width = Signal::new(300.0);
+        let wrapper_height = Signal::new(330.0);
+        let wrapper_overflow = Signal::new(Overflow::Visible);
         let open = Signal::new(true);
         let list = ListState::new(24.0);
         let edits = GroupEdits {
@@ -381,7 +460,7 @@ fn list_group_seeded_projection_matches_model() {
                     move || open.get(),
                     move || {
                         let builds = Rc::clone(&builds);
-                        virtual_each(
+                        let list_box = virtual_each(
                             &list,
                             GroupData(rows, Some(edits)),
                             move |i| rows.with(|rows| rows[usize::try_from(i).unwrap()].key()),
@@ -408,13 +487,18 @@ fn list_group_seeded_projection_matches_model() {
                             },
                         )
                         .role(Role::ListBox)
-                        .height(crate::pct(100.0))
+                        .height(move || height.get())
+                        .width(move || width.get());
+                        div()
+                            .height(move || wrapper_height.get())
+                            .overflow(move || wrapper_overflow.get())
+                            .child(list_box)
                     },
                 )
                 .into_element()
             },
             300,
-            120,
+            400,
             1.0,
         )
         .unwrap();
@@ -423,8 +507,30 @@ fn list_group_seeded_projection_matches_model() {
         let mut previous = check_group_tree(&tree, &model, false, None);
         for step in 0..36 {
             let at = rng.below(u64::try_from(model.len()).unwrap());
-            if step % 9 == 3 {
-                scene.resize(300, if step % 2 == 0 { 120 } else { 216 }).unwrap();
+            if step == 16 {
+                scene.resize(300, 360).unwrap();
+            }
+            if matches!(step, 18 | 22 | 26 | 30) {
+                scene.act(format!("group seed {seed}, step {step}, wrapper overflow"), || {
+                    wrapper_overflow.set(if step % 8 == 2 {
+                        Overflow::Hidden
+                    } else {
+                        Overflow::Visible
+                    });
+                });
+                scene.settle().unwrap();
+            }
+            if matches!(step, 19 | 23 | 27 | 31) {
+                scene.act(format!("group seed {seed}, step {step}, bound wrapper height"), || {
+                    wrapper_height.set(if step % 8 == 3 { 300.0 } else { 330.0 });
+                });
+                scene.settle().unwrap();
+            }
+            if step > 12 && step % 9 == 6 {
+                scene.act(format!("group seed {seed}, step {step}, bound width"), || {
+                    width.set(if step % 2 == 0 { 300.0 } else { 260.0 });
+                });
+                scene.settle().unwrap();
             }
             if step == 8 {
                 scene.act("show both groups at the edit boundary", || list.scroll_to_row(45));
@@ -446,7 +552,7 @@ fn list_group_seeded_projection_matches_model() {
                     edits.fault.set(None);
                     list.set_active(Some(at));
                 }
-                3 => {}
+                3 => height.set(if step % 2 == 0 { 120.0 } else { 216.0 }),
                 4 => {
                     list.splice(0, 0, 2);
                     model.splice(..0, [GroupRow::Heading(10_000 + step), GroupRow::Option(11_000 + step)]);
