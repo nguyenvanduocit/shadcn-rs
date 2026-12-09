@@ -4,6 +4,8 @@
     python3 tools/score.py                 # the board: static counts + latest verdict/bench files + readiness, ~1 s
     python3 tools/score.py --flows         # also run the composition flows (crates/shadcn/tests/flow_*.rs), plain + cold
     python3 tools/score.py --measure       # also run the measure harnesses in tools/measures.txt (release build)
+    python3 tools/score.py --measure --only GUI-SPAN  # select by command's agent label, Cargo target or test name
+    python3 tools/score.py --test-measure-parser      # run the measure parser and ratchet fixtures
     python3 tools/score.py --write --note "PORT-form done"   # append the row to docs/m10/score.tsv
     python3 tools/score.py --family form   # that family's legacy sites as file:line (a port task's to-do)
 
@@ -26,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -75,7 +78,7 @@ LEGACY = [
 ONCE = re.compile(r"once::component\(|once::use_model\(")
 TEST_ATTR = re.compile(r"^\s*#\[test\]")
 SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shadcn/src/part.rs")
-MEASURE_LINE = re.compile(r"^(\w+)-MEASURE (.+?): (.*)$")
+MEASURE_LINE = re.compile(r"^([\w-]+)-MEASURE (.+?): (.*)$")
 # Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
 # ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
 EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk", "ui_frames", "sticky_writes")
@@ -176,10 +179,94 @@ def flows(run: bool) -> dict:
     return res
 
 
-def measure(run: bool, commit: str) -> tuple[dict, list[str]]:
+def measure_rows(output: str):
+    for line in output.splitlines():
+        match = MEASURE_LINE.match(line.strip())
+        if not match:
+            continue
+        name, case, metrics = match.groups()
+        fields = metrics.split()
+        for key, value in zip(fields[::2], fields[1::2]):
+            try:
+                number = float(value)
+            except ValueError:
+                continue
+            yield name, f"{name.lower()}/{case}", key, number
+
+
+def test_measure_parser() -> None:
+    output = """running tests
+GUI-SPAN-MEASURE span_layers steady: setups 0 bindings 0
+  SLICE-MEASURE select open n=100: setups 1 bindings 12
+FRAME-MEASURE interior-window-shift: placed 4 invalid nope alloc 2.5 trailing
+LAYER_POLICY-MEASURE four-flips: unmounts 0
+"""
+    assert list(measure_rows(output)) == [
+        ("GUI-SPAN", "gui-span/span_layers steady", "setups", 0),
+        ("GUI-SPAN", "gui-span/span_layers steady", "bindings", 0),
+        ("SLICE", "slice/select open n=100", "setups", 1),
+        ("SLICE", "slice/select open n=100", "bindings", 12),
+        ("FRAME", "frame/interior-window-shift", "placed", 4),
+        ("FRAME", "frame/interior-window-shift", "alloc", 2.5),
+        ("LAYER_POLICY", "layer_policy/four-flips", "unmounts", 0),
+    ]
+
+
+def test_measure_ratchet() -> None:
+    from contextlib import nullcontext, redirect_stdout, redirect_stderr
+    from io import StringIO
+    from unittest.mock import Mock, patch
+
+    keys = ("setups", "unmounts", "bindings")
+    original = "date\tcommit\tcase\tkey\tvalue\tnote\n" + "".join(
+        f"date\tcommit\tgui-span/steady\t{key}\t0\t\n" for key in keys
+    )
+    for args in (["--measure"], ["--measure", "--only", "GUI-SPAN"]):
+        baseline = StringIO(original)
+        baseline.seek(0, os.SEEK_END)
+        manifest = Mock()
+        manifest.read_text.return_value = "SHADCN_RS_AGENT=GUI-SPAN cargo test --test span_measure\n"
+        tsv = Mock()
+        tsv.read_text.side_effect = baseline.getvalue
+        harness_result = (0, "GUI-SPAN-MEASURE steady: setups 1 unmounts 1 bindings 1")
+
+        def command(*args):
+            return harness_result if args[0] == "bash" else (0, "fixture")
+
+        with patch.multiple(sys.modules[__name__], MEASURES_TSV=tsv, MEASURES_CMDS=manifest,
+                            sh=command, scan=lambda: ({}, 0, 0), design_shape=lambda: {
+                                "design-leaves": "0", "parts-residual": "0", "parts-unread": "0",
+                            }, last_row=dict, bench=lambda: {"bench_age": "-"}, process=dict,
+                            verdict=lambda: {"verdict_floor": "0", "verdict_age": "-"}), \
+                patch(f"{__name__}.open", return_value=nullcontext(baseline), create=True), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            assert main(["--measure", "--only", "GUI-SPAN", "--write"]) == 2
+            assert (main(args), main(args)) == (1, 1), args
+            assert baseline.getvalue() == original, args
+            harness_result = (1, "GUI-SPAN-MEASURE new: setups 0")
+            assert main(args) == 1, args
+            assert baseline.getvalue() == original, args
+            harness_result = (0, "GUI-SPAN-MEASURE new: setups 0")
+            assert main(args) == 0, args
+            assert "\tgui-span/new\tsetups\t0\t\n" in baseline.getvalue(), args
+
+
+def matches_harness(command: str, name: str) -> bool:
+    words = shlex.split(command.partition(" -- ")[0])
+    if words[0].startswith("SHADCN_RS_AGENT="):
+        label = words.pop(0).split("=", 1)[1]
+        if label == name:
+            return True
+    # Match exact Cargo target or test filter tokens, excluding the package name.
+    return any(word == name and previous != "-p" for previous, word in zip(words[1:], words[2:]))
+
+
+def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list[str]]:
     """Run each harness in tools/measures.txt; keep `<NAME>-MEASURE case: k v ...` lines in measures.tsv."""
-    if not run or not MEASURES_CMDS.exists():
+    if not run:
         return {}, []
+    if not MEASURES_CMDS.exists():
+        return {}, ["ERROR measure command file missing"] if only is not None else []
     prev: dict[tuple[str, str], float] = {}
     if MEASURES_TSV.exists():
         for ln in MEASURES_TSV.read_text().splitlines()[1:]:
@@ -187,40 +274,43 @@ def measure(run: bool, commit: str) -> tuple[dict, list[str]]:
             if len(f) == 6:
                 prev[(f[2], f[3])] = float(f[4])
     rows, notes, failed = [], [], 0
-    for cmd in MEASURES_CMDS.read_text().splitlines():
-        if not cmd.strip() or cmd.startswith("#"):
-            continue
+    commands = [line.strip() for line in MEASURES_CMDS.read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
+    if only is not None:
+        commands = [cmd for cmd in commands if matches_harness(cmd, only)]
+        if not commands:
+            return {}, [f"ERROR no measure commands match {only!r}"]
+    for cmd in commands:
+        # An explicit caller label takes precedence over a harness's default build slot.
+        if only is not None and os.environ.get("SHADCN_RS_AGENT") and cmd.startswith("SHADCN_RS_AGENT="):
+            _, cmd = cmd.split(maxsplit=1)
         code, txt = sh("bash", "-c", cmd)
         failed += code != 0
-        for ln in txt.splitlines():
-            m = MEASURE_LINE.match(ln.strip())
-            if not m:
+        if only is not None and code:
+            print(txt, file=sys.stderr)
+        for name, case, k, val in measure_rows(txt):
+            rows.append((case, k, val))
+            old = prev.get((case, k))
+            if old is None:
                 continue
-            case = f"{m.group(1).lower()}/{m.group(2)}"
-            kv = m.group(3).split()
-            for k, v in zip(kv[::2], kv[1::2]):
-                try:
-                    val = float(v)
-                except ValueError:
-                    continue
-                rows.append((case, k, val))
-                old = prev.get((case, k))
-                if old is None:
-                    continue
-                exact = k in EXACT or (m.group(1) == "FRAME" and k in FRAME_EXACT)
-                if exact and val > old:
-                    notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
-                elif k in SIZED and old > 0 and val > old * (1 + WARN):
-                    notes.append(f"WARN measure {case} {k} {old:g} -> {val:g} (+{(val / old - 1) * 100:.0f}%)")
-    new = not MEASURES_TSV.exists()
-    with open(MEASURES_TSV, "a") as f:
-        if new:
-            f.write("date\tcommit\tcase\tkey\tvalue\tnote\n")
-        stamp = time.strftime("%Y-%m-%d %H:%M")
-        for case, k, v in rows:
-            f.write(f"{stamp}\t{commit}\t{case}\t{k}\t{v:g}\t\n")
+            exact = k in EXACT or (name == "FRAME" and k in FRAME_EXACT)
+            if exact and val > old:
+                notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
+            elif k in SIZED and old > 0 and val > old * (1 + WARN):
+                notes.append(f"WARN measure {case} {k} {old:g} -> {val:g} (+{(val / old - 1) * 100:.0f}%)")
+    if only is not None and not rows and not failed:
+        return {}, ["ERROR filtered measure run produced no measurement rows"]
+    regressions = sum(n.startswith("REGRESS") for n in notes)
+    if rows and not failed and not regressions:
+        new = not MEASURES_TSV.exists()
+        with open(MEASURES_TSV, "a") as f:
+            if new:
+                f.write("date\tcommit\tcase\tkey\tvalue\tnote\n")
+            stamp = time.strftime("%Y-%m-%d %H:%M")
+            for case, k, v in rows:
+                f.write(f"{stamp}\t{commit}\t{case}\t{k}\t{v:g}\t\n")
     return {"measure_cases": str(len({c for c, _, _ in rows})), "measure_failed_cmds": str(failed),
-            "measure_regress": str(sum(n.startswith("REGRESS") for n in notes))}, notes
+            "measure_regress": str(regressions)}, notes
 
 
 def process() -> dict:
@@ -362,7 +452,7 @@ def readiness(row: dict) -> list[tuple[str, bool, str]]:
         ("R4 flows pass plain and cold", bool(num("flows")) and num("flows") == num("flows_pass")
          == num("flows_cold_pass"), f"{row.get('flows', 0)} flows, run --flows to check"),
         ("R5 verdict at floor", vd is not None and fl is not None and vd >= fl, f"{vd}/{fl}, {row['verdict_age']}"),
-        ("R6 no measure regress", row.get("measure_regress", "?") == "0",
+        ("R6 no measure regress", row.get("measure_regress") == row.get("measure_failed_cmds") == "0",
          f"{row.get('measure_cases', '?')} cases, run --measure to check"),
         ("R7 no open issue on the path", row.get("issues_on_path") == "0", f"{row.get('issues_on_path')} open"),
         ("R8 build, fmt, clippy, docs", False, "checked by the RELEASE task, not here"),
@@ -370,6 +460,24 @@ def readiness(row: dict) -> list[tuple[str, bool, str]]:
 
 
 def main(argv: list[str]) -> int:
+    if "--test-measure-parser" in argv:
+        test_measure_parser()
+        test_measure_ratchet()
+        print("measure parser and ratchet fixtures: PASS")
+        return 0
+    if "--only" in argv:
+        index = argv.index("--only") + 1
+        if len(argv) != 3 or "--measure" not in argv or index == len(argv) or argv[index].startswith("-"):
+            print("usage: score.py --measure --only HARNESS", file=sys.stderr)
+            return 2
+        _, commit = sh("git", "rev-parse", "--short", "HEAD")
+        result, notes = measure(True, commit.strip(), argv[index])
+        for note in notes:
+            print(note)
+        if result:
+            print(f"{result['measure_cases']} measure cases, {result['measure_regress']} regress, "
+                  f"{result['measure_failed_cmds']} failed commands")
+        return 0 if result and result["measure_regress"] == result["measure_failed_cmds"] == "0" else 1
     fam = argv[argv.index("--family") + 1] if "--family" in argv else None
     note = argv[argv.index("--note") + 1] if "--note" in argv else ""
     sites, once, tests = scan()
@@ -440,7 +548,8 @@ def main(argv: list[str]) -> int:
                 f.write("\t".join(head) + "\n")
             f.write("\t".join(row.get(k, "").replace("\t", " ") for k in head) + "\n")
         print(f"appended to {TSV.relative_to(ROOT)}")
-    return 1 if any(n.startswith(("RATCHET", "REGRESS")) for n in [*ratchets(row, prev), *mnotes]) else 0
+    failed = m.get("measure_failed_cmds", "0") != "0"
+    return 1 if failed or any(n.startswith(("RATCHET", "REGRESS")) for n in [*ratchets(row, prev), *mnotes]) else 0
 
 
 if __name__ == "__main__":

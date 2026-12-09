@@ -53530,3 +53530,39 @@ date	commit	case	key	value	note
 2026-12-08 06:15	376159a0	preset/scroll	unmounts	61	
 2026-12-08 06:15	376159a0	preset/scroll	mounted	25	
 2026-12-09	c0b56911	frame/interior-window-shift	placed	4	D270 exact ceiling, LIST-COORDS r1
+2026-12-09 12:38	5803a9af	gui-span/markdown	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/markdown	unmounts	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/markdown	bindings	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/markdown	layout_misses	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/markdown	nodes	481	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/sentences	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/sentences	unmounts	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/sentences	bindings	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/sentences	layout_misses	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/sentences	nodes	102	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/cursor_tokens	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/cursor_tokens	unmounts	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/cursor_tokens	bindings	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/cursor_tokens	layout_misses	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/cursor_tokens	nodes	2	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers steady	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers steady	unmounts	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers steady	bindings	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers steady	layout_misses	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers steady	span_anchor_visits	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers rebind	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers rebind	unmounts	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers rebind	bindings	10	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers rebind	layout_misses	10	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers rebind	span_anchor_visits	20	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers hover	setups	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers hover	unmounts	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers hover	bindings	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers hover	layout_misses	3	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers hover	span_anchor_visits	3	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	setups	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	unmounts	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	bindings	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	layout_misses	1	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	span_anchor_visits	0	SCORE-HYPHEN baseline
+2026-12-09 12:38	5803a9af	gui-span/span_layers remove	misplaced_frames	0	SCORE-HYPHEN baseline
