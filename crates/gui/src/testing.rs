@@ -13,6 +13,8 @@
 //!   to it, for tests (incremental equals cold) and benches.
 
 use std::panic::{self, AssertUnwindSafe};
+#[cfg(feature = "testing")]
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// The node's border box with the frame's committed scroll translations.
@@ -26,6 +28,509 @@ use crate::clock;
 use crate::color::Color;
 use crate::element::{Element, IntoElement, div, text};
 use crate::prelude::*;
+
+/// A present observed by a scripted window, with dimensions supplied
+/// independently by the display and by the texture.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug)]
+pub struct VirtualPresent {
+    /// Size the platform had applied at present time.
+    pub window: (u32, u32),
+    /// Dimensions reported by the texture itself.
+    pub texture: (u32, u32),
+    /// The platform thread made the present in its transaction.
+    pub platform: bool,
+    /// The renderer designated this a fallback blit.
+    pub fallback: bool,
+    /// Frame clock at the present.
+    pub at: Duration,
+}
+
+#[cfg(feature = "testing")]
+#[derive(Clone)]
+pub(crate) struct VirtualDisplay(Arc<(Mutex<VirtualOutput>, Condvar)>);
+
+#[cfg(feature = "testing")]
+struct VirtualOutput {
+    window: (u32, u32),
+    open: bool,
+    staged: Option<wgpu::Texture>,
+    visible: Option<(wgpu::Texture, bool)>,
+    later: Option<(wgpu::Texture, bool)>,
+    presents: Vec<VirtualPresent>,
+    variant: ResizeVariant,
+}
+
+#[cfg(feature = "testing")]
+impl VirtualDisplay {
+    pub(crate) fn new(window: (u32, u32)) -> Self {
+        Self(Arc::new((
+            Mutex::new(VirtualOutput {
+                window,
+                open: false,
+                staged: None,
+                visible: None,
+                later: None,
+                presents: Vec::new(),
+                variant: ResizeVariant::Normal,
+            }),
+            Condvar::new(),
+        )))
+    }
+
+    fn output(&self) -> MutexGuard<'_, VirtualOutput> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn window_size(&self) -> (u32, u32) {
+        self.output().window
+    }
+
+    pub(crate) fn variant(&self) -> ResizeVariant {
+        self.output().variant
+    }
+
+    pub(crate) fn resize(&self, size: (u32, u32)) {
+        let mut output = self.output();
+        output.window = size;
+        output.open = true;
+        if let Some((_, pinned)) = &mut output.visible {
+            *pinned = true;
+        }
+    }
+
+    pub(crate) fn composite(&self) -> Option<wgpu::Texture> {
+        let mut output = self.output();
+        output.open = false;
+        if let Some(texture) = output.staged.take() {
+            output.visible = Some((texture, false));
+        }
+        let composite = output.visible.as_ref().map(|(t, _)| t.clone());
+        if let Some(later) = output.later.take() {
+            output.visible = Some(later);
+        }
+        self.0.1.notify_all();
+        composite
+    }
+
+    pub(crate) fn visible(&self) -> Option<wgpu::Texture> {
+        self.output().visible.as_ref().map(|(t, _)| t.clone())
+    }
+
+    fn wait_texture(&self, size: (u32, u32), fallback: bool, timeout: Duration) -> Option<wgpu::Texture> {
+        let matches = |out: &VirtualOutput| {
+            out.visible
+                .as_ref()
+                .is_some_and(|(t, late)| *late == fallback && (t.width(), t.height()) == size)
+        };
+        let (out, _) = self
+            .0
+            .1
+            .wait_timeout_while(self.output(), timeout, |out| !matches(out))
+            .unwrap_or_else(PoisonError::into_inner);
+        if matches(&out) {
+            out.visible.as_ref().map(|(t, _)| t.clone())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn drawable(&self, texture: wgpu::Texture, fallback: bool) -> VirtualDrawable {
+        VirtualDrawable {
+            display: self.clone(),
+            texture,
+            fallback,
+        }
+    }
+}
+
+#[cfg(feature = "testing")]
+pub(crate) struct VirtualDrawable {
+    display: VirtualDisplay,
+    texture: wgpu::Texture,
+    fallback: bool,
+}
+
+#[cfg(feature = "testing")]
+impl VirtualDrawable {
+    pub(crate) fn present(self, platform: bool) -> (u32, u32) {
+        let mut output = self.display.output();
+        let window = output.window;
+        let texture_size = (self.texture.width(), self.texture.height());
+        output.presents.push(VirtualPresent {
+            window,
+            texture: texture_size,
+            platform,
+            fallback: self.fallback,
+            at: clock::current_time(),
+        });
+        if !output.open {
+            output.visible = Some((self.texture, self.fallback));
+        } else if platform {
+            output.staged = Some(self.texture);
+        } else {
+            output.later = Some((self.texture, self.fallback));
+        }
+        self.display.0.1.notify_all();
+        texture_size
+    }
+}
+
+/// A real UI and render thread driven by a scripted platform. The platform
+/// owns the virtual window dimensions and the display's transaction.
+#[cfg(feature = "testing")]
+pub struct VirtualWindow {
+    script: crate::window::ResizeScript,
+    display: VirtualDisplay,
+    composite: Option<wgpu::Texture>,
+    reports: std::sync::mpsc::Receiver<VirtualFrameReport>,
+    frame_actions: std::sync::mpsc::Sender<FrameAction>,
+}
+
+/// GPU acquisition and render fault injection for a scripted window.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug)]
+pub enum VirtualFault {
+    /// The swapchain configuration must be renewed.
+    Outdated,
+    /// The surface must be remade.
+    LostSurface,
+    /// Acquisition timed out.
+    Timeout,
+    /// The surface cannot be shown.
+    Occluded,
+    /// The device was reset.
+    LostDevice,
+    /// The render loop panics and recovers.
+    RenderPanic,
+}
+
+/// Test mutations of the resize presentation path.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeVariant {
+    /// Run the normal path.
+    Normal,
+    /// Allow a fallback before the hold expires.
+    NoHold,
+    /// Scale unpinned content in the scripted compositor.
+    ScaledBlit,
+    /// Commit the OS transaction immediately.
+    NoTransaction,
+    /// Present the exact drawable on the render thread while main waits.
+    RenderPresents,
+}
+#[cfg(feature = "testing")]
+impl VirtualWindow {
+    /// Mount a test window. `setup` constructs the app on its UI thread.
+    ///
+    /// # Errors
+    ///
+    /// No headless GPU device or a worker thread could be started.
+    pub fn start(
+        setup: fn() -> Box<dyn Fn() -> Element>,
+        size: (u32, u32),
+        scale: f32,
+        interval: Duration,
+    ) -> Result<Self, String> {
+        let display = VirtualDisplay::new(size);
+        let (send, reports) = std::sync::mpsc::channel();
+        let (frame_actions, actions) = std::sync::mpsc::channel();
+        let script = crate::window::ResizeScript::start(
+            Box::new(move || {
+                let root: std::rc::Rc<dyn Fn() -> Element> = std::rc::Rc::from(setup());
+                Box::new(ResizeFixture {
+                    pipeline: crate::app::Pipeline::new(move || (*root)(), false),
+                    report: crate::inspect::FrameReport::default(),
+                    send,
+                    actions,
+                })
+            }),
+            &display,
+            size,
+            scale,
+            interval,
+        )?;
+        Ok(Self {
+            script,
+            display,
+            composite: None,
+            reports,
+            frame_actions,
+        })
+    }
+
+    /// Pause the next UI layout until the sender is used or dropped, up to
+    /// the scripted duration. The real resize deadline keeps running.
+    pub fn hold_next_layout(&self, duration: Duration) -> Option<std::sync::mpsc::Sender<()>> {
+        let (release, held) = std::sync::mpsc::channel();
+        self.frame_actions.send(FrameAction::Hold(held, duration)).ok()?;
+        Some(release)
+    }
+
+    /// Simulate an app-code panic on the next UI frame.
+    pub fn panic_next_layout(&self) {
+        self.frame_actions.send(FrameAction::Panic).ok();
+    }
+
+    /// Resize and commit an OS transaction. The return value is the
+    /// dimensions handed to main, if main presented a texture.
+    pub fn resize(&mut self, size: (u32, u32), scale: f32) -> Option<(u32, u32)> {
+        self.display.resize(size);
+        let sync = self.display.variant() != ResizeVariant::NoTransaction;
+        let presented = self.script.resize(size, scale, sync);
+        self.composite = self.display.composite();
+        self.script.present_late_resize();
+        presented
+    }
+
+    /// Read the texture the OS showed at its most recent transaction commit.
+    #[must_use]
+    pub fn composite_pixels(&self) -> Option<crate::image::Pixels> {
+        let image = self.script.read(self.composite.as_ref()?.clone())?;
+        let (width, height) = self.display.window_size();
+        if self.display.variant() == ResizeVariant::ScaledBlit {
+            let mut scaled = crate::image::Pixels::new(width, height)?;
+            for (index, pixel) in scaled.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let index = u32::try_from(index).ok()?;
+                let x = index
+                    .checked_rem(width)?
+                    .saturating_mul(image.width())
+                    .checked_div(width)?;
+                let y = index
+                    .checked_div(width)?
+                    .saturating_mul(image.height())
+                    .checked_div(height)?;
+                *pixel = image.pixel(x, y)?;
+            }
+            Some(scaled)
+        } else {
+            Some(image)
+        }
+    }
+
+    /// Select a broken path for proving the referee's sensitivity.
+    pub fn break_resize(&self, variant: ResizeVariant) {
+        self.display.output().variant = variant;
+    }
+
+    /// Read the currently visible texture. An asynchronous present can
+    /// advance it after the transaction snapshot.
+    #[must_use]
+    pub fn visible_pixels(&self) -> Option<crate::image::Pixels> {
+        self.script.read(self.display.visible()?)
+    }
+
+    /// Wait for a matching non-fallback texture, without requiring it to
+    /// have met the native transaction deadline on a loaded test machine.
+    pub fn wait_exact(&self, size: (u32, u32), timeout: Duration) -> Option<crate::image::Pixels> {
+        self.script.read(self.display.wait_texture(size, false, timeout)?)
+    }
+
+    /// Wait for a pinned blit at the fallback deadline.
+    pub fn wait_fallback(&self, size: (u32, u32), timeout: Duration) -> Option<crate::image::Pixels> {
+        self.script.read(self.display.wait_texture(size, true, timeout)?)
+    }
+
+    /// Drain the display's actual presents.
+    pub fn take_presents(&self) -> Vec<VirtualPresent> {
+        std::mem::take(&mut self.display.output().presents)
+    }
+
+    /// Drain reports produced by the UI pipeline.
+    pub fn take_reports(&self) -> Vec<VirtualFrameReport> {
+        self.reports.try_iter().collect()
+    }
+
+    /// Forward wheel input in the current presented frame.
+    pub fn wheel(&self, point: (f32, f32), delta: (f32, f32), phase: crate::compositor::WheelPhase) {
+        self.script.wheel(point, delta, phase);
+    }
+
+    /// Request a repaint from the scripted OS.
+    pub fn expose(&self) {
+        self.script.send(crate::compositor::thread::ToRender::Expose);
+    }
+
+    /// Change whether the render thread can see the window.
+    pub fn visible(&self, visible: bool) {
+        self.script.send(crate::compositor::thread::ToRender::Visible(visible));
+    }
+
+    /// Inject a failure into the render thread or its virtual surface.
+    pub fn fault(&self, fault: VirtualFault) {
+        use crate::compositor::thread::ToRender;
+        use crate::gpu::Fault;
+        self.script.send(match fault {
+            VirtualFault::Outdated => ToRender::VirtualFault(Fault::Outdated),
+            VirtualFault::LostSurface => ToRender::VirtualFault(Fault::Lost),
+            VirtualFault::Timeout => ToRender::VirtualFault(Fault::Timeout),
+            VirtualFault::Occluded => ToRender::VirtualFault(Fault::Occluded),
+            VirtualFault::LostDevice => ToRender::LoseDevice,
+            VirtualFault::RenderPanic => ToRender::Panic,
+        });
+    }
+}
+
+#[cfg(feature = "testing")]
+struct ResizeFixture {
+    pipeline: crate::app::Pipeline,
+    report: crate::inspect::FrameReport,
+    send: std::sync::mpsc::Sender<VirtualFrameReport>,
+    actions: std::sync::mpsc::Receiver<FrameAction>,
+}
+
+#[cfg(feature = "testing")]
+enum FrameAction {
+    Hold(std::sync::mpsc::Receiver<()>, Duration),
+    Panic,
+}
+
+#[cfg(feature = "testing")]
+#[expect(clippy::panic, reason = "fault injection in the test UI thread")]
+fn injected_layout_panic() -> ! {
+    panic!("scripted UI layout panic");
+}
+
+/// UI layout and structure counts for one scripted resize frame.
+#[cfg(feature = "testing")]
+pub struct VirtualFrameReport {
+    /// The pipeline's report for the frame.
+    pub frame: crate::inspect::FrameReport,
+    /// Structural changes made during the frame.
+    pub structure: crate::component::StructureStats,
+}
+
+#[cfg(feature = "testing")]
+impl crate::window::WindowHandler for ResizeFixture {
+    fn frame(
+        &mut self,
+        target: &mut dyn crate::compositor::Compose,
+        begin: crate::compositor::MainFrame,
+        size: (u32, u32),
+        scale: f32,
+    ) {
+        match self.actions.try_recv() {
+            Ok(FrameAction::Hold(release, duration)) => {
+                release.recv_timeout(duration).ok();
+            }
+            Ok(FrameAction::Panic) => injected_layout_panic(),
+            Err(_) => {}
+        }
+        let before = crate::component::structure_stats();
+        self.pipeline.draw_with(target, begin, size, scale, &mut self.report);
+        self.send
+            .send(VirtualFrameReport {
+                frame: self.report.clone(),
+                structure: crate::component::structure_stats().since(before),
+            })
+            .ok();
+    }
+
+    fn take_scroll(&mut self, pulled: crate::compositor::Pulled) -> bool {
+        self.pipeline.take_pulled(&pulled)
+    }
+
+    fn take_gesture(&mut self, gesture: crate::compositor::HandedGesture) {
+        self.pipeline.take_gesture(gesture);
+    }
+
+    fn hand_gesture(&mut self) -> Option<crate::compositor::HandedGesture> {
+        self.pipeline.hand_gesture()
+    }
+
+    fn input(&mut self, input: crate::window::Input, shown: &crate::compositor::Shown) -> bool {
+        self.pipeline.input_shown(input, shown).redraw
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.pipeline.cursor()
+    }
+
+    fn ime_target(&mut self) -> Option<crate::interact::ImeTarget> {
+        self.pipeline.ime_target()
+    }
+
+    fn access_update(&mut self, scale: f32, title: &str) -> accesskit::TreeUpdate {
+        self.pipeline.access_update(scale, title)
+    }
+
+    fn access_reset(&mut self) {
+        self.pipeline.access_reset();
+    }
+
+    fn idle(&mut self, _: &mut dyn crate::compositor::Compose) -> crate::window::Wake {
+        crate::window::Wake::default()
+    }
+
+    fn focused(&mut self) -> bool {
+        self.pipeline.reload_text_settings()
+    }
+
+    fn resized(&mut self, size: (f32, f32)) {
+        self.pipeline.told_size(size);
+    }
+
+    fn visible(&mut self, visible: bool) {
+        self.pipeline.told_visible(visible);
+    }
+
+    fn renderer_lost(&mut self) {
+        self.pipeline.recommit();
+    }
+
+    fn chrome(&mut self, _: crate::window::Chrome) -> bool {
+        false
+    }
+
+    fn window_actions(&mut self) -> Vec<crate::window::WindowAction> {
+        Vec::new()
+    }
+}
+
+/// A retained million-row list next to a plot with a million samples,
+/// shared by the scripted measure and the native resize check.
+#[cfg(feature = "testing")]
+pub fn resize_workload() -> Box<dyn Fn() -> Element> {
+    use crate::chunk::plot::{line, plot, series};
+    use crate::list::{ListState, virtual_each};
+
+    const COUNT: i64 = 1_000_000;
+    let points = series();
+    let xs: Vec<_> = (0..COUNT).collect();
+    let ys: Vec<_> = (0..COUNT)
+        .map(|i| f64::from(u32::try_from(i.rem_euclid(97)).unwrap_or(0)) / 96.0)
+        .collect();
+    points.append(&xs, &ys);
+    let list = ListState::new(20.0);
+    Box::new(move || {
+        let rows = virtual_each(
+            &list,
+            || COUNT.unsigned_abs(),
+            |i| i,
+            |row| {
+                let color = if row.key().is_multiple_of(2) {
+                    Color::hex(0xdce7f2)
+                } else {
+                    Color::WHITE
+                };
+                div().width(pct(100.0)).height(20.0).background(color)
+            },
+        );
+        let graph = plot()
+            .x(0, COUNT)
+            .y(0.0, 1.0)
+            .mark(line(points).color(Color::hex(0x065b9b)))
+            .build();
+        div()
+            .size(pct(100.0))
+            .display(Display::Flex)
+            .background(Color::WHITE)
+            .child(rows.width(pct(40.0)).height(pct(100.0)))
+            .child(graph.width(pct(60.0)).height(pct(100.0)))
+            .into_element()
+    })
+}
 
 mod motion_check;
 pub use motion_check::MotionCheck;

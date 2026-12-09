@@ -36,6 +36,16 @@ mod x11;
 
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
+#[cfg(all(target_os = "macos", feature = "testing"))]
+pub use macos::{
+    LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame,
+    use_mouse_resize_check,
+};
+#[cfg(target_os = "macos")]
+pub use macos::{ResizeLayers, transaction};
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+pub use x11::pin_window;
+
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

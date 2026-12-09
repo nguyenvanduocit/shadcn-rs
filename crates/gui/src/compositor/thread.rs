@@ -37,13 +37,14 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::resize;
 use super::{Commit, Compositor, MainFrame, Pulled, Seen, input_log};
 use crate::clock::{self, Vsync};
 use crate::gpu::GpuRenderer;
 use crate::image::Pixels;
 use crate::scene::{Drawn, Held, Renderer, Scene};
 use crate::text::Glyphs;
-use crate::window::Input;
+use crate::window::{Input, UserEvent};
 
 /// What the render thread is told.
 pub(crate) enum ToRender {
@@ -95,13 +96,20 @@ pub(crate) enum ToRender {
         at: Instant,
         shown: Seen,
         event: Option<Box<input_log::Event>>,
+        resize: Option<resize::Request>,
     },
     /// The window is this many physical pixels now: its surface is
     /// configured to it at once, and shows the last frame at its own size
     /// until the UI commits one laid out at the new size. Sent alone while
     /// input goes straight to the UI ([`Forwarding`]); else with
     /// [`Self::Told`].
+    #[cfg(test)]
     Resize((u32, u32)),
+    ConfigureResize {
+        size: (u32, u32),
+        scale: f32,
+        request: Option<resize::Request>,
+    },
     /// The window is shown or hidden (occluded, minimized): hidden, nothing
     /// is drawn; shown again, the next frame is presented. Sent alone as
     /// [`Self::Resize`] is.
@@ -122,8 +130,14 @@ pub(crate) enum ToRender {
     /// the next frame may be drawn. Callbacks come at the output's refresh,
     /// so they time its vsync ([`Vsync::called_back`]).
     FrameCallback(Instant),
+    #[cfg(target_os = "macos")]
+    NativeSurface(wgpu::Surface<'static>),
     /// Read the last frame back, `overlay` over it.
     Capture(Option<Scene>, Sender<Option<Pixels>>),
+    #[cfg(feature = "testing")]
+    ReadVirtual(wgpu::Texture, Sender<Option<Pixels>>),
+    #[cfg(feature = "testing")]
+    VirtualFault(crate::gpu::Fault),
     /// The UI's wheel gesture, handed back as input came through the render
     /// thread again ([`FromRender::Restored`]): the compositor's latch from
     /// now on. The input that came meanwhile waited for it.
@@ -373,9 +387,13 @@ impl Forwarding {
 
 /// What of what the platform told is the render thread's own: the size its
 /// surface is configured to, and whether the window can be seen.
-pub(crate) fn own_part(told: &input_log::Told) -> Option<ToRender> {
+pub(crate) fn own_part(told: &input_log::Told, request: Option<resize::Request>) -> Option<ToRender> {
     match told {
-        input_log::Told::Resized { size, .. } => Some(ToRender::Resize(*size)),
+        input_log::Told::Resized { size, scale } => Some(ToRender::ConfigureResize {
+            size: *size,
+            scale: *scale,
+            request,
+        }),
         input_log::Told::Visible(v) => Some(ToRender::Visible(*v)),
         _ => None,
     }
@@ -398,6 +416,15 @@ const WAYLAND_PROBE: u32 = 8;
 /// How long an occluded window waits before its surface is asked again,
 /// with no event saying it can be shown.
 const OCCLUDED_PROBE: Duration = Duration::from_secs(1);
+
+type Viewport = ((u32, u32), f32);
+
+struct ResizeEpisode {
+    deadline: Duration,
+    request: Option<resize::Request>,
+    fell_back: bool,
+    grant: Option<u64>,
+}
 
 /// The render thread's state.
 pub(crate) struct RenderThread {
@@ -455,6 +482,12 @@ pub(crate) struct RenderThread {
     /// The size the window was last told to be, not yet configured: only
     /// the last of a drag's resizes configures the surface.
     resize_to: Option<(u32, u32)>,
+    viewport: Option<Viewport>,
+    canvas_viewport: Option<Viewport>,
+    resize: Option<ResizeEpisode>,
+    resize_sync: Option<Arc<resize::Sync>>,
+    resize_request: Option<resize::Request>,
+    surface_events: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
     /// Wayland: the frame callback came since the last present, and when.
     called_back: bool,
     callback_at: Option<Instant>,
@@ -651,6 +684,12 @@ impl RenderThread {
             told_lost: false,
             renewed: false,
             resize_to: None,
+            viewport: None,
+            canvas_viewport: None,
+            resize: None,
+            resize_sync: None,
+            resize_request: None,
+            surface_events: None,
             called_back: true,
             callback_at: None,
             log,
@@ -677,6 +716,118 @@ impl RenderThread {
         self
     }
 
+    pub(crate) fn sync_resize(
+        mut self,
+        sync: Option<Arc<resize::Sync>>,
+        surface_events: Option<winit::event_loop::EventLoopProxy<UserEvent>>,
+    ) -> Self {
+        self.resize_sync = sync;
+        self.surface_events = surface_events;
+        self
+    }
+
+    fn decline_resize(&self) {
+        if let Some(sync) = &self.resize_sync {
+            sync.decline();
+        }
+    }
+
+    fn post_surface(&self, event: UserEvent) {
+        if let Some(proxy) = &self.surface_events {
+            proxy.send_event(event).ok();
+        }
+    }
+
+    fn surface_pending(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.gpu.needs_native_surface()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    fn note_surface_loss(&mut self) {
+        #[cfg(target_os = "macos")]
+        if self.gpu.request_native_surface() {
+            self.decline_resize();
+            self.post_surface(UserEvent::MakeSurface);
+        }
+    }
+
+    fn layout_viewport(&self) -> Viewport {
+        let scene = self.compositor.committed();
+        (scene.size, scene.scale)
+    }
+
+    fn layout_matches(&self) -> bool {
+        !self.awaiting_full
+            && self.viewport.map_or(self.surface_events.is_none(), |viewport| {
+                viewport == self.layout_viewport()
+            })
+    }
+
+    fn can_draw(&self) -> bool {
+        self.called_back || self.resize.as_ref().is_some_and(|resize| !resize.fell_back)
+    }
+
+    fn resize_wait(&self) -> Option<Instant> {
+        #[cfg(feature = "testing")]
+        if self.gpu.bypass_resize_hold() {
+            return None;
+        }
+        let resize = self.resize.as_ref()?;
+        (self.resize_to.is_none() && !self.layout_matches() && clock::current_time() < resize.deadline)
+            .then(|| clock::start().checked_add(resize.deadline))
+            .flatten()
+    }
+
+    fn surface_available(&self) -> bool {
+        self.resize_sync
+            .as_ref()
+            .is_none_or(|sync| sync.surface_available(self.resize_request))
+    }
+
+    fn begin_resize(&mut self, size: (u32, u32), scale: f32, request: Option<resize::Request>) {
+        let size = (size.0.max(1), size.1.max(1));
+        if let Some(request) = request {
+            self.resize_request = Some(request);
+        }
+        if self.viewport == Some((size, scale)) {
+            if let Some(request) = request {
+                if let Some(sync) = &self.resize_sync {
+                    sync.decline_request(request);
+                }
+                if let Some(resize) = &mut self.resize {
+                    // A prior request cannot publish to the new slot.
+                    resize.request = None;
+                }
+            }
+            return;
+        }
+        self.viewport = Some((size, scale));
+        self.resize_to = Some(size);
+        self.occluded_until = None;
+        self.dirty = true;
+        if !matches!(self.pace, Pace::Surface { .. }) {
+            return;
+        }
+        let resize = self.resize.get_or_insert_with(|| ResizeEpisode {
+            deadline: clock::current_time().saturating_add(resize::bound(Some(self.timing.vsync.interval()))),
+            request: None,
+            fell_back: false,
+            grant: None,
+        });
+        resize.request = request;
+        resize.grant = None;
+        if !self.visible || self.gpu.occluded() || self.gpu.lost() || self.surface_pending() {
+            self.decline_resize();
+        }
+        self.wants = true;
+    }
+
     /// The next message: one deferred first, then what the channel has,
     /// waiting until `until` (none: for as long as it takes).
     fn next(&mut self, until: Option<Instant>) -> Result<ToRender, RecvTimeoutError> {
@@ -696,7 +847,7 @@ impl RenderThread {
 
     /// Take in what comes until `until`: `false` when told to quit.
     fn wait_until(&mut self, until: Instant) -> bool {
-        loop {
+        while clock::instant_of(clock::current_nanos()) < until {
             match self.next(Some(until)) {
                 Ok(msg) => {
                     if !self.handle(msg) {
@@ -707,6 +858,7 @@ impl RenderThread {
                 Err(RecvTimeoutError::Disconnected) => return false,
             }
         }
+        true
     }
 
     /// Input goes straight to the UI from now on ([`Forwarding`]): what the
@@ -814,11 +966,17 @@ impl RenderThread {
                     }
                     // The UI's part handed on in order; the thread's own
                     // kept for when it serves again.
-                    ToRender::Told { told, at, shown, event } => {
+                    ToRender::Told {
+                        told,
+                        at,
+                        shown,
+                        event,
+                        resize,
+                    } => {
                         if let Some(e) = &event {
                             route.record(at, e, shown);
                         }
-                        if let Some(own) = own_part(&told) {
+                        if let Some(own) = own_part(&told, resize) {
                             self.deferred.push_back(own);
                         }
                         (self.to_ui)(FromRender::Told {
@@ -963,6 +1121,8 @@ impl RenderThread {
     /// (the UI's latch, input); nothing is drawn until the device and the
     /// commit come, so the window keeps its last frame meanwhile.
     fn recover(&mut self) {
+        self.decline_resize();
+        self.canvas_viewport = None;
         // The window still shows what was presented: the timeline goes on,
         // and so does what the compositor accepted of input (ADR-0033,
         // [`Accepted`]).
@@ -1006,6 +1166,7 @@ impl RenderThread {
         if !self.gpu.lost() {
             return true;
         }
+        self.decline_resize();
         let now = Instant::now();
         if let Some(rx) = &self.remaking {
             let made = match rx.try_recv() {
@@ -1023,6 +1184,8 @@ impl RenderThread {
             self.remaking = None;
             match made.and_then(|m| self.gpu.take_made(m)) {
                 Ok(old) => {
+                    self.canvas_viewport = None;
+                    self.post_surface(UserEvent::SurfaceRemade);
                     // The lost renderer is let go of off this thread:
                     // freeing its device takes milliseconds. No thread,
                     // and it goes here.
@@ -1108,8 +1271,12 @@ impl RenderThread {
         } else {
             self.device_retry
         };
-        let paused = occluded.into_iter().chain(retry).min();
-        let asleep = !self.busy() || !self.visible || !self.called_back || paused.is_some();
+        let paused = occluded.into_iter().chain(retry).chain(self.resize_wait()).min();
+        let asleep = !self.busy()
+            || !self.visible
+            || self.surface_pending()
+            || (!self.can_draw() && self.resize_to.is_none())
+            || paused.is_some();
         if asleep {
             if let Some(ticks) = &self.timing.ticks {
                 ticks.run(false);
@@ -1129,15 +1296,26 @@ impl RenderThread {
             if !self.handle(msg) {
                 return false;
             }
+            if self
+                .resize
+                .as_ref()
+                .is_some_and(|resize| !resize.fell_back && clock::current_time() >= resize.deadline)
+            {
+                break;
+            }
         }
         // Input woke everything up: the UI starts its frame now, not
         // at the next vblank (cc's `BeginMainFrame` on demand).
-        if asleep && self.wants && self.owed.is_none() && self.visible {
+        if (asleep || self.resize.is_some()) && self.wants && self.owed.is_none() && self.visible {
             self.take_tick();
             self.grant_now();
         }
-        let hidden = self.occluded_until.is_some() || self.gpu.lost();
-        !(self.busy() && self.visible && self.called_back && !hidden) || self.frame()
+        let hidden = self.occluded_until.is_some() || self.gpu.lost() || self.surface_pending();
+        if !self.surface_available() {
+            return self.wait_until(now.checked_add(REMAKE_POLL).unwrap_or(now));
+        }
+        let can_draw_or_configure = self.can_draw() || self.resize_to.is_some();
+        !(self.busy() && self.visible && can_draw_or_configure && !hidden) || self.frame()
     }
 
     /// Want the display's ticks (a frame is about to be timed) and take the
@@ -1279,7 +1457,12 @@ impl RenderThread {
                 self.compositor.set_overlay(o);
                 self.dirty = true;
             }
-            ToRender::NeedsFrame => self.wants = true,
+            ToRender::NeedsFrame => {
+                let serves_resize = self.resize.as_ref().and_then(|resize| resize.grant);
+                if serves_resize.is_none() || self.owed.map(|(seq, _)| seq) != serves_resize {
+                    self.wants = true;
+                }
+            }
             // Handed on at once, after what every wheel taken before it
             // moved, before what any later one moves (ADR-0033).
             ToRender::Input {
@@ -1341,13 +1524,21 @@ impl RenderThread {
             }
             // Its own part taken in, then handed on as input is, after
             // what the wheels taken before it moved.
-            ToRender::Told { told, at, shown, event } => {
+            ToRender::Told {
+                told,
+                at,
+                shown,
+                event,
+                resize,
+            } => {
                 self.settle_undrawn();
                 self.record(at, event, shown);
-                if let Some(own) = own_part(&told)
-                    && !self.handle(own)
-                {
-                    return false;
+                match &told {
+                    input_log::Told::Resized { size, scale } => self.begin_resize(*size, *scale, resize),
+                    input_log::Told::Visible(v) => {
+                        self.handle(ToRender::Visible(*v));
+                    }
+                    _ => {}
                 }
                 let pulled = self.compositor.pull();
                 (self.to_ui)(FromRender::Told { told, pulled });
@@ -1362,17 +1553,18 @@ impl RenderThread {
             }
             // Configured by the next frame, with only the last of those
             // that came meanwhile.
-            ToRender::Resize(size) => {
-                self.resize_to = Some(size);
-                self.occluded_until = None;
-                self.dirty = true;
-            }
+            #[cfg(test)]
+            ToRender::Resize(size) => self.begin_resize(size, self.layout_viewport().1, None),
+            ToRender::ConfigureResize { size, scale, request } => self.begin_resize(size, scale, request),
             ToRender::Visible(v) => {
                 if v && !self.visible {
                     self.gpu.expose();
                     self.occluded_until = None;
                 }
                 self.visible = v;
+                if !v {
+                    self.decline_resize();
+                }
                 self.dirty |= v;
             }
             ToRender::Expose => {
@@ -1389,6 +1581,14 @@ impl RenderThread {
                 self.callback_at = Some(at);
                 self.timing.vsync.called_back(at, std::mem::take(&mut self.chained));
             }
+            #[cfg(target_os = "macos")]
+            ToRender::NativeSurface(surface) => {
+                self.decline_resize();
+                if self.gpu.install_native_surface(surface) {
+                    self.dirty = true;
+                    self.post_surface(UserEvent::SurfaceRemade);
+                }
+            }
             ToRender::Capture(overlay, reply) => {
                 let pixels = self
                     .ensure_device()
@@ -1396,6 +1596,12 @@ impl RenderThread {
                     .flatten();
                 reply.send(pixels).ok();
             }
+            #[cfg(feature = "testing")]
+            ToRender::ReadVirtual(texture, reply) => {
+                reply.send(self.gpu.read_virtual_pixels(&texture)).ok();
+            }
+            #[cfg(feature = "testing")]
+            ToRender::VirtualFault(fault) => self.gpu.virtual_fault(fault),
             // Made again by the next frame, which `busy` asks for.
             ToRender::LoseDevice => self.gpu.lose(),
             ToRender::HoldLost(d) => {
@@ -1442,12 +1648,16 @@ impl RenderThread {
                             if !self.handle(msg) {
                                 return None;
                             }
+                            if self.resize_to.is_some() {
+                                return Some((clock::instant_of(clock::current_nanos()), None));
+                            }
                         }
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => return None,
                     }
                 }
                 let waited = self.gpu.acquire();
+                self.note_surface_loss();
                 Some((Instant::now(), waited))
             }
             Pace::Ticker(interval) => {
@@ -1598,6 +1808,9 @@ impl RenderThread {
         // (Codex r11 plausible).
         self.wants = false;
         self.owed = Some((token.sequence, token.deadline));
+        if let Some(resize) = &mut self.resize {
+            resize.grant = Some(token.sequence);
+        }
         self.granted = Some(Instant::now());
         match &self.forwarding {
             Some(f) => f.send(|route| {
@@ -1613,22 +1826,38 @@ impl RenderThread {
         if !self.ensure_device() {
             return true;
         }
-        let renewed = std::mem::take(&mut self.renewed);
+        let reconfigured = self.resize_to.is_some();
         if let Some(size) = self.resize_to.take() {
-            self.gpu.resize(size);
+            self.gpu.prepare_resize(size);
         }
+        if !self.can_draw() || self.resize_wait().is_some() {
+            return true;
+        }
+        let renewed = std::mem::take(&mut self.renewed);
         // Wanted before the acquire blocks, so a source that stopped while
         // the thread slept is started meanwhile; read after it, for the
         // tick of the vblank the acquire waited for.
         if let Some(ticks) = &self.timing.ticks {
             ticks.run(true);
         }
-        let Some((vblank, waited)) = self.wait_vsync() else {
+        let resize_turn = self
+            .resize
+            .as_ref()
+            .is_some_and(|resize| !resize.fell_back || reconfigured || self.layout_matches());
+        let vsync = if resize_turn {
+            Some((clock::instant_of(clock::current_nanos()), None))
+        } else {
+            self.wait_vsync()
+        };
+        let Some((vblank, waited)) = vsync else {
             return false;
         };
+        if self.resize_to.is_some() || self.resize_wait().is_some() {
+            return true;
+        }
         // Lost while it waited (a message taken in): drawn whole on a
         // device made again, as `busy` keeps the thread awake.
-        if self.gpu.lost() {
+        if self.gpu.lost() || self.surface_pending() {
             return true;
         }
         let woke = Instant::now();
@@ -1640,7 +1869,8 @@ impl RenderThread {
         // The window cannot be shown: nothing is drawn, and nothing more
         // is tried until it is shown, exposed or resized, or a second
         // passes. That try is no frame: nothing is counted for it.
-        if surface && self.gpu.occluded() {
+        if surface && !resize_turn && self.gpu.occluded() {
+            self.decline_resize();
             self.occluded_until = woke.checked_add(OCCLUDED_PROBE);
             return true;
         }
@@ -1667,6 +1897,7 @@ impl RenderThread {
         // still make it), else for the next, so that frames that change
         // nothing are not drawn again and again for the same vblank.
         if surface
+            && !resize_turn
             && granted.is_none()
             && let Some(b) = self.timing.blank.filter(|b| present <= *b)
         {
@@ -1689,9 +1920,14 @@ impl RenderThread {
         }
         let mut deadline = self.deadline(present, vblank);
         // What arrived while waiting (a commit, the wheel).
-        while let Some(msg) = self.next_now() {
-            if !self.handle(msg) {
-                return false;
+        if !resize_turn {
+            while let Some(msg) = self.next_now() {
+                if !self.handle(msg) {
+                    return false;
+                }
+                if self.resize_to.is_some() {
+                    return true;
+                }
             }
         }
         // The output or its mode changed meanwhile: aimed again, afresh.
@@ -1709,7 +1945,7 @@ impl RenderThread {
         // this vblank: measured side by side with drawing at once (stress
         // `threads`), the frame rate was the same and input to present
         // shorter.
-        while self.owed.is_some() || self.applied.is_none() {
+        while !resize_turn && (self.owed.is_some() || self.applied.is_none()) {
             let now = Instant::now();
             if now >= deadline {
                 break;
@@ -1718,6 +1954,9 @@ impl RenderThread {
                 Ok(msg) => {
                     if !self.handle(msg) {
                         return false;
+                    }
+                    if self.resize_to.is_some() {
+                        return true;
                     }
                     if !self.timing.holds(epoch) {
                         (epoch, present, deadline) = self.reaim(vblank);
@@ -1740,8 +1979,19 @@ impl RenderThread {
         let without_ui = self.owed.is_some();
         let drawing = Instant::now();
         // Exact on the frame clock: the physics takes spans of instants.
-        self.compositor.draw(&mut self.gpu, present);
-        let drew = self.applied.take();
+        let exact = self.layout_matches();
+        if exact {
+            self.compositor.draw(&mut self.gpu, present);
+            self.canvas_viewport = Some(self.layout_viewport());
+        } else {
+            self.compositor.tick(present);
+            self.gpu.blit_resize_fallback();
+        }
+        if self.gpu.lost() {
+            self.decline_resize();
+            return true;
+        }
+        let drew = exact.then(|| self.applied.take()).flatten();
         let drawn = self.gpu.drawn();
         // Wayland: a frame callback answers a commit, so one is asked for
         // only when this frame presents.
@@ -1750,8 +2000,25 @@ impl RenderThread {
             c.before_present();
         }
         let presents = self.gpu.presents();
-        self.gpu.end_frame();
+        #[cfg(feature = "testing")]
+        self.gpu.mark_resize_fallback(!exact);
+        let request = self.resize.as_ref().and_then(|resize| resize.request).filter(|_| exact);
+        if let Some((request, sync)) = request.zip(self.resize_sync.as_deref()) {
+            self.gpu.finish_resize_frame(sync, request);
+        } else {
+            self.gpu.end_frame();
+        }
         let presented_now = self.gpu.presents() != presents;
+        self.note_surface_loss();
+        if self.gpu.occluded() {
+            self.decline_resize();
+            self.occluded_until = woke.checked_add(OCCLUDED_PROBE);
+        }
+        if exact && presented_now {
+            self.resize = None;
+        } else if !exact && let Some(resize) = &mut self.resize {
+            resize.fell_back = true;
+        }
         // Only a present made asks for a callback: one predicted and not
         // made (its texture could not be taken) leaves the thread free to
         // draw, not waiting for a callback that never comes.
@@ -1797,7 +2064,7 @@ impl RenderThread {
         // could not be made (no texture) is owed: the frame on screen stays
         // what input is stamped with. The UI hears of it once until it
         // looks (its hover follows the timeline, not this message).
-        let owed = surface && self.gpu.owes_present();
+        let owed = surface && self.gpu.owes_present() && (exact || self.canvas_viewport.is_some());
         let presented = self.compositor.presented();
         // Every draw is logged where it fell among the events, with the
         // display time the compositor ticked scroll and motion to (Codex
@@ -1809,7 +2076,7 @@ impl RenderThread {
         // The UI is woken only for a frame that changes what is under the
         // pointer: with none in the window, or one at rest over what an
         // animation leaves as it was, never.
-        if !owed && self.compositor.did_present() && self.compositor.timeline().tell() {
+        if exact && !owed && self.compositor.did_present() && self.compositor.timeline().tell() {
             (self.to_ui)(FromRender::Presented);
         }
         // Input and flings request a main frame as they move. A glide
@@ -1840,6 +2107,12 @@ impl RenderThread {
         self.dirty = false;
         self.retry = owed;
         true
+    }
+}
+
+impl Drop for RenderThread {
+    fn drop(&mut self) {
+        self.decline_resize();
     }
 }
 
@@ -2775,6 +3048,88 @@ mod tests {
     }
 
     #[test]
+    fn resize_sync_wayland_waits_for_callback_after_fallback() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, tx) = on_surface(gpu, Duration::from_millis(17));
+        assert!(thread.frame());
+        thread.pace = Pace::Surface {
+            callbacks: Some(Arc::new(Asked::default())),
+        };
+        thread.gpu.virtual_display().window = (96, 80);
+        thread.begin_resize((96, 80), 1.0, None);
+        thread.resize.as_mut().unwrap().deadline = clock::current_time();
+        thread.called_back = false;
+        assert!(thread.step());
+        assert!(thread.resize.as_ref().unwrap().fell_back);
+        let before = thread.gpu.presents();
+        tx.send(ToRender::Expose).unwrap();
+        assert!(thread.step());
+        assert_eq!(thread.gpu.presents(), before);
+        let configures = thread.gpu.virtual_display().configures;
+        let new_size = (104, 88);
+        thread.gpu.virtual_display().window = new_size;
+        tx.send(ToRender::Resize(new_size)).unwrap();
+        assert!(thread.step());
+        assert_eq!(thread.gpu.virtual_display().configures, configures.saturating_add(1));
+        assert_eq!(thread.gpu.presents(), before);
+        let at = clock::instant_of(clock::current_nanos());
+        tx.send(ToRender::FrameCallback(at)).unwrap();
+        assert!(thread.step());
+        assert_eq!(thread.gpu.presents(), before.saturating_add(1));
+    }
+
+    #[test]
+    fn resize_sync_declines_an_unchanged_normalized_viewport() {
+        let gpu = GpuRenderer::with_virtual_window((1, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(17));
+        let slot = Arc::new(resize::Sync::new());
+        thread.resize_sync = Some(slot.clone());
+        let first = slot.arm(clock::current_time().saturating_add(Duration::from_secs(60)));
+        thread.begin_resize((1, 64), 1.0, Some(first));
+        let request = slot.arm(clock::current_time().saturating_add(Duration::from_secs(60)));
+        thread.begin_resize((0, 64), 1.0, Some(request));
+        assert!(!slot.publish(request, &mut Some(resize::Drawn::Presented((1, 64)))));
+        assert_eq!(slot.wait(request), None);
+        assert!(thread.surface_available());
+        assert!(thread.resize.as_ref().unwrap().request.is_none());
+    }
+
+    #[test]
+    fn resize_sync_holds_the_old_layout_until_a_matching_commit() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(17));
+        assert!(thread.frame());
+        let before = thread.gpu.presents();
+        thread.gpu.virtual_display().window = (96, 80);
+        assert!(thread.handle(ToRender::Resize((96, 80))));
+        // No UI answer is sent. The first resize turn must configure but
+        // must not replace what the OS is currently showing.
+        assert!(thread.step());
+        assert_eq!(
+            thread.gpu.presents(),
+            before,
+            "presented the old layout during the hold"
+        );
+    }
+
+    #[test]
+    fn resize_sync_due_fallback_is_not_starved_by_exposes() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, tx) = on_surface(gpu, Duration::from_millis(17));
+        assert!(thread.frame());
+        thread.gpu.virtual_display().window = (96, 80);
+        assert!(thread.handle(ToRender::Resize((96, 80))));
+        assert!(thread.step());
+        thread.resize.as_mut().unwrap().deadline = clock::current_time();
+        for _ in 0..64 {
+            tx.send(ToRender::Expose).unwrap();
+        }
+        assert!(thread.step());
+        assert_eq!(thread.gpu.virtual_display().presented.last(), Some(&(96, 80)));
+        assert!(matches!(thread.next_now(), Some(ToRender::Expose)));
+    }
+
+    #[test]
     fn a_drags_resizes_configure_the_surface_once() {
         let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
             eprintln!("no GPU: skipped");
@@ -2793,6 +3148,9 @@ mod tests {
             1,
             "the last size only"
         );
+        let resize = thread.resize.as_mut().unwrap();
+        resize.deadline = clock::current_time();
+        assert!(thread.step());
         assert_eq!(thread.gpu.virtual_display().presented.last(), Some(&(96, 80)));
     }
 

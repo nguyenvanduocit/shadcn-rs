@@ -41,6 +41,7 @@ use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clock;
 use crate::compositor::input_log::{self, Recorder, Routed, Router, Told as Said};
+use crate::compositor::resize;
 use crate::compositor::thread::{
     Feedback, Forwarding, FrameCallbacks, FrameStat, FromRender, Pace, RenderThread, ToRender,
 };
@@ -315,6 +316,14 @@ pub(crate) enum UserEvent {
     /// The window's scroll tap took an event ([`gui_display::tap_scrolls`]):
     /// a wake, should no other event take it in first.
     Scrolled,
+    /// A renewed surface can have Metal layers the platform has not pinned yet.
+    SurfaceRemade,
+    /// Present a drawable that main took too late for the resize transaction.
+    #[cfg(any(target_os = "macos", windows))]
+    PresentLateResize,
+    /// The render thread retired a lost Metal surface. AppKit creates its replacement.
+    #[cfg(target_os = "macos")]
+    MakeSurface,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -1116,6 +1125,17 @@ impl Threads {
     /// while it cannot serve, its own part to it alone and the rest straight
     /// to the UI, in order with the input.
     fn told(&self, told: Said, at: Instant, shown: Seen, logged: bool) {
+        self.told_resizing(told, at, shown, logged, None);
+    }
+
+    fn told_resizing(
+        &self,
+        told: Said,
+        at: Instant,
+        shown: Seen,
+        logged: bool,
+        resize: Option<resize::Request>,
+    ) -> bool {
         self.forwarding.send(|route| {
             let event = logged.then(|| input_log::Event::Told(told.clone()));
             if route.through {
@@ -1124,29 +1144,34 @@ impl Threads {
                     at,
                     shown,
                     event: event.map(Box::new),
+                    resize,
                 };
                 // A dead render thread cannot relay orderly shutdown.
+                let sent = self.to_render.send(message);
+                let through = sent.is_ok();
                 if let Err(mpsc::SendError(ToRender::Told {
                     told: Said::Quit,
                     event,
                     ..
-                })) = self.to_render.send(message)
+                })) = sent
                 {
                     if let Some(event) = event {
                         route.record(at, &event, shown);
                     }
                     self.to_ui.send(ToUi::Quit).ok();
                 }
+                through
             } else {
                 if let Some(e) = &event {
                     route.record(at, e, shown);
                 }
-                if let Some(own) = crate::compositor::thread::own_part(&told) {
+                if let Some(own) = crate::compositor::thread::own_part(&told, resize) {
                     self.to_render.send(own).ok();
                 }
                 self.to_ui.send(ToUi::Told(told, Pulled::default())).ok();
+                false
             }
-        });
+        })
     }
 
     /// Send the render thread a wheel; while it cannot serve, the UI
@@ -1238,6 +1263,8 @@ fn write_hops(path: std::path::PathBuf, hops: InputLatencies) {
 struct Diagnostics {
     log: Option<Arc<Mutex<Vec<FrameStat>>>>,
     field: Option<crate::field::Session>,
+    resize: Option<Arc<resize::Sync>>,
+    surface_events: Option<EventLoopProxy<UserEvent>>,
 }
 
 fn spawn(
@@ -1249,7 +1276,12 @@ fn spawn(
     platform: Box<dyn Fn(ToPlatform) + Send>,
     diagnostics: Diagnostics,
 ) -> std::io::Result<Threads> {
-    let Diagnostics { log, field } = diagnostics;
+    let Diagnostics {
+        log,
+        field,
+        resize,
+        surface_events,
+    } = diagnostics;
     let (to_ui, ui_rx) = mpsc::channel::<ToUi>();
     let (to_render, render_rx) = mpsc::channel::<ToRender>();
     let compositor = Compositor::new(Glyphs::for_os());
@@ -1311,7 +1343,8 @@ fn spawn(
         pace,
         log,
     )
-    .forwarding(Arc::clone(&forwarding));
+    .forwarding(Arc::clone(&forwarding))
+    .sync_resize(resize, surface_events);
     let noted = Arc::clone(&priorities);
     let render_thread = std::thread::Builder::new()
         .name("gui render".to_owned())
@@ -1395,6 +1428,72 @@ struct WindowState {
     /// Tells the platform's accessibility API what the window shows.
     access: accesskit_winit::Adapter,
     threads: Threads,
+    resize: Option<Arc<resize::Sync>>,
+    #[cfg(target_os = "macos")]
+    resize_layers: Option<gui_display::ResizeLayers>,
+    #[cfg(target_os = "macos")]
+    resize_present_times: [Duration; 16],
+    size_told: Option<((u32, u32), f32)>,
+    visible: bool,
+    #[cfg(feature = "testing")]
+    live_resize_check: Option<LiveResizeCheck>,
+}
+
+impl WindowState {
+    #[cfg(target_os = "macos")]
+    fn note_resize_present(&mut self, duration: Duration) {
+        self.resize_present_times.rotate_left(1);
+        if let Some(sample) = self.resize_present_times.last_mut() {
+            *sample = duration;
+        }
+    }
+
+    fn refresh_resize_layers(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.resize_layers = gui_display::ResizeLayers::resolve(u64::from(self.window.id()));
+        }
+    }
+
+    fn resize_transaction(&self, enabled: bool) {
+        #[cfg(target_os = "macos")]
+        if let Some(layers) = &self.resize_layers {
+            layers.present_with_transaction(enabled);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = enabled;
+    }
+}
+
+#[cfg(feature = "testing")]
+struct LiveResizeCheck {
+    sent: u32,
+    observed: u32,
+    failed: u32,
+    next: Instant,
+}
+
+#[cfg(all(target_os = "macos", feature = "testing"))]
+fn measure_steady_resize_overhead() {
+    std::thread::Builder::new()
+        .name("resize overhead".to_owned())
+        .spawn(|| {
+            const SAMPLES: u32 = 10_000;
+            let sync = resize::Sync::new();
+            let start = clock::current_time();
+            for _ in 0..SAMPLES {
+                std::hint::black_box(sync.surface_available(None));
+            }
+            let slot = clock::current_time().saturating_sub(start).checked_div(SAMPLES);
+            gui_display::transaction(|| {});
+            let start = clock::current_time();
+            for _ in 0..SAMPLES {
+                gui_display::transaction(|| {});
+            }
+            let transaction = clock::current_time().saturating_sub(start).checked_div(SAMPLES);
+            eprintln!("steady resize overhead {slot:?} per idle slot check, {transaction:?} per empty CATransaction");
+        })
+        .ok();
 }
 
 /// The platform thread's side of the window.
@@ -1608,6 +1707,21 @@ fn is_wayland(window: &Window) -> bool {
     window
         .window_handle()
         .is_ok_and(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)))
+}
+
+fn pin_x11_pixels(window: &Window) {
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    {
+        use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+
+        if let (Ok(display), Ok(surface)) = (window.display_handle(), window.window_handle())
+            && let Err(error) = gui_display::pin_window(display.as_raw(), surface.as_raw())
+        {
+            eprintln!("pinning X11 window content: {error}");
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"), not(target_os = "android"))))]
+    let _ = window;
 }
 
 /// Whether the window may be on another display after `event`: moved
@@ -1960,6 +2074,9 @@ impl Platform {
     }
 
     fn close(&self, event_loop: &ActiveEventLoop) {
+        if let Some(sync) = self.state.as_ref().and_then(|state| state.resize.as_ref()) {
+            sync.clear();
+        }
         if self.state.as_ref().is_none_or(|state| state.threads.field.is_none()) {
             self.tell(Said::Quit);
         }
@@ -1971,14 +2088,93 @@ impl Platform {
     /// size is out of date on Vulkan), showing the last frame at its own
     /// size until the UI commits one laid out at the new size and scale,
     /// which the UI takes in order with the input around it.
-    fn resized(&self) {
-        let Some(s) = &self.state else { return };
-        let size = s.window.inner_size();
-        let size = (size.width, size.height);
-        self.tell(Said::Resized {
-            size,
-            scale: self.scale(),
+    fn resized(&mut self, reported: Option<(u32, u32)>) {
+        let at = clock::instant_of(clock::current_nanos());
+        let scale = self.scale();
+        let Some(s) = &mut self.state else { return };
+        let size = reported.unwrap_or_else(|| {
+            let size = s.window.inner_size();
+            (size.width, size.height)
         });
+        if s.size_told == Some((size, scale)) {
+            return;
+        }
+        let initial = s.size_told.replace((size, scale)).is_none();
+        let told = Said::Resized { size, scale };
+        let shown = s.threads.presented.seen_at(clock::nanos(at));
+        let sync = s
+            .resize
+            .as_deref()
+            .filter(|_| !initial && s.visible && size.0 != 0 && size.1 != 0);
+        if let Some(sync) = sync {
+            let bound = resize::bound(interval_of(&s.window));
+            let deadline = Duration::from_nanos(clock::nanos(at)).saturating_add(bound);
+            #[cfg(target_os = "macos")]
+            let expected_present = s.resize_present_times.iter().copied().max().unwrap_or_default();
+            #[cfg(not(target_os = "macos"))]
+            let expected_present = Duration::ZERO;
+            let request = sync.arm(deadline);
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            let before_flags = clock::current_time();
+            s.resize_transaction(true);
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            let enable = clock::current_time().saturating_sub(before_flags);
+            if !s.threads.told_resizing(told, at, shown, self.recording, Some(request)) {
+                sync.decline();
+            }
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            let before_wait = clock::current_time();
+            #[cfg(target_os = "macos")]
+            let mut present = Duration::ZERO;
+            let result = sync.wait_with(request, expected_present, &mut |drawn| {
+                #[cfg(target_os = "macos")]
+                let start = clock::current_time();
+                let size = drawn.present(true);
+                #[cfg(target_os = "macos")]
+                {
+                    present = clock::current_time().saturating_sub(start);
+                }
+                size
+            });
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            let after_wait = clock::current_time();
+            s.resize_transaction(false);
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            let after_flags = clock::current_time();
+            let presented = result.presented();
+            #[cfg(target_os = "macos")]
+            if presented.is_some() {
+                s.note_resize_present(present);
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            if presented.is_none() {
+                self.proxy.send_event(UserEvent::PresentLateResize).ok();
+            }
+            s.threads.to_render.send(ToRender::Wake).ok();
+            #[cfg(all(target_os = "macos", feature = "testing"))]
+            if let Some(check) = &mut s.live_resize_check {
+                let end = clock::current_time();
+                let total = end.saturating_sub(Duration::from_nanos(clock::nanos(at)));
+                let wait = after_wait.saturating_sub(before_wait).saturating_sub(present);
+                let flags = enable.saturating_add(after_flags.saturating_sub(after_wait));
+                let layers = gui_display::layer_geometry(u64::from(s.window.id()), s.resize_layers.as_ref());
+                let physical = (f64::from(size.0), f64::from(size.1));
+                let pinned = !layers.is_empty() && layers.iter().all(|layer| layer.pinned && layer.pixels == physical);
+                let live = layers.iter().any(|layer| layer.live_resize);
+                let budget_decline = result == resize::Wait::PresentWouldOverrun;
+                eprintln!(
+                    "resize {size:?} presented {presented:?} wait {wait:?} present {present:?} flags {flags:?} total {total:?} bound {bound:?} pinned {pinned} live {live} budget-decline {budget_decline}"
+                );
+                check.observed = check.observed.saturating_add(1);
+                if presented != Some(size) || total > bound || !pinned {
+                    check.failed = check.failed.saturating_add(1);
+                }
+            }
+            #[cfg(not(all(target_os = "macos", feature = "testing")))]
+            let _ = presented;
+        } else {
+            s.threads.told(told, at, shown, self.recording);
+        }
     }
 
     /// Tell the render thread which display the window is on now and how
@@ -2057,6 +2253,9 @@ impl ApplicationHandler<UserEvent> for Platform {
                 return;
             }
         };
+        #[cfg(target_os = "macos")]
+        let resize_layers = gui_display::ResizeLayers::resolve(u64::from(window.id()));
+        pin_x11_pixels(&window);
         let access = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
         let proxy = self.proxy.clone();
         let callbacks: Option<Arc<dyn FrameCallbacks>> = if is_wayland(&window) {
@@ -2068,6 +2267,7 @@ impl ApplicationHandler<UserEvent> for Platform {
         let pace = Pace::Surface { callbacks };
         // 60 Hz until the platform says (Wayland's frame callbacks then fit it).
         let reported = interval_of(&window);
+        let resize = cfg!(any(target_os = "macos", windows)).then(|| Arc::new(resize::Sync::new()));
         let field =
             self.field.take().and_then(
                 |config| match crate::field::Session::start(config, &window_header(&window)) {
@@ -2090,6 +2290,8 @@ impl ApplicationHandler<UserEvent> for Platform {
             }),
             Diagnostics {
                 field,
+                resize: resize.clone(),
+                surface_events: Some(self.proxy.clone()),
                 ..Diagnostics::default()
             },
         ) {
@@ -2133,13 +2335,82 @@ impl ApplicationHandler<UserEvent> for Platform {
             access,
             threads,
             _scrolls: scrolls,
+            resize,
+            #[cfg(target_os = "macos")]
+            resize_layers,
+            #[cfg(target_os = "macos")]
+            resize_present_times: [Duration::from_millis(4); 16],
+            size_told: None,
+            visible: true,
+            #[cfg(feature = "testing")]
+            live_resize_check: std::env::args_os().any(|arg| arg == "--resize-check").then(|| {
+                #[cfg(target_os = "macos")]
+                measure_steady_resize_overhead();
+                let now = clock::instant_of(clock::current_nanos());
+                LiveResizeCheck {
+                    sent: 0,
+                    observed: 0,
+                    failed: 0,
+                    next: now.checked_add(Duration::from_secs(2)).unwrap_or(now),
+                }
+            }),
         });
         // The monitor's own rate, as reported: what bounds the fit.
         self.follow_display();
         // Sent before the size, so the first frame is laid out with them.
         self.chrome.client = client;
         self.follow_chrome();
-        self.resized();
+        self.resized(None);
+    }
+
+    #[cfg(feature = "testing")]
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(s) = &mut self.state else { return };
+        let Some(check) = &mut s.live_resize_check else { return };
+        let now = clock::instant_of(clock::current_nanos());
+        if now < check.next {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(finished) = gui_display::poll_mouse_resize_check(u64::from(s.window.id())) {
+            if finished {
+                self.close(event_loop);
+            } else {
+                check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
+                event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+            }
+            return;
+        }
+        if check.sent >= 40 {
+            #[cfg(target_os = "macos")]
+            {
+                let passed = check.observed == check.sent && check.failed == 0;
+                eprintln!(
+                    "resize check {}: {} observed, {} failed",
+                    if passed { "PASS" } else { "FAIL" },
+                    check.observed,
+                    check.failed
+                );
+                if !passed {
+                    self.error = Some("live resize check failed".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            eprintln!("resize check sent {} native geometry changes", check.sent);
+            self.close(event_loop);
+            return;
+        }
+        let step = check.sent;
+        let width = 630.0 + f64::from(step.abs_diff(19)) * 5.0;
+        let height = 520.0 + f64::from(step) * 3.0;
+        check.sent = step.saturating_add(1);
+        check.next = now.checked_add(Duration::from_millis(90)).unwrap_or(now);
+        event_loop.set_control_flow(ControlFlow::WaitUntil(check.next));
+        #[cfg(target_os = "macos")]
+        gui_display::set_frame(u64::from(s.window.id()), width, height);
+        #[cfg(not(target_os = "macos"))]
+        let _ = s.window.request_inner_size(LogicalSize::new(width, height));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -2167,11 +2438,20 @@ impl ApplicationHandler<UserEvent> for Platform {
                 self.follow_chrome();
             }
             WindowEvent::ThemeChanged(_) => self.follow_chrome(),
-            WindowEvent::Occluded(hidden) => self.tell(Said::Visible(!hidden)),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::Occluded(hidden) => {
+                if let Some(s) = &mut self.state {
+                    s.visible = !hidden;
+                }
+                self.tell(Said::Visible(!hidden));
+            }
+            WindowEvent::Resized(size) => {
                 // A configure: maximized or fullscreen may have changed with the size.
                 self.follow_chrome();
-                self.resized();
+                self.resized(Some((size.width, size.height)));
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.follow_chrome();
+                self.resized(None);
             }
             // On Wayland, the frame callback asked for after a present: the
             // render thread may draw again. Elsewhere the OS asks for what
@@ -2241,6 +2521,39 @@ impl ApplicationHandler<UserEvent> for Platform {
             // Taken in above: the displays by `on_display`, the scrolls as
             // every event's first step.
             UserEvent::Display | UserEvent::Scrolled => {}
+            UserEvent::SurfaceRemade => {
+                if let Some(s) = &mut self.state {
+                    s.refresh_resize_layers();
+                }
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            UserEvent::PresentLateResize => {
+                if let Some(s) = &mut self.state
+                    && let Some(sync) = &s.resize
+                {
+                    #[cfg(target_os = "macos")]
+                    let start = clock::current_time();
+                    if sync.present_late().is_some() {
+                        #[cfg(target_os = "macos")]
+                        s.note_resize_present(clock::current_time().saturating_sub(start));
+                        s.threads.to_render.send(ToRender::Wake).ok();
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            UserEvent::MakeSurface => {
+                let Some(s) = &mut self.state else { return };
+                match GpuRenderer::make_native_surface(Arc::clone(&s.window)) {
+                    Ok(surface) => {
+                        s.refresh_resize_layers();
+                        s.threads.to_render.send(ToRender::NativeSurface(surface)).ok();
+                    }
+                    Err(error) => {
+                        self.error = Some(format!("recreating the window surface: {error}"));
+                        self.close(event_loop);
+                    }
+                }
+            }
             UserEvent::Ui(ToPlatform::Cursor(c)) => {
                 if let Some(s) = &self.state {
                     s.window.set_cursor(c);
@@ -2342,6 +2655,7 @@ impl Offscreen {
             Diagnostics {
                 log: Some(Arc::clone(&log)),
                 field,
+                ..Diagnostics::default()
             },
         )
         .map_err(|e| e.to_string())?;
@@ -2560,6 +2874,110 @@ impl Drop for Offscreen {
         }
         self.threads.to_ui.send(ToUi::Quit).ok();
         self.threads.to_render.send(ToRender::Quit).ok();
+    }
+}
+
+/// The platform side of the in-process display used by resize checks.
+#[cfg(feature = "testing")]
+pub(crate) struct ResizeScript {
+    threads: Threads,
+    sync: Arc<resize::Sync>,
+    interval: Duration,
+}
+
+#[cfg(feature = "testing")]
+impl ResizeScript {
+    pub(crate) fn start(
+        start: Box<dyn FnOnce() -> Box<dyn WindowHandler> + Send>,
+        display: &crate::testing::VirtualDisplay,
+        size: (u32, u32),
+        scale: f32,
+        interval: Duration,
+    ) -> Result<Self, String> {
+        let mut gpu = GpuRenderer::with_virtual_window(size).map_err(|e| e.to_string())?;
+        gpu.bind_virtual_display(display.clone());
+        let sync = Arc::new(resize::Sync::new());
+        let threads = spawn(
+            gpu,
+            Pace::Surface { callbacks: None },
+            interval,
+            "scripted resize".to_owned(),
+            start,
+            Box::new(|_| {}),
+            Diagnostics {
+                resize: Some(Arc::clone(&sync)),
+                ..Diagnostics::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
+        let at = clock::instant_of(clock::current_nanos());
+        threads.told(Said::Resized { size, scale }, at, Seen::BeforeFirst, false);
+        Ok(Self {
+            threads,
+            sync,
+            interval,
+        })
+    }
+
+    pub(crate) fn resize(&self, size: (u32, u32), scale: f32, wait: bool) -> Option<(u32, u32)> {
+        let at = clock::instant_of(clock::current_nanos());
+        let shown = self.threads.presented.seen_at(clock::nanos(at));
+        if !wait {
+            self.threads.told(Said::Resized { size, scale }, at, shown, false);
+            return None;
+        }
+        let request = self
+            .sync
+            .arm(clock::current_time().saturating_add(resize::bound(Some(self.interval))));
+        if !self
+            .threads
+            .told_resizing(Said::Resized { size, scale }, at, shown, false, Some(request))
+        {
+            self.sync.decline();
+        }
+        let result = self.sync.wait(request);
+        self.send(ToRender::Wake);
+        result
+    }
+
+    pub(crate) fn present_late_resize(&self) {
+        if self.sync.present_late().is_some() {
+            self.send(ToRender::Wake);
+        }
+    }
+
+    pub(crate) fn send(&self, message: ToRender) {
+        self.threads.to_render.send(message).ok();
+    }
+
+    pub(crate) fn read(&self, texture: wgpu::Texture) -> Option<Pixels> {
+        let (tx, rx) = mpsc::channel();
+        self.send(ToRender::ReadVirtual(texture, tx));
+        rx.recv_timeout(Duration::from_secs(2)).ok().flatten()
+    }
+
+    pub(crate) fn wheel(&self, point: (f32, f32), delta: (f32, f32), phase: crate::compositor::WheelPhase) {
+        let at = clock::instant_of(clock::current_nanos());
+        let shown = self.threads.presented.seen_at(clock::nanos(at));
+        self.threads.wheel(
+            Wheel {
+                point,
+                delta,
+                at,
+                precise: true,
+                phase,
+                shown,
+            },
+            None,
+        );
+    }
+}
+
+#[cfg(feature = "testing")]
+impl Drop for ResizeScript {
+    fn drop(&mut self) {
+        self.sync.clear();
+        self.threads.join();
     }
 }
 

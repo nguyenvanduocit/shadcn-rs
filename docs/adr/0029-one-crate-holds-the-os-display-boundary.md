@@ -245,6 +245,10 @@ running app, as the live check does not create a window.
 | 13 | `monitor` | `addLocalMonitorForEventsMatchingMask:handler:` for scroll events | the handler returns the event it was given or null, the two returns AppKit takes; local monitors run on the main thread, which its captured `MainThreadMarker` assumes; AppKit copies the block |
 | 14 | `event_of` | `NonNull::as_ref` on the event a monitor is handed | AppKit keeps it alive for the handler's call; the borrow ends with the call |
 | 15 | `untap` | `removeMonitor:` | the object the add returned, removed once by the one `Tap` holding it |
+| 16 | `gravity_top_left` | Read `kCAGravityTopLeft` | QuartzCore initializes this immutable string when the framework loads ([ADR-0049](0049-live-resize-presents-the-frame-laid-out-at-the-window-size.md)). |
+| 17 | `gravity_bottom_left` | Read `kCAGravityBottomLeft` | QuartzCore initializes this immutable string when the framework loads (ADR-0049). |
+| 18 | `sublayers_of` | `CALayer::sublayers()` | AppKit and raw-window-metal change the tree on the main thread, witnessed by `MainThreadMarker`. The retained snapshot is walked immediately and Metal layers are checked by downcast (ADR-0049). |
+| 19 | `post_app_event` | `-[NSApplication postEvent:atStart:]` | The test records the initialized AppKit singleton on main. AppKit permits queuing from another thread and retains the event. |
 | – | declaration | `unsafe extern "C"` for the one ColorSync function no binding crate in the tree has | its C signature from `ColorSyncDevice.h` |
 
 Everything else goes through objc2's generated bindings, which check each message's signature.

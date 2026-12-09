@@ -143,6 +143,29 @@ fn connection(display: RawDisplayHandle) -> Result<(XCBConnection, i32), Error> 
     Ok((conn, screen))
 }
 
+/// Keep an X11 window's retained pixels at its original top-left on resize.
+///
+/// # Errors
+///
+/// The connection was unavailable or the server rejected the window change.
+pub fn pin_window(display: RawDisplayHandle, surface: RawWindowHandle) -> Result<(), Error> {
+    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, Gravity};
+
+    let window = match surface {
+        RawWindowHandle::Xlib(window) => u32::try_from(window.window).map_err(os)?,
+        RawWindowHandle::Xcb(window) => window.window.get(),
+        _ => return Ok(()),
+    };
+    let (conn, _) = connection(display)?;
+    conn.change_window_attributes(
+        window,
+        &ChangeWindowAttributesAux::new().bit_gravity(Gravity::NORTH_WEST),
+    )
+    .map_err(os)?
+    .check()
+    .map_err(os)
+}
+
 /// The connection a display handle gives.
 #[derive(Debug, PartialEq, Eq)]
 enum Theirs {

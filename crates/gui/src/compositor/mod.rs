@@ -29,6 +29,7 @@ mod latch;
 pub(crate) mod motion;
 mod outbox;
 pub(crate) mod replay;
+pub(crate) mod resize;
 mod scroll;
 pub(crate) mod sticky;
 pub(crate) mod thread;

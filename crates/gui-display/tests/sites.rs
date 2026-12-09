@@ -15,9 +15,8 @@ const SITES: [(&str, &str, usize, usize); 7] = [
     ("gamut.rs", include_str!("../src/gamut.rs"), 0, 0),
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),
     ("scroll.rs", include_str!("../src/scroll.rs"), 0, 0),
-    // Thirteen blocks (ADR-0029's table, 1 to 9, 12, and the scroll tap's
-    // 13 to 15) and the declaration of one ColorSync function.
-    ("macos.rs", include_str!("../src/macos.rs"), 13, 1),
+    // ADR-0029's sites 1 to 9 and 12 to 19, plus one ColorSync declaration.
+    ("macos.rs", include_str!("../src/macos.rs"), 17, 1),
     // Xlib's XCB connection, and adopting it (ADR-0029's table, 10 and 11).
     ("x11.rs", include_str!("../src/x11.rs"), 2, 0),
 ];
@@ -234,6 +233,22 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("pressedMouseButtons", (10, 6)),
     ("processInfo", (10, 0)),
     ("systemUptime", (10, 6)),
+    // Window resize, layer traversal and transactions (ADR-0049).
+    ("setDisableActions", (10, 5)),
+    ("setContentsGravity", (10, 5)),
+    ("setActions", (10, 5)),
+    ("contentsAreFlipped", (10, 5)),
+    ("setPresentsWithTransaction", (10, 11)),
+    ("contentsScale", (10, 7)),
+    ("contentsGravity", (10, 5)),
+    ("setFrame_display", (10, 0)),
+    ("inLiveResize", (10, 6)),
+    ("windowNumber", (10, 0)),
+    ("makeKeyAndOrderFront", (10, 0)),
+    (
+        "mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure",
+        (10, 0),
+    ),
 ];
 
 /// What `macos.rs` must not call at all, and why.

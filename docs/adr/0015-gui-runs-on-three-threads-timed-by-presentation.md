@@ -4,7 +4,8 @@ Status: accepted, 2026-11-21; built 2026-11-21 (M5c, P6 and P7, see "As built");
 program's offset drops older deltas) superseded 2026-11-25 by
 [ADR-0032](0032-scroll-is-ordered-by-what-the-ui-has-seen.md); input log replay built 2026-11-22
 on logs synthesized from documented event streams (no log from real hardware is checked in yet); the upstream work is
-not done. Supersedes ADR-0007's time source (the window "runs on the frame clock
+not done. [ADR-0049](0049-live-resize-presents-the-frame-laid-out-at-the-window-size.md) amends the live
+resize rule. Supersedes ADR-0007's time source (the window "runs on the frame clock
 and asks for frames while anything moves" with a 16 ms timer) and ADR-0011's single-threaded renderer in a window
 (`GpuRenderer` drawing on the event-loop thread, `desired_maximum_frame_latency: 2`); keeps ADR-0007's motion model,
 reduced motion and scenario clock, and ADR-0011's scene/renderer split.
@@ -1129,12 +1130,10 @@ compositing tables), `interact.rs` (`shift_of`, `hit_shifted`, `apply_scroll`), 
   - the interval comes from `refresh_rate_millihertz`, read again after `Moved`, `Resized`, `ScaleFactorChanged`
     and `Occluded(false)`, and sent to the render thread only when it changed (sending it resets the fit). On
     Wayland it also comes from frame-callback gaps.
-- A window resized has its surface configured to the new size at once (`ToRender::Resize`): a swapchain not the
-  window's size is out of date on Vulkan. Until the UI commits a frame laid out at the new size and scale, the last
-  frame is shown at its own size in the corner, and the rest is cleared to the root's background (the root's own
-  colour when it paints the whole window opaque, `paint::window_background`, else white). An overlay is drawn at the
-  frame's size there too, in the same corner. It is never
-  stretched, and no scene is drawn at one scale into another.
+- [ADR-0049](0049-live-resize-presents-the-frame-laid-out-at-the-window-size.md) replaces the immediate padded
+  resize present with a bounded hold. The surface is configured to the latest size and accepts the frame laid out
+  at that size and scale. At the deadline it uses the previous canvas at 1:1 in the top-left corner, with the root's
+  background exposed around it.
 - A focused caret blinks for 10 s from its last change (`paint::CARET_BLINK_TIMEOUT`, GTK's
   `gtk-cursor-blink-timeout`), then stays shown, and nothing wakes for it. It shows and blinks only in the active
   window (Blink's `FocusedOrActiveStateChanged`). The window gaining focus again, even between two frames, restarts
@@ -1291,8 +1290,8 @@ Verification:
 - **No log from real hardware is checked in.** The replay and the recorder are built, and the checks run on every
   log. The logs themselves reproduce documented streams, not measured ones. Recording one on a MacBook trackpad, a
   Windows precision touchpad and a libinput touchpad is the one command above.
-- **Upstream work** (winit #2412 frame event, wgpu presentation feedback and `presentsWithTransaction`) is not
-  started. Live resize on macOS may wobble.
+- **Upstream work** on the winit frame event (#2412) and wgpu presentation feedback remains open.
+  ADR-0049 uses the native Metal transaction for live resize.
 - **The first frames of a fling.** The reach is sized by speed already measured, so the first commit after a fling
   starts holds only the prefetch margin (one viewport). A fling that outruns it before the UI's next commit stops at
   the rows built for that frame.

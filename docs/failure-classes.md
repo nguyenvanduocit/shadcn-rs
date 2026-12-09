@@ -193,6 +193,9 @@ Each class names the question to ask and where it bit us.
     space between opposing insets. Check the assembled constraint against the peer rule as
     well as the final presented displacement.
     *GUI-STICKY r1: both paths used the border-inset scrollport and unreduced opposing insets.*
+36. **A frame composited at the wrong size.** Does each composite carry pixels laid out for the
+    window's size, and do late pixels keep their own scale and top-left origin?
+    *RESIZE-SYNC (issue 782): AppKit stretched the previous Metal drawable during a live resize.*
 37. **A latch that outlives its reason.** When one owner sets a hold, pin or sticky flag for a reason (a
     one-shot request, a mode, a frame), does every transition that ends the reason clear it (the request
     consumed, the mode turned off, the frame over, input taking over), and does every transition that brings

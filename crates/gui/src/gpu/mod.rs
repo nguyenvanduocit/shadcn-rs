@@ -237,8 +237,14 @@ enum Surface {
         surface: wgpu::Surface<'static>,
         window: Arc<winit::window::Window>,
     },
+    /// AppKit allows making a Metal surface only on main.
+    #[cfg(target_os = "macos")]
+    Making {
+        window: Arc<winit::window::Window>,
+        requested: bool,
+    },
     /// A display with no OS behind it (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     Virtual(Virtual),
 }
 
@@ -258,7 +264,7 @@ enum Taken {
 /// A display with no OS behind it, for tests: a window of a size, the
 /// textures it hands out, the faults it is told to give, and what was done
 /// to it.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
 pub(crate) struct Virtual {
     /// The window's size, as the OS has it.
@@ -278,10 +284,14 @@ pub(crate) struct Virtual {
     pub presented: Vec<(u32, u32)>,
     /// The last frame presented, to read back.
     pub shown: Option<wgpu::Texture>,
+    #[cfg(feature = "testing")]
+    script: Option<crate::testing::VirtualDisplay>,
+    #[cfg(feature = "testing")]
+    fallback: bool,
 }
 
 /// A fault a [`Virtual`] display gives instead of a texture.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Fault {
     Outdated,
@@ -293,7 +303,7 @@ pub(crate) enum Fault {
 /// A frame texture taken from a [`Surface`].
 enum Frame {
     Os(wgpu::SurfaceTexture),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     Virtual(wgpu::Texture),
 }
 
@@ -301,7 +311,7 @@ impl Frame {
     fn texture(&self) -> &wgpu::Texture {
         match self {
             Self::Os(t) => &t.texture,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             Self::Virtual(t) => t,
         }
     }
@@ -312,7 +322,8 @@ impl Drop for Window {
     /// surface: wgpu panics when a surface is destroyed while one of its
     /// textures is held, and fields drop in declaration order, the surface
     /// first. The renderer ends this way when its thread ends with a frame
-    /// in flight.
+    /// in flight. The render thread declines its rendezvous before this
+    /// drop so a drawable already handed to main goes first too.
     fn drop(&mut self) {
         self.frame = None;
     }
@@ -328,7 +339,9 @@ impl Window {
         self.stale = true;
         match &mut self.surface {
             Surface::Os { surface, .. } => surface.configure(device, &self.config),
-            #[cfg(test)]
+            #[cfg(target_os = "macos")]
+            Surface::Making { .. } => {}
+            #[cfg(any(test, feature = "testing"))]
             Surface::Virtual(v) => {
                 std::thread::sleep(v.configure_takes);
                 v.configures = v.configures.saturating_add(1);
@@ -364,7 +377,9 @@ impl Window {
                 wgpu::CurrentSurfaceTexture::Occluded => Taken::Occluded,
                 _ => Taken::None,
             },
-            #[cfg(test)]
+            #[cfg(target_os = "macos")]
+            Surface::Making { .. } => Taken::None,
+            #[cfg(any(test, feature = "testing"))]
             Surface::Virtual(v) => {
                 std::thread::sleep(v.acquire_takes);
                 let fault = v.faults.pop_front();
@@ -373,7 +388,7 @@ impl Window {
                     Some(Fault::Lost) => Taken::Lost,
                     Some(Fault::Timeout) => Taken::None,
                     Some(Fault::Occluded) => Taken::Occluded,
-                    None if v.strict && v.window != (self.config.width, self.config.height) => Taken::Outdated,
+                    None if v.strict && v.window_size() != (self.config.width, self.config.height) => Taken::Outdated,
                     None => Taken::Frame(Frame::Virtual(device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("gui virtual surface"),
                         size: wgpu::Extent3d {
@@ -391,7 +406,7 @@ impl Window {
                 }
             }
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "testing")))]
         let _ = device;
         (taken, asked.elapsed())
     }
@@ -428,6 +443,18 @@ impl Window {
     /// whether it was.
     fn remake(&mut self) -> bool {
         match &mut self.surface {
+            #[cfg(target_os = "macos")]
+            Surface::Os { window, .. } => {
+                self.frame = None;
+                self.surface = Surface::Making {
+                    window: Arc::clone(window),
+                    requested: false,
+                };
+                false
+            }
+            #[cfg(target_os = "macos")]
+            Surface::Making { .. } => false,
+            #[cfg(not(target_os = "macos"))]
             Surface::Os { surface, window } => match instance().create_surface(Arc::clone(window)) {
                 Ok(fresh) => {
                     self.frame = None;
@@ -439,7 +466,7 @@ impl Window {
                     false
                 }
             },
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             Surface::Virtual(v) => {
                 v.remade = v.remade.saturating_add(1);
                 true
@@ -449,6 +476,14 @@ impl Window {
 
     /// Present the frame held, when the canvas was copied onto it.
     fn present(&mut self, queue: &wgpu::Queue) {
+        self.present_to(queue, None);
+    }
+
+    fn present_to(
+        &mut self,
+        queue: &wgpu::Queue,
+        waiting: Option<(&crate::compositor::resize::Sync, crate::compositor::resize::Request)>,
+    ) {
         if !self.blitted {
             if !self.keep_unused_frame {
                 self.frame = None;
@@ -457,17 +492,186 @@ impl Window {
         }
         let Some(frame) = self.frame.take() else { return };
         self.blitted = false;
+        let texture = frame.texture();
+        if (texture.width(), texture.height()) != self.size()
+            || waiting.is_some_and(|(sync, request)| !sync.surface_available(Some(request)))
+        {
+            self.stale = true;
+            return;
+        }
         self.stale = false;
         self.presents = self.presents.saturating_add(1);
         match frame {
-            Frame::Os(t) => queue.present(t),
-            #[cfg(test)]
+            Frame::Os(t) => {
+                #[cfg(target_os = "macos")]
+                {
+                    let t = if let Some((sync, request)) = waiting {
+                        let mut drawn = Some(crate::compositor::resize::Drawn::Metal(t, queue.clone()));
+                        if sync.publish(request, &mut drawn) {
+                            return;
+                        }
+                        if !sync.surface_available(Some(request)) {
+                            self.stale = true;
+                            self.presents = self.presents.saturating_sub(1);
+                            return;
+                        }
+                        let Some(crate::compositor::resize::Drawn::Metal(texture, _)) = drawn else {
+                            return;
+                        };
+                        texture
+                    } else {
+                        t
+                    };
+                    gui_display::transaction(|| queue.present(t));
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let size = (t.texture.width(), t.texture.height());
+                    queue.present(t);
+                    if let Some((sync, request)) = waiting {
+                        sync.publish(request, &mut Some(crate::compositor::resize::Drawn::Presented(size)));
+                    }
+                }
+            }
+            #[cfg(any(test, feature = "testing"))]
             Frame::Virtual(t) => {
                 if let Surface::Virtual(v) = &mut self.surface {
                     v.presented.push((t.width(), t.height()));
+                    #[cfg(feature = "testing")]
+                    v.present_scripted(&t, waiting);
                     v.shown = Some(t);
                 }
             }
+        }
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Virtual {
+    fn window_size(&self) -> (u32, u32) {
+        #[cfg(feature = "testing")]
+        if let Some(script) = &self.script {
+            return script.window_size();
+        }
+        self.window
+    }
+
+    #[cfg(feature = "testing")]
+    fn present_scripted(
+        &mut self,
+        texture: &wgpu::Texture,
+        waiting: Option<(&crate::compositor::resize::Sync, crate::compositor::resize::Request)>,
+    ) {
+        let Some(script) = &self.script else { return };
+        let drawable = script.drawable(texture.clone(), std::mem::take(&mut self.fallback));
+        if let Some((sync, request)) =
+            waiting.filter(|_| script.variant() != crate::testing::ResizeVariant::RenderPresents)
+        {
+            let mut frame = Some(crate::compositor::resize::Drawn::Virtual(drawable));
+            if !sync.publish(request, &mut frame)
+                && let Some(crate::compositor::resize::Drawn::Virtual(drawable)) = frame
+            {
+                drawable.present(false);
+            }
+        } else {
+            drawable.present(false);
+        }
+    }
+}
+
+impl GpuRenderer {
+    pub(crate) fn prepare_resize(&mut self, size: (u32, u32)) {
+        if let Some(window) = &mut self.window
+            && !window.keep_unused_frame
+        {
+            window.frame = None;
+            window.blitted = false;
+        }
+        self.resize(size);
+        self.expose();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn needs_native_surface(&self) -> bool {
+        matches!(self.window.as_ref().map(|w| &w.surface), Some(Surface::Making { .. }))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn request_native_surface(&mut self) -> bool {
+        if let Some(Surface::Making { requested, .. }) = self.window.as_mut().map(|w| &mut w.surface) {
+            !std::mem::replace(requested, true)
+        } else {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn make_native_surface(window: Arc<winit::window::Window>) -> Result<wgpu::Surface<'static>, GpuError> {
+        instance()
+            .create_surface(window)
+            .map_err(|e| GpuError(format!("surface: {e}")))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn install_native_surface(&mut self, surface: wgpu::Surface<'static>) -> bool {
+        let lost = self.lost();
+        let Some(w) = &mut self.window else { return false };
+        let Surface::Making { window, .. } = &w.surface else {
+            return false;
+        };
+        w.surface = Surface::Os {
+            surface,
+            window: Arc::clone(window),
+        };
+        if !lost {
+            w.configure(&self.device);
+        }
+        true
+    }
+
+    /// Copy the last valid canvas at 1:1 into the resized surface without
+    /// rendering a superseded scene into the retained canvas.
+    pub(crate) fn blit_resize_fallback(&mut self) {
+        if self.canvas.is_some() && self.owes_present() {
+            self.blit();
+        }
+    }
+
+    /// Submit the surface present to the platform rendezvous if one is
+    /// waiting for this frame, then recycle per-frame renderer resources.
+    pub(crate) fn finish_resize_frame(
+        &mut self,
+        sync: &crate::compositor::resize::Sync,
+        request: crate::compositor::resize::Request,
+    ) {
+        let gone = self.overlaid.1 && !self.overlaid.0;
+        if gone {
+            if self.canvas.is_some() && self.window.as_ref().is_some_and(|w| !w.blitted) {
+                self.blit();
+            }
+            self.overlaid.1 = false;
+        }
+        if let Some(window) = &mut self.window {
+            window.present_to(&self.queue, Some((sync, request)));
+        }
+        self.end_frame();
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn mark_resize_fallback(&mut self, fallback: bool) {
+        if let Some(Surface::Virtual(surface)) = self.window.as_mut().map(|window| &mut window.surface) {
+            surface.fallback = fallback;
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn bypass_resize_hold(&self) -> bool {
+        match self.window.as_ref().map(|window| &window.surface) {
+            Some(Surface::Virtual(surface)) => surface
+                .script
+                .as_ref()
+                .is_some_and(|script| script.variant() == crate::testing::ResizeVariant::NoHold),
+            _ => false,
         }
     }
 }
@@ -868,7 +1072,7 @@ impl GpuRenderer {
 
     /// A headless renderer with a window whose display has no OS behind it
     /// (tests): its frames are presented as a window's are.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn with_virtual_window(size: (u32, u32)) -> Result<Self, GpuError> {
         let mut renderer = Self::headless()?;
         let mut window = Window {
@@ -914,6 +1118,26 @@ impl GpuRenderer {
     pub(crate) fn read_shown(&mut self) -> Option<Pixels> {
         let t = self.virtual_display().shown.clone()?;
         self.read_back(&t, (t.width(), t.height()))
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn bind_virtual_display(&mut self, display: crate::testing::VirtualDisplay) {
+        if let Some(Surface::Virtual(surface)) = self.window.as_mut().map(|window| &mut window.surface) {
+            surface.strict = true;
+            surface.script = Some(display);
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn virtual_fault(&mut self, fault: Fault) {
+        if let Some(Surface::Virtual(surface)) = self.window.as_mut().map(|window| &mut window.surface) {
+            surface.faults.push_back(fault);
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn read_virtual_pixels(&mut self, texture: &wgpu::Texture) -> Option<Pixels> {
+        self.read_back(texture, (texture.width(), texture.height()))
     }
 
     /// A renderer with no window: it draws into its canvas, and
@@ -2028,9 +2252,17 @@ fn instance() -> wgpu::Instance {
     static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
     INSTANCE
         .get_or_init(|| {
-            let ours = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
+            let supported = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
+            let default = if cfg!(windows) { wgpu::Backends::DX12 } else { supported };
             wgpu::Instance::new(wgpu::InstanceDescriptor {
-                backends: wgpu::Backends::from_env().map_or(ours, |b| b & ours),
+                backends: wgpu::Backends::from_env().map_or(default, |b| b & supported),
+                backend_options: wgpu::BackendOptions {
+                    dx12: wgpu::Dx12BackendOptions {
+                        presentation_system: wgpu::Dx12SwapchainKind::DxgiFromVisual,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
             })
         })

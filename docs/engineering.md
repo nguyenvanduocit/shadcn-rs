@@ -158,6 +158,15 @@ Cập nhật lần cuối: 2026-12-07.
   [ADR-0032](adr/0032-scroll-is-ordered-by-what-the-ui-has-seen.md),
   [ADR-0033](adr/0033-all-input-goes-through-the-render-thread.md).
 
+### 4.3.1 Kéo đổi kích thước cửa sổ
+
+- **Bài toán.** AppKit co giãn drawable cũ giữa các frame khi người dùng kéo mép cửa sổ.
+- **Cách giải.** Render thread đợi frame đã layout theo đúng kích thước và scale mới. macOS present trong
+  transaction của AppKit, Windows dùng DX12 DirectComposition. Hết thời hạn, canvas cũ giữ nguyên tỉ lệ
+  và neo ở góc trên bên trái. X11 giữ pixel theo bit gravity, với giới hạn đồng bộ compositor của winit.
+- **Trạng thái.** Đang kiểm tra bản triển khai trên macOS và mô hình cửa sổ giả lập.
+  [ADR-0049](adr/0049-live-resize-presents-the-frame-laid-out-at-the-window-size.md)
+
 ### 4.4 Ranh giới OS duy nhất được dùng `unsafe`
 - **Bài toán.** Cần thời điểm present thật và display link của hệ điều hành, mà các binding đó buộc phải dùng
   `unsafe`.

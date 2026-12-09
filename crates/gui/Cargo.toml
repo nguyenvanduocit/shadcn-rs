@@ -11,7 +11,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-testing = []
+testing = ["gui-display/testing"]
+
+[[example]]
+name = "live_resize_check"
+required-features = ["testing"]
 
 [dependencies]
 # The per-thread slots engine state is stored in (crate::engine).

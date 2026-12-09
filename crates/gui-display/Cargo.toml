@@ -41,21 +41,25 @@ redundant_clone = "deny"
 # Which windowing system the window's display is, as its toolkit hands it over.
 raw-window-handle = "0.6"
 
+[features]
+testing = ["objc2-app-kit/NSGraphicsContext", "objc2-core-graphics/CGEvent", "objc2-core-graphics/CGEventSource", "objc2-core-graphics/CGEventTypes"]
+
 # macOS: AppKit's screens (geometry, refresh range, colour space, EDR headroom),
 # Core Graphics' display modes and Core Video's display link, through objc2's
 # generated bindings, which check every message's signature.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSNotification", "NSNull", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "NSValue"] }
 # NSEvent: a local monitor takes each scroll event to the app's window
 # whole, its phases and time (the toolkit's wheel events carry them; winit
 # 0.30 folds them into one); NSWindow and NSView, the window it goes to and
 # where it is in that window's content.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSColorSpace", "NSEvent", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSColorSpace", "NSEvent", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFUUID"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVDisplayLink", "CVHostTime", "CVReturn", "objc2-core-graphics"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "CATransaction", "objc2-core-foundation"] }
 
 # X11: RandR through the toolkit's own connection (adopted through XCB, which
 # x11rb loads at run time as winit does; Xlib's display gives its XCB

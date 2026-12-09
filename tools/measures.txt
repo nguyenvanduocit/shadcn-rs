@@ -30,3 +30,4 @@ cargo test -q --release --locked -p gui --features testing --test scroll_space_r
 cargo test -q --release --locked -p gui --lib sticky_measure -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocapture --test-threads=1 --skip rows_
 cargo test -q --release --locked -p gui --test mono_cost rows_ -- --ignored --nocapture --test-threads=1
+SHADCN_RS_AGENT=RESIZE-SYNC cargo test -q --release --locked -p gui --test resize_measure resize_sync_measure -- --ignored --nocapture --test-threads=1

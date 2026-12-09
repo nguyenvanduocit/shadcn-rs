@@ -60,7 +60,11 @@ use objc2_core_video::{
     CVDisplayLink, CVGetCurrentHostTime, CVGetHostClockFrequency, CVOptionFlags, CVReturn, CVTimeStamp,
     CVTimeStampFlags,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSProcessInfo, ns_string};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNull, NSNumber, NSProcessInfo,
+    ns_string,
+};
+use objc2_quartz_core::{CAAction, CALayer, CALayerContentsGravity, CAMetalLayer, CATransaction};
 
 use crate::ticks::{Asked, Feed, Source};
 use crate::{
@@ -831,6 +835,344 @@ fn window_named(window: u64, mtm: MainThreadMarker) -> Option<objc2::rc::Weak<NS
         .map(|w| objc2::rc::Weak::from_retained(&w))
 }
 
+/// Run a present inside an explicit transaction, including on threads
+/// without an AppKit run loop.
+pub fn transaction(run: impl FnOnce()) {
+    struct CommitTransaction;
+    impl Drop for CommitTransaction {
+        fn drop(&mut self) {
+            CATransaction::commit();
+        }
+    }
+    CATransaction::begin();
+    let _commit = CommitTransaction;
+    run();
+}
+
+/// The AppKit layers of a window's current surface. Kept on the main thread.
+pub struct ResizeLayers {
+    root: Retained<CALayer>,
+    metal: Vec<Retained<CAMetalLayer>>,
+    _main_thread: std::marker::PhantomData<MainThreadMarker>,
+}
+
+impl ResizeLayers {
+    /// Resolve and pin the layers when the native surface is made.
+    pub fn resolve(window: u64) -> Option<Self> {
+        let (root, metal) = window_layers(window)?;
+        let layers = Self {
+            root,
+            metal,
+            _main_thread: std::marker::PhantomData,
+        };
+        layers.pin();
+        Some(layers)
+    }
+
+    fn pin(&self) {
+        let actions = pinned_actions();
+        transaction(|| {
+            CATransaction::setDisableActions(true);
+            pin_layer(&self.root, &actions);
+            for layer in &self.metal {
+                let layer: &CALayer = layer;
+                if !std::ptr::eq(layer, &*self.root) {
+                    pin_layer(layer, &actions);
+                }
+            }
+        });
+    }
+
+    /// Choose whether newly acquired drawables join the presenter's transaction.
+    pub fn present_with_transaction(&self, enabled: bool) {
+        for layer in &self.metal {
+            layer.setPresentsWithTransaction(enabled);
+        }
+    }
+}
+
+fn pinned_actions() -> Retained<NSDictionary<objc2_foundation::NSString, ProtocolObject<dyn CAAction>>> {
+    let action = NSNull::null();
+    let action = ProtocolObject::<dyn CAAction>::from_ref(&*action);
+    NSDictionary::from_slices(
+        &[
+            ns_string!("contentsScale"),
+            ns_string!("bounds"),
+            ns_string!("position"),
+            ns_string!("contents"),
+            ns_string!("contentsGravity"),
+        ],
+        &[action; 5],
+    )
+}
+
+fn pin_layer(layer: &CALayer, actions: &NSDictionary<objc2_foundation::NSString, ProtocolObject<dyn CAAction>>) {
+    layer.setContentsGravity(top_left(layer));
+    layer.setActions(Some(actions));
+}
+
+fn top_left(layer: &CALayer) -> &'static CALayerContentsGravity {
+    if layer.contentsAreFlipped() {
+        gravity_bottom_left()
+    } else {
+        gravity_top_left()
+    }
+}
+
+#[expect(unsafe_code, reason = "ADR-0029 site 16: QuartzCore gravity constant")]
+fn gravity_top_left() -> &'static CALayerContentsGravity {
+    // SAFETY: QuartzCore initializes this immutable string when the framework loads.
+    unsafe { objc2_quartz_core::kCAGravityTopLeft }
+}
+
+#[expect(unsafe_code, reason = "ADR-0029 site 17: QuartzCore gravity constant")]
+fn gravity_bottom_left() -> &'static CALayerContentsGravity {
+    // SAFETY: QuartzCore initializes this immutable string when the framework loads.
+    unsafe { objc2_quartz_core::kCAGravityBottomLeft }
+}
+
+#[expect(unsafe_code, reason = "ADR-0029 site 18: snapshot of the AppKit layer tree")]
+fn sublayers_of(layer: &CALayer, _: MainThreadMarker) -> Option<Retained<NSArray<CALayer>>> {
+    // SAFETY: AppKit and raw-window-metal change this hierarchy on the main
+    // thread. The retained array is walked here before returning to AppKit.
+    unsafe { layer.sublayers() }
+}
+
+fn window_layers(window: u64) -> Option<(Retained<CALayer>, Vec<Retained<CAMetalLayer>>)> {
+    let mtm = MainThreadMarker::new()?;
+    let root = window_named(window, mtm)
+        .and_then(|window| window.load())
+        .and_then(|window| window.contentView())
+        .and_then(|view| view.layer())?;
+    let mut stack = vec![root.clone()];
+    let mut layers = Vec::new();
+    while let Some(layer) = stack.pop() {
+        if let Some(children) = sublayers_of(&layer, mtm) {
+            stack.extend(children.iter());
+        }
+        if let Ok(metal) = layer.downcast::<CAMetalLayer>() {
+            layers.push(metal);
+        }
+    }
+    Some((root, layers))
+}
+
+/// Pixel dimensions and gravity of a Metal layer, as AppKit reports them.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy, Debug)]
+pub struct LayerGeometry {
+    /// Bounds multiplied by the layer's contents scale.
+    pub pixels: (f64, f64),
+    /// Whether the layer is pinned to visual top-left.
+    pub pinned: bool,
+    /// Whether AppKit is tracking a native window resize.
+    pub live_resize: bool,
+}
+
+/// Inspect the Metal layers of a window on the main thread.
+#[cfg(feature = "testing")]
+pub fn layer_geometry(window: u64, layers: Option<&ResizeLayers>) -> Vec<LayerGeometry> {
+    let live_resize = MainThreadMarker::new()
+        .and_then(|mtm| window_named(window, mtm))
+        .and_then(|window| window.load())
+        .is_some_and(|window| window.inLiveResize());
+    DRAG_START.with(|start| {
+        if let ResizeDriver::Mouse { frame: Some(frame), .. } = &*start.borrow()
+            && let Some(next) = drag_frame(window)
+        {
+            *frame.lock().unwrap_or_else(PoisonError::into_inner) = next;
+        }
+    });
+    let Some(layers) = layers else {
+        return Vec::new();
+    };
+    layers
+        .metal
+        .iter()
+        .map(|layer| {
+            let size = layer.bounds().size;
+            let scale = layer.contentsScale();
+            LayerGeometry {
+                pixels: (size.width * scale, size.height * scale),
+                pinned: &*layer.contentsGravity() == top_left(layer),
+                live_resize,
+            }
+        })
+        .collect()
+}
+
+/// Change the frame size of a live window on the main thread.
+#[cfg(feature = "testing")]
+pub fn set_frame(window: u64, width: f64, height: f64) {
+    if let Some(window) = MainThreadMarker::new()
+        .and_then(|mtm| window_named(window, mtm))
+        .and_then(|window| window.load())
+    {
+        let mut frame = window.frame();
+        frame.size = objc2_foundation::NSSize::new(width, height);
+        window.setFrame_display(frame, true);
+    }
+}
+
+/// The window's outer rectangle as `[left, top, width, height]` in
+/// Quartz desktop points. Read on the AppKit main thread.
+#[cfg(feature = "testing")]
+fn drag_frame(window: u64) -> Option<[f64; 4]> {
+    let mtm = MainThreadMarker::new()?;
+    let window = window_named(window, mtm)?.load()?;
+    let primary = NSScreen::screens(mtm).iter().next()?.frame();
+    let frame = window.frame();
+    Some([
+        frame.origin.x,
+        primary.origin.y + primary.size.height - frame.origin.y - frame.size.height,
+        frame.size.width,
+        frame.size.height,
+    ])
+}
+
+#[cfg(feature = "testing")]
+enum ResizeDriver {
+    Programmed,
+    Mouse {
+        send: Option<std::sync::mpsc::Sender<Option<ResizeWindow>>>,
+        frame: Option<std::sync::Arc<Mutex<[f64; 4]>>>,
+        finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
+}
+
+#[cfg(feature = "testing")]
+thread_local! {
+    static DRAG_START: RefCell<ResizeDriver> = const { RefCell::new(ResizeDriver::Programmed) };
+}
+
+/// Use mouse events in place of the programmed resize check. The first
+/// driver tick supplies the AppKit window's frame to the event poster.
+/// Call on the main thread before creating the window.
+#[cfg(feature = "testing")]
+pub fn use_mouse_resize_check() -> std::sync::mpsc::Receiver<Option<ResizeWindow>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    DRAG_START.with(|start| {
+        *start.borrow_mut() = ResizeDriver::Mouse {
+            send: Some(send),
+            frame: None,
+            finished: std::sync::Arc::default(),
+        }
+    });
+    receive
+}
+
+/// Start the native drag driver on its first poll and report when it finishes.
+/// Returns `None` for the programmed check.
+#[cfg(feature = "testing")]
+pub fn poll_mouse_resize_check(window: u64) -> Option<bool> {
+    let (send, finished) = DRAG_START.with(|start| match &mut *start.borrow_mut() {
+        ResizeDriver::Programmed => None,
+        ResizeDriver::Mouse { send, finished, .. } => Some((send.take(), std::sync::Arc::clone(finished))),
+    })?;
+    if let Some(send) = send {
+        let opened = open_drag_window(window, std::sync::Arc::clone(&finished));
+        let missing = opened.is_none();
+        if send.send(opened).is_err() || missing {
+            finished.store(true, Ordering::Release);
+        }
+    }
+    Some(finished.load(Ordering::Acquire))
+}
+
+#[cfg(feature = "testing")]
+fn open_drag_window(id: u64, finished: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Option<ResizeWindow> {
+    let mtm = MainThreadMarker::new()?;
+    let window = window_named(id, mtm)?.load()?;
+    let app = NSApplication::sharedApplication(mtm);
+    window.makeKeyAndOrderFront(None);
+    let frame = std::sync::Arc::new(Mutex::new(drag_frame(id)?));
+    DRAG_START.with(|start| {
+        if let ResizeDriver::Mouse { frame: recorded, .. } = &mut *start.borrow_mut() {
+            *recorded = Some(std::sync::Arc::clone(&frame));
+        }
+    });
+    Some(ResizeWindow {
+        frame,
+        finished,
+        app: Retained::as_ptr(&app).expose_provenance(),
+        number: window.windowNumber(),
+    })
+}
+
+/// Native event target for the resize check's sole window.
+#[cfg(feature = "testing")]
+pub struct ResizeWindow {
+    frame: std::sync::Arc<Mutex<[f64; 4]>>,
+    finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    app: usize,
+    number: isize,
+}
+
+/// A left mouse event in a native resize gesture.
+#[cfg(feature = "testing")]
+#[derive(Clone, Copy)]
+pub enum ResizePointer {
+    /// Press the left button.
+    Down,
+    /// Move while the left button is held.
+    Drag,
+    /// Release the left button.
+    Up,
+}
+
+#[cfg(feature = "testing")]
+impl ResizeWindow {
+    /// Tell the test's main loop that the native driver has finished.
+    pub fn finish(&self) {
+        self.finished.store(true, Ordering::Release);
+    }
+
+    /// Outer window rectangle as `[left, top, width, height]` in Quartz points.
+    #[must_use]
+    pub fn frame(&self) -> [f64; 4] {
+        *self.frame.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Convert a CG mouse event to the named window's coordinates and post
+    /// it to AppKit's queue without moving the system cursor.
+    pub fn post(&self, phase: ResizePointer, x: f64, y: f64) -> bool {
+        use objc2_core_foundation::CGPoint;
+        use objc2_core_graphics::{CGEvent, CGEventType, CGMouseButton};
+        use objc2_foundation::NSPoint;
+
+        let (cg_kind, app_kind, pressure) = match phase {
+            ResizePointer::Down => (CGEventType::LeftMouseDown, NSEventType::LeftMouseDown, 1.0),
+            ResizePointer::Drag => (CGEventType::LeftMouseDragged, NSEventType::LeftMouseDragged, 1.0),
+            ResizePointer::Up => (CGEventType::LeftMouseUp, NSEventType::LeftMouseUp, 0.0),
+        };
+        let Some(event) = CGEvent::new_mouse_event(None, cg_kind, CGPoint::new(x, y), CGMouseButton::Left) else {
+            return false;
+        };
+        let point = CGEvent::location(Some(&event));
+        let [left, top, _, height] = self.frame();
+        let local = NSPoint::new(point.x - left, top + height - point.y);
+        let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            app_kind, local, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(),
+            self.number, None, 0, 1, pressure,
+        ) else { return false };
+        post_app_event(self.app, &event);
+        true
+    }
+}
+
+#[cfg(feature = "testing")]
+#[expect(
+    unsafe_code,
+    reason = "ADR-0029 site 19: AppKit allows queueing an event from any thread"
+)]
+fn post_app_event(app: usize, event: &NSEvent) {
+    let app = std::ptr::with_exposed_provenance::<AnyObject>(app);
+    // SAFETY: open_drag_window gets the initialized process-wide NSApplication
+    // singleton on main. AppKit permits postEvent:atStart: from any thread
+    // and retains the event it queues.
+    unsafe { objc2::msg_send![app, postEvent: event, atStart: false] }
+}
+
 /// The address of the window `weak` holds, while it is alive.
 fn address_of(weak: &objc2::rc::Weak<NSWindow>) -> Option<u64> {
     let w = weak.load()?;
@@ -956,6 +1298,24 @@ fn scroll_phase(p: NSEventPhase) -> crate::ScrollPhase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_sync_a_detached_metal_sublayer_is_pinned() {
+        let root = CALayer::layer();
+        let metal = CAMetalLayer::layer();
+        root.addSublayer(&metal);
+        let layers = ResizeLayers {
+            root: root.clone(),
+            metal: vec![metal.clone()],
+            _main_thread: std::marker::PhantomData,
+        };
+        layers.pin();
+        let child: &CALayer = &metal;
+        for layer in [&*root, child] {
+            assert_eq!(&*layer.contentsGravity(), top_left(layer));
+            assert_eq!(layer.actions().map(|dict| dict.len()), Some(5));
+        }
+    }
 
     #[test]
     fn a_host_time_becomes_the_instant_that_far_from_now() {
