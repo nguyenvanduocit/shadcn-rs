@@ -12,6 +12,7 @@
 
 use super::{Compositor, NodeKey, ShownScroll, place_moment};
 use crate::scene::{GroupTransform, Marks, Properties, Scene, TransformNode};
+use crate::scene_types::ScrollSum;
 
 /// The trees' links a frame follows to reach a subtree: each transform's
 /// children, the clips and the effects placed under each transform, each
@@ -61,6 +62,168 @@ fn get(v: &[Vec<u32>], i: u32) -> &[u32] {
         .ok()
         .and_then(|i| v.get(i))
         .map_or(&[], Vec::as_slice)
+}
+
+/// The unresolved commit and the accumulated scroll of each transform.
+/// Only a changed scroll visits its children. Other writes use the sum
+/// already kept at their transform.
+#[derive(Default)]
+pub(super) struct CommittedSpaces {
+    pub(super) raw: Properties,
+    sums: Vec<ScrollSum>,
+    roots: foldhash::HashSet<u32>,
+    stack: Vec<u32>,
+    reached: Marks,
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) visits: u64,
+}
+
+impl CommittedSpaces {
+    pub(super) fn apply(
+        &mut self,
+        patch: &mut super::PropertiesDelta,
+        scene: &mut Scene,
+        links: &mut Links,
+        pending: &mut crate::scene::Changed,
+        reshaped: bool,
+    ) {
+        self.roots.clear();
+        self.roots.extend(
+            patch
+                .transforms
+                .iter()
+                .filter_map(|(id, t)| (t.scroll != self.raw.transform(*id).scroll).then_some(*id)),
+        );
+        let first_t = pending.transforms.len();
+        let first_c = pending.clips.len();
+        let first_e = pending.effects.len();
+        pending.transforms.extend(patch.transforms.iter().map(|(i, _)| *i));
+        pending.clips.extend(patch.clips.iter().map(|(i, _)| *i));
+        pending.effects.extend(patch.effects.iter().map(|(i, _)| *i));
+        patch.apply(&mut self.raw);
+        if reshaped {
+            *links = Links::of(&self.raw);
+            self.sums.clear();
+            self.sums.resize(self.raw.transforms.len(), ScrollSum::default());
+            scene.properties.clone_from(&self.raw);
+            self.roots.clear();
+            self.roots.insert(0);
+        }
+        self.stack.clear();
+        for &root in &self.roots {
+            let mut at = root;
+            let mut covered = false;
+            for _ in 0..self.raw.transforms.len() {
+                let parent = self.raw.transform(at).parent;
+                if at == 0 || parent == at {
+                    break;
+                }
+                at = parent;
+                if self.roots.contains(&at) {
+                    covered = true;
+                    break;
+                }
+            }
+            if !covered {
+                self.stack.push(root);
+            }
+        }
+        self.reached.begin(self.raw.transforms.len());
+        while let Some(id) = self.stack.pop() {
+            if !self.reached.mark(id) {
+                continue;
+            }
+            let raw = self.raw.transform(id);
+            let parent = if id == 0 {
+                ScrollSum::default()
+            } else {
+                self.sum(raw.parent)
+            };
+            let sum = parent.then(raw.scroll, scene.scale);
+            if let Some(slot) = usize::try_from(id).ok().and_then(|i| self.sums.get_mut(i)) {
+                *slot = sum;
+            }
+            self.transform(&mut scene.properties, id, scene.scale);
+            if !reshaped {
+                pending.transforms.push(id);
+                pending.clips.extend_from_slice(get(&links.clips, id));
+                pending.effects.extend_from_slice(get(&links.effects, id));
+            }
+            self.stack.extend_from_slice(get(&links.children, id));
+            #[cfg(any(test, feature = "testing"))]
+            {
+                self.visits = self.visits.saturating_add(1);
+            }
+        }
+        for &id in pending.transforms.get(first_t..).unwrap_or_default() {
+            if !self.reached.has(id) {
+                self.transform(&mut scene.properties, id, scene.scale);
+            }
+        }
+        let clips = pending.clips.get(first_c..).unwrap_or_default().iter().copied();
+        let effects = pending.effects.get(first_e..).unwrap_or_default().iter().copied();
+        if reshaped {
+            for (id, _) in (0_u32..).zip(&self.raw.clips).skip(1) {
+                self.clip(&mut scene.properties, id, scene.scale);
+            }
+            for (id, _) in (0_u32..).zip(&self.raw.effects).skip(1) {
+                self.effect(&mut scene.properties, id, scene.scale);
+            }
+        } else {
+            for id in clips {
+                self.clip(&mut scene.properties, id, scene.scale);
+            }
+            for id in effects {
+                self.effect(&mut scene.properties, id, scene.scale);
+            }
+        }
+        if pending.all {
+            pending.transforms.clear();
+            pending.clips.clear();
+            pending.effects.clear();
+        }
+    }
+
+    fn sum(&self, id: u32) -> ScrollSum {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.sums.get(i))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn displacement(&self, id: u32, scale: f32) -> (f32, f32) {
+        self.sum(id).logical(scale)
+    }
+
+    fn transform(&self, props: &mut Properties, id: u32, scale: f32) {
+        if let Some(slot) = usize::try_from(id).ok().and_then(|i| props.transforms.get_mut(i)) {
+            *slot = *self.raw.transform(id);
+            let (x, y) = self.displacement(id, scale);
+            slot.offset = (slot.offset.0 + x, slot.offset.1 + y);
+            if let Some(matrix) = &mut slot.matrix {
+                matrix.origin = (matrix.origin.0 + x * scale, matrix.origin.1 + y * scale);
+            }
+        }
+    }
+
+    fn clip(&self, props: &mut Properties, id: u32, scale: f32) {
+        if let Ok(i) = usize::try_from(id)
+            && let (Some(slot), Some(raw)) = (props.clips.get_mut(i), self.raw.clips.get(i))
+        {
+            *slot = *raw;
+            displaced_clip(slot, self.displacement(raw.transform, scale));
+        }
+    }
+
+    fn effect(&self, props: &mut Properties, id: u32, scale: f32) {
+        if let Ok(i) = usize::try_from(id)
+            && let (Some(slot), Some(raw)) = (props.effects.get_mut(i), self.raw.effects.get(i))
+        {
+            slot.clone_from(raw);
+            displaced_effect(slot, self.displacement(raw.transform, scale), scale);
+        }
+    }
 }
 
 /// What the compositor moves at a frame's time: each transform's own
@@ -124,6 +287,9 @@ pub(super) struct ScrollShown {
     index: Option<std::sync::Arc<super::TableIndex>>,
     /// This frame's: the containers its commit changed, ascending.
     differ: Vec<u32>,
+    /// Edits in the commits taken since the last compose.
+    written: Vec<u32>,
+    compare_all: bool,
     /// Each container as shown, in the table's order.
     pub(super) list: Vec<ShownScroll>,
     /// Bumped each time `list` changed: a frame's buffer written at
@@ -137,6 +303,16 @@ pub(super) struct ScrollShown {
     /// This frame's: what it visits, and each once.
     visit: Vec<u32>,
     once: foldhash::HashSet<u32>,
+}
+
+impl ScrollShown {
+    pub(super) fn table_written(&mut self, writes: &[u32]) {
+        if writes.is_empty() {
+            self.compare_all = true;
+        } else if !self.compare_all {
+            self.written.extend_from_slice(writes);
+        }
+    }
 }
 
 impl Compositor {
@@ -156,10 +332,20 @@ impl Compositor {
                 && usize::try_from(t).is_ok_and(|i| i < n)
             {
                 src.turned.push((m.key, painted));
-                let was = props.transform(t);
+                let was = self.spaces.raw.transform(t);
                 let d = (entry.offset.0 - was.offset.0, entry.offset.1 - was.offset.1);
                 src.own.insert(t, d);
-                src.set.insert(t, entry.matrix);
+                let laid = self.spaces.displacement(t, scene.scale);
+                src.set.insert(
+                    t,
+                    entry.matrix.map(|matrix| GroupTransform {
+                        origin: (
+                            matrix.origin.0 + laid.0 * scene.scale,
+                            matrix.origin.1 + laid.1 * scene.scale,
+                        ),
+                        ..matrix
+                    }),
+                );
                 if d != (0.0, 0.0) {
                     src.moved.push((m.key, d));
                 }
@@ -189,16 +375,29 @@ impl Compositor {
         ss.once.clear();
         ss.differ.clear();
         if same && let Some(was) = ss.table.as_ref() {
-            for (i, (a, b)) in (0_u32..).zip(was.iter().zip(table.iter())) {
-                if a != b {
-                    ss.differ.push(i);
-                    ss.once.insert(i);
-                    visit.push(i);
-                }
+            if ss.compare_all || ss.written.is_empty() {
+                ss.differ.extend(
+                    (0_u32..)
+                        .zip(was.iter().zip(table.iter()))
+                        .filter_map(|(i, (a, b))| (a != b).then_some(i)),
+                );
+            } else {
+                ss.written.sort_unstable();
+                ss.written.dedup();
+                ss.differ.extend(
+                    ss.written
+                        .iter()
+                        .copied()
+                        .filter(|&i| usize::try_from(i).is_ok_and(|i| was.get(i) != table.get(i))),
+                );
             }
+            ss.once.extend(ss.differ.iter().copied());
+            visit.extend_from_slice(&ss.differ);
             let differ = &ss.differ;
             ss.always.retain(|i| differ.binary_search(i).is_err());
         }
+        ss.compare_all = false;
+        ss.written.clear();
         // The containers the compositor holds apart from committed now:
         // visited now, and again next frame (to show one come to rest as
         // committed).
@@ -229,10 +428,11 @@ impl Compositor {
             };
             super::scroll::visit();
             let pos = self.scrolls.sampled_target(s, i);
-            let offset = super::motion::px2(super::scroll_within_built(pos, s.built_y));
+            let offset = super::motion::px2(s.drawn_pos(pos));
             let snapped = crate::geometry::device_snapped(offset, scene.scale);
             let applied = (if s.rtl { snapped.0 } else { -snapped.0 }, -snapped.1);
-            let d = (applied.0 - s.applied.0, applied.1 - s.applied.1);
+            let base = props.transform(s.content).scroll;
+            let d = (applied.0 - base.0, applied.1 - base.1);
             if d != (0.0, 0.0) && usize::try_from(s.content).is_ok_and(|c| c < n) {
                 let o = src.own.entry(s.content).or_default();
                 o.0 += d.0;
@@ -266,7 +466,10 @@ impl Compositor {
                 && s.max.1 > 0.0
             {
                 let along = t.travel * (offset.1 / s.max.1);
-                src.thumbs.insert(t.transform, (t.top.0, t.top.1 + along));
+                let (x, y) = self
+                    .spaces
+                    .displacement(props.transform(t.transform).parent, scene.scale);
+                src.thumbs.insert(t.transform, (t.top.0 + x, t.top.1 + y + along));
                 // Shown only while it is: at rest it stays as committed (hidden).
                 let shown = self.scrolls.thumb_opacity(s, at);
                 if shown > 0.0 && usize::try_from(t.effect).is_ok_and(|e| e < props.effects.len()) {
@@ -411,6 +614,53 @@ pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
     props
 }
 
+/// Full-tree reference for a raw UI scene used by inspectors and the cold check.
+pub(super) fn resolve_whole(scene: &Scene) -> Option<Properties> {
+    resolve_whole_properties(&scene.properties, scene.scale)
+}
+
+fn resolve_whole_properties(raw: &Properties, scale: f32) -> Option<Properties> {
+    if !raw.transforms.iter().any(|t| t.scroll != (0.0, 0.0)) {
+        return None;
+    }
+    let displacements: Vec<_> = (0_u32..)
+        .zip(&raw.transforms)
+        .map(|(at, _)| parent_scroll(raw, at, scale))
+        .collect();
+    let displacement = |id| {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| displacements.get(i))
+            .copied()
+            .unwrap_or_default()
+    };
+    let src = Sources::default();
+    let mut props = raw.clone();
+    for (id, t) in (0_u32..).zip(&mut props.transforms) {
+        *t = transform_at(t, id, displacement(id), (0.0, 0.0), scale, &src);
+    }
+    for c in props.clips.iter_mut().skip(1) {
+        displaced_clip(c, displacement(c.transform));
+    }
+    for e in props.effects.iter_mut().skip(1) {
+        displaced_effect(e, displacement(e.transform), scale);
+    }
+    Some(props)
+}
+
+fn parent_scroll(props: &Properties, mut at: u32, scale: f32) -> (f32, f32) {
+    let mut scroll = ScrollSum::default();
+    for _ in &props.transforms {
+        let entry = props.transform(at);
+        scroll = scroll.then(entry.scroll, scale);
+        if at == 0 || entry.parent == at {
+            break;
+        }
+        at = entry.parent;
+    }
+    scroll.logical(scale)
+}
+
 /// Preserve recorded content and change just the declared property values.
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
 pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
@@ -424,10 +674,17 @@ pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
         }
         if let Some(id) = m.transform {
             let base = scene.properties.transform(id).offset;
+            let (x, y) = parent_scroll(&scene.properties, id, scene.scale);
             sources
                 .own
-                .insert(id, (entry.offset.0 - base.0, entry.offset.1 - base.1));
-            sources.set.insert(id, entry.matrix);
+                .insert(id, (entry.offset.0 + x - base.0, entry.offset.1 + y - base.1));
+            sources.set.insert(
+                id,
+                entry.matrix.map(|matrix| GroupTransform {
+                    origin: (matrix.origin.0 + x * scene.scale, matrix.origin.1 + y * scene.scale),
+                    ..matrix
+                }),
+            );
         }
     }
     Scene {
@@ -610,7 +867,6 @@ impl Compositor {
             || self.shown.chunks.len() != self.scene.chunks.len();
         if std::mem::take(&mut self.pending.all) || reshaped {
             self.pending.clear();
-            self.links = Links::of(&self.scene.properties);
             self.shown.properties = whole(&self.scene, &src);
             self.shown.chunks.clone_from(&self.scene.chunks);
             self.changed.all = true;
@@ -632,6 +888,11 @@ impl Compositor {
         moved.effects.clear();
         moved.effects.extend(src.effects.keys().copied());
         if self.cold_check {
+            let committed = resolve_whole_properties(&self.spaces.raw, self.scene.scale);
+            assert!(
+                committed.as_ref().unwrap_or(&self.spaces.raw) == &self.scene.properties,
+                "the committed scroll spaces differ from a parent-chain rebuild"
+            );
             let cold = whole(&self.scene, &src);
             assert!(
                 cold == self.shown.properties,
@@ -894,6 +1155,64 @@ impl Compositor {
 #[cfg(test)]
 mod tests {
     use super::{PropDelta, catch_up};
+    use crate::compositor::{Commit, Compositor};
+    use crate::scene::{Scene, TransformNode};
+
+    fn resolve_fixture(entries: u32) -> (Compositor, TransformNode) {
+        let mut c = Compositor::new(crate::text::Glyphs::for_os());
+        let mut scene = Scene::new((800, 600), 1.0, None);
+        let scroller = TransformNode {
+            offset: (0.25, 0.125),
+            ..TransformNode::default()
+        };
+        scene.properties.transforms.push(scroller);
+        scene
+            .properties
+            .transforms
+            .extend((1..entries).map(|_| TransformNode { parent: 1, ..scroller }));
+        let mut first = Commit::default();
+        first.between(&Scene::default(), &scene);
+        c.apply(&mut first);
+        (c, scroller)
+    }
+
+    #[test]
+    fn scroll_space_resolve_storage_is_bounded_across_ten_thousand_commits() {
+        let (mut c, scroller) = resolve_fixture(3);
+        let mut commit = Commit {
+            size: (800, 600),
+            scale: 1.0,
+            ..Commit::default()
+        };
+        let capacities = |c: &Compositor| {
+            (
+                c.spaces.sums.capacity(),
+                c.links.children.len(),
+                c.spaces.raw.transforms.capacity(),
+            )
+        };
+        let before = capacities(&c);
+        let visits = c.resolve_visits();
+        for step in 1..=10_000_u16 {
+            commit.size = (800, 600);
+            commit.scale = 1.0;
+            commit.properties.lens = (4, 1, 1);
+            commit.properties.transforms.push((
+                1,
+                TransformNode {
+                    scroll: (0.0, -f32::from(step)),
+                    ..scroller
+                },
+            ));
+            c.apply(&mut commit);
+            assert_eq!(
+                c.committed().properties.transform(3).offset,
+                (0.25, 0.125 - f32::from(step))
+            );
+        }
+        assert_eq!(capacities(&c), before);
+        assert_eq!(c.resolve_visits().saturating_sub(visits), 30_000);
+    }
 
     /// Opus r7 nit 2: forty composes since a frame each wrote the same
     /// eight of ten transforms. Catching up copies the ten whole rather

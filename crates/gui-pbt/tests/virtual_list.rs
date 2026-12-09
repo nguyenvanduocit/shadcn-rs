@@ -33,6 +33,8 @@ use gui::{Signal, div, text_bound};
 #[derive(Clone, Debug, ephyra::Arbitrary)]
 enum Op {
     Wheel(#[ephyra(gen = gens::int(-600i32..=600))] i32),
+    WheelWithinRow(#[ephyra(gen = gens::int(-4i8..=4))] i8),
+    OuterPan(#[ephyra(gen = gens::int(0u8..=64))] u8),
     FirstImpulse(#[ephyra(gen = gens::int(-900i32..=900))] i32),
     FlingLate(bool),
     OpenAligned(#[ephyra(gen = gens::int(0u16..=300))] u16),
@@ -145,12 +147,12 @@ fn open_aligned(row: u16) {
         open.set(true);
     });
     s.settle().expect("aligned opening");
-    let part = s
+    let node = s
         .last()
         .walk()
         .find(|n| n.name == Some("aligned part"))
-        .expect("aligned row")
-        .bounds(gui::inspect::OUTSIDE);
+        .expect("aligned row");
+    let part = gui::testing::window_bounds(s.last(), node);
     assert!((part.y + part.height / 2.0 - 138.0).abs() <= 1.0);
 }
 
@@ -165,7 +167,7 @@ fn shown(s: &Scenario) -> Vec<(String, f32, f32)> {
         .filter_map(|n| match &n.content {
             Content::Text { content, .. } if content.starts_with('r') => Some((
                 content.to_string(),
-                n.bounds(gui::inspect::OUTSIDE).y,
+                gui::testing::window_bounds(s.last(), n).y,
                 n.space(gui::inspect::OUTSIDE).y,
             )),
             _ => None,
@@ -227,9 +229,10 @@ fn run_case(start: usize, ops: &[Op]) {
     let data: Signal<Vec<u64>> = Signal::new((0..start as u64).collect());
     let grown = Signal::new(None);
     let state = ListState::new(20.0);
+    let outer = gui::ScrollHandle::new();
     let mut s = Scenario::measuring(
         move || {
-            virtual_each(
+            let list = virtual_each(
                 &state,
                 move || data.with(|d| d.len() as u64),
                 move |i| data.with(|d| d.get(i as usize).copied().unwrap_or(u64::MAX)),
@@ -242,7 +245,16 @@ fn run_case(start: usize, ops: &[Op]) {
             )
             .named("list")
             .size(pct(100.0))
-            .into_element()
+            .flex_shrink(0.0);
+            div()
+                .size(pct(100.0))
+                .named("list outer scroller")
+                .flex_direction(gui::style::FlexDirection::Column)
+                .overflow_x(gui::style::Overflow::Scroll)
+                .track_scroll(&outer)
+                .child(list)
+                .child(div().width(pct(150.0)).height(0.0))
+                .into_element()
         },
         WIDTH,
         200,
@@ -264,6 +276,13 @@ fn run_case(start: usize, ops: &[Op]) {
                 s.hover(width as f32 / 2.0, 10.0);
                 s.wheel(dy as f32);
             }
+            Op::WheelWithinRow(dy) => {
+                s.hover(width as f32 / 2.0, 10.0);
+                s.wheel(f32::from(dy));
+            }
+            Op::OuterPan(x) => s.act("program pan of the outer scroller", || {
+                outer.scroll_to((f32::from(x), 0.0))
+            }),
             Op::FirstImpulse(dy) => {
                 s.rest(std::time::Duration::from_secs(2)).expect("rest");
                 s.hover(width as f32 / 2.0, 10.0);
@@ -380,7 +399,18 @@ fn run_case(start: usize, ops: &[Op]) {
                 .collect();
             stable_boxes(&old, &current, grown.get_untracked(), op);
         }
-        // Edge to edge, covering the viewport unless the data ends.
+        // Judge coverage and alignment in logical space. The presented
+        // rows include the paint offset floored to a device pixel.
+        let scroll = s
+            .last()
+            .walk()
+            .filter(|n| n.name != Some("list outer scroller"))
+            .find_map(|n| n.scroll(gui::inspect::OUTSIDE));
+        let snap = scroll.map_or(0.0, |scroll| scroll.offset.1 + scroll.applied.1);
+        assert!(
+            snap.abs() < 1.0,
+            "step {step} {op:?}: device snapping shifted by {snap}"
+        );
         let measured_height = |id| height(id, grown.get_untracked());
         for (i, pair) in rows.windows(2).enumerate() {
             let id = d[window.start as usize + i];
@@ -393,11 +423,11 @@ fn run_case(start: usize, ops: &[Op]) {
         if !d.is_empty() {
             assert!(!rows.is_empty(), "step {step} {op:?}: {} rows, none built", d.len());
             assert!(
-                rows[0].1 <= top + 0.5,
+                rows[0].1 - snap <= top + 0.5,
                 "step {step} {op:?}: a gap above the first row built: {rows:?}"
             );
             let last = rows.len() - 1;
-            let end = rows[last].1 + measured_height(d[window.start as usize + last]);
+            let end = rows[last].1 - snap + measured_height(d[window.start as usize + last]);
             let content_top = rows[0].2 - top;
             assert!(content_top >= 0.0);
             if window.start == 0 {
@@ -414,10 +444,6 @@ fn run_case(start: usize, ops: &[Op]) {
                 .checked_sub(window.start)
                 .filter(|&i| i < window.end - window.start)
         {
-            let scroll = s.last().walk().find_map(|n| n.scroll(gui::inspect::OUTSIDE));
-            // Alignment is in logical space. Bounds have the floored device
-            // translation applied, which can differ by almost one device pixel.
-            let snap = scroll.map_or(0.0, |scroll| scroll.offset.1 + scroll.applied.1);
             let row_top = rows[i as usize].1 - snap;
             let row_bottom = row_top + measured_height(d[r]);
             if whole {
@@ -483,6 +509,11 @@ fn million_row_rebases_keep_the_whole_upward_impulse() {
             }
         },
     ));
+}
+
+#[test]
+fn a_fractional_top_after_insert_stays_in_the_zero_prefetch_window() {
+    run_case(8, &[Op::Prefetch(0), Op::ToRow(2), Op::Insert(0, 1)]);
 }
 
 #[test]

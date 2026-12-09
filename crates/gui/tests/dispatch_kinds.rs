@@ -309,7 +309,9 @@ fn fixture(p: Parts, members: Members<u32>) -> Scenario {
                     };
                     call("B", "ime", what);
                 })
-                .on_measured(move |b| changed(&measured, "B", "measured", format!("{b:?}")));
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
+                    changed(&measured, "B", "measured", format!("{b:?}"))
+                });
             let layer = Layer::new()
                 .dismiss(DismissPolicy::DEFAULT.scroll(true))
                 .on_dismiss(|why| {

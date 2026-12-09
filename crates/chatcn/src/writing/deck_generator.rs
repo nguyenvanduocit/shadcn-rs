@@ -581,7 +581,7 @@ fn slide_view(spec: impl Fn() -> SlideSpec + Clone + 'static) -> Element {
             .overflow(Overflow::Hidden)
             .background(bg)
             .text_color(fg)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if (width.get_untracked() - b.width).abs() > 0.5 && b.width > 0.0 {
                     width.set(b.width);
                 }

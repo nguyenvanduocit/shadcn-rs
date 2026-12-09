@@ -520,7 +520,7 @@ pub fn widget_display_modes(props: WidgetDisplayModesProps) -> Element {
         column()
             .named("widget-display-modes")
             .position(Position::Relative)
-            .on_measured(move |bounds| origin.set(*bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| origin.set(*bounds))
             .child(gui::component::show(floating, move || {
                 row()
                     .child(line(move || format!("Widget is in {}", current.get().title())))

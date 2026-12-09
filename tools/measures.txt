@@ -25,3 +25,5 @@ cargo test -q --release --locked -p shadcn --example docs docs_measure -- --igno
 cargo test -q --release --locked -p gui --test engine_cost -- --ignored --nocapture --test-threads=1
 cargo test -q --release --locked -p primitives --test menu_highlight_measure -- --nocapture --test-threads=1
 cargo test -q --locked -p gui --lib frame_slot_measure -- --nocapture --test-threads=1
+cargo test -q --locked -p gui --lib scroll_space_measure -- --nocapture --test-threads=1
+cargo test -q --release --locked -p gui --features testing --test scroll_space_resolve scroll_space_resolve_measure -- --ignored --nocapture --test-threads=1

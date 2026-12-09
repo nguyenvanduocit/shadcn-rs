@@ -48,7 +48,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gui::component::once::UseModel;
-use gui::{Bounds, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Layer, Placement, Role, Signal};
+use gui::{Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, Layer, Placement, Role, Signal};
 
 use crate::dialog::Veto;
 use crate::hover::{Boxes, Delay, Grace};
@@ -215,7 +215,7 @@ gui::engine_local! {
     [Fork(log)] static CLOSERS: RefCell<gui::engine::ForkMap<u64, gui::engine::AppHandle<dyn Fn()>>> = RefCell::default();
     /// Every mounted trigger's box, as layout last placed it, by tooltip.
     #[expect(clippy::disallowed_types, reason = "per-thread singletons: the window's provider, the open tooltip, the triggers' boxes each tooltip writes at layout and takes out as it unmounts")]
-    [Fork(log)] static TRIGGERS: RefCell<gui::engine::ForkMap<u64, Bounds>> = RefCell::default();
+    [Fork(log)] static TRIGGERS: RefCell<gui::engine::ForkMap<u64, gui::Placed>> = RefCell::default();
 }
 
 /// The tooltips made, numbered.
@@ -667,9 +667,12 @@ impl Tooltip {
             })
             .on_pointer_move(move |e| {
                 // Over another tooltip's trigger: let that one be reached.
+                let (x, y) = e.window_position;
                 let covers = TRIGGERS.with_borrow(|t| {
                     t.iter().any(|(&i, b)| {
-                        i != id && e.x >= b.x && e.x < b.x + b.width && e.y >= b.y && e.y < b.y + b.height
+                        i != id
+                            && b.to_window()
+                                .is_some_and(|b| x >= b.x && x < b.right() && y >= b.y && y < b.bottom())
                     })
                 });
                 if covers {

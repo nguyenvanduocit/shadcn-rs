@@ -305,7 +305,7 @@ pub fn hero_composer(props: HeroComposerProps) -> Element {
             .actions(prompt_input_submit);
         let mut stage = column(12.0)
             .interaction(interaction)
-            .on_measured(move |bounds| viewport.update(bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| viewport.update(bounds))
             .named("hero-composer")
             .child(prompt);
         if !p.examples.is_empty() {

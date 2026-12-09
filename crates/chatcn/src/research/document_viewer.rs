@@ -639,7 +639,7 @@ fn sheet(
         .background(move || c.get().card)
         .text_size(13.0)
         .line_height(LineHeight::Px(24.0))
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             let y = gui::untrack(|| in_content(b.y));
             let entry = (number, y, b.height);
             if sheets.with_untracked(|s| !s.contains(&entry)) {
@@ -684,7 +684,7 @@ fn sheet(
                 .border_color(move || c.get().fg)
                 .padding_left(move || if is_mark() { 18.0 } else { 0.0 })
                 .margin_left(move || if is_mark() { -20.0 } else { 0.0 })
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if gui::untrack(is_mark) {
                         let at = (gui::untrack(|| in_content(b.y)), b.height);
                         if mark.get_untracked() != Some(at) {

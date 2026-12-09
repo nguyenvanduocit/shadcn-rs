@@ -301,7 +301,7 @@ pub fn hero_prompt_to_image(props: HeroPromptToImageProps) -> Element {
         let images = presets.clone();
         let plate = frame()
             .named("hero-prompt-to-image-plate")
-            .on_measured(move |bounds| viewport.update(bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| viewport.update(bounds))
             .aspect_ratio(super::section::aspect(p.aspect_ratio, 1.0))
             .aria_busy(move || matches!(stage.get(), Stage::Generating | Stage::Reveal(_)))
             .child(dynamic_view(

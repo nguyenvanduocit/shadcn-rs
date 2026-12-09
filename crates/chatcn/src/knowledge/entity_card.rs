@@ -608,7 +608,7 @@ fn strip(c: ChatcnHandle, data: Computed<EntityCardProps>) -> Div {
                             .height(64.0)
                             .radius(move || c.get().radius.xs)
                             .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-                            .on_measured(move |b| {
+                            .on_measured(move |gui::Placed { bounds: b, .. }| {
                                 if (width.get_untracked() - b.width).abs() > 0.5 {
                                     width.set(b.width);
                                 }

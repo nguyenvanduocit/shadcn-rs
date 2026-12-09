@@ -1252,7 +1252,7 @@ impl Drawer {
     /// of.
     #[must_use]
     pub fn viewport(self, d: Div) -> Div {
-        d.on_measured(move |b| put(self.viewport, b.height))
+        d.on_measured(move |gui::Placed { bounds: b, .. }| put(self.viewport, b.height))
     }
 
     /// `d` as a region inside the content that never swipes it, whatever
@@ -1284,7 +1284,7 @@ impl Drawer {
             .labelled_by(self.names.title)
             .described_by(self.names.description)
             .layer(move || self.layer())
-            .on_measured(move |b| self.measured(b))
+            .on_measured(move |gui::Placed { bounds: b, .. }| self.measured(b))
             .on_stage(move |s| self.stage(s))
             .on_drag(move |e| self.drag(e))
     }

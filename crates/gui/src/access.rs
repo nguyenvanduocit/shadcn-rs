@@ -296,6 +296,7 @@ struct Inputs<'f> {
     bounds: Bounds,
     /// The node's painted transform and scroll translation in its parent's space.
     transform: Option<Affine>,
+    scroll: Option<(f32, f32)>,
     label: Option<Cow<'f, str>>,
     value: Option<Cow<'f, str>>,
     placeholder: Option<Cow<'f, str>>,
@@ -342,6 +343,7 @@ impl Inputs<'_> {
             role: self.role,
             bounds: self.bounds,
             transform: self.transform,
+            scroll: self.scroll,
             field: self.field,
             selection: self.selection,
             read_only: self.read_only,
@@ -1084,23 +1086,9 @@ impl Accessibility {
         let scrolls = parent.is_some_and(|s| s.scrolls);
         let unavailable = b.semantics.unavailable || parent.is_some_and(|s| s.unavailable);
         let outer = parent.map_or((0.0, 0.0), |s| s.space);
-        let space = n.scroll(SIGHT).map_or(outer, |sc| {
+        let space = n.scroll(SIGHT).map_or(outer, |_| {
             let bounds = n.bounds(SIGHT);
-            if b.scroll_built
-                .as_ref()
-                .is_some_and(|built| built.is::<crate::list::virtual_list::Windowed>())
-            {
-                // List boxes describe the painted, device-snapped origin.
-                (bounds.x + sc.applied.0, bounds.y + sc.applied.1)
-            } else {
-                let rtl = n.look.text.direction == crate::style::Direction::Rtl;
-                let x = if rtl {
-                    bounds.x + sc.offset.0
-                } else {
-                    bounds.x - sc.offset.0
-                };
-                (x, bounds.y - sc.offset.1)
-            }
+            (bounds.x, bounds.y)
         });
         let hidden = n.parent.is_none() && frame.layer_number(n) < self.floor;
         let Some(mut inputs) = inputs_of(frame, i, b, set, scrolls, unavailable, outer, space, hidden, self.floor)
@@ -1475,10 +1463,13 @@ fn inputs_of<'f>(
         None if role == Role::Tab => Some(Cow::Owned(text_within(frame, i))),
         None => None,
     };
+    let applied = n.scroll(SIGHT).map(|scroll| scroll.applied);
+    let (dx, dy) = applied.unwrap_or_default();
     let mut inputs = Inputs {
         role,
-        bounds: local(n.bounds(SIGHT), space),
+        bounds: local(n.bounds(SIGHT), space).translated(-dx, -dy),
         transform: access_transform(n, outer, space),
+        scroll: applied.map(|(x, y)| (-x, -y)),
         label,
         value: None,
         placeholder: None,
@@ -1588,6 +1579,10 @@ fn node_of(inputs: &Inputs<'_>, has_inline_text: bool) -> Node {
     node.set_bounds(rect(inputs.bounds));
     if let Some(transform) = inputs.transform {
         node.set_transform(transform);
+    }
+    if let Some((x, y)) = inputs.scroll {
+        node.set_scroll_x(f64::from(x));
+        node.set_scroll_y(f64::from(y));
     }
     if let Some(label) = &inputs.label {
         node.set_label(&**label);
@@ -2062,6 +2057,8 @@ fn local(b: Bounds, space: (f32, f32)) -> Bounds {
 )]
 fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32)) -> Option<Affine> {
     let b = n.bounds(SIGHT);
+    let (dx, dy) = n.scroll(SIGHT).map_or((0.0, 0.0), |scroll| scroll.applied);
+    let space = (space.0 + dx, space.1 + dy);
     // Accessibility describes the stable destination of a transition.
     // The compositor can show intermediate matrices without sending a
     // new accessibility node on every animation frame.

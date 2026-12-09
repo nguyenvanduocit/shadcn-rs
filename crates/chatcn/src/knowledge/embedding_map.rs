@@ -674,7 +674,7 @@ fn plot(cx: Cx) -> Div {
         .overflow(Overflow::Hidden)
         .cursor(Cursor::Grab)
         .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             let (w, h) = size.get_untracked();
             if (w - b.width).abs() > 0.5 || (h - b.height).abs() > 0.5 {
                 size.set((b.width, b.height));

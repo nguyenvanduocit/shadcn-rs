@@ -806,7 +806,7 @@ fn tree(cx: Cx) -> Div {
         .flex_direction(FlexDirection::Column)
         .position(Position::Relative)
         .padding_bottom(6.0)
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if (cx.list_top.get_untracked() - b.y).abs() > 0.5 {
                 cx.list_top.set(b.y);
             }

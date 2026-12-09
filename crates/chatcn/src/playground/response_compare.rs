@@ -463,7 +463,7 @@ impl IntoElement for ResponseCompare {
                 .gap(12.0)
                 .width(pct(100.0))
                 .min_width(0.0)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (sh.width.get_untracked() - b.width).abs() > 0.5 {
                         sh.width.set(b.width);
                     }

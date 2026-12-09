@@ -428,7 +428,7 @@ pub fn simulation_widget(props: SimulationWidgetProps) -> Element {
         let alt = result.clone();
         let chart = gui::div()
             .height(190.0)
-            .on_measured(move |bounds| size.set((bounds.width, bounds.height)))
+            .on_measured(move |gui::Placed { bounds, .. }| size.set((bounds.width, bounds.height)))
             .role(gui::Role::Image)
             .aria_label(move || Some(alt()))
             .child(gui::component::dynamic_view(

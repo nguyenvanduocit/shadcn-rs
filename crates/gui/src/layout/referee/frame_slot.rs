@@ -27,6 +27,12 @@ struct Sample {
     offset_writes: u64,
     rebases: u64,
     access_sent: usize,
+    prop_writes: usize,
+    chunks_recorded: usize,
+    table_walks: usize,
+    interest_moves: u64,
+    resolve_visits: u64,
+    anchored_placed: u64,
 }
 
 fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample, ScenarioError> {
@@ -35,6 +41,7 @@ fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample,
     let component_before = crate::component::stats();
     let offsets_before = crate::scroll::offset_writes();
     let rebases_before = crate::list::virtual_list::REBASES.get();
+    let resolve_before = s.compositor().resolve_visits();
     edit(s);
     let ((report, publication_alloc), alloc) =
         crate::heap::allocations(|| super::super::super::write::publication_allocations(|| s.frame("edited")));
@@ -56,6 +63,12 @@ fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample,
         offset_writes: crate::scroll::offset_writes().saturating_sub(offsets_before),
         rebases: crate::list::virtual_list::REBASES.get().saturating_sub(rebases_before),
         access_sent: 0,
+        prop_writes: report.paint.prop_writes,
+        chunks_recorded: report.paint.recorded,
+        table_walks: report.paint.table_walks,
+        interest_moves: report.visits.interest_moves,
+        resolve_visits: s.compositor().resolve_visits().saturating_sub(resolve_before),
+        anchored_placed: report.visits.anchored_placed,
     })
 }
 
@@ -270,9 +283,13 @@ fn list_shift(rows: u32, down: bool, probe_placements: bool) -> Result<WindowShi
 }
 
 fn wheel_in_window(delta: f32) -> Result<Sample, ScenarioError> {
+    wheel_in_window_with_rows(delta, 1_000_000)
+}
+
+fn wheel_in_window_with_rows(delta: f32, rows: u64) -> Result<Sample, ScenarioError> {
     let list = ListState::new(24.0);
     let mut s = Scenario::measuring(
-        move || virtual_each(&list, || 1_000_000, |i| i, |_| div().height(24.0)).size(96.0),
+        move || virtual_each(&list, move || rows, |i| i, |_| div().height(24.0)).size(96.0),
         SIZE.0,
         SIZE.1,
         1.0,
@@ -285,9 +302,304 @@ fn wheel_in_window(delta: f32) -> Result<Sample, ScenarioError> {
     s.settle()?;
     s.hover(8.0, 8.0);
     let before = s.read(|| list.window());
-    let sample = measure_list(&mut s, |s| assert!(s.wheel(delta)))?;
+    let sample = measure_wheel(&mut s, delta, true)?;
     assert_eq!(s.read(|| list.window()), before);
     Ok(sample)
+}
+
+fn measure_wheel(s: &mut Scenario, delta: f32, keep_hits: bool) -> Result<Sample, ScenarioError> {
+    let before = s.presented();
+    let sample = measure_list(s, |s| {
+        assert!(
+            s.wheel(delta),
+            "wheel {delta} did not scroll: {:?}",
+            s.presented().scrollers
+        );
+    })?;
+    let after = s.presented();
+    if keep_hits {
+        assert!(
+            std::sync::Arc::ptr_eq(&before.hits, &after.hits),
+            "scroll keeps hit entries"
+        );
+    }
+    let roots: Vec<_> = before
+        .scrollers
+        .iter()
+        .zip(after.scrollers.iter())
+        .filter_map(|(before, after)| (before.applied != after.applied).then_some(after.content))
+        .collect();
+    let entries = (0_u32..)
+        .zip(&after.properties.transforms)
+        .filter(|(id, _)| {
+            let mut at = *id;
+            loop {
+                if roots.contains(&at) {
+                    return true;
+                }
+                let parent = after.properties.transform(at).parent;
+                if at == 0 || parent == at {
+                    return false;
+                }
+                at = parent;
+            }
+        })
+        .count();
+    assert_eq!(sample.resolve_visits, u64::try_from(entries).expect("entry count"));
+    Ok(sample)
+}
+
+fn plain_scroller(rows: u32, thumb: bool, anchor: bool) -> Result<Scenario, ScenarioError> {
+    let mut s = Scenario::measuring(
+        move || {
+            let mut root = div()
+                .size(96.0)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .flex_direction(crate::style::FlexDirection::Column)
+                .scrollbar_hidden(!thumb);
+            for i in 0..rows {
+                let mut row = div().height(40.0).flex_shrink(0.0).background(Color::WHITE);
+                if anchor && i == 1 {
+                    row = row.child(deferred(
+                        Positioning::Anchored {
+                            side: crate::Side::Bottom,
+                            align: crate::SideAlign::Start,
+                            offset: 0.0,
+                            match_width: false,
+                            fit_height: false,
+                        },
+                        div().size(16.0).child(div().size(4.0)),
+                    ));
+                }
+                root = root.child(row);
+            }
+            root
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    s.settle()?;
+    s.hover(8.0, 8.0);
+    Ok(s)
+}
+
+fn scroll_wheel_gate(sample: &Sample, writes: usize) {
+    assert_eq!(sample.walk_visits, 0, "a wheel uses the published frame indexes");
+    assert_eq!(
+        (sample.placed, sample.offset_writes, sample.access_sent, sample.rebases),
+        (1, 1, 1, 0),
+        "{sample:?}"
+    );
+    assert_eq!(
+        (
+            sample.prop_writes,
+            sample.chunks_recorded,
+            sample.table_walks,
+            sample.interest_moves
+        ),
+        (writes, 0, 0, 0),
+        "{sample:?}"
+    );
+}
+
+#[test]
+fn scroll_space_round_two_thumb_visibility_updates_during_scroll() -> Result<(), ScenarioError> {
+    let hidden = Signal::new(true);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .size(96.0)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .scrollbar_hidden(move || hidden.get())
+                .child(div().height(240.0).flex_shrink(0.0).background(Color::WHITE))
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    let has_thumb = |s: &Scenario| s.presented().scrollers.first().expect("scroller").thumb.is_some();
+    s.settle()?;
+    assert!(!has_thumb(&s));
+    s.hover(8.0, 8.0);
+    assert!(s.wheel(4.0));
+    s.settle()?;
+    s.act("show the thumb at the scrolled offset", || hidden.set(false));
+    s.settle()?;
+    assert!(has_thumb(&s), "the displayed scroll node still has no thumb");
+    s.act("hide the thumb at the scrolled offset", || hidden.set(true));
+    s.settle()?;
+    assert!(!has_thumb(&s), "the displayed scroll node still has a thumb");
+    Ok(())
+}
+
+#[test]
+fn scroll_space_round_two_large_impulse_never_shows_unrecorded_rows() -> Result<(), ScenarioError> {
+    let mut s = Scenario::measuring(
+        || {
+            let mut root = div()
+                .size(96.0)
+                .background(Color::BLACK)
+                .flex_direction(crate::style::FlexDirection::Column)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .scrollbar_hidden(true);
+            for _ in 0..180 {
+                root = root.child(div().height(40.0).flex_shrink(0.0).background(Color::WHITE));
+            }
+            root
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    let assert_rows = |s: &mut Scenario, stage| {
+        let (_, headless) = s.parts();
+        let pixels = headless.gpu.read_canvas().expect("presented canvas");
+        for y in 0..96 {
+            assert_eq!(
+                pixels.pixel(20, y),
+                Some([255, 255, 255, 255]),
+                "{stage}: the viewport shows an unrecorded row at y={y}"
+            );
+        }
+    };
+    let shown_y = |s: &Scenario| {
+        let shown = s.presented();
+        let scroller = shown.scrollers.first().expect("scroller");
+        shown.properties.transform(scroller.content).offset.1
+    };
+    s.settle()?;
+    assert_rows(&mut s, "initial frame");
+    s.hover(8.0, 8.0);
+    assert!(s.wheel(6000.0));
+    assert_rows(&mut s, "compositor-only frame");
+    assert_eq!(shown_y(&s), -crate::paint::CULL_MARGIN);
+    assert!(s.compositor().scrolled(), "the crossing must request a main frame");
+    s.settle()?;
+    assert_rows(&mut s, "first commit after the impulse");
+    assert_eq!(shown_y(&s), -6000.0);
+    s.settle()?;
+    assert_rows(&mut s, "settled with no further input");
+    assert!(!s.compositor().scrolled());
+    Ok(())
+}
+
+#[test]
+fn scroll_space_measure() -> Result<(), ScenarioError> {
+    fn report(case: &str, s: &Sample) {
+        println!(
+            "FRAME-MEASURE {case}: placed {} offset_writes {} access_sent {} rebases {} prop_writes {} chunks_recorded {} table_walks {} interest_moves {} resolve_visits {} anchored_placed {}",
+            s.placed,
+            s.offset_writes,
+            s.access_sent,
+            s.rebases,
+            s.prop_writes,
+            s.chunks_recorded,
+            s.table_walks,
+            s.interest_moves,
+            s.resolve_visits,
+            s.anchored_placed,
+        );
+    }
+    let large = wheel_in_window(4.0)?;
+    let small = wheel_in_window_with_rows(4.0, 1_000)?;
+    scroll_wheel_gate(&large, 1);
+    scroll_wheel_gate(&small, 1);
+    assert_eq!(large.resolve_visits, small.resolve_visits);
+    report("wheel_in_window_visible", &large);
+    report("wheel_in_window_visible_1k", &small);
+    for (case, rows, thumb) in [
+        ("wheel_plain", 50, false),
+        ("wheel_plain_thumb", 50, true),
+        ("wheel_plain_10k", 10_000, false),
+    ] {
+        let mut s = plain_scroller(rows, thumb, false)?;
+        let sample = measure_wheel(&mut s, 4.0, true)?;
+        scroll_wheel_gate(&sample, if thumb { 2 } else { 1 });
+        let frame = s.last();
+        let shown = s.presented();
+        let sight = crate::inspect::OUTSIDE;
+        let content = shown.scrollers.first().expect("plain scroller").content;
+        let mut inside = std::collections::HashSet::from([content]);
+        inside.extend(shown.hits.iter().filter_map(|hit| {
+            let node = frame.node(frame.at_address(hit.target.slot?)?)?;
+            let band = frame.interest_of(node)?;
+            (!band.intersect(&node.bounds(sight)).is_empty()).then_some(hit.transform)
+        }));
+        assert!(sample.resolve_visits <= u64::try_from(inside.len()).expect("interest entries"));
+        report(case, &sample);
+    }
+    let mut nested = Scenario::measuring(
+        || {
+            let scroller = |size| {
+                div()
+                    .size(size)
+                    .overflow_y(crate::style::Overflow::Scroll)
+                    .flex_direction(crate::style::FlexDirection::Column)
+                    .flex_shrink(0.0)
+                    .background(Color::WHITE)
+                    .scrollbar_hidden(true)
+            };
+            scroller(96.0)
+                .child(div().height(20.0).flex_shrink(0.0))
+                .child(scroller(192.0).child(scroller(288.0).child(div().size(384.0).flex_shrink(0.0))))
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    nested.settle()?;
+    nested.hover(8.0, 8.0);
+    let nested = measure_wheel(&mut nested, 4.0, true)?;
+    scroll_wheel_gate(&nested, 1);
+    assert_eq!(nested.resolve_visits, 3);
+    report("wheel_nested_outer", &nested);
+
+    let mut anchor = plain_scroller(50, false, true)?;
+    let frame = anchor.last();
+    let root = frame.layers.first().expect("anchored layer").root;
+    let size = u64::try_from(frame.subtree(root).count()).expect("layer entries");
+    let y = frame.node(root).expect("layer root").bounds(crate::inspect::OUTSIDE).y;
+    let moved = measure_wheel(&mut anchor, 4.0, false)?;
+    assert_eq!((moved.placed, moved.anchored_placed), (size.saturating_add(1), size));
+    report("wheel_anchored_popover", &moved);
+    let root_bounds = anchor
+        .last()
+        .node(root)
+        .expect("anchor keeps its layer")
+        .bounds(crate::inspect::OUTSIDE);
+    assert_eq!(root_bounds.y, y - 4.0);
+    let idle = measure(&mut anchor, |_| {})?;
+    assert_eq!((idle.placed, idle.anchored_placed), (0, 0));
+    report("idle_anchored_popover", &idle);
+
+    let mut plain = plain_scroller(500, false, false)?;
+    let mut access = AccessTree::new(plain.pipeline_mut().access_update(1.0, "scroll through"), true);
+    let mut moves = 0_u64;
+    let mut recorded = 0_usize;
+    for _ in 0..64 {
+        assert!(plain.wheel(250.0));
+        let frame = plain.frame("scroll through")?;
+        access.update_and_process_changes(
+            plain.pipeline_mut().access_update(1.0, "scroll through"),
+            &mut Removed::default(),
+        );
+        assert_eq!(frame.visits.placed, 1);
+        moves = moves.saturating_add(frame.visits.interest_moves);
+        if frame.visits.interest_moves > 0 {
+            recorded = recorded.saturating_add(frame.paint.recorded);
+            println!(
+                "FRAME-MEASURE scroll_through_plain_move_{moves}: interest_chunks_recorded {}",
+                frame.paint.recorded
+            );
+        }
+    }
+    assert!(
+        moves > 0 && moves <= 16_000_u64.div_ceil(4_000).saturating_add(1),
+        "interest moves: {moves}"
+    );
+    println!("FRAME-MEASURE scroll_through_plain: placed 1 interest_moves {moves} interest_chunks_recorded {recorded}");
+    Ok(())
 }
 
 fn rebase_frame(rows: u32) -> Result<Sample, ScenarioError> {
@@ -338,6 +650,380 @@ fn frame_slot_before() -> Result<(), ScenarioError> {
         "window shift: placed {} alloc {} publication_alloc {} hit_visits {}",
         window.placed, window.alloc, window.publication_alloc, window.hit_visits,
     );
+    Ok(())
+}
+
+#[test]
+fn scroll_space_visible_list_wheel_places_only_its_scroller() -> Result<(), ScenarioError> {
+    let wheel = wheel_in_window(4.0)?;
+    assert_eq!(
+        (wheel.placed, wheel.offset_writes, wheel.access_sent, wheel.rebases),
+        (1, 1, 1, 0)
+    );
+    Ok(())
+}
+
+#[test]
+fn scroll_space_measured_placement_maps_lazily_and_expires() -> Result<(), ScenarioError> {
+    let measured = Rc::new(Cell::new(None));
+    let calls = Rc::new(Cell::new(0_u32));
+    let shown = Signal::new(true);
+    let scroll = crate::ScrollHandle::new();
+    let keep = Rc::clone(&measured);
+    let count = Rc::clone(&calls);
+    let mut s = Scenario::measuring(
+        move || {
+            let keep = Rc::clone(&keep);
+            let scroller_count = Rc::clone(&count);
+            let count = Rc::clone(&count);
+            div().child(
+                div()
+                    .size(96.0)
+                    .overflow_y(crate::style::Overflow::Scroll)
+                    .track_scroll(&scroll)
+                    .on_measured(move |_| scroller_count.set(scroller_count.get().saturating_add(1)))
+                    .child(
+                        div().size(240.0).child(
+                            div()
+                                .size(20.0)
+                                .display(move || {
+                                    if shown.get() {
+                                        crate::style::Display::Flex
+                                    } else {
+                                        crate::style::Display::None
+                                    }
+                                })
+                                .on_measured(move |placed| {
+                                    keep.set(Some(*placed));
+                                    count.set(count.get().saturating_add(1));
+                                }),
+                        ),
+                    ),
+            )
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    s.settle()?;
+    let saved: crate::Placed = measured.get().expect("measured child");
+    let before = s.read(|| saved.to_window()).expect("live placement");
+    let initial_calls = calls.get();
+    s.act("scroll without measuring the child", || scroll.scroll_to((0.0, 24.0)));
+    s.settle()?;
+    assert_eq!(calls.get(), initial_calls);
+    assert_eq!(s.read(|| saved.to_window()), Some(before.translated(0.0, -24.0)));
+    s.act("retire the child slot", || shown.set(false));
+    s.settle()?;
+    assert_eq!(s.read(|| saved.to_window()), None);
+    s.act("reuse the slot", || shown.set(true));
+    s.settle()?;
+    assert_eq!(s.read(|| saved.to_window()), None);
+    assert!(s.read(|| measured.get().and_then(crate::Placed::to_window)).is_some());
+    Ok(())
+}
+
+#[test]
+fn scroll_space_nested_offsets_keep_descendant_boxes() -> Result<(), ScenarioError> {
+    scroll_space_nested_wheels(&[NestedScrollStep::Move(4.0)])
+}
+
+#[derive(Clone, Copy)]
+enum NestedScrollStep {
+    Move(f32),
+    ToggleThumb,
+    ResizeContent(f32),
+}
+
+#[test]
+fn scroll_space_seeded_nested_wheels() -> Result<(), ScenarioError> {
+    let mut rng = crate::testing::Rng::new(0x5343_524f_4c4c);
+    let mut steps = vec![
+        NestedScrollStep::Move(4.0),
+        NestedScrollStep::ToggleThumb,
+        NestedScrollStep::ResizeContent(448.0),
+    ];
+    let amount = |rng: &mut crate::testing::Rng| f32::from(u16::try_from(rng.below(49)).expect("bounded delta"));
+    steps.extend((0..32).map(|_| match rng.below(6) {
+        0 => NestedScrollStep::ToggleThumb,
+        1 => NestedScrollStep::ResizeContent(400.0 + amount(&mut rng)),
+        _ => NestedScrollStep::Move(amount(&mut rng) - 16.0),
+    }));
+    scroll_space_nested_wheels(&steps)
+}
+
+fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), ScenarioError> {
+    let handles = [
+        crate::ScrollHandle::new(),
+        crate::ScrollHandle::new(),
+        crate::ScrollHandle::new(),
+    ];
+    let [outer, middle, inner] = handles;
+    let hidden = Signal::new(true);
+    let extent = Signal::new(400.0);
+    let mut s = Scenario::measuring(
+        move || {
+            let column = |size| {
+                div()
+                    .size(size)
+                    .flex_direction(crate::style::FlexDirection::Column)
+                    .flex_shrink(0.0)
+            };
+            let scrollers = column(100.0)
+                .track_scroll(&outer)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .child(
+                    column(200.0)
+                        .track_scroll(&middle)
+                        .overflow_y(crate::style::Overflow::Scroll)
+                        .child(
+                            column(300.0)
+                                .track_scroll(&inner)
+                                .named("inner scroller")
+                                .overflow_y(crate::style::Overflow::Scroll)
+                                .scrollbar_hidden(move || hidden.get())
+                                .child(
+                                    column(400.0)
+                                        .height(move || extent.get())
+                                        .named("scroll space leaf")
+                                        .role(crate::Role::Group)
+                                        .background(Color::WHITE),
+                                ),
+                        ),
+                );
+            div().child(scrollers).child(deferred(
+                Positioning::At { x: 1.0, y: 1.0 },
+                div().size(4.0).background(Color::BLACK),
+            ))
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    s.check_cold(true);
+    s.settle()?;
+    let geometry = |s: &Scenario| {
+        s.last()
+            .walk()
+            .cloned()
+            .map(|mut node| {
+                node.scroll = None;
+                node
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut before = geometry(&s);
+    let mut access = AccessTree::new(s.pipeline_mut().access_update(1.0, "nested scroll"), true);
+    for (turn, &step) in steps.iter().enumerate() {
+        match step {
+            NestedScrollStep::ToggleThumb => s.act("toggle the inner thumb", || hidden.update(|h| *h = !*h)),
+            NestedScrollStep::ResizeContent(height) => s.act("change the scroll range", || extent.set(height)),
+            NestedScrollStep::Move(step) if turn == 0 => {
+                s.act("initial inner scroll", || inner.scroll_to((0.0, step)));
+            }
+            NestedScrollStep::Move(step) => match handles.get(turn % 4) {
+                Some(handle) => s.act("nested program jump", || handle.scroll_to((0.0, step.abs()))),
+                None => {
+                    s.hover(8.0, 8.0);
+                    s.wheel(step);
+                }
+            },
+        }
+        s.settle()?;
+        let geometry = geometry(&s);
+        if !matches!(step, NestedScrollStep::ResizeContent(_)) {
+            assert_eq!(geometry, before);
+        }
+        before = geometry;
+        access.update_and_process_changes(
+            s.pipeline_mut().access_update(1.0, "nested scroll"),
+            &mut Removed::default(),
+        );
+        let frame = s.last();
+        let (i, leaf) = frame
+            .entries()
+            .find(|(_, n)| n.name == Some("scroll space leaf"))
+            .expect("leaf");
+        let sight = crate::inspect::OUTSIDE;
+        let in_window = |i, rect: crate::Bounds| {
+            let (x, y) = frame
+                .ancestors(i)
+                .skip(1)
+                .filter_map(|i| frame.node(i)?.scroll(sight))
+                .fold((0.0, 0.0), |(x, y), scroll| {
+                    (x + scroll.applied.0, y + scroll.applied.1)
+                });
+            rect.translated(x, y)
+        };
+        let laid = leaf.bounds(sight);
+        let bounds = in_window(i, laid);
+        if turn == 0 {
+            assert!(bounds.y < laid.y, "the probe changes the committed translation");
+        }
+        assert_eq!(frame.window_rect(i, laid), bounds);
+        let shown = s.presented();
+        let (inner_slot, scroll) = frame
+            .entries()
+            .find(|(_, n)| n.name == Some("inner scroller"))
+            .and_then(|(i, n)| Some((frame.address(i)?, n.scroll(sight)?)))
+            .expect("laid inner scroller");
+        let drawn = shown
+            .scrollers
+            .iter()
+            .find(|s| s.slot == Some(inner_slot))
+            .expect("committed inner scroller");
+        assert_eq!((drawn.max, drawn.generation), (scroll.max, scroll.generation));
+        assert_eq!(drawn.thumb.is_some(), !hidden.get_untracked());
+        let hit = shown
+            .hits
+            .iter()
+            .find(|h| h.target.key == crate::compositor::NodeKey::of(leaf.id))
+            .expect("leaf hit");
+        let view = crate::clip::HitView::of(&shown, None);
+        assert_eq!(view.local(hit, (bounds.x, bounds.y)), Some((0.0, 0.0)));
+        for point in [(2.5, 2.5), (8.5, 8.5), (88.5, 88.5), (125.5, 8.5)] {
+            let inside = |bounds: crate::Bounds| bounds.contains(point.0, point.1);
+            let expected = shown.hits.iter().rev().find(|h| {
+                let Some(i) = h.target.slot.and_then(|slot| frame.at_address(slot)) else {
+                    return false;
+                };
+                let Some(node) = frame.node(i) else { return false };
+                inside(in_window(i, node.bounds(sight)))
+                    && std::iter::successors(node.clipper, |&i| frame.node(i)?.clipper).all(|i| {
+                        frame
+                            .node(i)
+                            .is_some_and(|owner| inside(in_window(i, crate::clip::clip_box(owner))))
+                    })
+            });
+            assert_eq!(view.hit(point, |_| true), expected);
+        }
+        let accessible = access
+            .state()
+            .node_by_tree_local_id(crate::access::id_of(leaf.id), accesskit::TreeId::ROOT)
+            .and_then(|node| node.bounding_box())
+            .expect("accessible leaf");
+        assert_eq!(
+            (accessible.x0, accessible.y0),
+            (f64::from(bounds.x), f64::from(bounds.y))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scroll_space_overflow_changes_and_remount_drop_old_transforms() -> Result<(), ScenarioError> {
+    use crate::style::{FlexDirection, Overflow};
+    let overflow = Signal::new(true);
+    let key = Signal::new(1_u64);
+    let handle = crate::ScrollHandle::new();
+    let replacement = crate::ScrollHandle::new();
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(each(
+                move || vec![key.get()],
+                |key| *key,
+                move |row| {
+                    div()
+                        .key(row.key())
+                        .size(96.0)
+                        .track_scroll(if row.key() == 1 { &handle } else { &replacement })
+                        .flex_direction(FlexDirection::Column)
+                        .overflow_y(move || {
+                            if overflow.get() {
+                                Overflow::Scroll
+                            } else {
+                                Overflow::Hidden
+                            }
+                        })
+                        .child(
+                            div()
+                                .size(240.0)
+                                .flex_shrink(0.0)
+                                .named("remount leaf")
+                                .background(Color::WHITE),
+                        )
+                },
+            ))
+        },
+        SIZE.0,
+        SIZE.1,
+        1.0,
+    )?;
+    s.check_cold(true);
+    s.settle()?;
+    s.act("jump inside scroller", || handle.scroll_to((0.0, 40.0)));
+    s.settle()?;
+    let shown = s.presented();
+    let old = shown.scrollers.first().expect("scroller");
+    assert_eq!(shown.properties.transform(old.content).scroll, (0.0, -40.0));
+    s.act("hide overflow", || overflow.set(false));
+    s.settle()?;
+    assert!(s.presented().scrollers.is_empty());
+    assert_eq!(s.presented().properties.transform(old.content).scroll, (0.0, 0.0));
+    let y = |s: &Scenario| {
+        let node = s.last().walk().find(|n| n.name == Some("remount leaf")).expect("leaf");
+        crate::testing::window_bounds(s.last(), node).y
+    };
+    assert_eq!(y(&s), 0.0);
+    s.act("restore overflow with new key", || {
+        handle.scroll_to((0.0, 120.0));
+        overflow.set(true);
+        key.set(2);
+    });
+    s.settle()?;
+    let shown = s.presented();
+    let next = shown.scrollers.first().expect("replacement scroller");
+    assert_ne!(next.instance, old.instance);
+    assert_ne!(next.slot, old.slot);
+    assert_eq!(shown.properties.transform(next.content).scroll, (0.0, 0.0));
+    assert_eq!(y(&s), 0.0);
+    Ok(())
+}
+
+#[test]
+fn scroll_space_rtl_wheels_keep_fractional_glyph_recordings() -> Result<(), ScenarioError> {
+    use crate::style::{Direction, Overflow};
+    let handle = crate::ScrollHandle::new();
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .size(96.0)
+                .direction(Direction::Rtl)
+                .overflow_x(Overflow::Scroll)
+                .track_scroll(&handle)
+                .scrollbar_hidden(true)
+                .child(div().width(320.25).flex_shrink(0.0).child(crate::text("Scroll space")))
+        },
+        SIZE.0,
+        SIZE.1,
+        1.5,
+    )?;
+    s.check_cold(true);
+    s.settle()?;
+    let displays = |s: &mut Scenario| {
+        s.parts()
+            .0
+            .chunks
+            .iter()
+            .map(|c| std::sync::Arc::clone(&c.display))
+            .collect::<Vec<_>>()
+    };
+    let before = displays(&mut s);
+    assert!(!before.is_empty());
+    for x in [1.0, 17.25, 3.5, 31.0, 0.0] {
+        s.act("RTL program pan", || handle.scroll_to((x, 0.0)));
+        s.settle()?;
+        let shown = s.presented();
+        let scroller = shown.scrollers.first().expect("RTL scroller");
+        assert_eq!(scroller.applied.0, crate::geometry::device_snapped((x, 0.0), 1.5).0);
+        assert_eq!(
+            shown.properties.transform(scroller.content).scroll.0,
+            scroller.applied.0
+        );
+        let now = displays(&mut s);
+        assert_eq!(now.len(), before.len());
+        assert!(now.iter().zip(&before).all(|(a, b)| std::sync::Arc::ptr_eq(a, b)));
+    }
     Ok(())
 }
 
@@ -551,12 +1237,12 @@ fn list_coords_rebases_are_bounded_over_overlapping_windows() -> Result<(), Scen
     };
     let mut s = Scenario::measuring(build, 96, 1_600, 1.0)?;
     let screen_top = |s: &Scenario, key| {
-        s.last()
+        let node = s
+            .last()
             .walk()
             .find(|n| n.name == Some("bounded row") && n.seg.element_key() == Some(key))
-            .expect("built row")
-            .bounds(crate::inspect::OUTSIDE)
-            .y
+            .expect("built row");
+        crate::testing::window_bounds(s.last(), node).y
     };
     let jump = |s: &mut Scenario, row| {
         s.act("scroll across overlapping windows", || list.scroll_to_row(row));

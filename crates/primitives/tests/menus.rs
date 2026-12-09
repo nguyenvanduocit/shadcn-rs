@@ -759,6 +759,10 @@ struct Context {
 
 /// An area "Area" (300×200 at 100, 100), its context menu of [`ITEMS`].
 fn context_menu() -> (Scenario, Context) {
+    context_menu_in(None)
+}
+
+fn context_menu_in(scroll: Option<gui::ScrollHandle>) -> (Scenario, Context) {
     let open = Signal::new(false);
     let picked: Log = Rc::default();
     let foci = [(); 5].map(|()| FocusHandle::new());
@@ -771,20 +775,30 @@ fn context_menu() -> (Scenario, Context) {
             let log = Rc::clone(&log);
             let menu = cm.menu();
             let field = div().track_focus(area).width(60.0).height(20.0).child(text("Field"));
-            div()
-                .padding(100.0)
-                .child(
-                    cm.area(
-                        div().width(300.0).height(200.0).child(text("Area")).child(field),
-                        Availability::Enabled,
-                    )
-                    .child(popup(
-                        menu,
-                        move || cm.positioning(),
-                        move || items(menu, &foci, &log, false),
-                    )),
+            let area = div().padding(100.0).child(
+                cm.area(
+                    div().width(300.0).height(200.0).child(text("Area")).child(field),
+                    Availability::Enabled,
                 )
-                .into_element()
+                .child(popup(
+                    menu,
+                    move || cm.positioning(),
+                    move || items(menu, &foci, &log, false),
+                )),
+            );
+            match scroll {
+                Some(scroll) => div()
+                    .child(
+                        div()
+                            .width(500.0)
+                            .height(300.0)
+                            .overflow_y(gui::style::Overflow::Scroll)
+                            .track_scroll(&scroll)
+                            .child(area.height(550.0)),
+                    )
+                    .into_element(),
+                None => area.into_element(),
+            }
         })
         .into_element()
     });
@@ -797,6 +811,32 @@ fn context_menu() -> (Scenario, Context) {
             area,
         },
     )
+}
+
+#[test]
+fn a_context_menu_veto_uses_its_scrolled_area() {
+    let scroll = gui::ScrollHandle::new();
+    let (mut s, c) = context_menu_in(Some(scroll));
+    s.settle().expect("initial layout");
+    s.act("scroll the area", || scroll.scroll_to((0.0, 80.0)));
+    s.settle().expect("scrolled layout");
+    s.secondary_click(130.0, 60.0);
+    s.settle().expect("opened from the shown area");
+    assert!(c.open.get_untracked());
+    let first = content_box(&s);
+    let outside = s.secondary_click(115.0, 40.0);
+    assert!(
+        outside
+            .handled_by
+            .as_deref()
+            .is_some_and(|action| action.contains("Veto")),
+        "{outside:?}"
+    );
+    s.settle().expect("veto kept the menu open");
+    assert!(c.open.get_untracked());
+    let moved = content_box(&s);
+    assert!((moved.x - first.x + 15.0).abs() < 0.5);
+    assert!((moved.y - first.y + 20.0).abs() < 0.5);
 }
 
 fn content_box(s: &Scenario) -> gui::Bounds {

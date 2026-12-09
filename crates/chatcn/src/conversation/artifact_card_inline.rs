@@ -543,7 +543,7 @@ impl IntoElement for ArtifactCardInline {
                 .cursor(move || (!off.get()).then_some(Cursor::Pointer))
                 .transition(Properties::COLORS)
                 .duration_ms(motion::FAST * 1000.0)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (width.get_untracked() - b.width).abs() > 0.5 {
                         width.set(b.width);
                     }

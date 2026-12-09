@@ -430,7 +430,7 @@ pub fn kanban_widget(props: KanbanWidgetProps) -> Element {
                     .min_width(160.0)
                     .role(gui::Role::Region)
                     .aria_label(move || Some(lane.with_item(|lane| lane.title.clone())))
-                    .on_measured(move |bounds| {
+                    .on_measured(move |gui::Placed { bounds, .. }| {
                         if locations.with_untracked(|all| all.get(&measured) != Some(bounds)) {
                             locations.update(|all| {
                                 all.insert(measured.clone(), *bounds);

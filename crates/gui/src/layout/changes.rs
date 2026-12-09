@@ -8,6 +8,8 @@ pub(crate) struct Changed {
     pub(crate) before: Bounds,
     /// Its look or content changed.
     pub(crate) repainted: bool,
+    pub(crate) scroll_only: bool,
+    pub(crate) interest_changed: bool,
 }
 
 /// Where a reader of the slot journal read up to.
@@ -82,6 +84,8 @@ mod slot_journal {
             slot: Slot,
             before: Bounds,
             repainted: bool,
+            scroll_only: bool,
+            interest_changed: bool,
         },
     }
 
@@ -206,6 +210,8 @@ mod slot_journal {
             slot: new,
             before: Bounds::default(),
             repainted: true,
+            scroll_only: false,
+            interest_changed: false,
         };
         journal.push(removed);
         journal.push(SlotChange::Inserted(new));

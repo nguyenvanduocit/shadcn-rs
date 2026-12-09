@@ -356,7 +356,7 @@ impl IntoElement for KnowledgeGraph {
                 .radius(move || c.get().radius.lg)
                 .background(move || c.get().inset)
                 .overflow(Overflow::Hidden)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     let (w, h) = size.get_untracked();
                     if (w - b.width).abs() > 0.5 || (h - b.height).abs() > 0.5 {
                         size.set((b.width, b.height));

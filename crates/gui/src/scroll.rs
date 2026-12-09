@@ -24,7 +24,7 @@ pub struct ScrollLayout {
     pub id: crate::geometry::NodeId,
     /// Where it sits in the tree (until the windowed list, K4c, reads `id`).
     pub path: crate::geometry::NodePath,
-    /// The border box in window pixels.
+    /// The border box with ancestor scroll offsets at zero.
     pub bounds: Bounds,
     /// Insets between the scroll container's border and its content.
     pub padding: Edges<f32>,
@@ -76,7 +76,7 @@ pub(crate) fn offset_writes() -> u64 {
 }
 
 #[cfg(test)]
-fn counted_offset_write() {
+pub(crate) fn counted_offset_write() {
     if !crate::engine::forking() {
         OFFSET_WRITES.set(OFFSET_WRITES.get().saturating_add(1));
     }

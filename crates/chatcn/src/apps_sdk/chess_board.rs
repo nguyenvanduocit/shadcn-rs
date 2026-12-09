@@ -321,7 +321,7 @@ pub fn chess_board(props: ChessBoardProps) -> Element {
             .width(pct(100.0))
             .max_width(440.0)
             .position(Position::Relative)
-            .on_measured(move |bounds| measured.set(bounds.width))
+            .on_measured(move |gui::Placed { bounds, .. }| measured.set(bounds.width))
             .children(
                 (0_u8..8)
                     .map(|r| {

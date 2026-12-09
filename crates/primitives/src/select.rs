@@ -87,7 +87,7 @@ use gui::events::{DragEvent, DragPhase, KeyEvent, NamedKey};
 use gui::list::{ListRow, ListRows, ListState, RowLayout};
 use gui::prelude::*;
 use gui::{
-    AutoFocus, Bounds, Computed, Direction, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer,
+    AutoFocus, Computed, Direction, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer,
     Placement, SideAlign, Signal,
 };
 
@@ -152,10 +152,10 @@ struct Press {
 /// world's that made the select: a check writes none of a live one's
 /// (ADR-0034, S7).
 struct Parts {
-    list_box: WorldCell<Option<Bounds>>,
-    viewport_box: WorldCell<Option<Bounds>>,
-    scroll_up_box: WorldCell<Option<Bounds>>,
-    scroll_down_box: WorldCell<Option<Bounds>>,
+    list_box: WorldCell<Option<gui::Placed>>,
+    viewport_box: WorldCell<Option<gui::Placed>>,
+    scroll_up_box: WorldCell<Option<gui::Placed>>,
+    scroll_down_box: WorldCell<Option<gui::Placed>>,
     rows: WorldRefCell<Vec<RowLayout>>,
     pending_reveal: WorldCell<bool>,
     stepping: WorldCell<Option<TimerId>>,
@@ -763,16 +763,16 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
 
     fn scroll_insets(self) -> (f32, f32) {
         let parts = self.parts();
-        let Some(viewport) = parts.viewport_box.get() else {
+        let Some(viewport) = parts.viewport_box.get().map(|p| p.bounds) else {
             return (0.0, 0.0);
         };
         let (up, down) = self.buttons.get_untracked();
-        let top = if up && let Some(button) = parts.scroll_up_box.get() {
+        let top = if up && let Some(button) = parts.scroll_up_box.get().map(|p| p.bounds) {
             (button.bottom() - viewport.y).clamp(0.0, viewport.height)
         } else {
             0.0
         };
-        let bottom = if down && let Some(button) = parts.scroll_down_box.get() {
+        let bottom = if down && let Some(button) = parts.scroll_down_box.get().map(|p| p.bounds) {
             (viewport.bottom() - button.y).clamp(0.0, viewport.height)
         } else {
             0.0
@@ -844,22 +844,32 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             return;
         }
         let parts = self.parts();
-        if let Some(viewport) = parts.viewport_box.get().filter(|b| b.contains(ev.x, ev.y))
+        let (x, y) = ev.window_position;
+        if let Some(viewport) = parts
+            .viewport_box
+            .get()
+            .and_then(gui::Placed::to_window)
+            .filter(|b| b.contains(x, y))
             && let Some(o) = self.options()
         {
             let (up, down) = self.buttons.get_untracked();
-            let hit = |b: Option<Bounds>| b.is_some_and(|b| b.contains(ev.x, ev.y));
+            let hit = |b: Option<gui::Placed>| b.and_then(gui::Placed::to_window).is_some_and(|b| b.contains(x, y));
             if (up && hit(parts.scroll_up_box.get())) || (down && hit(parts.scroll_down_box.get())) {
                 return;
             }
-            let y = ev.y - viewport.y;
+            let y = y - viewport.y;
             let row = parts
                 .rows
                 .with(|rows| rows.iter().find(|r| r.top <= y && y < r.top + r.height).map(|r| r.row));
             if let Some(i) = row.and_then(|r| item_at(&*o, r)) {
                 self.pick(&*o, i, false);
             }
-        } else if !parts.list_box.get().is_some_and(|b| b.contains(ev.x, ev.y)) {
+        } else if !parts
+            .list_box
+            .get()
+            .and_then(gui::Placed::to_window)
+            .is_some_and(|b| b.contains(x, y))
+        {
             self.close(true, false);
         }
     }

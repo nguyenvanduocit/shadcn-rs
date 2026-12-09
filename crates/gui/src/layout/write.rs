@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use taffy::AvailableSpace;
 
 use crate::element::{Element, Positioning};
@@ -207,9 +209,9 @@ impl LayoutTree {
         if let Some(r) = self.referee.as_deref_mut() {
             r.observe(root);
         }
-        let mut frame = std::mem::take(&mut self.frame);
+        let mut frame = std::mem::take(Rc::make_mut(&mut self.frame));
         let laid = crate::engine::attempt(|| self.pass(root, width, height, state, motion, text, &mut frame));
-        self.frame = frame;
+        *Rc::make_mut(&mut self.frame) = frame;
         if let Err(failed) = laid {
             self.recover(motion);
             failed.go_on();
@@ -300,7 +302,8 @@ impl LayoutTree {
         self.measured_due.try_with_mut(Vec::clear);
         self.fields.try_with_mut(Vec::clear);
         self.motion_seen = 0;
-        self.frame = self.frame.next_publication();
+        let frame = Rc::make_mut(&mut self.frame);
+        *frame = frame.next_publication();
         self.retired_frame.clear();
         self.seen = None;
         self.structure = true;
@@ -568,13 +571,35 @@ impl LayoutTree {
                 structural |= self.layer_ids.get(position) != Some(&id);
                 let tab_after = self.tab_target(&t, node.user);
                 let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
+                let anchor_moved = matches!(placement, Positioning::Anchored { .. } | Positioning::Over { .. })
+                    && memo.is_some_and(|m| m.anchor != anchor || m.part != part_at);
                 let previous = layer
                     .checked_sub(2)
                     .and_then(|n| frame.layers.get(n))
                     .map(|l| l.root)
                     .or_else(|| frame.first_root())
                     .and_then(|i| frame.address(i));
-                self.place(frame, node, origin, opened, moved, state, motion, text, write, previous);
+                #[cfg(test)]
+                let placed_before = self.visits.placed;
+                self.place(
+                    frame,
+                    node,
+                    origin,
+                    opened,
+                    moved || anchor_moved,
+                    state,
+                    motion,
+                    text,
+                    write,
+                    previous,
+                );
+                #[cfg(test)]
+                if anchor_moved {
+                    self.visits.anchored_placed = self
+                        .visits
+                        .anchored_placed
+                        .saturating_add(self.visits.placed.saturating_sub(placed_before));
+                }
                 let root = self.placed_at(frame, node.user)?;
                 let now = Layer {
                     root,
@@ -592,6 +617,8 @@ impl LayoutTree {
                                 index: u32::try_from(root).unwrap_or(u32::MAX),
                                 before: frame.node(root).map_or_else(Bounds::default, |n| n.bounds),
                                 repainted: false,
+                                scroll_only: false,
+                                interest_changed: false,
                             });
                         }
                     } else {
@@ -816,6 +843,8 @@ impl LayoutTree {
                 index,
                 before: node.bounds,
                 repainted: false,
+                scroll_only: false,
+                interest_changed: false,
             });
         }
     }
@@ -825,7 +854,7 @@ impl LayoutTree {
     /// ([`Frame::navigable`]: shown, or dormant alone) only, so a list's
     /// handlers (arrow keys, typeahead) never reach a member hidden for
     /// any other reason.
-    fn join_lists(&mut self, frame: &Frame) {
+    fn join_lists(&mut self, frame: &mut Frame) {
         let joining = std::mem::take(&mut self.joining);
         // A detached tree leaves the window's lists as its own tree filled them.
         for &u in joining.iter().filter(|_| !self.detached) {
@@ -846,14 +875,28 @@ impl LayoutTree {
         self.joining = joining;
         self.joining.clear();
         let due = self.measured_due.with_mut(std::mem::take);
-        // Callers' closures, through the one gate (ADR-0028, rule 5).
-        for (f, bounds) in &due {
-            crate::engine::call_out(crate::engine::Site::Measured, || {
-                crate::reactive::untracked(|| f(bounds));
-            });
+        if due.is_empty() {
+            self.measured_due.with_mut(|d| *d = due);
+            return;
         }
+        // Lend the just-published frame without copying its entries. The
+        // swap also keeps the writer's local frame intact on unwind.
+        std::mem::swap(Rc::make_mut(&mut self.frame), frame);
+        let delivered = crate::engine::attempt(|| {
+            self.frame.with_current(|| {
+                for (f, placed) in &due {
+                    crate::engine::call_out(crate::engine::Site::Measured, || {
+                        crate::reactive::untracked(|| f(placed));
+                    });
+                }
+            });
+        });
+        std::mem::swap(Rc::make_mut(&mut self.frame), frame);
         let mut due = due;
         due.clear();
         self.measured_due.with_mut(|d| *d = due);
+        if let Err(failed) = delivered {
+            failed.go_on();
+        }
     }
 }

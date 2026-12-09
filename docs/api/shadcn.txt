@@ -8744,8 +8744,8 @@ pub fn shadcn::Button::on_hover(self, impl core::ops::function::Fn(bool) + 'stat
 pub fn shadcn::Button::on_hover(self, impl core::ops::function::Fn(bool) + 'static) -> Self
 pub fn shadcn::Button::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
 pub fn shadcn::Button::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
-pub fn shadcn::Button::on_measured(self, impl core::ops::function::Fn(&gui::geometry::Bounds) + 'static) -> Self
-pub fn shadcn::Button::on_measured(self, impl core::ops::function::Fn(&gui::geometry::Bounds) + 'static) -> Self
+pub fn shadcn::Button::on_measured(self, impl core::ops::function::Fn(&gui::layout::frame::Placed) + 'static) -> Self
+pub fn shadcn::Button::on_measured(self, impl core::ops::function::Fn(&gui::layout::frame::Placed) + 'static) -> Self
 pub fn shadcn::Button::on_mouse_down(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn shadcn::Button::on_mouse_down(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn shadcn::Button::on_pointer_move(self, impl core::ops::function::Fn(&gui::events::PointerEvent) + 'static) -> Self

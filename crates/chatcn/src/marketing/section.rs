@@ -119,7 +119,7 @@ pub(super) fn section(
     column(0.0)
         .width(pct(100.0))
         .max_width(1200.0)
-        .on_measured(move |bounds| width.set(bounds.width))
+        .on_measured(move |gui::Placed { bounds, .. }| width.set(bounds.width))
         .padding_x(move || if width.get() >= 768.0 { 32.0 } else { 16.0 })
         .padding_y(32.0)
         .aria_label(Some(title.to_owned()))

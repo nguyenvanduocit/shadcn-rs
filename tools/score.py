@@ -82,8 +82,9 @@ EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "ove
 FRAME_EXACT = (
     "placed", "hit_visits", "walk_visits", "insert_walk_visits",
     "offset_writes", "access_sent", "rebases",
+    "prop_writes", "chunks_recorded", "table_walks", "interest_moves", "resolve_visits", "anchored_placed",
 )
-SIZED = ("alloc", "frame_alloc", "bytes")          # deterministic but noisy across code changes: +20% is a WARN
+SIZED = ("alloc", "frame_alloc", "bytes", "resolve_us")  # noisy across code changes: +20% is a WARN
 
 
 def sh(*cmd: str, env: dict | None = None) -> tuple[int, str]:

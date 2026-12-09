@@ -606,7 +606,7 @@ impl IntoElement for PivotTable {
                                 .flex_direction(FlexDirection::Column)
                                 .gap(4.0)
                                 .min_width(92.0)
-                                .on_measured(move |b| bounds.set(*b))
+                                .on_measured(move |gui::Placed { bounds: b, .. }| bounds.set(*b))
                                 .child(text(target.title()).font_weight(600))
                                 .child(each(
                                     move || {

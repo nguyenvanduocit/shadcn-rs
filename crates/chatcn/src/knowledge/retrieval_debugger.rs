@@ -451,7 +451,7 @@ impl IntoElement for RetrievalDebugger {
                         .border(1.0)
                         .border_color(move || c.get().border)
                         .radius(move || c.get().radius.lg)
-                        .on_measured(move |b| {
+                        .on_measured(move |gui::Placed { bounds: b, .. }| {
                             let n = b.width < NARROW;
                             if cx.narrow.get_untracked() != n {
                                 cx.narrow.set(n);
@@ -1127,7 +1127,7 @@ fn board(cx: Cx) -> Div {
                     .max_height(BOARD_MAX)
                     .overflow_y(Overflow::Scroll)
                     .track_scroll(&scroll)
-                    .on_measured(move |b| {
+                    .on_measured(move |gui::Placed { bounds: b, .. }| {
                         if (view_h.get_untracked() - b.height).abs() > 0.5 {
                             view_h.set(b.height);
                         }

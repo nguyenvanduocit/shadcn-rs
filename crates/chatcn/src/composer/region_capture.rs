@@ -502,7 +502,7 @@ fn stage(k: Capture, ratio: f32) -> Div {
         .cursor(Cursor::Pointer)
         .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
         // The frame's box inside the border: what the selection's fractions are of.
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if area.get_untracked() != *b {
                 area.set(*b);
             }

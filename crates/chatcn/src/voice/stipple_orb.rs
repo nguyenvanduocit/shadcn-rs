@@ -107,7 +107,7 @@ pub(super) fn paint_orb(
                 .aria_label(move || label().or_else(|| Some(format!("Voice: {}", state().label()))))
                 .width(move || w().px())
                 .height(move || h().px())
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if bounds.get_untracked() != Some(*b) {
                         bounds.set(Some(*b));
                     }

@@ -308,7 +308,7 @@ pub fn limit_paywall(props: LimitPaywallProps) -> Element {
                     .transition(Properties::OPACITY)
                     .duration_ms(move || if crate::motion::reduced() { 150.0 } else { 400.0 })
                     .ease(crate::motion::EASE_OUT)
-                    .on_measured(move |bounds| {
+                    .on_measured(move |gui::Placed { bounds, .. }| {
                         if size.get_untracked() != *bounds {
                             size.set(*bounds);
                         }

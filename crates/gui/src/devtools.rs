@@ -913,7 +913,7 @@ fn reveal(target: &mut dyn Target, sel: &str) -> Result<String, String> {
             break;
         };
         let Some(n) = frame.node(i) else { break };
-        let b = n.bounds(SIGHT);
+        let b = frame.window_rect(i, n.bounds(SIGHT));
         let visible = |c: &crate::geometry::Bounds| {
             let v = frame.viewport(SIGHT);
             let (x0, y0) = (c.x.max(v.x), c.y.max(v.y));
@@ -923,7 +923,7 @@ fn reveal(target: &mut dyn Target, sel: &str) -> Result<String, String> {
         // The nearest scroll container that does not show all of the node.
         let hidden_in = frame.ancestors(i).skip(1).find(|&a| {
             frame.node(a).is_some_and(|c| {
-                let (x0, y0, x1, y1) = visible(&c.bounds(SIGHT));
+                let (x0, y0, x1, y1) = visible(&frame.window_rect(a, c.bounds(SIGHT)));
                 c.scroll(SIGHT).is_some() && (b.y < y0 || b.bottom() > y1 || b.x < x0 || b.right() > x1)
             })
         });
@@ -931,7 +931,7 @@ fn reveal(target: &mut dyn Target, sel: &str) -> Result<String, String> {
             break;
         };
         let (a, container) = c;
-        let (x0, y0, x1, y1) = visible(&container.bounds(SIGHT));
+        let (x0, y0, x1, y1) = visible(&frame.window_rect(a, container.bounds(SIGHT)));
         let delta = |lo: f32, hi: f32, start: f32, end: f32| {
             if end - start > hi - lo || start < lo {
                 start - lo - MARGIN
@@ -968,9 +968,9 @@ fn point_of(target: &dyn Target, sel: &str) -> Result<Aim, String> {
             let n = frame.node(i).ok_or("the node is gone")?;
             // The part of the box its clip shows: a node scrolled out of view
             // cannot be pointed at.
-            let b = n.bounds(SIGHT);
+            let b = frame.window_rect(i, n.bounds(SIGHT));
             let (mut x0, mut y0, mut x1, mut y1) = (b.x, b.y, b.right(), b.bottom());
-            if let Some(c) = n.clip(SIGHT) {
+            if let Some(c) = frame.window_clip(n) {
                 (x0, y0, x1, y1) = (x0.max(c.x), y0.max(c.y), x1.min(c.right()), y1.min(c.bottom()));
             }
             let v = frame.viewport(SIGHT);
@@ -1230,7 +1230,7 @@ fn tree(frame: &Frame, root: Option<usize>, max_depth: Option<usize>) -> String 
             "  ".repeat(depth),
             frame.path_of(i),
             inspect::describe(n),
-            n.bounds(SIGHT),
+            frame.window_rect(i, n.bounds(SIGHT)),
             behaviour(frame, i)
         ));
     }
@@ -1255,7 +1255,7 @@ fn components(frame: &Frame, root: Option<usize>) -> String {
             "{}#{name}  @{}  {}  {}\n",
             "  ".repeat(depth),
             frame.path_of(i),
-            n.bounds(SIGHT),
+            frame.window_rect(i, n.bounds(SIGHT)),
             behaviour(frame, i)
         ));
     }
@@ -1271,10 +1271,10 @@ fn node_detail(frame: &Frame, i: usize) -> String {
     out.push_str(&format!("@{}  {}\n", frame.path_of(i), inspect::describe(n)));
     out.push_str(&format!(
         "  box        {}  content {}\n",
-        n.bounds(SIGHT),
-        n.content_box(SIGHT)
+        frame.window_rect(i, n.bounds(SIGHT)),
+        frame.window_rect(i, n.content_box(SIGHT))
     ));
-    if let Some(c) = n.clip(SIGHT) {
+    if let Some(c) = frame.window_clip(n) {
         out.push_str(&format!("  clip       {c}\n"));
     }
     let l = &n.look;
@@ -1417,7 +1417,7 @@ fn find(frame: &Frame, needle: &str) -> String {
             "@{}  {}  {}  {}{via}\n",
             frame.path_of(i),
             inspect::describe(n),
-            n.bounds(SIGHT),
+            frame.window_rect(i, n.bounds(SIGHT)),
             behaviour(frame, i)
         ));
     }

@@ -390,7 +390,7 @@ pub fn hero_voice(props: HeroVoiceProps) -> Element {
             ));
         }
         let mut stage = frame()
-            .on_measured(move |bounds| viewport.update(bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| viewport.update(bounds))
             .align_items(Align::Center)
             .child(
                 button(

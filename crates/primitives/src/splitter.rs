@@ -1587,7 +1587,7 @@ impl Splitter {
                     self.coarse.set(coarse);
                 }
             })
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if self.state.is_alive() {
                     self.state.with_untracked(|s| s.bounds.set(Some(*b)));
                 }
@@ -1849,7 +1849,7 @@ impl Splitter {
             .item_bound(d, focus, move || {
                 Item::new(index, focus).availability(availability.get())
             })
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 self.state.with_untracked(|s| {
                     s.handle_boxes.with_mut(|h| h.insert(index, *b));
                 });

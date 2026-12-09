@@ -519,7 +519,7 @@ impl IntoElement for LauncherWidget {
             placement.host(
                 div()
                     .named("launcher-widget")
-                    .on_measured(move |b| {
+                    .on_measured(move |gui::Placed { bounds: b, .. }| {
                         let now = b.width < LAUNCHER_SHEET_BELOW;
                         if narrow.get_untracked() != now {
                             narrow.set(now);

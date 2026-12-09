@@ -295,7 +295,7 @@ pub fn score_delta_tile<M>(props: impl IntoValue<ScoreDeltaTileProps, M>) -> Ele
                         .position(Position::Relative)
                         .width(pct(100.0))
                         .height(28.0)
-                        .on_measured(move |b| {
+                        .on_measured(move |gui::Placed { bounds: b, .. }| {
                             let (w, h) = size.get_untracked();
                             if (w - b.width).abs() > 0.5 || (h - b.height).abs() > 0.5 {
                                 size.set((b.width, b.height));

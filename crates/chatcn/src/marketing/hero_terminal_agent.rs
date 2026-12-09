@@ -327,7 +327,7 @@ pub fn hero_terminal_agent(props: HeroTerminalAgentProps) -> Element {
         stage = stage
             .child(
                 frame()
-                    .on_measured(move |bounds| visibility.update(bounds))
+                    .on_measured(move |gui::Placed { bounds, .. }| visibility.update(bounds))
                     .child(text(p.window_title))
                     .child(log),
             )

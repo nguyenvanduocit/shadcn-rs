@@ -1804,7 +1804,9 @@ fn dedup_an_on_measured_write_leaves_an_each_under_a_show_growing() {
                 div()
                     // A new value on every measure, as a width that drifts by
                     // a fraction would be: the condition stays true.
-                    .on_measured(move |b| width.set(b.width + width.get_untracked().fract() + 0.25))
+                    .on_measured(move |crate::Placed { bounds: b, .. }| {
+                        width.set(b.width + width.get_untracked().fract() + 0.25)
+                    })
                     .child(show(
                         move || wide.get(),
                         move || {

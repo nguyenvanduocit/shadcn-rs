@@ -115,8 +115,9 @@ pub(crate) fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem
         cull: None,
         snap: true,
     };
-    for n in overlay.frame.walk() {
-        stroke(&mut target, n.bounds(SIGHT), 1.0, Color::hex(OUTLINE).opacity(0.3));
+    for (i, n) in overlay.frame.entries() {
+        let bounds = overlay.frame.window_rect(i, n.bounds(SIGHT));
+        stroke(&mut target, bounds, 1.0, Color::hex(OUTLINE).opacity(0.3));
     }
     for c in overlay.diff.changes.iter() {
         let color = Color::hex(change_color(&c.change));
@@ -133,13 +134,17 @@ pub(crate) fn record_overlay(size: (u32, u32), scale: f32, text: &mut TextSystem
         }
     }
     if let Some(n) = overlay.hovered {
-        stroke(&mut target, n.bounds(SIGHT), 2.0, Color::hex(HOVER));
-        let label = format!("{}  {}  {}", n.id, describe(n), n.bounds(SIGHT));
+        let bounds = overlay
+            .frame
+            .index_of(n.id)
+            .map_or(n.bounds(SIGHT), |i| overlay.frame.window_rect(i, n.bounds(SIGHT)));
+        stroke(&mut target, bounds, 2.0, Color::hex(HOVER));
+        let label = format!("{}  {}  {bounds}", n.id, describe(n));
         chip(
             &mut target,
             text,
             &label,
-            (n.bounds(SIGHT).x, n.bounds(SIGHT).bottom() + 4.0),
+            (bounds.x, bounds.bottom() + 4.0),
             viewport,
             None,
         );

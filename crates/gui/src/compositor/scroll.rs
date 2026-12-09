@@ -702,10 +702,7 @@ impl Scrolls {
     /// base and what it owes, within its range.
     #[cfg(test)]
     pub(super) fn offset(&self, node: &ScrollNode, index: u32) -> (f32, f32) {
-        motion::px2(super::scroll_within_built(
-            self.sampled_target(node, index),
-            node.built_y,
-        ))
+        motion::px2(node.drawn_pos(self.sampled_target(node, index)))
     }
 
     pub(super) fn sampled_target(&self, node: &ScrollNode, index: u32) -> Exact {
@@ -1290,9 +1287,13 @@ impl Scrolls {
                 .curve
                 .start
                 .is_some_and(|start| at.saturating_sub(start) >= g.curve.duration);
-            g.presented = Some((at, pos));
+            let drawn = node.drawn_pos(pos);
+            g.presented = Some((at, drawn));
             self.set_glide_pos(node, pos);
-            self.wake |= done;
+            // Wheels and flings already wake the UI when they add motion.
+            // A glide normally waits for its end, but needs a new recording
+            // as soon as an intermediate frame holds at the recorded edge.
+            self.wake |= done || drawn != pos;
             if done {
                 self.finished_glides.insert(id, (at, g.generation));
             }

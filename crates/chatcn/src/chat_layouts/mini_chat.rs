@@ -618,7 +618,7 @@ impl IntoElement for MiniChat {
             placement.host(
                 div()
                     .named("mini-chat-host")
-                    .on_measured(move |b| {
+                    .on_measured(move |gui::Placed { bounds: b, .. }| {
                         if outer.get_untracked() != (b.width, b.height) {
                             outer.set((b.width, b.height));
                         }

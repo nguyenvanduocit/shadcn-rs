@@ -3669,7 +3669,8 @@ mod tests {
             .filter_map(|n| match &n.content {
                 Content::Text { content, .. } => {
                     let row = content.strip_prefix("row ")?.parse().ok()?;
-                    Some((row, n.bounds(OUTSIDE).y, n.bounds(OUTSIDE).y + n.bounds(OUTSIDE).height))
+                    let bounds = crate::testing::window_bounds(s.last(), n);
+                    Some((row, bounds.y, bounds.bottom()))
                 }
                 _ => None,
             })

@@ -162,7 +162,7 @@ pub fn fullscreen_widget(props: FullscreenWidgetProps) -> Element {
             .position(Position::Relative)
             .width(pct(100.0))
             .height(pct(100.0))
-            .on_measured(move |bounds| origin.set(*bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| origin.set(*bounds))
             .child(frame)
     })
     .into_element()

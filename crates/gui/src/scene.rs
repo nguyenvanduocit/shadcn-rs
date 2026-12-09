@@ -96,9 +96,9 @@ impl Scene {
         push_id(
             &mut self.properties.transforms,
             TransformNode {
-                parent: 0,
                 offset,
                 matrix,
+                ..TransformNode::default()
             },
         )
     }
@@ -248,6 +248,7 @@ impl Properties {
         static ROOT: TransformNode = TransformNode {
             parent: 0,
             offset: (0.0, 0.0),
+            scroll: (0.0, 0.0),
             matrix: None,
         };
         usize::try_from(id)
@@ -399,6 +400,35 @@ impl Properties {
     }
 }
 
+/// Sum snapped translations as device pixels, then convert the sum once.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScrollSum(f64, f64);
+
+impl ScrollSum {
+    pub(crate) fn then(self, offset: (f32, f32), scale: f32) -> Self {
+        let pixel = |v: f32| {
+            if scale.is_finite() && scale > 0.0 {
+                (f64::from(v) * f64::from(scale)).round()
+            } else {
+                f64::from(v)
+            }
+        };
+        Self(self.0 + pixel(offset.0), self.1 + pixel(offset.1))
+    }
+
+    pub(crate) fn logical(self, scale: f32) -> (f32, f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            f64::from(scale)
+        } else {
+            1.0
+        };
+        (
+            crate::convert::f64_to_f32(self.0 / scale),
+            crate::convert::f64_to_f32(self.1 / scale),
+        )
+    }
+}
+
 /// One step of what a chunk depends on ([`Properties::depends`]): a node
 /// of a chain as what it does, or the end of a chain.
 #[derive(Clone, Debug, PartialEq)]
@@ -437,15 +467,17 @@ impl Groups {
 gui_api! {
     internal
     /// A transform node: what takes a paint space to its parent's, and so to
-    /// the window. Scroll offsets and moving translations are `offset`s (the
-    /// whole of it from the space to the window, not from the parent); a scale
+    /// the window. Commits carry layout offsets and local scroll translations.
+    /// The compositor resolves those translations before drawing. A scale
     /// or a turn is `matrix`, applied about its origin after the offset.
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct TransformNode {
         /// Index of the transform applied outside this node.
         pub parent: u32,
-        /// Logical pixels from the space to the window, before any matrix.
+        /// Logical pixels from the space to layout, or to the window after resolve.
         pub offset: (f32, f32),
+        /// Device-snapped local translation of a scroller's content.
+        pub scroll: (f32, f32),
         /// Optional scaling and rotation about the group's pivot.
         pub matrix: Option<GroupTransform>,
     }

@@ -190,7 +190,7 @@ pub fn sticky_device_story(props: StickyDeviceStoryProps) -> Element {
         );
         let root = column(24.0)
             .flex_direction(FlexDirection::Row)
-            .on_measured(move |bounds| width.set(bounds.width))
+            .on_measured(move |gui::Placed { bounds, .. }| width.set(bounds.width))
             .named("sticky-device-story");
         if p.side == StickyDeviceSide::Start {
             root.child(screen).child(list_view)

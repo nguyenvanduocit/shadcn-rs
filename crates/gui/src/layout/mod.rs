@@ -64,7 +64,7 @@ pub(crate) use frame::SpanTarget;
 pub(crate) use frame::check_without_walk_count;
 #[cfg(test)]
 pub(crate) use frame::walk_visits;
-pub use frame::{Behaviour, Content, Frame, FrameNode, Moving, Scroll};
+pub use frame::{Behaviour, Content, Frame, FrameNode, Moving, Placed, Scroll};
 #[cfg(any(test, feature = "testing"))]
 pub use frame::{Layer, Look};
 #[cfg(not(any(test, feature = "testing")))]
@@ -96,7 +96,7 @@ use crate::style::{ContentStyle, Display, Edges, Effects, Overflow, Position, Re
 use crate::text::{InlineSlot, Run, TextSystem};
 
 use binding::{DrawBinding, StyleBinding, TextBinding, Tracker};
-use place::Placed;
+use place::ChildPlacement;
 
 /// A node of the retained tree.
 #[cfg(any(test, feature = "testing"))]
@@ -341,7 +341,7 @@ struct Extra {
     /// The run of its own layout algorithm it was last placed after.
     ran: u64,
     /// What it passed its children when last placed.
-    kids: Option<Placed>,
+    kids: Option<ChildPlacement>,
     /// Its own last resolve gave `display: none`: it is retained among its
     /// parent's offstage children (or held so as a root), takes no space,
     /// is not placed, and what is marked below it waits until it is shown
@@ -724,6 +724,10 @@ pub struct Visits {
     pub rebuilt: u64,
     /// Virtual rows whose resolved semantic item roles were checked.
     pub row_role_checks: u64,
+    #[cfg(test)]
+    pub(crate) interest_moves: u64,
+    #[cfg(test)]
+    pub(crate) anchored_placed: u64,
 }
 
 impl std::fmt::Display for Visits {
@@ -745,6 +749,11 @@ impl Visits {
         self.placed = self.placed.saturating_add(o.placed);
         self.rebuilt = self.rebuilt.saturating_add(o.rebuilt);
         self.row_role_checks = self.row_role_checks.saturating_add(o.row_role_checks);
+        #[cfg(test)]
+        {
+            self.interest_moves = self.interest_moves.saturating_add(o.interest_moves);
+            self.anchored_placed = self.anchored_placed.saturating_add(o.anchored_placed);
+        }
     }
 }
 
@@ -805,7 +814,7 @@ pub struct LayoutTree {
     /// so a pass allocates nothing for it.
     root_path: NodePath,
     /// The frame as laid out, kept and written in place (ADR-0013).
-    frame: Frame,
+    frame: Rc<Frame>,
     /// What signal writes marked since the last pass.
     marks: Marks,
     /// Runs a phase of a node that has no tracker yet. Declared after
@@ -883,7 +892,7 @@ pub struct LayoutTree {
     joining: Vec<u32>,
     /// The measure hooks ([`crate::Div::on_measured`]) of the nodes placed
     /// since the lists were last filled, with their boxes: run after them.
-    measured_due: crate::engine::WorldRefCell<Vec<(Handler<Bounds>, Bounds)>>,
+    measured_due: crate::engine::WorldRefCell<Vec<(Handler<Placed>, Placed)>>,
     /// What placing text fields says of their scroll state, for the input
     /// state to take ([`LayoutTree::swap_fields`]).
     fields: crate::engine::WorldRefCell<Vec<FieldSettled>>,
@@ -1090,7 +1099,7 @@ impl LayoutTree {
             focused: None,
             focused_slots: Vec::new(),
             root_path: NodePath::new([PathSeg::Index(0)].into()),
-            frame: Frame::default(),
+            frame: Rc::default(),
             marks: Rc::new(crate::engine::WorldRefCell::new(
                 "a layout tree's marks (`LayoutTree::marks`)",
                 Vec::new(),
@@ -1187,6 +1196,10 @@ impl LayoutTree {
         &self.frame
     }
 
+    pub(crate) fn frame_for_callbacks(&self) -> &Rc<Frame> {
+        &self.frame
+    }
+
     /// Compare the observable registrations of bound regions. Callback code
     /// is opaque and invoking it during a cold frame would run user effects.
     #[cfg(debug_assertions)]
@@ -1215,7 +1228,7 @@ impl LayoutTree {
     /// The frame as last laid out, for a test to make stale.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn frame_mut(&mut self) -> &mut Frame {
-        &mut self.frame
+        Rc::make_mut(&mut self.frame)
     }
 
     /// The focus handles it finds nodes by.
@@ -1317,7 +1330,7 @@ impl LayoutTree {
     }
 
     pub(crate) fn take_slot_report(&mut self, into: &mut Vec<SlotChange>) {
-        if !self.frame.slot_changes.take_report(into) {
+        if !Rc::make_mut(&mut self.frame).slot_changes.take_report(into) {
             into.extend(
                 self.frame
                     .entries()
@@ -1340,9 +1353,9 @@ impl LayoutTree {
     /// The frame, taken: the next pass builds it anew.
     pub fn take_frame(&mut self) -> Frame {
         self.structure = true;
-        let frame = std::mem::take(&mut self.frame);
-        self.frame = frame.next_publication();
-        frame
+        let slot = Rc::make_mut(&mut self.frame);
+        let frame = slot.next_publication();
+        std::mem::replace(slot, frame)
     }
 
     /// Nodes the tree holds.
@@ -1858,7 +1871,7 @@ pub(crate) fn layout_carrying(
         // frames is the referee's ([`referee`]). Hidden nodes are in
         // neither frame.
         let live = w.frame();
-        tree.frame.reserve_cold(live.len());
+        Rc::make_mut(&mut tree.frame).reserve_cold(live.len());
         for (i, n) in live.entries() {
             tree.carried_ids
                 .entry(live.path_of(i))
@@ -1870,7 +1883,7 @@ pub(crate) fn layout_carrying(
         tree.held = w.held_values();
     }
     tree.layout(root, width, height, state, motion, text);
-    std::mem::take(&mut tree.frame)
+    std::mem::take(Rc::make_mut(&mut tree.frame))
 }
 
 /// The wrap width a text node is drawn with, given its area.

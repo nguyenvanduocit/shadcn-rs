@@ -335,7 +335,7 @@ pub fn agent_heartbeat_trace<M>(props: impl IntoValue<AgentHeartbeatTraceProps, 
             .flex_grow(1.0)
             .min_width(64.0)
             .overflow(Overflow::Hidden)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if (b.width - width.get_untracked()).abs() > 0.5 {
                     width.set(b.width);
                 }

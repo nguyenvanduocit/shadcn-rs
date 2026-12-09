@@ -70,9 +70,11 @@ fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
         start: (0, 0),
         end: y(max),
         built_y: None,
+        recorded: None,
         rtl: false,
         generation: 0,
         thumb: None,
+        thumb_color: crate::Color::TRANSPARENT,
         parent: None,
         wheel: false,
         wheel_above: false,
@@ -278,8 +280,7 @@ fn a_range_change_re_clamps_what_is_owed_in_order() {
 fn a_move_reaches_every_transform_under_it() {
     let t = |parent: u32| TransformNode {
         parent,
-        offset: (0.0, 0.0),
-        matrix: None,
+        ..TransformNode::default()
     };
     let props = Properties {
         transforms: vec![t(0), t(0), t(1), t(2), t(0)],
@@ -5056,6 +5057,36 @@ fn a_compositor_rebuilt_after_a_panic_still_tells_a_jump() {
     nodes[0].generation = 1;
     s.committed(&table(&nodes), 0, 0);
     assert_eq!(s.offset(&nodes[0], 0), (0.0, 200.0), "the fling stopped at the jump");
+}
+
+#[test]
+fn scroll_space_round_two_glide_requests_recording_before_its_endpoint() {
+    let mut s = Scrolls::default();
+    let request = GlideRequest {
+        instance: 1,
+        generation: 1,
+        to: y(600.0),
+    };
+    let mut n = node(1, 0.0, 800.0);
+    n.recorded = Some(motion::Range {
+        start: y(0.0),
+        end: y(4.0),
+    });
+    let starts = s.prepare_glides(&table(std::slice::from_ref(&n)), &[request], None, 0);
+    n.generation = 1;
+    let tables = table(std::slice::from_ref(&n));
+    s.committed(&tables, 0, 0);
+    s.commit_glides(&tables, starts, false);
+    s.tick(&tables, 10_000_000_u64);
+    s.present_glides(&tables, None);
+    s.tick(&tables, 90_000_000_u64);
+    assert!(!s.pending(), "an unpresented sample cannot request a main frame");
+    s.present_glides(&tables, None);
+    assert!(s.gliding());
+    assert_eq!(s.offset(&n, 0), (0.0, 4.0));
+    assert!(s.pending(), "a frame held at the band edge needs fresh recordings");
+    let moved = take(&mut s);
+    assert!(moved.first().is_some_and(|delta| delta.delta.1 > y(4.0).1));
 }
 
 #[test]

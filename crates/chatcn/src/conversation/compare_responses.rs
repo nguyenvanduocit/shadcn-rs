@@ -788,7 +788,7 @@ impl IntoElement for CompareResponses {
                 .aria_label(labels.question.clone())
                 .width(pct(100.0))
                 .min_width(0.0)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (width.get_untracked() - b.width).abs() > 0.5 {
                         width.set(b.width);
                     }

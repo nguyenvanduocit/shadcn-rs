@@ -256,7 +256,7 @@ pub fn hero_live_chat(props: HeroLiveChatProps) -> Element {
         }
         let stage = frame()
             .named("hero-live-chat")
-            .on_measured(move |bounds| viewport.update(bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| viewport.update(bounds))
             .child(column(0.0).height(p.height).child(thread))
             .child(input)
             .child(toolbar)

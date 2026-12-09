@@ -1179,6 +1179,7 @@ mod tests {
         props.transforms.push(crate::scene::TransformNode {
             parent: 0,
             offset: (0.0, 0.0),
+            scroll: (0.0, 0.0),
             matrix: Some(crate::scene::GroupTransform {
                 origin: (-0.001, 0.0),
                 scale: (2.0, 2.0),
@@ -1231,6 +1232,7 @@ mod tests {
         props.transforms.push(crate::scene::TransformNode {
             parent: 0,
             offset: (0.0, 0.0),
+            scroll: (0.0, 0.0),
             matrix: Some(crate::scene::GroupTransform {
                 origin: (600.0, 600.0),
                 scale: (1.0, 1.0),

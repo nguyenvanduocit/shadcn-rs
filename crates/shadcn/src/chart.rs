@@ -372,7 +372,7 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                 .left(0.0)
                 .top(0.0)
                 .size(pct(100.0))
-                .on_measured(move |bounds| slot.set((bounds.width, bounds.height)))
+                .on_measured(move |gui::Placed { bounds, .. }| slot.set((bounds.width, bounds.height)))
                 .child(layers)
         }))
 }

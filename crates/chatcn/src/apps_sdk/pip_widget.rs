@@ -272,7 +272,7 @@ pub fn pip_widget(props: PipWidgetProps) -> Element {
             .position(Position::Relative)
             .width(pct(100.0))
             .height(pct(100.0))
-            .on_measured(move |bounds| origin.set(*bounds))
+            .on_measured(move |gui::Placed { bounds, .. }| origin.set(*bounds))
             .child(surface)
     })
     .into_element()

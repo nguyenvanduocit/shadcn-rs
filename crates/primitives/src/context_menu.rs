@@ -35,7 +35,7 @@
 use gui::engine::WorldCell;
 use std::time::Duration;
 
-use gui::{Bounds, DismissReason, Div, KeyEvent, NamedKey, PointerButton, Positioning, Side, SideAlign, Signal};
+use gui::{DismissReason, Div, KeyEvent, NamedKey, Placed, PointerButton, Positioning, Side, SideAlign, Signal};
 
 use crate::availability::Availability;
 use crate::menu::{Menu, MenuOptions, OpenFocus, OpenModel};
@@ -57,7 +57,7 @@ pub struct ContextMenu {
 /// The world's that made the menu: a check writes none of a live one's.
 #[derive(Clone, Default)]
 struct AreaState {
-    area: WorldCell<Option<Bounds>>,
+    area: WorldCell<Option<Placed>>,
     by_pointer: WorldCell<bool>,
     /// How long a touch or pen is held to open it.
     delay: WorldCell<Option<Duration>>,
@@ -107,7 +107,7 @@ impl ContextMenu {
         let DismissReason::PointerOutside(p) = reason else {
             return false;
         };
-        let area = self.state.with_untracked(|s| s.area.get());
+        let area = self.state.with_untracked(|s| s.area.get()).and_then(Placed::to_window);
         let inside = area.is_some_and(|b| p.x >= b.x && p.x <= b.right() && p.y >= b.y && p.y <= b.bottom());
         if inside && p.button == PointerButton::Secondary {
             self.at.set(Some((p.x, p.y)));
@@ -123,6 +123,16 @@ impl ContextMenu {
             self.state.with_untracked(|s| s.by_pointer.set(true));
             self.menu.open(OpenFocus::by_modality());
         }
+    }
+
+    fn open_from_area(self, x: f32, y: f32) {
+        let placement = self.state.with_untracked(|s| s.area.get());
+        let (x, y) = placement
+            .and_then(|placed| Some((placed.bounds, placed.to_window()?)))
+            .map_or((x, y), |(laid, window)| {
+                (x + (window.x - laid.x), y + (window.y - laid.y))
+            });
+        self.open_at(x, y);
     }
 
     /// Where the content goes (tracked): at the point the pointer opened it,
@@ -171,8 +181,8 @@ impl ContextMenu {
                 state.with_untracked(|s| s.area.set(Some(*b)));
             }
         })
-        .on_secondary_click(move |ev| self.open_at(ev.x, ev.y))
-        .on_long_press(move |ev| self.open_at(ev.x, ev.y))
+        .on_secondary_click(move |ev| self.open_from_area(ev.x, ev.y))
+        .on_long_press(move |ev| self.open_from_area(ev.x, ev.y))
         .on_key_down(move |ev| self.key(ev))
     }
 }

@@ -548,7 +548,7 @@ impl Pipeline {
     /// One turn (`Self::turn`).
     pub fn act(&mut self, cause: impl Into<String>, f: impl FnOnce()) {
         self.causes.push(cause.into());
-        self.turn(|_| f());
+        self.turn(|p| p.tree.frame_for_callbacks().with_current(f));
     }
 
     /// What `f` reads in this window: its focus, size, visibility and the
@@ -559,7 +559,7 @@ impl Pipeline {
     /// once the window closed (a debug build panics then, as
     /// [`Self::act`] does).
     pub fn read<R>(&mut self, f: impl FnOnce() -> R) -> Option<R> {
-        self.turn(|_| crate::untracked(f))
+        self.turn(|p| p.tree.frame_for_callbacks().with_current(|| crate::untracked(f)))
     }
 
     /// The window gains (`true`) or loses the keyboard focus: what reads
@@ -817,7 +817,7 @@ impl Pipeline {
                 {
                     return Arc::clone(first);
                 }
-                let first = Arc::new(Presented::of(self.painter.scene(), self.commits));
+                let first = Arc::new(Presented::of_layout(self.painter.scene(), self.commits));
                 self.first = Some((self.commits, Arc::clone(&first)));
                 first
             }
@@ -852,7 +852,10 @@ impl Pipeline {
         self.checked = Some(key);
         let on = self.on_screen(shown);
         self.input_state.show(Some(on));
-        let redraw = self.input_state.rehover(self.tree.frame(), &mut self.text).redraw;
+        let frame = self.tree.frame_for_callbacks();
+        let redraw = frame
+            .with_current(|| self.input_state.rehover(frame, &mut self.text))
+            .redraw;
         self.dirty |= redraw;
         redraw
     }
@@ -860,28 +863,29 @@ impl Pipeline {
     /// Route `input` to the last frame's nodes where the screen is known
     /// to show them.
     fn route(&mut self, input: Input) -> Outcome {
-        if let Some(outcome) = self.input_state.cancel_held_scroll(self.tree.frame(), &input) {
+        let frame = self.tree.frame_for_callbacks();
+        if let Some(outcome) = frame.with_current(|| self.input_state.cancel_held_scroll(frame, &input)) {
             self.dirty = true;
             return outcome;
         }
         self.refresh();
-        let (f, t) = (self.tree.frame(), &mut self.text);
+        let (f, t) = (self.tree.frame_for_callbacks(), &mut self.text);
         let mut out = match input {
-            Input::PointerMoved { x, y } => self.input_state.pointer_moved(f, t, x, y),
-            Input::PointerLeft => self.input_state.pointer_left(f),
+            Input::PointerMoved { x, y } => f.with_current(|| self.input_state.pointer_moved(f, t, x, y)),
+            Input::PointerLeft => f.with_current(|| self.input_state.pointer_left(f)),
             Input::Blur => self.route_blur(),
-            Input::MouseDown { x, y } => self.input_state.mouse_down(f, t, x, y),
-            Input::MouseUp { x, y } => self.input_state.mouse_up(f, x, y),
-            Input::ButtonDown { x, y, button } => self.input_state.button_down(f, x, y, button),
+            Input::MouseDown { x, y } => f.with_current(|| self.input_state.mouse_down(f, t, x, y)),
+            Input::MouseUp { x, y } => f.with_current(|| self.input_state.mouse_up(f, x, y)),
+            Input::ButtonDown { x, y, button } => f.with_current(|| self.input_state.button_down(f, x, y, button)),
             Input::Wheel { dx, dy } => {
                 // A scroll moves every box under it: the next input (the
                 // next wheel step included) reaches them where they are now.
-                let out = self.input_state.wheel(f, dx, dy);
+                let out = f.with_current(|| self.input_state.wheel(f, dx, dy));
                 self.stale |= out.redraw;
                 out
             }
             Input::WheelAt { step, dx, dy, target } => {
-                let out = self.input_state.wheel_at(f, step, (dx, dy), target);
+                let out = f.with_current(|| self.input_state.wheel_at(f, step, (dx, dy), target));
                 self.stale |= out.redraw;
                 out
             }
@@ -893,9 +897,9 @@ impl Pipeline {
                     Outcome::default()
                 }
             }
-            Input::Touch(ev) => self.input_state.touch(f, t, &ev),
-            Input::Ime(ev) => self.input_state.ime(f, &ev),
-            Input::Act(request) => self.input_state.act(f, t, &request),
+            Input::Touch(ev) => f.with_current(|| self.input_state.touch(f, t, &ev)),
+            Input::Ime(ev) => f.with_current(|| self.input_state.ime(f, &ev)),
+            Input::Act(request) => f.with_current(|| self.input_state.act(f, t, &request)),
             Input::Modifiers(m) => {
                 self.input_state.set_modifiers(m);
                 Outcome::default()
@@ -903,7 +907,8 @@ impl Pipeline {
         };
         while let Some(action) = out.label_click.take() {
             out.redraw |= self.refresh();
-            let step = self.input_state.advance_label(self.tree.frame(), action);
+            let frame = self.tree.frame_for_callbacks();
+            let step = frame.with_current(|| self.input_state.advance_label(frame, action));
             out.redraw |= step.redraw;
             out.label_click = step.label_click;
             if let Some(cause) = step.handled_by
@@ -923,14 +928,14 @@ impl Pipeline {
     }
 
     fn route_key(&mut self, ev: &KeyEvent) -> Outcome {
-        let target = match self.input_state.begin_key(self.tree.frame(), ev) {
+        let frame = self.tree.frame_for_callbacks();
+        let target = match frame.with_current(|| self.input_state.begin_key(frame, ev)) {
             Ok(target) => target,
             Err(handled) => return handled,
         };
         let refreshed = target.handler_ran && self.refresh();
-        let mut out = self
-            .input_state
-            .finish_key(self.tree.frame(), &mut self.text, ev, target);
+        let frame = self.tree.frame_for_callbacks();
+        let mut out = frame.with_current(|| self.input_state.finish_key(frame, &mut self.text, ev, target));
         out.redraw |= refreshed;
         out
     }
@@ -942,7 +947,8 @@ impl Pipeline {
         for key in held {
             out = out.merge(self.route_key_up(key, modifiers));
         }
-        out.merge(self.input_state.blur(self.tree.frame()))
+        let frame = self.tree.frame_for_callbacks();
+        out.merge(frame.with_current(|| self.input_state.blur(frame)))
     }
 
     fn route_key_up(&mut self, key: Key, modifiers: Modifiers) -> Outcome {
@@ -966,8 +972,9 @@ impl Pipeline {
         let mut out = Outcome::default();
         let mut remaining = path.as_mut_slice();
         while let Some(((at, _), rest)) = remaining.split_first_mut() {
+            let frame = self.tree.frame_for_callbacks();
             if let Some(i) = *at
-                && let Some(step) = self.input_state.key_up_at(self.tree.frame(), ev, i)
+                && let Some(step) = frame.with_current(|| self.input_state.key_up_at(frame, ev, i))
             {
                 out = out.merge(step);
                 if self.refresh() {
@@ -1075,10 +1082,13 @@ impl Pipeline {
             // (ADR-0024); settling takes in where focus is now.
             // A leaving row the pass found offstage ends its exit (D046 §4):
             // torn down in the next pass, so in this frame.
-            let hooks = after_layout(self.tree.frame())
-                | crate::component::run_post()
-                | self.input_state.settle(&self.tree)
-                | crate::component::end_hidden_exits();
+            let frame = self.tree.frame_for_callbacks();
+            let hooks = frame.with_current(|| {
+                after_layout(frame)
+                    | crate::component::run_post()
+                    | self.input_state.settle(&self.tree)
+                    | crate::component::end_hidden_exits()
+            });
             let busy = hooks | again | moved | crate::component::take_due();
             // The frame's last pass: focus left on a node it does not show
             // goes, and what shows focus is laid out once more.
@@ -1138,8 +1148,10 @@ impl Pipeline {
         // also release their captures.
         let froze = crate::component::exits_froze();
         if !leaving.is_empty() || froze {
-            self.input_state.release_owned(self.tree.frame(), &|o| {
-                leaving.holds(o) || (froze && reactive::is_frozen(o))
+            let frame = self.tree.frame_for_callbacks();
+            frame.with_current(|| {
+                self.input_state
+                    .release_owned(frame, &|o| leaving.holds(o) || (froze && reactive::is_frozen(o)));
             });
         }
         leaving.freeze();
@@ -3063,11 +3075,11 @@ impl Scenario {
         let cold = self.pipeline.motion_capture.take();
         settled.map_err(|e| e.to_string())?;
         let shown = self.headless.gpu.read_canvas().ok_or("missing UI canvas")?;
-        let scene = self.pipeline.painter.scene();
+        let scene = crate::compositor::resolve_layout_scene(self.pipeline.painter.scene());
         let ui = self
             .headless
             .gpu
-            .capture(scene, None, self.headless.compositor.glyphs())
+            .capture(&scene, None, self.headless.compositor.glyphs())
             .ok_or("UI capture")?;
         let resting = self.pipeline.motion.settles_at().is_none()
             && scene.compositing.moving.is_empty()
@@ -3087,7 +3099,11 @@ impl Scenario {
             .map(|s| {
                 self.headless
                     .gpu
-                    .capture(s, None, self.headless.compositor.glyphs())
+                    .capture(
+                        &crate::compositor::resolve_layout_scene(s),
+                        None,
+                        self.headless.compositor.glyphs(),
+                    )
                     .ok_or("cold capture")
             })
             .transpose()?;
@@ -3481,7 +3497,11 @@ impl Scenario {
         let frame = self.pipeline.frame();
         frame
             .span_bounds(text)
-            .or_else(|| inspect::find_text_in(frame.walk(), text).map(|r| r.bounds(inspect::OUTSIDE)))
+            .or_else(|| {
+                let node = inspect::find_text_in(frame.walk(), text)?;
+                let i = frame.index_of(node.id)?;
+                Some(frame.window_rect(i, node.bounds(inspect::OUTSIDE)))
+            })
             .map(|b| (b.x + b.width / 2.0, b.y + b.height / 2.0))
             .ok_or_else(|| ScenarioError::TextNotFound(text.to_owned()))
     }

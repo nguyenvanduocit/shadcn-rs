@@ -15,6 +15,13 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
+/// The node's border box with the frame's committed scroll translations.
+#[must_use]
+pub fn window_bounds(frame: &crate::layout::Frame, node: &crate::layout::FrameNode) -> crate::Bounds {
+    let bounds = node.bounds(crate::inspect::OUTSIDE);
+    frame.index_of(node.id).map_or(bounds, |i| frame.window_rect(i, bounds))
+}
+
 use crate::clock;
 use crate::color::Color;
 use crate::element::{Element, IntoElement, div, text};

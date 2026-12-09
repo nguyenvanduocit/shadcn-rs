@@ -91,7 +91,7 @@ fn spot(s: &Scenario, name: &str, nth: usize) -> (f32, f32) {
         .walk()
         .filter(|n| n.name == Some(name) && !n.look.invisible)
         .nth(nth)
-        .map(|n| n.bounds(gui::inspect::OUTSIDE))
+        .map(|n| gui::testing::window_bounds(s.last(), n))
         .expect("the node on screen");
     (b.x + b.width / 2.0, b.y + b.height / 2.0)
 }
@@ -102,7 +102,7 @@ fn scrolled(s: &Scenario) -> f32 {
         s.last()
             .walk()
             .find(|n| n.name == Some(name))
-            .map(|n| n.bounds(gui::inspect::OUTSIDE).y)
+            .map(|n| gui::testing::window_bounds(s.last(), n).y)
             .expect("the node")
     };
     top("viewport") - top("option")

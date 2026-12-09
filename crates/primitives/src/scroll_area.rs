@@ -844,7 +844,7 @@ impl ScrollArea {
                 .right(move || Length::Px(if self.rtl() { 0.0 } else { corner(true) })),
         };
         let d = d
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 let (along, across) = match axis {
                     Axis::Horizontal => (b.width, b.height),
                     Axis::Vertical => (b.height, b.width),

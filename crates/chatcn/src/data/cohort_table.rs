@@ -315,7 +315,7 @@ impl IntoElement for CohortTable {
                     })
                     .size(pct(100.0)),
                 )
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if size.get_untracked() != (b.width, b.height) {
                         size.set((b.width, b.height));
                     }

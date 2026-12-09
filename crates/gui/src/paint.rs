@@ -101,7 +101,7 @@ struct Caret {
 
 /// How far past its clip a chunk records (Chromium's
 /// `kPixelDistanceToRecord`): a scroll within it records nothing again.
-const CULL_MARGIN: f32 = 4000.0;
+pub(crate) const CULL_MARGIN: f32 = 4000.0;
 
 /// What recording keeps across frames: each node's chunk, the ids of the
 /// property tree nodes, and the caret's blink timer.
@@ -604,10 +604,10 @@ impl Ids {
         });
     }
 
-    fn forget(&mut self, key: u64) {
-        if let Some((id, _)) = self.by_key.remove(&key) {
-            self.free.push(id);
-        }
+    fn forget(&mut self, key: u64) -> Option<u32> {
+        let (id, _) = self.by_key.remove(&key)?;
+        self.free.push(id);
+        Some(id)
     }
 
     fn len(&self) -> usize {
@@ -1060,6 +1060,44 @@ fn has_thumb(node: &FrameNode) -> bool {
         .is_some_and(|s| s.max.1 > 0.0 && !s.thumb.is_transparent())
 }
 
+/// Where the current recording covers the entire scrollport. Round the
+/// edges inward on the device grid, which is also where the offset is drawn.
+fn recording_range(
+    node: &FrameNode,
+    scroll: crate::layout::Scroll,
+    scale: f32,
+) -> Option<crate::compositor::motion::Range> {
+    use crate::compositor::motion::{Range, units2};
+    if matches!(node.content, Content::Input { .. }) {
+        return None;
+    }
+    let port = crate::clip::clip_box(node);
+    let left = scroll.interest.x - port.x;
+    let right = scroll.interest.right() - port.right();
+    let (first_x, last_x) = if node.look.text.direction == crate::style::Direction::Rtl {
+        (-right, -left)
+    } else {
+        (left, right)
+    };
+    let first_y = scroll.interest.y - port.y;
+    let last_y = scroll.interest.bottom() - port.bottom();
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let ceil = |px: f32| (px * scale).ceil() / scale;
+    let floor = |px: f32| (px * scale).floor() / scale;
+    let logical = scroll.range();
+    let mut recorded = Range {
+        start: logical.clamp(units2((ceil(first_x), ceil(first_y)))),
+        end: logical.clamp(units2((floor(last_x), floor(last_y)))),
+    };
+    if scroll.built_y.is_some() {
+        // Paint records the full built vertical window. The list's exact
+        // built bounds already limit the drawn offset on this axis.
+        recorded.start.1 = logical.start.1;
+        recorded.end.1 = logical.end.1;
+    }
+    Some(recorded)
+}
+
 /// The ids of the transforms, clips and effects in-place writes (`undo`)
 /// changed, each list sorted and without repeats.
 fn written_ids(undo: &[Undo], t: &mut Vec<u32>, c: &mut Vec<u32>, e: &mut Vec<u32>) {
@@ -1123,7 +1161,20 @@ impl Painter {
         self.target = Some(target);
         match log {
             Since::Logged(log) if same => {
+                if self.record_scroll_only(frame, log, commit) {
+                    self.stats.chunks = self.scene.chunks.len();
+                    return;
+                }
                 if log.iter().any(|c| !matches!(c, SlotChange::Changed { .. }))
+                    || log.iter().any(|c| {
+                        matches!(
+                            c,
+                            SlotChange::Changed {
+                                interest_changed: true,
+                                ..
+                            }
+                        )
+                    })
                     || self.record_changes(frame, log, text, size, scale, commit).is_err()
                 {
                     self.prepare_order_edit(frame, log, text);
@@ -1137,7 +1188,115 @@ impl Painter {
         if resend {
             commit.between(&Scene::default(), &self.scene);
         }
+        #[cfg(test)]
+        {
+            self.stats.prop_writes = commit.properties.count();
+        }
         self.stats.chunks = self.scene.chunks.len();
+    }
+
+    /// Scroll-only writes preserve the hit table and every recording that
+    /// still fits its interest band. Validate the entire log before editing.
+    fn record_scroll_only(&mut self, frame: &Frame, log: &[SlotChange], commit: &mut Commit) -> bool {
+        if log.is_empty()
+            || self
+                .blinkers
+                .iter()
+                .any(|&i| frame.node(i).is_some_and(|n| self.caret_changed(n)))
+        {
+            return false;
+        }
+        let mut writes = smallvec::SmallVec::<[(usize, ScrollNode); 4]>::new();
+        for change in log {
+            let SlotChange::Changed {
+                slot,
+                scroll_only: true,
+                interest_changed: false,
+                ..
+            } = *change
+            else {
+                return false;
+            };
+            let Some(i) = frame.at_address(slot) else { return false };
+            let Some(node) = frame.node(i) else { return false };
+            let Some(scroll) = node.scroll(SIGHT) else { return false };
+            let Some(at) = self
+                .tables_work
+                .scroller_of
+                .get(i)
+                .copied()
+                .flatten()
+                .and_then(|i| usize::try_from(i).ok())
+            else {
+                return false;
+            };
+            let Some(old) = self.compositing.scrollers.get(at) else {
+                return false;
+            };
+            let previous = crate::layout::Scroll {
+                max: old.max,
+                start: old.start,
+                end: old.end,
+                built_y: old.built_y,
+                thumb: old.thumb_color,
+                generation: old.generation,
+                ..scroll
+            };
+            if old.slot != Some(slot)
+                || !previous.same_configuration(scroll)
+                || matches!(node.content, Content::Input { .. })
+                || matches!(node.look.effects.mask, Some(crate::style::MaskImage::ScrollFade(_)))
+            {
+                return false;
+            }
+            writes.push((
+                at,
+                ScrollNode {
+                    offset: scroll.offset,
+                    applied: scroll.applied,
+                    pos: scroll.pos,
+                    ..old.clone()
+                },
+            ));
+        }
+        let mut written = std::mem::take(&mut self.ids.0);
+        written.clear();
+        for (at, next) in writes {
+            let props = &mut self.scene.properties;
+            let mut content = *props.transform(next.content);
+            content.scroll = next.applied;
+            if put(&mut props.transforms, next.content, content).is_some() {
+                written.push(next.content);
+            }
+            if let Some(thumb) = next.thumb {
+                let mut transform = *props.transform(thumb.transform);
+                transform.offset.1 = thumb.top.1 + thumb.travel * (next.offset.1 / next.max.1);
+                if put(&mut props.transforms, thumb.transform, transform).is_some() {
+                    written.push(thumb.transform);
+                }
+            }
+            if self.compositing.scrollers.get(at) != Some(&next)
+                && let Some(entry) = Arc::make_mut(&mut self.compositing.scrollers).get_mut(at)
+            {
+                *entry = next;
+                commit.scroll_writes.extend(u32::try_from(at).ok());
+            }
+        }
+        commit.properties.written(&self.scene.properties, (&written, &[], &[]));
+        #[cfg(test)]
+        {
+            self.stats.prop_writes = commit.properties.count();
+        }
+        self.ids.0 = written;
+        if !commit.scroll_writes.is_empty() {
+            self.scene.compositing.scrollers.clone_from(&self.compositing.scrollers);
+            commit.scrollers = Some(Arc::clone(&self.compositing.scrollers));
+        }
+        commit.size = self.scene.size;
+        commit.scale = self.scene.scale;
+        commit.background = self.scene.background;
+        self.schedule_blink();
+        true
     }
 
     /// A display to hold `want` items: one the renderer let go of
@@ -1238,7 +1397,11 @@ impl Painter {
     /// moved the old one by then names a mount that is gone (ADR-0033).
     pub(crate) fn mount_scrollers(&mut self, frame: &crate::layout::Frame) {
         let same_epoch = std::mem::replace(&mut self.scroll_epoch, frame.epoch()) == frame.epoch();
-        if matches!(frame.slot_changes.since(&mut self.scroll_read), Since::Logged([])) && same_epoch {
+        let changes = frame.slot_changes.since(&mut self.scroll_read);
+        if same_epoch
+            && matches!(changes, Since::Logged(log)
+            if log.iter().all(|c| matches!(c, SlotChange::Changed { scroll_only: true, .. })))
+        {
             return;
         }
         let mut was = std::mem::take(&mut self.scroll_instances);
@@ -1264,6 +1427,9 @@ impl Painter {
     }
 
     fn prepare_order_edit(&mut self, frame: &Frame, changes: &[SlotChange], text: &mut TextSystem) {
+        self.ids.0.clear();
+        self.ids.1.clear();
+        self.ids.2.clear();
         self.ordered_dirty.resize(frame.capacity_used(), 0);
         for &change in changes {
             let (previous_parent, removed) = match change {
@@ -1279,15 +1445,28 @@ impl Painter {
                     }
                 }
                 for role in [Role::Transform, Role::Content, Role::ThumbTransform] {
-                    self.transforms.forget(key(id, role));
+                    self.ids.0.extend(self.transforms.forget(key(id, role)));
                 }
                 for role in [Role::Effect, Role::ThumbEffect] {
-                    self.effects.forget(key(id, role));
+                    self.ids.2.extend(self.effects.forget(key(id, role)));
                 }
-                self.clips.forget(key(id, Role::Clip));
+                self.ids.1.extend(self.clips.forget(key(id, Role::Clip)));
             }
             for slot in [Some(change.slot()), previous_parent].into_iter().flatten() {
                 if let Some(i) = frame.at_address(slot) {
+                    if matches!(
+                        change,
+                        SlotChange::Changed {
+                            interest_changed: true,
+                            ..
+                        }
+                    ) {
+                        for (i, _) in frame.subtree(i) {
+                            if let Some(mark) = self.ordered_dirty.get_mut(i) {
+                                *mark = self.frame;
+                            }
+                        }
+                    }
                     if let Some(mark) = self.ordered_dirty.get_mut(i) {
                         *mark = self.frame;
                     }
@@ -1348,6 +1527,25 @@ impl Painter {
             props.transforms.clone_from(&self.scene.properties.transforms);
             props.clips.clone_from(&self.scene.properties.clips);
             props.effects.clone_from(&self.scene.properties.effects);
+            for id in self.ids.0.drain(..) {
+                put(&mut props.transforms, id, TransformNode::default());
+            }
+            for id in self.ids.1.drain(..) {
+                put(&mut props.clips, id, ClipNode::default());
+            }
+            for id in self.ids.2.drain(..) {
+                put(&mut props.effects, id, EffectNode::default());
+            }
+            for was in self.compositing.scrollers.iter() {
+                let retired = was
+                    .slot
+                    .and_then(|slot| frame.at_address(slot))
+                    .and_then(|i| frame.node(i))
+                    .is_none_or(|node| node.scroll(SIGHT).is_none());
+                if retired {
+                    put(&mut props.transforms, was.content, TransformNode::default());
+                }
+            }
         }
         let n = frame.capacity_used();
         if whole {
@@ -1448,7 +1646,7 @@ impl Painter {
                 thumbs.push(i);
             }
             let chunk = if dirty {
-                let display = self.chunk(node, Role::Chunk, p.snap, scale, generation, text);
+                let display = self.chunk(frame, node, Role::Chunk, p.snap, scale, generation, text);
                 (!display.items.is_empty()).then_some(Chunk {
                     id: ChunkId::new(key(node.id, Role::Chunk)),
                     state: p.state(),
@@ -1824,14 +2022,14 @@ impl Painter {
                 let chunk = Chunk {
                     id: ChunkId::new(key(node.id, Role::Overlay)),
                     state: p.over_state(),
-                    display: self.chunk(node, Role::Overlay, p.snap, scale, generation, text),
+                    display: self.chunk(frame, node, Role::Overlay, p.snap, scale, generation, text),
                 };
                 let kept = self.scene.chunks.get(c);
                 if kept.is_none_or(|k| k.state != chunk.state || !Arc::ptr_eq(&k.display, &chunk.display)) {
                     chunks.push((c, chunk));
                 }
             }
-            let display = self.chunk(node, Role::Chunk, p.snap, scale, generation, text);
+            let display = self.chunk(frame, node, Role::Chunk, p.snap, scale, generation, text);
             match (self.chunk_of.get(i).copied().flatten(), display.items.is_empty()) {
                 (Some(c), false) => {
                     let chunk = Chunk {
@@ -1905,6 +2103,10 @@ impl Painter {
     }
 
     fn begin_tables(&mut self, frame: &Frame) -> TableRecording {
+        #[cfg(test)]
+        {
+            self.stats.table_walks = self.stats.table_walks.saturating_add(1);
+        }
         // Last record's buffers, emptied: nothing of its tables is read.
         let mut work = std::mem::take(&mut self.tables_work);
         let TablesWork {
@@ -2046,9 +2248,11 @@ impl Painter {
                     start: sc.start,
                     end: sc.end,
                     built_y: sc.built_y,
+                    recorded: recording_range(node, sc, scale),
                     rtl: node.look.text.direction == crate::style::Direction::Rtl,
                     generation: sc.generation,
                     thumb: None,
+                    thumb_color: sc.thumb,
                     parent: around,
                     wheel: handles,
                     wheel_above,
@@ -2232,8 +2436,15 @@ impl Painter {
                             continue;
                         };
                         let cache_id = ChunkId::new(key(node.id, Role::Endpoint { overlay, stage }));
-                        let display =
-                            self.chunk(&dest, Role::Endpoint { overlay, stage }, snap, scale, generation, text);
+                        let display = self.chunk(
+                            frame,
+                            &dest,
+                            Role::Endpoint { overlay, stage },
+                            snap,
+                            scale,
+                            generation,
+                            text,
+                        );
                         entry.endpoints.push(crate::compositor::Endpoint {
                             at: first.at,
                             index,
@@ -2358,6 +2569,7 @@ impl Painter {
                 TransformNode {
                     parent: up.content,
                     offset: node.offset(SIGHT),
+                    scroll: (0.0, 0.0),
                     matrix,
                 },
             );
@@ -2409,7 +2621,7 @@ impl Painter {
                 *r = subtree;
             }
             let region = if subtree {
-                effects::subtree_region(frame.subtree(i).map(|(_, node)| node), scale)
+                effects::subtree_region(frame, i, scale)
             } else {
                 effects::group_region(node, scale)
             };
@@ -2441,7 +2653,8 @@ impl Painter {
                     id,
                     TransformNode {
                         parent: transform,
-                        offset: (node.offset(SIGHT).0 + s.applied.0, node.offset(SIGHT).1 + s.applied.1),
+                        offset: node.offset(SIGHT),
+                        scroll: s.applied,
                         matrix: None,
                     },
                 );
@@ -2489,8 +2702,10 @@ impl Painter {
 
     /// `node`'s chunk: as kept when nothing it is recorded from changed,
     /// else recorded again.
+    #[expect(clippy::too_many_arguments, reason = "recording context and the chunk it describes")]
     fn chunk(
         &mut self,
+        frame: &Frame,
         node: &FrameNode,
         role: Role,
         snap: bool,
@@ -2516,6 +2731,11 @@ impl Painter {
         }
         let visible =
             clip.map(|c| c.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
+        let margin = visible.map(|v| v.outset(CULL_MARGIN));
+        let interest = frame
+            .interest_of(node)
+            .map(|band| band.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
+        let band = interest.map_or(margin, |band| Some(margin.map_or(band, |clip| clip.intersect(&band))));
         let moved = Moved::of(node);
         if let Some(r) = self.chunks.get_mut(&id)
             && let Input::Node {
@@ -2539,7 +2759,8 @@ impl Painter {
                 && (boxed || (was.content == node.content && was.text_marks == node.text_marks))
                 && was.span == node.span
                 && same_look(&was.look, &node.look);
-            let within = match (cull, visible) {
+            let needed = if interest.is_some() { band } else { visible };
+            let within = match (cull, needed) {
                 (None, _) => true,
                 (Some(_), None) => false,
                 (Some(r), Some(v)) => r.holds(&v),
@@ -2568,7 +2789,7 @@ impl Painter {
             bounds: node.bounds(SIGHT),
             recorded: true,
         });
-        let cull = visible.map(|v| v.outset(CULL_MARGIN));
+        let cull = band;
         // A chunk that held as many the last time it recorded (`steady`)
         // records straight into a display with room for that (`Pool`);
         // one new, or whose size changed, into scratch first, then moved
@@ -2718,7 +2939,7 @@ impl Painter {
             over.pop();
             let Some(node) = frame.node(j) else { continue };
             let chunk = if dirty {
-                let display = self.chunk(node, Role::Overlay, p.snap, scale, generation, text);
+                let display = self.chunk(frame, node, Role::Overlay, p.snap, scale, generation, text);
                 Some(Chunk {
                     id: ChunkId::new(key(node.id, Role::Overlay)),
                     state: p.over_state(),
@@ -2770,6 +2991,7 @@ impl Painter {
                     // Under the container's own transform: what moves it moves its thumb.
                     parent: p.transform,
                     offset: (node.offset(SIGHT).0, node.offset(SIGHT).1 + along),
+                    scroll: (0.0, 0.0),
                     matrix: None,
                 },
             );
@@ -2778,6 +3000,11 @@ impl Painter {
             // compositor while the user scrolls it, then faded out. Its
             // opacity is this effect's, which only the compositor moves.
             let effect = self.effects.id(key(node.id, Role::ThumbEffect), now);
+            let track = Bounds {
+                x: node.bounds(SIGHT).right() - 8.0,
+                width: 8.0,
+                ..node.bounds(SIGHT)
+            };
             w.effect(
                 effect,
                 EffectNode {
@@ -2787,15 +3014,11 @@ impl Painter {
                     // thumb moves along, not with.
                     transform: p.transform,
                     // The track: wherever along it the thumb is.
-                    region: effects::physical_rect(
-                        Bounds {
-                            x: node.bounds(SIGHT).right() - 8.0,
-                            width: 8.0,
-                            ..node.bounds(SIGHT)
-                        },
-                        scale,
-                        size,
-                    ),
+                    region: if node.scroller.is_some() {
+                        effects::pixel_cover(track, scale)
+                    } else {
+                        effects::physical_rect(track, scale, size)
+                    },
                     ..EffectNode::default()
                 },
             );
@@ -3673,6 +3896,8 @@ fn record_mark_fills(target: &mut Target<'_>, marks: &[crate::text::MarkFragment
 /// less (or more) beyond the window than one recorded now, and records
 /// again before that part can show.
 pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
+    let a = &*crate::compositor::resolve_layout_scene(a);
+    let b = &*crate::compositor::resolve_layout_scene(b);
     // Compare the actual wheel-routing tables. Transform IDs and scroll
     // instance numbers belong to their painter, while node keys survive
     // the cold record.

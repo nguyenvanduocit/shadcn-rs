@@ -1055,12 +1055,9 @@ fn assert_aligned(s: &Scenario, part: crate::NodeRef) {
 }
 
 fn part_centre(s: &Scenario, part: crate::NodeRef) -> f32 {
-    let selected = s
-        .last()
-        .ref_index(part)
-        .and_then(|i| s.last().node(i))
-        .unwrap()
-        .bounds(OUTSIDE);
+    let frame = s.last();
+    let i = frame.ref_index(part).expect("aligned part");
+    let selected = frame.window_rect(i, frame.node(i).expect("aligned part's node").bounds(OUTSIDE));
     selected.y + selected.height / 2.0
 }
 
@@ -2166,7 +2163,7 @@ fn pin_measure_seeded_against_cold_layout() {
                 let observed = Rc::clone(&observed);
                 div()
                     .height(move || data.with(|h| f32::from(h[usize::try_from(r.index()).unwrap()])))
-                    .on_measured(move |b| {
+                    .on_measured(move |crate::Placed { bounds: b, .. }| {
                         observed.borrow_mut()[usize::try_from(r.index_untracked()).unwrap()] = Some(b.height);
                     })
             },

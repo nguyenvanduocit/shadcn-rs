@@ -611,7 +611,7 @@ impl IntoElement for TreeChat {
                 .border_color(move || c.get().border)
                 .background(move || c.get().bg)
                 .text_color(move || c.get().fg)
-                .on_measured(move |bounds| {
+                .on_measured(move |gui::Placed { bounds, .. }| {
                     let now = bounds.width < 720.0;
                     if narrow.get_untracked() != now {
                         narrow.set(now);

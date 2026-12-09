@@ -258,7 +258,7 @@ pub fn use_case_switcher(props: UseCaseSwitcherProps) -> Element {
             .named("use-case-switcher")
             .direction(move || direction.tracked())
             .interaction(interaction)
-            .on_measured(move |bounds| {
+            .on_measured(move |gui::Placed { bounds, .. }| {
                 width.set(bounds.width);
                 viewport.update(bounds);
             })

@@ -667,7 +667,7 @@ impl IntoElement for SplitThreads {
                 .width(pct(100.0))
                 .height(pct(100.0))
                 .text_color(move || c.get().fg)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     let now = b.width < SPLIT_STACK_BELOW;
                     if narrow.get_untracked() != now {
                         narrow.set(now);

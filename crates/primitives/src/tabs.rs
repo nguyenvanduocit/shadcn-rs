@@ -344,7 +344,7 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
         let border = d.style_mut().border_widths;
         d.role(gui::Role::TabList)
             .aria_orientation(move || self.options().orientation)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 let padding_box = Bounds {
                     x: b.x + border.left,
                     y: b.y + border.top,
@@ -442,7 +442,7 @@ impl<T: Clone + Eq + Hash + 'static> Tabs<T> {
             // A Control press is a Mac's secondary click: it neither selects
             // nor focuses (reka's `preventDefault`).
             .focus_on_press(|m| !m.control)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if self.tabs.is_alive() && self.tabs.with_untracked(|t| t.get(&measured) != Some(b)) {
                     self.tabs.update(|t| {
                         t.insert(measured.clone(), *b);

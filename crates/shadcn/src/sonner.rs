@@ -475,7 +475,7 @@ fn stack(store: Store) -> Element {
                 }
             });
             let body = div()
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if heights.with_untracked(|h| h.contains(&(id, b.height))) {
                         return;
                     }

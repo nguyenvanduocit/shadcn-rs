@@ -126,7 +126,7 @@ pub(crate) fn physical_rect(rect: Bounds, scale: f32, size: (u32, u32)) -> Optio
 }
 
 /// The whole physical pixels `rect` touches, unbounded.
-fn pixel_cover(rect: Bounds, scale: f32) -> Option<PixelRect> {
+pub(crate) fn pixel_cover(rect: Bounds, scale: f32) -> Option<PixelRect> {
     let (l, t) = (
         f32_to_i32((rect.x * scale).floor()),
         f32_to_i32((rect.y * scale).floor()),
@@ -263,9 +263,20 @@ fn reach(node: &FrameNode) -> f32 {
 
 /// The physical region the nodes of a subtree paint, starting with its root:
 /// every box with its ring and shadows, inside the clips set within it.
-pub(crate) fn subtree_region<'a>(nodes: impl Iterator<Item = &'a FrameNode>, scale: f32) -> Option<PixelRect> {
-    let mut nodes = nodes.peekable();
-    let outer = nodes.peek()?.clip(SIGHT);
+pub(crate) fn subtree_region(frame: &crate::layout::Frame, root: usize, scale: f32) -> Option<PixelRect> {
+    let outer = frame.node(root)?.clip(SIGHT);
+    let end = frame.after_subtree_of(root);
+    let nodes = std::iter::successors(Some(root), |&i| {
+        let node = frame.node(i)?;
+        // A scrollport bounds everything it clips, regardless of the contents' offset.
+        let next = if node.scroll(SIGHT).is_some() {
+            frame.after_subtree_of(i)
+        } else {
+            frame.next_of(i)
+        };
+        next.filter(|&at| Some(at) != end)
+    })
+    .filter_map(|i| frame.node(i));
     let painted = nodes.filter(|n| !n.look.invisible).map(|n| {
         let b = n.bounds(SIGHT).outset(reach(n));
         match n.clip(SIGHT).filter(|_| n.clip(SIGHT) != outer) {

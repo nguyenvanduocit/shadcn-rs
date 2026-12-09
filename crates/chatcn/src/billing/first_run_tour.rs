@@ -38,7 +38,7 @@ pub fn tour_target(id: impl Into<String>, child: impl IntoElement) -> Element {
                 });
             }
         });
-        div().child(child).on_measured(move |bounds| {
+        div().child(child).on_measured(move |gui::Placed { bounds, .. }| {
             if targets.with_untracked(|all| all.get(&measure) != Some(bounds)) {
                 targets.update(|all| {
                     all.insert(measure.clone(), *bounds);
@@ -366,7 +366,7 @@ pub fn first_run_tour(props: FirstRunTourProps) -> Element {
         });
         card("first-run-tour")
             .position(Position::Relative)
-            .on_measured(move |bounds| {
+            .on_measured(move |gui::Placed { bounds, .. }| {
                 if area.get_untracked() != Some(*bounds) {
                     area.set(Some(*bounds));
                 }

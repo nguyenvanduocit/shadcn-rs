@@ -633,7 +633,7 @@ pub fn research_report<M>(props: impl IntoValue<ResearchReportProps, M>) -> Elem
             .background(move || c.get().card)
             .text_color(move || c.get().fg)
             .overflow(Overflow::Hidden)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 let w = b.width >= 768.0;
                 if gui::untrack(|| wide.get()) != w {
                     wide.set(w);
@@ -890,7 +890,7 @@ fn section(cx: Cx, row: gui::component::Row<ReportSection, String>) -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(16.0)
         .margin_top(40.0)
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             let y = gui::untrack(|| cx.in_content(b.y));
             let known = cx
                 .tops
@@ -1112,7 +1112,7 @@ fn sources(cx: Cx) -> Div {
         .flex_direction(FlexDirection::Column)
         .gap(12.0)
         .margin_top(48.0)
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             let y = gui::untrack(|| cx.in_content(b.y));
             let known = cx
                 .tops

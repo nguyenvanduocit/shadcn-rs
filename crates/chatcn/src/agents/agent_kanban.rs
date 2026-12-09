@@ -272,7 +272,7 @@ fn column(b: Board, col: gui::component::Row<KanbanColumn, String>) -> gui::Div 
         .radius(move || c.get().radius.xl)
         .background(move || c.get().bg_subtle)
         .ring(move || target().then(|| gui::Ring::new(2.0, c.get().accent)))
-        .on_measured(move |r: &Bounds| b.measured(col.key(), *r))
+        .on_measured(move |gui::Placed { bounds: r, .. }| b.measured(col.key(), *r))
         .child(
             div()
                 .display(Display::Flex)

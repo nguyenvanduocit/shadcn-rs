@@ -707,7 +707,7 @@ impl IntoElement for PdfViewer {
                 .display(Display::Flex)
                 .flex_direction(FlexDirection::Column)
                 .background(move || c.get().bg_subtle)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (view_w.get_untracked() - b.width).abs() > 0.5 {
                         view_w.set(b.width);
                     }

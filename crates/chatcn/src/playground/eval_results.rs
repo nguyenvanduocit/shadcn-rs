@@ -560,7 +560,7 @@ impl IntoElement for EvalResults {
                 .border_color(move || c.get().border)
                 .background(move || c.get().card)
                 .overflow(Overflow::Hidden)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (w.get_untracked() - b.width).abs() > 0.5 {
                         w.set(b.width);
                     }

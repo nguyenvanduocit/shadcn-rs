@@ -1038,7 +1038,7 @@ impl IntoElement for WebPreview {
                 .overflow(Overflow::Hidden)
                 .padding_top(move || if logical(dev.get()).is_some() { 16.0 } else { 0.0 })
                 .background(move || c.get().bg_subtle)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     let now = (b.width, b.height);
                     if avail.get_untracked() != now {
                         avail.set(now);

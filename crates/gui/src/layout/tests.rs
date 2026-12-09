@@ -361,6 +361,8 @@ fn logged_change(slot: crate::layout::Slot, x: u16) -> SlotChange {
             ..Bounds::default()
         },
         repainted: x == 50,
+        scroll_only: false,
+        interest_changed: false,
     }
 }
 
@@ -443,6 +445,8 @@ fn write_at(f: &mut Frame, index: usize, x: Option<f32>, repainted: bool) {
         index: u32::try_from(index).expect("small"),
         before,
         repainted,
+        scroll_only: false,
+        interest_changed: false,
     });
     if let Some(x) = x {
         f.entry_mut(index).expect("live node").0.bounds.x = x;

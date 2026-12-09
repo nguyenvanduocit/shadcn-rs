@@ -741,7 +741,7 @@ fn canvas(cx: Cx) -> Div {
         .cursor(Cursor::Grab)
         .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
         // Fit needs the canvas's width; a plain wheel is left to scroll the page (zoom is the buttons and keys).
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if cx.seen.get_untracked() != Some(b.width) {
                 cx.seen.set(Some(b.width));
             }

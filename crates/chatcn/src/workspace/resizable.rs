@@ -510,7 +510,7 @@ impl IntoElement for ResizableGroup {
                 } else {
                     FlexDirection::Row
                 })
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     let along = if direction == Axis::Vertical { b.height } else { b.width };
                     let room = Some((along - gaps).max(0.0));
                     if length.get_untracked() != room {

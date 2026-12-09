@@ -334,7 +334,7 @@ pub fn agent_fleet<M>(props: impl IntoValue<AgentFleetProps, M>) -> ComponentEle
                     .display(Display::Grid)
                     .grid_columns(move || gui::Tracks::repeat(columns.get(), gui::Track::Fr(1.0)))
                     .gap(CARD_GAP)
-                    .on_measured(move |r: &gui::Bounds| {
+                    .on_measured(move |gui::Placed { bounds: r, .. }| {
                         let n = columns_that_fit(r.width);
                         if gui::untrack(|| columns.get()) != n {
                             columns.set(n);

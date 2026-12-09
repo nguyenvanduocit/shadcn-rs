@@ -1,9 +1,9 @@
 # ADR-0048: Boxes under a scroller stay in its content space
 
-Status: proposed 2026-12-09 (architect, from D270(a); engine-lane task SCROLL-SPACE, issue 730; RELEASE blocker
-carrying D267(c)). Not yet built. Consult the performance-dx-lead before acceptance on two points: amending
-D267(c)'s `access_sent` from 0 to at most 1 (the scroller's own node), and the render-thread resolve cost in
-§3. Amends ADR-0016 "As built" (a transform entry no longer has scroll offsets folded in), ADR-0021 (a scroll
+Status: accepted 2026-12-09, built by SCROLL-SPACE. The performance-dx-lead approved it with the exact gates in
+D271 and D273. The public `on_measured` contract is D275: it reports layout-space `Placed` and maps with
+`Placed::to_window()`. Was proposed 2026-12-09 (architect, from D270(a); engine-lane task SCROLL-SPACE, issue 730;
+RELEASE blocker carrying D267(c)). Amends ADR-0016 "As built" (a transform entry no longer has scroll offsets folded in), ADR-0021 (a scroll
 sends the container alone; this makes it true for every scroller), ADR-0045 §3 and §5 (see §11), and D266's
 list-space note (see §12). This is the scroll-node half of P12 (D002). P12 keeps deep coordinates and
 parent-relative transforms in general.

@@ -1528,7 +1528,7 @@ impl Carousel {
                     self.held.set(held);
                 }
             })
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if self.bounds.is_alive() && self.bounds.get_untracked() != Some(*b) {
                     self.bounds.set(Some(*b));
                 }
@@ -1595,7 +1595,7 @@ impl Carousel {
         let live = move || if self.rotating() { Live::Off } else { Live::Polite };
         d.node_ref(node)
             .aria_live(live)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 let length = match gui::untracked(|| self.options()).orientation {
                     Axis::Horizontal => b.width,
                     Axis::Vertical => b.height,
@@ -2023,7 +2023,7 @@ impl Carousel {
             .interaction(key.meta.interaction)
             .dormant(move || !self.in_view(key));
         d.member(&slides, key)
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 if self.heights.is_alive() && self.heights.with_untracked(|h| h.get(&key) != Some(&b.height)) {
                     self.heights.update(|h| {
                         h.insert(key, b.height);

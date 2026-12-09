@@ -119,7 +119,7 @@ impl LayoutTree {
     pub(super) fn bounds_at(&self, frame: &Frame, u: u32) -> Option<Bounds> {
         let e = self.extra(u)?;
         let i = self.placed_at(frame, u).or_else(|| frame.index_of(e.id))?;
-        frame.node(i).map(|n| n.bounds)
+        frame.node(i).map(|n| frame.window_rect(i, n.bounds))
     }
 
     /// Where node `u` is placed, while its frame slot is live.
@@ -471,7 +471,7 @@ impl LayoutTree {
 pub(super) fn frame_bounds_by_ref(frame: &Frame, owner: usize, target: crate::NodeRef) -> Option<Bounds> {
     let i = frame.ref_index(target)?;
     let n = frame.node(i)?;
-    (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner)).then_some(n.bounds)
+    (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner)).then(|| frame.window_rect(i, n.bounds))
 }
 
 /// The box of the node keyed `key` at or below node `anchor` of `frame`,
@@ -481,5 +481,5 @@ pub(super) fn frame_bounds_by_key(frame: &Frame, anchor: Option<usize>, key: Ele
     frame
         .entries_from(anchor)
         .find(|(i, n)| n.seg.element_key() == Some(key) && frame.is_below(*i, anchor))
-        .map(|(_, n)| n.bounds)
+        .map(|(i, n)| frame.window_rect(i, n.bounds))
 }

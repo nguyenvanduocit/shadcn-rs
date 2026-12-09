@@ -565,7 +565,7 @@ impl IntoElement for SourcesFirstAnswer {
                 .grid_columns(move || Tracks::repeat(columns(), Track::Fr(1.0)))
                 .gap(GAP)
                 .width(pct(100.0))
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (width.get_untracked() - b.width).abs() > 0.5 {
                         width.set(b.width);
                     }

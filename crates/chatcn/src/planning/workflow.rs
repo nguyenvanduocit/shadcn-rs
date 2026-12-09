@@ -17,8 +17,8 @@ use gui::prelude::*;
 use gui::style::{Calc, Corners};
 use gui::value::{IntoValue, Value};
 use gui::{
-    Animation, Bind, Bounds, Callback, Computed, Div, DragPhase, Element, FocusHandle, Icon, KeyEvent, Model, NamedKey,
-    Role, Signal, Toggled, div, icon, text, text_bound,
+    Animation, Bind, Callback, Computed, Div, DragPhase, Element, FocusHandle, Icon, KeyEvent, Model, NamedKey, Role,
+    Signal, Toggled, div, icon, text, text_bound,
 };
 
 use crate::motion;
@@ -964,7 +964,7 @@ fn interactive_view(
         .height(move || data.with(|p| p.height))
         .overflow(Overflow::Hidden)
         .cursor(Cursor::Grab)
-        .on_measured(move |b: &Bounds| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             let size = (b.width, b.height);
             if view.size.get_untracked() != size {
                 view.size.set(size);

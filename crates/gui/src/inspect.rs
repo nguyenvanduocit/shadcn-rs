@@ -465,7 +465,8 @@ pub(crate) fn reported_slots(
         let Some(node) = frame.at_address(slot).and_then(|i| frame.node(i)) else {
             continue;
         };
-        let after = node.bounds(SIGHT);
+        let after = frame.to_window(slot, node.bounds(SIGHT));
+        let before = before.map(|bounds| frame.to_window(slot, bounds));
         let change = if added {
             Some(Change::Added { after })
         } else if let Some(before) = before.filter(|b| repaint || moved(&after, b) || resized(&after, b)) {
@@ -914,6 +915,10 @@ pub struct PaintStats {
     /// Frame nodes the record visited (ADR-0013: only what changed, with the
     /// subtrees its property state moved).
     pub visited: usize,
+    #[cfg(test)]
+    pub(crate) prop_writes: usize,
+    #[cfg(test)]
+    pub(crate) table_walks: usize,
 }
 
 /// One region a frame's paint touched.

@@ -155,7 +155,7 @@ pub fn hero_ascii(props: HeroAsciiProps) -> Element {
             super::section::column(4.0)
                 .position(Position::Relative)
                 .overflow(Overflow::Hidden)
-                .on_measured(move |bounds| width.set(bounds.width))
+                .on_measured(move |gui::Placed { bounds, .. }| width.set(bounds.width))
                 .child(picture)
                 .role(gui::Role::Image)
                 .aria_label(Some(alt))
@@ -209,7 +209,7 @@ pub fn hero_ascii(props: HeroAsciiProps) -> Element {
             p.actions.as_ref(),
             stage
                 .named("hero-ascii-plate")
-                .on_measured(move |bounds| viewport.update(bounds)),
+                .on_measured(move |gui::Placed { bounds, .. }| viewport.update(bounds)),
             true,
             true,
             p.image_start,

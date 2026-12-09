@@ -818,7 +818,7 @@ fn message_row(
         .interaction(i)
         // The row follows a dragged handle; where rows sit at rest is where a dragged one lands.
         .translate_y(move || gui::style::Calc::px(offset()))
-        .on_measured(move |b: &gui::Bounds| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if gui::untrack(offset) == 0.0 {
                 key.with_untracked(|id| q.measured(id, b.y, b.height));
             }

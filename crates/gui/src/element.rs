@@ -17,7 +17,6 @@ use crate::engine::Site;
 use crate::events::{ClickEvent, DragEvent, KeyEvent};
 use crate::figure::Figure;
 use crate::focus::FocusHandle;
-use crate::geometry::Bounds;
 use crate::icon::Icon;
 use crate::image::ImageSource;
 use crate::interact::Interaction;
@@ -92,7 +91,7 @@ pub struct Handlers {
     /// The floating layer whose region it is ([`crate::layer`]).
     pub(crate) layer: Option<Rc<crate::layer::Layer>>,
     /// Told the node's box in window pixels after each layout.
-    pub(crate) measured: Option<Handler<Bounds>>,
+    pub(crate) measured: Option<Handler<crate::Placed>>,
     /// The nodes captured with it ([`Div::capture_group`]).
     pub(crate) capture_group: Option<crate::events::CaptureGroup>,
     /// Each pointer pressing it drags and touches it, not only the first
@@ -2705,11 +2704,11 @@ impl<K> Node<K> {
         self
     }
 
-    /// Called as the pointer is pressed on this node, moved, and released.
-    /// Run `f` with the node's border box in window pixels after each
-    /// layout (a table's `Auto` columns learn their cells' widths so).
+    /// Run `f` with the node's border box in layout space when it is placed.
+    /// Scrolling alone does not re-fire the callback. Use
+    /// [`crate::Placed::to_window`] when comparing with a window point.
     #[must_use]
-    pub fn on_measured(mut self, f: impl Fn(&Bounds) + 'static) -> Self {
+    pub fn on_measured(mut self, f: impl Fn(&crate::Placed) + 'static) -> Self {
         let f = self.owned(Site::Measured, f);
         self.common.handlers.measured = Some(then(self.common.handlers.measured.take(), f));
         self

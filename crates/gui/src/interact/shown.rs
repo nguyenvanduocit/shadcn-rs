@@ -52,9 +52,7 @@ pub(super) fn laid_content_box(node: &FrameNode) -> Bounds {
     node.content_box(SIGHT)
 }
 
-/// A node's box as laid out: what scrolling it into view brings into its
-/// containers' scroll model, and the devtools' pick before any frame was
-/// presented.
+/// A node's box in layout space, with ancestor scroll translations at zero.
 pub(super) fn laid_bounds(node: &FrameNode) -> Bounds {
     node.bounds(SIGHT)
 }
@@ -220,13 +218,13 @@ impl<'a> Anchor<'a> {
 /// ([`Shown::to_node`]): through the box the frame shown showed it as,
 /// or, when the frame laid out is the one shown, through its own scales
 /// and turns (`None`: none); `Nowhere`: a frame was shown and no box of
-/// the node's chain was in it (made since): it lies where it was laid
-/// out, and nothing of its own (a span, a text offset) is hit.
+/// the node's chain was in it (made since): use its laid scroll
+/// translation, and nothing of its own (a span, a text offset) is hit.
 #[derive(Clone, Copy)]
 enum Placing<'a> {
     Shown(Anchor<'a>),
     Laid(Option<[f32; 6]>),
-    Nowhere,
+    Nowhere((f32, f32)),
 }
 
 impl Placing<'_> {
@@ -234,7 +232,8 @@ impl Placing<'_> {
     fn laid_at(self, p: (f32, f32)) -> Option<(f32, f32)> {
         match self {
             Self::Shown(a) => a.local(p).map(|(x, y)| (a.origin.0 + x, a.origin.1 + y)),
-            Self::Laid(None) | Self::Nowhere => Some(p),
+            Self::Laid(None) => Some(p),
+            Self::Nowhere((x, y)) => Some((p.0 - x, p.1 - y)),
             Self::Laid(Some(m)) => {
                 let q = crate::gpu::path::apply(crate::gpu::path::invert(m)?, [p.0, p.1]);
                 Some((q[0], q[1]))
@@ -247,7 +246,8 @@ impl Placing<'_> {
     fn shown_at(self, q: (f32, f32)) -> (f32, f32) {
         match self {
             Self::Shown(a) => a.screen((q.0 - a.origin.0, q.1 - a.origin.1)),
-            Self::Laid(None) | Self::Nowhere => q,
+            Self::Laid(None) => q,
+            Self::Nowhere((x, y)) => (q.0 + x, q.1 + y),
             Self::Laid(Some(m)) => {
                 let p = crate::gpu::path::apply(m, [q.0, q.1]);
                 (p[0], p[1])
@@ -260,15 +260,17 @@ impl Placing<'_> {
 /// at, each about its origin, the innermost first (logical pixels): the
 /// frame laid out as paint draws it; `None` for none.
 fn laid_matrix(frame: &Frame, i: usize) -> Option<[f32; 6]> {
-    let mut m: Option<[f32; 6]> = None;
+    let start = frame.window_rect(i, Bounds::default());
+    let mut m = (start.x != 0.0 || start.y != 0.0).then_some([1.0, 0.0, 0.0, 1.0, start.x, start.y]);
     let mut at = Some(i);
     while let Some(k) = at {
         visited();
         let Some(n) = frame.node(k) else { break };
         let t = n.look.transform;
         if !t.is_identity() {
+            let bounds = frame.window_rect(k, n.bounds(SIGHT));
             let g = crate::scene::GroupTransform {
-                origin: (n.bounds(SIGHT).x + t.origin.0, n.bounds(SIGHT).y + t.origin.1),
+                origin: (bounds.x + t.origin.0, bounds.y + t.origin.1),
                 scale: t.scales(),
                 rotate: t.rotate,
             };
@@ -300,7 +302,7 @@ pub(super) fn painted(frame: &Frame) -> Presented {
     PAINT_TEXT.with(|t| {
         let mut t = t.borrow_mut();
         let text = t.get_or_insert_with(TextSystem::new);
-        Presented::of(&crate::paint::Painter::fresh(frame, text, size, s), 0)
+        Presented::of_layout(&crate::paint::Painter::fresh(frame, text, size, s), 0)
     })
 }
 
@@ -372,6 +374,44 @@ pub(super) struct Shown<'a> {
     keys: &'a HitKeys,
 }
 
+#[cfg(test)]
+#[test]
+fn scroll_space_round_two_unshown_node_maps_through_laid_scroll() -> Result<(), crate::ScenarioError> {
+    use crate::styled::Styled;
+    let scroll = crate::ScrollHandle::new();
+    let mut s = crate::Scenario::measuring(
+        move || {
+            crate::div()
+                .size(96.0)
+                .track_scroll(&scroll)
+                .overflow_y(crate::style::Overflow::Scroll)
+                .child(crate::div().height(240.0).flex_shrink(0.0).named("unshown child"))
+        },
+        120,
+        120,
+        1.0,
+    )?;
+    s.settle()?;
+    s.act("scroll the laid frame", || scroll.scroll_to((0.0, 24.0)));
+    s.settle()?;
+    let frame = s.last();
+    let (i, node) = frame
+        .entries()
+        .find(|(_, node)| node.name == Some("unshown child"))
+        .expect("child");
+    let previous = Presented::default();
+    let mut keys = HitKeys::default();
+    keys.fill(&previous.hits);
+    let shown = Shown::new(frame, Some(&previous), &keys);
+    let bounds = laid_bounds(node);
+    let on_screen = shown.rect_on_screen(i, bounds);
+    assert_eq!(on_screen.y, bounds.y - 24.0);
+    let point = (on_screen.x + 4.0, on_screen.y + 32.0);
+    assert_eq!(shown.event(i, point), ((bounds.x + 4.0, bounds.y + 32.0), bounds));
+    assert_eq!(shown.local(i, point), Some((4.0, 32.0)));
+    Ok(())
+}
+
 impl<'a> Shown<'a> {
     pub(super) fn new(frame: &'a Frame, presented: Option<&'a Presented>, keys: &'a HitKeys) -> Self {
         Self { frame, presented, keys }
@@ -383,7 +423,13 @@ impl<'a> Shown<'a> {
     /// node's depth, never a walk of the frame.
     fn place(&self, i: usize) -> Placing<'a> {
         match self.presented {
-            Some(p) => Anchor::of(p, self.keys, self.frame, i).map_or(Placing::Nowhere, Placing::Shown),
+            Some(p) => Anchor::of(p, self.keys, self.frame, i).map_or_else(
+                || {
+                    let shift = self.frame.window_rect(i, Bounds::default());
+                    Placing::Nowhere((shift.x, shift.y))
+                },
+                Placing::Shown,
+            ),
             None => Placing::Laid(laid_matrix(self.frame, i)),
         }
     }
@@ -403,7 +449,7 @@ impl<'a> Shown<'a> {
     /// that frame's property trees ([`Anchor::local`]), set at the node's
     /// corner as laid out ([`Placing::laid_at`]). The one map of every
     /// event's point (the node's, a span's, a text offset's, a drag's). A
-    /// node no box of its chain was shown for lies where it was laid out.
+    /// node no box of its chain was shown for uses the laid scroll chain.
     /// Under a scale of 0, where nothing maps, the point with only the
     /// offset the frame showed the box at taken off.
     pub(super) fn to_node(self, i: usize, p: (f32, f32)) -> (f32, f32) {
@@ -425,7 +471,7 @@ impl<'a> Shown<'a> {
                 let c = a.corner();
                 (a.origin.0 + p.0 - c.0, a.origin.1 + p.1 - c.1)
             }
-            Placing::Laid(_) | Placing::Nowhere => p,
+            Placing::Laid(_) | Placing::Nowhere(_) => p,
         })
     }
 
@@ -435,6 +481,9 @@ impl<'a> Shown<'a> {
     /// placed by it lands where it is drawn.
     pub(super) fn rect_on_screen(&self, i: usize, b: Bounds) -> Bounds {
         let place = self.place(i);
+        if let Placing::Nowhere((x, y)) = place {
+            return b.translated(x, y);
+        }
         let corners =
             [(b.x, b.y), (b.right(), b.y), (b.x, b.bottom()), (b.right(), b.bottom())].map(|p| place.shown_at(p));
         let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
@@ -597,7 +646,7 @@ impl<'a> Shown<'a> {
                     preedit: *preedit,
                 })
             }
-            Placing::Nowhere => None,
+            Placing::Nowhere(_) => None,
         }
     }
 }

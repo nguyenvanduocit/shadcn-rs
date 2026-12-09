@@ -437,7 +437,7 @@ pub fn camera_voice_view(props: CameraVoiceViewProps) -> Element {
                     .radius(move || c.get().radius.md)
                     .overflow(Overflow::Hidden)
                     .background(move || c.get().inset)
-                    .on_measured(move |b| {
+                    .on_measured(move |gui::Placed { bounds: b, .. }| {
                         if place.get_untracked() != *b {
                             place.set(*b);
                         }

@@ -745,9 +745,9 @@ impl Menu {
         let Some(layout) = gui::untracked(|| scroll.layout()) else {
             return;
         };
-        let top = layout.bounds.y + layout.padding.top;
-        let bottom = layout.bounds.bottom() - layout.padding.bottom;
         let (x, y) = layout.offset;
+        let top = layout.bounds.y + layout.padding.top + y;
+        let bottom = layout.bounds.bottom() - layout.padding.bottom + y;
         let to = if b.y < top {
             y - (top - b.y)
         } else if b.bottom() > bottom {
@@ -1379,7 +1379,7 @@ impl Menu {
         let measured = Rc::clone(&row.measured);
         let d = d
             .node_ref(row.node)
-            .on_measured(move |bounds| measured.set(Some(*bounds)));
+            .on_measured(move |placed| measured.set(Some(placed.bounds)));
         let node = row.node;
         let released = row.clone();
         items

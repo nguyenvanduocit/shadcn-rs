@@ -869,7 +869,7 @@ fn wipe(cx: Cx) -> Div {
                 .overflow(Overflow::Hidden)
                 .border(1.0)
                 .border_color(move || c.get().border)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (width.get_untracked() - b.width).abs() > 0.5 {
                         width.set(b.width);
                     }

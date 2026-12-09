@@ -302,7 +302,7 @@ pub fn eval_run_progress<M>(props: impl IntoValue<EvalRunProgressProps, M>) -> E
                             let rows = n.div_ceil(per).max(1);
                             px32(fl(rows)) * (SQUARE + GAP) - GAP
                         })
-                        .on_measured(move |b| {
+                        .on_measured(move |gui::Placed { bounds: b, .. }| {
                             if (width.get_untracked() - b.width).abs() > 0.5 {
                                 width.set(b.width);
                             }

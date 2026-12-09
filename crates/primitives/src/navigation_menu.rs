@@ -217,7 +217,7 @@ struct Nav {
     top: Collection<()>,
     /// Where the triggers and links of the menu were laid out: a press on
     /// one is not outside a panel.
-    boxes: WorldRefCell<Vec<(FocusId, Bounds)>>,
+    boxes: WorldRefCell<Vec<(FocusId, gui::Placed)>>,
     /// The open item's trigger box (tracked: the indicator's).
     active: Signal<Option<Bounds>>,
     timer: WorldCell<Option<TimerId>>,
@@ -621,7 +621,7 @@ impl NavigationMenu {
         d.role(Role::List)
     }
 
-    fn measured(self, focus: FocusId, b: Bounds) {
+    fn measured(self, focus: FocusId, b: gui::Placed) {
         if !self.nav.is_alive() {
             return;
         }
@@ -647,7 +647,9 @@ impl NavigationMenu {
         self.with(|n| {
             n.boxes.with(|boxes| {
                 boxes.iter().any(|(f, b)| {
-                    top.index_of(*f).is_some() && x >= b.x && x <= b.right() && y >= b.y && y <= b.bottom()
+                    top.index_of(*f).is_some()
+                        && b.to_window()
+                            .is_some_and(|b| x >= b.x && x <= b.right() && y >= b.y && y <= b.bottom())
                 })
             })
         })
@@ -935,8 +937,8 @@ impl NavigationMenuItem {
         let d = d
             .on_measured(move |b| {
                 self.nav.measured(focus.id(), *b);
-                if gui::untracked(|| self.is_open()) && active.is_alive() && active.get_untracked() != Some(*b) {
-                    active.set(Some(*b));
+                if gui::untracked(|| self.is_open()) && active.is_alive() && active.get_untracked() != Some(b.bounds) {
+                    active.set(Some(b.bounds));
                 }
             })
             .on_key_down(move |ev| self.on_trigger_key(ev));
@@ -978,7 +980,7 @@ impl NavigationMenuItem {
         let size = nav.with(|n| n.viewport_size);
         let d = if nav.has_viewport() {
             d.on_measured(move |b| {
-                let now = Some((b.width, b.height));
+                let now = Some((b.bounds.width, b.bounds.height));
                 if size.is_alive() && size.get_untracked() != now {
                     size.set(now);
                 }

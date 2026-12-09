@@ -95,7 +95,7 @@ pub struct ScrollNode {
     /// when its key leaves and comes back. A gesture, its latch and its
     /// fling are the instance's.
     pub instance: u64,
-    /// The transform its children paint under: the scroll offset is its offset.
+    /// The transform whose local scroll translation positions its children.
     pub content: u32,
     /// The committed offset as drawn, in pixels and within the built bounds.
     pub offset: (f32, f32),
@@ -113,6 +113,8 @@ pub struct ScrollNode {
     /// The vertical offsets that the current commit can draw without
     /// exposing unbuilt list content. The input target can pass this edge.
     pub(crate) built_y: Option<(i64, i64)>,
+    /// The offsets for which the committed recordings cover the scrollport.
+    pub(crate) recorded: Option<motion::Range>,
     /// Its offsets run from the right.
     pub rtl: bool,
     /// Bumped by each jump the program made (`crate::scroll::Move::Jump`):
@@ -122,6 +124,8 @@ pub struct ScrollNode {
     pub generation: u64,
     /// Thumb moved with this container, when the scrollbar is present.
     pub thumb: Option<ThumbNode>,
+    /// The laid-out thumb colour, including when overflow fits and no thumb is painted.
+    pub(crate) thumb_color: crate::Color,
     /// The scroll container around it, by index in [`Compositing::scrollers`].
     pub parent: Option<u32>,
     /// It has a wheel handler of its own: the UI is asked before it scrolls.
@@ -139,6 +143,12 @@ impl ScrollNode {
             start: self.start,
             end: self.end,
         }
+    }
+
+    /// The target can run ahead of both the built rows and the recording.
+    pub(crate) fn drawn_pos(&self, target: motion::Exact) -> motion::Exact {
+        let built = scroll_within_built(target, self.built_y);
+        self.recorded.map_or(built, |range| range.clamp(built))
     }
 }
 
@@ -615,13 +625,23 @@ fn place_moment(
     let opacity = if m.invisible { 0.0 } else { moment.opacity };
     (
         TransformNode {
-            parent: 0,
             offset,
             matrix,
+            ..TransformNode::default()
         },
         opacity,
         painted,
     )
+}
+
+pub(crate) fn resolve_layout_scene(scene: &Scene) -> std::borrow::Cow<'_, Scene> {
+    match compose::resolve_whole(scene) {
+        Some(properties) => std::borrow::Cow::Owned(Scene {
+            properties,
+            ..scene.clone()
+        }),
+        None => std::borrow::Cow::Borrowed(scene),
+    }
 }
 
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
@@ -714,6 +734,14 @@ impl PropertiesDelta {
         self.transforms.is_empty() && self.clips.is_empty() && self.effects.is_empty()
     }
 
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.transforms
+            .len()
+            .saturating_add(self.clips.len())
+            .saturating_add(self.effects.len())
+    }
+
     /// Whether applied to `old` it changes the trees' shape: their sizes,
     /// or what an entry hangs from (a transform's or an effect's parent, the
     /// transform a clip or an effect lies under, an effect's own turn and
@@ -773,6 +801,8 @@ pub struct Commit {
     pub properties: PropertiesDelta,
     /// The tables of what it moves, each when it changed.
     pub scrollers: Option<Arc<[ScrollNode]>>,
+    /// Edited indices when a scroll-only commit kept the same table index.
+    pub(crate) scroll_writes: smallvec::SmallVec<[u32; 4]>,
     /// Replacement hit regions when they changed.
     pub hits: Option<Arc<[Hit]>>,
     /// Replacement motion records when they changed.
@@ -816,6 +846,7 @@ impl Commit {
         self.chunks.clear();
         self.properties.clear();
         self.scrollers = None;
+        self.scroll_writes.clear();
         self.hits = None;
         self.moving = None;
         self.texts = None;
@@ -1026,6 +1057,14 @@ gui_api! {
 }
 
 impl Presented {
+    /// The fallback before a render thread has published a presentation.
+    pub(crate) fn of_layout(scene: &Scene, commit: u64) -> Self {
+        let mut presented = Self::of(scene, commit);
+        if let Some(properties) = compose::resolve_whole(scene) {
+            presented.properties = properties;
+        }
+        presented
+    }
     /// The one way a snapshot is made from a scene (the frame the
     /// compositor composed, or, before any frame was presented, the scene
     /// committed): its tables, its property trees, its scale, no layer
@@ -1058,10 +1097,11 @@ impl Presented {
 
     fn scroll_pos(&self, instance: u64) -> Option<motion::Exact> {
         let i = usize::try_from(*self.scroll.index.as_ref()?.by_instance.get(&instance)?).ok()?;
-        self.scroll.get(i).map(|s| s.pos)
+        let node = self.scrollers.get(i)?;
+        Some(node.drawn_pos(self.scroll.get(i)?.pos))
     }
 
-    /// The nearest scroller whose target was held at the built edge under a press.
+    /// The nearest list whose target was held at a built or recorded edge under a press.
     pub(crate) fn held_scroll_at(&self, point: (f32, f32)) -> Option<(&ScrollNode, motion::Exact)> {
         let hit = crate::clip::HitView::of(self, None).hit(point, |hit| !hit.below_modal)?;
         let mut next = hit.scroller;
@@ -1069,8 +1109,8 @@ impl Presented {
             let i = usize::try_from(i).ok()?;
             let node = self.scrollers.get(i)?;
             let pos = self.scroll.get(i)?.pos;
-            let drawn = scroll_within_built(pos, node.built_y);
-            if drawn != pos {
+            let drawn = node.drawn_pos(pos);
+            if node.built_y.is_some() && drawn != pos {
                 return Some((node, drawn));
             }
             next = node.parent;
@@ -1563,6 +1603,7 @@ pub struct ShownScroll {
 /// frame's present time.
 pub struct Compositor {
     scene: Scene,
+    spaces: compose::CommittedSpaces,
     endpoint_time: Option<u64>,
     endpoint_chunks: Vec<usize>,
     /// Where each chunk is in `scene.chunks`.
@@ -1639,6 +1680,7 @@ impl Compositor {
             endpoint_time: None,
             endpoint_chunks: Vec::new(),
             scene: Scene::default(),
+            spaces: compose::CommittedSpaces::default(),
             index: foldhash::HashMap::default(),
             scrolls: Scrolls::default(),
             glyphs,
@@ -1702,6 +1744,7 @@ impl Compositor {
     pub fn into_accepted(self) -> (Arc<OnScreen>, Accepted) {
         let Self {
             scene: _,
+            spaces: _,
             index: _,
             scrolls,
             glyphs: _,
@@ -1933,13 +1976,9 @@ impl Compositor {
             pending.all = true;
         }
         let properties = &mut commit.properties;
-        if !pending.all && properties.reshapes(&scene.properties) {
+        let reshaped = commit.full || commit.scale != scene.scale || properties.reshapes(&self.spaces.raw);
+        if reshaped {
             pending.all = true;
-        }
-        if !pending.all {
-            pending.transforms.extend(properties.transforms.iter().map(|(i, _)| *i));
-            pending.clips.extend(properties.clips.iter().map(|(i, _)| *i));
-            pending.effects.extend(properties.effects.iter().map(|(i, _)| *i));
         }
         scene.size = commit.size;
         scene.scale = commit.scale;
@@ -1964,8 +2003,9 @@ impl Compositor {
                 }
             }
         }
-        properties.apply(&mut scene.properties);
+        self.spaces.apply(properties, scene, &mut self.links, pending, reshaped);
         if let Some(s) = commit.scrollers.take() {
+            self.scroll_shown.table_written(&commit.scroll_writes);
             scene.compositing.scrollers = s;
         }
         if let Some(h) = commit.hits.take() {
@@ -2208,6 +2248,13 @@ impl Compositor {
     #[must_use]
     pub fn props_copied(&self) -> usize {
         self.props_copied
+    }
+
+    /// Transform entries visited while resolving committed scroll translations.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn resolve_visits(&self) -> u64 {
+        self.spaces.visits
     }
 
     /// Whether `node` (as some frame showed it) can scroll by `delta` from

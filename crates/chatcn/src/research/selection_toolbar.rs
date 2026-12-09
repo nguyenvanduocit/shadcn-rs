@@ -378,7 +378,7 @@ impl IntoElement for SelectionToolbar {
             div()
                 .named("selection-toolbar-target")
                 .position(Position::Relative)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     let flip = b.y < 52.0;
                     if gui::untrack(|| below.get()) != flip {
                         below.set(flip);

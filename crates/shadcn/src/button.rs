@@ -216,7 +216,7 @@ forward! {
     /// As on [`Div`].
     fn on_mouse_down(f: impl Fn(&gui::ClickEvent) + 'static);
     /// As on [`Div`].
-    fn on_measured(f: impl Fn(&gui::Bounds) + 'static);
+    fn on_measured(f: impl Fn(&gui::Placed) + 'static);
     /// As on [`Div`].
     fn on_drag(f: impl Fn(&gui::DragEvent) + 'static);
     /// As on [`Div`].

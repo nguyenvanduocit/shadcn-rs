@@ -8,8 +8,8 @@ use gui::component::{each, once, show};
 use gui::prelude::*;
 use gui::value::{IntoValue, Value};
 use gui::{
-    Bounds, Callback, Computed, DragPhase, Element, FocusHandle, KeyEvent, NamedKey, Signal, TextField, div, drawing,
-    text, text_bound,
+    Callback, Computed, DragPhase, Element, FocusHandle, KeyEvent, NamedKey, Signal, TextField, div, drawing, text,
+    text_bound,
 };
 
 use super::BranchStatus;
@@ -573,7 +573,7 @@ impl IntoElement for CanvasChat {
                             })
                             .aria_selected(move || Some(selection.with(|selected| selected.as_ref() == Some(&id()))))
                             .ring(move || interaction.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-                            .on_measured(move |bounds| {
+                            .on_measured(move |gui::Placed { bounds, .. }| {
                                 let height = bounds.height / camera.get_untracked().zoom;
                                 let id = id();
                                 if heights
@@ -673,7 +673,7 @@ impl IntoElement for CanvasChat {
                                     })
                                     .child(
                                         div()
-                                            .on_measured(move |bounds| {
+                                            .on_measured(move |gui::Placed { bounds, .. }| {
                                                 if content_height.get_untracked() != bounds.height {
                                                     content_height.set(bounds.height);
                                                 }
@@ -720,7 +720,7 @@ impl IntoElement for CanvasChat {
                 .flex_grow(1.0)
                 .min_height(0.0)
                 .overflow(Overflow::Hidden)
-                .on_measured(move |b: &Bounds| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if size.get_untracked() != (b.width, b.height) {
                         size.set((b.width, b.height));
                     }

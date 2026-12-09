@@ -572,7 +572,7 @@ fn popup_window<M: SelectModel>(
                 let depths = Rc::clone(&depths);
                 let button = scroll_button(select, up)
                     .background(theme.bind_ink(Tone::role(ColorRole::Popover)))
-                    .on_measured(move |bounds| {
+                    .on_measured(move |gui::Placed { bounds, .. }| {
                         let (top, bottom) = depths.get();
                         let next = if up {
                             (bounds.height, bottom)

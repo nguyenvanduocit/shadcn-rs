@@ -537,7 +537,7 @@ fn stage(cx: Cx) -> Div {
         .height(move || cx.data.with(|p| p.height))
         .align_items(Align::Center)
         .overflow(Overflow::Hidden)
-        .on_measured(move |b| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if cx.seen.get_untracked() != Some(b.width) {
                 cx.seen.set(Some(b.width));
             }

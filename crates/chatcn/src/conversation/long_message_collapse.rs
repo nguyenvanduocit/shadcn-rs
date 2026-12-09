@@ -333,7 +333,7 @@ impl IntoElement for LongMessage {
                                 .flex_shrink(0.0)
                                 .text_size(15.0)
                                 .line_height(LineHeight::Px(LINE))
-                                .on_measured(move |b| {
+                                .on_measured(move |gui::Placed { bounds: b, .. }| {
                                     if column.get_untracked() != Some(*b) {
                                         column.set(Some(*b));
                                     }
@@ -345,7 +345,7 @@ impl IntoElement for LongMessage {
                                         let i = row.key();
                                         text_bound(move || paras.with(|p| p.get(i).cloned().unwrap_or_default()))
                                             .named("long-message-paragraph")
-                                            .on_measured(move |b| {
+                                            .on_measured(move |gui::Placed { bounds: b, .. }| {
                                                 let same =
                                                     boxes.with_untracked(|v| v.get(i).copied().flatten()) == Some(*b);
                                                 if !same {

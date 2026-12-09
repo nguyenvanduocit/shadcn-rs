@@ -1158,7 +1158,7 @@ impl Focusables {
 /// against the frame as it is now. A frame already taken (focus alone
 /// moved since) is not read again.
 pub(crate) fn publish(frame: &Frame) {
-    let key = (frame.epoch(), frame.slot_changes.end());
+    let key = (frame.epoch(), frame.focus_revision);
     if window_focus(|w| w.is_some_and(|w| w.focusables.of == Some(key))) {
         return;
     }

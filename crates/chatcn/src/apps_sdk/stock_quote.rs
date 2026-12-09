@@ -363,7 +363,7 @@ pub fn stock_quote(props: StockQuoteProps) -> Element {
                     .now(index.map(|i| f64::from(fcount(i))))
                     .text(Some(readout()))
             })
-            .on_measured(move |b| bounds.set((b.width, b.height)))
+            .on_measured(move |gui::Placed { bounds: b, .. }| bounds.set((b.width, b.height)))
             .on_pointer_move(move |event| {
                 if awake() && drag.get_untracked().is_none() {
                     let b = event.bounds;

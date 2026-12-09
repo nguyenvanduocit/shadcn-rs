@@ -521,7 +521,7 @@ fn view_tabs(
                 }
             })
             .ring(move || i.focus_visible().then(|| Ring::new(2.0, c.get().accent)))
-            .on_measured(move |b| {
+            .on_measured(move |gui::Placed { bounds: b, .. }| {
                 let w = b.width;
                 widths.update(|ws| match view {
                     ArtifactView::Code if (ws.0 - w).abs() > 0.5 => ws.0 = w,
@@ -1307,7 +1307,7 @@ impl IntoElement for ArtifactLayout {
                 .min_width(0.0)
                 .min_height(0.0)
                 .background(move || c.get().bg)
-                .on_measured(move |b| width.set(b.width))
+                .on_measured(move |gui::Placed { bounds: b, .. }| width.set(b.width))
                 .child(group)
                 .child(drawer)
                 .into_element()

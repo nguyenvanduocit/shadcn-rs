@@ -219,7 +219,7 @@ pub fn copilot_target(name: impl Into<String>, child: impl IntoElement + 'static
                 t.remove(&gone);
             })
         });
-        el.on_measured(move |b| {
+        el.on_measured(move |gui::Placed { bounds: b, .. }| {
             if targets.with_untracked(|t| t.get(&name) != Some(b)) {
                 targets.update(|t| {
                     t.insert(name.clone(), *b);
@@ -910,7 +910,7 @@ impl IntoElement for CopilotDrawer {
                 .height(pct(100.0))
                 .display(Display::Flex)
                 .overflow(Overflow::Hidden)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if host.get_untracked() != *b {
                         host.set(*b);
                     }

@@ -18,14 +18,14 @@ use super::{
 
 /// Where a placed node puts its children.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct Placed {
+pub(super) struct ChildPlacement {
     /// The node's index in the frame.
     index: usize,
     layer_root: Option<super::Slot>,
+    scroller: Option<super::Slot>,
     /// The children's origin in their paint space: the node's box there.
     origin: (f32, f32),
-    /// What takes the children's paint space to the window: the node's,
-    /// less its scroll offset.
+    /// What takes the children's paint space to layout space.
     offset: (f32, f32),
     /// The clip its children paint inside, its corners, and the node that set it.
     clip: Option<Bounds>,
@@ -74,7 +74,7 @@ fn location(rtl_block: Option<f32>, position: Position, l: &Layout) -> (f32, f32
 /// Where a node is placed from: its parent's placing, or the layer's origin.
 #[derive(Clone, Copy)]
 struct From<'p> {
-    parent: Option<&'p Placed>,
+    parent: Option<&'p ChildPlacement>,
     origin: (f32, f32),
     opened: Option<crate::placement::Placement>,
 }
@@ -326,11 +326,27 @@ impl LayoutTree {
             || (ex.behaviour.scroll.is_some() && node.children.iter().any(Node::moved));
         let mut kids_changed = false;
         let mut text_moved = append;
+        let mut scroll_only = false;
+        let mut measure_due = true;
         if recompute {
             self.visits.placed = self.visits.placed.saturating_add(1);
             let mut tracker = std::mem::take(&mut ex.place);
             let (probe, marks) = (*self.probe, Rc::clone(&self.marks));
             let boxes = std::mem::take(&mut ex.spare_boxes);
+            let previous_interest = frame.node(index).and_then(|n| n.scroll.map(|s| s.interest));
+            let native_scroll = frame
+                .node(index)
+                .filter(|old| {
+                    !again
+                        && !all
+                        && !moved
+                        && !ran_again
+                        && !self.structure
+                        && ex.below & (need::PLACE | need::RESOLVE) == 0
+                        && ex.behaviour.scroll.is_none()
+                        && old.look.text.direction == ex.text.direction
+                })
+                .and_then(|n| n.scroll);
             let span = ex.element.common().and_then(|c| c.span.as_ref()).and_then(|span| {
                 if !again
                     && !append
@@ -343,7 +359,18 @@ impl LayoutTree {
             });
             let (mut fresh, kids) = tracker.run(probe, &marks, u, need::PLACE, || {
                 crate::TextRef::during_layout(ex.element.common().and_then(|c| c.text_ref), || {
-                    self.frame_node(&ex, node, from, address, state, boxes, text, span)
+                    self.frame_node(
+                        &ex,
+                        node,
+                        from,
+                        address,
+                        state,
+                        boxes,
+                        text,
+                        span,
+                        previous_interest,
+                        native_scroll,
+                    )
                 })
             });
             ex.place = tracker;
@@ -357,6 +384,7 @@ impl LayoutTree {
             if ex.measures {
                 motion.natural(ex.id, fresh.bounds.height);
             }
+            let placed = super::Placed::new(fresh.bounds, address, fresh.scroller, ex.id);
             let fresh_behaviour = std::mem::take(&mut ex.fresh_behaviour);
             let spans = !ex.behaviour.spans.is_empty();
             match append {
@@ -391,10 +419,29 @@ impl LayoutTree {
                             || slot.content != fresh.content
                             || slot.span != fresh.span
                             || slot.text_marks != fresh.text_marks;
+                        let old_scroll = std::mem::replace(&mut slot.scroll, fresh.scroll);
+                        if !fresh_behaviour
+                            && *slot == fresh
+                            && let Some((old, next)) = old_scroll.zip(fresh.scroll)
+                        {
+                            // A jump changes the scroll generation and has
+                            // to republish paint state. Its box is still the
+                            // same measurement.
+                            measure_due = false;
+                            scroll_only = old.same_configuration(next);
+                        }
+                        slot.scroll = old_scroll;
+                        let interest_changed = old_scroll.map(|s| s.interest) != fresh.scroll.map(|s| s.interest);
+                        #[cfg(test)]
+                        if interest_changed && old_scroll.is_some() && fresh.scroll.is_some() {
+                            self.visits.interest_moves = self.visits.interest_moves.saturating_add(1);
+                        }
                         changed = Some(Changed {
                             index: u32::try_from(index).unwrap_or(u32::MAX),
                             before: slot.bounds,
                             repainted,
+                            scroll_only,
+                            interest_changed,
                         });
                         let old = std::mem::replace(slot, fresh);
                         // What it showed is the node's spare: it writes the
@@ -419,6 +466,8 @@ impl LayoutTree {
                                 index: u32::try_from(index).unwrap_or(u32::MAX),
                                 before: slot.bounds,
                                 repainted: false,
+                                scroll_only: false,
+                                interest_changed: false,
                             });
                         }
                         if old_name != ex.behaviour.semantics.node {
@@ -449,10 +498,26 @@ impl LayoutTree {
                     }
                 }
             }
+            if measure_due
+                && !self.detached
+                && let Some(f) = &ex.behaviour.handlers.measured
+            {
+                self.measured_due.with_mut(|d| d.push((Rc::clone(f), placed)));
+            }
             ex.ran = ran;
             kids_changed = ex.kids != Some(kids);
             ex.kids = Some(kids);
             ex.own &= !need::PLACE;
+        }
+        if scroll_only
+            && !kids_changed
+            && !all
+            && !ran_again
+            && !self.structure
+            && ex.below & (need::PLACE | need::RESOLVE) == 0
+        {
+            self.put_extra(u, ex);
+            return;
         }
         let Some(kids) = ex.kids else {
             self.put_extra(u, ex);
@@ -551,7 +616,9 @@ impl LayoutTree {
         mut boxes: Vec<InlineSlot>,
         text: &mut TextSystem,
         span: Option<(Bounds, super::frame::FrameSpan)>,
-    ) -> (FrameNode, Placed) {
+        previous_interest: Option<Bounds>,
+        native_scroll: Option<Scroll>,
+    ) -> (FrameNode, ChildPlacement) {
         let index = address.index();
         let l = node.layout();
         let parent = from.parent;
@@ -593,13 +660,6 @@ impl LayoutTree {
             y: space.y + offset.1,
             ..space
         };
-        // A detached tree tells the window's code nothing it laid out.
-        if let Some(f) = ex.behaviour.handlers.measured.as_ref().filter(|_| !self.detached) {
-            // Run once its tree's lists are filled (`join_lists`), which it
-            // may read; what it writes is read again by the pass it asks
-            // for, not by this one.
-            self.measured_due.with_mut(|d| d.push((Rc::clone(f), bounds)));
-        }
         let padding_box = bounds.inset(l.border.top, l.border.right, l.border.bottom, l.border.left);
         let content_box = padding_box.inset(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
         let space_content = space
@@ -613,7 +673,19 @@ impl LayoutTree {
 
         let scrolls = ex.style.overflow_x == Overflow::Scroll || ex.style.overflow_y == Overflow::Scroll;
         let mut scroll: Option<Scroll> = None;
-        if scrolls || ex.behaviour.scroll.is_some() {
+        if let Some(mut last) = native_scroll.filter(|_| scrolls) {
+            use crate::compositor::motion;
+            let wanted = state.scroll.get(&ex.id).copied().unwrap_or_default();
+            last.pos = last.range().clamp(wanted);
+            last.offset = motion::px2(last.pos);
+            last.generation = state.scroll_generation.get(&ex.id).copied().unwrap_or_default();
+            last.thumb = if ex.style.scrollbar_hidden {
+                Color::TRANSPARENT
+            } else {
+                ex.text.color.opacity(0.25)
+            };
+            scroll = Some(last);
+        } else if scrolls || ex.behaviour.scroll.is_some() {
             // How far the children reach (left, right, down), for scroll
             // limits, and where they lie for a scroll handle.
             let mut e = Reach::default();
@@ -688,6 +760,7 @@ impl LayoutTree {
                     });
                 let pos = motion::Range { start, end }.clamp(want);
                 Scroll {
+                    interest: Bounds::default(),
                     offset: motion::px2(scroll_within_built(pos, built_y)),
                     applied: (0.0, 0.0),
                     max: if built_y.is_some() { motion::px2(end) } else { max },
@@ -786,6 +859,7 @@ impl LayoutTree {
                 });
             }
             scroll = Some(Scroll {
+                interest: Bounds::default(),
                 offset,
                 applied: (0.0, 0.0),
                 max,
@@ -802,6 +876,21 @@ impl LayoutTree {
         let applied = (if rtl { scrolled.0 } else { -scrolled.0 }, -scrolled.1);
         if let Some(s) = &mut scroll {
             s.applied = applied;
+            let viewport = padding_box.translated(-applied.0, -applied.1);
+            // The list already budgeted and built these rows for motion
+            // before the next commit. The recording has to cover their
+            // whole displayed range even at the edge of an old band.
+            let needed = s.built_y.map_or(viewport, |(first, last)| {
+                use crate::compositor::motion::px;
+                let snap = |pos| crate::geometry::device_snapped((0.0, px(pos)), state.scale).1;
+                let x = -applied.0;
+                padding_box
+                    .translated(x, snap(first))
+                    .union(&padding_box.translated(x, snap(last)))
+            });
+            s.interest = previous_interest
+                .filter(|interest| interest.holds(&needed))
+                .unwrap_or_else(|| viewport.outset(crate::paint::CULL_MARGIN).union(&needed));
         }
         let (child_clip, child_radius, child_curve, child_clipper) =
             if ex.style.clips() || matches!(ex.content, Pending::Input(_)) {
@@ -813,7 +902,9 @@ impl LayoutTree {
                     bottom_left: (r.bottom_left - l.border.bottom.max(l.border.left)).max(0.0),
                 };
                 (
-                    Some(clip.map_or(padding_box, |c| c.intersect(&padding_box))),
+                    scroll
+                        .is_none()
+                        .then(|| clip.map_or(padding_box, |c| c.intersect(&padding_box))),
                     inner,
                     ex.style.shape.curve(),
                     Some(index),
@@ -895,6 +986,7 @@ impl LayoutTree {
             clip_curve,
             clipper,
             layer_root: parent.map_or((ex.layer != 0).then_some(address), |p| p.layer_root),
+            scroller: parent.and_then(|p| p.scroller),
             parent: parent.map(|p| p.index),
             look: Look {
                 background: ex.style.background,
@@ -931,11 +1023,12 @@ impl LayoutTree {
             content,
             scroll,
         };
-        let kids = Placed {
+        let kids = ChildPlacement {
             index,
             layer_root: fresh.layer_root,
+            scroller: scroll.map(|_| address).or(fresh.scroller),
             origin: (space.x, space.y),
-            offset: (offset.0 + applied.0, offset.1 + applied.1),
+            offset,
             clip: child_clip,
             clip_radius: child_radius,
             clip_curve: child_curve,
@@ -949,7 +1042,7 @@ impl LayoutTree {
 
 fn span_geometry(
     frame: &Frame,
-    parent: &Placed,
+    parent: &ChildPlacement,
     span: &crate::element::SpanNode,
     text: &mut TextSystem,
     fragments: Option<Vec<Bounds>>,

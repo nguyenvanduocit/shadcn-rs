@@ -214,7 +214,7 @@ pub fn pipeline_diagram(props: PipelineDiagramProps) -> Element {
                     FlexDirection::Column
                 }
             })
-            .on_measured(move |bounds| {
+            .on_measured(move |gui::Placed { bounds, .. }| {
                 width.set(bounds.width);
                 viewport.update(bounds);
             })

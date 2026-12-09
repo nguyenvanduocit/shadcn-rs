@@ -56,9 +56,9 @@ impl Modifiers {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ClickEvent {
-    /// Horizontal position in window pixels.
+    /// Horizontal position mapped into the receiving node's layout space.
     pub x: f32,
-    /// Vertical position in window pixels.
+    /// Vertical position mapped into the receiving node's layout space.
     pub y: f32,
     /// The box of the node whose handler runs.
     pub bounds: Bounds,
@@ -66,16 +66,17 @@ pub struct ClickEvent {
     pub modifiers: Modifiers,
 }
 
-/// The pointer moving over a node: where (window pixels, as a click's) and
-/// the node's box.
+/// The pointer moving over a node.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct PointerEvent {
-    /// Horizontal position in window pixels.
+    /// Horizontal position mapped into the receiving node's layout space.
     pub x: f32,
-    /// Vertical position in window pixels.
+    /// Vertical position mapped into the receiving node's layout space.
     pub y: f32,
-    /// Window bounds of the receiving node.
+    /// The sampled pointer position in window pixels.
+    pub window_position: (f32, f32),
+    /// Layout-space bounds of the receiving node.
     pub bounds: Bounds,
 }
 
@@ -151,10 +152,12 @@ pub enum PointerId {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DragEvent {
-    /// Horizontal position in window pixels.
+    /// Horizontal position mapped into the captured node's layout space.
     pub x: f32,
-    /// Vertical position in window pixels.
+    /// Vertical position mapped into the captured node's layout space.
     pub y: f32,
+    /// The sampled pointer position in window pixels.
+    pub window_position: (f32, f32),
     /// The box of the dragged node, as of the last frame.
     pub bounds: Bounds,
     /// Current stage of the captured drag.

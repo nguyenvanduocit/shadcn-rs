@@ -441,7 +441,7 @@ impl IntoElement for QuoteReplyChip {
                                 .top(0.0)
                                 .opacity(0.0)
                                 .pass_through()
-                                .on_measured(move |b| {
+                                .on_measured(move |gui::Placed { bounds: b, .. }| {
                                     if (full.get_untracked() - b.height).abs() > 0.5 {
                                         full.set(b.height);
                                     }

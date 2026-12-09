@@ -338,7 +338,7 @@ pub fn api_snippet(props: ApiSnippetProps) -> Element {
         let width = Signal::new(0.0);
         let stage = frame()
             .named("api-snippet")
-            .on_measured(move |bounds| width.set(bounds.width))
+            .on_measured(move |gui::Placed { bounds, .. }| width.set(bounds.width))
             .flex_direction(move || {
                 if width.get() >= 840.0 {
                     FlexDirection::Row

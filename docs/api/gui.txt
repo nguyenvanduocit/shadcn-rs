@@ -470,6 +470,8 @@ impl core::clone::Clone for gui::LineBox
 impl core::clone::Clone for gui::LineBox
 impl core::clone::Clone for gui::MarkMeaning
 impl core::clone::Clone for gui::MarkMeaning
+impl core::clone::Clone for gui::Placed
+impl core::clone::Clone for gui::Placed
 impl core::clone::Clone for gui::RangeRect
 impl core::clone::Clone for gui::RangeRect
 impl core::clone::Clone for gui::Scope
@@ -979,6 +981,8 @@ impl core::clone::TrivialClone for gui::LineBox
 impl core::clone::TrivialClone for gui::LineBox
 impl core::clone::TrivialClone for gui::MarkMeaning
 impl core::clone::TrivialClone for gui::MarkMeaning
+impl core::clone::TrivialClone for gui::Placed
+impl core::clone::TrivialClone for gui::Placed
 impl core::clone::TrivialClone for gui::RangeRect
 impl core::clone::TrivialClone for gui::RangeRect
 impl core::clone::TrivialClone for gui::Scope
@@ -1596,6 +1600,8 @@ impl core::cmp::PartialEq for gui::LineBox
 impl core::cmp::PartialEq for gui::LineBox
 impl core::cmp::PartialEq for gui::MarkMeaning
 impl core::cmp::PartialEq for gui::MarkMeaning
+impl core::cmp::PartialEq for gui::Placed
+impl core::cmp::PartialEq for gui::Placed
 impl core::cmp::PartialEq for gui::RangeRect
 impl core::cmp::PartialEq for gui::RangeRect
 impl core::cmp::PartialEq for gui::Scope
@@ -2327,6 +2333,8 @@ impl core::fmt::Debug for gui::LineBox
 impl core::fmt::Debug for gui::LineBox
 impl core::fmt::Debug for gui::MarkMeaning
 impl core::fmt::Debug for gui::MarkMeaning
+impl core::fmt::Debug for gui::Placed
+impl core::fmt::Debug for gui::Placed
 impl core::fmt::Debug for gui::RangeRect
 impl core::fmt::Debug for gui::RangeRect
 impl core::fmt::Debug for gui::Scope
@@ -2953,6 +2961,8 @@ impl core::marker::Copy for gui::LineBox
 impl core::marker::Copy for gui::LineBox
 impl core::marker::Copy for gui::MarkMeaning
 impl core::marker::Copy for gui::MarkMeaning
+impl core::marker::Copy for gui::Placed
+impl core::marker::Copy for gui::Placed
 impl core::marker::Copy for gui::RangeRect
 impl core::marker::Copy for gui::RangeRect
 impl core::marker::Copy for gui::Scope
@@ -3299,6 +3309,8 @@ impl core::marker::Freeze for gui::LineBox
 impl core::marker::Freeze for gui::LineBox
 impl core::marker::Freeze for gui::MarkMeaning
 impl core::marker::Freeze for gui::MarkMeaning
+impl core::marker::Freeze for gui::Placed
+impl core::marker::Freeze for gui::Placed
 impl core::marker::Freeze for gui::RangeRect
 impl core::marker::Freeze for gui::RangeRect
 impl core::marker::Freeze for gui::Scope
@@ -3845,6 +3857,8 @@ impl core::marker::Send for gui::LineBox
 impl core::marker::Send for gui::LineBox
 impl core::marker::Send for gui::MarkMeaning
 impl core::marker::Send for gui::MarkMeaning
+impl core::marker::Send for gui::Placed
+impl core::marker::Send for gui::Placed
 impl core::marker::Send for gui::RangeRect
 impl core::marker::Send for gui::RangeRect
 impl core::marker::Send for gui::TextRange
@@ -4331,6 +4345,8 @@ impl core::marker::StructuralPartialEq for gui::LineBox
 impl core::marker::StructuralPartialEq for gui::LineBox
 impl core::marker::StructuralPartialEq for gui::MarkMeaning
 impl core::marker::StructuralPartialEq for gui::MarkMeaning
+impl core::marker::StructuralPartialEq for gui::Placed
+impl core::marker::StructuralPartialEq for gui::Placed
 impl core::marker::StructuralPartialEq for gui::RangeRect
 impl core::marker::StructuralPartialEq for gui::RangeRect
 impl core::marker::StructuralPartialEq for gui::Scope
@@ -4770,6 +4786,8 @@ impl core::marker::Sync for gui::LineBox
 impl core::marker::Sync for gui::LineBox
 impl core::marker::Sync for gui::MarkMeaning
 impl core::marker::Sync for gui::MarkMeaning
+impl core::marker::Sync for gui::Placed
+impl core::marker::Sync for gui::Placed
 impl core::marker::Sync for gui::RangeRect
 impl core::marker::Sync for gui::RangeRect
 impl core::marker::Sync for gui::TextRange
@@ -5254,6 +5272,8 @@ impl core::marker::Unpin for gui::LineBox
 impl core::marker::Unpin for gui::LineBox
 impl core::marker::Unpin for gui::MarkMeaning
 impl core::marker::Unpin for gui::MarkMeaning
+impl core::marker::Unpin for gui::Placed
+impl core::marker::Unpin for gui::Placed
 impl core::marker::Unpin for gui::RangeRect
 impl core::marker::Unpin for gui::RangeRect
 impl core::marker::Unpin for gui::Scope
@@ -5817,6 +5837,8 @@ impl core::marker::UnsafeUnpin for gui::LineBox
 impl core::marker::UnsafeUnpin for gui::LineBox
 impl core::marker::UnsafeUnpin for gui::MarkMeaning
 impl core::marker::UnsafeUnpin for gui::MarkMeaning
+impl core::marker::UnsafeUnpin for gui::Placed
+impl core::marker::UnsafeUnpin for gui::Placed
 impl core::marker::UnsafeUnpin for gui::RangeRect
 impl core::marker::UnsafeUnpin for gui::RangeRect
 impl core::marker::UnsafeUnpin for gui::Scope
@@ -6385,6 +6407,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::LineBox
 impl core::panic::unwind_safe::RefUnwindSafe for gui::LineBox
 impl core::panic::unwind_safe::RefUnwindSafe for gui::MarkMeaning
 impl core::panic::unwind_safe::RefUnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::RefUnwindSafe for gui::Placed
+impl core::panic::unwind_safe::RefUnwindSafe for gui::Placed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::RefUnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Scope
@@ -6885,6 +6909,8 @@ impl core::panic::unwind_safe::UnwindSafe for gui::LineBox
 impl core::panic::unwind_safe::UnwindSafe for gui::LineBox
 impl core::panic::unwind_safe::UnwindSafe for gui::MarkMeaning
 impl core::panic::unwind_safe::UnwindSafe for gui::MarkMeaning
+impl core::panic::unwind_safe::UnwindSafe for gui::Placed
+impl core::panic::unwind_safe::UnwindSafe for gui::Placed
 impl core::panic::unwind_safe::UnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::UnwindSafe for gui::RangeRect
 impl core::panic::unwind_safe::UnwindSafe for gui::Scope
@@ -7383,6 +7409,8 @@ impl core::panic::unwind_safe::UnwindSafe for gui::window::decoration::WindowAct
 impl core::panic::unwind_safe::UnwindSafe for gui::window::decoration::WindowAction
 impl gui::Effect
 impl gui::Effect
+impl gui::Placed
+impl gui::Placed
 impl gui::Scope
 impl gui::Scope
 impl gui::TextMark
@@ -7562,6 +7590,9 @@ impl gui::engine::ForkData for char
 impl gui::engine::ForkData for core::any::TypeId
 impl gui::engine::ForkData for f32
 impl gui::engine::ForkData for f64
+impl gui::engine::ForkData for gui::Placed
+impl gui::engine::ForkData for gui::Placed
+impl gui::engine::ForkData for gui::Placed
 impl gui::engine::ForkData for gui::Scope
 impl gui::engine::ForkData for gui::Scope
 impl gui::engine::ForkData for gui::Scope
@@ -9978,6 +10009,14 @@ pub fn gui::MarkMeaning::eq(&self, &gui::MarkMeaning) -> bool
 pub fn gui::MarkMeaning::eq(&self, &gui::MarkMeaning) -> bool
 pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Placed::clone(&self) -> gui::Placed
+pub fn gui::Placed::clone(&self) -> gui::Placed
+pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
+pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
+pub fn gui::Placed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Placed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
+pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
 pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
 pub fn gui::RangeRect::eq(&self, &gui::RangeRect) -> bool
@@ -11780,7 +11819,7 @@ pub fn gui::element::Node<K>::on_ime(self, impl core::ops::function::Fn(&gui::ev
 pub fn gui::element::Node<K>::on_key_down(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
 pub fn gui::element::Node<K>::on_key_up(self, impl core::ops::function::Fn(&gui::events::KeyEvent) -> bool + 'static) -> Self
 pub fn gui::element::Node<K>::on_long_press(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
-pub fn gui::element::Node<K>::on_measured(self, impl core::ops::function::Fn(&gui::geometry::Bounds) + 'static) -> Self
+pub fn gui::element::Node<K>::on_measured(self, impl core::ops::function::Fn(&gui::Placed) + 'static) -> Self
 pub fn gui::element::Node<K>::on_mouse_down(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_pointer_move(self, impl core::ops::function::Fn(&gui::events::PointerEvent) + 'static) -> Self
 pub fn gui::element::Node<K>::on_release(self, impl core::ops::function::Fn(&gui::events::ClickEvent) + 'static) -> Self
@@ -17101,6 +17140,7 @@ pub gui::DragEvent::kind: gui::layer::PointerKind
 pub gui::DragEvent::on_control: bool
 pub gui::DragEvent::phase: gui::events::DragPhase
 pub gui::DragEvent::pointer: gui::events::PointerId
+pub gui::DragEvent::window_position: (f32, f32)
 pub gui::DragEvent::x: f32
 pub gui::DragEvent::y: f32
 pub gui::DragPhase::Cancel
@@ -17357,6 +17397,7 @@ pub gui::OverlayBorder::color: gui::color::Color
 pub gui::OverlayBorder::width: f32
 pub gui::PathStyle::draw: gui::figure::Draw
 pub gui::PathStyle::paint: gui::scene::Gradient
+pub gui::Placed::bounds: gui::geometry::Bounds
 pub gui::Placement::align: gui::element::SideAlign
 pub gui::Placement::anchor: gui::geometry::Bounds
 pub gui::Placement::available: (f32, f32)
@@ -17368,6 +17409,7 @@ pub gui::PointerButton::Other(u16)
 pub gui::PointerButton::Primary
 pub gui::PointerButton::Secondary
 pub gui::PointerEvent::bounds: gui::geometry::Bounds
+pub gui::PointerEvent::window_position: (f32, f32)
 pub gui::PointerEvent::x: f32
 pub gui::PointerEvent::y: f32
 pub gui::PointerId::Contact(u64)
@@ -17910,6 +17952,7 @@ pub gui::events::DragEvent::kind: gui::layer::PointerKind
 pub gui::events::DragEvent::on_control: bool
 pub gui::events::DragEvent::phase: gui::events::DragPhase
 pub gui::events::DragEvent::pointer: gui::events::PointerId
+pub gui::events::DragEvent::window_position: (f32, f32)
 pub gui::events::DragEvent::x: f32
 pub gui::events::DragEvent::y: f32
 pub gui::events::DragPhase::Cancel
@@ -17927,6 +17970,7 @@ pub gui::events::Modifiers::command: bool
 pub gui::events::Modifiers::control: bool
 pub gui::events::Modifiers::shift: bool
 pub gui::events::PointerEvent::bounds: gui::geometry::Bounds
+pub gui::events::PointerEvent::window_position: (f32, f32)
 pub gui::events::PointerEvent::x: f32
 pub gui::events::PointerEvent::y: f32
 pub gui::events::PointerId::Contact(u64)
@@ -18361,6 +18405,7 @@ pub gui::layout::Len::Px(f32)
 pub gui::layout::Moving::above: (f32, f32)
 pub gui::layout::Moving::curves: alloc::sync::Arc<gui::motion::Curves>
 pub gui::layout::Moving::transform: gui::style::Transform
+pub gui::layout::Placed::bounds: gui::geometry::Bounds
 pub gui::layout::Scroll::applied: (f32, f32)
 pub gui::layout::Scroll::generation: u64
 pub gui::layout::Scroll::max: (f32, f32)
@@ -19525,6 +19570,7 @@ pub struct gui::PathBuilder
 pub struct gui::Pixels
 pub struct gui::PixelsError(_)
 pub struct gui::Place
+pub struct gui::Placed
 pub struct gui::Port<M: 'static>
 pub struct gui::Preset(_)
 pub struct gui::Properties(_)
@@ -19679,6 +19725,7 @@ pub struct gui::layout::Frame
 pub struct gui::layout::FrameNode
 pub struct gui::layout::LayoutTree
 pub struct gui::layout::Moving
+pub struct gui::layout::Placed
 pub struct gui::layout::Scroll
 pub struct gui::layout::UiState
 pub struct gui::layout::engine::Anchor
@@ -20022,6 +20069,7 @@ shape struct gui::Collection opaque private_fields
 shape struct gui::Computed opaque private_fields
 shape struct gui::Effect opaque private_fields
 shape struct gui::LineBox literal
+shape struct gui::Placed opaque private_fields
 shape struct gui::RangeRect literal
 shape struct gui::Scope opaque private_fields
 shape struct gui::Selector opaque private_fields

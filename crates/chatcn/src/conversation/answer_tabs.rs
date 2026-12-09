@@ -991,7 +991,7 @@ fn images_panel(st: State, on_open: Option<Callback<String>>, labels: AnswerTabs
                 .display(Display::Grid)
                 .grid_columns(move || Tracks::repeat(if width.get() >= 480.0 { 3 } else { 2 }, Track::Fr(1.0)))
                 .gap(8.0)
-                .on_measured(move |b| {
+                .on_measured(move |gui::Placed { bounds: b, .. }| {
                     if (width.get_untracked() - b.width).abs() > 0.5 {
                         width.set(b.width);
                     }

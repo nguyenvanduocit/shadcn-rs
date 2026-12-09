@@ -289,7 +289,7 @@ impl Columns {
                         .child(
                             div()
                                 .flex(Flex::NONE)
-                                .on_measured(move |b| {
+                                .on_measured(move |crate::Placed { bounds: b, .. }| {
                                     c.note(i, b.width);
                                 })
                                 .child(cell),

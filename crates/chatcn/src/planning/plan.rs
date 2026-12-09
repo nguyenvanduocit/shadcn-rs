@@ -1212,7 +1212,7 @@ fn edit_row(c: ChatcnHandle, editor: Editor, row: gui::component::Row<Key, Key>)
         // The row follows a dragged grip; where rows sit at rest is where a dragged one lands.
         .translate_y(move || Calc::px(editor.offset(key)))
         .background(move || (editor.offset(key) != 0.0).then(|| c.get().card))
-        .on_measured(move |b: &gui::Bounds| {
+        .on_measured(move |gui::Placed { bounds: b, .. }| {
             if gui::untrack(|| editor.offset(key)) == 0.0 {
                 editor.measured(key, b.y, b.height);
             }

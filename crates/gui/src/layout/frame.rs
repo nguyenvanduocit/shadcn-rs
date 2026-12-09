@@ -12,6 +12,51 @@ use crate::scroll::ScrollHandle;
 use crate::style::{Corners, Cursor, Edges, Effects, Painted, ResolvedText, Ring};
 use crate::text::{InlineSlot, Run};
 
+crate::engine::engine_local! {
+    /// The committed frame visible to callbacks. A cold frame enters with
+    /// no live frame in scope.
+    [Fresh] static CURRENT_FRAME: RefCell<Option<Rc<Frame>>> = const { RefCell::new(None) };
+}
+
+/// A node's measured rectangle in layout space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    /// The border box with ancestor scroll offsets at zero.
+    pub bounds: Bounds,
+    slot: Slot,
+    scroller: Option<Slot>,
+    id: NodeId,
+}
+
+impl crate::engine::fork_data::Sealed for Placed {}
+impl crate::engine::ForkData for Placed {}
+
+impl Placed {
+    pub(super) fn new(bounds: Bounds, slot: Slot, scroller: Option<Slot>, id: NodeId) -> Self {
+        Self {
+            bounds,
+            slot,
+            scroller,
+            id,
+        }
+    }
+
+    /// Maps the rectangle through the current frame's committed scroll chain.
+    /// Returns `None` when the node retired or there is no current frame.
+    #[must_use]
+    pub fn to_window(self) -> Option<Bounds> {
+        CURRENT_FRAME
+            .try_with(|current| {
+                let current = current.borrow();
+                let frame = current.as_ref()?;
+                let node = frame.slots.get(self.slot)?.as_ref()?;
+                (node.id == self.id && node.scroller == self.scroller).then(|| frame.to_window(self.slot, self.bounds))
+            })
+            .ok()
+            .flatten()
+    }
+}
+
 #[cfg(test)]
 crate::engine::engine_local! {
     [Shared("test instrumentation counts live frame walks on this thread")]
@@ -496,6 +541,8 @@ pub enum Content {
 /// Scroll state of a scroll container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroll {
+    /// The retained recording band in the scroller's content space.
+    pub(crate) interest: Bounds,
     /// The offset as laid out and drawn, within the built bounds.
     pub offset: (f32, f32),
     /// What the offset moves its children by, in whole device pixels
@@ -522,6 +569,17 @@ pub struct Scroll {
 }
 
 impl Scroll {
+    /// The fields paint can keep while an offset changes.
+    pub(crate) fn same_configuration(self, other: Self) -> bool {
+        self == Self {
+            offset: self.offset,
+            applied: self.applied,
+            pos: self.pos,
+            interest: self.interest,
+            ..other
+        }
+    }
+
     pub(crate) fn range(self) -> crate::compositor::motion::Range {
         crate::compositor::motion::Range {
             start: self.start,
@@ -567,7 +625,7 @@ pub struct FrameNode {
     pub seg: PathSeg,
     /// Optional static name assigned by the application for inspection.
     pub name: Option<&'static str>,
-    /// The border box in window pixels: `space` moved by `offset`.
+    /// The border box in layout space: `space` moved by `offset`.
     pub(in crate::layout) bounds: Bounds,
     /// The box inside padding and border, where text is laid out.
     pub(in crate::layout) content_box: Bounds,
@@ -577,7 +635,7 @@ pub struct FrameNode {
     pub(in crate::layout) space: Bounds,
     /// The content box in the paint space.
     pub(in crate::layout) space_content: Bounds,
-    /// What takes the paint space to the window: `bounds` is `space` moved
+    /// What takes the paint space to layout space: `bounds` is `space` moved
     /// by it.
     pub(in crate::layout) offset: (f32, f32),
     /// Its translation is moving (a transition or animation): it is in
@@ -585,7 +643,7 @@ pub struct FrameNode {
     pub translating: bool,
     /// The compositor moves its opacity and transform (ADR-0015).
     pub moving: Option<Moving>,
-    /// What this node may paint into, when an ancestor clips.
+    /// The clip within the nearest scroll space, for recording.
     pub(in crate::layout) clip: Option<Bounds>,
     /// The corner radii of that clip (the clipping ancestor's inner corners).
     pub clip_radius: Corners,
@@ -595,6 +653,8 @@ pub struct FrameNode {
     pub clipper: Option<usize>,
     /// The deferred root that owns this entry, or the main tree.
     pub(crate) layer_root: Option<Slot>,
+    /// The nearest scroll ancestor in this layer.
+    pub(crate) scroller: Option<Slot>,
     /// The parent within the same layer.
     pub parent: Option<usize>,
     /// Resolved box painting for this frame.
@@ -645,7 +705,7 @@ sights!(
 );
 
 impl FrameNode {
-    /// The border box in window pixels (`Sight`).
+    /// The border box with every ancestor scroll at zero (`Sight`).
     #[must_use]
     pub fn bounds(&self, _: impl Sight) -> Bounds {
         self.bounds
@@ -669,7 +729,7 @@ impl FrameNode {
         self.space_content
     }
 
-    /// What takes the paint space to the window (`Sight`).
+    /// What takes the paint space to layout space (`Sight`).
     #[must_use]
     pub fn offset(&self, _: impl Sight) -> (f32, f32) {
         self.offset
@@ -724,6 +784,7 @@ impl FrameNode {
             clip_curve: crate::shape::ROUND,
             clipper: None,
             layer_root: self.layer_root,
+            scroller: None,
             parent: None,
             look,
             content: Content::None,
@@ -836,6 +897,9 @@ pub struct Frame {
     /// What changed since each reader last looked.
     order_epoch: u64,
     pub(crate) slot_changes: SlotChanges,
+    /// In-place edits that may change focus publication. Structural edits
+    /// use the order epoch and scroll-only edits leave focus intact.
+    pub(crate) focus_revision: usize,
     /// The nodes that hold a scroll handle.
     pub(crate) handles: Vec<Slot>,
     /// The nodes with window key handlers, in paint order.
@@ -946,6 +1010,68 @@ impl DoubleEndedIterator for FrameEntries<'_> {
 impl ExactSizeIterator for FrameEntries<'_> {}
 
 impl Frame {
+    pub(crate) fn with_current<R>(self: &Rc<Self>, work: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Rc<Frame>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CURRENT_FRAME.set(self.0.take());
+            }
+        }
+        let _restore = Restore(CURRENT_FRAME.with(|current| current.replace(Some(Rc::clone(self)))));
+        work()
+    }
+
+    /// Map layout geometry through the scrollers committed with this frame.
+    pub(crate) fn to_window(&self, slot: Slot, rect: Bounds) -> Bounds {
+        let mut ancestor = self.slots.get(slot).and_then(Option::as_ref).and_then(|n| n.scroller);
+        let mut sum = crate::scene_types::ScrollSum::default();
+        while let Some(node) = ancestor.and_then(|slot| self.slots.get(slot)).and_then(Option::as_ref) {
+            if let Some(scroll) = node.scroll {
+                sum = sum.then(scroll.applied, self.scale);
+            }
+            ancestor = node.scroller;
+        }
+        let (x, y) = sum.logical(self.scale);
+        rect.translated(x, y)
+    }
+
+    pub(crate) fn window_rect(&self, index: usize, rect: Bounds) -> Bounds {
+        self.address(index).map_or(rect, |slot| self.to_window(slot, rect))
+    }
+
+    /// The rectangular clipping envelope for window-space inspection.
+    pub(crate) fn window_clip(&self, node: &FrameNode) -> Option<Bounds> {
+        std::iter::successors(node.clipper, |&i| self.node(i)?.clipper)
+            .filter_map(|i| Some(self.window_rect(i, crate::clip::clip_box(self.node(i)?))))
+            .reduce(|a, b| a.intersect(&b))
+    }
+
+    pub(crate) fn interest_of(&self, node: &FrameNode) -> Option<Bounds> {
+        let scroller = self.slots.get(node.scroller?)?.as_ref()?;
+        let scroll = scroller.scroll?;
+        let mut band = scroll.interest;
+        let (mut x, mut y) = scroll.applied;
+        let travel = |scroller: &FrameNode, scroll: Scroll| {
+            let port = crate::clip::clip_box(scroller);
+            (scroll.interest.width - port.width)
+                .max(scroll.interest.height - port.height)
+                .max(0.0)
+        };
+        let mut reach = travel(scroller, scroll);
+        let mut ancestor = scroller.scroller;
+        while let Some(parent) = ancestor.and_then(|slot| self.slots.get(slot)).and_then(Option::as_ref) {
+            if let Some(scroll) = parent.scroll {
+                // A committed offset may be at either edge of its band.
+                // Reserve the whole travel between both edges for each inner scroll.
+                band = band.intersect(&scroll.interest.outset(reach).translated(-x, -y));
+                reach += travel(parent, scroll);
+                x += scroll.applied.0;
+                y += scroll.applied.1;
+            }
+            ancestor = parent.scroller;
+        }
+        Some(band)
+    }
     pub(super) fn reserve_cold(&mut self, nodes: usize) {
         self.slots.reserve(nodes);
         self.publication_order.get_mut().slots.reserve(nodes);
@@ -1218,11 +1344,21 @@ impl Frame {
 
     pub(crate) fn changed(&mut self, change: super::Changed) {
         if let Some(slot) = usize::try_from(change.index).ok().and_then(|index| self.address(index)) {
+            let before = self.slot_changes.end();
             self.slot_changes.push(SlotChange::Changed {
                 slot,
                 before: change.before,
                 repainted: change.repainted,
+                scroll_only: change.scroll_only,
+                interest_changed: change.interest_changed,
             });
+            let order = self.publication_order.get_mut();
+            if change.scroll_only && order.valid && order.log_end == before {
+                order.log_end = self.slot_changes.end();
+            }
+            if !change.scroll_only {
+                self.focus_revision = self.focus_revision.wrapping_add(1);
+            }
         }
     }
 
@@ -1451,8 +1587,8 @@ impl Frame {
     #[must_use]
     pub fn pointer_targets(&self) -> Vec<Bounds> {
         self.entries()
-            .filter_map(|(i, n)| Some((n, self.behaviour(i)?)))
-            .filter(|(_, b)| {
+            .filter_map(|(i, n)| Some((i, n, self.behaviour(i)?)))
+            .filter(|(_, _, b)| {
                 let h = &b.handlers;
                 !b.disabled
                     && (h.click.is_some()
@@ -1464,7 +1600,7 @@ impl Frame {
                         || b.field.is_some()
                         || b.interaction.is_some())
             })
-            .map(|(n, _)| n.bounds)
+            .map(|(i, n, _)| self.window_rect(i, n.bounds))
             .collect()
     }
 
@@ -1475,7 +1611,11 @@ impl Frame {
         self.entries().find_map(|(i, n)| {
             let span = n.span.as_ref()?;
             (self.shown(i) && self.span_text(i) == Some(text))
-                .then(|| span.fragments.first().map(|b| b.translated(n.bounds.x, n.bounds.y)))
+                .then(|| {
+                    span.fragments
+                        .first()
+                        .map(|b| self.window_rect(i, b.translated(n.bounds.x, n.bounds.y)))
+                })
                 .flatten()
         })
     }

@@ -360,7 +360,7 @@ pub fn list_map_widget(props: ListMapWidgetProps) -> Element {
         ));
         let empty = p.empty;
         let content = column()
-            .on_measured(move |bounds| viewport_width.set(bounds.width))
+            .on_measured(move |gui::Placed { bounds, .. }| viewport_width.set(bounds.width))
             .child(gui::component::show(
                 move || places.with(Vec::is_empty),
                 move || {

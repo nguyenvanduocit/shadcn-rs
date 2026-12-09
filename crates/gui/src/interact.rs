@@ -1366,9 +1366,8 @@ pub(crate) fn visited() {
 /// A frame's scroll containers (those with an offset: containers and
 /// text fields) by node key, sorted: a compositor delta finds its
 /// container by a binary search. Kept up to date from what the frame says
-/// changed since it last read it ([`Frame::changes`]): a frame written in
-/// place costs what was written, one rebuilt a walk of its nodes (as the
-/// rebuild walked them), and taking in a delta costs no walk at all.
+/// changed since it last read it. A rebuild reads the published scroller
+/// projection. Taking in a delta costs no frame walk.
 #[derive(Default)]
 struct ScrollIndex {
     read: crate::layout::ReadAt,
@@ -1405,11 +1404,9 @@ impl ScrollIndex {
             }
             crate::layout::Since::Rebuilt | crate::layout::Since::FellBehind => {
                 self.by_key.clear();
-                for (i, n) in frame.entries() {
+                for (i, n) in frame.published_scrollers() {
                     visited();
-                    if laid_scroll(n).is_some() {
-                        self.by_key.push((NodeKey::of(n.id), i));
-                    }
+                    self.by_key.push((NodeKey::of(n.id), i));
                 }
                 self.by_key.sort_unstable();
             }
@@ -1503,6 +1500,8 @@ impl<'f> Holder<'f> {
                     return false;
                 }
                 state.set_scroll(id, next);
+                #[cfg(test)]
+                crate::scroll::counted_offset_write();
                 true
             }
         }
@@ -2082,8 +2081,14 @@ impl InputState {
             let shown = self.shown(frame);
             for i in frame.ancestors(h) {
                 if let Some(f) = frame.behaviour(i).and_then(|b| b.handlers.pointer.clone()) {
-                    let ((x, y), bounds) = shown.event(i, (x, y));
-                    f(&crate::events::PointerEvent { x, y, bounds });
+                    let window_position = (x, y);
+                    let ((x, y), bounds) = shown.event(i, window_position);
+                    f(&crate::events::PointerEvent {
+                        x,
+                        y,
+                        window_position,
+                        bounds,
+                    });
                 }
             }
         }
@@ -2181,6 +2186,7 @@ impl InputState {
                 let ev = DragEvent {
                     x,
                     y,
+                    window_position: at,
                     bounds,
                     phase: DragPhase::Move,
                     pointer: id,
@@ -2506,6 +2512,7 @@ impl InputState {
             let ev = DragEvent {
                 x: dx,
                 y: dy,
+                window_position: (x, y),
                 bounds: grip.shown_box,
                 phase: DragPhase::Start,
                 pointer: id,
@@ -2556,6 +2563,7 @@ impl InputState {
             let ev = DragEvent {
                 x: fx,
                 y: fy,
+                window_position: (x, y),
                 bounds: grip.shown_box,
                 phase: DragPhase::End,
                 pointer: p.id,
@@ -3287,6 +3295,7 @@ impl InputState {
         (grip.handler)(&DragEvent {
             x,
             y,
+            window_position: at,
             bounds,
             phase: DragPhase::Cancel,
             pointer,
@@ -3408,6 +3417,7 @@ impl InputState {
                     let ev = DragEvent {
                         x: sx,
                         y: sy,
+                        window_position: start,
                         bounds: grip.shown_box,
                         phase: DragPhase::Start,
                         pointer: id,
@@ -3453,6 +3463,7 @@ impl InputState {
             let ev = DragEvent {
                 x: fx,
                 y: fy,
+                window_position: (x, y),
                 bounds,
                 phase: DragPhase::Move,
                 pointer: id,
@@ -3498,6 +3509,7 @@ impl InputState {
                 (grip.handler)(&DragEvent {
                     x: fx,
                     y: fy,
+                    window_position: (x, y),
                     bounds: grip.shown_box,
                     phase: DragPhase::End,
                     pointer: p.id,
@@ -4212,7 +4224,7 @@ impl InputState {
     /// is in (built or only pinned); any other container by as little as
     /// shows it. Whether anything scrolled.
     fn scroll_into_view(&mut self, frame: &Frame, i: usize) -> bool {
-        let Some(b) = frame.node(i).map(laid_bounds) else {
+        let Some(mut b) = frame.node(i).map(laid_bounds) else {
             return false;
         };
         let mut child = i;
@@ -4228,6 +4240,7 @@ impl InputState {
                 && let Some(moved) = h.reveal(k)
             {
                 scrolled |= moved;
+                b = laid_content_box(node);
                 child = a;
                 continue;
             }
@@ -4243,12 +4256,18 @@ impl InputState {
             };
             // Exactly ([`crate::compositor::motion`]): by what it is off by,
             // on the grid, so an axis it is not off along does not move.
+            let rtl = node.look.text.direction == crate::style::Direction::Rtl;
+            let shown = b.translated(scroll.applied.0, scroll.applied.1);
+            let dx = delta(c.x, c.right(), shown.x, shown.right());
             let by = motion::units2((
-                delta(c.x, c.right(), b.x, b.right()),
-                delta(c.y, c.bottom(), b.y, b.bottom()),
+                if rtl { -dx } else { dx },
+                delta(c.y, c.bottom(), shown.y, shown.bottom()),
             ));
             let next = scroll.range().clamp(motion::add2(scroll.pos, by));
+            b = shown;
             if next != scroll.pos {
+                let (x, y) = motion::px2(motion::sub2(next, scroll.pos));
+                b = b.translated(if rtl { x } else { -x }, -y);
                 self.scroll_by(frame, a, motion::sub2(next, scroll.pos));
                 scrolled = true;
             }
@@ -6671,6 +6690,8 @@ mod tests {
             index: u32::try_from(i).unwrap_or(0),
             before: frame.node(i).expect("laid-out node").bounds(OUTSIDE),
             repainted: true,
+            scroll_only: false,
+            interest_changed: false,
         });
         let before = visits();
         assert!(ui.take_scroll(&frame, &[delta]));
@@ -6753,6 +6774,8 @@ mod tests {
                 index: u32::try_from(index).unwrap_or(0),
                 before: frame.node(index).expect("laid-out node").bounds(OUTSIDE),
                 repainted: true,
+                scroll_only: false,
+                interest_changed: false,
             });
             let before = visits();
             ui.layers.refresh(&frame);
