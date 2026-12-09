@@ -802,6 +802,7 @@ impl core::clone::Clone for gui::priority::Applied
 impl core::clone::Clone for gui::priority::ThreadType
 impl core::clone::Clone for gui::process::CpuMeter
 impl core::clone::Clone for gui::process::Usage
+impl core::clone::Clone for gui::profile::FeedWaker
 impl core::clone::Clone for gui::profile::Frame
 impl core::clone::Clone for gui::profile::NameDelta
 impl core::clone::Clone for gui::profile::PageLabel
@@ -2696,6 +2697,7 @@ impl core::fmt::Debug for gui::priority::ThreadType
 impl core::fmt::Debug for gui::process::CpuMeter
 impl core::fmt::Debug for gui::process::Usage
 impl core::fmt::Debug for gui::profile::Feed
+impl core::fmt::Debug for gui::profile::FeedWaker
 impl core::fmt::Debug for gui::profile::Frame
 impl core::fmt::Debug for gui::profile::NameDelta
 impl core::fmt::Debug for gui::profile::PageLabel
@@ -3732,6 +3734,7 @@ impl core::marker::Freeze for gui::priority::ThreadType
 impl core::marker::Freeze for gui::process::CpuMeter
 impl core::marker::Freeze for gui::process::Usage
 impl core::marker::Freeze for gui::profile::Feed
+impl core::marker::Freeze for gui::profile::FeedWaker
 impl core::marker::Freeze for gui::profile::Frame
 impl core::marker::Freeze for gui::profile::NameDelta
 impl core::marker::Freeze for gui::profile::PageLabel
@@ -4238,6 +4241,7 @@ impl core::marker::Send for gui::priority::ThreadType
 impl core::marker::Send for gui::process::CpuMeter
 impl core::marker::Send for gui::process::Usage
 impl core::marker::Send for gui::profile::Feed
+impl core::marker::Send for gui::profile::FeedWaker
 impl core::marker::Send for gui::profile::Frame
 impl core::marker::Send for gui::profile::NameDelta
 impl core::marker::Send for gui::profile::PageLabel
@@ -5183,6 +5187,7 @@ impl core::marker::Sync for gui::priority::Applied
 impl core::marker::Sync for gui::priority::ThreadType
 impl core::marker::Sync for gui::process::CpuMeter
 impl core::marker::Sync for gui::process::Usage
+impl core::marker::Sync for gui::profile::FeedWaker
 impl core::marker::Sync for gui::profile::Frame
 impl core::marker::Sync for gui::profile::NameDelta
 impl core::marker::Sync for gui::profile::PageLabel
@@ -5749,6 +5754,7 @@ impl core::marker::Unpin for gui::priority::ThreadType
 impl core::marker::Unpin for gui::process::CpuMeter
 impl core::marker::Unpin for gui::process::Usage
 impl core::marker::Unpin for gui::profile::Feed
+impl core::marker::Unpin for gui::profile::FeedWaker
 impl core::marker::Unpin for gui::profile::Frame
 impl core::marker::Unpin for gui::profile::NameDelta
 impl core::marker::Unpin for gui::profile::PageLabel
@@ -6325,6 +6331,7 @@ impl core::marker::UnsafeUnpin for gui::priority::ThreadType
 impl core::marker::UnsafeUnpin for gui::process::CpuMeter
 impl core::marker::UnsafeUnpin for gui::process::Usage
 impl core::marker::UnsafeUnpin for gui::profile::Feed
+impl core::marker::UnsafeUnpin for gui::profile::FeedWaker
 impl core::marker::UnsafeUnpin for gui::profile::Frame
 impl core::marker::UnsafeUnpin for gui::profile::NameDelta
 impl core::marker::UnsafeUnpin for gui::profile::PageLabel
@@ -6520,6 +6527,7 @@ impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::bit::BitOr for gui::motion::Properties
 impl core::ops::drop::Drop for gui::focus::Entered
+impl core::ops::drop::Drop for gui::profile::Feed
 impl core::ops::drop::Drop for gui::window::Offscreen
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Effect
 impl core::panic::unwind_safe::RefUnwindSafe for gui::Effect
@@ -6853,6 +6861,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::Usage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Feed
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Frame
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageLabel
@@ -7368,6 +7377,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::UnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::UnwindSafe for gui::process::Usage
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Feed
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Frame
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::NameDelta
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageLabel
@@ -7975,6 +7985,7 @@ impl gui::port::Task
 impl gui::port::Task
 impl gui::process::CpuMeter
 impl gui::profile::Feed
+impl gui::profile::FeedWaker
 impl gui::profile::Frame
 impl gui::profile::Sink
 impl gui::profile::WindowProfile
@@ -9611,6 +9622,7 @@ pub const fn gui::value::Fields::covers(self, Self) -> bool
 pub const fn gui::value::Fields::meets(self, Self) -> bool
 pub const fn gui::value::Fields::of(&[gui::value::Field]) -> Self
 pub const fn gui::value::Inline<T, N>::new() -> Self
+pub const gui::VERSION: &str
 pub const gui::canvas::DAMAGE_KEPT: usize
 pub const gui::canvas::LOD_BOX: f64
 pub const gui::canvas::LOD_DROP: f64
@@ -15121,13 +15133,19 @@ pub fn gui::process::Usage::eq(&self, &gui::process::Usage) -> bool
 pub fn gui::process::Usage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::process::usage() -> gui::process::Usage
 pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8])) -> usize
+pub fn gui::profile::Feed::drop(&mut self)
 pub fn gui::profile::Feed::dropped(&self) -> u64
 pub fn gui::profile::Feed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::profile::Feed::is_closed(&self) -> bool
 pub fn gui::profile::Feed::names(&mut self, impl core::ops::function::FnMut(gui::profile::NameDelta)) -> usize
 pub fn gui::profile::Feed::pending(&self) -> usize
 pub fn gui::profile::Feed::wait(&self) -> bool
+pub fn gui::profile::Feed::wait_timeout(&self, core::time::Duration) -> bool
+pub fn gui::profile::Feed::waker(&self) -> gui::profile::FeedWaker
 pub fn gui::profile::Feed::wakes(&self) -> u64
+pub fn gui::profile::FeedWaker::clone(&self) -> gui::profile::FeedWaker
+pub fn gui::profile::FeedWaker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::FeedWaker::wake(&self)
 pub fn gui::profile::Frame::cause_bits(&self) -> u16
 pub fn gui::profile::Frame::clone(&self) -> gui::profile::Frame
 pub fn gui::profile::Frame::default() -> gui::profile::Frame
@@ -20085,6 +20103,7 @@ pub struct gui::prelude::Sticky
 pub struct gui::prelude::Stop
 pub struct gui::process::CpuMeter
 pub struct gui::profile::Feed
+pub struct gui::profile::FeedWaker(_)
 pub struct gui::profile::Frame
 pub struct gui::profile::Sink(_)
 pub struct gui::profile::WindowProfile(_)
@@ -20621,6 +20640,7 @@ shape struct gui::priority::Applied non_exhaustive
 shape struct gui::process::CpuMeter opaque private_fields
 shape struct gui::process::Usage non_exhaustive
 shape struct gui::profile::Feed opaque private_fields
+shape struct gui::profile::FeedWaker opaque private_fields
 shape struct gui::profile::Frame opaque private_fields
 shape struct gui::profile::Sink opaque private_fields
 shape struct gui::profile::WindowProfile opaque private_fields

@@ -147,6 +147,9 @@ pub mod text {
 pub mod value;
 pub mod window;
 
+/// gui's version: its Cargo package version, as built (D312).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub use access::NodeRef;
 pub use app::{
     DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed, snapshot,

@@ -40,7 +40,23 @@ pub(crate) const WAKE_EVERY_NS: u64 = 250_000_000;
 type Buf = Box<[u8]>;
 
 /// What both sides read: counted; the UI side never waits on a lock.
-#[derive(Debug, Default)]
+///
+/// The wake rule (D311). The UI side sets `woken`, then only tries the
+/// `waiter` lock; when the try fails it unparks no one, and the holder of
+/// the lock covers for it. Only a holder that reads `woken` after its own
+/// critical section may cover, and there are two:
+/// - [`Feed::wait`] registers under the lock, then reads `woken`: a wake
+///   stored meanwhile is seen before it parks.
+/// - [`FeedWaker::wake`] clones the waiter under the lock, lets the lock go,
+///   then unparks. A UI store that met the held lock happened before that
+///   release, so the unpark comes after the store, and the park it ends
+///   returns to read `woken` set. Unparking while still holding the lock
+///   breaks this: the waiter can spend that token and park again before
+///   the UI's store, and the UI's failed try then wakes no one.
+///
+/// Nothing calls out to other code while it holds `waiter`: formatting
+/// included, so [`Debug`](std::fmt::Debug) reads the atomics only.
+#[derive(Default)]
 struct Shared {
     /// Frames whose block was dropped: no block free, or the consumer gone.
     dropped: AtomicU64,
@@ -53,20 +69,77 @@ struct Shared {
     woken: AtomicBool,
     /// The UI side is gone: nothing more will come.
     closed: AtomicBool,
+    /// The [`Feed`] is dropped: a [`FeedWaker`] wakes nothing.
+    feed_gone: AtomicBool,
     /// The thread that waits ([`Feed::wait`]): the last to wait, so a feed
     /// handed to a new consumer thread is woken there.
     waiter: Mutex<Option<std::thread::Thread>>,
+    /// Tests: a hook [`FeedWaker::wake`] calls at its steps, to force a schedule.
+    #[cfg(test)]
+    pause: Mutex<PauseHook>,
+    /// Tests: how many times [`Feed::wait`] went to park.
+    #[cfg(test)]
+    parks: AtomicUsize,
+}
+
+/// A step of [`FeedWaker::wake`] a test can hold it at.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pause {
+    /// The latch is set; the waiter is not read yet.
+    Stored,
+    /// The waiter was unparked; `wake` returns next.
+    Unparked,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct PauseHook(Option<Box<dyn FnMut(Pause) + Send>>);
+
+#[cfg(test)]
+impl std::fmt::Debug for PauseHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PauseHook")
+    }
+}
+
+/// The atomics only: never the `waiter` lock, so a formatter that wakes the
+/// feed cannot deadlock on it or poison it.
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("dropped", &self.dropped.load(Ordering::Relaxed))
+            .field("wakes", &self.wakes.load(Ordering::Relaxed))
+            .field("pending", &self.pending.load(Ordering::Relaxed))
+            .field("woken", &self.woken.load(Ordering::Relaxed))
+            .field("closed", &self.closed.load(Ordering::Relaxed))
+            .field("feed_gone", &self.feed_gone.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
 }
 
 impl Shared {
+    #[cfg(test)]
+    fn pause_at(&self, at: Pause) {
+        if let Ok(mut hook) = self.pause.lock()
+            && let Some(hook) = hook.0.as_mut()
+        {
+            hook(at);
+        }
+    }
+
     fn wake(&self) {
         self.wakes.fetch_add(1, Ordering::Relaxed);
         if !self.woken.swap(true, Ordering::AcqRel) {
-            // The UI side only tries the lock: a consumer registering now
-            // reads `woken` after it registers, so it misses no wake.
-            if let Ok(waiter) = self.waiter.try_lock()
-                && let Some(t) = waiter.as_ref()
-            {
+            // The UI side only tries the lock: whoever holds it reads `woken`
+            // after it lets go, so it misses no wake (the rule above). A
+            // poisoned lock still holds the waiter: unpark it.
+            let waiter = match self.waiter.try_lock() {
+                Ok(waiter) => Some(waiter),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+            if let Some(t) = waiter.as_ref().and_then(|w| w.as_ref()) {
                 t.unpark();
             }
         }
@@ -244,12 +317,20 @@ impl Sink {
 
 /// The consumer's side of a pool ([`pool`]): blocks to read, interner
 /// deltas, and the counts D300 judges. Read it off the UI thread.
-#[derive(Debug)]
 pub struct Feed {
     filled: Receiver<Buf>,
     free: SyncSender<Buf>,
     names: Receiver<NameDelta>,
     shared: Arc<Shared>,
+}
+
+/// The counts only: never the waiter lock (see `Shared`).
+impl std::fmt::Debug for Feed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Feed")
+            .field("shared", &*self.shared)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A pool of 64 blocks of 8 KB: the UI side to attach and the
@@ -327,12 +408,31 @@ impl Feed {
         n
     }
 
-    /// Wait, with no timer, until the UI side wakes this consumer: `true`,
-    /// blocks are waiting (or the UI side just went: drain them). `false`
-    /// once the UI side is gone and its last wake was taken: nothing more
-    /// comes. The thread that calls it is the one woken, whichever thread
-    /// waited before (a feed handed to a restarted worker waits there).
+    /// Wait, with no timer, until this consumer is woken: `true` when the
+    /// UI side woke it (blocks are waiting, or it just went: drain them) or
+    /// a [`FeedWaker`] did (drain, then serve what it woke for). `false`
+    /// when the UI side is gone and no wake is pending: no more blocks come.
+    /// That is not final for the waker: a [`FeedWaker::wake`] after it makes
+    /// the next call return `true` once (a stop still to serve). The thread
+    /// that calls it is the one woken, whichever thread waited before (a
+    /// feed handed to a restarted worker waits there).
     pub fn wait(&self) -> bool {
+        self.wait_for(None)
+    }
+
+    /// [`Self::wait`], parking at most once for at most `timeout`: `true`
+    /// only when it took a wake (UI side or [`FeedWaker`]), `false` when the
+    /// timeout passed, the park returned early with no wake, or the UI side
+    /// is gone with no wake pending ([`Self::is_closed`] tells). gui reads no
+    /// clock: a caller with a deadline keeps it and passes what is left
+    /// (D313). A wake that comes after it gave up stays for the next wait.
+    pub fn wait_timeout(&self, timeout: std::time::Duration) -> bool {
+        self.wait_for(Some(timeout))
+    }
+
+    /// Register this thread, then read the latch (the rule on `Shared`):
+    /// park until woken, or once for `timeout`.
+    fn wait_for(&self, timeout: Option<std::time::Duration>) -> bool {
         let me = std::thread::current();
         match self.shared.waiter.lock() {
             Ok(mut w) => *w = Some(me),
@@ -345,8 +445,24 @@ impl Feed {
             if self.is_closed() {
                 return false;
             }
-            std::thread::park();
+            #[cfg(test)]
+            self.shared.parks.fetch_add(1, Ordering::SeqCst);
+            let Some(timeout) = timeout else {
+                std::thread::park();
+                continue;
+            };
+            std::thread::park_timeout(timeout);
+            // One park: whatever ended it, only a wake taken now is `true`.
+            // A wake after this swap stays latched for the next wait.
+            return self.shared.woken.swap(false, Ordering::AcqRel);
         }
+    }
+
+    /// A handle that wakes this feed's consumer from another thread
+    /// ([`FeedWaker::wake`]).
+    #[must_use]
+    pub fn waker(&self) -> FeedWaker {
+        FeedWaker(Arc::clone(&self.shared))
     }
 
     /// Frames whose block was dropped: no block was free (the consumer
@@ -373,6 +489,64 @@ impl Feed {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.shared.closed.load(Ordering::Acquire)
+    }
+}
+
+/// Wakes a [`Feed`]'s consumer from another thread of its own (a stop, an
+/// app event its thread also serves), so one thread can wait on the feed
+/// and its other inputs ([`Feed::waker`]).
+#[derive(Clone)]
+pub struct FeedWaker(Arc<Shared>);
+
+impl std::fmt::Debug for FeedWaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FeedWaker")
+    }
+}
+
+impl FeedWaker {
+    /// Wake the consumer: its [`Feed::wait`] returns `true`, now or at its
+    /// next call. Not a UI wake: [`Feed::wakes`] does not count it. After
+    /// the feed is dropped it does nothing, except that a wake racing the
+    /// drop (past both checks of `feed_gone` before the drop marks it) may
+    /// unpark the thread that last waited once more: a spurious unpark,
+    /// which [`std::thread::park`]'s contract allows every parked thread.
+    pub fn wake(&self) {
+        let shared = &*self.0;
+        if shared.feed_gone.load(Ordering::Acquire) {
+            return;
+        }
+        // Set before the waiter is read: a consumer registering now reads
+        // the latch after it registers. The latch is only ever set here, so
+        // a UI wake that races it is kept (one wait returns for both).
+        shared.woken.store(true, Ordering::Release);
+        #[cfg(test)]
+        shared.pause_at(Pause::Stored);
+        // A blocking lock: this never runs on the UI thread (D311). The
+        // waiter is cloned and the lock let go before the unpark: a UI wake
+        // that met the lock is then seen by the park this unpark ends (the
+        // rule on `Shared`).
+        let waiter = {
+            let slot = shared.waiter.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if shared.feed_gone.load(Ordering::Acquire) {
+                None
+            } else {
+                slot.clone()
+            }
+        };
+        if let Some(t) = waiter {
+            t.unpark();
+        }
+        #[cfg(test)]
+        shared.pause_at(Pause::Unparked);
+    }
+}
+
+/// Dropped, its consumer is gone: a [`FeedWaker`] left behind wakes
+/// nothing (the thread that waited may wait on something else now).
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.shared.feed_gone.store(true, Ordering::Release);
     }
 }
 
@@ -453,4 +627,243 @@ pub enum PageLabel {
     Site(u32),
     /// A name the app set ([`super::page`]).
     Named(&'static str),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fmt::Write as _;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// D311: a wake after its feed is dropped is a no-op: no latch set, no
+    /// waiter (a thread that may now wait on something else) unparked.
+    #[test]
+    fn a_wake_after_the_feed_is_dropped_does_nothing() {
+        let (_sink, feed) = pool();
+        let waker = feed.waker();
+        let shared = Arc::clone(&waker.0);
+        // A waiter registered once, as `Feed::wait` leaves it.
+        if let Ok(mut w) = shared.waiter.lock() {
+            *w = Some(std::thread::current());
+        }
+        drop(feed);
+        waker.wake();
+        assert!(
+            !shared.woken.load(Ordering::Acquire),
+            "the dropped feed's latch stays unset"
+        );
+        assert_eq!(shared.wakes.load(Ordering::Relaxed), 0);
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Whether the consumer went to park `n` times within [`PATIENCE`].
+    fn parked(shared: &Shared, n: usize) -> bool {
+        let since = std::time::Instant::now();
+        while shared.parks.load(Ordering::SeqCst) < n {
+            if since.elapsed() > PATIENCE {
+                return false;
+            }
+            std::thread::yield_now();
+        }
+        true
+    }
+
+    /// D311 review A: a consumer wake must not hold the waiter lock while it
+    /// unparks. Forced schedule: the waker K sets the latch; the consumer W
+    /// takes it, waits again and parks; K unparks W (a token W spends, then
+    /// parks again) and is held there; the UI wakes. Had K kept the lock,
+    /// the UI's `try_lock` fails, it unparks no one, and W sleeps with the
+    /// latch set until some later consumer wake.
+    #[test]
+    fn a_consumer_wake_never_hides_a_ui_wake_behind_its_lock() {
+        let (_sink, feed) = pool();
+        let shared = Arc::clone(&feed.shared);
+        let waker = feed.waker();
+        let rescue = feed.waker();
+        let (at_tx, at_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        if let Ok(mut hook) = shared.pause.lock() {
+            hook.0 = Some(Box::new(move |at| {
+                at_tx.send(at).ok();
+                go_rx.recv_timeout(PATIENCE).ok();
+            }));
+        }
+        let (start_tx, start_rx) = mpsc::channel::<()>();
+        let (woke_tx, woke_rx) = mpsc::channel();
+        let consumer = std::thread::spawn(move || {
+            start_rx.recv_timeout(PATIENCE).ok();
+            woke_tx.send(feed.wait()).ok();
+            woke_tx.send(feed.wait()).ok();
+        });
+        let k = std::thread::spawn(move || waker.wake());
+
+        assert_eq!(at_rx.recv_timeout(PATIENCE), Ok(Pause::Stored));
+        start_tx.send(()).ok();
+        assert_eq!(woke_rx.recv_timeout(PATIENCE), Ok(true), "W takes K's latch");
+        assert!(parked(&shared, 1), "W waits again and parks");
+        go_tx.send(()).ok();
+        assert_eq!(at_rx.recv_timeout(PATIENCE), Ok(Pause::Unparked));
+        assert!(parked(&shared, 2), "W spent K's token and parked again");
+        // The UI's wake, while K is held after its unpark.
+        shared.wake();
+        go_tx.send(()).ok();
+        k.join().ok();
+        let second = woke_rx.recv_timeout(PATIENCE);
+
+        if let Ok(mut hook) = shared.pause.lock() {
+            hook.0 = None;
+        }
+        rescue.wake();
+        consumer.join().ok();
+        assert_eq!(
+            second,
+            Ok(true),
+            "the UI's wake was lost behind the consumer wake's lock"
+        );
+        assert_eq!(shared.wakes.load(Ordering::Relaxed), 1);
+    }
+
+    /// D313: with no wake, `wait_timeout` returns `false` once its timeout
+    /// is spent.
+    #[test]
+    fn wait_timeout_returns_false_with_no_wake() {
+        let (_sink, feed) = pool();
+        assert!(!feed.wait_timeout(Duration::from_millis(20)));
+        assert_eq!(feed.shared.parks.load(Ordering::SeqCst), 1, "it parked once");
+    }
+
+    /// D313: a consumer wake ends `wait_timeout` at once, not at its timeout.
+    #[test]
+    fn a_consumer_wake_ends_wait_timeout_at_once() {
+        let (_sink, feed) = pool();
+        let shared = Arc::clone(&feed.shared);
+        let waker = feed.waker();
+        let (tx, rx) = mpsc::channel();
+        let consumer = std::thread::spawn(move || {
+            tx.send(feed.wait_timeout(Duration::from_secs(60))).ok();
+        });
+        assert!(parked(&shared, 1), "the consumer parks");
+        waker.wake();
+        let woke = rx.recv_timeout(Duration::from_secs(2));
+        if woke.is_err() {
+            waker.wake();
+        }
+        consumer.join().ok();
+        assert_eq!(woke, Ok(true), "a 60 s wait_timeout outlived the consumer wake");
+    }
+
+    /// D313: a UI wake racing the timeout is never lost: the timed call
+    /// takes it, or the next `wait` returns for it. Real threads, a barrier
+    /// per round, timeouts around the moment of the wake.
+    #[test]
+    fn a_ui_wake_racing_wait_timeout_is_never_lost() {
+        const ROUNDS: u32 = 2000;
+        let (_sink, feed) = pool();
+        let shared = Arc::clone(&feed.shared);
+        let rescue = feed.waker();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let gate = Arc::clone(&barrier);
+        let (tx, rx) = mpsc::channel();
+        let consumer = std::thread::spawn(move || {
+            for round in 0..ROUNDS {
+                gate.wait();
+                let took = feed.wait_timeout(Duration::from_micros(u64::from(round % 97) * 3));
+                // A wake the timed call missed stays latched for the next wait.
+                let served = took || feed.wait();
+                if tx.send(served).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut lost = None;
+        for round in 0..ROUNDS {
+            barrier.wait();
+            // The UI's wake lands before, during or after the timed park.
+            let delay = Duration::from_micros(u64::from(round % 89) * 4);
+            let since = std::time::Instant::now();
+            while since.elapsed() < delay {
+                std::hint::spin_loop();
+            }
+            shared.wake();
+            if rx.recv_timeout(PATIENCE) != Ok(true) {
+                lost = Some(round);
+                break;
+            }
+        }
+        drop(rx);
+        if lost.is_some() {
+            rescue.wake();
+        } else {
+            consumer.join().ok();
+        }
+        assert_eq!(lost, None, "a UI wake racing wait_timeout was lost");
+        assert_eq!(shared.wakes.load(Ordering::Relaxed), u64::from(ROUNDS));
+    }
+
+    /// D313: a timeout is not a wake: `Feed::wakes` stays the UI side's count.
+    #[test]
+    fn a_timeout_does_not_count_as_a_wake() {
+        let (_sink, feed) = pool();
+        feed.wait_timeout(Duration::from_millis(5));
+        feed.wait_timeout(Duration::ZERO);
+        assert_eq!(feed.wakes(), 0);
+        feed.waker().wake();
+        assert!(feed.wait_timeout(Duration::from_secs(60)), "a consumer wake taken");
+        assert_eq!(feed.wakes(), 0);
+    }
+
+    /// D311 review B: formatting a feed never takes the waiter lock, so a
+    /// writer that wakes it (a diagnostic sink) cannot deadlock or poison it.
+    #[test]
+    fn formatting_a_feed_takes_no_lock() {
+        struct DiagnosticWriter(FeedWaker);
+        impl std::fmt::Write for DiagnosticWriter {
+            fn write_str(&mut self, _: &str) -> std::fmt::Result {
+                self.0.wake();
+                Ok(())
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        // Detached: on a regression it deadlocks, and the timeout reports it.
+        std::thread::spawn(move || {
+            let (_sink, feed) = pool();
+            let mut out = DiagnosticWriter(feed.waker());
+            let written = write!(out, "{feed:?}").is_ok();
+            tx.send((written, feed.wait(), feed.wakes())).ok();
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok((true, true, 0)));
+    }
+
+    /// D311 review C: a UI wake unparks the consumer through a poisoned
+    /// waiter lock (a consumer thread panicked holding it).
+    #[test]
+    fn a_ui_wake_unparks_through_a_poisoned_lock() {
+        let (_sink, feed) = pool();
+        let shared = Arc::clone(&feed.shared);
+        let poisoner = Arc::clone(&shared);
+        let panicked = std::thread::spawn(move || {
+            let _held = poisoner.waiter.lock();
+            panic!("a consumer panics holding the waiter lock");
+        })
+        .join()
+        .is_err();
+        assert!(panicked && shared.waiter.is_poisoned());
+        let rescue = feed.waker();
+        let (tx, rx) = mpsc::channel();
+        let consumer = std::thread::spawn(move || {
+            tx.send(feed.wait()).ok();
+        });
+        assert!(parked(&shared, 1), "the consumer parks");
+        shared.wake();
+        let woke = rx.recv_timeout(PATIENCE);
+        rescue.wake();
+        consumer.join().ok();
+        assert_eq!(
+            woke,
+            Ok(true),
+            "the UI's wake did not reach a consumer behind a poisoned lock"
+        );
+    }
 }

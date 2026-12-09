@@ -511,6 +511,99 @@ fn a_second_due_wake_is_counted_whatever_the_consumer_did() {
     assert_eq!((count(false), count(true)), (2, 2));
 }
 
+/// D311: a consumer-side wake is not a UI wake: `Feed::wakes` stays D300's
+/// UI-side count.
+#[test]
+fn a_consumer_wake_does_not_count_as_a_ui_wake() {
+    let (sink, feed) = super::super::pool();
+    sink.attach();
+    let waker = feed.waker();
+    let other = waker.clone();
+    other.wake();
+    waker.wake();
+    assert_eq!(feed.wakes(), 0);
+    waking_frame(1);
+    assert_eq!(feed.wakes(), 1, "the UI's own wake is still counted");
+}
+
+/// D311: `wait` returns for a consumer wake (a stop, an app event), the
+/// UI side alive and idle.
+#[test]
+fn wait_returns_after_a_consumer_wake() {
+    let (sink, feed) = super::super::pool();
+    sink.attach();
+    let waker = feed.waker();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let consumer = std::thread::spawn(move || {
+        tx.send(feed.wait()).ok();
+    });
+    waker.wake();
+    let woken = rx.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(woken, Ok(true), "the consumer left wait() on its own wake");
+    consumer.join().expect("the consumer");
+}
+
+/// D311: a consumer wake racing a UI wake loses neither: each iteration the
+/// UI side writes a block and wakes while another thread wakes the
+/// consumer, released together by a barrier; the consumer, which only
+/// drains when `wait` returns, must reach the UI's block every time (a
+/// consumer wake that ate the UI's would leave it parked), and the UI's
+/// wakes are counted exactly.
+#[test]
+fn a_consumer_wake_never_loses_a_racing_ui_wake() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    const ROUNDS: usize = 2_000;
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    let waker = feed.waker();
+    let drained = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(2));
+    let consumer = {
+        let drained = Arc::clone(&drained);
+        std::thread::spawn(move || {
+            while drained.load(Ordering::Acquire) < ROUNDS && feed.wait() {
+                let n = feed.drain(|_| {});
+                drained.fetch_add(n, Ordering::AcqRel);
+            }
+            feed.wakes()
+        })
+    };
+    let racer = {
+        let barrier = Arc::clone(&barrier);
+        std::thread::spawn(move || {
+            for _ in 0..ROUNDS {
+                barrier.wait();
+                waker.wake();
+            }
+        })
+    };
+    for round in 0..ROUNDS {
+        barrier.wait();
+        // Each frame is due: its time is far past the last wake's.
+        let at = u64::try_from(round)
+            .unwrap_or(0)
+            .saturating_add(1)
+            .saturating_mul(1_000_000_000_000);
+        waking_frame(at);
+        let since = std::time::Instant::now();
+        while drained.load(Ordering::Acquire) <= round {
+            assert!(
+                since.elapsed() < std::time::Duration::from_secs(10),
+                "round {round}: the UI's wake was lost, its block never drained"
+            );
+            std::thread::yield_now();
+        }
+    }
+    racer.join().expect("the racer");
+    let ui_wakes = consumer.join().expect("the consumer");
+    assert_eq!(
+        ui_wakes,
+        u64::try_from(ROUNDS).unwrap_or(0),
+        "only the UI's wakes are counted"
+    );
+}
+
 /// A feed handed to a new consumer thread (a worker restarted) waits and
 /// is woken there.
 #[test]

@@ -57,7 +57,7 @@ pub(crate) mod span;
 pub(crate) mod tally;
 pub(crate) mod wire;
 
-pub use pool::{Feed, NameDelta, PageLabel, SignalName, Sink, pool};
+pub use pool::{Feed, FeedWaker, NameDelta, PageLabel, SignalName, Sink, pool};
 use site::{NameId, Site};
 
 /// Name the page every frame record carries from now on (ADR-0051 §3.6),
