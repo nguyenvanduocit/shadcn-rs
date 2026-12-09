@@ -61,6 +61,9 @@ Process
   (for example rune's `live_resize_check`: real drag events, PASS/FAIL, nonzero exit, under a minute), not by
   headless simulations of the OS. Seeded generators, referees and measure harnesses are for gui engine
   contracts. The user running the app and seeing it work is evidence (D290). [review checklist]
+- Develop, test and verify on macOS only. Windows and Linux (X11, Wayland) stay supported, and code for them is
+  written to the same design, but it is assumed to work: no cross-target checks, no live checks on other OSes,
+  and no fixes for them until an issue is reported from that OS (D302). [review checklist]
 - Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
   at RELEASE, launched by the owner. Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
