@@ -14,6 +14,254 @@ use crate::{Color, column, stack};
 const SIZE: (u32, u32) = (200, 200);
 const SIBLINGS: [u32; 4] = [4, 64, 1024, 4096];
 
+#[derive(Clone, Copy, Default)]
+struct StickyProbe {
+    height: f32,
+    leading: f32,
+    padding: (f32, f32),
+    margin_bottom: f32,
+    insets: crate::Sticky,
+    cage: Option<f32>,
+    offset: f32,
+}
+
+fn sticky_constraint_probe(probe: StickyProbe, expected_y: f32) -> Result<(), ScenarioError> {
+    use crate::style::{FlexDirection, Overflow};
+    let StickyProbe {
+        height,
+        leading,
+        padding,
+        margin_bottom,
+        insets,
+        cage,
+        offset,
+    } = probe;
+    let handle = crate::ScrollHandle::new();
+    let mut scenario = Scenario::measuring(
+        move || {
+            let header = div()
+                .width(20.0)
+                .height(height)
+                .flex_shrink(0.0)
+                .margin_bottom(margin_bottom)
+                .sticky(insets)
+                .named("constraint probe")
+                .background(Color::BLACK);
+            let port = div()
+                .size(100.0)
+                .flex_direction(FlexDirection::Column)
+                .padding_top(padding.0)
+                .padding_bottom(padding.1)
+                .overflow_y(Overflow::Scroll)
+                .track_scroll(&handle);
+            match cage {
+                Some(height) => port
+                    .child(
+                        div()
+                            .height(height)
+                            .flex_shrink(0.0)
+                            .flex_direction(FlexDirection::Column)
+                            .child(div().height(leading).flex_shrink(0.0))
+                            .child(header),
+                    )
+                    .child(div().height(180.0).flex_shrink(0.0)),
+                None => port.child(header),
+            }
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    scenario.settle()?;
+    scenario.act("scroll the constraint probe", || handle.scroll_to((0.0, offset)));
+    scenario.settle()?;
+    let frame = scenario.last();
+    let (i, node) = frame
+        .entries()
+        .find(|(_, n)| n.name == Some("constraint probe"))
+        .expect("sticky probe");
+    let slot = frame.address(i).expect("probe slot");
+    let shown = scenario.presented();
+    let hit = shown
+        .hits
+        .iter()
+        .find(|hit| hit.target.slot == Some(slot))
+        .expect("probe hit");
+    let applied = shown.scroll.first().expect("shown scroll").applied;
+    let (_, reference) = frame.sticky_reference(slot).expect("reference constraint");
+    let laid = node.bounds(crate::inspect::OUTSIDE);
+    let reference_y = laid.y + applied.1 + reference.reference_displacement(applied, (0.0, 0.0), 1.0).1;
+    assert_eq!(reference_y, expected_y, "Blink reference");
+    assert_eq!(
+        hit.rect.y + shown.properties.transform(hit.transform).offset.1,
+        reference_y,
+        "presented sticky box"
+    );
+    assert_eq!(frame.window_rect(i, laid).y, reference_y, "laid sticky box");
+    let provisional = crate::compositor::Presented::of_layout(scenario.parts().0, 0);
+    let hit = provisional
+        .hits
+        .iter()
+        .find(|hit| hit.target.slot == Some(slot))
+        .expect("provisional hit");
+    assert_eq!(
+        hit.rect.y + provisional.properties.transform(hit.transform).offset.1,
+        reference_y
+    );
+    Ok(())
+}
+
+#[test]
+fn sticky_constraint_opposing_insets() -> Result<(), ScenarioError> {
+    sticky_constraint_probe(
+        StickyProbe {
+            height: 150.0,
+            leading: 20.0,
+            insets: crate::Sticky::top(0.0).bottom(0.0),
+            cage: Some(250.0),
+            offset: 50.0,
+            ..StickyProbe::default()
+        },
+        0.0,
+    )
+}
+
+#[test]
+fn sticky_constraint_opposing_nonzero_insets() -> Result<(), ScenarioError> {
+    sticky_constraint_probe(
+        StickyProbe {
+            height: 120.0,
+            leading: 20.0,
+            insets: crate::Sticky::top(10.0).bottom(10.0),
+            cage: Some(250.0),
+            offset: 10.0,
+            ..StickyProbe::default()
+        },
+        10.0,
+    )
+}
+
+#[test]
+fn sticky_constraint_top_padding() -> Result<(), ScenarioError> {
+    sticky_constraint_probe(
+        StickyProbe {
+            height: 10.0,
+            padding: (20.0, 0.0),
+            insets: crate::Sticky::top(0.0),
+            cage: Some(210.0),
+            offset: 100.0,
+            ..StickyProbe::default()
+        },
+        20.0,
+    )
+}
+
+#[test]
+fn sticky_constraint_end_padding() -> Result<(), ScenarioError> {
+    sticky_constraint_probe(
+        StickyProbe {
+            height: 90.0,
+            padding: (0.0, 20.0),
+            insets: crate::Sticky::top(0.0),
+            offset: 10.0,
+            ..StickyProbe::default()
+        },
+        -10.0,
+    )
+}
+
+#[test]
+fn sticky_constraint_child_margin() -> Result<(), ScenarioError> {
+    sticky_constraint_probe(
+        StickyProbe {
+            height: 20.0,
+            margin_bottom: 15.0,
+            insets: crate::Sticky::top(0.0),
+            cage: Some(120.0),
+            offset: 100.0,
+            ..StickyProbe::default()
+        },
+        -15.0,
+    )
+}
+
+#[test]
+fn sticky_seeded_window_geometry() -> Result<(), ScenarioError> {
+    use crate::style::{FlexDirection, Overflow, Sticky};
+    let handle = crate::ScrollHandle::new();
+    let mut scenario = Scenario::measuring(
+        move || {
+            div()
+                .size(80.0)
+                .overflow_y(Overflow::Scroll)
+                .track_scroll(&handle)
+                .child(
+                    div()
+                        .height(160.0)
+                        .flex_shrink(0.0)
+                        .flex_direction(FlexDirection::Column)
+                        .child(div().height(20.0).flex_shrink(0.0))
+                        .child(
+                            div()
+                                .size(20.0)
+                                .flex_shrink(0.0)
+                                .sticky(Sticky::top(0.3).left(0.0))
+                                .named("sticky header")
+                                .role(crate::Role::Group)
+                                .background(Color::BLACK),
+                        ),
+                )
+        },
+        80,
+        80,
+        1.25,
+    )?;
+    scenario.settle()?;
+    let mut access = AccessTree::new(scenario.pipeline_mut().access_update(1.25, "sticky"), true);
+    for offset in [0.0_f32, 8.0, 40.0, 80.0, 24.0, 0.0] {
+        scenario.act("jump the sticky scroller", || handle.scroll_to((0.0, offset)));
+        scenario.settle()?;
+        access.update_and_process_changes(
+            scenario.pipeline_mut().access_update(1.25, "sticky"),
+            &mut Removed::default(),
+        );
+        let frame = scenario.last();
+        let (i, node) = frame
+            .entries()
+            .find(|(_, n)| n.name == Some("sticky header"))
+            .expect("header");
+        let laid = node.bounds(crate::inspect::OUTSIDE);
+        let applied = frame
+            .node(node.parent.expect("cage"))
+            .and_then(|parent| parent.parent)
+            .and_then(|port| frame.node(port))
+            .and_then(|port| port.scroll(crate::inspect::OUTSIDE))
+            .expect("scrollport")
+            .applied
+            .1;
+        // At scale 1.25, the 0.3 px inset rounds the displacement down
+        // to the same device-pixel lattice as the unpinned recording.
+        let push = ((0.3_f32 - laid.y - applied).max(0.0) * 1.25).round() / 1.25;
+        let expected_y = laid.y + (applied + push);
+        assert_eq!(frame.window_rect(i, laid).y, expected_y);
+        let shown = scenario.presented();
+        let hit = shown
+            .hits
+            .iter()
+            .find(|hit| hit.target.slot == frame.address(i))
+            .expect("header hit");
+        let view = crate::clip::HitView::of(&shown, None);
+        assert_eq!(view.local(hit, (laid.x, expected_y)), Some((0.0, 0.0)));
+        let accessible = access
+            .state()
+            .node_by_tree_local_id(crate::access::id_of(node.id), accesskit::TreeId::ROOT)
+            .and_then(|node| node.bounding_box())
+            .expect("accessible header");
+        assert_eq!(accessible.y0, f64::from(expected_y * 1.25));
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 struct Sample {
     placed: u64,
@@ -733,20 +981,27 @@ enum NestedScrollStep {
     Move(f32),
     ToggleThumb,
     ResizeContent(f32),
+    PortPadding(f32),
+    Sticky(Option<f32>),
 }
 
 #[test]
-fn scroll_space_seeded_nested_wheels() -> Result<(), ScenarioError> {
+fn sticky_seeded_nested_wheels() -> Result<(), ScenarioError> {
     let mut rng = crate::testing::Rng::new(0x5343_524f_4c4c);
     let mut steps = vec![
         NestedScrollStep::Move(4.0),
+        NestedScrollStep::Sticky(Some(3.0)),
+        NestedScrollStep::PortPadding(9.0),
         NestedScrollStep::ToggleThumb,
         NestedScrollStep::ResizeContent(448.0),
     ];
     let amount = |rng: &mut crate::testing::Rng| f32::from(u16::try_from(rng.below(49)).expect("bounded delta"));
-    steps.extend((0..32).map(|_| match rng.below(6) {
+    steps.extend((0..32).map(|_| match rng.below(7) {
         0 => NestedScrollStep::ToggleThumb,
         1 => NestedScrollStep::ResizeContent(400.0 + amount(&mut rng)),
+        2 => NestedScrollStep::Sticky(Some(amount(&mut rng))),
+        3 => NestedScrollStep::Sticky(None),
+        4 => NestedScrollStep::PortPadding(amount(&mut rng)),
         _ => NestedScrollStep::Move(amount(&mut rng) - 16.0),
     }));
     scroll_space_nested_wheels(&steps)
@@ -761,6 +1016,8 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
     let [outer, middle, inner] = handles;
     let hidden = Signal::new(true);
     let extent = Signal::new(400.0);
+    let padding = Signal::new(0.0);
+    let sticky = Signal::new(None);
     let mut s = Scenario::measuring(
         move || {
             let column = |size| {
@@ -778,6 +1035,7 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
                         .overflow_y(crate::style::Overflow::Scroll)
                         .child(
                             column(300.0)
+                                .padding_top(move || padding.get())
                                 .track_scroll(&inner)
                                 .named("inner scroller")
                                 .overflow_y(crate::style::Overflow::Scroll)
@@ -787,7 +1045,18 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
                                         .height(move || extent.get())
                                         .named("scroll space leaf")
                                         .role(crate::Role::Group)
-                                        .background(Color::WHITE),
+                                        .background(Color::WHITE)
+                                        .child(
+                                            column(20.0)
+                                                .named("nested sticky")
+                                                .sticky(move || {
+                                                    sticky.get().map_or_else(crate::Sticky::default, |top| {
+                                                        crate::Sticky::top(top).bottom(290.0)
+                                                    })
+                                                })
+                                                .role(crate::Role::Group)
+                                                .background(Color::BLACK),
+                                        ),
                                 ),
                         ),
                 );
@@ -817,7 +1086,9 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
     for (turn, &step) in steps.iter().enumerate() {
         match step {
             NestedScrollStep::ToggleThumb => s.act("toggle the inner thumb", || hidden.update(|h| *h = !*h)),
+            NestedScrollStep::Sticky(inset) => s.act("change a nested sticky inset", || sticky.set(inset)),
             NestedScrollStep::ResizeContent(height) => s.act("change the scroll range", || extent.set(height)),
+            NestedScrollStep::PortPadding(value) => s.act("change the scrollport padding", || padding.set(value)),
             NestedScrollStep::Move(step) if turn == 0 => {
                 s.act("initial inner scroll", || inner.scroll_to((0.0, step)));
             }
@@ -831,7 +1102,10 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
         }
         s.settle()?;
         let geometry = geometry(&s);
-        if !matches!(step, NestedScrollStep::ResizeContent(_)) {
+        if !matches!(
+            step,
+            NestedScrollStep::ResizeContent(_) | NestedScrollStep::PortPadding(_)
+        ) {
             assert_eq!(geometry, before);
         }
         before = geometry;
@@ -845,6 +1119,19 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
             .find(|(_, n)| n.name == Some("scroll space leaf"))
             .expect("leaf");
         let sight = crate::inspect::OUTSIDE;
+        let (header, header_node) = frame
+            .entries()
+            .find(|(_, n)| n.name == Some("nested sticky"))
+            .expect("header");
+        let header_bounds = header_node.bounds(sight);
+        let port = frame.node(leaf.parent.expect("inner port")).expect("inner scroller");
+        let scroll = port.scroll(sight).expect("inner translation");
+        let push = frame
+            .address(header)
+            .and_then(|slot| frame.sticky_reference(slot))
+            .map_or(0.0, |(_, c)| {
+                c.reference_displacement(scroll.applied, (0.0, 0.0), 1.0).1
+            });
         let in_window = |i, rect: crate::Bounds| {
             let (x, y) = frame
                 .ancestors(i)
@@ -853,7 +1140,7 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
                 .fold((0.0, 0.0), |(x, y), scroll| {
                     (x + scroll.applied.0, y + scroll.applied.1)
                 });
-            rect.translated(x, y)
+            rect.translated(x, y + if i == header { push } else { 0.0 })
         };
         let laid = leaf.bounds(sight);
         let bounds = in_window(i, laid);
@@ -881,6 +1168,23 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
             .expect("leaf hit");
         let view = crate::clip::HitView::of(&shown, None);
         assert_eq!(view.local(hit, (bounds.x, bounds.y)), Some((0.0, 0.0)));
+        let header_hit = shown
+            .hits
+            .iter()
+            .find(|h| h.target.slot == frame.address(header))
+            .expect("header hit");
+        let expected = in_window(header, header_bounds);
+        assert_eq!(frame.window_rect(header, header_bounds), expected);
+        assert_eq!(view.local(header_hit, (expected.x, expected.y)), Some((0.0, 0.0)));
+        let header_access = access
+            .state()
+            .node_by_tree_local_id(crate::access::id_of(header_node.id), accesskit::TreeId::ROOT)
+            .and_then(|node| node.bounding_box())
+            .expect("header accessibility");
+        assert_eq!(
+            (header_access.x0, header_access.y0),
+            (f64::from(expected.x), f64::from(expected.y))
+        );
         for point in [(2.5, 2.5), (8.5, 8.5), (88.5, 88.5), (125.5, 8.5)] {
             let inside = |bounds: crate::Bounds| bounds.contains(point.0, point.1);
             let expected = shown.hits.iter().rev().find(|h| {
@@ -906,6 +1210,72 @@ fn scroll_space_nested_wheels(steps: &[NestedScrollStep]) -> Result<(), Scenario
             (accessible.x0, accessible.y0),
             (f64::from(bounds.x), f64::from(bounds.y))
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn sticky_seeded_window_rebases() -> Result<(), ScenarioError> {
+    let list = ListState::new(24.0);
+    let mut s = Scenario::measuring(
+        move || {
+            virtual_each(
+                &list,
+                || 1_000_000,
+                |i| i,
+                |_| {
+                    div().height(24.0).child(
+                        div()
+                            .size(8.0)
+                            .sticky(crate::Sticky::top(3.0))
+                            .named("rebased sticky")
+                            .background(Color::BLACK),
+                    )
+                },
+            )
+            .size(100.0)
+        },
+        100,
+        100,
+        1.0,
+    )?;
+    s.settle()?;
+    let mut rng = crate::testing::Rng::new(0x5354_4943_4b59);
+    for base in [500_000_u64, 20, 800_000, 1000] {
+        let row = base.saturating_add(rng.below(63));
+        let before = crate::list::virtual_list::REBASES.get();
+        s.act("rebase the sticky row window", || list.scroll_to_row(row));
+        s.settle()?;
+        assert!(crate::list::virtual_list::REBASES.get() > before);
+        s.hover(50.0, 50.0);
+        s.wheel(6.0);
+        s.settle()?;
+        let frame = s.last();
+        let presented = s.presented();
+        let view = crate::clip::HitView::of(&presented, None);
+        let sight = crate::inspect::OUTSIDE;
+        let mut pinned = false;
+        for (i, cell) in frame.entries().filter(|(_, n)| n.name == Some("rebased sticky")) {
+            let scroller = frame
+                .node(cell.scroller.expect("scroller").index())
+                .expect("scroller box");
+            let applied = scroller.scroll(sight).expect("shown offset").applied.1;
+            let laid = cell.bounds(sight);
+            let flow = laid.y + applied;
+            let (_, c) = frame
+                .sticky_reference(frame.address(i).expect("row slot"))
+                .expect("row reference");
+            let expected = flow + c.reference_displacement((0.0, applied), (0.0, 0.0), 1.0).1;
+            pinned |= expected == scroller.content_box(sight).y + 3.0 && flow < expected;
+            assert_eq!(frame.window_rect(i, laid).y, expected);
+            let hit = presented
+                .hits
+                .iter()
+                .find(|h| h.target.slot == frame.address(i))
+                .expect("row hit");
+            assert_eq!(view.local(hit, (laid.x, expected)), Some((0.0, 0.0)));
+        }
+        assert!(pinned, "a row crossed the inset in the rebased window");
     }
     Ok(())
 }

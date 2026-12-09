@@ -929,6 +929,9 @@ impl core::clone::Clone for gui::style::ScrollFade
 impl core::clone::Clone for gui::style::Shadow
 impl core::clone::Clone for gui::style::Shadow
 impl core::clone::Clone for gui::style::Shadow
+impl core::clone::Clone for gui::style::Sticky
+impl core::clone::Clone for gui::style::Sticky
+impl core::clone::Clone for gui::style::Sticky
 impl core::clone::Clone for gui::style::Stop
 impl core::clone::Clone for gui::style::Stop
 impl core::clone::Clone for gui::style::Stop
@@ -1289,6 +1292,9 @@ impl core::clone::TrivialClone for gui::style::ScrollFade
 impl core::clone::TrivialClone for gui::style::Shadow
 impl core::clone::TrivialClone for gui::style::Shadow
 impl core::clone::TrivialClone for gui::style::Shadow
+impl core::clone::TrivialClone for gui::style::Sticky
+impl core::clone::TrivialClone for gui::style::Sticky
+impl core::clone::TrivialClone for gui::style::Sticky
 impl core::clone::TrivialClone for gui::style::Stop
 impl core::clone::TrivialClone for gui::style::Stop
 impl core::clone::TrivialClone for gui::style::Stop
@@ -2021,6 +2027,9 @@ impl core::cmp::PartialEq for gui::style::ScrollFade
 impl core::cmp::PartialEq for gui::style::Shadow
 impl core::cmp::PartialEq for gui::style::Shadow
 impl core::cmp::PartialEq for gui::style::Shadow
+impl core::cmp::PartialEq for gui::style::Sticky
+impl core::cmp::PartialEq for gui::style::Sticky
+impl core::cmp::PartialEq for gui::style::Sticky
 impl core::cmp::PartialEq for gui::style::Stop
 impl core::cmp::PartialEq for gui::style::Stop
 impl core::cmp::PartialEq for gui::style::Stop
@@ -2295,6 +2304,9 @@ impl core::default::Default for gui::style::RingCorners
 impl core::default::Default for gui::style::Shadow
 impl core::default::Default for gui::style::Shadow
 impl core::default::Default for gui::style::Shadow
+impl core::default::Default for gui::style::Sticky
+impl core::default::Default for gui::style::Sticky
+impl core::default::Default for gui::style::Sticky
 impl core::default::Default for gui::style::Style
 impl core::default::Default for gui::style::Style
 impl core::default::Default for gui::style::TextAlign
@@ -2786,6 +2798,9 @@ impl core::fmt::Debug for gui::style::ScrollFade
 impl core::fmt::Debug for gui::style::Shadow
 impl core::fmt::Debug for gui::style::Shadow
 impl core::fmt::Debug for gui::style::Shadow
+impl core::fmt::Debug for gui::style::Sticky
+impl core::fmt::Debug for gui::style::Sticky
+impl core::fmt::Debug for gui::style::Sticky
 impl core::fmt::Debug for gui::style::Stop
 impl core::fmt::Debug for gui::style::Stop
 impl core::fmt::Debug for gui::style::Stop
@@ -3269,6 +3284,9 @@ impl core::marker::Copy for gui::style::ScrollFade
 impl core::marker::Copy for gui::style::Shadow
 impl core::marker::Copy for gui::style::Shadow
 impl core::marker::Copy for gui::style::Shadow
+impl core::marker::Copy for gui::style::Sticky
+impl core::marker::Copy for gui::style::Sticky
+impl core::marker::Copy for gui::style::Sticky
 impl core::marker::Copy for gui::style::Stop
 impl core::marker::Copy for gui::style::Stop
 impl core::marker::Copy for gui::style::Stop
@@ -3804,6 +3822,9 @@ impl core::marker::Freeze for gui::style::ScrollFade
 impl core::marker::Freeze for gui::style::Shadow
 impl core::marker::Freeze for gui::style::Shadow
 impl core::marker::Freeze for gui::style::Shadow
+impl core::marker::Freeze for gui::style::Sticky
+impl core::marker::Freeze for gui::style::Sticky
+impl core::marker::Freeze for gui::style::Sticky
 impl core::marker::Freeze for gui::style::Stop
 impl core::marker::Freeze for gui::style::Stop
 impl core::marker::Freeze for gui::style::Stop
@@ -4295,6 +4316,9 @@ impl core::marker::Send for gui::style::ScrollFade
 impl core::marker::Send for gui::style::Shadow
 impl core::marker::Send for gui::style::Shadow
 impl core::marker::Send for gui::style::Shadow
+impl core::marker::Send for gui::style::Sticky
+impl core::marker::Send for gui::style::Sticky
+impl core::marker::Send for gui::style::Sticky
 impl core::marker::Send for gui::style::Stop
 impl core::marker::Send for gui::style::Stop
 impl core::marker::Send for gui::style::Stop
@@ -4742,6 +4766,9 @@ impl core::marker::StructuralPartialEq for gui::style::ScrollFade
 impl core::marker::StructuralPartialEq for gui::style::Shadow
 impl core::marker::StructuralPartialEq for gui::style::Shadow
 impl core::marker::StructuralPartialEq for gui::style::Shadow
+impl core::marker::StructuralPartialEq for gui::style::Sticky
+impl core::marker::StructuralPartialEq for gui::style::Sticky
+impl core::marker::StructuralPartialEq for gui::style::Sticky
 impl core::marker::StructuralPartialEq for gui::style::Stop
 impl core::marker::StructuralPartialEq for gui::style::Stop
 impl core::marker::StructuralPartialEq for gui::style::Stop
@@ -5222,6 +5249,9 @@ impl core::marker::Sync for gui::style::ScrollFade
 impl core::marker::Sync for gui::style::Shadow
 impl core::marker::Sync for gui::style::Shadow
 impl core::marker::Sync for gui::style::Shadow
+impl core::marker::Sync for gui::style::Sticky
+impl core::marker::Sync for gui::style::Sticky
+impl core::marker::Sync for gui::style::Sticky
 impl core::marker::Sync for gui::style::Stop
 impl core::marker::Sync for gui::style::Stop
 impl core::marker::Sync for gui::style::Stop
@@ -5781,6 +5811,9 @@ impl core::marker::Unpin for gui::style::ScrollFade
 impl core::marker::Unpin for gui::style::Shadow
 impl core::marker::Unpin for gui::style::Shadow
 impl core::marker::Unpin for gui::style::Shadow
+impl core::marker::Unpin for gui::style::Sticky
+impl core::marker::Unpin for gui::style::Sticky
+impl core::marker::Unpin for gui::style::Sticky
 impl core::marker::Unpin for gui::style::Stop
 impl core::marker::Unpin for gui::style::Stop
 impl core::marker::Unpin for gui::style::Stop
@@ -6346,6 +6379,9 @@ impl core::marker::UnsafeUnpin for gui::style::ScrollFade
 impl core::marker::UnsafeUnpin for gui::style::Shadow
 impl core::marker::UnsafeUnpin for gui::style::Shadow
 impl core::marker::UnsafeUnpin for gui::style::Shadow
+impl core::marker::UnsafeUnpin for gui::style::Sticky
+impl core::marker::UnsafeUnpin for gui::style::Sticky
+impl core::marker::UnsafeUnpin for gui::style::Sticky
 impl core::marker::UnsafeUnpin for gui::style::Stop
 impl core::marker::UnsafeUnpin for gui::style::Stop
 impl core::marker::UnsafeUnpin for gui::style::Stop
@@ -6863,6 +6899,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::style::ScrollFade
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Shadow
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Shadow
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Shadow
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Sticky
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Sticky
+impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Sticky
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Stop
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Stop
 impl core::panic::unwind_safe::RefUnwindSafe for gui::style::Stop
@@ -7367,6 +7406,9 @@ impl core::panic::unwind_safe::UnwindSafe for gui::style::ScrollFade
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Shadow
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Shadow
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Shadow
+impl core::panic::unwind_safe::UnwindSafe for gui::style::Sticky
+impl core::panic::unwind_safe::UnwindSafe for gui::style::Sticky
+impl core::panic::unwind_safe::UnwindSafe for gui::style::Sticky
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Stop
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Stop
 impl core::panic::unwind_safe::UnwindSafe for gui::style::Stop
@@ -7909,6 +7951,9 @@ impl gui::style::ScrollFade
 impl gui::style::Shadow
 impl gui::style::Shadow
 impl gui::style::Shadow
+impl gui::style::Sticky
+impl gui::style::Sticky
+impl gui::style::Sticky
 impl gui::style::StopColor
 impl gui::style::StopColor
 impl gui::style::StopColor
@@ -9366,6 +9411,15 @@ pub const fn gui::style::Shadow::x(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
 pub const fn gui::style::Shadow::y(self, f32) -> Self
+pub const fn gui::style::Sticky::bottom(self, f32) -> Self
+pub const fn gui::style::Sticky::bottom(self, f32) -> Self
+pub const fn gui::style::Sticky::bottom(self, f32) -> Self
+pub const fn gui::style::Sticky::left(self, f32) -> Self
+pub const fn gui::style::Sticky::left(self, f32) -> Self
+pub const fn gui::style::Sticky::left(self, f32) -> Self
+pub const fn gui::style::Sticky::right(self, f32) -> Self
+pub const fn gui::style::Sticky::right(self, f32) -> Self
+pub const fn gui::style::Sticky::right(self, f32) -> Self
 pub const fn gui::style::Style::border_style(self, gui::style::BorderStyle) -> Self
 pub const fn gui::style::Style::border_style(self, gui::style::BorderStyle) -> Self
 pub const fn gui::style::Style::border_widths(self, gui::style::Edges<f32>) -> Self
@@ -10215,6 +10269,7 @@ pub fn gui::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValue<bool, M
 pub fn gui::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
 pub fn gui::Styled::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::Styled::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::Styled::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -11961,6 +12016,10 @@ pub fn gui::element::Node<K>::size<M>(self, impl gui::value::IntoValue<gui::styl
 pub fn gui::element::Node<K>::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Node<K>::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Node<K>::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::element::Node<K>::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Node<K>::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Node<K>::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Node<K>::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::element::Node<K>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::element::Node<K>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::element::Node<K>::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
@@ -12692,6 +12751,11 @@ pub fn gui::element::Span::size<M>(self, impl gui::value::IntoValue<gui::style::
 pub fn gui::element::Span::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Span::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::element::Span::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::element::Span::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Span::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Span::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Span::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::element::Span::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::element::Span::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::element::Span::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::element::Span::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
@@ -14891,6 +14955,7 @@ pub fn gui::prelude::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValu
 pub fn gui::prelude::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::prelude::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
 pub fn gui::prelude::Styled::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::prelude::Styled::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::prelude::Styled::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::prelude::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::prelude::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -15708,6 +15773,21 @@ pub fn gui::style::Shadow::eq(&self, &gui::style::Shadow) -> bool
 pub fn gui::style::Shadow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::style::Shadow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::style::Shadow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::Sticky::clone(&self) -> gui::style::Sticky
+pub fn gui::style::Sticky::clone(&self) -> gui::style::Sticky
+pub fn gui::style::Sticky::clone(&self) -> gui::style::Sticky
+pub fn gui::style::Sticky::default() -> gui::style::Sticky
+pub fn gui::style::Sticky::default() -> gui::style::Sticky
+pub fn gui::style::Sticky::default() -> gui::style::Sticky
+pub fn gui::style::Sticky::eq(&self, &gui::style::Sticky) -> bool
+pub fn gui::style::Sticky::eq(&self, &gui::style::Sticky) -> bool
+pub fn gui::style::Sticky::eq(&self, &gui::style::Sticky) -> bool
+pub fn gui::style::Sticky::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::Sticky::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::Sticky::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::style::Sticky::top(f32) -> Self
+pub fn gui::style::Sticky::top(f32) -> Self
+pub fn gui::style::Sticky::top(f32) -> Self
 pub fn gui::style::Stop::clone(&self) -> gui::style::Stop
 pub fn gui::style::Stop::clone(&self) -> gui::style::Stop
 pub fn gui::style::Stop::clone(&self) -> gui::style::Stop
@@ -16308,6 +16388,11 @@ pub fn gui::style::Style::size<M>(self, impl gui::value::IntoValue<gui::style::L
 pub fn gui::style::Style::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::style::Style::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
 pub fn gui::style::Style::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::style::Style::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::style::Style::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::style::Style::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::style::Style::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
+pub fn gui::style::Style::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::style::Style::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::style::Style::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::style::Style::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
@@ -16603,6 +16688,7 @@ pub fn gui::styled::Styled::scrollbar_hidden<M>(self, impl gui::value::IntoValue
 pub fn gui::styled::Styled::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::styled::Styled::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
 pub fn gui::styled::Styled::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::styled::Styled::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::styled::Styled::style_and_bindings(&mut self) -> (&mut gui::style::Style, core::option::Option<&mut gui::value::Bindings>)
 pub fn gui::styled::Styled::style_mut(&mut self) -> &mut gui::style::Style
 pub fn gui::styled::Styled::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
@@ -16854,6 +16940,7 @@ pub fn gui::value::PresetStyle::scrollbar_hidden<M>(self, impl gui::value::IntoV
 pub fn gui::value::PresetStyle::shadow<M>(self, impl gui::value::IntoValue<gui::style::Shadows, M>) -> Self
 pub fn gui::value::PresetStyle::shape<M>(self, impl gui::value::IntoValue<gui::shape::Shape, M>) -> Self
 pub fn gui::value::PresetStyle::size<M>(self, impl gui::value::IntoValue<gui::style::Length, M>) -> Self
+pub fn gui::value::PresetStyle::sticky<M>(self, impl gui::value::IntoValue<gui::style::Sticky, M>) -> Self
 pub fn gui::value::PresetStyle::tabular_nums<M>(self, impl gui::value::IntoValue<bool, M>) -> Self
 pub fn gui::value::PresetStyle::text_align<M>(self, impl gui::value::IntoValue<gui::style::TextAlign, M>) -> Self
 pub fn gui::value::PresetStyle::text_case<M>(self, impl gui::value::IntoValue<gui::style::TextCase, M>) -> Self
@@ -17522,6 +17609,10 @@ pub gui::Stage::Entered
 pub gui::Stage::Entering
 pub gui::Stage::Exited
 pub gui::Stage::Exiting
+pub gui::Sticky::bottom: core::option::Option<f32>
+pub gui::Sticky::left: core::option::Option<f32>
+pub gui::Sticky::right: core::option::Option<f32>
+pub gui::Sticky::top: core::option::Option<f32>
 pub gui::Stop::at: gui::style::Calc
 pub gui::Stop::color: gui::style::StopColor
 pub gui::StopColor::Color(gui::color::Color)
@@ -17589,6 +17680,7 @@ pub gui::Style::scrollbar_hidden: bool
 pub gui::Style::selection_color: core::option::Option<gui::color::Color>
 pub gui::Style::shadows: gui::style::Shadows
 pub gui::Style::shape: gui::shape::Shape
+pub gui::Style::sticky: gui::style::Sticky
 pub gui::Style::stroke_width: f32
 pub gui::Style::transform: gui::style::Transform
 pub gui::Style::width: gui::style::Length
@@ -18742,6 +18834,10 @@ pub gui::prelude::Shape::Superellipse::radii: gui::style::Corners
 pub gui::prelude::Slide::FromAnchor(f32)
 pub gui::prelude::Slide::X(gui::style::Calc)
 pub gui::prelude::Slide::Y(gui::style::Calc)
+pub gui::prelude::Sticky::bottom: core::option::Option<f32>
+pub gui::prelude::Sticky::left: core::option::Option<f32>
+pub gui::prelude::Sticky::right: core::option::Option<f32>
+pub gui::prelude::Sticky::top: core::option::Option<f32>
 pub gui::prelude::Stop::at: gui::style::Calc
 pub gui::prelude::Stop::color: gui::style::StopColor
 pub gui::prelude::StopColor::Color(gui::color::Color)
@@ -19119,6 +19215,10 @@ pub gui::style::Shadow::color: gui::color::Color
 pub gui::style::Shadow::spread: f32
 pub gui::style::Shadow::x: f32
 pub gui::style::Shadow::y: f32
+pub gui::style::Sticky::bottom: core::option::Option<f32>
+pub gui::style::Sticky::left: core::option::Option<f32>
+pub gui::style::Sticky::right: core::option::Option<f32>
+pub gui::style::Sticky::top: core::option::Option<f32>
 pub gui::style::Stop::at: gui::style::Calc
 pub gui::style::Stop::color: gui::style::StopColor
 pub gui::style::StopColor::Color(gui::color::Color)
@@ -19181,6 +19281,7 @@ pub gui::style::Style::scrollbar_hidden: bool
 pub gui::style::Style::selection_color: core::option::Option<gui::color::Color>
 pub gui::style::Style::shadows: gui::style::Shadows
 pub gui::style::Style::shape: gui::shape::Shape
+pub gui::style::Style::sticky: gui::style::Sticky
 pub gui::style::Style::stroke_width: f32
 pub gui::style::Style::transform: gui::style::Transform
 pub gui::style::Style::width: gui::style::Length
@@ -19361,6 +19462,7 @@ pub gui::value::Field::ScrollbarHidden
 pub gui::value::Field::SelectionColor
 pub gui::value::Field::Shadows
 pub gui::value::Field::ShapeCurve
+pub gui::value::Field::Sticky
 pub gui::value::Field::StrokeWidth
 pub gui::value::Field::TabularNums
 pub gui::value::Field::TextAlign
@@ -19588,6 +19690,7 @@ pub struct gui::Shared<T: ?core::marker::Sized>(_)
 pub struct gui::Signal<T>
 pub struct gui::Span
 pub struct gui::SpanActs
+pub struct gui::Sticky
 pub struct gui::Stop
 pub struct gui::SvgIcon
 pub struct gui::Task
@@ -19781,6 +19884,7 @@ pub struct gui::prelude::Flex
 pub struct gui::prelude::GridSpan
 pub struct gui::prelude::Interaction(_)
 pub struct gui::prelude::Properties(_)
+pub struct gui::prelude::Sticky
 pub struct gui::prelude::Stop
 pub struct gui::process::CpuMeter
 pub struct gui::reactive::Collection<T: core::clone::Clone + 'static>
@@ -19800,6 +19904,7 @@ pub struct gui::style::DecorationLines(_)
 pub struct gui::style::Edges<T>
 pub struct gui::style::Flex
 pub struct gui::style::GridSpan
+pub struct gui::style::Sticky
 pub struct gui::style::Stop
 pub struct gui::style::TextDecorations(_)
 pub struct gui::text::GlyphKey
@@ -20342,6 +20447,7 @@ shape struct gui::style::ResolvedText non_exhaustive
 shape struct gui::style::Ring non_exhaustive
 shape struct gui::style::ScrollFade non_exhaustive
 shape struct gui::style::Shadow non_exhaustive
+shape struct gui::style::Sticky literal
 shape struct gui::style::Stop literal
 shape struct gui::style::Style non_exhaustive
 shape struct gui::style::TextDecoration non_exhaustive
@@ -21018,6 +21124,7 @@ shape variant gui::value::Field::ScrollbarHidden exhaustive plain
 shape variant gui::value::Field::SelectionColor exhaustive plain
 shape variant gui::value::Field::Shadows exhaustive plain
 shape variant gui::value::Field::ShapeCurve exhaustive plain
+shape variant gui::value::Field::Sticky exhaustive plain
 shape variant gui::value::Field::StrokeWidth exhaustive plain
 shape variant gui::value::Field::TabularNums exhaustive plain
 shape variant gui::value::Field::TextAlign exhaustive plain

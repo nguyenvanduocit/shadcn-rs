@@ -601,6 +601,13 @@ impl LayoutTree {
                         .saturating_add(self.visits.placed.saturating_sub(placed_before));
                 }
                 let root = self.placed_at(frame, node.user)?;
+                if !self.detached
+                    && matches!(placement, Positioning::Over { .. })
+                    && let Some(ex) = self.extra(node.user)
+                    && ex.style.sticky != crate::style::Sticky::default()
+                {
+                    crate::field::fault("sticky-over", ex.name.unwrap_or("Styled::sticky"), "layout");
+                }
                 let now = Layer {
                     root,
                     owner,

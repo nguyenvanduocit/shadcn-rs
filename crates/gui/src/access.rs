@@ -856,6 +856,16 @@ impl Accessibility {
         let mut todo: Vec<usize> = Vec::with_capacity(log.len());
         let mut relist = Vec::new();
         self.patch_children(frame, log, &mut todo, &mut relist, window);
+        if log
+            .iter()
+            .all(|c| matches!(c, SlotChange::Changed { scroll_only: true, .. }))
+        {
+            for c in log {
+                todo.extend(frame.sticky_under(c.slot()).filter_map(|slot| frame.at_address(slot)));
+            }
+        } else {
+            todo.extend(frame.sticky_slots().filter_map(|slot| frame.at_address(slot)));
+        }
         if *window || floor_changed {
             todo.extend(self.labels.values().flatten().copied());
             todo.extend(self.roots.iter().filter_map(|&r| {
@@ -1455,7 +1465,8 @@ fn inputs_of<'f>(
     };
     let role = explicit
         .or_else(|| row_index.map(|_| row_role(set.map(|(r, _)| r))))
-        .or_else(|| implied_role(n, b, s))?;
+        .or_else(|| implied_role(n, b, s))
+        .or_else(|| frame.is_sticky(i).then_some(Role::GenericContainer))?;
     let label = match &s.label {
         Some(label) => Some(Cow::Borrowed(label.as_str())),
         None if n.span.is_some() && s.relations.labelled_by.is_empty() => frame.span_text(i).map(crate::text::readable),
@@ -1468,7 +1479,12 @@ fn inputs_of<'f>(
     let mut inputs = Inputs {
         role,
         bounds: local(n.bounds(SIGHT), space).translated(-dx, -dy),
-        transform: access_transform(n, outer, space),
+        transform: access_transform(
+            n,
+            outer,
+            space,
+            frame.address(i).and_then(|s| frame.sticky_shift(s)).unwrap_or_default(),
+        ),
         scroll: applied.map(|(x, y)| (-x, -y)),
         label,
         value: None,
@@ -2055,7 +2071,7 @@ fn local(b: Bounds, space: (f32, f32)) -> Bounds {
     clippy::arithmetic_side_effects,
     reason = "AccessKit affine multiplication is float arithmetic"
 )]
-fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32)) -> Option<Affine> {
+fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32), sticky: (f32, f32)) -> Option<Affine> {
     let b = n.bounds(SIGHT);
     let (dx, dy) = n.scroll(SIGHT).map_or((0.0, 0.0), |scroll| scroll.applied);
     let space = (space.0 + dx, space.1 + dy);
@@ -2070,8 +2086,12 @@ fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32)) -> Opti
             m.curves.destination_transform(m.transform).painted(b, m.opened)
         });
     if t.is_identity() {
-        return (space != outer)
-            .then(|| Affine::translate((f64::from(space.0 - outer.0), f64::from(space.1 - outer.1))));
+        return (space != outer || sticky != (0.0, 0.0)).then(|| {
+            Affine::translate((
+                f64::from(space.0 - outer.0 + sticky.0),
+                f64::from(space.1 - outer.1 + sticky.1),
+            ))
+        });
     }
     let matrix = crate::scene::GroupTransform {
         origin: (b.x + t.origin.0, b.y + t.origin.1),
@@ -2082,8 +2102,10 @@ fn access_transform(n: &FrameNode, outer: (f32, f32), space: (f32, f32)) -> Opti
     // Move the node's local coordinates to the laid-out frame, apply
     // the shared paint matrix there, then express it in its parent's space.
     Some(
-        Affine::translate((-f64::from(outer.0), -f64::from(outer.1)))
-            * Affine::new(matrix.map(f64::from))
+        Affine::translate((
+            f64::from(sticky.0) - f64::from(outer.0),
+            f64::from(sticky.1) - f64::from(outer.1),
+        )) * Affine::new(matrix.map(f64::from))
             * Affine::translate((f64::from(space.0), f64::from(space.1))),
     )
 }

@@ -78,7 +78,7 @@ SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shad
 MEASURE_LINE = re.compile(r"^(\w+)-MEASURE (.+?): (.*)$")
 # Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
 # ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
-EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk")
+EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk", "ui_frames", "sticky_writes")
 FRAME_EXACT = (
     "placed", "hit_visits", "walk_visits", "insert_walk_visits",
     "offset_writes", "access_sent", "rebases",

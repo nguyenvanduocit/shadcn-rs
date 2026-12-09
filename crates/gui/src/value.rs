@@ -508,6 +508,8 @@ pub enum Field {
     Invisible,
     /// Binding slot written by [`Styled::position`](crate::styled::Styled::position).
     Position,
+    /// Insets used when a box sticks to a scrollport.
+    Sticky,
     /// Binding slot written by [`Styled::top`](crate::styled::Styled::top).
     InsetTop,
     /// Binding slot written by [`Styled::right`](crate::styled::Styled::right).
@@ -732,6 +734,7 @@ impl Field {
             Self::Inline => 1 << 1,
             Self::Invisible => 1 << 2,
             Self::Position => 1 << 3,
+            Self::Sticky => 1 << 111,
             Self::InsetTop => 1 << 4,
             Self::InsetRight => 1 << 5,
             Self::InsetBottom => 1 << 6,
@@ -1531,6 +1534,7 @@ mod tests {
         Inline,
         Invisible,
         Position,
+        Sticky,
         InsetTop,
         InsetRight,
         InsetBottom,

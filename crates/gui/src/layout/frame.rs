@@ -664,6 +664,10 @@ pub struct FrameNode {
     pub(in crate::layout) scroll: Option<Scroll>,
 }
 
+// ADR-0045 keeps sticky state off every non-sticky frame node.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<FrameNode>() == 1752);
+
 /// A reader allowed a laid-out node's geometry (ADR-0015, "One reader of
 /// what was shown"): its boxes, its offset, its clip and its scroll, and
 /// the frame's viewport are read only through accessors that take one.
@@ -880,6 +884,8 @@ pub struct Frame {
     pub(super) by_id: foldhash::HashMap<NodeId, usize>,
     /// Generational entries and their independent paint-order links.
     slots: SlotTree<Option<FrameNode>>,
+    sticky: foldhash::HashMap<Slot, StickyLayout>,
+    sticky_by_scroller: foldhash::HashMap<Slot, foldhash::HashSet<Slot>>,
     publication_order: RefCell<PublicationOrder>,
     pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
     pub(crate) row_faults: foldhash::HashMap<NodeId, crate::access::RowFault>,
@@ -906,6 +912,13 @@ pub struct Frame {
     pub(crate) window_keys: Vec<Slot>,
     subscriber_order_dirty: bool,
     layer_policies: Vec<Slot>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct StickyLayout {
+    scroller: Slot,
+    insets: crate::style::Sticky,
+    margin: crate::style::Edges<f32>,
 }
 
 /// The order shared by readers that run at different times in publication.
@@ -1023,7 +1036,10 @@ impl Frame {
 
     /// Map layout geometry through the scrollers committed with this frame.
     pub(crate) fn to_window(&self, slot: Slot, rect: Bounds) -> Bounds {
-        let mut ancestor = self.slots.get(slot).and_then(Option::as_ref).and_then(|n| n.scroller);
+        let Some(node) = self.slots.get(slot).and_then(Option::as_ref) else {
+            return rect;
+        };
+        let mut ancestor = node.scroller;
         let mut sum = crate::scene_types::ScrollSum::default();
         while let Some(node) = ancestor.and_then(|slot| self.slots.get(slot)).and_then(Option::as_ref) {
             if let Some(scroll) = node.scroll {
@@ -1031,8 +1047,218 @@ impl Frame {
             }
             ancestor = node.scroller;
         }
+        if !self.sticky.is_empty() {
+            for ancestor in self.ancestors(slot.index()).filter_map(|i| self.address(i)) {
+                if let Some(shift) = self.sticky_shift(ancestor) {
+                    sum = sum.then(shift, self.scale);
+                }
+            }
+        }
         let (x, y) = sum.logical(self.scale);
         rect.translated(x, y)
+    }
+
+    pub(super) fn set_sticky(
+        &mut self,
+        slot: Slot,
+        scroller: Option<Slot>,
+        insets: crate::style::Sticky,
+        margin: crate::style::Edges<f32>,
+    ) -> bool {
+        let next = scroller
+            .filter(|_| insets != crate::style::Sticky::default())
+            .map(|scroller| StickyLayout {
+                scroller,
+                insets,
+                margin,
+            });
+        if self.sticky.get(&slot).copied() == next {
+            return false;
+        }
+        if let Some(StickyLayout { scroller: old, .. }) = self.sticky.remove(&slot)
+            && let Some(slots) = self.sticky_by_scroller.get_mut(&old)
+        {
+            slots.remove(&slot);
+            if slots.is_empty() {
+                self.sticky_by_scroller.remove(&old);
+            }
+        }
+        if let Some(next) = next {
+            self.sticky.insert(slot, next);
+            self.sticky_by_scroller.entry(next.scroller).or_default().insert(slot);
+        }
+        true
+    }
+
+    pub(crate) fn is_sticky(&self, i: usize) -> bool {
+        !self.sticky.is_empty() && self.address(i).is_some_and(|slot| self.sticky.contains_key(&slot))
+    }
+
+    pub(crate) fn below_sticky(&self, id: NodeId) -> bool {
+        !self.sticky.is_empty()
+            && self
+                .index_of(id)
+                .is_some_and(|i| self.ancestors(i).any(|ancestor| self.is_sticky(ancestor)))
+    }
+
+    pub(crate) fn sticky_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.sticky.keys().copied()
+    }
+
+    pub(crate) fn sticky_under(&self, scroller: Slot) -> impl Iterator<Item = Slot> + '_ {
+        self.sticky_by_scroller.get(&scroller).into_iter().flatten().copied()
+    }
+
+    pub(crate) fn sticky_constraint(
+        &self,
+        slot: Slot,
+    ) -> Option<(Slot, Option<Slot>, crate::compositor::sticky::Constraint)> {
+        let &StickyLayout {
+            scroller,
+            insets,
+            margin,
+        } = self.sticky.get(&slot)?;
+        let node = self.node(self.at_address(slot)?)?;
+        let port_node = self.node(self.at_address(scroller)?)?;
+        let scroll = port_node.scroll?;
+        let parent = self.node(node.parent?)?;
+        let port = port_node.content_box;
+        let cage = if node.parent == Some(scroller.index()) {
+            let inline = if port_node.look.text.direction == crate::style::Direction::Rtl {
+                -1.0
+            } else {
+                1.0
+            };
+            let (first_x, first_y) = crate::compositor::motion::px2(scroll.start);
+            let (last_x, last_y) = crate::compositor::motion::px2(scroll.end);
+            port.union(&port.translated(first_x * inline, first_y))
+                .union(&port.translated(last_x * inline, last_y))
+        } else {
+            parent.content_box
+        };
+        let relative = |b: Bounds| b.translated(-port.x, -port.y);
+        let ancestor = self
+            .ancestors(slot.index())
+            .skip(1)
+            .take_while(|&i| i != scroller.index())
+            .filter_map(|i| self.address(i))
+            .find(|a| self.sticky.get(a).is_some_and(|entry| entry.scroller == scroller));
+        Some((
+            scroller,
+            ancestor,
+            crate::compositor::sticky::Constraint {
+                bounds: relative(node.bounds),
+                cage: relative(cage.inset(margin.top, margin.right, margin.bottom, margin.left)),
+                port: relative(port),
+                insets,
+            }
+            .resolve_insets(parent.look.text.direction == crate::style::Direction::Rtl),
+        ))
+    }
+
+    /// Independent constraint construction for the cold compositor and scenario referee.
+    #[cfg(debug_assertions)]
+    pub(crate) fn sticky_reference(&self, slot: Slot) -> Option<(Option<Slot>, crate::compositor::sticky::Constraint)> {
+        let sticky = self.sticky.get(&slot)?;
+        let index = self.at_address(slot)?;
+        let node = self.node(index)?;
+        let parent = self.node(node.parent?)?;
+        let scroller = self
+            .ancestors(index)
+            .skip(1)
+            .find(|&i| self.node(i).is_some_and(|n| n.scroll.is_some()))?;
+        let viewport = self.node(scroller)?;
+        let scroll = viewport.scroll?;
+        let content = viewport.content_box;
+        let rtl = viewport.look.text.direction == crate::style::Direction::Rtl;
+        let margin = sticky.margin;
+        let inset = |first: Option<f32>, last: Option<f32>, room: f32, reversed: bool| {
+            let first = first.filter(|v| v.is_finite());
+            let last = last.filter(|v| v.is_finite());
+            match (first, last) {
+                (Some(a), Some(b)) if reversed => (Some(a.min(room - b)), Some(b)),
+                (Some(a), Some(b)) => (Some(a), Some(b.min(room - a))),
+                _ => (first, last),
+            }
+        };
+        let (left, right) = inset(
+            sticky.insets.left,
+            sticky.insets.right,
+            content.width - node.bounds.width,
+            parent.look.text.direction == crate::style::Direction::Rtl,
+        );
+        let (top, bottom) = inset(
+            sticky.insets.top,
+            sticky.insets.bottom,
+            content.height - node.bounds.height,
+            false,
+        );
+        let (mut x0, mut x1, mut y0, mut y1) = (
+            parent.content_box.x - content.x,
+            parent.content_box.right() - content.x,
+            parent.content_box.y - content.y,
+            parent.content_box.bottom() - content.y,
+        );
+        if node.parent == Some(scroller) {
+            use crate::compositor::motion::px;
+            let (left, right) = if rtl {
+                (-px(scroll.end.0), -px(scroll.start.0))
+            } else {
+                (px(scroll.start.0), px(scroll.end.0))
+            };
+            x0 += left.min(0.0);
+            x1 += right.max(0.0);
+            y0 += px(scroll.start.1).min(0.0);
+            y1 += px(scroll.end.1).max(0.0);
+        }
+        let ancestor = self
+            .ancestors(index)
+            .skip(1)
+            .take_while(|&i| i != scroller)
+            .filter_map(|i| self.address(i))
+            .find(|slot| self.sticky.contains_key(slot));
+        Some((
+            ancestor,
+            crate::compositor::sticky::Constraint {
+                bounds: Bounds {
+                    x: node.bounds.x - content.x,
+                    y: node.bounds.y - content.y,
+                    ..node.bounds
+                },
+                port: Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: content.width,
+                    height: content.height,
+                },
+                cage: Bounds {
+                    x: x0 + margin.left,
+                    y: y0 + margin.top,
+                    width: (x1 - x0 - margin.left - margin.right).max(0.0),
+                    height: (y1 - y0 - margin.top - margin.bottom).max(0.0),
+                },
+                insets: crate::style::Sticky {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                },
+            },
+        ))
+    }
+
+    pub(crate) fn sticky_shift(&self, slot: Slot) -> Option<(f32, f32)> {
+        self.sticky_applied(slot).map(|(own, _)| own)
+    }
+
+    fn sticky_applied(&self, slot: Slot) -> Option<((f32, f32), (f32, f32))> {
+        let (scroller, ancestor, constraint) = self.sticky_constraint(slot)?;
+        let applied = self.node(self.at_address(scroller)?)?.scroll?.applied;
+        let above = ancestor
+            .and_then(|a| self.sticky_applied(a))
+            .map_or((0.0, 0.0), |(_, total)| total);
+        let own = constraint.displacement(applied, above, self.scale);
+        Some((own, (above.0 + own.0, above.1 + own.1)))
     }
 
     pub(crate) fn window_rect(&self, index: usize, rect: Bounds) -> Bounds {
@@ -1228,6 +1454,12 @@ impl Frame {
     pub(super) fn retire_address(&mut self, slot: Slot) {
         let parent = self.slots.parent(slot);
         if let Some(Some(node)) = self.slots.remove(slot) {
+            self.set_sticky(
+                slot,
+                None,
+                crate::style::Sticky::default(),
+                crate::style::Edges::all(0.0),
+            );
             self.publication_order.get_mut().valid = false;
             self.layer_numbers.remove(&slot);
             self.by_id.remove(&node.id);

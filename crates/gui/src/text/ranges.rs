@@ -938,6 +938,7 @@ pub(crate) fn range_rects_agree_with_text_runs(
 mod tests {
     use super::*;
 
+    #[cfg(debug_assertions)]
     #[test]
     #[ignore = "deterministic allocation counter for range snapping"]
     fn text_range_measure_local_snap() {

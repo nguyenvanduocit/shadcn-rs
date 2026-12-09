@@ -74,6 +74,9 @@ pub(super) struct CommittedSpaces {
     roots: foldhash::HashSet<u32>,
     stack: Vec<u32>,
     reached: Marks,
+    sticky: foldhash::HashMap<u32, (f32, f32)>,
+    sticky_groups: foldhash::HashSet<crate::layout::Slot>,
+    sticky_scratch: foldhash::HashMap<crate::layout::Slot, super::sticky::Shift>,
     #[cfg(any(test, feature = "testing"))]
     pub(super) visits: u64,
 }
@@ -86,6 +89,7 @@ impl CommittedSpaces {
         links: &mut Links,
         pending: &mut crate::scene::Changed,
         reshaped: bool,
+        old_sticky: Option<&super::sticky::Table>,
     ) {
         self.roots.clear();
         self.roots.extend(
@@ -101,6 +105,7 @@ impl CommittedSpaces {
         pending.clips.extend(patch.clips.iter().map(|(i, _)| *i));
         pending.effects.extend(patch.effects.iter().map(|(i, _)| *i));
         patch.apply(&mut self.raw);
+        self.resolve_sticky(&scene.compositing.sticky, old_sticky, scene.scale, reshaped);
         if reshaped {
             *links = Links::of(&self.raw);
             self.sums.clear();
@@ -139,7 +144,10 @@ impl CommittedSpaces {
             } else {
                 self.sum(raw.parent)
             };
-            let sum = parent.then(raw.scroll, scene.scale);
+            let mut sum = parent.then(raw.scroll, scene.scale);
+            if let Some(&shift) = self.sticky.get(&id) {
+                sum = sum.then(shift, scene.scale);
+            }
             if let Some(slot) = usize::try_from(id).ok().and_then(|i| self.sums.get_mut(i)) {
                 *slot = sum;
             }
@@ -181,6 +189,61 @@ impl CommittedSpaces {
             pending.transforms.clear();
             pending.clips.clear();
             pending.effects.clear();
+        }
+    }
+
+    fn resolve_sticky(
+        &mut self,
+        table: &super::sticky::Table,
+        old: Option<&super::sticky::Table>,
+        scale: f32,
+        reshaped: bool,
+    ) {
+        if table.entries.is_empty() && old.is_none() {
+            return;
+        }
+        let groups = &mut self.sticky_groups;
+        groups.clear();
+        if reshaped {
+            groups.extend(table.groups.keys().copied());
+        } else {
+            groups.extend(self.roots.iter().filter_map(|id| table.by_content.get(id).copied()));
+        }
+        if let Some(old) = old {
+            for (slot, entry) in &old.entries {
+                if table
+                    .entries
+                    .get(slot)
+                    .is_none_or(|next| next.transform != entry.transform)
+                    && self.sticky.remove(&entry.transform).is_some()
+                {
+                    self.roots.insert(entry.transform);
+                }
+            }
+            groups.extend(table.groups.keys().copied().filter(|&slot| !table.group_eq(old, slot)));
+        }
+        for &scroller in groups.iter() {
+            let Some(group) = table.groups.get(&scroller) else {
+                continue;
+            };
+            self.sticky_scratch.clear();
+            table.evaluate(
+                scroller,
+                self.raw.transform(group.content).scroll,
+                scale,
+                &mut self.sticky_scratch,
+                |entry, _, shift| {
+                    let old = self.sticky.get(&entry.transform).copied().unwrap_or_default();
+                    if old != shift.own {
+                        if shift.own == (0.0, 0.0) {
+                            self.sticky.remove(&entry.transform);
+                        } else {
+                            self.sticky.insert(entry.transform, shift.own);
+                        }
+                        self.roots.insert(entry.transform);
+                    }
+                },
+            );
         }
     }
 
@@ -281,6 +344,11 @@ impl Sources {
 /// frame at rest costs nothing whatever the count of containers.
 #[derive(Default)]
 pub(super) struct ScrollShown {
+    pub(super) sticky: foldhash::HashMap<crate::layout::Slot, super::sticky::Shift>,
+    #[cfg(test)]
+    pub(super) sticky_evals: usize,
+    #[cfg(test)]
+    pub(super) sticky_writes: usize,
     /// The table it was made for, and that table's index: a table with
     /// the same index holds the same containers in the same order.
     table: Option<std::sync::Arc<[super::ScrollNode]>>,
@@ -357,6 +425,11 @@ impl Compositor {
             }
         }
         let ss = &mut self.scroll_shown;
+        #[cfg(test)]
+        {
+            ss.sticky_evals = 0;
+            ss.sticky_writes = 0;
+        }
         let table = &scene.compositing.scrollers;
         let another = ss.table.as_ref().is_none_or(|t| !std::sync::Arc::ptr_eq(t, table));
         // The same containers in the same order (the producer kept their
@@ -437,6 +510,31 @@ impl Compositor {
                 let o = src.own.entry(s.content).or_default();
                 o.0 += d.0;
                 o.1 += d.1;
+            }
+            let sticky = &scene.compositing.sticky;
+            if let Some(scroller) = s.slot
+                && let Some(group) = sticky.groups.get(&scroller)
+            {
+                if pos == s.pos && d == (0.0, 0.0) {
+                    for slot in &group.slots {
+                        ss.sticky.remove(slot);
+                    }
+                } else {
+                    sticky.evaluate(scroller, applied, scene.scale, &mut ss.sticky, |entry, _old, shift| {
+                        let base = self.spaces.sticky.get(&entry.transform).copied().unwrap_or_default();
+                        #[cfg(test)]
+                        {
+                            ss.sticky_evals = ss.sticky_evals.saturating_add(1);
+                            let old = _old.map_or(base, |s| s.own);
+                            ss.sticky_writes = ss.sticky_writes.saturating_add(usize::from(shift.own != old));
+                        }
+                        if shift.own != base {
+                            let delta = src.own.entry(entry.transform).or_default();
+                            delta.0 += shift.own.0 - base.0;
+                            delta.1 += shift.own.1 - base.1;
+                        }
+                    });
+                }
             }
             let entry = ShownScroll {
                 key: s.key,
@@ -616,16 +714,26 @@ pub(super) fn whole(scene: &Scene, src: &Sources) -> Properties {
 
 /// Full-tree reference for a raw UI scene used by inspectors and the cold check.
 pub(super) fn resolve_whole(scene: &Scene) -> Option<Properties> {
-    resolve_whole_properties(&scene.properties, scene.scale)
+    resolve_whole_properties(&scene.properties, scene.scale, &scene.compositing.sticky, true)
 }
 
-fn resolve_whole_properties(raw: &Properties, scale: f32) -> Option<Properties> {
-    if !raw.transforms.iter().any(|t| t.scroll != (0.0, 0.0)) {
+pub(super) fn resolve_before_present(scene: &Scene) -> Option<Properties> {
+    resolve_whole_properties(&scene.properties, scene.scale, &scene.compositing.sticky, false)
+}
+
+fn resolve_whole_properties(
+    raw: &Properties,
+    scale: f32,
+    sticky: &super::sticky::Table,
+    reference: bool,
+) -> Option<Properties> {
+    if sticky.entries.is_empty() && !raw.transforms.iter().any(|t| t.scroll != (0.0, 0.0)) {
         return None;
     }
+    let offsets = sticky_offsets(raw, scale, sticky, reference);
     let displacements: Vec<_> = (0_u32..)
         .zip(&raw.transforms)
-        .map(|(at, _)| parent_scroll(raw, at, scale))
+        .map(|(at, _)| parent_scroll(raw, at, scale, &offsets))
         .collect();
     let displacement = |id| {
         usize::try_from(id)
@@ -648,11 +756,43 @@ fn resolve_whole_properties(raw: &Properties, scale: f32) -> Option<Properties> 
     Some(props)
 }
 
-fn parent_scroll(props: &Properties, mut at: u32, scale: f32) -> (f32, f32) {
+fn sticky_offsets(
+    raw: &Properties,
+    scale: f32,
+    sticky: &super::sticky::Table,
+    _reference: bool,
+) -> foldhash::HashMap<u32, (f32, f32)> {
+    let mut offsets = foldhash::HashMap::default();
+    let mut shifts = foldhash::HashMap::default();
+    for (&scroller, group) in &sticky.groups {
+        let applied = raw.transform(group.content).scroll;
+        #[cfg(debug_assertions)]
+        if _reference {
+            for slot in &group.slots {
+                if let Some((entry, shift)) = sticky.entries.get(slot).zip(sticky.reference(*slot, applied, scale)) {
+                    offsets.insert(entry.transform, shift);
+                }
+            }
+            continue;
+        }
+        sticky.evaluate(scroller, applied, scale, &mut shifts, |entry, _, shift| {
+            offsets.insert(entry.transform, shift.own);
+        });
+    }
+    offsets
+}
+
+fn parent_scroll(
+    props: &Properties,
+    mut at: u32,
+    scale: f32,
+    sticky: &foldhash::HashMap<u32, (f32, f32)>,
+) -> (f32, f32) {
     let mut scroll = ScrollSum::default();
     for _ in &props.transforms {
         let entry = props.transform(at);
         scroll = scroll.then(entry.scroll, scale);
+        scroll = scroll.then(sticky.get(&at).copied().unwrap_or_default(), scale);
         if at == 0 || entry.parent == at {
             break;
         }
@@ -664,6 +804,7 @@ fn parent_scroll(props: &Properties, mut at: u32, scale: f32) -> (f32, f32) {
 /// Preserve recorded content and change just the declared property values.
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
 pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
+    let sticky = sticky_offsets(&scene.properties, scene.scale, &scene.compositing.sticky, true);
     let mut sources = Sources::default();
     for m in scene.compositing.moving.iter() {
         sources.endpoint_phases(m, at);
@@ -674,7 +815,7 @@ pub(crate) fn declared_scene(scene: &Scene, at: u64) -> Scene {
         }
         if let Some(id) = m.transform {
             let base = scene.properties.transform(id).offset;
-            let (x, y) = parent_scroll(&scene.properties, id, scene.scale);
+            let (x, y) = parent_scroll(&scene.properties, id, scene.scale, &sticky);
             sources
                 .own
                 .insert(id, (entry.offset.0 + x - base.0, entry.offset.1 + y - base.1));
@@ -888,11 +1029,14 @@ impl Compositor {
         moved.effects.clear();
         moved.effects.extend(src.effects.keys().copied());
         if self.cold_check {
-            let committed = resolve_whole_properties(&self.spaces.raw, self.scene.scale);
+            let committed =
+                resolve_whole_properties(&self.spaces.raw, self.scene.scale, &self.scene.compositing.sticky, true);
             assert!(
                 committed.as_ref().unwrap_or(&self.spaces.raw) == &self.scene.properties,
                 "the committed scroll spaces differ from a parent-chain rebuild"
             );
+            #[cfg(debug_assertions)]
+            self.check_live_sticky(&src);
             let cold = whole(&self.scene, &src);
             assert!(
                 cold == self.shown.properties,
@@ -955,6 +1099,36 @@ impl Compositor {
             trim_pool(&mut self.pool);
         }
         self.spare = src;
+    }
+
+    #[cfg(debug_assertions)]
+    fn check_live_sticky(&self, src: &Sources) {
+        let table = &self.scene.compositing.sticky;
+        for (scroller, shown) in self.scene.compositing.scrollers.iter().zip(&self.scroll_shown.list) {
+            let Some(group) = scroller.slot.and_then(|slot| table.groups.get(&slot)) else {
+                continue;
+            };
+            for slot in &group.slots {
+                let Some((entry, expected)) =
+                    table
+                        .entries
+                        .get(slot)
+                        .zip(table.reference(*slot, shown.applied, self.scene.scale))
+                else {
+                    continue;
+                };
+                let committed = self.spaces.sticky.get(&entry.transform).copied().unwrap_or_default();
+                let live = src.own.get(&entry.transform).copied().unwrap_or_default();
+                let actual = ScrollSum::default()
+                    .then(committed, self.scene.scale)
+                    .then(live, self.scene.scale);
+                assert_eq!(
+                    actual.logical(self.scene.scale),
+                    expected,
+                    "sticky slot {slot:?} differs from the shown scroll"
+                );
+            }
+        }
     }
 
     /// Write what `src`, the last frame's motion and the commits since reach.

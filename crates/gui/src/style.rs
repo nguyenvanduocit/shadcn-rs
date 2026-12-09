@@ -9,6 +9,53 @@ use std::rc::Rc;
 use taffy as ts;
 
 use crate::color::Color;
+
+/// Physical insets from the nearest scrollport, in logical pixels.
+///
+/// Without a scroll container ancestor the box remains at its flow position.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sticky {
+    /// Minimum distance from the top of the scrollport.
+    pub top: Option<f32>,
+    /// Minimum distance from the right of the scrollport.
+    pub right: Option<f32>,
+    /// Minimum distance from the bottom of the scrollport.
+    pub bottom: Option<f32>,
+    /// Minimum distance from the left of the scrollport.
+    pub left: Option<f32>,
+}
+
+impl Sticky {
+    /// Start with a top inset.
+    #[must_use]
+    pub fn top(px: f32) -> Self {
+        Self {
+            top: Some(px),
+            ..Self::default()
+        }
+    }
+
+    /// Add a bottom inset to an existing set of insets.
+    #[must_use]
+    pub const fn bottom(mut self, px: f32) -> Self {
+        self.bottom = Some(px);
+        self
+    }
+
+    /// Add a left inset.
+    #[must_use]
+    pub const fn left(mut self, px: f32) -> Self {
+        self.left = Some(px);
+        self
+    }
+
+    /// Add a right inset.
+    #[must_use]
+    pub const fn right(mut self, px: f32) -> Self {
+        self.right = Some(px);
+        self
+    }
+}
 use crate::element::Side;
 use crate::motion::MotionStyle;
 use crate::placement::Placement;
@@ -2055,6 +2102,8 @@ pub struct Style {
     pub inline: bool,
     /// Whether the node participates in its parent's normal flow.
     pub position: Position,
+    /// Insets for scroll-relative positioning in normal flow.
+    pub sticky: Sticky,
     /// Offsets from the physical sides of the containing block.
     pub inset: Edges<Length>,
     /// Preferred horizontal size before applying constraints.
@@ -2224,6 +2273,7 @@ impl Default for Style {
             display: Display::Block,
             inline: false,
             position: Position::Relative,
+            sticky: Sticky::default(),
             inset: Edges::all(Length::Auto),
             width: Length::Auto,
             height: Length::Auto,

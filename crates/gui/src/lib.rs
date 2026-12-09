@@ -195,7 +195,7 @@ pub use style::{
     Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,
     Display, Edges, Filter, Filters, Flex, FlexDirection, FontFamily, GenericFamily, GridAutoFlow, GridSpan, Justify,
     Length, LineHeight, LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow,
-    Shadows, Stop, StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
+    Shadows, Sticky, Stop, StopColor, Stops, Style, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
 };
 pub use styled::{Fluent, Styled};
 pub use text::{LineBox, RangeRect, TextRef};
@@ -210,8 +210,8 @@ pub mod prelude {
     pub use crate::style::{
         Align, Axis, BackgroundImage, BorderStyle, Calc, ContentStyle, Corners, Cursor, DecorationStyle, Direction,
         Display, Edges, Filter, Flex, FlexDirection, FontFamily, GridAutoFlow, GridSpan, Justify, Length, LineHeight,
-        LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow, Shadows, Stop,
-        StopColor, Stops, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
+        LinearGradient, MaskImage, Origin, Overflow, Position, Ring, RingCorners, ScrollFade, Shadow, Shadows, Sticky,
+        Stop, StopColor, Stops, TextAlign, TextStyle, Track, Tracks, WrapStyle, pct, px,
     };
     pub use crate::styled::{Fluent, Styled};
 }

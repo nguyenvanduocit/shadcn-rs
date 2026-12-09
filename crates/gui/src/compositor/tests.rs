@@ -5090,6 +5090,384 @@ fn scroll_space_round_two_glide_requests_recording_before_its_endpoint() {
 }
 
 #[test]
+fn sticky_live_uses_built_bounds_and_drops_removed_slots() -> Result<(), crate::ScenarioError> {
+    let mounted = Signal::new(true);
+    let mut s = Scenario::measuring(
+        move || {
+            div().child(crate::component::show(
+                move || mounted.get(),
+                || {
+                    div().size(80.0).overflow_y(Overflow::Scroll).child(
+                        div().height(180.0).padding_top(4.0).flex_shrink(0.0).child(
+                            div()
+                                .size(20.0)
+                                .sticky(crate::Sticky::top(0.3))
+                                .named("live sticky")
+                                .child(text("Pin"))
+                                .background(Color::BLACK),
+                        ),
+                    )
+                },
+            ))
+        },
+        80,
+        80,
+        1.25,
+    )?;
+    s.settle()?;
+    let (slot, id) = s
+        .last()
+        .entries()
+        .find(|(_, n)| n.name == Some("live sticky"))
+        .map(|(i, n)| (s.last().address(i).expect("sticky slot"), n.id))
+        .expect("sticky header");
+    {
+        let c = s.compositor();
+        let scrollers = Arc::make_mut(&mut c.scene.compositing.scrollers);
+        scrollers[0].built_y = Some((0, motion::units(12.0)));
+        c.set_flings(true);
+        let seen = c.present_last();
+        for (i, at) in [0.016_f32, 0.032, 0.048, 0.064].into_iter().enumerate() {
+            let _ = c.wheel_input(WheelInput {
+                point: (8.0, 8.0),
+                delta: (0.0, 32.0),
+                time: clock::nanos_of(at),
+                precise: true,
+                phase: phase_of(i == 0, i == 3),
+                seen,
+            });
+            c.tick(at);
+        }
+        c.tick(0.1);
+        c.compose(0.1);
+        let presented = c.presented();
+        assert_eq!(presented.scroll[0].applied.1, -12.0);
+        assert!(motion::px2(presented.scroll[0].pos).1 > 12.0);
+        let hit = presented
+            .hits
+            .iter()
+            .find(|h| h.target.key == NodeKey::of(id))
+            .expect("sticky hit");
+        let view = crate::clip::HitView::of(&presented, None);
+        let origin = presented.properties.transform(hit.transform).offset;
+        assert_eq!(
+            origin.1, -4.0,
+            "the retained glyph grid stays on its device-pixel phase"
+        );
+        assert_eq!(view.local(hit, (hit.rect.x, 0.0)), Some((0.0, 0.0)));
+    }
+    s.act("dispose during a fling", || mounted.set(false));
+    s.frame_granted(|s| s.compositor().tick(0.2))?;
+    let c = s.compositor();
+    c.tick(0.3);
+    c.compose(0.3);
+    assert!(!c.scene.compositing.sticky.entries.contains_key(&slot));
+    assert_eq!(c.scroll_shown.sticky_evals, 0);
+    assert!(c.presented().hits.iter().all(|h| h.target.slot != Some(slot)));
+    Ok(())
+}
+
+fn sticky_table(state: &crate::list::ListState, count: u64) -> crate::Div {
+    crate::list::virtual_each_in(
+        state,
+        move || count,
+        |index| index,
+        |_| {
+            div().width(480.0).height(24.0).child(
+                div()
+                    .size(20.0)
+                    .sticky(crate::Sticky::default().left(0.0))
+                    .background(Color::WHITE)
+                    .role(crate::Role::Cell),
+            )
+        },
+        |viewport| {
+            viewport.overflow_x(Overflow::Scroll).child(
+                div()
+                    .width(480.0)
+                    .min_width(480.0)
+                    .height(24.0)
+                    .flex_shrink(0.0)
+                    .sticky(crate::Sticky::top(0.0))
+                    .background(Color::BLACK)
+                    .named("sticky table header")
+                    .role(crate::Role::Group),
+            )
+        },
+    )
+    .width(240.0)
+    .height(960.0)
+}
+
+fn sticky_replay_ui_frames(count: u64) -> Result<usize, crate::ScenarioError> {
+    use super::input_log::{Event, Header, InputLog, Observation, Observed, Platform, Stamped, WheelDelta};
+    let table = crate::list::ListState::new(24.0);
+    let other = crate::list::ListState::new(24.0);
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(sticky_table(&table, count))
+                .child(sticky_table(&other, count))
+        },
+        480,
+        960,
+        1.0,
+    )?;
+    s.settle()?;
+    let slot = s
+        .last()
+        .entries()
+        .find(|(_, n)| n.name == Some("sticky table header"))
+        .and_then(|(i, _)| s.last().address(i))
+        .expect("first table header");
+    let commit = s.presented().commit;
+    let mut events = vec![Stamped {
+        at: 0.0,
+        event: Event::Moved(60.0, 130.0),
+    }];
+    events.extend((1..=4).map(|k| Stamped {
+        at: f64::from(k) / 60.0,
+        event: Event::Wheel {
+            delta: WheelDelta::Pixels(0.0, -10.0),
+            phase: phase_of(k == 1, k == 4),
+        },
+    }));
+    let observed = (1_u32..=120)
+        .map(|frame| {
+            let at = (f64::from(frame) + 4.0) / 60.0;
+            Observed {
+                at,
+                after: events.len(),
+                what: Observation::Drawn(u64::from(frame), Some(at)),
+            }
+        })
+        .collect::<Vec<_>>();
+    let log = InputLog {
+        header: Header {
+            platform: Platform::Other,
+            size: (480, 960),
+            scale: 1.0,
+            source: "D259 table fling".into(),
+        },
+        events,
+        observed,
+        field: None,
+    };
+    let observed = super::replay::replay_observed(&mut s, &log);
+    assert_eq!(observed.len(), 120);
+    let mut advanced = false;
+    for frame in observed.values() {
+        let Shown::Frame(frame) = frame else {
+            panic!("a replayed fling frame was not presented")
+        };
+        assert_eq!(frame.commit, commit);
+        let header = frame
+            .hits
+            .iter()
+            .find(|hit| hit.target.slot == Some(slot))
+            .expect("presented sticky header");
+        assert_eq!(
+            header.rect.y + frame.properties.transform(header.transform).offset.1,
+            0.0
+        );
+        advanced |= frame.scroll.first().is_some_and(|scroll| scroll.offset.1 > 40.0);
+    }
+    assert!(advanced, "the replay must show motion after the last wheel sample");
+    Ok(log
+        .observed
+        .iter()
+        .filter(|o| matches!(o.what, Observation::Grant(_)))
+        .count())
+}
+
+fn start_sticky_fling(c: &mut Compositor, time: &mut u64) {
+    let seen = c.present_last();
+    for i in 0..4 {
+        *time = time.saturating_add(16_666_667);
+        let response = c.wheel_input(WheelInput {
+            point: (60.0, 130.0),
+            delta: (0.0, 10.0),
+            time: *time,
+            precise: true,
+            phase: phase_of(i == 0, i == 3),
+            seen,
+        });
+        assert!(matches!(response, Wheeled::Scrolled));
+        c.tick(*time);
+        c.compose(*time);
+        c.present_last();
+    }
+}
+
+#[test]
+#[ignore = "D259 deterministic compositor and accessibility workload"]
+fn sticky_measure() -> Result<(), crate::ScenarioError> {
+    let mut smaller = None;
+    for count in [1_000_u64, 10_000] {
+        let ui_frames = sticky_replay_ui_frames(count)?;
+        let left = crate::list::ListState::new(24.0);
+        let right = crate::list::ListState::new(24.0);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(sticky_table(&left, count))
+                    .child(sticky_table(&right, count))
+            },
+            480,
+            960,
+            1.0,
+        )?;
+        s.settle()?;
+        s.take_reports();
+        let stats = crate::component::stats();
+        let _initial_bindings = crate::component::take_bindings();
+        let c = s.compositor();
+        assert!(c.scene.compositing.scrollers[0].max.0 >= 20.0);
+        let group = c.scene.compositing.scrollers[0].slot.expect("left viewport");
+        let entries = c
+            .scene
+            .compositing
+            .sticky
+            .groups
+            .get(&group)
+            .expect("left sticky entries")
+            .slots
+            .len();
+        assert!(entries > 32, "the table has sticky cells and a header: {entries}");
+        assert!(
+            c.scene.compositing.sticky.entries.len() > entries,
+            "the other table has its own constraint index"
+        );
+        assert_eq!(*smaller.get_or_insert(entries), entries);
+        c.set_flings(true);
+        let first = c.presented().present_at;
+        let mut time = first;
+        // Exercise the moving property-delta journal as well as the
+        // presentation pool before measuring. End each pair at the base.
+        for step in 0..KEPT.saturating_add(compose::POOL).saturating_add(3) {
+            time = time.saturating_add(16_666_667);
+            let seen = c.present_last();
+            let _wheel = c.wheel_input(WheelInput {
+                point: (60.0, 130.0),
+                delta: (0.0, if step % 2 == 0 { 10.0 } else { -10.0 }),
+                time,
+                precise: false,
+                phase: WheelPhase::None,
+                seen,
+            });
+            c.tick(time);
+            c.compose(time);
+            c.present_last();
+        }
+        start_sticky_fling(c, &mut time);
+        for _ in 0..120 {
+            time = time.saturating_add(16_666_667);
+            c.tick(time);
+            c.compose(time);
+            c.present_last();
+        }
+        // Warm the transition from movement to the built edge as well as
+        // the alternating scroll writes. Return to the same committed base.
+        c.scrolls.stop_gesture(time);
+        time = time.saturating_add(16_666_667);
+        let seen = c.present_last();
+        let viewport = &c.scene.compositing.scrollers[0];
+        let target = c.scrolls.pos(viewport, 0);
+        let return_to_base = motion::px(viewport.pos.1.saturating_sub(target.1));
+        let response = c.wheel_input(WheelInput {
+            point: (60.0, 130.0),
+            delta: (0.0, return_to_base),
+            time,
+            precise: false,
+            phase: WheelPhase::None,
+            seen,
+        });
+        assert!(matches!(response, Wheeled::Scrolled));
+        c.tick(time);
+        c.compose(time);
+        c.present_last();
+        assert_eq!(c.presented().scroll[0].applied.1, 0.0);
+        let commit = c.presented().commit;
+        start_sticky_fling(c, &mut time);
+        let (mut writes, mut evals, mut active, mut frame_alloc) = (0_usize, 0_usize, 0_usize, 0_u64);
+        for frame in 0..120 {
+            time = time.saturating_add(16_666_667);
+            let (_, tick_alloc) = crate::heap::allocations(|| c.tick(time));
+            let (_, compose_alloc) = crate::heap::allocations(|| {
+                c.compose(time);
+            });
+            let (_, present_alloc) = crate::heap::allocations(|| c.present_last());
+            let allocated = tick_alloc.saturating_add(compose_alloc).saturating_add(present_alloc);
+            if allocated != 0 {
+                eprintln!(
+                    "fling frame {frame} allocated {tick_alloc} tick, {compose_alloc} compose, {present_alloc} present"
+                );
+            }
+            frame_alloc = frame_alloc.saturating_add(allocated);
+            let sample = &c.scroll_shown;
+            assert!(
+                sample.sticky_writes <= 1,
+                "only the header can move on the vertical axis"
+            );
+            if sample.sticky_evals != 0 {
+                assert_eq!(sample.sticky_evals, entries);
+                active = active.saturating_add(1);
+            }
+            writes = writes.saturating_add(sample.sticky_writes);
+            evals = evals.saturating_add(sample.sticky_evals);
+            assert_eq!(c.presented().commit, commit);
+        }
+        assert!(active > 0 && writes > 0);
+        let after = crate::component::stats();
+        let setups = after.setups.saturating_sub(stats.setups);
+        let unmounts = after.unmounts.saturating_sub(stats.unmounts);
+        let bindings = crate::component::take_bindings();
+        let layout_calls = s.take_reports().iter().map(|r| r.layout.calls).sum::<u64>();
+        assert_eq!(
+            (setups, unmounts, bindings, layout_calls, ui_frames, frame_alloc),
+            (0, 0, 0, 0, 0, 0)
+        );
+        println!(
+            "STICKY-MEASURE fling_{count}: setups {setups} unmounts {unmounts} bindings {bindings} layout_calls {layout_calls} ui_frames {ui_frames} frame_alloc {frame_alloc} sticky_writes {writes} sticky_evals {evals}"
+        );
+
+        s.at(time);
+        s.settle()?;
+        drop(s.pipeline_mut().access_update(1.0, "sticky measure"));
+        let before = s.presented();
+        assert!(s.parts().1.wheel((60.0, 130.0), (20.0, 0.0), clock::current_nanos()));
+        let horizontal_writes = s.compositor().scroll_shown.sticky_writes;
+        s.settle()?;
+        let shown = s.presented();
+        assert_eq!(shown.scroll[0].offset.0, 20.0);
+        let dx = shown.scroll[0].applied.0 - before.scroll[0].applied.0;
+        let c = s.compositor();
+        let table = &c.scene.compositing.sticky;
+        let group = table.groups.get(&group).expect("same first table");
+        let changed = group
+            .slots
+            .iter()
+            .filter(|slot| {
+                let entry = table.entries.get(slot).expect("sticky entry");
+                let before = before.properties.transform(entry.transform).offset;
+                let after = shown.properties.transform(entry.transform).offset;
+                after.0 - before.0 != dx
+            })
+            .count();
+        assert!(changed > 32);
+        assert_eq!(horizontal_writes, changed);
+        let access_sent = s.pipeline_mut().access_update(1.0, "sticky measure").nodes.len();
+        assert_eq!(access_sent, changed.saturating_add(1));
+        println!("STICKY-MEASURE horizontal_{count}: access_sent {access_sent} sticky_writes {changed}");
+        let c = s.compositor();
+        c.compose(time.saturating_add(16_666_667));
+        assert_eq!((c.scroll_shown.sticky_evals, c.scroll_shown.sticky_writes), (0, 0));
+        println!("STICKY-MEASURE steady_{count}: sticky_evals 0 sticky_writes 0");
+    }
+    Ok(())
+}
+
+#[test]
 fn glide_survives_renderer_recovery_with_a_pull_in_flight() {
     let mut s = Scrolls::default();
     let request = GlideRequest {

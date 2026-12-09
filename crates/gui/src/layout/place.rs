@@ -385,6 +385,25 @@ impl LayoutTree {
                 motion.natural(ex.id, fresh.bounds.height);
             }
             let placed = super::Placed::new(fresh.bounds, address, fresh.scroller, ex.id);
+            let mut sticky = ex.style.sticky;
+            if sticky != crate::style::Sticky::default() && ex.style.position == Position::Absolute {
+                if !self.detached {
+                    crate::field::fault("sticky-absolute", ex.name.unwrap_or("Styled::sticky"), "layout");
+                }
+                sticky = crate::style::Sticky::default();
+            }
+            let margin = node.layout().margin;
+            let sticky_changed = frame.set_sticky(
+                address,
+                fresh.scroller,
+                sticky,
+                crate::style::Edges {
+                    top: margin.top,
+                    right: margin.right,
+                    bottom: margin.bottom,
+                    left: margin.left,
+                },
+            );
             let fresh_behaviour = std::mem::take(&mut ex.fresh_behaviour);
             let spans = !ex.behaviour.spans.is_empty();
             match append {
@@ -421,6 +440,7 @@ impl LayoutTree {
                             || slot.text_marks != fresh.text_marks;
                         let old_scroll = std::mem::replace(&mut slot.scroll, fresh.scroll);
                         if !fresh_behaviour
+                            && !sticky_changed
                             && *slot == fresh
                             && let Some((old, next)) = old_scroll.zip(fresh.scroll)
                         {
@@ -454,6 +474,15 @@ impl LayoutTree {
                                 keep_spare(&mut ex.spare_runs, runs);
                             }
                         }
+                    }
+                    if sticky_changed && changed.is_none() {
+                        changed = Some(Changed {
+                            index: u32::try_from(index).unwrap_or(u32::MAX),
+                            before: slot.bounds,
+                            repainted: false,
+                            scroll_only: false,
+                            interest_changed: false,
+                        });
                     }
                     if fresh_behaviour {
                         let old_name = behaviour.semantics.node;

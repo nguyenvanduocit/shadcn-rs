@@ -635,6 +635,7 @@ enum Role {
     ThumbEffect,
     Clip,
     Effect,
+    Sticky,
 }
 
 fn key(id: NodeId, role: Role) -> u64 {
@@ -1444,7 +1445,7 @@ impl Painter {
                         self.retire(kept.display);
                     }
                 }
-                for role in [Role::Transform, Role::Content, Role::ThumbTransform] {
+                for role in [Role::Transform, Role::Content, Role::ThumbTransform, Role::Sticky] {
                     self.ids.0.extend(self.transforms.forget(key(id, role)));
                 }
                 for role in [Role::Effect, Role::ThumbEffect] {
@@ -1685,6 +1686,7 @@ impl Painter {
         );
         self.finish_tables(frame, text, scale, generation, tables);
         self.keep_compositing();
+        self.keep_sticky(frame);
         scene.compositing = self.compositing.clone();
         // What left the frame lets go of its text and ids, and its display
         // is kept to record into.
@@ -1836,6 +1838,8 @@ impl Painter {
                         self.scene.compositing.drawings = self.compositing.drawings.clone();
                     }
                 }
+                self.keep_sticky(frame);
+                self.scene.compositing.sticky.clone_from(&self.compositing.sticky);
                 self.schedule_blink();
                 commit.tables(&self.scene, &before);
                 Ok(())
@@ -2504,6 +2508,56 @@ impl Painter {
         }
     }
 
+    fn keep_sticky(&mut self, frame: &Frame) {
+        if frame.sticky_slots().next().is_none() && self.compositing.sticky.entries.is_empty() {
+            return;
+        }
+        use crate::compositor::sticky::{Entry, Group, Table};
+        let mut next = Table::default();
+        // This is reached only for a recording edit. The scroll-only commit
+        // keeps the table, including the boxes of every retained list row.
+        for slot in frame.sticky_slots() {
+            let Some((scroller, ancestor, constraint)) = frame.sticky_constraint(slot) else {
+                continue;
+            };
+            let Some((node, scroll)) = frame.node(slot.index()).zip(self.placed.get(scroller.index())) else {
+                continue;
+            };
+            let Some(&(transform, _)) = self.transforms.by_key.get(&key(node.id, Role::Sticky)) else {
+                continue;
+            };
+            #[cfg(debug_assertions)]
+            if let Some(reference) = frame.sticky_reference(slot) {
+                next.reference.insert(slot, reference);
+            }
+            next.entries.insert(
+                slot,
+                Entry {
+                    transform,
+                    ancestor,
+                    constraint,
+                },
+            );
+            next.by_content.insert(scroll.content, scroller);
+            next.groups
+                .entry(scroller)
+                .or_insert_with(|| Group {
+                    content: scroll.content,
+                    slots: Vec::new(),
+                })
+                .slots
+                .push(slot);
+        }
+        for group in next.groups.values_mut() {
+            group
+                .slots
+                .sort_unstable_by_key(|slot| (frame.ancestors(slot.index()).count(), *slot));
+        }
+        if *self.compositing.sticky != next {
+            self.compositing.sticky = Arc::new(next);
+        }
+    }
+
     /// What the last [`Painter::record`] did.
     #[must_use]
     pub fn stats(&self) -> PaintStats {
@@ -2562,12 +2616,26 @@ impl Painter {
             scale: t.scales(),
             rotate: t.rotate,
         });
+        let sticky = if frame.is_sticky(i) {
+            let id = self.transforms.id(key(node.id, Role::Sticky), now);
+            w.transform(
+                id,
+                TransformNode {
+                    parent: up.content,
+                    offset: node.offset(SIGHT),
+                    ..TransformNode::default()
+                },
+            );
+            id
+        } else {
+            up.content
+        };
         let transform = if node.translating || matrix.is_some() || node.moving.is_some() {
             let id = self.transforms.id(key(node.id, Role::Transform), now);
             w.transform(
                 id,
                 TransformNode {
-                    parent: up.content,
+                    parent: sticky,
                     offset: node.offset(SIGHT),
                     scroll: (0.0, 0.0),
                     matrix,
@@ -2575,7 +2643,7 @@ impl Painter {
             );
             id
         } else {
-            up.content
+            sticky
         };
         // The clip of the node that clips it: that node's own padding box
         // and corners, within the clip it lies in itself (one tree of
@@ -2735,7 +2803,13 @@ impl Painter {
         let interest = frame
             .interest_of(node)
             .map(|band| band.translated(-node.offset(SIGHT).0 - scrolled.0, -node.offset(SIGHT).1 - scrolled.1));
-        let band = interest.map_or(margin, |band| Some(margin.map_or(band, |clip| clip.intersect(&band))));
+        let band = if frame.below_sticky(node.id) {
+            // A pinned box can remain visible long after its recording
+            // position leaves the regular scrolling interest band.
+            None
+        } else {
+            interest.map_or(margin, |band| Some(margin.map_or(band, |clip| clip.intersect(&band))))
+        };
         let moved = Moved::of(node);
         if let Some(r) = self.chunks.get_mut(&id)
             && let Input::Node {

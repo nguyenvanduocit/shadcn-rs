@@ -549,6 +549,7 @@ const NO_SLOT: u32 = u32::MAX;
 struct PaintStyle {
     display: Display,
     position: Position,
+    sticky: crate::style::Sticky,
     overflow_x: Overflow,
     overflow_y: Overflow,
     scrollbar_hidden: bool,
@@ -570,6 +571,7 @@ impl PaintStyle {
         Self {
             display: style.display,
             position: style.position,
+            sticky: style.sticky,
             overflow_x: style.overflow_x,
             overflow_y: style.overflow_y,
             scrollbar_hidden: style.scrollbar_hidden,

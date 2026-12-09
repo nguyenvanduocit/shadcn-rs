@@ -30,6 +30,7 @@ pub(crate) mod motion;
 mod outbox;
 pub(crate) mod replay;
 mod scroll;
+pub(crate) mod sticky;
 pub(crate) mod thread;
 
 use std::sync::Arc;
@@ -418,6 +419,7 @@ pub struct Compositing {
     /// ([`TableIndex::of`]): the render thread looks a held gesture's
     /// target up in it, never walks a table for one.
     pub(crate) index: Arc<TableIndex>,
+    pub(crate) sticky: Arc<sticky::Table>,
 }
 
 impl Default for Compositing {
@@ -429,6 +431,7 @@ impl Default for Compositing {
             moving: Arc::from(Vec::new()),
             texts: Arc::from(Vec::new()),
             index: Arc::default(),
+            sticky: Arc::default(),
         }
     }
 }
@@ -803,6 +806,7 @@ pub struct Commit {
     pub scrollers: Option<Arc<[ScrollNode]>>,
     /// Edited indices when a scroll-only commit kept the same table index.
     pub(crate) scroll_writes: smallvec::SmallVec<[u32; 4]>,
+    pub(crate) sticky: Option<Arc<sticky::Table>>,
     /// Replacement hit regions when they changed.
     pub hits: Option<Arc<[Hit]>>,
     /// Replacement motion records when they changed.
@@ -847,6 +851,7 @@ impl Commit {
         self.properties.clear();
         self.scrollers = None;
         self.scroll_writes.clear();
+        self.sticky = None;
         self.hits = None;
         self.moving = None;
         self.texts = None;
@@ -891,6 +896,7 @@ impl Commit {
         self.scale = scene.scale;
         self.background = scene.background;
         self.scrollers = replaced(&before.scrollers, &nc.scrollers).then(|| Arc::clone(&nc.scrollers));
+        self.sticky = (!Arc::ptr_eq(&before.sticky, &nc.sticky)).then(|| Arc::clone(&nc.sticky));
         self.hits = replaced(&before.hits, &nc.hits).then(|| Arc::clone(&nc.hits));
         self.moving = replaced(&before.moving, &nc.moving).then(|| Arc::clone(&nc.moving));
         self.texts = replaced(&before.texts, &nc.texts).then(|| Arc::clone(&nc.texts));
@@ -905,6 +911,7 @@ impl Commit {
             && self.chunks.is_empty()
             && self.properties.is_empty()
             && self.scrollers.is_none()
+            && self.sticky.is_none()
             && self.hits.is_none()
             && self.moving.is_none()
             && self.texts.is_none()
@@ -1060,7 +1067,7 @@ impl Presented {
     /// The fallback before a render thread has published a presentation.
     pub(crate) fn of_layout(scene: &Scene, commit: u64) -> Self {
         let mut presented = Self::of(scene, commit);
-        if let Some(properties) = compose::resolve_whole(scene) {
+        if let Some(properties) = compose::resolve_before_present(scene) {
             presented.properties = properties;
         }
         presented
@@ -2003,7 +2010,23 @@ impl Compositor {
                 }
             }
         }
-        self.spaces.apply(properties, scene, &mut self.links, pending, reshaped);
+        let old_sticky = commit
+            .sticky
+            .take()
+            .map(|next| std::mem::replace(&mut scene.compositing.sticky, next));
+        if old_sticky.is_some() {
+            self.scroll_shown
+                .sticky
+                .retain(|slot, _| scene.compositing.sticky.entries.contains_key(slot));
+        }
+        self.spaces.apply(
+            properties,
+            scene,
+            &mut self.links,
+            pending,
+            reshaped,
+            old_sticky.as_deref(),
+        );
         if let Some(s) = commit.scrollers.take() {
             self.scroll_shown.table_written(&commit.scroll_writes);
             scene.compositing.scrollers = s;

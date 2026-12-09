@@ -417,6 +417,7 @@ fn a_check_reading_and_moving_focus_leaves_live_focus_as_it_was() {
 /// own window there, as a stand-in the check drops as it ends. Its focus
 /// selector's signals are already gone by then, so ending it must not read
 /// them: the check ends whole, and later checks on the thread still open.
+#[cfg(debug_assertions)]
 #[test]
 fn a_check_that_first_reads_focus_on_its_thread_ends_whole() {
     let out = std::thread::spawn(|| {

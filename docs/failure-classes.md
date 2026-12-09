@@ -184,3 +184,9 @@ Each class names the question to ask and where it bit us.
     coordinates. Drawing can separately clamp to the built range.
     *LIST-COORDS r1: band coordinate zero clipped upward input from the middle of a million-row
     list even though the logical start of the data lay much farther above the viewport.*
+35. **Constraint construction against reference.** Can the live path and referee agree because
+    they use the same incorrect constraint? Derive the referee's edges and resolved insets
+    independently from layout inputs. Exercise padding, margins and boxes larger than the
+    space between opposing insets. Check the assembled constraint against the peer rule as
+    well as the final presented displacement.
+    *GUI-STICKY r1: both paths used the border-inset scrollport and unreduced opposing insets.*

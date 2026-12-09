@@ -13,6 +13,7 @@ gui::style::Corners	The four corner radii define the value.
 gui::style::Edges	The four edge values define the box insets.
 gui::style::Flex	The flex shorthand consists of grow, shrink and basis.
 gui::style::GridSpan	The starting grid line and span define placement on one axis.
+gui::style::Sticky	D259 and ADR-0045 define four optional physical insets with chainable constructors.
 gui::style::Stop	The position and colour define a gradient stop.
 primitives::date_field::DateRangeEntry	The two editable endpoints define the value.
 primitives::hover::Boxes	The trigger and content bounds define the two rectangles used for hover grace.

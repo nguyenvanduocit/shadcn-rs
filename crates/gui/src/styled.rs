@@ -101,6 +101,8 @@ macro_rules! properties {
         /// Laid out but not painted (`visibility: hidden`).
         invisible: bool [Invisible] => |s, v| s.invisible = v;
         position: Position [Position] => |s, v| s.position = v;
+        /// Keep a box within insets of its scrollport while it stays in flow.
+        sticky: crate::style::Sticky [Sticky] => |s, v| s.sticky = v;
         /// All four insets.
         inset: Edges<Length> [InsetTop, InsetRight, InsetBottom, InsetLeft] => |s, v| s.inset = v;
         top: Length [InsetTop] => |s, v| s.inset.top = v;

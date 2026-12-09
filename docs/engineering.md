@@ -95,8 +95,10 @@ Cập nhật lần cuối: 2026-12-07.
   [ADR-0020](adr/0020-gui-snaps-to-pixels-only-under-translation-and-scale.md).
 
 ### 2.4 Sticky không đi qua layout
-- **Đề xuất.** `sticky` là một ràng buộc mà compositor áp lên transform ở mỗi frame cuộn, nên không chạy lại
-  layout. [ADR-0045](adr/0045-sticky-is-a-scroll-constraint-the-compositor-applies.md).
+- **Cách giải.** Layout ghi ràng buộc trong hệ tọa độ nội dung của scroller. Compositor áp độ dịch chuyển
+  lên transform theo offset đang hiển thị. Bộ kiểm chứng dựng lại ràng buộc từ các hộp layout.
+- **Trạng thái.** Đề xuất, chờ xác minh vòng 2 của GUI-STICKY.
+- **Nguồn.** [ADR-0045](adr/0045-sticky-is-a-scroll-constraint-the-compositor-applies.md).
 
 ---
 
