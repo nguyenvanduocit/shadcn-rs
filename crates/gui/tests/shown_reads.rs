@@ -71,6 +71,7 @@ const HELPERS: &[&str] = &[
     "hit_in(",
     "clip_box(",
     "hit_box(",
+    "held_scroll_at",
     "laid_scroll",
     "laid_content_box",
     "laid_bounds",
@@ -113,10 +114,6 @@ const ALLOWED: &[(&str, &str)] = &[
         "the scroll index's membership: whether a node is a scroll container",
     ),
     ("take_scroll", "the scroll model the compositor's deltas land on"),
-    (
-        "hand_gesture",
-        "the scroll index's membership: whether a wheel handler sits below the next scroll container up",
-    ),
     (
         "scroll_by",
         "the scroll model a scroll steps (the position and range the last layout held, where the UI holds none since), never a hit: the container is the one the shown frame routed to",
@@ -422,6 +419,8 @@ fn the_check_catches_a_read_through_any_expression() {
         "let t = crate::clip::hit_in(p, point, |_| true);",
         "let c = clip_box(&frame.nodes[i]);",
         "let h = hit_box(n);",
+        "let h = presented.held_scroll_at(point);",
+        "let h = Presented::held_scroll_at;",
         // The input side's readers of the frame laid out, called or handed on.
         "let s = laid_scroll(n);",
         "let s = frame.nodes.get(i).and_then(laid_scroll);",

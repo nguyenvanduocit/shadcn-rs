@@ -85,6 +85,106 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "ROOT",
         "the root filter, made once and never changed",
     ),
+    (
+        "crates/gui/src/app.rs",
+        "HEARD",
+        "test-only record of calls to the process panic hook",
+    ),
+    (
+        "crates/gui/src/app.rs",
+        "HOOK",
+        "chains the test's process panic hook once",
+    ),
+    (
+        "crates/gui/examples/layout_bench.rs",
+        "HEAP",
+        "global allocator selected by the layout benchmark binary",
+    ),
+    (
+        "crates/shadcn/examples/docs/main.rs",
+        "HEAP",
+        "global allocator selected by the docs binary, including allocation counters for measurement",
+    ),
+    (
+        "crates/shadcn/examples/stress/main.rs",
+        "HEAP",
+        "global allocator selected by the stress binary, including allocation counters for measurement",
+    ),
+    (
+        "crates/shadcn/src/code_block/highlighter.rs",
+        "ASSETS",
+        "shared bundled grammars, themes and compiled regexes; irosashi retains one entry per distinct expanded pattern for process lifetime (one per distinct unquoted Bash heredoc delimiter in the repro, with no document-count bound; issue 780)",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/button.rs",
+        "GIT_BRANCH",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/button_group.rs",
+        "PLUS",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/empty.rs",
+        "FOLDER_CODE",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/empty.rs",
+        "CLOUD",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/empty.rs",
+        "BELL",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "CHECK",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "COPY",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "INFO_CIRCLE",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "STAR",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "REFRESH",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "BRAND_JAVASCRIPT",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/input_group.rs",
+        "CORNER_DOWN_LEFT",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/toggle.rs",
+        "BOOKMARK",
+        "fixed SVG source with its drawing parsed once",
+    ),
+    (
+        "crates/shadcn/examples/docs/pages/toggle.rs",
+        "FILLED_BOOKMARK",
+        "fixed SVG source with its drawing parsed once",
+    ),
     // Shared process-wide tables (rule 2: a hit and a miss give equal
     // results; nothing observable depends on their size or order).
     (
@@ -296,6 +396,76 @@ const IMMUTABLE: &[&str] = &[
 /// `Columns` are ids now (rule 4) and do not appear.
 const HANDLES: &[(&str, &str, &str)] = &[
     (
+        "crates/gui/src/component.rs",
+        "ContextValues",
+        "Fork by value: instance snapshots share the map until provide copies it with Rc::make_mut; context payloads are opaque app values.",
+    ),
+    (
+        "crates/gui/src/component/control.rs",
+        "Key",
+        "Test-only key carrying a shared drop log for the seeded drain-order referee.",
+    ),
+    (
+        "crates/gui/src/element.rs",
+        "BoundText",
+        "Shared immutable paragraph and span descriptions; resolved bindings and interaction flags belong to each mount.",
+    ),
+    (
+        "crates/gui/src/element.rs",
+        "Element",
+        "Shared element descriptions; edits to a shared node use copy-on-write and each mount holds its own resolved state.",
+    ),
+    (
+        "crates/gui/src/engine/verify.rs",
+        "Key",
+        "Test-only key carrying a shared drop log for the fork referee.",
+    ),
+    (
+        "crates/gui/src/engine/verify.rs",
+        "TracedKey",
+        "Test-only key carrying a shared hash and equality log for the fork referee.",
+    ),
+    (
+        "crates/gui/src/engine/verify.rs",
+        "KeyWithDrop",
+        "Test-only key carrying a shared destructor log for the fork referee.",
+    ),
+    (
+        "crates/gui/src/reactive/selector.rs",
+        "Selector",
+        "A copyable pair of arena signals; the selector table follows reactive fork policy.",
+    ),
+    (
+        "crates/gui/src/reactive/selector_tests.rs",
+        "Key",
+        "Test-only key sharing a log to verify selector behavior across seeds.",
+    ),
+    (
+        "crates/gui/src/value.rs",
+        "Bindings",
+        "Shared style operation definitions, updated by copy-on-write; mounted trackers hold their own state.",
+    ),
+    (
+        "crates/gui/src/value.rs",
+        "Preset",
+        "Shared definitions and live subscription hub; cold reads capture fresh writes and skip live subscription registration.",
+    ),
+    (
+        "crates/primitives/src/select.rs",
+        "Key",
+        "Test-only key carrying a shared destructor log for the keyed collection referee.",
+    ),
+    (
+        "crates/primitives/src/tabs.rs",
+        "Key",
+        "Test-only key carrying a shared destructor log for the keyed collection referee.",
+    ),
+    (
+        "crates/primitives/src/tree.rs",
+        "Key",
+        "Test-only key carrying a shared destructor log for the keyed collection referee.",
+    ),
+    (
         "crates/gui/src/focus.rs",
         "WindowWork",
         "Fork(log): an entry of the logged `WINDOW_WORK` map, copied on a fork's first write and put back by its rollback; the weak handles it holds are of live obligations (`Views`, listed) a fork never registers (`owned_by_window` returns in a fork), and its effects are arena ids",
@@ -354,11 +524,6 @@ const HANDLES: &[(&str, &str, &str)] = &[
         "crates/primitives/src/splitter.rs",
         "MemoryStorage",
         "Shared: the app's storage, written only by `save` from a group's commit (handlers and layout callbacks)",
-    ),
-    (
-        "crates/shadcn/src/code_block/highlighter.rs",
-        "Highlighting",
-        "Shared: a cache of highlighted lines by text and language, equal on a hit and a miss",
     ),
     (
         "crates/shadcn/src/dropdown_menu.rs",
@@ -658,6 +823,31 @@ fn policy_before(before: &str) -> Option<String> {
 /// rest mint only through `engine::unique_id` (ADR-0028, rule 3).
 const COUNTS: &[(&str, &str, &str)] = &[
     (
+        "crates/gui/src/interact.rs",
+        "SWEEP_AT",
+        "Waiter sweep threshold recalculated from the surviving count; it issues no identity and a fork saves the scalar by value.",
+    ),
+    (
+        "crates/gui/src/component/control.rs",
+        "STORE_CALLS",
+        "Test tally of component stores; its fork copy issues no identity.",
+    ),
+    (
+        "crates/gui/src/paint.rs",
+        "MARK_FILLS",
+        "Test tally of mark fill work; its fork copy issues no identity.",
+    ),
+    (
+        "crates/gui/src/testing/motion_check.rs",
+        "UI_WRITES",
+        "Motion test tally of UI writes, used to check that a motion frame stayed compositor-only; it issues no identity.",
+    ),
+    (
+        "crates/gui/src/text/ranges.rs",
+        "MARK_BOXES",
+        "Test tally of mark box work; its fork copy issues no identity.",
+    ),
+    (
         "crates/gui/src/compositor/mod.rs",
         "DRAWING_SEARCHES",
         "Test measurement of drawing lookups, independent of resource identity.",
@@ -722,11 +912,6 @@ const COUNTS: &[(&str, &str, &str)] = &[
         "crates/gui/src/compositor/mod.rs",
         "TABLE_READS",
         "a count of the render thread's lookups in its tables' index that a cost test reads: no identity, and a fork's go with it",
-    ),
-    (
-        "crates/gui/src/interact.rs",
-        "READS",
-        "a clock dating the handles read before they were bound, compared only with the stamps in `EARLY_READ`: no identity, and a fork's stamps go with it",
     ),
     (
         "crates/gui/src/list/virtual_list.rs",
@@ -1050,6 +1235,41 @@ fn advanced_by_hand(src: &str, f: &str) -> bool {
 /// immutable once made (ADR-0028), as a fork neither enters nor puts it
 /// back, so what one wrote there would stand live.
 const SHARED_CELLS: &[(&str, &str, &str)] = &[
+    (
+        "crates/gui/src/gpu/mod.rs",
+        "FOREIGN",
+        "Test instrumentation counts allocations in wgpu on this thread, read as a difference; the count is not input to any frame.",
+    ),
+    (
+        "crates/gui/src/layout/frame.rs",
+        "WALK_VISITS",
+        "Test instrumentation for frame walks. Cold increments are skipped and referee reads restore the previous count.",
+    ),
+    (
+        "crates/gui/src/list/virtual_list.rs",
+        "REBASES",
+        "Test instrumentation for live list rebases; fork writes are skipped.",
+    ),
+    (
+        "crates/gui/src/scroll.rs",
+        "OFFSET_WRITES",
+        "Test instrumentation for live offset assignments; fork writes are skipped.",
+    ),
+    (
+        "crates/gui/src/testing.rs",
+        "HASH_SEED",
+        "Test configuration scoped by with_hash_seed and restored on unwind; new maps in both runs can sample it, existing maps retain their seed.",
+    ),
+    (
+        "crates/shadcn/src/design/handle.rs",
+        "DEFAULT",
+        "The static only holds an arena signal ID; design writes go through signals and follow their fork policy.",
+    ),
+    (
+        "crates/shadcn/src/item.rs",
+        "DEFAULT_ITEM_STYLES",
+        "Shared provider-free preset definitions; cold preset reads do not update the live subscription cache.",
+    ),
     (
         "crates/gui/src/field/replay.rs",
         "PUBLISHER",
@@ -1762,6 +1982,19 @@ fn unlisted_handles(found: &[(String, String)]) -> Vec<String> {
 /// only through `engine::call_out`). A new one fails until it is reviewed
 /// and listed here (Codex 1, Opus nit 3, F1 review 6).
 const CLOSURES: &[&str] = &[
+    "crates/gui/src/app.rs | FrameObserver.0 | UI-thread report observer runs after the live turn; a panic is caught and disables it.",
+    "crates/gui/src/observe.rs | InputObserver.0 | Live input notification outside dispatch; attempt catches a panic and Watch removes the observer.",
+    "crates/gui/src/component/control.rs | Lazy.<F> | Formats a referee finding on demand; the closure computes diagnostic text.",
+    "crates/gui/src/element.rs | MarkValue.Bound | Reads marks under the owning node's tracked phase and panic boundary.",
+    "crates/gui/src/element.rs | SpanActs.listeners | Applies registrations while building a span node; the installed handlers use the owner gate.",
+    "crates/gui/src/layout/attrs.rs | Run.tracked | Mount-local tracker evaluates the bound attribute and uses the held value in a cold frame after a fault.",
+    "crates/gui/src/layout/binding.rs | MarkBinding | Mount-local tracker for text marks, read under the owning phase and panic boundary.",
+    "crates/gui/src/value.rs | Pair.<F> | Setter writes the resolved value into the supplied Style.",
+    "crates/gui/src/value.rs | FixedWrite | Replays a fixed setter into the supplied Style.",
+    "crates/gui/src/value.rs | CapturedValue.<F> | Replays the captured value into the supplied Style.",
+    "crates/shadcn/src/code_block.rs | Marker | Pure line variant read by the row's Computed binding.",
+    "crates/shadcn/src/select.rs | Body | Builds an item body in the mounted row or selected-value view.",
+    "crates/shadcn/src/select.rs | Entry.Dynamic | Builds dynamic item descriptions in the Select structure computation.",
     "crates/gui/src/component.rs | BindGetter.0 | Reads an externally bound model inline under the getter guard.",
     "crates/gui/src/chunk/plot.rs | Reader.0 | Samples the plot property inside its owner’s phase.",
     "crates/gui/src/component.rs | Mount.Body | Instance setup invoked untracked once by mount_child inside the owning scope.",
@@ -1820,8 +2053,6 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/window.rs | Platform.start | the window's start, on the platform thread: no fork runs there",
     "crates/gui/src/value.rs | Value.Bound | a bound value, read by the build: pure",
     "crates/gui/src/value.rs | Run.Write | a style write, run by the build: pure",
-    "crates/gui/src/value.rs | BoundWrite.<F> | a setter's write of a style, run by the build: pure",
-    "crates/gui/src/value.rs | Mount.<F> | a setter's write of a style, run by the build: pure",
     "crates/gui/src/testing.rs | Run | a test scheduler's step",
     "crates/gui/src/component.rs | Callback.f | `Callback`'s closure: `call` goes through `call_out`",
     "crates/gui/src/component.rs | Derive.0 | a derivation, run by the render: pure",

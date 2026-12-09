@@ -1720,16 +1720,12 @@ impl InputState {
             Input::Touch(ev) if ev.phase == TouchPhase::Started => ((ev.x, ev.y), Some(PointerId::Contact(ev.id))),
             _ => return None,
         };
-        let (node, drawn) = self.shown.as_deref()?.held_scroll_at(point)?;
-        self.scrollers.refresh(frame);
-        let i = self.scrollers.find(frame, node.key, node.owner)?;
-        let laid = frame.node(i).and_then(laid_scroll)?;
+        let shown = Shown::new(frame, self.shown.as_deref(), &self.hit_keys);
+        let (i, drawn, generation) = shown.held_scroll_stop(point, &mut self.scrollers)?;
         let Holder::Handle(handle) = Holder::of(frame, i)? else {
             return None;
         };
-        // A frame laid out since the presentation can use a different band.
-        let in_band = motion::add2(drawn, motion::sub2(laid.start, node.start));
-        if !handle.stop_at_drawn(laid.range().clamp(in_band), node.generation) {
+        if !handle.stop_at_drawn(drawn, generation) {
             return None;
         }
         acts_by(Modality::Pointer);

@@ -80,8 +80,9 @@ fn grammar(language: &str) -> Option<&'static str> {
     listed.map(|l| if l == "bash" { "shellscript" } else { l })
 }
 
-/// Load the bundled grammars and themes once. Each block opens its own session over
-/// that registry and keeps its line states locally. Sibling mounts share compiled regexes.
+/// Share the bundled grammars, themes and compiled patterns across blocks.
+/// Irosashi 0.3.1 also retains document-derived patterns in this store
+/// for its lifetime (issue 780).
 fn highlighting() -> Option<&'static Highlighter> {
     static ASSETS: OnceLock<Option<Highlighter>> = OnceLock::new();
     ASSETS.get_or_init(build_highlighter).as_ref()

@@ -20,13 +20,14 @@
 //! with the hit (`HitTestResult::SetNodeAndPosition`) and asks the node
 //! only for what it does.
 
+use crate::compositor::motion;
 use crate::compositor::{Hit, HitTarget, NodeKey, Presented, ShownText};
 use crate::geometry::Bounds;
 use crate::layout::{Content, Frame, FrameNode, Scroll};
 use crate::style::{Cursor, ResolvedText};
 use crate::text::TextSystem;
 
-use super::{node_of, owner_of, visited};
+use super::{ScrollIndex, node_of, owner_of, visited};
 
 /// The input side's reader of laid-out geometry ([`crate::layout::Sight`]),
 /// made here alone: what `interact.rs` reads of the frame laid out, it
@@ -415,6 +416,21 @@ fn scroll_space_round_two_unshown_node_maps_through_laid_scroll() -> Result<(), 
 impl<'a> Shown<'a> {
     pub(super) fn new(frame: &'a Frame, presented: Option<&'a Presented>, keys: &'a HitKeys) -> Self {
         Self { frame, presented, keys }
+    }
+
+    /// Pick a held scroll edge from the presentation, then express its drawn
+    /// offset in the current scroll model's band for the stop write.
+    pub(super) fn held_scroll_stop(
+        &self,
+        point: (f32, f32),
+        scrollers: &mut ScrollIndex,
+    ) -> Option<(usize, motion::Exact, u64)> {
+        let (node, drawn) = self.presented?.held_scroll_at(point)?;
+        scrollers.refresh(self.frame);
+        let i = scrollers.find(self.frame, node.key, node.owner)?;
+        let laid = laid_scroll(self.frame.node(i)?)?;
+        let in_band = motion::add2(drawn, motion::sub2(laid.start, node.start));
+        Some((i, laid.range().clamp(in_band), node.generation))
     }
 
     /// Node `i` as the frame showed it ([`Anchor::of`]); with none shown
