@@ -84,6 +84,8 @@ Each phase ends with a short report to the supervisor.
      gate fns, the `Mount`/`Rows` impls, `gui_tls::with`). So the scan covers every visibility in gui, gui-tls,
      primitives and shadcn, not only `pub fn`.
    - Add one item to the `review` skill checklist.
+   - As built (GUI-MONO-GUARD): `tools/edgescan` and its `allow.tsv`, the AGENTS.md line, the review item; the
+     score.py and measures.txt part is specified in [handoff](handoff-gui-mono.md) "Pending for score.py/measures.txt".
 
 ## Rules
 

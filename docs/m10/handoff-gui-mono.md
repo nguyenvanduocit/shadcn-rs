@@ -315,6 +315,122 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
   sites, and a per-kept-row view call is caught. A class 8 test covers revival inside the list. `control`
   grows by +95k of mono size. Details in [measure](measure-gui-mono.md) "Round 2".
 
+## Status (phase 5 guardrails, task GUI-MONO-GUARD)
+
+- **Generic-edge scan** `tools/edgescan` (standalone `syn` bin with its own `[workspace]` and lock, so no library
+  crate gains a dependency; syn 2.0.119 is the version the workspace lock already has). `tools/check.sh` runs it
+  when gui, gui-tls, primitives, shadcn or `tools/edgescan/` changed, and the fixture tests when `tools/edgescan/`
+  changed. It walks each crate's module tree from `lib.rs` and checks every fn at every visibility, fns nested in
+  bodies included, that has a type parameter (its own or its impl's or trait's) bounded by `Fn`/`FnMut`/`FnOnce`/
+  `IntoElement`/`IntoValue`/`ScopeBody`/`ListRows`/`View`, inline or in any where clause of the impl or the
+  method, or an `impl <that>` argument. An item is skipped only when its `cfg` requires `test` (parsed: `test`,
+  `all(test, ..)`; never under `not(..)` or an `any(..)` with a non-test arm). A `cfg_attr(.., path = ..)` module
+  is read from every branch whose file exists; a missing conditional file is a printed warning, a missing
+  unconditional one an error. `fat`: more than 8 statements or 40 expression nodes. `closure`: a closure literal or
+  a `let` bound to one passed by value, such a `let` or the fn's own closure parameter passed by reference, or any of
+  these inside a tuple or a constructor (`g(Some(|| ..))`), handed to a call other than `Box/Rc/Arc::new`, a
+  constructor called directly (`Wrapper(|| ..)`, legitimate erasure) or a std adapter method (`map`, `filter`,
+  `for_each`, `unwrap_or_else` and the rest of `STD_ADAPTERS`). `let` bindings are scoped, so a later non-closure
+  `let` shadows. `&mut |..|` written in place reaches a `dyn` parameter and passes.
+- **Keys** name the impl: `<Type<T> as Trait>::f`, `Type<T>::f`, `Trait::f`, a free fn, or `outer::inner`, prefixed
+  by the inline modules the item sits in (`a::<super::Holder<F> as Read>::read`), so one keep row cannot exempt two
+  impls, even of two same-named traits in sibling modules.
+- **Round 3:** a closure literal borrowed in place (`g(&|| ..)`, `g(&mut || ..)`) is flagged like a bare one.
+  Syntax cannot tell a `&mut dyn FnMut` callee (the erased out-slot thunk) from a `&mut impl FnMut` one, so erased
+  sites take a keep row whose reason starts "callee takes &mut dyn" (or "&dyn"): 7 added (`turn`, `in_turn`,
+  `dispatch_own`, `call_out_of`, `reach_owned`, `Here::run` in `engine/turn.rs`; `ExtentTree::reorder`). Debt is
+  unchanged at 623.
+- **Allowlist** `tools/edgescan/allow.tsv`: 65 keep rows (58 in round 2, 7 "callee takes &mut dyn" in round 3) with a reason (the D269 access chain: `gui_tls::with`
+  and kin, `EngineKey<T>::access` and kin, `LogKey<RefCell<L>>::*`, `runtime::with`/`try_with`,
+  `component::with_tree`; form D `in_owner`, whose `&f` reaches `Gate::call`'s `&dyn Fn`; form P setters whose
+  closure coerces to `Node::attr`'s `fn(&mut Attrs, T)` or is `value::set`'s `W`), and 157 per-file `debt=N`
+  rows holding the 623 findings that were in the tree when the scan landed (issue 755). Round 2 lowered 45
+  ceilings (std adapters and shadowing no longer count) and added 4 sites the stricter rules now see:
+  `list/view.rs` +1, and `motion/referee.rs`, `testing.rs`, `testing/motion_check.rs` (behind
+  `cfg(any(test, feature = "testing"))`, hidden before). A debt count is a ceiling: more fails, fewer prints
+  `LOWER` for the task that erased them. A keep row that matches nothing fails as stale.
+- **Proof:** `tools/edgescan/tests/fixtures.rs` (12 tests; round 3 adds `r3miss/`: `&|| ..`, `&mut || ..` and
+  a `&mut dyn` thunk flagged, two `Read` traits in sibling modules keyed apart; both run red first, then green). `shell/` (accepted shapes) and `r2clean/` (round 1
+  false positives: shadowing, std adapters, tuple-struct store, `&mut || ..` thunk, test-only cfg) give no finding.
+  `broken/` (a fat generic handler, a closure handed from an `F: FnOnce` fn to a generic `engine::with`, a
+  `let`-bound closure in an `E: IntoElement` fn) gives exactly those three violations. `r2miss/` (round 1 misses:
+  production code under `cfg(not(any(test, ..)))` and `cfg(any(test, debug_assertions))`, a method-level
+  `where F: Fn` on the impl's `F`, `g(&f)`, `g(&mut f)`, `g(&let_closure)`, `g(Some(|| ..))`, `g((1, || ..))`, a
+  generic fn nested in a body, two trait impls with one method name) is all flagged with distinct keys. `cfgattr/`
+  scans the existing `cfg_attr` branch, warns on the missing one, and errors on a missing unconditional module.
+  Each round-2 test was run red on the round-1 scanner first (7 of 7 failed), then green.
+- **Blind spots** (the scan is syntactic): macro bodies and calls wrapped in a macro (`props!`, a `macro_rules!`
+  that defines fns); a closure stored in a struct field and passed later; a closure returned from a helper and then
+  passed; a by-reference or by-value pass the scan cannot type (a `&f` to a `&dyn` parameter is reported, a keep
+  row covers it); an edge trait not in `EDGE_TRAITS` (extend the list when a trait gains a blanket impl over
+  `F: Fn*` or takes an element). The backstop for all of them is the `score.py` mono-stats ratchet below, which
+  counts instantiations directly.
+- AGENTS.md "Engineering invariants" line and the review skill's "Look for" item are in.
+
+## Pending for score.py/measures.txt
+
+GUI-STICKY holds `tools/score.py` and `tools/measures.txt`; whoever holds them next applies this (route through the
+EM). Nothing here runs in `tools/check.sh`.
+
+### measures.txt (`MONO_COST`, `rows_*`)
+
+Append these two lines (the harness `crates/gui/tests/mono_cost.rs` is all `#[ignore]`, release; split so a
+rows regression names its own command):
+
+```
+cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocapture --test-threads=1 --skip rows_
+cargo test -q --release --locked -p gui --test mono_cost rows_ -- --ignored --nocapture --test-threads=1
+```
+
+They print `MONO_COST-MEASURE <case>: setups .. unmounts .. bindings .. alloc .. frame_alloc .. bytes .. instr ..`
+for `read`, `recompute`, `dispatch`, `write`, `rebuild`, plus `mounts .. store_calls ..` for `rows_same`,
+`rows_append`, `rows_move`, `rows_remove`, `rows_reverse`. With today's score.py, setups/unmounts/bindings are
+EXACT (rise = REGRESS), alloc/frame_alloc/bytes +20% WARN, `instr` recorded only (D114). Add to score.py, next to
+`FRAME_EXACT`:
+
+```python
+MONO_EXACT = ("mounts", "store_calls")  # GUI-MONO-ROWS: store_calls = 1 + mounts; a rise is per-row dyn work
+...
+exact = (k in EXACT or (m.group(1) == "FRAME" and k in FRAME_EXACT)
+         or (m.group(1) == "MONO_COST" and k in MONO_EXACT))
+```
+
+D265's `instr` <= +3.0% per case stays a task gate the engineer runs (min of 5, quiet machine), not a score.py
+ratchet, until RELEASE makes timings gating (D114).
+
+### score.py mono-stats ratchet (`--mono`; GATE, K8 and RELEASE rows only)
+
+It needs a chatcn debug build (about 5 min to the stats, about 5 GB of swap at peak on the 16 GB machine), so it
+runs only with `--mono`, which the owner passes with `--write` at GATE, K8 and RELEASE; never in `check.sh`,
+never in a task's own run.
+
+- Command (the phase-1 command, writing into the agent's target dir, never into the repo):
+  `RUSTC_BOOTSTRAP=1 cargo rustc -q --locked -p chatcn --lib --features gallery -- -Zdump-mono-stats=$T/mono-stats -Zdump-mono-stats-format=json`
+  with `T=$(tools/bin/target-dir)`. The stats file `$T/mono-stats/chatcn.mono_items.json` is written when mono
+  collection ends, before codegen. score.py deletes any old copy before it starts, then polls every 5 s; a fresh
+  mtime alone is not "ready" (rustc may still be writing). It is ready only when the file parses as a complete
+  JSON list **and** its size is the same on two polls in a row. Only then does score.py stop the cargo process
+  group (codegen adds nothing to the count and is what swaps). If the build ends first, read the file then. If
+  the build exits non-zero before the file is ready, the row records `mono_*` empty and prints FAIL, never a
+  partial count.
+  Never llvm-lines (it swapped the machine, measure doc phase 1).
+- Parse: the JSON is a list of `{name, instantiation_count, size_estimate, total_estimate}`. Row keys:
+  - `mono_inst` = sum of `instantiation_count`;
+  - `mono_size` = sum of `total_estimate`;
+  - `mono_own` = sum of `total_estimate` over names that start with `chatcn::` or `<chatcn::` (chatcn's own code);
+  - `mono_amp` = `mono_size / mono_own`, two decimals (what one unit of chatcn code costs in instantiated
+    generics; it stays comparable while the CHATCN batches keep adding elements).
+- Ratchet (in `ratchets()`, against the last row that has the key):
+  - `RATCHET mono_amp a -> b` when b > a x 1.03 (3%: mono-stats is deterministic for a given tree, so the
+    tolerance only absorbs ordinary code churn; a re-fattened generic edge moves it by more, e.g. 1d alone was
+    -1.6% of size and 2b -31%);
+  - `RATCHET mono_inst/mono_size a -> b` when b > a x 1.03 **and** `mono_own` rose by less than 1% (chatcn did
+    not grow, so the total must not);
+  - `WARN mono_size a -> b` above +20% whatever the cause, filed as an issue.
+- Baseline: the first row written with `--mono` (expected near the 2b numbers on 948005e4: 1,334,040
+  instantiations, 17,694,257 size estimate, plus r2's +95k).
+- Readiness: R6 text gains `mono_amp`; no new R criterion.
+
 ## Revision D269: 1a is a hot/cold split, not a `dyn` chain
 
 Round 1 erased the chain behind `dyn` (D264 1a). Mono size fell 14.7%, but the release cost rose: read +37.7%,

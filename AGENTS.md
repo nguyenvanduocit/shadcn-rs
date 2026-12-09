@@ -41,6 +41,10 @@ Engineering invariants
   [`score.py --measure`: setups, unmounts and bindings never rise]
 - Time and randomness go only through `gui::clock` and `gui::random`, so replay is deterministic.
   [component lints; clippy.toml bans]
+- A generic fn in gui, primitives or shadcn that takes a closure or an element only boxes it or forwards it to a
+  non-generic or per-T helper, except a small inlinable hot path whose cold and debug-only steps are out of line;
+  dyn at most once per user-code call, never per read.
+  [`tools/check.sh` generic-edge scan; `score.py` mono-stats ratchet]
 
 Process
 - Every decision has one owning role and a row in `docs/decisions.tsv`; a later row supersedes it. [guard decide/approve]

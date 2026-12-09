@@ -1,0 +1,20 @@
+[package]
+name = "edgescan"
+version = "0.1.0"
+edition = "2024"
+description = "Generic-edge scan (D262, D269): a fn generic over a closure or element stays a thin shell"
+publish = false
+
+# Standalone: never joins the workspace, so the library crates gain no dependency.
+[workspace]
+
+[dependencies]
+syn = { version = "=2.0.119", default-features = false, features = ["full", "parsing", "visit", "printing"] }
+proc-macro2 = { version = "=1.0.107", default-features = false, features = ["span-locations"] }
+quote = { version = "=1.0.47", default-features = false }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

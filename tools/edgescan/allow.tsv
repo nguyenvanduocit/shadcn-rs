@@ -1,0 +1,241 @@
+# Generic-edge scan allowlist (tools/edgescan, run by tools/check.sh; D262, D269, AGENTS.md "Engineering invariants").
+# Columns, tab-separated:  path  item  rule  reason
+#   keep row:  item = the key the scan prints: `<Type<T> as Trait>::fn`, `Type<T>::fn`, `Trait::fn`, a free fn's
+#              name or `outer::inner`, without spaces; rule = fat | closure | * (both). A site that stays generic on
+#              purpose, with its reason. The key names the impl, so a row exempts one fn. A keep row no finding
+#              matches is stale and fails the scan.
+#   debt row:  item = `*`; rule = debt=N. The file's findings from before the scan (issue 755), at most N. The count
+#              only goes down: more findings than N fail; fewer print LOWER, and the task that erased them lowers N.
+# A new site gets a keep row only with a reason a reviewer accepts (review skill checklist); never raise a debt count.
+
+# D269: the engine access chain stays generic over the caller's closure and inlinable (a dyn chain cost +37.7% read
+# instructions, measure-gui-mono.md batch 1a); its cold and debug steps sit out of line per T or not generic at all.
+crates/gui-tls/src/lib.rs	with	closure	D269 access chain: the closure is one call into the non-generic slot_at lookup, inlined per caller
+crates/gui-tls/src/lib.rs	try_with	closure	D269 access chain: the closure is one call into the non-generic slot_at lookup, inlined per caller
+crates/gui-tls/src/lib.rs	try_with_quiet	closure	D269 access chain: the engine's own world switch, one closure that is a single slot lookup
+crates/gui-tls/src/lib.rs	try_existing	closure	D269 access chain: diagnostics read an existing slot; one closure that is a single lookup
+crates/gui/src/engine.rs	EngineKey<T>::access	closure	D269 access chain: resolve(slot).read(f), per-T resolve out of line, kept inlinable on purpose
+crates/gui/src/engine.rs	EngineKey<T>::try_access	closure	D269 access chain: resolve(slot).read(f), per-T resolve out of line, kept inlinable on purpose
+crates/gui/src/engine.rs	EngineKey<T>::try_initialized	closure	D269 access chain: diagnostic read of an initialized piece, no fault path, kept inlinable
+crates/gui/src/engine.rs	EngineKey<RefCell<T>>::with_borrow_mut	closure	D269 access chain: one borrow around the caller's closure, kept inlinable
+crates/gui/src/engine.rs	EngineKey<T>::raw	closure	D269 access chain: the check's world switch reads the slot directly, kept inlinable
+crates/gui/src/engine.rs	EngineKey<T>::switch_with	closure	D269 access chain: the check's world switch over raw, kept inlinable
+crates/gui/src/engine/log_key.rs	LogKey<RefCell<L>>::with	closure	D269 access chain: the log key wraps EngineKey::with in a LogCell, same chain
+crates/gui/src/engine/log_key.rs	LogKey<RefCell<L>>::try_with	closure	D269 access chain: the log key wraps EngineKey::try_with in a LogCell, same chain
+crates/gui/src/engine/log_key.rs	LogKey<RefCell<L>>::with_borrow	closure	D269 access chain: LogKey::with then LogCell::with, one link each
+crates/gui/src/engine/log_key.rs	LogKey<RefCell<L>>::with_borrow_mut	closure	D269 access chain: LogKey::with then LogCell::with_mut, one link each
+crates/gui/src/reactive/runtime.rs	with	closure	D269: runtime::with stays one generic closure over with_arena, kept inlinable on the read path
+crates/gui/src/reactive/runtime.rs	try_with	closure	D269: runtime::try_with stays one generic closure over try_with_arena, kept inlinable
+crates/gui/src/component.rs	with_tree	closure	D269: component::with_tree is restored to the generic FnOnce chain, kept inlinable
+
+# Form D (handoff-gui-mono 1d): the one closure per handler passes `&f` to a gate that takes `&dyn Fn`.
+crates/gui/src/element.rs	in_owner	closure	form D (1d): &f reaches Gate::call's &dyn Fn(&E) -> R, one dyn call per gated call (GPUI listener)
+crates/gui/src/engine/turn.rs	turn	closure	callee takes &mut dyn: the out-slot thunk goes to dispatch(&mut dyn FnMut()), erased (form D)
+crates/gui/src/engine/turn.rs	in_turn	closure	callee takes &mut dyn: the out-slot thunk goes to thread_turn(&mut dyn FnMut()), erased (form D)
+crates/gui/src/engine/turn.rs	dispatch_own	closure	callee takes &mut dyn: the out-slot thunk goes to dispatch_erased(&mut dyn FnMut()), erased (form D)
+crates/gui/src/engine/turn.rs	call_out_of	closure	callee takes &mut dyn: the out-slot thunk goes to called_out(.., &mut dyn FnMut()), erased (1c)
+crates/gui/src/engine/turn.rs	reach_owned	closure	callee takes &mut dyn: the out-slot thunk goes to reach_erased(.., &mut dyn FnMut(), ..), erased (1c)
+crates/gui/src/engine/turn.rs	Here::run	closure	callee takes &mut dyn: the out-slot thunk goes to thread_turn(&mut dyn FnMut()), erased (form D)
+crates/gui/src/list/extent_tree.rs	ExtentTree::reorder	closure	callee takes &dyn: `&|| false` is reorder_until's `stale: &dyn Fn() -> bool`, erased
+
+# Form P (handoff-gui-mono 1b): a setter closure that names no caller type coerces to a fn pointer or is the W of a
+# Pair<F, W>, so it adds no instantiation per caller closure.
+crates/gui/src/element.rs	Node<K>::tab_children_reversed	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::disabled	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::unavailable	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::role	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_label	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_checked	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_selected	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_expanded	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_row_count	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_row_index	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::virtual_item_position	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_pos_in_set	closure	the two setter closures coerce to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for them
+crates/gui/src/element.rs	Node<K>::aria_orientation	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_value_range	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_level	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_current	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_busy	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_sort	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_keyshortcuts	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::lang	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_value	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_role_description	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_description	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_live	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_multiselectable	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_required	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_invalid	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_readonly	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_has_popup	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_auto_complete	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::aria_hidden	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::pass_through_all	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::inert	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::dormant	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::dormant_when	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::node_ref	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	Node<K>::active_descendant	closure	the setter closure coerces to Node::attr's fn(&mut Attrs, T), so nothing is instantiated for it
+crates/gui/src/element.rs	IconElement::stroke_width	closure	form P (handoff 1b): the setter closure is the W of value::set, one per setter, not per caller
+crates/gui/src/element.rs	TextInput::placeholder_color	closure	form P (handoff 1b): the setter closure is the W of value::set, one per setter, not per caller
+crates/gui/src/element.rs	TextInput::selection_color	closure	form P (handoff 1b): the setter closure is the W of value::set, one per setter, not per caller
+
+# Debt (issue 755): findings per file when the scan landed. Erase per handoff-gui-mono forms G/D/P, then lower N.
+crates/gui-tls/src/lib.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/access.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/app.rs	*	debt=23	pre-scan sites, issue 755
+crates/gui/src/canvas/mod.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/chunk/plot.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/clip.rs	*	debt=7	pre-scan sites, issue 755
+crates/gui/src/clock.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/component.rs	*	debt=5	pre-scan sites, issue 755
+crates/gui/src/component/control.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/component/presence.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/compositor/latch.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/compositor/mod.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/compositor/sticky.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/edit.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/element.rs	*	debt=18	pre-scan sites, issue 755
+crates/gui/src/engine.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/engine/log_key.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/engine/release.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/engine/turn.rs	*	debt=9	pre-scan sites, issue 755
+crates/gui/src/engine/world_cell.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/field.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/field/replay.rs	*	debt=11	pre-scan sites, issue 755
+crates/gui/src/focus.rs	*	debt=5	pre-scan sites, issue 755
+crates/gui/src/gpu/chunks.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/gpu/frame.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/gpu/mod.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/gpu/read.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/gpu/slug.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/holder.rs	*	debt=16	pre-scan sites, issue 755
+crates/gui/src/interact.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/layout/binding.rs	*	debt=6	pre-scan sites, issue 755
+crates/gui/src/layout/engine/leaf.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/layout/engine/row.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/layout/engine/sizing.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/layout/engine/typed.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/layout/frame.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/layout/lay.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/layout/leaf.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/list/columns.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/list/extent_tree.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/list/view.rs	*	debt=7	pre-scan sites, issue 755
+crates/gui/src/list/virtual_list.rs	*	debt=11	pre-scan sites, issue 755
+crates/gui/src/list/virtual_list/windowed.rs	*	debt=5	pre-scan sites, issue 755
+crates/gui/src/mailbox.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/members.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/motion.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/motion/referee.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/port.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/random.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/reactive/collection.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/reactive/effect.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/reactive/mod.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/reactive/runtime.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/scroll.rs	*	debt=7	pre-scan sites, issue 755
+crates/gui/src/sum_tree.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/testing.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/testing/motion_check.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/text/case.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/text/ink.rs	*	debt=3	pre-scan sites, issue 755
+crates/gui/src/text/mod.rs	*	debt=8	pre-scan sites, issue 755
+crates/gui/src/text/ranges.rs	*	debt=6	pre-scan sites, issue 755
+crates/gui/src/text/raster.rs	*	debt=4	pre-scan sites, issue 755
+crates/gui/src/text/settings.rs	*	debt=1	pre-scan sites, issue 755
+crates/gui/src/value.rs	*	debt=5	pre-scan sites, issue 755
+crates/gui/src/value/source.rs	*	debt=10	pre-scan sites, issue 755
+crates/gui/src/window.rs	*	debt=2	pre-scan sites, issue 755
+crates/gui/src/window/decoration.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/accordion.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/avatar.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/calendar.rs	*	debt=10	pre-scan sites, issue 755
+crates/primitives/src/carousel.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/checkbox.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/collection.rs	*	debt=1	pre-scan sites, issue 755
+crates/primitives/src/combobox.rs	*	debt=9	pre-scan sites, issue 755
+crates/primitives/src/command.rs	*	debt=6	pre-scan sites, issue 755
+crates/primitives/src/date_field.rs	*	debt=3	pre-scan sites, issue 755
+crates/primitives/src/date_picker.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/dialog.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/drawer.rs	*	debt=3	pre-scan sites, issue 755
+crates/primitives/src/form.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/hover.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/hover_card.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/label.rs	*	debt=1	pre-scan sites, issue 755
+crates/primitives/src/listbox.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/menu.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/pagination.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/pin_input.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/presence.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/radio_group.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/range_calendar.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/relation.rs	*	debt=1	pre-scan sites, issue 755
+crates/primitives/src/roving.rs	*	debt=1	pre-scan sites, issue 755
+crates/primitives/src/scroll_area.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/select.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/splitter.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/switch.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/tabs.rs	*	debt=4	pre-scan sites, issue 755
+crates/primitives/src/tags_input.rs	*	debt=6	pre-scan sites, issue 755
+crates/primitives/src/time_field.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/toast.rs	*	debt=3	pre-scan sites, issue 755
+crates/primitives/src/toggle.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/toggle_group.rs	*	debt=3	pre-scan sites, issue 755
+crates/primitives/src/toolbar.rs	*	debt=1	pre-scan sites, issue 755
+crates/primitives/src/tooltip.rs	*	debt=2	pre-scan sites, issue 755
+crates/primitives/src/tree.rs	*	debt=5	pre-scan sites, issue 755
+crates/shadcn/src/accordion.rs	*	debt=10	pre-scan sites, issue 755
+crates/shadcn/src/alert.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/alert_dialog.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/attachment.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/avatar.rs	*	debt=10	pre-scan sites, issue 755
+crates/shadcn/src/badge.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/breadcrumb.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/button.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/calendar.rs	*	debt=22	pre-scan sites, issue 755
+crates/shadcn/src/card.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/carousel.rs	*	debt=6	pre-scan sites, issue 755
+crates/shadcn/src/chart.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/code_block.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/collapsible.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/combobox.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/design/handle.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/dialog.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/drawer.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/dropdown_menu.rs	*	debt=5	pre-scan sites, issue 755
+crates/shadcn/src/empty.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/field.rs	*	debt=10	pre-scan sites, issue 755
+crates/shadcn/src/focus.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/form.rs	*	debt=8	pre-scan sites, issue 755
+crates/shadcn/src/hover_card.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/input.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/input_group.rs	*	debt=7	pre-scan sites, issue 755
+crates/shadcn/src/input_otp.rs	*	debt=5	pre-scan sites, issue 755
+crates/shadcn/src/label.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/marker.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/message.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/message_scroller.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/navigation_menu.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/pagination.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/popover.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/progress.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/questionnaire.rs	*	debt=15	pre-scan sites, issue 755
+crates/shadcn/src/radio_group.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/range_calendar.rs	*	debt=6	pre-scan sites, issue 755
+crates/shadcn/src/resizable.rs	*	debt=6	pre-scan sites, issue 755
+crates/shadcn/src/select.rs	*	debt=16	pre-scan sites, issue 755
+crates/shadcn/src/sidebar.rs	*	debt=15	pre-scan sites, issue 755
+crates/shadcn/src/slider.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/sonner.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/stepper.rs	*	debt=6	pre-scan sites, issue 755
+crates/shadcn/src/switch.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/table.rs	*	debt=12	pre-scan sites, issue 755
+crates/shadcn/src/tabs.rs	*	debt=4	pre-scan sites, issue 755
+crates/shadcn/src/theme/handle.rs	*	debt=3	pre-scan sites, issue 755
+crates/shadcn/src/theme/palette.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/toggle.rs	*	debt=2	pre-scan sites, issue 755
+crates/shadcn/src/tooltip.rs	*	debt=1	pre-scan sites, issue 755
+crates/shadcn/src/trace.rs	*	debt=6	pre-scan sites, issue 755

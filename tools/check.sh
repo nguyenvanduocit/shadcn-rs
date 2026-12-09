@@ -98,6 +98,18 @@ else
   echo "no changed .rs files"
 fi
 
+# D262, D269: a fn generic over a closure or element stays a shell. A standalone syn bin (no dependency of the
+# library crates), about half a second warm; its allowlist is tools/edgescan/allow.tsv.
+if [ "$mode" = "--full" ] || touched gui gui-tls primitives shadcn || printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then
+  step "generic-edge scan (gui, gui-tls, primitives, shadcn; tools/edgescan/allow.tsv)"
+  cargo run -q --release --locked --manifest-path tools/edgescan/Cargo.toml || fail=1
+  if printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then
+    cargo test -q --release --locked --manifest-path tools/edgescan/Cargo.toml || fail=1
+  fi
+else
+  skip "generic-edge scan" "gui, gui-tls, primitives, shadcn and tools/edgescan untouched"
+fi
+
 step "clippy -D warnings (touched crates, all targets)"
 for name in $crates; do
   echo "-- $name"

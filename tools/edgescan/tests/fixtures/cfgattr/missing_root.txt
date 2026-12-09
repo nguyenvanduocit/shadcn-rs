@@ -1,0 +1,4 @@
+// A crate root whose unconditional module file does not exist: the scan must fail, not warn.
+// Not named .rs, so rustfmt in tools/check.sh does not try to resolve the missing module.
+
+mod nowhere;
