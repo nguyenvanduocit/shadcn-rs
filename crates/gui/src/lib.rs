@@ -96,10 +96,7 @@ pub mod placement;
 pub mod port;
 pub mod priority;
 pub mod process;
-// ADR-0051: the field profile's types; FIELD-WIRE wires them and makes the
-// page API public. Until then only its tests call it.
-#[cfg_attr(not(test), expect(dead_code, reason = "FIELD-WIRE wires it (ADR-0051 s14)"))]
-pub(crate) mod profile;
+pub mod profile;
 pub mod random;
 pub mod reactive;
 #[path = "scene.rs"]

@@ -535,6 +535,9 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
     }
     BELLS.with(|b| b.borrow_mut().insert(id, Arc::clone(&bell)));
     let counted = Arc::clone(&bell);
+    // Where it was made, for the field profile: a value it delivers is a
+    // frame's `Mail` cause, named by this site (ADR-0051 §3.2).
+    let field_site = crate::profile::wire::site();
     let drain: Drain = Box::new(move |take, all: &mut Gather| {
         let mut got = false;
         // Each value under a catch of its own: one whose handler panics
@@ -598,6 +601,7 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
                     }
                     counted.taken.fetch_add(1, Ordering::AcqRel);
                     h.call(|h| {
+                        let _mail = crate::profile::wire::mail(field_site);
                         if let Ok(mut h) = h.try_borrow_mut() {
                             h(value);
                         }
@@ -613,6 +617,7 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
             counted.taken.fetch_add(1, Ordering::AcqRel);
             all.run(|| {
                 handler.call(|h| {
+                    let _mail = crate::profile::wire::mail(field_site);
                     if let Ok(mut h) = h.try_borrow_mut() {
                         h(value);
                     }

@@ -359,4 +359,18 @@ impl Pages {
     pub(crate) fn folded(&self) -> u64 {
         self.folded
     }
+
+    /// How many pages are interned.
+    pub(crate) fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// The pages added since `from` (an earlier [`Pages::len`]): the delta gui-telemetry sends (§4.4).
+    pub(crate) fn since(&self, from: usize) -> impl Iterator<Item = (Page, PageName)> + '_ {
+        self.pages
+            .iter()
+            .enumerate()
+            .skip(from)
+            .map(|(i, p)| (Page(u16::try_from(i.saturating_add(1)).unwrap_or(u16::MAX)), *p))
+    }
 }

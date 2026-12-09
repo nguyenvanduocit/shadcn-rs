@@ -669,6 +669,10 @@ struct Instance {
     range: Option<Rc<[Element]>>,
     /// A control node's range as placed where no box takes it ([`boxed`]).
     boxed: Option<(Rc<[Element]>, Element)>,
+    /// Its component path (ADR-0051 §3.1): what its ops are charged to.
+    site: crate::profile::site::Site,
+    /// What mounted it (§3.2): what its children mounting with it inherit.
+    cause: crate::profile::Cause,
 }
 
 /// What an instance holds over panics of its user code caught in turns
@@ -712,6 +716,8 @@ impl Instance {
             control: self.control.as_ref().map(|c| c.clone_box()),
             range: self.range.clone(),
             boxed: self.boxed.clone(),
+            site: self.site,
+            cause: self.cause,
         }
     }
 }
@@ -950,6 +956,7 @@ crate::engine::engine_local! {
 /// A bound closure ran (a style or text binding, at layout).
 pub(crate) fn count_binding() {
     BINDINGS.set(BINDINGS.get().saturating_add(1));
+    crate::profile::wire::binding();
 }
 
 /// How many bound closures ran since the last call.
@@ -1255,7 +1262,7 @@ impl Root {
     /// its window closes ([`Self::close`]).
     pub(crate) fn of_pipeline<E: IntoElement>(body: impl FnOnce() -> E + Clone + 'static) -> Self {
         let root = once::component(body).named("app").app_body().into_element();
-        let id = create(None, Scope::detached(), "root slot", false);
+        let id = new_root_slot();
         install(id, root.clone());
         let key = crate::engine::allocate(
             &ROOTS,
@@ -1335,7 +1342,7 @@ impl Root {
             if state.down.is_now() {
                 return Element::Empty;
             }
-            let id = create(None, Scope::detached(), "root slot", false);
+            let id = new_root_slot();
             install(id, self.element.clone());
             self.life.write(|s| {
                 s.poisoned = false;
@@ -1645,9 +1652,57 @@ pub(crate) fn post_summary() -> usize {
     POST.with(|p| p.borrow().len())
 }
 
-/// Make an instance (its setup runs in [`mount_child`]).
-fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracked: bool) -> Id {
+/// The site and cause of an instance `name` mounting under `parent`
+/// (ADR-0051 §3.1, §3.2): its path interned under its parent's, and the
+/// cause of what runs now, else its parent's when that mounted it (rows a
+/// scroll mounts, and their children, are the scroll's), else its own
+/// mount, a root cause of the frame. The root slot has the root site.
+fn mount_site(parent: Option<Id>, name: &'static str) -> (crate::profile::site::Site, crate::profile::Cause) {
+    use crate::profile::Cause;
+    let Some(parent) = parent else {
+        return (crate::profile::site::Site::ROOT, crate::profile::wire::now().1);
+    };
+    let (parent_site, parent_cause) = with_tree(|t| t.get(parent).map(|p| (p.site, p.cause))).unwrap_or_default();
+    let site = crate::profile::wire::intern_site(parent_site, name);
+    let now = crate::profile::wire::now().1;
+    let cause = if now != Cause::UNKNOWN {
+        now
+    } else if parent_cause != Cause::UNKNOWN {
+        parent_cause
+    } else {
+        crate::profile::wire::caused(crate::profile::CauseKind::Mount);
+        Cause::mount(site)
+    };
+    (site, cause)
+}
+
+/// A root's slot: an instance at the root site.
+fn new_root_slot() -> Id {
+    create(
+        None,
+        Scope::detached(),
+        "root slot",
+        false,
+        mount_site(None, "root slot"),
+    )
+}
+
+/// The site and cause instance `id` was made with ([`mount_site`]).
+fn site_of(id: Id) -> (crate::profile::site::Site, crate::profile::Cause) {
+    with_tree(|t| t.get(id).map(|i| (i.site, i.cause))).unwrap_or_default()
+}
+
+/// Make an instance at `at`, its site and cause ([`mount_site`]; its
+/// setup runs in [`mount_child`]).
+fn create(
+    placement: Option<(Id, u64)>,
+    scope: Scope,
+    name: &'static str,
+    tracked: bool,
+    at: (crate::profile::site::Site, crate::profile::Cause),
+) -> Id {
     let parent = placement.map(|(parent, _)| parent);
+    let (site, cause) = at;
     let (depth, context, namespace) = with_tree(|t| {
         placement
             .and_then(|(parent, step)| Some((t.get(parent)?, step)))
@@ -1689,11 +1744,15 @@ fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracke
             control: None,
             range: None,
             boxed: None,
+            site,
+            cause,
         })
     });
     if !tracked {
         return id;
     }
+    // Its render node runs at its site.
+    let _at = crate::profile::wire::enter(site, cause);
     let node = scope.run(|| {
         RenderNode::new(move || {
             MARKED.with(|m| m.borrow_mut().push(id));
@@ -1710,11 +1769,14 @@ fn create(placement: Option<(Id, u64)>, scope: Scope, name: &'static str, tracke
 /// Mount a child from `mount` under `parent`, at `slot` among its children.
 fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc<ComponentElement>) -> Id {
     let name = c.name;
+    let (site, cause) = mount_site(Some(parent), name);
+    // Its scope's node, as all its setup makes, is stamped with its site.
+    let _here = crate::profile::wire::enter(site, cause);
     let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
     let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
     // Setup runs as the instance, so `provide`, hooks and context find it;
     // it is pushed before it exists and filled in after.
-    let id = create(Some((parent, slot.path)), scope, name, false);
+    let id = create(Some((parent, slot.path)), scope, name, false, (site, cause));
     let modifier = output_modifier(parent, c);
     // Register the child before invoking its body so teardown reaches even
     // a partially mounted instance.
@@ -1728,7 +1790,10 @@ fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc
     });
     with_tree(|t| t.current.push(id));
     let guard = PopCurrent;
+    // Its setup is an op at its site (ADR-0051 §3.3), for what mounted it.
+    let op = crate::profile::wire::run(site, cause, crate::profile::Phase::Build, crate::profile::Op::Setup);
     let raw = crate::reactive::body(scope, name, body);
+    drop(op);
     install(id, raw);
     drop(guard);
     count(|s| s.setups = s.setups.saturating_add(1));
@@ -1810,6 +1875,7 @@ fn unmount_by(id: Id, end: fn(Scope)) {
         all.run(|| end(inst.scope));
     }
     count(|s| s.unmounts = s.unmounts.saturating_add(1));
+    crate::profile::wire::count(inst.site, crate::profile::Phase::Build, crate::profile::Op::Unmount, 1);
     all.finish();
 }
 
@@ -2384,9 +2450,12 @@ fn expand_control(
     let child = match before.get(&slot) {
         Some(&child) => child,
         None => {
+            let at = mount_site(Some(parent), c.name);
+            // Its scope's node, as all it makes, is stamped with its site.
+            let _here = crate::profile::wire::enter(at.0, at.1);
             let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
             let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
-            let child = create(Some((parent, slot.path)), scope, c.name, true);
+            let child = create(Some((parent, slot.path)), scope, c.name, true, at);
             // D037: what its rows make is controlled (their effects wait
             // while its commit is pending), and a write to its source
             // means a commit is pending.

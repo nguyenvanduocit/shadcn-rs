@@ -1,4 +1,7 @@
 #[non_exhaustive] pub enum gui::observe::InputKind
+#[non_exhaustive] pub enum gui::profile::NameDelta
+#[non_exhaustive] pub enum gui::profile::PageLabel
+#[non_exhaustive] pub enum gui::profile::SignalName
 #[non_exhaustive] pub enum gui::scene::Item
 #[non_exhaustive] pub struct gui::Animation
 #[non_exhaustive] pub struct gui::Announce
@@ -330,6 +333,7 @@ impl !core::marker::Sync for gui::motion::Motion
 impl !core::marker::Sync for gui::motion::MotionStyle
 impl !core::marker::Sync for gui::motion::StageReport
 impl !core::marker::Sync for gui::paint::Painter
+impl !core::marker::Sync for gui::profile::Feed
 impl !core::marker::Sync for gui::scroll::ScrollHandle
 impl !core::marker::Sync for gui::scroll::ScrollHandle
 impl !core::marker::Sync for gui::scroll::ScrollLayout
@@ -798,6 +802,12 @@ impl core::clone::Clone for gui::priority::Applied
 impl core::clone::Clone for gui::priority::ThreadType
 impl core::clone::Clone for gui::process::CpuMeter
 impl core::clone::Clone for gui::process::Usage
+impl core::clone::Clone for gui::profile::Frame
+impl core::clone::Clone for gui::profile::NameDelta
+impl core::clone::Clone for gui::profile::PageLabel
+impl core::clone::Clone for gui::profile::SignalName
+impl core::clone::Clone for gui::profile::Sink
+impl core::clone::Clone for gui::profile::WindowProfile
 impl core::clone::Clone for gui::reactive::Change
 impl core::clone::Clone for gui::reactive::Changes
 impl core::clone::Clone for gui::reactive::Graph
@@ -1187,6 +1197,9 @@ impl core::clone::TrivialClone for gui::placement::Placement
 impl core::clone::TrivialClone for gui::priority::ThreadType
 impl core::clone::TrivialClone for gui::process::CpuMeter
 impl core::clone::TrivialClone for gui::process::Usage
+impl core::clone::TrivialClone for gui::profile::NameDelta
+impl core::clone::TrivialClone for gui::profile::PageLabel
+impl core::clone::TrivialClone for gui::profile::SignalName
 impl core::clone::TrivialClone for gui::reactive::Change
 impl core::clone::TrivialClone for gui::reactive::Graph
 impl core::clone::TrivialClone for gui::reactive::Phase
@@ -1508,6 +1521,11 @@ impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::priority::Applied
 impl core::cmp::Eq for gui::priority::ThreadType
 impl core::cmp::Eq for gui::process::Usage
+impl core::cmp::Eq for gui::profile::NameDelta
+impl core::cmp::Eq for gui::profile::PageLabel
+impl core::cmp::Eq for gui::profile::SignalName
+impl core::cmp::Eq for gui::profile::Sink
+impl core::cmp::Eq for gui::profile::WindowProfile
 impl core::cmp::Eq for gui::reactive::Change
 impl core::cmp::Eq for gui::reactive::Changes
 impl core::cmp::Eq for gui::reactive::Graph
@@ -1896,6 +1914,12 @@ impl core::cmp::PartialEq for gui::placement::Placement
 impl core::cmp::PartialEq for gui::priority::Applied
 impl core::cmp::PartialEq for gui::priority::ThreadType
 impl core::cmp::PartialEq for gui::process::Usage
+impl core::cmp::PartialEq for gui::profile::Frame
+impl core::cmp::PartialEq for gui::profile::NameDelta
+impl core::cmp::PartialEq for gui::profile::PageLabel
+impl core::cmp::PartialEq for gui::profile::SignalName
+impl core::cmp::PartialEq for gui::profile::Sink
+impl core::cmp::PartialEq for gui::profile::WindowProfile
 impl core::cmp::PartialEq for gui::reactive::Change
 impl core::cmp::PartialEq for gui::reactive::Changes
 impl core::cmp::PartialEq for gui::reactive::Graph
@@ -2230,6 +2254,8 @@ impl core::default::Default for gui::paint::Painter
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::process::CpuMeter
+impl core::default::Default for gui::profile::Frame
+impl core::default::Default for gui::profile::WindowProfile
 impl core::default::Default for gui::reactive::Graph
 impl core::default::Default for gui::reactive::Phase
 impl core::default::Default for gui::reactive::ReactiveTrace
@@ -2669,6 +2695,13 @@ impl core::fmt::Debug for gui::priority::Applied
 impl core::fmt::Debug for gui::priority::ThreadType
 impl core::fmt::Debug for gui::process::CpuMeter
 impl core::fmt::Debug for gui::process::Usage
+impl core::fmt::Debug for gui::profile::Feed
+impl core::fmt::Debug for gui::profile::Frame
+impl core::fmt::Debug for gui::profile::NameDelta
+impl core::fmt::Debug for gui::profile::PageLabel
+impl core::fmt::Debug for gui::profile::SignalName
+impl core::fmt::Debug for gui::profile::Sink
+impl core::fmt::Debug for gui::profile::WindowProfile
 impl core::fmt::Debug for gui::reactive::Change
 impl core::fmt::Debug for gui::reactive::Changes
 impl core::fmt::Debug for gui::reactive::Graph
@@ -3182,6 +3215,9 @@ impl core::marker::Copy for gui::placement::Placement
 impl core::marker::Copy for gui::priority::ThreadType
 impl core::marker::Copy for gui::process::CpuMeter
 impl core::marker::Copy for gui::process::Usage
+impl core::marker::Copy for gui::profile::NameDelta
+impl core::marker::Copy for gui::profile::PageLabel
+impl core::marker::Copy for gui::profile::SignalName
 impl core::marker::Copy for gui::reactive::Change
 impl core::marker::Copy for gui::reactive::Graph
 impl core::marker::Copy for gui::reactive::Phase
@@ -3695,6 +3731,13 @@ impl core::marker::Freeze for gui::priority::Applied
 impl core::marker::Freeze for gui::priority::ThreadType
 impl core::marker::Freeze for gui::process::CpuMeter
 impl core::marker::Freeze for gui::process::Usage
+impl core::marker::Freeze for gui::profile::Feed
+impl core::marker::Freeze for gui::profile::Frame
+impl core::marker::Freeze for gui::profile::NameDelta
+impl core::marker::Freeze for gui::profile::PageLabel
+impl core::marker::Freeze for gui::profile::SignalName
+impl core::marker::Freeze for gui::profile::Sink
+impl core::marker::Freeze for gui::profile::WindowProfile
 impl core::marker::Freeze for gui::reactive::Change
 impl core::marker::Freeze for gui::reactive::Changes
 impl core::marker::Freeze for gui::reactive::Graph
@@ -4194,6 +4237,13 @@ impl core::marker::Send for gui::priority::Applied
 impl core::marker::Send for gui::priority::ThreadType
 impl core::marker::Send for gui::process::CpuMeter
 impl core::marker::Send for gui::process::Usage
+impl core::marker::Send for gui::profile::Feed
+impl core::marker::Send for gui::profile::Frame
+impl core::marker::Send for gui::profile::NameDelta
+impl core::marker::Send for gui::profile::PageLabel
+impl core::marker::Send for gui::profile::SignalName
+impl core::marker::Send for gui::profile::Sink
+impl core::marker::Send for gui::profile::WindowProfile
 impl core::marker::Send for gui::reactive::Change
 impl core::marker::Send for gui::reactive::Changes
 impl core::marker::Send for gui::reactive::Graph
@@ -4640,6 +4690,11 @@ impl core::marker::StructuralPartialEq for gui::placement::Placement
 impl core::marker::StructuralPartialEq for gui::priority::Applied
 impl core::marker::StructuralPartialEq for gui::priority::ThreadType
 impl core::marker::StructuralPartialEq for gui::process::Usage
+impl core::marker::StructuralPartialEq for gui::profile::Frame
+impl core::marker::StructuralPartialEq for gui::profile::NameDelta
+impl core::marker::StructuralPartialEq for gui::profile::PageLabel
+impl core::marker::StructuralPartialEq for gui::profile::SignalName
+impl core::marker::StructuralPartialEq for gui::profile::WindowProfile
 impl core::marker::StructuralPartialEq for gui::reactive::Change
 impl core::marker::StructuralPartialEq for gui::reactive::Changes
 impl core::marker::StructuralPartialEq for gui::reactive::Graph
@@ -5128,6 +5183,12 @@ impl core::marker::Sync for gui::priority::Applied
 impl core::marker::Sync for gui::priority::ThreadType
 impl core::marker::Sync for gui::process::CpuMeter
 impl core::marker::Sync for gui::process::Usage
+impl core::marker::Sync for gui::profile::Frame
+impl core::marker::Sync for gui::profile::NameDelta
+impl core::marker::Sync for gui::profile::PageLabel
+impl core::marker::Sync for gui::profile::SignalName
+impl core::marker::Sync for gui::profile::Sink
+impl core::marker::Sync for gui::profile::WindowProfile
 impl core::marker::Sync for gui::reactive::Change
 impl core::marker::Sync for gui::reactive::Changes
 impl core::marker::Sync for gui::reactive::Graph
@@ -5687,6 +5748,13 @@ impl core::marker::Unpin for gui::priority::Applied
 impl core::marker::Unpin for gui::priority::ThreadType
 impl core::marker::Unpin for gui::process::CpuMeter
 impl core::marker::Unpin for gui::process::Usage
+impl core::marker::Unpin for gui::profile::Feed
+impl core::marker::Unpin for gui::profile::Frame
+impl core::marker::Unpin for gui::profile::NameDelta
+impl core::marker::Unpin for gui::profile::PageLabel
+impl core::marker::Unpin for gui::profile::SignalName
+impl core::marker::Unpin for gui::profile::Sink
+impl core::marker::Unpin for gui::profile::WindowProfile
 impl core::marker::Unpin for gui::reactive::Change
 impl core::marker::Unpin for gui::reactive::Changes
 impl core::marker::Unpin for gui::reactive::Graph
@@ -6256,6 +6324,13 @@ impl core::marker::UnsafeUnpin for gui::priority::Applied
 impl core::marker::UnsafeUnpin for gui::priority::ThreadType
 impl core::marker::UnsafeUnpin for gui::process::CpuMeter
 impl core::marker::UnsafeUnpin for gui::process::Usage
+impl core::marker::UnsafeUnpin for gui::profile::Feed
+impl core::marker::UnsafeUnpin for gui::profile::Frame
+impl core::marker::UnsafeUnpin for gui::profile::NameDelta
+impl core::marker::UnsafeUnpin for gui::profile::PageLabel
+impl core::marker::UnsafeUnpin for gui::profile::SignalName
+impl core::marker::UnsafeUnpin for gui::profile::Sink
+impl core::marker::UnsafeUnpin for gui::profile::WindowProfile
 impl core::marker::UnsafeUnpin for gui::reactive::Change
 impl core::marker::UnsafeUnpin for gui::reactive::Changes
 impl core::marker::UnsafeUnpin for gui::reactive::Graph
@@ -6777,6 +6852,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::Applied
 impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::Usage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Feed
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Frame
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::NameDelta
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageLabel
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::SignalName
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Sink
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::WindowProfile
 impl core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Change
 impl core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Changes
 impl core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Graph
@@ -7285,6 +7367,13 @@ impl core::panic::unwind_safe::UnwindSafe for gui::priority::Applied
 impl core::panic::unwind_safe::UnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::UnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::UnwindSafe for gui::process::Usage
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::Feed
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::Frame
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::NameDelta
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageLabel
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::SignalName
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::Sink
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::WindowProfile
 impl core::panic::unwind_safe::UnwindSafe for gui::reactive::Change
 impl core::panic::unwind_safe::UnwindSafe for gui::reactive::Changes
 impl core::panic::unwind_safe::UnwindSafe for gui::reactive::Graph
@@ -7885,6 +7974,10 @@ impl gui::port::Cancel
 impl gui::port::Task
 impl gui::port::Task
 impl gui::process::CpuMeter
+impl gui::profile::Feed
+impl gui::profile::Frame
+impl gui::profile::Sink
+impl gui::profile::WindowProfile
 impl gui::scene::GpuPasses
 impl gui::scene::Item
 impl gui::scroll::ScrollHandle
@@ -10449,6 +10542,8 @@ pub fn gui::app::RunOptions::on_frame(self, core::option::Option<gui::app::Frame
 pub fn gui::app::RunOptions::on_frame(self, core::option::Option<gui::app::FrameObserver>) -> Self
 pub fn gui::app::RunOptions::on_input(self, core::option::Option<gui::observe::InputObserver>) -> Self
 pub fn gui::app::RunOptions::on_input(self, core::option::Option<gui::observe::InputObserver>) -> Self
+pub fn gui::app::RunOptions::profile(self, core::option::Option<gui::profile::Sink>) -> Self
+pub fn gui::app::RunOptions::profile(self, core::option::Option<gui::profile::Sink>) -> Self
 pub fn gui::app::Scenario::act(&mut self, impl core::convert::Into<alloc::string::String>, impl core::ops::function::FnOnce())
 pub fn gui::app::Scenario::act(&mut self, impl core::convert::Into<alloc::string::String>, impl core::ops::function::FnOnce())
 pub fn gui::app::Scenario::at(&mut self, impl gui::clock::Moment)
@@ -15025,6 +15120,56 @@ pub fn gui::process::Usage::clone(&self) -> gui::process::Usage
 pub fn gui::process::Usage::eq(&self, &gui::process::Usage) -> bool
 pub fn gui::process::Usage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::process::usage() -> gui::process::Usage
+pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8])) -> usize
+pub fn gui::profile::Feed::dropped(&self) -> u64
+pub fn gui::profile::Feed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Feed::is_closed(&self) -> bool
+pub fn gui::profile::Feed::names(&mut self, impl core::ops::function::FnMut(gui::profile::NameDelta)) -> usize
+pub fn gui::profile::Feed::pending(&self) -> usize
+pub fn gui::profile::Feed::wait(&self) -> bool
+pub fn gui::profile::Feed::wakes(&self) -> u64
+pub fn gui::profile::Frame::cause_bits(&self) -> u16
+pub fn gui::profile::Frame::clone(&self) -> gui::profile::Frame
+pub fn gui::profile::Frame::default() -> gui::profile::Frame
+pub fn gui::profile::Frame::encode(&self) -> [u8; 384]
+pub fn gui::profile::Frame::entries(&self) -> usize
+pub fn gui::profile::Frame::eq(&self, &gui::profile::Frame) -> bool
+pub fn gui::profile::Frame::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Frame::ops(&self) -> u64
+pub fn gui::profile::Frame::tally_touches(&self) -> u64
+pub fn gui::profile::Frame::timed_ops(&self) -> u64
+pub fn gui::profile::Frame::writes(&self) -> u64
+pub fn gui::profile::NameDelta::assert_fields_are_eq(&self)
+pub fn gui::profile::NameDelta::clone(&self) -> gui::profile::NameDelta
+pub fn gui::profile::NameDelta::eq(&self, &gui::profile::NameDelta) -> bool
+pub fn gui::profile::NameDelta::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::PageLabel::assert_fields_are_eq(&self)
+pub fn gui::profile::PageLabel::clone(&self) -> gui::profile::PageLabel
+pub fn gui::profile::PageLabel::eq(&self, &gui::profile::PageLabel) -> bool
+pub fn gui::profile::PageLabel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::SignalName::assert_fields_are_eq(&self)
+pub fn gui::profile::SignalName::clone(&self) -> gui::profile::SignalName
+pub fn gui::profile::SignalName::eq(&self, &gui::profile::SignalName) -> bool
+pub fn gui::profile::SignalName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::Sink::attach(self)
+pub fn gui::profile::Sink::clone(&self) -> gui::profile::Sink
+pub fn gui::profile::Sink::eq(&self, &Self) -> bool
+pub fn gui::profile::Sink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::WindowProfile::add(&mut self, &[u8]) -> bool
+pub fn gui::profile::WindowProfile::assert_fields_are_eq(&self)
+pub fn gui::profile::WindowProfile::clear(&mut self)
+pub fn gui::profile::WindowProfile::clone(&self) -> gui::profile::WindowProfile
+pub fn gui::profile::WindowProfile::default() -> gui::profile::WindowProfile
+pub fn gui::profile::WindowProfile::encode(&self, usize, &mut alloc::vec::Vec<u8>) -> core::option::Option<usize>
+pub fn gui::profile::WindowProfile::eq(&self, &gui::profile::WindowProfile) -> bool
+pub fn gui::profile::WindowProfile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::WindowProfile::folded(&self) -> u64
+pub fn gui::profile::WindowProfile::new() -> Self
+pub fn gui::profile::WindowProfile::stacks(&self) -> usize
+pub fn gui::profile::enable(bool)
+pub fn gui::profile::page(&'static str)
+pub fn gui::profile::page_clear()
+pub fn gui::profile::pool() -> (gui::profile::Sink, gui::profile::Feed)
 pub fn gui::provide<T: 'static>(T)
 pub fn gui::random::below(u64) -> u64
 pub fn gui::random::next_u64() -> u64
@@ -17577,6 +17722,7 @@ pub gui::RunOptions::debug: gui::app::DebugTools
 pub gui::RunOptions::field: core::option::Option<gui::field::FieldConfig>
 pub gui::RunOptions::on_frame: core::option::Option<gui::app::FrameObserver>
 pub gui::RunOptions::on_input: core::option::Option<gui::observe::InputObserver>
+pub gui::RunOptions::profile: core::option::Option<gui::profile::Sink>
 pub gui::RunOptions::reduced_motion: bool
 pub gui::ScenarioError::Gpu(alloc::string::String)
 pub gui::ScenarioError::Io(core::io::error::Error)
@@ -17790,6 +17936,7 @@ pub gui::app::RunOptions::debug: gui::app::DebugTools
 pub gui::app::RunOptions::field: core::option::Option<gui::field::FieldConfig>
 pub gui::app::RunOptions::on_frame: core::option::Option<gui::app::FrameObserver>
 pub gui::app::RunOptions::on_input: core::option::Option<gui::observe::InputObserver>
+pub gui::app::RunOptions::profile: core::option::Option<gui::profile::Sink>
 pub gui::app::RunOptions::reduced_motion: bool
 pub gui::app::ScenarioError::Gpu(alloc::string::String)
 pub gui::app::ScenarioError::Io(core::io::error::Error)
@@ -18392,6 +18539,7 @@ pub gui::inspect::FrameReport::number: u64
 pub gui::inspect::FrameReport::paint: gui::inspect::PaintStats
 pub gui::inspect::FrameReport::painted: alloc::vec::Vec<gui::inspect::Repaint>
 pub gui::inspect::FrameReport::reactive: gui::reactive::ReactiveTrace
+pub gui::inspect::FrameReport::record: gui::profile::Frame
 pub gui::inspect::FrameReport::setups: alloc::vec::Vec<&'static str>
 pub gui::inspect::FrameReport::shaped: u64
 pub gui::inspect::FrameReport::timings: gui::inspect::Timings
@@ -18915,6 +19063,20 @@ pub gui::priority::ThreadType::Render
 pub gui::priority::ThreadType::Ui
 pub gui::process::Usage::cpu: core::option::Option<core::time::Duration>
 pub gui::process::Usage::resident: core::option::Option<u64>
+pub gui::profile::NameDelta::Page
+pub gui::profile::NameDelta::Page::id: u16
+pub gui::profile::NameDelta::Page::name: gui::profile::PageLabel
+pub gui::profile::NameDelta::Signal
+pub gui::profile::NameDelta::Signal::id: u32
+pub gui::profile::NameDelta::Signal::name: gui::profile::SignalName
+pub gui::profile::NameDelta::Site
+pub gui::profile::NameDelta::Site::id: u32
+pub gui::profile::NameDelta::Site::name: &'static str
+pub gui::profile::NameDelta::Site::parent: u32
+pub gui::profile::PageLabel::Named(&'static str)
+pub gui::profile::PageLabel::Site(u32)
+pub gui::profile::SignalName::At(&'static core::panic::location::Location<'static>)
+pub gui::profile::SignalName::Label(&'static str)
 pub gui::reactive::Change::Move
 pub gui::reactive::Change::Move::from: usize
 pub gui::reactive::Change::Move::len: usize
@@ -19655,6 +19817,7 @@ pub mod gui::port
 pub mod gui::prelude
 pub mod gui::priority
 pub mod gui::process
+pub mod gui::profile
 pub mod gui::random
 pub mod gui::reactive
 pub mod gui::scene
@@ -19921,6 +20084,10 @@ pub struct gui::prelude::Properties(_)
 pub struct gui::prelude::Sticky
 pub struct gui::prelude::Stop
 pub struct gui::process::CpuMeter
+pub struct gui::profile::Feed
+pub struct gui::profile::Frame
+pub struct gui::profile::Sink(_)
+pub struct gui::profile::WindowProfile(_)
 pub struct gui::reactive::Collection<T: core::clone::Clone + 'static>
 pub struct gui::reactive::Computed<T>
 pub struct gui::reactive::Effect
@@ -20165,6 +20332,9 @@ shape enum gui::motion::Slide exhaustive
 shape enum gui::motion::Stage exhaustive
 shape enum gui::observe::InputKind non_exhaustive
 shape enum gui::priority::ThreadType exhaustive
+shape enum gui::profile::NameDelta non_exhaustive
+shape enum gui::profile::PageLabel non_exhaustive
+shape enum gui::profile::SignalName non_exhaustive
 shape enum gui::reactive::Change exhaustive
 shape enum gui::reactive::Changes exhaustive
 shape enum gui::reactive::Phase exhaustive
@@ -20450,6 +20620,10 @@ shape struct gui::port::Task opaque private_fields
 shape struct gui::priority::Applied non_exhaustive
 shape struct gui::process::CpuMeter opaque private_fields
 shape struct gui::process::Usage non_exhaustive
+shape struct gui::profile::Feed opaque private_fields
+shape struct gui::profile::Frame opaque private_fields
+shape struct gui::profile::Sink opaque private_fields
+shape struct gui::profile::WindowProfile opaque private_fields
 shape struct gui::reactive::Graph non_exhaustive
 shape struct gui::reactive::LateWrite non_exhaustive
 shape struct gui::reactive::ReactiveTrace non_exhaustive
@@ -20911,6 +21085,13 @@ shape variant gui::observe::InputKind::Text exhaustive plain
 shape variant gui::priority::ThreadType::Platform exhaustive plain
 shape variant gui::priority::ThreadType::Render exhaustive plain
 shape variant gui::priority::ThreadType::Ui exhaustive plain
+shape variant gui::profile::NameDelta::Page exhaustive struct id:public name:public
+shape variant gui::profile::NameDelta::Signal exhaustive struct id:public name:public
+shape variant gui::profile::NameDelta::Site exhaustive struct id:public parent:public name:public
+shape variant gui::profile::PageLabel::Named exhaustive tuple 0:public
+shape variant gui::profile::PageLabel::Site exhaustive tuple 0:public
+shape variant gui::profile::SignalName::At exhaustive tuple 0:public
+shape variant gui::profile::SignalName::Label exhaustive tuple 0:public
 shape variant gui::reactive::Change::Move exhaustive struct from:public len:public to:public
 shape variant gui::reactive::Change::Reset exhaustive plain
 shape variant gui::reactive::Change::Splice exhaustive struct at:public removed:public inserted:public

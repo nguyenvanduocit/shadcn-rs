@@ -53,7 +53,8 @@ pub(crate) fn log_instance_drop(id: impl FnOnce() -> Box<dyn FnOnce()>, slot: us
 
 #[cfg(debug_assertions)]
 pub(crate) fn live_instance_slot() -> usize {
-    create(None, Scope::detached(), "drain-order fixture", false).slot
+    let at = mount_site(None, "drain-order fixture");
+    create(None, Scope::detached(), "drain-order fixture", false, at).slot
 }
 
 /// A root owned by a scope of the test's own ([`Root::new`] needs an

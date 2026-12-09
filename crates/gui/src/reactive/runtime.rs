@@ -130,6 +130,15 @@ impl OwnerId {
     pub(crate) fn node(self) -> Option<NodeId> {
         (self.arena == crate::engine::arena()).then(|| NodeId::new(self.index, self.generation))
     }
+
+    /// The site its node was made at, while it lives (a timer's cause,
+    /// ADR-0051 §3.2); the root once it is gone.
+    #[expect(dead_code, reason = "issue 844: clock::run_timer names a timer by its owner's site")]
+    pub(crate) fn site(self) -> crate::profile::site::Site {
+        live_owner(Some(self))
+            .and_then(|o| try_with(|rt| rt.live(o).map(|n| n.site)).flatten())
+            .unwrap_or_default()
+    }
 }
 
 impl NodeId {
@@ -210,6 +219,11 @@ pub(crate) struct Node {
     pub(crate) owned: Vec<NodeId>,
     pub(crate) created_at: &'static Location<'static>,
     pub(crate) label: Option<&'static str>,
+    /// Where it was made (ADR-0051 §3.1): the site its runs are charged to.
+    site: crate::profile::site::Site,
+    /// A signal's own cause (`Signal(its name)`, §3.2); a reader's, the
+    /// cause of the first mark since it last ran (first mark wins).
+    cause: crate::profile::Cause,
     flush_epoch: u32,
     flush_runs: u32,
     /// The frame ([`Runtime::frame`]) its last tracked read was in, and the
@@ -242,6 +256,8 @@ impl Node {
             owned: Vec::new(),
             created_at,
             label: None,
+            site: crate::profile::site::Site::ROOT,
+            cause: crate::profile::Cause::UNKNOWN,
             flush_epoch: 0,
             flush_runs: 0,
             read_frame: 0,
@@ -284,6 +300,8 @@ impl Node {
             owned: self.owned.clone(),
             created_at: self.created_at,
             label: self.label,
+            site: self.site,
+            cause: self.cause,
             flush_epoch: self.flush_epoch,
             flush_runs: self.flush_runs,
             read_frame: self.read_frame,
@@ -500,6 +518,9 @@ pub(crate) struct Runtime {
     pub(crate) settle: Settle,
     pub(crate) counts: Counts,
     pub(crate) trace: Option<ReactiveTrace>,
+    /// The cause the write being propagated marks its readers with
+    /// (ADR-0051 §3.2); unknown outside a write's propagation.
+    mark: crate::profile::Cause,
     /// The frame running now and its phase (the late-write check). In the
     /// layout phase, `settles` says another pass follows a write that
     /// dirties what was read (the frame's layout loop): such a write is not late.
@@ -721,11 +742,15 @@ pub(crate) fn make_signal(
     label: Option<&'static str>,
 ) -> NodeId {
     let _allocating = crate::engine::Allocating::enter();
+    // Its name is interned as it is made (a mount), so a write interns
+    // nothing (ADR-0051 §3.2, D300).
+    let cause = crate::profile::wire::signal_cause(label, created_at);
     with(|rt| {
         let id = rt.alloc(Kind::Signal, flag::MUTABLE, created_at);
         if let Some(n) = rt.live_mut(id) {
             n.value = Some(value);
             n.label = label;
+            n.cause = cause;
         }
         rt.adopt(id);
         id
@@ -853,6 +878,9 @@ pub(crate) struct OwnerGuard {
     /// What runs under it is user code: a check opened in it is refused
     /// (ADR-0035 D4).
     _user: crate::engine::UserCode,
+    /// An instance's code reached while an input is routed, outside any
+    /// run: a handler's op (ADR-0051 §3.3), charged at the instance's site.
+    _handler: Option<crate::profile::wire::Within>,
 }
 
 /// Its steps are the engine's own scoping, which a Shared init may take
@@ -862,6 +890,12 @@ impl OwnerGuard {
     pub(crate) fn enter(owner: Option<NodeId>, set_owner: bool) -> Self {
         crate::engine::allocating(|| {
             with(|rt| Self {
+                _handler: match owner {
+                    Some(o) if set_owner && rt.run_depth == 0 => {
+                        rt.live(o).and_then(|n| crate::profile::wire::handler(n.site))
+                    }
+                    _ => None,
+                },
                 #[cfg(debug_assertions)]
                 // Changing allocation owner preserves synchronous body construction.
                 // Entering it from a subscriber keeps that subscriber's reads excluded.
@@ -993,7 +1027,9 @@ impl Runtime {
 
     /// A new node owned by the active owner.
     pub(crate) fn alloc(&mut self, kind: Kind, flags: u8, created_at: &'static Location<'static>) -> NodeId {
-        let node = Node::new(kind, flags, created_at);
+        let mut node = Node::new(kind, flags, created_at);
+        // Charged where it was made (ADR-0051 §3.1): the site running now.
+        node.site = crate::profile::wire::site();
         let id = self.alloc_slot(node);
         if let Some((run, _)) = self.rendering
             && let Some(n) = self.node_mut(id.index)
@@ -1700,12 +1736,17 @@ impl Runtime {
                     f |= flag::RECURSED;
                 }
                 self.set_flags(sub, f);
+                self.mark_cause(sub);
             } else if flags & (flag::RECURSED_CHECK | flag::RECURSED) == 0 {
                 flags = flag::NONE;
             } else if flags & flag::RECURSED_CHECK == 0 {
                 self.set_flags(sub, (flags & !flag::RECURSED) | flag::PENDING);
+                self.mark_cause(sub);
             } else if flags & (flag::DIRTY | flag::PENDING) == 0 && self.is_valid_link(link, sub) {
+                // A write the running node made to what it read: its next
+                // run is for that write's cause.
                 self.set_flags(sub, flags | flag::RECURSED | flag::PENDING);
+                self.mark_cause(sub);
                 flags &= flag::MUTABLE;
             } else {
                 flags = flag::NONE;
@@ -1744,6 +1785,31 @@ impl Runtime {
             break;
         }
         self.stack.truncate(base);
+    }
+
+    /// Mark `sub`, made pending, by the write's cause unless a mark since its
+    /// last run already named one (ADR-0051 §3.2, first mark wins). Only an
+    /// effect or a render runs as an op for it; a computed only passes it on.
+    #[inline]
+    fn mark_cause(&mut self, sub: usize) {
+        let mark = self.mark;
+        if let Some(n) = self.node_mut(sub)
+            && n.cause == crate::profile::Cause::UNKNOWN
+            && matches!(n.kind, Kind::Effect | Kind::Render)
+        {
+            n.cause = mark;
+        }
+    }
+
+    /// Effect or render `i`'s pending flag was retired without a run (a
+    /// clean check, a cycle's stop, a check that unwound): its mark goes
+    /// with it, as a mark lives exactly as long as the flag (class 37). The
+    /// next write that wakes it names the next run.
+    #[inline]
+    fn forget_mark(&mut self, i: usize) {
+        if let Some(n) = self.node_mut(i) {
+            n.cause = crate::profile::Cause::UNKNOWN;
+        }
     }
 
     pub(crate) fn shallow_propagate(&mut self, start: usize) {
@@ -2117,12 +2183,23 @@ impl Runtime {
         }
         self.set_flags(i, flag::MUTABLE | flag::DIRTY);
         let subs = self.node(i).map_or(NONE, |n| n.subs);
+        let mark = self.wrote_cause(i, subs != NONE);
         if subs != NONE {
             let inner = self.run_depth > 0;
+            self.mark = mark;
             self.propagate(subs, inner);
+            self.mark = crate::profile::Cause::UNKNOWN;
             return self.batch_depth == 0;
         }
         false
+    }
+
+    /// Signal `i` was written (ADR-0051 §3.2): counted for the frame, and
+    /// the cause its readers are marked with: the write's own, or what the
+    /// code that wrote it runs for, when that is caused.
+    fn wrote_cause(&self, i: usize, wakes: bool) -> crate::profile::Cause {
+        let own = self.node(i).map_or(crate::profile::Cause::UNKNOWN, |n| n.cause);
+        crate::profile::wire::wrote(own, wakes)
     }
 
     /// A forced write of signal `i` (`trigger`, `replace`, `update`): its
@@ -2140,9 +2217,12 @@ impl Runtime {
             self.set_flags(i, flag::MUTABLE | flag::DIRTY);
         }
         let subs = self.node(i).map_or(NONE, |n| n.subs);
+        let mark = self.wrote_cause(i, subs != NONE);
         if subs != NONE {
             let inner = self.run_depth > 0;
+            self.mark = mark;
             self.propagate(subs, inner);
+            self.mark = crate::profile::Cause::UNKNOWN;
             self.shallow_propagate(subs);
             return self.batch_depth == 0;
         }
@@ -2216,6 +2296,9 @@ struct RunGuard {
     recoveries_at: u32,
     /// The run is user code: a check opened in it is refused (ADR-0035 D4).
     _user: crate::engine::UserCode,
+    /// Its op (ADR-0051 §3.3): charged where and for what it ran once the
+    /// run, and what its end flushes, is done. Dropped after the guard.
+    _op: crate::profile::wire::Within,
 }
 
 impl Drop for RunGuard {
@@ -2302,6 +2385,7 @@ pub(crate) fn update_computed(i: usize) -> bool {
             failed_before: failed,
             recoveries_at: rt.recoveries,
             _user: crate::engine::UserCode::enter(),
+            _op: crate::profile::wire::Within::NONE,
         };
         rt.cycle = rt.cycle.wrapping_add(1);
         Some((update, guard, failed))
@@ -2374,9 +2458,12 @@ fn run_effect_body(i: usize) {
     let Some((run, guard)) = with(|rt| {
         let id = rt.id_of(i)?;
         let run = rt.node(i)?.run.clone()?;
+        let mut why = (crate::profile::site::Site::ROOT, crate::profile::Cause::UNKNOWN);
         if let Some(n) = rt.node_mut(i) {
             n.deps_tail = NONE;
             n.flags = flag::WATCHING | flag::RECURSED_CHECK | (n.flags & flag::HAS_CHILD);
+            // Its mark is spent by this run (a panic in it included).
+            why = (n.site, std::mem::take(&mut n.cause));
         }
         let guard = RunGuard {
             node: i,
@@ -2386,6 +2473,7 @@ fn run_effect_body(i: usize) {
             failed_before: false,
             recoveries_at: rt.recoveries,
             _user: crate::engine::UserCode::enter(),
+            _op: crate::profile::wire::run(why.0, why.1, crate::profile::Phase::Effects, crate::profile::Op::Effect),
         };
         rt.cycle = rt.cycle.wrapping_add(1);
         rt.run_depth = rt.run_depth.saturating_add(1);
@@ -2738,6 +2826,7 @@ fn run(i: usize) {
             if !rt.may_run(i) {
                 let f = rt.flags(i);
                 rt.set_flags(i, (f & !(flag::DIRTY | flag::PENDING)) | flag::WATCHING);
+                rt.forget_mark(i);
                 return false;
             }
             rt.before_rerun(i);
@@ -2758,6 +2847,7 @@ fn run(i: usize) {
             // it reads gave an equal value): the pending it made goes too
             // (GUI-SHOW-DEDUP).
             rt.unmark_pending(i);
+            rt.forget_mark(i);
         });
     }
 }
@@ -2829,6 +2919,7 @@ impl Drop for CheckGuard {
                     let f = rt.flags(self.start_sub);
                     if f != flag::NONE {
                         rt.set_flags(self.start_sub, flag::WATCHING | (f & flag::HAS_CHILD));
+                        rt.forget_mark(self.start_sub);
                     }
                 }
                 Some(Kind::Signal | Kind::Scope) | None => {}
@@ -3327,12 +3418,17 @@ pub(crate) fn track_render<R>(i: usize, f: impl FnOnce() -> R) -> R {
 #[inline]
 fn render_run(i: usize) -> RunGuard {
     with(|rt| {
+        let mut why = (crate::profile::site::Site::ROOT, crate::profile::Cause::UNKNOWN);
         if let Some(n) = rt.node_mut(i) {
             n.deps_tail = NONE;
             n.flags = flag::WATCHING | flag::RECURSED_CHECK;
+            why = (n.site, std::mem::take(&mut n.cause));
         }
         rt.cycle = rt.cycle.wrapping_add(1);
         rt.run_depth = rt.run_depth.saturating_add(1);
+        // A body in the render phase; the binding just counted in layout
+        // or paint; a frame's own tracker is no op (ADR-0051 §3.3).
+        let rendering = rt.phase == Phase::Render;
         RunGuard {
             node: i,
             prev_sub: std::mem::replace(&mut rt.active_sub, i),
@@ -3341,6 +3437,7 @@ fn render_run(i: usize) -> RunGuard {
             failed_before: false,
             recoveries_at: rt.recoveries,
             _user: crate::engine::UserCode::enter(),
+            _op: crate::profile::wire::tracked(why.0, why.1, rendering),
         }
     })
 }

@@ -1,37 +1,224 @@
 //! Field profile (ADR-0051): every op of engine work counted under where it
-//! ran (its [`Site`]), why it ran (its [`Cause`]: ADR-0051's "why"), its
-//! [`Phase`] and its outcome (`unchanged` is waste), with self time from
+//! ran (its `Site`), why it ran (its `Cause`: ADR-0051's "why"), its
+//! `Phase` and its outcome (`unchanged` is waste), with self time from
 //! spans on the ops that cost more than a clock read.
 //!
 //! The pieces, in the order a frame meets them:
 //!
-//! - [`site`] interns the static names that leave the process: a component
+//! - `site` interns the static names that leave the process: a component
 //!   path once per session (§3.1), a signal's label or creation `Location`
 //!   (§3.2), a page (§3.6). Ids are never reused.
-//! - [`span::Profiler`] holds the frame's [`tally::Tally`] (a fixed table
+//! - `span::Profiler` holds the frame's `tally::Tally` (a fixed table
 //!   keyed `(site, phase, op, why)`, §3.4) and the span stack. A
-//!   [`span::Span`] is a drop guard: no allocation, no lock, and a panic
+//!   `span::Span` is a drop guard: no allocation, no lock, and a panic
 //!   unwinds it like any guard.
-//! - [`record`] holds the fixed records of §4, little-endian with a version
+//! - `wire` is the UI thread's profile and the hooks the engine's counting
+//!   sites call (FIELD-WIRE): sites per instance, causes on writes and
+//!   marks, spans on setups, bodies, bindings, effects and handlers, and
+//!   the frame's record at its end, written into the pool.
+//! - `record` holds the fixed records of §4, little-endian with a version
 //!   byte, and the frame's attribution block (§4.2).
-//! - [`fold::Profile`] folds blocks into the window's profile off the UI
+//! - [`pool`] is the pool of 64 blocks of 8 KB a [`Sink`] fills on the UI
+//!   thread and a [`Feed`] drains off it (§4): no allocation, no lock, no
+//!   wait on the UI side; a frame with no free block is dropped and counted.
+//! - [`WindowProfile`] folds blocks into the window's profile off the UI
 //!   thread (§6) and encodes it within a byte share, folding the stacks with
 //!   the least self time first and counting the folds.
-//! - [`detect`] holds the detector rules (§3.7) over a fixed 8-record
+//! - `detect` holds the detector rules (§3.7) over a fixed 8-record
 //!   history; FIELD-DETECT wires them at frame end.
 //!
 //! Nothing here sends (§2.4): gui-telemetry reads the records and the
 //! interners' deltas. The type is `Cause`, not `Why`: `Why` names the old
 //! render path's type, which the scoreboard counts as legacy.
 
+// FIELD-WIRE wires the UI thread's part of these (wire.rs); the detectors,
+// the present record and the off-thread decoders are FIELD-DETECT's,
+// FIELD-PRESENT's and gui-telemetry's to call.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "FIELD-DETECT wires the detectors at frame end")
+)]
 pub(crate) mod detect;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "decoding a profile is the consumer's (FIELD-SEND-A)")
+)]
 pub(crate) mod fold;
+mod pool;
+#[cfg_attr(not(test), expect(dead_code, reason = "the present record is FIELD-PRESENT's"))]
 pub(crate) mod record;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "names are read back off the UI thread (FIELD-SEND-A)")
+)]
 pub(crate) mod site;
+#[cfg_attr(not(test), expect(dead_code, reason = "a scoped span and outcomes are FIELD-ATTR's"))]
 pub(crate) mod span;
 pub(crate) mod tally;
+pub(crate) mod wire;
 
+pub use pool::{Feed, NameDelta, PageLabel, SignalName, Sink, pool};
 use site::{NameId, Site};
+
+/// Name the page every frame record carries from now on (ADR-0051 §3.6),
+/// until [`page_clear`]: it overrides the automatic page (the outermost
+/// tabs or sidebar). The name leaves the process: a static name, never
+/// user content.
+pub fn page(name: &'static str) {
+    wire::set_page(Some(name));
+}
+
+/// Stop naming the page ([`page`]).
+pub fn page_clear() {
+    wire::set_page(None);
+}
+
+/// Switch this thread's profile on or off (on by default): off, no op is
+/// counted or timed and no record is written, D300's "telemetry off".
+/// Set it before the window mounts: what mounts while it is off has no
+/// site.
+pub fn enable(on: bool) {
+    wire::set_on(on);
+}
+
+/// One frame's record and attribution (ADR-0051 §3.5), in
+/// [`crate::inspect::FrameReport::record`]: what the frame did, by where,
+/// why and which op, with the counts D300 judges.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frame {
+    pub(crate) record: record::FrameRecord,
+    pub(crate) entries: Vec<tally::Entry>,
+    pub(crate) timed: u64,
+    pub(crate) touches: u64,
+    pub(crate) folded: u32,
+}
+
+impl Frame {
+    /// One bit per kind of cause that started work this frame (§3.2:
+    /// `1 << code`, Unknown 0, Signal 1, Input 2, Scroll 3, Resize 4,
+    /// Animation 5, Mail 6, Timer 7, Mount 8, Theme 9, Engine 10).
+    #[must_use]
+    pub fn cause_bits(&self) -> u16 {
+        self.record.cause_bits
+    }
+
+    /// Timed ops this frame (span pairs: what D300's added time counts).
+    #[must_use]
+    pub fn timed_ops(&self) -> u64 {
+        self.timed
+    }
+
+    /// Tally touches this frame (keys found or made, entries charged).
+    #[must_use]
+    pub fn tally_touches(&self) -> u64 {
+        self.touches
+    }
+
+    /// Ops charged this frame, timed or counted.
+    #[must_use]
+    pub fn ops(&self) -> u64 {
+        self.entries.iter().map(|e| u64::from(e.count)).sum()
+    }
+
+    /// Attribution entries this frame (distinct `(site, cause, phase, op)`).
+    #[must_use]
+    pub fn entries(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Signal writes this frame.
+    #[must_use]
+    pub fn writes(&self) -> u64 {
+        u64::from(self.record.count(record::Count::Writes))
+    }
+
+    /// The record as it travels (ADR-0051 §4.1, 384 bytes little-endian).
+    #[must_use]
+    pub fn encode(&self) -> [u8; record::FRAME_RECORD_BYTES] {
+        let mut out = [0u8; record::FRAME_RECORD_BYTES];
+        self.record.encode(&mut out);
+        out
+    }
+}
+
+/// A window's profile (ADR-0051 §6), folded off the UI thread from the
+/// blocks a [`Feed`] drains: stacks keyed `(page, cause, phase, site, op)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowProfile(fold::Profile);
+
+impl WindowProfile {
+    /// An empty profile.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fold one block ([`Feed::drain`]) in; `false` when it does not read
+    /// as a record and an attribution block.
+    pub fn add(&mut self, block: &[u8]) -> bool {
+        let Ok(rec) = record::FrameRecord::decode(block) else {
+            return false;
+        };
+        let Some(rest) = block.get(record::FRAME_RECORD_BYTES..) else {
+            return false;
+        };
+        match record::decode_block(rest) {
+            Ok((entries, _)) => {
+                self.0.add(rec.page, &entries);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Encode it into `out` (appended) within `share` bytes, folding the
+    /// stacks with the least self time first: the bytes written, or `None`
+    /// when even the fully folded profile does not fit (nothing written).
+    pub fn encode(&self, share: usize, out: &mut Vec<u8>) -> Option<usize> {
+        self.0.encode(share, out).ok().map(|e| e.bytes)
+    }
+
+    /// Distinct stacks held.
+    #[must_use]
+    pub fn stacks(&self) -> usize {
+        self.0.stacks().len()
+    }
+
+    /// Additions folded on arrival this window.
+    #[must_use]
+    pub fn folded(&self) -> u64 {
+        self.0.folded()
+    }
+
+    /// Start the next window.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// D300's unit costs on this machine, for `FIELD-OBS-MEASURE`: the
+/// nanoseconds `n` span pairs (open and close of a timed op) and `n` tally
+/// touches (a counted op) took, on a profiler of their own.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+#[must_use]
+pub fn span_cost(n: u32) -> (u64, u64) {
+    let p = span::Profiler::new();
+    let key = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Build, Op::Body);
+    let counted = Key::new(Site::ROOT, Cause::UNKNOWN, Phase::Layout, Op::LayoutAsk);
+    let now = || crate::clock::nanos(std::time::Instant::now());
+    let at = now();
+    for _ in 0..n {
+        let t = p.open(key);
+        p.close(&t);
+    }
+    let spans = now().saturating_sub(at);
+    let at = now();
+    for _ in 0..n {
+        p.count(counted, 0, 1, 0);
+    }
+    (spans, now().saturating_sub(at))
+}
 
 /// What made an op necessary (§3.2), as a `u32`: a 4-bit [`CauseKind`] and a
 /// 28-bit id. `0` is [`Cause::UNKNOWN`]: no mark was recorded, which the
@@ -129,6 +316,10 @@ pub(crate) enum InputKind {
     /// A wheel handed to the UI.
     Wheel,
     /// A drag.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "a drag is told from a press by FIELD-PRESENT's gesture join")
+    )]
     Drag,
     /// A hover move.
     Hover,
@@ -155,6 +346,10 @@ impl InputKind {
 
 /// Why the engine did work of its own (§3.2, `Engine`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "engine work is typed where it starts (FIELD-ATTR)")
+)]
 pub(crate) enum EngineReason {
     /// A cache evicted what it held.
     Evicted,
@@ -166,6 +361,10 @@ pub(crate) enum EngineReason {
     Other,
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "engine work is typed where it starts (FIELD-ATTR)")
+)]
 impl EngineReason {
     fn code(self) -> u32 {
         match self {
@@ -174,6 +373,52 @@ impl EngineReason {
             Self::Fonts => 3,
             Self::Other => 4,
         }
+    }
+}
+
+/// The causes whose sources are wired after FIELD-WIRE: a scroll, a resize
+/// and an animation are typed where layout and present charge their work
+/// (FIELD-ATTR, FIELD-PRESENT); mail, timers, theme and engine work where
+/// they deliver. FIELD-WIRE marks their kinds on the frame
+/// ([`wire::caused`]).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "FIELD-ATTR and FIELD-PRESENT type these causes")
+)]
+impl Cause {
+    /// A scroll of the scroller at `scroller`.
+    pub(crate) fn scroll(scroller: Site) -> Self {
+        Self::new(CauseKind::Scroll, scroller.raw())
+    }
+
+    /// A resize of window `window`.
+    pub(crate) fn resize(window: u16) -> Self {
+        Self::new(CauseKind::Resize, u32::from(window))
+    }
+
+    /// A tick of the animation at `site`.
+    pub(crate) fn animation(site: Site) -> Self {
+        Self::new(CauseKind::Animation, site.raw())
+    }
+
+    /// An answer delivered to the mailbox at `site`.
+    pub(crate) fn mail(site: Site) -> Self {
+        Self::new(CauseKind::Mail, site.raw())
+    }
+
+    /// A timer of the owner at `site`.
+    pub(crate) fn timer(site: Site) -> Self {
+        Self::new(CauseKind::Timer, site.raw())
+    }
+
+    /// A design or theme change.
+    pub(crate) fn theme() -> Self {
+        Self::new(CauseKind::Theme, 0)
+    }
+
+    /// Engine work for `reason`.
+    pub(crate) fn engine(reason: EngineReason) -> Self {
+        Self::new(CauseKind::Engine, reason.code())
     }
 }
 
@@ -200,44 +445,9 @@ impl Cause {
         Self::new(CauseKind::Input, kind | (seq & INPUT_SEQ_MASK))
     }
 
-    /// A scroll of the scroller at `scroller`.
-    pub(crate) fn scroll(scroller: Site) -> Self {
-        Self::new(CauseKind::Scroll, scroller.raw())
-    }
-
-    /// A resize of window `window`.
-    pub(crate) fn resize(window: u16) -> Self {
-        Self::new(CauseKind::Resize, u32::from(window))
-    }
-
-    /// A tick of the animation at `site`.
-    pub(crate) fn animation(site: Site) -> Self {
-        Self::new(CauseKind::Animation, site.raw())
-    }
-
-    /// An answer delivered to the mailbox at `site`.
-    pub(crate) fn mail(site: Site) -> Self {
-        Self::new(CauseKind::Mail, site.raw())
-    }
-
-    /// A timer of the owner at `site`.
-    pub(crate) fn timer(site: Site) -> Self {
-        Self::new(CauseKind::Timer, site.raw())
-    }
-
     /// A mount by the instance at `site`.
     pub(crate) fn mount(site: Site) -> Self {
         Self::new(CauseKind::Mount, site.raw())
-    }
-
-    /// A design or theme change.
-    pub(crate) fn theme() -> Self {
-        Self::new(CauseKind::Theme, 0)
-    }
-
-    /// Engine work for `reason`.
-    pub(crate) fn engine(reason: EngineReason) -> Self {
-        Self::new(CauseKind::Engine, reason.code())
     }
 
     /// Its kind (an undefined code reads as [`CauseKind::Unknown`]; a decoded
@@ -484,8 +694,10 @@ impl Key {
 }
 
 /// Entry flags (§4.2): the op ran on a node mounted before this frame.
+#[cfg_attr(not(test), expect(dead_code, reason = "a node's age is FIELD-ATTR's to flag"))]
 pub(crate) const RESIDENT: u16 = 1;
 /// Entry flags: the op ran on a node new this frame.
+#[cfg_attr(not(test), expect(dead_code, reason = "a node's age is FIELD-ATTR's to flag"))]
 pub(crate) const ENTERING: u16 = 2;
 /// Entry flags: a value did not fit its field and was clipped to the field's maximum.
 pub(crate) const SATURATED: u16 = 4;

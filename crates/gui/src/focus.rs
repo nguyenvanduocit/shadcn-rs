@@ -186,6 +186,14 @@ mod cx {
     pub(super) fn unmade(salt: u64) {
         let gone = WINDOW_OF.try_with(|w| w.try_borrow_mut().ok().and_then(|mut w| w.remove(&salt)));
         drop(gone);
+        crate::profile::wire::window_gone(salt);
+    }
+
+    /// The field profile follows the window current now (ADR-0051, class
+    /// 16): what a turn gathers is its window's. Told at each change of
+    /// the stack's top.
+    fn told_profile(stack: &Stack) {
+        crate::profile::wire::window(stack.top().unwrap_or(0));
     }
 
     /// Push `entry`: the guard that pops it.
@@ -203,6 +211,7 @@ mod cx {
             *slot = entry;
             stack.len = index.saturating_add(1);
             s.set(stack);
+            told_profile(&stack);
             index
         });
         Entered { index }
@@ -243,6 +252,7 @@ mod cx {
                     let mut stack = s.get();
                     stack.len = stack.len.min(index);
                     s.set(stack);
+                    told_profile(&stack);
                 })
                 .ok();
         }
@@ -262,6 +272,7 @@ mod cx {
                     }
                 }
                 s.set(stack);
+                told_profile(&stack);
             })
             .ok();
     }

@@ -1,0 +1,1161 @@
+//! FIELD-WIRE tests: the engine's counting sites charge the thread's
+//! profile (ADR-0051 §3), for the failure classes of docs/failure-classes.md
+//! the wiring touches (named `class<N>_…`), the new class of §11.3 (work
+//! charged where it was paid), conservation against the frame report's own
+//! counters, the pool's consumer contract, and a seeded generator judged
+//! against a referee that recomputes from the declared graph alone.
+
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+
+use super::super::record::Count;
+use super::super::site::{Name, Site};
+use super::super::tally::Entry;
+use super::super::{Cause, CauseKind, Frame, Op, Phase};
+use super::*;
+use crate::inspect::FrameReport;
+use crate::prelude::*;
+use crate::reactive::{Effect, Scope, Signal};
+use crate::{Element, div, once, text};
+
+fn counter() -> Rc<Cell<u32>> {
+    Rc::new(Cell::new(0))
+}
+
+fn bump(c: &Cell<u32>) {
+    c.set(c.get().saturating_add(1));
+}
+
+/// End a frame outside a pipeline: what the thread's profile gathered so
+/// far, as a record, and a fresh tally.
+fn end() -> Frame {
+    let mut frame = Frame::default();
+    end_frame(&FrameEnd::default(), &mut frame);
+    frame
+}
+
+fn of(frame: &Frame, op: Op) -> Vec<Entry> {
+    frame.entries.iter().filter(|e| e.key.op == op).copied().collect()
+}
+
+fn sum(entries: &[Entry]) -> u64 {
+    entries.iter().map(|e| u64::from(e.count)).sum()
+}
+
+fn label(cause: Cause) -> Option<&'static str> {
+    match name_of(cause) {
+        Some(Name::Label(l)) => Some(l),
+        _ => None,
+    }
+}
+
+fn scenario<E: IntoElement>(view: impl FnOnce() -> E + Clone + 'static) -> crate::Scenario {
+    let mut s = crate::Scenario::measuring(view, 320, 240, 1.0).expect("a scenario");
+    if crate::app::cold_check_asked() {
+        s.check_cold(true);
+    }
+    s.frame("mount").expect("mounted");
+    s
+}
+
+// ── causes (§3.2) ────────────────────────────────────────────────────────
+
+#[test]
+fn an_effects_write_carries_the_root_write_down_its_chain() {
+    let a = Signal::labeled("a", 0_i32);
+    let b = Signal::labeled("b", 0_i32);
+    let seen = counter();
+    let s = Rc::clone(&seen);
+    let _relay = Effect::new(move || b.set(a.get()));
+    let _sink = Effect::new(move || {
+        b.get();
+        bump(&s);
+    });
+    end();
+    a.set(1);
+    let frame = end();
+    let effects = of(&frame, Op::Effect);
+    assert_eq!(sum(&effects), 2, "the relay and the sink ran: {effects:?}");
+    for e in &effects {
+        assert_eq!(
+            label(e.key.why),
+            Some("a"),
+            "the sink's cause is the root write, not b's: {e:?}"
+        );
+        assert_eq!(e.key.phase, Phase::Effects);
+    }
+    assert_eq!(seen.get(), 2);
+    assert_eq!(frame.writes(), 2, "a and b were written");
+    let top: Vec<_> = frame.record.top_writes.iter().filter(|t| t.writes > 0).collect();
+    assert_eq!(top.len(), 2, "{top:?}");
+    assert_eq!(
+        frame.cause_bits(),
+        CauseKind::Signal.bit(),
+        "only a root write caused the frame; b's write inherited"
+    );
+}
+
+#[test]
+fn a_write_with_no_reader_is_counted_but_causes_nothing() {
+    let a = Signal::labeled("alone", 0_i32);
+    end();
+    a.set(1);
+    let frame = end();
+    assert_eq!(frame.writes(), 1);
+    assert_eq!(frame.cause_bits(), 0, "nothing was woken");
+    assert!(frame.entries.is_empty());
+}
+
+// ── class 1: a panic in user code ────────────────────────────────────────
+
+#[test]
+fn class1_a_panicking_effect_is_charged_and_leaves_no_span_open() {
+    let a = Signal::labeled("boom", 0_i32);
+    let _e = Effect::new(move || {
+        assert!(a.get() != 1, "boom");
+    });
+    end();
+    let caught = catch_unwind(AssertUnwindSafe(|| a.set(1)));
+    assert!(caught.is_err(), "the panic reached the writer");
+    assert_eq!(depth(), 0, "the span closed as it unwound");
+    assert_eq!(now(), (Site::ROOT, Cause::UNKNOWN), "site and cause restored");
+    assert_eq!(faults(), super::super::span::Faults::default());
+    let frame = end();
+    assert_eq!(sum(&of(&frame, Op::Effect)), 1, "the run that panicked is an op");
+}
+
+#[test]
+fn class1_a_panicking_setup_and_handler_leave_the_profile_whole() {
+    let show = Signal::labeled("show", false);
+    let mut s = scenario(move || {
+        div().size(pct(100.0)).child(crate::component::show(
+            move || show.get(),
+            move || {
+                once::component(|| -> Element {
+                    panic!("setup panics");
+                })
+                .named("Panics")
+            },
+        ))
+    });
+    s.act("show", || show.set(true));
+    let frame = catch_unwind(AssertUnwindSafe(|| s.frame("the setup panics")));
+    assert_eq!(depth(), 0, "no span left open by the setup: {}", frame.is_ok());
+    assert_eq!(now(), (Site::ROOT, Cause::UNKNOWN));
+
+    let clicked = Signal::labeled("clicked", 0_i32);
+    let mut s = scenario(move || {
+        div().size(pct(100.0)).child(once::component(move || {
+            div().width(100.0).height(40.0).child(text("press")).on_click(move |_| {
+                clicked.set(1);
+                panic!("handler panics");
+            })
+        }))
+    });
+    let (x, y) = s.locate("press").expect("the button");
+    let caught = catch_unwind(AssertUnwindSafe(|| s.click(x, y)));
+    assert_eq!(depth(), 0, "no span left open by the handler: {}", caught.is_ok());
+    assert!(!routing(), "the input's routing ended as it unwound");
+    let report = catch_unwind(AssertUnwindSafe(|| s.frame("after the panic")));
+    if let Ok(Ok(report)) = report {
+        let handlers = of(&report.record, Op::Handler);
+        assert_eq!(sum(&handlers), 1, "the handler that panicked is an op: {handlers:?}");
+    }
+}
+
+// ── class 2: re-entry ────────────────────────────────────────────────────
+
+#[test]
+fn class2_a_handler_that_calls_a_callback_is_one_op() {
+    let hits = Signal::labeled("hits", 0_i32);
+    let nested = counter();
+    let n = Rc::clone(&nested);
+    let mut s = scenario(move || {
+        let n = Rc::clone(&n);
+        div().size(pct(100.0)).child(once::component(move || {
+            let inner = crate::Callback::new({
+                let n = Rc::clone(&n);
+                move |(): ()| bump(&n)
+            });
+            div().width(100.0).height(40.0).child(text("press")).on_click(move |_| {
+                inner.call(());
+                hits.update(|h| *h = h.saturating_add(1));
+            })
+        }))
+    });
+    let (x, y) = s.locate("press").expect("the button");
+    s.click(x, y);
+    let report = s.frame("clicked").expect("a frame");
+    assert_eq!(nested.get(), 1);
+    let handlers = of(&report.record, Op::Handler);
+    assert_eq!(
+        sum(&handlers),
+        1,
+        "what one handler reaches is part of it: {handlers:?}"
+    );
+    let h = handlers.first().copied().expect("a handler op");
+    assert_eq!(h.key.why.kind(), CauseKind::Input);
+    assert_eq!(h.key.phase, Phase::Input);
+    assert_ne!(h.key.site, Site::ROOT, "charged at the instance that owns it");
+    assert!(report.record.cause_bits() & CauseKind::Input.bit() != 0);
+    assert!(report.record.record.inputs >= 1);
+    assert_eq!(depth(), 0);
+}
+
+#[test]
+fn class2_an_effect_that_writes_what_it_reads_settles_with_one_cause() {
+    let a = Signal::labeled("loop", 0_i32);
+    let ran = counter();
+    let r = Rc::clone(&ran);
+    let _e = Effect::new(move || {
+        bump(&r);
+        let v = a.get();
+        if v == 1 {
+            a.set(2);
+        }
+    });
+    end();
+    let before = ran.get();
+    a.set(1);
+    // Its own write does not wake the run that made it (alien-signals): it
+    // runs again at the next flush, not in this one.
+    let runs = ran.get().saturating_sub(before);
+    let frame = end();
+    assert_eq!(a.get_untracked(), 2, "it wrote what it reads");
+    let effects = of(&frame, Op::Effect);
+    assert_eq!(sum(&effects), u64::from(runs), "one op per run: {:?}", frame.entries);
+    assert_eq!(frame.writes(), 2, "the root write and its own");
+    assert!(effects.iter().all(|e| label(e.key.why) == Some("loop")), "{effects:?}");
+    // The run its own write left pending is for the root write too.
+    let later_runs = ran.get().saturating_sub(before).saturating_sub(runs);
+    assert_eq!(later_runs, 1, "it ran once more, after its flush");
+    let later = end();
+    let effects = of(&later, Op::Effect);
+    assert_eq!(sum(&effects), u64::from(later_runs));
+    assert!(effects.iter().all(|e| label(e.key.why) == Some("loop")), "{effects:?}");
+    assert_eq!(depth(), 0);
+}
+
+// ── class 3: disposal mid-flight ─────────────────────────────────────────
+
+#[test]
+fn class3_an_effect_that_disposes_its_own_scope_closes_its_op() {
+    let a = Signal::labeled("dispose", 0_i32);
+    let scope = Scope::new();
+    let ran = counter();
+    let r = Rc::clone(&ran);
+    scope.run(|| {
+        Effect::new(move || {
+            if a.get() == 1 {
+                scope.dispose();
+            }
+            bump(&r);
+        })
+    });
+    end();
+    a.set(1);
+    a.set(2);
+    let frame = end();
+    assert_eq!(ran.get(), 2, "it ran at its making and once more");
+    assert_eq!(
+        sum(&of(&frame, Op::Effect)),
+        1,
+        "the run that disposed it is one op; none after"
+    );
+    assert_eq!(depth(), 0);
+    assert_eq!(faults(), super::super::span::Faults::default());
+}
+
+#[test]
+fn class3_a_remounted_path_keeps_its_site_and_new_paths_never_reuse_one() {
+    let show = Signal::labeled("show", true);
+    let mut s = scenario(move || {
+        div().size(pct(100.0)).child(crate::component::show(
+            move || show.get(),
+            || once::component(|| text("child")).named("Child"),
+        ))
+    });
+    let sites = |r: &FrameReport| -> Vec<Site> { of(&r.record, Op::Setup).iter().map(|e| e.key.site).collect() };
+    s.act("hide", || show.set(false));
+    let hidden = s.frame("hidden").expect("a frame");
+    let gone: Vec<Site> = of(&hidden.record, Op::Unmount).iter().map(|e| e.key.site).collect();
+    assert!(!gone.is_empty(), "the row and its child unmounted");
+    s.act("show", || show.set(true));
+    let shown = s.frame("shown").expect("a frame");
+    let again = sites(&shown);
+    assert!(!again.is_empty());
+    for site in &again {
+        assert!(
+            gone.contains(site),
+            "{} mounted again at the site it left",
+            site_path(*site)
+        );
+    }
+}
+
+// ── class 12: a cold check is not charged to the live frame ──────────────
+
+#[test]
+fn class12_a_cold_check_charges_nothing_to_the_live_frame() {
+    let show = Signal::labeled("show", false);
+    let mut s = crate::Scenario::measuring(
+        move || {
+            div().size(pct(100.0)).child(crate::component::show(
+                move || show.get(),
+                || once::component(|| text("child")).named("Child"),
+            ))
+        },
+        320,
+        240,
+        1.0,
+    )
+    .expect("a scenario");
+    s.check_cold(true);
+    s.frame("mount").expect("mounted");
+    let before = crate::component::stats();
+    let rows = crate::component::structure_stats();
+    s.act("show", || show.set(true));
+    let report = s.frame("shown").expect("a frame");
+    let setups = crate::component::stats().setups.saturating_sub(before.setups);
+    let mounts = crate::component::structure_stats().mounts.saturating_sub(rows.mounts);
+    let charged = u64::from(report.record.record.count(Count::Setups));
+    assert_eq!(
+        charged,
+        setups.saturating_add(mounts),
+        "the live setups only, never the check's"
+    );
+    assert!(charged >= 1);
+}
+
+/// FIELD-SEND-A (issue 846): a cold check's profile is its own and thrown
+/// away, but the live frames it checks still write their blocks into the
+/// pool attached on the thread.
+#[test]
+fn class12_live_frames_reach_the_pool_under_a_cold_check() {
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    let mut s =
+        crate::Scenario::measuring(|| div().size(pct(100.0)).child(text("hi")), 100, 100, 1.0).expect("a scenario");
+    s.check_cold(true);
+    feed.drain(|_| {});
+    for _ in 0..5 {
+        s.frame("frame").expect("a frame");
+    }
+    assert!(!feed.is_closed(), "the UI side is still attached");
+    assert_eq!(feed.drain(|_| {}), 5, "one block per live frame");
+}
+
+// ── class 13: bounded tables fold, they never drop ───────────────────────
+
+#[test]
+fn class13_the_write_table_folds_past_its_slots_and_conserves_writes() {
+    let mut acc = Acc::default();
+    for raw in 1..=70_u32 {
+        acc.wrote(NameId::from_raw(raw));
+    }
+    acc.wrote(NameId::from_raw(1));
+    let top = acc.top();
+    assert_eq!(top.len(), WRITE_SLOTS);
+    assert_eq!(top.iter().map(|t| u64::from(t.1)).sum::<u64>(), 71);
+    assert_eq!(
+        top.last().copied(),
+        Some((NameId::OTHER, 7)),
+        "the names past 63 slots fold"
+    );
+    assert_eq!(top.first().copied(), Some((NameId::from_raw(1), 2)));
+    assert_eq!(acc.writes, 71);
+}
+
+#[test]
+fn class13_many_signals_written_in_one_frame_fill_the_record_in_one_order() {
+    let names: [&'static str; 12] = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11"];
+    let signals: Vec<Signal<i32>> = names.iter().map(|n| Signal::labeled(n, 0)).collect();
+    end();
+    for (i, s) in signals.iter().enumerate() {
+        for _ in 0..=i {
+            s.update(|v| *v = v.saturating_add(1));
+        }
+    }
+    let frame = end();
+    assert_eq!(frame.writes(), (1..=12).sum::<u64>());
+    let top: Vec<(Option<&'static str>, u16)> = frame
+        .record
+        .top_writes
+        .iter()
+        .map(|t| (label(Cause::signal(t.name)), t.writes))
+        .collect();
+    assert_eq!(
+        top.first().copied(),
+        Some((Some("s11"), 12)),
+        "most written first: {top:?}"
+    );
+    assert_eq!(top.last().copied(), Some((Some("s4"), 5)));
+}
+
+// ── class 22: the consumer never blocks the UI ───────────────────────────
+
+#[test]
+fn class22_a_full_pool_counts_drops_and_never_blocks() {
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    let a = Signal::labeled("frames", 0_i32);
+    let _e = Effect::new(move || {
+        a.get();
+    });
+    for i in 0..70 {
+        a.set(i);
+        end();
+    }
+    assert_eq!(feed.dropped(), 6, "64 blocks held, the rest counted");
+    let mut blocks = 0_u32;
+    feed.drain(|block| {
+        let mut p = crate::profile::WindowProfile::new();
+        assert!(p.add(block), "a block decodes");
+        blocks = blocks.saturating_add(1_u32);
+    });
+    assert_eq!(blocks, 64);
+    let mut names = Vec::new();
+    feed.names(|d| names.push(d));
+    assert!(
+        names.iter().any(|d| matches!(
+            d,
+            crate::profile::NameDelta::Signal {
+                name: crate::profile::SignalName::Label("frames"),
+                ..
+            }
+        )),
+        "the signal's name was sent: {names:?}"
+    );
+    a.set(100);
+    end();
+    assert_eq!(feed.dropped(), 6, "a drained pool takes blocks again");
+    assert_eq!(feed.drain(|_| {}), 1);
+}
+
+#[test]
+fn class22_a_waiting_consumer_wakes_when_the_ui_thread_ends() {
+    let (sink, feed) = super::super::pool();
+    let ui = std::thread::spawn(move || {
+        sink.attach();
+        let a = Signal::labeled("ui", 0_i32);
+        let _e = Effect::new(move || {
+            a.get();
+        });
+        a.set(1);
+        end();
+    });
+    // It returns on a wake, `false` once the UI side is gone.
+    while feed.wait() {}
+    ui.join().expect("the UI thread");
+    assert!(feed.is_closed());
+}
+
+/// Codex r1 #4: a reader that panics gives the block it held back.
+#[test]
+fn class1_a_reader_that_panics_gives_its_block_back() {
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    end();
+    assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_| panic!("reader")))).is_err());
+    assert_eq!(feed.pending(), 0, "the block it held is no longer pending");
+    for _ in 0..64 {
+        end();
+    }
+    assert_eq!((feed.pending(), feed.dropped()), (64, 0));
+}
+
+/// Claude r1: a reader that panics on every block never drains the pool dry.
+#[test]
+fn class1_a_reader_that_always_panics_never_empties_the_pool() {
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    for _ in 0..64 {
+        end();
+        assert!(catch_unwind(AssertUnwindSafe(|| feed.drain(|_| panic!("reader")))).is_err());
+    }
+    end();
+    assert_eq!(feed.drain(|_| {}), 1);
+    assert_eq!(feed.dropped(), 0);
+}
+
+/// End a frame that wakes the consumer when due: caused, at `grant_ns`.
+fn waking_frame(grant_ns: u64) {
+    caused(CauseKind::Resize);
+    let mut frame = Frame::default();
+    end_frame(
+        &FrameEnd {
+            grant_ns,
+            ..Default::default()
+        },
+        &mut frame,
+    );
+}
+
+/// Codex r1 #5: a second due wake is counted whether or not the consumer
+/// took the first yet (FIELD-OBS-MEASURE's idle count rests on it).
+#[test]
+fn a_second_due_wake_is_counted_whatever_the_consumer_did() {
+    let count = |ack: bool| {
+        let (sink, mut feed) = super::super::pool();
+        sink.attach();
+        for grant_ns in [1, u64::MAX] {
+            waking_frame(grant_ns);
+            if ack && grant_ns == 1 {
+                assert!(feed.wait());
+            }
+            feed.drain(|_| {});
+        }
+        feed.wakes()
+    };
+    assert_eq!((count(false), count(true)), (2, 2));
+}
+
+/// A feed handed to a new consumer thread (a worker restarted) waits and
+/// is woken there.
+#[test]
+fn a_feed_handed_to_a_new_thread_waits_there() {
+    let (sink, feed) = super::super::pool();
+    sink.attach();
+    waking_frame(1);
+    let first = std::thread::spawn(move || {
+        let woken = feed.wait();
+        (feed, woken)
+    });
+    let (mut feed, woken) = first.join().expect("the first consumer");
+    assert!(woken);
+    feed.drain(|_| {});
+    waking_frame(u64::MAX);
+    let second = std::thread::spawn(move || feed.wait());
+    assert!(second.join().expect("the second consumer"), "woken, not refused");
+}
+
+// ── class 26 / conservation: the record agrees with the report ───────────
+
+#[test]
+fn class26_the_record_counts_what_the_report_counts() {
+    let value = Signal::labeled("value", 0_i32);
+    let show = Signal::labeled("show", false);
+    let mut s = scenario(move || {
+        div()
+            .size(pct(100.0))
+            .child(once::component(move || {
+                crate::text_bound(move || format!("v{}", value.get()))
+            }))
+            .child(crate::component::show(
+                move || show.get(),
+                || once::component(|| div().child(once::component(|| text("inner")).named("Inner"))).named("Outer"),
+            ))
+    });
+    for (i, step) in ["bind", "mount", "both", "unmount"].into_iter().enumerate() {
+        let before = crate::component::stats();
+        let rows = crate::component::structure_stats();
+        s.act(step, || match step {
+            "bind" => value.set(1),
+            "mount" => show.set(true),
+            "both" => {
+                value.set(2);
+                show.set(false);
+                show.set(true);
+            }
+            _ => show.set(false),
+        });
+        let report = s.frame(step).expect("a frame");
+        let r = &report.record.record;
+        let setups = crate::component::stats().setups.saturating_sub(before.setups);
+        let mounts = crate::component::structure_stats().mounts.saturating_sub(rows.mounts);
+        let unmounts = crate::component::stats().unmounts.saturating_sub(before.unmounts);
+        assert_eq!(
+            u64::from(r.count(Count::BindingsRan)),
+            report.bindings,
+            "step {i} {step}"
+        );
+        assert_eq!(
+            sum(&of(&report.record, Op::Binding)),
+            report.bindings,
+            "step {i} {step}"
+        );
+        assert_eq!(
+            u64::from(r.count(Count::Setups)),
+            setups.saturating_add(mounts),
+            "step {i} {step}"
+        );
+        assert_eq!(u64::from(r.count(Count::Unmounts)), unmounts, "step {i} {step}");
+        assert_eq!(
+            u64::from(r.count(Count::Writes)),
+            report.record.writes(),
+            "step {i} {step}"
+        );
+        assert_eq!(
+            usize::try_from(r.count(Count::Nodes)).ok(),
+            Some(report.diff.nodes),
+            "step {i} {step}"
+        );
+        assert_eq!(depth(), 0, "step {i} {step}");
+    }
+}
+
+// ── class 37: a mark lives exactly as long as its pending flag ───────────
+
+/// The one effect op of `frame`, whose cause names a label.
+fn the_effects_cause(frame: &Frame) -> Option<&'static str> {
+    let effects = of(frame, Op::Effect);
+    assert_eq!(sum(&effects), 1, "one effect op: {effects:?}");
+    effects.first().and_then(|e| label(e.key.why))
+}
+
+/// Codex r1 #2: `a` 0 → 2 leaves the parity equal; the effect's check finds
+/// it clean, and `b`'s later write is what it runs for.
+#[test]
+fn class37_a_clean_check_forgets_its_mark() {
+    let a = Signal::labeled("a", 0_i32);
+    let b = Signal::labeled("b", 0_i32);
+    let parity = crate::reactive::Computed::new(move || a.get().rem_euclid(2));
+    let _e = Effect::new(move || {
+        parity.get();
+        b.get();
+    });
+    end();
+    a.set(2);
+    assert!(of(&end(), Op::Effect).is_empty(), "the parity held: nothing ran");
+    b.set(1);
+    assert_eq!(the_effects_cause(&end()), Some("b"));
+}
+
+/// Claude r1: a threshold that stays shut is the same transition.
+#[test]
+fn class37_a_threshold_that_stays_shut_forgets_its_mark() {
+    let a = Signal::labeled("claude_a", 0_i32);
+    let b = Signal::labeled("claude_b", 0_i32);
+    let big = crate::reactive::Computed::new(move || a.get() > 5);
+    let _e = Effect::new(move || {
+        big.get();
+        b.get();
+    });
+    end();
+    a.set(1);
+    assert!(of(&end(), Op::Effect).is_empty(), "still not big: nothing ran");
+    b.set(1);
+    assert_eq!(the_effects_cause(&end()), Some("claude_b"));
+}
+
+/// An effect a cycle stops (`may_run`) loses its pending flag unrun: its
+/// mark goes with it, and the next write it runs for is the next one's.
+#[test]
+fn class37_an_effect_a_cycle_stops_forgets_its_mark() {
+    let a = Signal::labeled("spin", 0_i64);
+    let b = Signal::labeled("spun", 0_i64);
+    let later = Signal::labeled("later", 0_i64);
+    let _ping = Effect::new(move || {
+        later.get();
+        let v = a.get();
+        if v >= 1 {
+            b.set(v.saturating_add(1));
+        }
+    });
+    let _pong = Effect::new(move || {
+        let v = b.get();
+        if v >= 1 {
+            a.set(v.saturating_add(1));
+        }
+    });
+    end();
+    a.set(1);
+    let spun = end();
+    assert!(sum(&of(&spun, Op::Effect)) > 2, "the cycle ran until it was stopped");
+    later.set(1);
+    let frame = end();
+    let effects = of(&frame, Op::Effect);
+    assert!(!effects.is_empty());
+    for e in &effects {
+        assert_eq!(label(e.key.why), Some("later"), "{effects:?}");
+    }
+}
+
+// ── class 16: what a window's turn gathers is that window's ──────────────
+
+fn small_window() -> crate::Scenario {
+    let mut s = crate::Scenario::measuring(|| div().into_element(), 100, 100, 1.0).expect("a scenario");
+    s.settle().expect("settled");
+    s
+}
+
+/// Codex r1 #1: B's frame never takes the writes (nor the ops) A's turn made.
+#[test]
+fn class16_each_window_records_its_own_turns_writes() {
+    let mut a = small_window();
+    let mut b = small_window();
+    let v = Signal::labeled("A only", 0_i32);
+    let _e = Effect::new(move || {
+        v.get();
+    });
+    a.frame("A settles").expect("a frame");
+    b.frame("B settles").expect("a frame");
+    a.act("write in A", || v.set(1));
+    let other = b.frame("B first").expect("a frame").record;
+    let owner = a.frame("A next").expect("a frame").record;
+    assert_eq!((other.writes(), owner.writes()), (0, 1));
+    assert_eq!(
+        (sum(&of(&other, Op::Effect)), sum(&of(&owner, Op::Effect))),
+        (0, 1),
+        "the effect A's write ran is A's"
+    );
+    assert_eq!(other.cause_bits(), 0, "B was caused by nothing");
+}
+
+/// Work of no window's turn (a test's top level) goes to the next record
+/// drawn on the thread, whichever window draws it, and only once.
+#[test]
+fn class16_work_of_no_windows_turn_goes_to_the_next_record_once() {
+    let mut a = small_window();
+    let mut b = small_window();
+    let v = Signal::labeled("nobody's", 0_i32);
+    a.frame("A settles").expect("a frame");
+    b.frame("B settles").expect("a frame");
+    v.set(1);
+    let first = b.frame("B first").expect("a frame").record;
+    let second = a.frame("A next").expect("a frame").record;
+    assert_eq!((first.writes(), second.writes()), (1, 0));
+}
+
+// ── delivered work names its delivery ────────────────────────────────────
+
+/// Codex r1 #3, mail: what a mailbox's handler writes is caused by the mail.
+#[test]
+fn delivered_mail_sets_its_frame_cause() {
+    let mut s = small_window();
+    let v = Signal::labeled("mail value", 0_i32);
+    let _e = Effect::new(move || {
+        v.get();
+    });
+    let tx = s.read(|| crate::mailbox(move |(): ()| v.set(2)));
+    s.frame("quiet").expect("a frame");
+    tx.send(()).expect("sent");
+    let mail = s.frame("after mail").expect("a frame");
+    assert_eq!(v.get_untracked(), 2);
+    assert_eq!(mail.record.cause_bits(), CauseKind::Mail.bit());
+    let effects = of(&mail.record, Op::Effect);
+    assert_eq!(sum(&effects), 1);
+    assert!(
+        effects.iter().all(|e| e.key.why.kind() == CauseKind::Mail),
+        "{effects:?}"
+    );
+}
+
+/// Codex r1 #3, timers: what a due timer writes is caused by the timer.
+/// The one hook that covers every path that runs timers is
+/// `clock::run_timer`, REPLAY-TURN's file: `wire::timer` is ready for it.
+#[test]
+#[ignore = "issue 844: the hook goes in clock::run_timer (REPLAY-TURN's file)"]
+fn a_due_timer_sets_its_frame_cause() {
+    let mut s = small_window();
+    let v = Signal::labeled("timer value", 0_i32);
+    let _e = Effect::new(move || {
+        v.get();
+    });
+    s.act("schedule", || {
+        crate::clock::after(std::time::Duration::ZERO, move || v.set(1));
+    });
+    s.at(std::time::Duration::from_millis(1));
+    let frame = s.frame("after timer").expect("a frame");
+    assert_eq!(v.get_untracked(), 1);
+    assert_eq!(frame.record.cause_bits(), CauseKind::Timer.bit());
+}
+
+/// An effect made outside any instance is at the root: it is charged
+/// there, never at whatever site runs when it does.
+#[test]
+fn an_effect_made_at_the_root_is_charged_at_the_root() {
+    let a = Signal::labeled("rooted", 0_i32);
+    let _e = Effect::new(move || {
+        a.get();
+    });
+    end();
+    let elsewhere = intern_site(Site::ROOT, "Elsewhere");
+    {
+        let _here = enter(elsewhere, Cause::UNKNOWN);
+        a.set(1);
+    }
+    let effects = of(&end(), Op::Effect);
+    assert_eq!(sum(&effects), 1);
+    assert!(effects.iter().all(|e| e.key.site == Site::ROOT), "{effects:?}");
+}
+
+// ── §11.3: work is charged where it was paid, named by what caused it ────
+
+#[test]
+fn work_charged_at_the_effects_instance_for_the_handlers_write() {
+    let shared = Signal::labeled("shared", 0_i32);
+    let ran = counter();
+    let r = Rc::clone(&ran);
+    let mut s = scenario(move || {
+        let r = Rc::clone(&r);
+        div()
+            .size(pct(100.0))
+            .child(
+                once::component(move || {
+                    let r = Rc::clone(&r);
+                    Effect::new(move || {
+                        shared.get();
+                        bump(&r);
+                    });
+                    text("watcher")
+                })
+                .named("Watcher"),
+            )
+            .child(
+                once::component(move || {
+                    div()
+                        .width(100.0)
+                        .height(40.0)
+                        .child(text("press"))
+                        .on_click(move |_| shared.set(1))
+                })
+                .named("Button"),
+            )
+    });
+    let (x, y) = s.locate("press").expect("the button");
+    s.click(x, y);
+    let report = s.frame("clicked").expect("a frame");
+    assert_eq!(ran.get(), 2);
+    let effects = of(&report.record, Op::Effect);
+    let e = effects.first().copied().expect("the effect ran");
+    assert!(
+        site_path(e.key.site).ends_with("Watcher"),
+        "paid at {}",
+        site_path(e.key.site)
+    );
+    assert_eq!(label(e.key.why), Some("shared"), "caused by the handler's write");
+    let h = of(&report.record, Op::Handler).first().copied().expect("a handler op");
+    assert!(
+        site_path(h.key.site).ends_with("Button"),
+        "the handler at {}",
+        site_path(h.key.site)
+    );
+}
+
+#[test]
+fn rows_a_write_mounts_are_charged_at_their_path_for_that_write() {
+    let show = Signal::labeled("open", false);
+    let mut s = scenario(move || {
+        div().size(pct(100.0)).child(
+            once::component(move || {
+                crate::component::show(move || show.get(), || once::component(|| text("child")).named("Child"))
+            })
+            .named("Panel"),
+        )
+    });
+    s.act("open", || show.set(true));
+    let report = s.frame("opened").expect("a frame");
+    let setups = of(&report.record, Op::Setup);
+    assert!(!setups.is_empty());
+    for e in &setups {
+        assert_eq!(
+            label(e.key.why),
+            Some("open"),
+            "{} mounted for the write",
+            site_path(e.key.site)
+        );
+        assert!(
+            site_path(e.key.site).contains("Panel"),
+            "under its parent: {}",
+            site_path(e.key.site)
+        );
+    }
+    assert!(setups.iter().any(|e| site_path(e.key.site).ends_with("Child")));
+}
+
+// ── the seeded generator (reactive area) ─────────────────────────────────
+
+/// A small seeded generator: xorshift, no clock.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x.wrapping_shl(13);
+        x ^= x.wrapping_shr(7);
+        x ^= x.wrapping_shl(17);
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n.max(1)).unwrap_or(1);
+        usize::try_from(self.next().checked_rem(n).unwrap_or(0)).unwrap_or(0)
+    }
+}
+
+const SIGNAL_LABELS: [&str; 8] = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"];
+
+/// A random graph in two layers: layer-0 signals, computeds over some of
+/// them, relay effects that read layer 0 and write one layer-1 signal, and
+/// sink effects that read one layer only (so each runs at most once a
+/// step). Values only grow; a computed either sums its parts (it changes
+/// whenever an input does) or halves the sum, so a write can leave it
+/// equal: the readers it marked find it clean and do not run (class 37).
+struct Graph {
+    signals: Vec<Signal<i64>>,
+    /// Every node as declared: the signals first, then the computeds.
+    decls: Vec<Decl>,
+    effects: Vec<Watcher>,
+    _keep: Vec<crate::reactive::Computed<i64>>,
+}
+
+/// A node as declared: what the referee evaluates, never the live path.
+#[derive(Clone, Debug)]
+enum Decl {
+    Signal(usize),
+    /// The sum of its parts, halved when `half`.
+    Sum {
+        parts: Vec<usize>,
+        half: bool,
+    },
+}
+
+/// An effect of the graph as declared: the node it reads, its layer, the
+/// signal it writes, and its own count of runs.
+struct Watcher {
+    node: usize,
+    layer: usize,
+    writes: Option<usize>,
+    runs: Rc<Cell<u32>>,
+}
+
+/// Node `n`'s value over signal values `vals`, from its declaration.
+fn eval(decls: &[Decl], n: usize, vals: &[i64]) -> i64 {
+    match &decls[n] {
+        Decl::Signal(i) => vals[*i],
+        Decl::Sum { parts, half } => {
+            let sum = parts
+                .iter()
+                .map(|p| eval(decls, *p, vals))
+                .fold(0_i64, i64::saturating_add);
+            if *half { sum.div_euclid(2) } else { sum }
+        }
+    }
+}
+
+/// The signals node `n` reads, through its parts.
+fn reached(decls: &[Decl], n: usize) -> Vec<usize> {
+    let mut out = match &decls[n] {
+        Decl::Signal(i) => vec![*i],
+        Decl::Sum { parts, .. } => parts.iter().flat_map(|p| reached(decls, *p)).collect(),
+    };
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn graph(rng: &mut Rng) -> Graph {
+    let layer0 = 4;
+    let signals: Vec<Signal<i64>> = SIGNAL_LABELS.iter().map(|l| Signal::labeled(l, 1)).collect();
+    let mut decls: Vec<Decl> = (0..signals.len()).map(Decl::Signal).collect();
+    let mut keep = Vec::new();
+    let mut reads: Vec<Rc<dyn Fn() -> i64>> = signals
+        .iter()
+        .map(|s| {
+            let s = *s;
+            let read: Rc<dyn Fn() -> i64> = Rc::new(move || s.get());
+            read
+        })
+        .collect();
+    // Computeds within one layer; one in two halves its sum.
+    for _ in 0..6 {
+        let layer = rng.below(2);
+        let pool: Vec<usize> = (0..decls.len())
+            .filter(|&n| layer_of(&reached(&decls, n), layer0) == Some(layer))
+            .collect();
+        let picks: Vec<usize> = (0..2)
+            .map(|_| pool[rng.below(pool.len())])
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let half = rng.below(2) == 0;
+        let parts: Vec<Rc<dyn Fn() -> i64>> = picks.iter().map(|p| Rc::clone(&reads[*p])).collect();
+        let c = crate::reactive::Computed::new(move || {
+            let sum = parts.iter().map(|f| f()).fold(0_i64, i64::saturating_add);
+            if half { sum.div_euclid(2) } else { sum }
+        });
+        keep.push(c);
+        let read: Rc<dyn Fn() -> i64> = Rc::new(move || c.get());
+        decls.push(Decl::Sum { parts: picks, half });
+        reads.push(read);
+    }
+    let mut effects = Vec::new();
+    for _ in 0..6 {
+        let relay = rng.below(3) == 0;
+        let layer = if relay { 0 } else { rng.below(2) };
+        let pool: Vec<usize> = (0..decls.len())
+            .filter(|&n| layer_of(&reached(&decls, n), layer0) == Some(layer))
+            .collect();
+        let pick = pool[rng.below(pool.len())];
+        let target = relay.then(|| layer0.saturating_add(rng.below(signals.len().saturating_sub(layer0))));
+        let read = Rc::clone(&reads[pick]);
+        let runs = counter();
+        let r = Rc::clone(&runs);
+        let out = target.map(|t| signals[t]);
+        Effect::new(move || {
+            read();
+            bump(&r);
+            if let Some(out) = out {
+                out.set(out.get_untracked().saturating_add(1));
+            }
+        });
+        effects.push(Watcher {
+            node: pick,
+            layer,
+            writes: target,
+            runs,
+        });
+    }
+    Graph {
+        signals,
+        decls,
+        effects,
+        _keep: keep,
+    }
+}
+
+/// The layer every signal `reached` is in, if one.
+fn layer_of(reached: &[usize], layer0: usize) -> Option<usize> {
+    let first = usize::from(*reached.first()? >= layer0);
+    reached
+        .iter()
+        .all(|&s| usize::from(s >= layer0) == first)
+        .then_some(first)
+}
+
+/// What the referee expects of one step.
+struct Expected {
+    /// Which effects run.
+    ran: Vec<bool>,
+    /// The writes made: the step's own and the relays'.
+    writes: u64,
+    /// The signal values after the step.
+    after: Vec<i64>,
+    /// Effects a written signal reaches that do not run: a computed between
+    /// gave an equal value, so their mark resolved clean.
+    skipped: u32,
+}
+
+/// The referee: from the declared graph and a model of the signal values
+/// alone, what writing `by` more into signal `w` does. Layer-0 effects run
+/// when the node they read changed; the relays among them each add one to
+/// their layer-1 signal; layer-1 effects then run when theirs changed.
+fn expected(g: &Graph, before: &[i64], w: usize, by: i64) -> Expected {
+    let mut after = before.to_vec();
+    after[w] = after[w].saturating_add(by);
+    let mut written = vec![false; before.len()];
+    written[w] = true;
+    let mut ran = vec![false; g.effects.len()];
+    let mut writes = 1_u64;
+    let changed = |n: usize, now: &[i64]| eval(&g.decls, n, now) != eval(&g.decls, n, before);
+    for (i, e) in g.effects.iter().enumerate() {
+        if e.layer == 0 && changed(e.node, &after) {
+            ran[i] = true;
+        }
+    }
+    for (i, e) in g.effects.iter().enumerate() {
+        if let (true, Some(o)) = (ran[i], e.writes) {
+            after[o] = after[o].saturating_add(1);
+            written[o] = true;
+            writes = writes.saturating_add(1_u64);
+        }
+    }
+    for (i, e) in g.effects.iter().enumerate() {
+        if e.layer == 1 && changed(e.node, &after) {
+            ran[i] = true;
+        }
+    }
+    let skipped = g
+        .effects
+        .iter()
+        .zip(&ran)
+        .filter(|(e, ran)| !**ran && reached(&g.decls, e.node).iter().any(|&s| written[s]))
+        .count();
+    Expected {
+        ran,
+        writes,
+        after,
+        skipped: u32::try_from(skipped).unwrap_or(u32::MAX),
+    }
+}
+
+/// Seeds the generator runs: `FIELD_WIRE_SEEDS` raises it.
+fn seeds() -> u64 {
+    std::env::var("FIELD_WIRE_SEEDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(48)
+}
+
+#[test]
+fn generated_reactive_steps_charge_each_effect_once_for_the_root_write() {
+    let mut skipped = 0_u32;
+    for seed in 1..=seeds() {
+        let scope = Scope::new();
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let g = scope.run(|| graph(&mut rng));
+        // Every signal starts at 1, and each relay wrote once as it was made.
+        let mut vals = vec![1_i64; g.signals.len()];
+        for o in g.effects.iter().filter_map(|e| e.writes) {
+            vals[o] = vals[o].saturating_add(1);
+        }
+        for step in 0..32 {
+            end();
+            let before: Vec<u32> = g.effects.iter().map(|e| e.runs.get()).collect();
+            let w = rng.below(4);
+            let by = if rng.below(2) == 0 { 1_i64 } else { 2_i64 };
+            let Expected {
+                ran,
+                writes,
+                after,
+                skipped: clean,
+            } = expected(&g, &vals, w, by);
+            skipped = skipped.saturating_add(clean);
+            g.signals[w].update(|v| *v = v.saturating_add(by));
+            let frame = end();
+            vals = after;
+            let live: Vec<i64> = g.signals.iter().map(|s| s.get_untracked()).collect();
+            assert_eq!(live, vals, "seed {seed} step {step}: the model's values");
+            let runs: Vec<bool> = g.effects.iter().zip(&before).map(|(e, b)| e.runs.get() > *b).collect();
+            assert_eq!(runs, ran, "seed {seed} step {step}: the effects that ran");
+            let effects = of(&frame, Op::Effect);
+            let want = u64::try_from(ran.iter().filter(|r| **r).count()).unwrap_or(0);
+            assert_eq!(sum(&effects), want, "seed {seed} step {step}: one op per run");
+            for e in &effects {
+                assert_eq!(
+                    label(e.key.why),
+                    Some(SIGNAL_LABELS[w]),
+                    "seed {seed} step {step}: {e:?}"
+                );
+            }
+            assert_eq!(frame.writes(), writes, "seed {seed} step {step}: writes");
+            assert_eq!(depth(), 0);
+        }
+        drop(g);
+        scope.dispose();
+    }
+    // The equal-computed transition is exercised: marks that resolve clean
+    // and must be forgotten before the next write wakes their effect.
+    assert!(skipped > 0, "no mark resolved clean: the generator misses class 37");
+}
+
+// ── off ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn off_counts_nothing_and_writes_no_record() {
+    let (sink, mut feed) = super::super::pool();
+    sink.attach();
+    let a = Signal::labeled("off", 0_i32);
+    let _e = Effect::new(move || {
+        a.get();
+    });
+    super::super::enable(false);
+    a.set(1);
+    let frame = end();
+    super::super::enable(true);
+    assert_eq!(frame, Frame::default());
+    assert_eq!(feed.drain(|_| {}), 0);
+}

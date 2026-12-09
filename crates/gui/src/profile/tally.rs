@@ -133,6 +133,33 @@ impl Tally {
         self.epoch
     }
 
+    /// Give it epoch `epoch` (the profiler's, one per reset and swap-in):
+    /// an index taken under another is stale here.
+    pub(crate) fn set_epoch(&mut self, epoch: u32) {
+        self.epoch = epoch;
+    }
+
+    /// Fold `other`'s entries into this tally, key by key (folding as a
+    /// charge would when it is full): counts, waste and time add, the
+    /// longest op is the longer, flags join.
+    pub(crate) fn absorb(&mut self, other: &Self) {
+        for e in &other.entries {
+            let at = self.touch(e.key);
+            if let Some(d) = self.entries.get_mut(at) {
+                let (count, a) = add_u32(d.count, e.count);
+                let (waste, b) = add_u32(d.unchanged, e.unchanged);
+                d.count = count;
+                d.unchanged = waste;
+                d.flags |= e.flags;
+                if a || b {
+                    d.flags |= SATURATED;
+                }
+                d.self_ns = d.self_ns.saturating_add(e.self_ns);
+                d.max_ns = d.max_ns.max(e.max_ns);
+            }
+        }
+    }
+
     /// Start the next frame: clear what this one touched.
     pub(crate) fn reset(&mut self) {
         for e in &self.entries {

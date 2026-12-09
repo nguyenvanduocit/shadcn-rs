@@ -70,6 +70,72 @@ pub(crate) struct Profiler {
     now: fn() -> u64,
     /// Charges that found the tally borrowed (kept outside the borrow).
     busy: Cell<u32>,
+    /// This frame's tally touches (a key found or made, an entry charged)
+    /// and timed ops closed: what D300's added time is counted in.
+    touches: Cell<u64>,
+    timed: Cell<u64>,
+    /// The last tally epoch given out: each reset and each swap-in takes
+    /// the next, so an open span's entry index is never read against
+    /// another tally than the one it was taken in.
+    epochs: Cell<u32>,
+}
+
+/// A tally held apart from the profiler, with its counts: another
+/// window's frame so far (FIELD-WIRE r2, class 16), swapped in while that
+/// window's code runs ([`Profiler::swap`]).
+#[derive(Debug)]
+pub(crate) struct Held {
+    tally: Tally,
+    touches: u64,
+    timed: u64,
+}
+
+impl Held {
+    /// An empty one, its tally allocated in full.
+    pub(crate) fn new() -> Self {
+        Self {
+            tally: Tally::new(),
+            touches: 0,
+            timed: 0,
+        }
+    }
+
+    /// Whether it holds nothing.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tally.entries().is_empty() && self.touches == 0 && self.timed == 0
+    }
+
+    /// Drop what it holds (its buffers kept).
+    pub(crate) fn clear(&mut self) {
+        self.tally.reset();
+        self.touches = 0;
+        self.timed = 0;
+    }
+}
+
+/// An open op, held apart from its profiler (FIELD-WIRE): what
+/// [`Profiler::open`] gives and [`Profiler::close`] takes, so a guard that
+/// reaches the profiler through thread state, not a borrow, can hold one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Token {
+    key: Key,
+    /// Its place on the stack, from 1; 0 when it is counted only.
+    depth: u8,
+    serial: u32,
+    flags: u16,
+    unchanged: bool,
+}
+
+impl Token {
+    /// Record the op's outcome: its result equalled what it replaced (§3.3).
+    pub(crate) fn unchanged(&mut self, unchanged: bool) {
+        self.unchanged = unchanged;
+    }
+
+    /// Mark the op [`super::RESIDENT`] or [`super::ENTERING`].
+    pub(crate) fn flag(&mut self, flags: u16) {
+        self.flags |= flags;
+    }
 }
 
 impl Default for Profiler {
@@ -99,25 +165,95 @@ impl Profiler {
             }),
             now,
             busy: Cell::new(0),
+            touches: Cell::new(0),
+            timed: Cell::new(0),
+            epochs: Cell::new(0),
         }
+    }
+
+    /// The next tally epoch ([`Self::epochs`]).
+    fn next_epoch(&self) -> u32 {
+        let e = self.epochs.get().wrapping_add(1);
+        self.epochs.set(e);
+        e
+    }
+
+    /// Swap the frame's tally and counts with `held`'s: what is charged
+    /// from now on is `held`'s, and what was is held. Spans stay open
+    /// across it (their time is time, whoever's tally they close in); one
+    /// that closes in another tally than it opened in is charged by key.
+    /// `false`, nothing swapped, while a view holds the tally.
+    pub(crate) fn swap(&self, held: &mut Held) -> bool {
+        let Ok(mut tally) = self.tally.try_borrow_mut() else {
+            self.busy();
+            return false;
+        };
+        std::mem::swap(&mut *tally, &mut held.tally);
+        tally.set_epoch(self.next_epoch());
+        held.touches = self.touches.replace(held.touches);
+        held.timed = self.timed.replace(held.timed);
+        true
+    }
+
+    /// Fold `held` into the frame's tally and counts, and empty it.
+    pub(crate) fn absorb(&self, held: &mut Held) {
+        match self.tally.try_borrow_mut() {
+            Ok(mut tally) => {
+                tally.absorb(&held.tally);
+                self.touches.set(self.touches.get().saturating_add(held.touches));
+                self.timed.set(self.timed.get().saturating_add(held.timed));
+            }
+            Err(_) => self.busy(),
+        }
+        held.clear();
     }
 
     /// Open a span for `key`'s op: timed if the op is ([`Op::timed`]),
     /// counted only otherwise. The op is charged when the guard drops.
     pub(crate) fn span(&self, key: Key) -> Span<'_> {
+        Span {
+            profiler: self,
+            token: self.open(key),
+        }
+    }
+
+    /// [`Self::span`] as a [`Token`]: charged by [`Self::close`].
+    pub(crate) fn open(&self, key: Key) -> Token {
         if !key.op.timed() {
-            return Span::counted(self, key);
+            return Token::counted(key);
         }
         let at = (self.now)();
         self.enter(key, at)
     }
 
+    /// Charge the op `token` opened ([`Self::open`]), once.
+    pub(crate) fn close(&self, token: &Token) {
+        self.exit(token);
+    }
+
     /// Count `n` ops of `key` that are not timed, `unchanged` of them waste.
     pub(crate) fn count(&self, key: Key, flags: u16, n: u32, unchanged: u32) {
         match self.tally.try_borrow_mut() {
-            Ok(mut tally) => tally.charge(key, flags, n, unchanged, None),
+            Ok(mut tally) => {
+                self.touched();
+                tally.charge(key, flags, n, unchanged, None);
+            }
             Err(_) => self.busy(),
         }
+    }
+
+    /// This frame's tally touches: each key found or made and each charge.
+    pub(crate) fn touches(&self) -> u64 {
+        self.touches.get()
+    }
+
+    /// This frame's timed ops closed.
+    pub(crate) fn timed(&self) -> u64 {
+        self.timed.get()
+    }
+
+    fn touched(&self) {
+        self.touches.set(self.touches.get().saturating_add(1));
     }
 
     /// The span stack's depth now.
@@ -147,27 +283,35 @@ impl Profiler {
     /// Start the next frame: the tally is cleared; open spans stay open and
     /// charge the new frame when they close.
     pub(crate) fn reset(&self) {
+        self.touches.set(0);
+        self.timed.set(0);
         match self.tally.try_borrow_mut() {
-            Ok(mut tally) => tally.reset(),
+            Ok(mut tally) => {
+                tally.reset();
+                tally.set_epoch(self.next_epoch());
+            }
             Err(_) => self.busy(),
         }
     }
 
-    fn enter(&self, key: Key, start: u64) -> Span<'_> {
+    fn enter(&self, key: Key, start: u64) -> Token {
         let Ok(mut stack) = self.stack.try_borrow_mut() else {
             // Unreachable: the stack is borrowed only inside these steps.
             self.busy();
-            return Span::counted(self, key);
+            return Token::counted(key);
         };
         let stack = &mut *stack;
         if stack.open.len() >= MAX_DEPTH {
             stack.faults.deep = stack.faults.deep.saturating_add(1);
-            return Span::counted(self, key);
+            return Token::counted(key);
         }
         // First touch at the start: entries list in execution order. A
         // borrowed tally (a view alive) defers the touch to the close.
         let (entry, epoch) = match self.tally.try_borrow_mut() {
-            Ok(mut tally) => (Some(tally.touch(key)), tally.epoch()),
+            Ok(mut tally) => {
+                self.touched();
+                (Some(tally.touch(key)), tally.epoch())
+            }
             Err(_) => (None, 0),
         };
         stack.serial = stack.serial.wrapping_add(1);
@@ -181,8 +325,7 @@ impl Profiler {
             children: 0,
         });
         let depth = u8::try_from(stack.open.len()).unwrap_or(u8::MAX);
-        Span {
-            profiler: self,
+        Token {
             key,
             depth,
             serial,
@@ -191,7 +334,7 @@ impl Profiler {
         }
     }
 
-    fn exit(&self, span: &Span<'_>) {
+    fn exit(&self, span: &Token) {
         if span.depth == 0 {
             // Counted only: not timed, past the depth, or refused at entry.
             self.count(span.key, span.flags, 1, u32::from(span.unchanged));
@@ -211,13 +354,15 @@ impl Profiler {
             Some(at) if open.epoch == tally.epoch() => at,
             _ => tally.touch(open.key),
         };
+        self.touched();
+        self.timed.set(self.timed.get().saturating_add(1));
         tally.charge_at(entry, span.flags, 1, u32::from(span.unchanged), Some(own));
     }
 
     /// Pop `span`'s own frame (repairing the stack above it) and its self
     /// time; `None` if its frame was already discarded. Never fails on a
     /// borrowed tally: the stack is its own cell.
-    fn pop(&self, span: &Span<'_>, end: u64) -> Option<(Open, u64)> {
+    fn pop(&self, span: &Token, end: u64) -> Option<(Open, u64)> {
         let Ok(mut stack) = self.stack.try_borrow_mut() else {
             self.busy();
             return None;
@@ -267,18 +412,12 @@ impl Profiler {
 #[must_use = "a span charges its op when dropped: hold it for the op's duration"]
 pub(crate) struct Span<'a> {
     profiler: &'a Profiler,
-    key: Key,
-    /// Its place on the stack, from 1; 0 when it is counted only.
-    depth: u8,
-    serial: u32,
-    flags: u16,
-    unchanged: bool,
+    token: Token,
 }
 
-impl<'a> Span<'a> {
-    fn counted(profiler: &'a Profiler, key: Key) -> Self {
+impl Token {
+    fn counted(key: Key) -> Self {
         Self {
-            profiler,
             key,
             depth: 0,
             serial: 0,
@@ -291,18 +430,18 @@ impl<'a> Span<'a> {
 impl Span<'_> {
     /// Record the op's outcome: its result equalled what it replaced (§3.3).
     pub(crate) fn unchanged(&mut self, unchanged: bool) {
-        self.unchanged = unchanged;
+        self.token.unchanged(unchanged);
     }
 
     /// Mark the op [`super::RESIDENT`] or [`super::ENTERING`].
     pub(crate) fn flag(&mut self, flags: u16) {
-        self.flags |= flags;
+        self.token.flag(flags);
     }
 }
 
 impl Drop for Span<'_> {
     fn drop(&mut self) {
-        self.profiler.exit(self);
+        self.profiler.exit(&self.token);
     }
 }
 

@@ -1751,17 +1751,30 @@ fn mount_row(
     name: &'static str,
     setup: impl FnOnce() -> Element,
 ) -> Option<Id> {
-    let (id, own) = row_instance(control, scope, ident, name);
+    let (id, own, op) = row_instance(control, scope, ident, name);
     let pop = PopCurrent;
     let made = crate::engine::attempt(|| crate::reactive::body(own, name, setup));
     drop(pop);
+    drop(op);
     row_made(control, id, ident, made)
 }
 
-/// A new row instance under `control`, current; its scope.
-fn row_instance(control: Id, scope: Scope, ident: ElementKey, name: &'static str) -> (Id, Scope) {
-    let own = scope.run(Scope::new);
-    let id = create(Some((control, ident)), own, name, false);
+/// A new row instance under `control`, current; its scope, and its setup's
+/// op (ADR-0051 §3.3), open until the view has run.
+fn row_instance(
+    control: Id,
+    scope: Scope,
+    ident: ElementKey,
+    name: &'static str,
+) -> (Id, Scope, crate::profile::wire::Within) {
+    let (site, cause) = super::mount_site(Some(control), name);
+    // Its scope's node is stamped with its site, as all its view makes
+    // (the op below).
+    let own = {
+        let _here = crate::profile::wire::enter(site, cause);
+        scope.run(Scope::new)
+    };
+    let id = create(Some((control, ident)), own, name, false, (site, cause));
     with_tree(|t| {
         let modifier = t.get(control).and_then(|p| p.fallthrough.clone());
         if let Some(i) = t.get_mut(id) {
@@ -1773,7 +1786,8 @@ fn row_instance(control: Id, scope: Scope, ident: ElementKey, name: &'static str
         }
     });
     with_tree(|t| t.current.push(id));
-    (id, own)
+    let op = crate::profile::wire::run(site, cause, crate::profile::Phase::Build, crate::profile::Op::Setup);
+    (id, own, op)
 }
 
 /// What a row's view made: installed, or the half-made row torn down.
@@ -2067,6 +2081,14 @@ fn commit_control(id: Id) -> Vec<Id> {
             }
         }
     }
+    // What the commit mounts and writes is for what woke its source (ADR-0051
+    // §3.2), at its site: a row a scroll's range mounts is the scroll's.
+    let caused = if held {
+        crate::profile::Cause::UNKNOWN
+    } else {
+        crate::profile::wire::last_body()
+    };
+    let _at = crate::profile::wire::enter(super::site_of(id).0, caused);
     // The rows' signals are written in one batch: what reads them runs
     // once the commit is whole.
     let order = crate::reactive::batch(|| {

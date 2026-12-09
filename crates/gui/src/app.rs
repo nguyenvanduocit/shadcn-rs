@@ -789,6 +789,8 @@ impl Pipeline {
     pub(crate) fn input_on(&mut self, input: Input, on: Arc<Presented>) -> Outcome {
         self.turn(|p| {
             let hovers = matches!(input, Input::PointerMoved { .. } | Input::PointerLeft);
+            // A handler it reaches is an op, for this input (ADR-0051 §3.2).
+            let _field = crate::profile::wire::input(input_kind(&input));
             p.input_state.route_in(on);
             let routing = Routing { pipeline: p, hovers };
             routing.pipeline.route(input)
@@ -1027,6 +1029,8 @@ impl Pipeline {
         self.dirty = true;
         self.input_state.sync_focus(&self.tree);
         reactive::begin_frame();
+        // What a refresh inside an input mounts is no handler's (ADR-0051).
+        let _field = crate::profile::wire::no_input();
         self.lay_out();
         self.stale = self.root.is_poisoned();
         true
@@ -1190,6 +1194,7 @@ impl Pipeline {
         // ResizeObserver loop does; the last one may not.
         let settles = pass.saturating_add(1) < LAYOUT_PASSES;
         let layout = self.trackers.layout;
+        crate::profile::wire::settle_binding();
         let repeated = reactive::in_phase(reactive::Phase::Layout, settles, || {
             // Both layouts read under the frame's layout tracker, the repeat
             // too: what either reads outside a node's own phases lays the
@@ -1268,10 +1273,14 @@ impl Pipeline {
         report: &mut FrameReport,
         hover_inline: bool,
     ) {
+        // The profile's clock reads, only while it is on (D300).
+        let profiling = crate::profile::wire::is_on();
+        let grant_ns = if profiling { crate::profile::wire::real_ns() } else { 0 };
         let logical = (u32_to_f32(size.0) / scale, u32_to_f32(size.1) / scale);
         if logical != self.size {
             if self.frames > 0 {
                 self.causes.push(format!("resize {:.0}x{:.0}", logical.0, logical.1));
+                crate::profile::wire::caused(crate::profile::CauseKind::Resize);
             }
             self.size = logical;
         }
@@ -1287,10 +1296,12 @@ impl Pipeline {
         let took = self.pulls_moved();
         if self.input_state.reach(self.tree.frame(), &begin.scroll) || took {
             self.causes.push("compositor scroll".to_owned());
+            crate::profile::wire::caused(crate::profile::CauseKind::Scroll);
         }
         // A drag held past a text field's edge scrolls it on.
         if self.input_state.autoscroll(self.tree.frame(), &mut self.text) {
             self.causes.push("autoscroll".to_owned());
+            crate::profile::wire::caused(crate::profile::CauseKind::Scroll);
         }
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
@@ -1318,6 +1329,7 @@ impl Pipeline {
             self.tree.frame(),
             self.trackers.paint,
         );
+        crate::profile::wire::settle_binding();
         let ((), recorded) = heap::measure(|| {
             reactive::in_phase(reactive::Phase::Paint, false, || {
                 let background = crate::paint::window_background(frame, size, scale, Color::WHITE);
@@ -1434,9 +1446,11 @@ impl Pipeline {
         });
         commit.glyphs = self.text.glyph_update(full);
         let overlay = self.overlays(size, scale);
+        let tc = profiling.then(Instant::now);
         let ((), committed) = heap::measure(|| target.commit(commit, overlay));
         let t3 = Instant::now();
         let vsync = target.waited();
+        let commit_took = tc.map_or(Duration::ZERO, |tc| t3.duration_since(tc).saturating_sub(vsync));
         self.text.end_frame();
         // A compositor that draws inline presented the commit already: the
         // boxes under a resting pointer are compared as it shows them. The
@@ -1466,6 +1480,14 @@ impl Pipeline {
         // Bounded where they are kept (64); none on stderr (ADR-0026).
         report.duplicate_keys = crate::component::take_duplicate_keys();
         report.drawn = drawn;
+        let thread = heap::thread()
+            .zip(thread_before)
+            .map(|(after, before)| after.since(before));
+        if profiling {
+            self.end_profile(report, commit_took, checked, grant_ns, thread);
+        } else {
+            report.record = crate::profile::Frame::default();
+        }
         let mut footprint = self.footprint();
         footprint.built = built.zip(thread_before).map(|(after, before)| after.since(before));
         footprint.recorded = recorded;
@@ -1476,6 +1498,70 @@ impl Pipeline {
             .map(|(after, before)| after.since(before));
         footprint.heap = heap::now().zip(heap_before).map(|(after, before)| after.since(before));
         report.footprint = footprint;
+    }
+
+    /// End the frame's profile (ADR-0051 §3.5, §4): its record filled from
+    /// what `report` holds and the profile gathered, into `report.record`
+    /// and the pool. `thread` is what the frame allocated so far.
+    fn end_profile(
+        &self,
+        report: &mut FrameReport,
+        commit: Duration,
+        forgiven: Duration,
+        grant_ns: u64,
+        thread: Option<heap::ThreadHeap>,
+    ) {
+        use crate::profile::record::Count;
+        let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
+        let mut end = crate::profile::wire::FrameEnd {
+            window: u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX),
+            frame: self.frames,
+            commit: self.commits,
+            grant_ns,
+            build_ns: ns(report.timings.build),
+            layout_ns: ns(report.timings.layout),
+            paint_ns: ns(report.timings.paint.saturating_sub(commit)),
+            commit_ns: ns(commit),
+            forgiven_ns: ns(forgiven),
+            ..Default::default()
+        };
+        let (l, v, p, d) = (&report.layout, &report.visits, &report.paint, &report.drawn);
+        for (c, n) in [
+            (Count::LayoutAsks, l.calls),
+            (Count::LayoutRan, l.misses),
+            (Count::Placements, l.placements),
+            (Count::Measures, l.measures),
+            (Count::VisitsResolved, v.resolved),
+            (Count::VisitsWalked, v.walked),
+            (Count::VisitsPlaced, v.placed),
+            (Count::Shaped, report.shaped),
+            (Count::UploadedBytes, d.uploaded),
+            (Count::DamagePx, d.damage),
+        ] {
+            end.set(c, n);
+        }
+        for (c, n) in [
+            (Count::Chunks, p.chunks),
+            (Count::ChunksRecorded, p.recorded),
+            (Count::ChunksRelaid, p.relaid),
+            (Count::ChunksRepainted, p.repainted),
+            (Count::ChunksMoved, p.moved),
+            (Count::ChunksVisited, p.visited),
+            (Count::Encoded, d.encoded),
+            (Count::DamageRects, d.damage_rects),
+            (Count::Layers, d.layers),
+            (Count::LayersKept, d.layers_kept),
+            (Count::Nodes, self.tree.frame().len()),
+            (Count::DuplicateKeys, report.duplicate_keys.len()),
+            (Count::LateWrites, report.late.len()),
+        ] {
+            end.set_len(c, n);
+        }
+        if let Some(t) = thread {
+            end.set(Count::Allocations, t.allocations);
+            end.set(Count::AllocatedBytes, t.allocated);
+        }
+        crate::profile::wire::end_frame(&end, &mut report.record);
     }
 
     /// Report how the frame's live entries changed since it was last painted.
@@ -1513,6 +1599,8 @@ impl Pipeline {
             late: Vec::new(),
             duplicate_keys: Vec::new(),
             drawn,
+            // No UI frame: nothing of the UI's to profile (FIELD-PRESENT's).
+            record: crate::profile::Frame::default(),
         }
     }
 
@@ -1890,6 +1978,20 @@ const RASTER_FRAME: f32 = 1.0 / 120.0;
 /// Compositor frames [`Scenario::rest`] draws at most to finish canvas raster.
 const REST_RASTER_FRAMES: usize = 2400;
 
+/// The kind of cause an input is (ADR-0051 §3.2).
+fn input_kind(input: &Input) -> crate::profile::InputKind {
+    use crate::profile::InputKind;
+    match input {
+        Input::PointerMoved { .. } | Input::PointerLeft => InputKind::Hover,
+        Input::MouseDown { .. } | Input::MouseUp { .. } | Input::ButtonDown { .. } => InputKind::Pointer,
+        Input::Wheel { .. } | Input::WheelAt { .. } => InputKind::Wheel,
+        Input::Key(_) | Input::KeyUp(_) | Input::Modifiers(_) => InputKind::Key,
+        Input::Touch(_) => InputKind::Touch,
+        Input::Ime(_) => InputKind::Text,
+        Input::Blur | Input::Act(_) => InputKind::Other,
+    }
+}
+
 /// Run the scroll handles' hooks on `frame`, each once; whether any changed
 /// what the frame is built from.
 /// What each scroll container's render built its children from, taken in
@@ -1998,6 +2100,9 @@ pub struct RunOptions {
     pub on_frame: Option<FrameObserver>,
     /// Told of what the user does ([`crate::observe::InputObserver`]).
     pub on_input: Option<crate::observe::InputObserver>,
+    /// Where the UI thread's frame records go (ADR-0051 §4): the UI side
+    /// of a [`crate::profile::pool`], attached as the window starts.
+    pub profile: Option<crate::profile::Sink>,
 }
 
 impl RunOptions {
@@ -2012,6 +2117,8 @@ impl RunOptions {
         reduced_motion: bool => [const],
         /// Set [`field`](Self::field).
         field: Option<crate::field::FieldConfig> => [],
+        /// Set [`profile`](Self::profile).
+        profile: Option<crate::profile::Sink> => [],
     );
 }
 
@@ -2458,6 +2565,10 @@ where
     // (an effect, a timer) is the window's, and a panic of it is the
     // turn's. Reduced motion before it, so what it builds reads it.
     let reduced = options.reduced_motion;
+    // Frame records go to the pool from the first frame (ADR-0051 §4).
+    if let Some(sink) = options.profile {
+        sink.attach();
+    }
     // The devtools' reports name the signals each frame wrote and read.
     let mut pipeline = {
         let _sample = crate::field::sample(crate::compositor::input_log::Line::Setup);

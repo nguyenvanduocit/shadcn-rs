@@ -93,6 +93,10 @@ FRAME_EXACT = (
     "prop_writes", "chunks_recorded", "table_walks", "interest_moves", "resolve_visits", "anchored_placed",
 )
 MONO_EXACT = ("mounts", "store_calls")  # GUI-MONO-ROWS: store_calls = 1 + mounts
+# FIELD-OBS-MEASURE (D300, D309), scoped to that harness: any rise of the zero keys is a REGRESS; the op
+# counts are sized, and exact on the steady idle case, where SIZED's old > 0 guard would let 0 -> N through.
+FIELD_EXACT = ("field_alloc", "idle_wakeups", "dropped_blocks")
+FIELD_SIZED = ("timed_ops", "tally_touches")
 MONO_KEYS = ("mono_inst", "mono_size", "mono_own", "mono_amp")
 SIZED = ("alloc", "frame_alloc", "bytes", "resolve_us")  # noisy across code changes: +20% is a WARN
 
@@ -256,6 +260,35 @@ def test_measure_ratchet() -> None:
             harness_result = (0, "GUI-SPAN-MEASURE new: setups 0")
             assert main(args) == 0, args
             assert "\tgui-span/new\tsetups\t0\t\n" in baseline.getvalue(), args
+
+
+def test_field_obs_ratchet() -> None:
+    """D309: FIELD-OBS-MEASURE's keys are judged by that harness's rules, and only its."""
+    from unittest.mock import Mock, patch
+
+    baseline = Mock()
+    baseline.read_text.return_value = (
+        "date\tcommit\tcase\tkey\tvalue\tnote\n"
+        "date\tcommit\tfield-obs/steady_idle\ttimed_ops\t0\t\n"
+        "date\tcommit\tfield-obs/steady_idle\ttally_touches\t0\t\n"
+        "date\tcommit\tfield-obs/app_data\ttimed_ops\t600\t\n"
+        "date\tcommit\tfield-obs/app_data\ttally_touches\t1200\t\n"
+        "date\tcommit\tfield-obs/app_data\tfield_alloc\t0\t\n"
+        "date\tcommit\tother/steady_idle\ttimed_ops\t0\t\n"
+    )
+    manifest = Mock()
+    manifest.read_text.return_value = "cargo test --test field_obs_measure\n"
+    output = ("FIELD-OBS-MEASURE steady_idle: timed_ops 1 tally_touches 0\n"
+              "FIELD-OBS-MEASURE app_data: timed_ops 900 tally_touches 1210 field_alloc 1\n"
+              "OTHER-MEASURE steady_idle: timed_ops 1\n")
+    with patch.multiple(sys.modules[__name__], MEASURES_TSV=baseline, MEASURES_CMDS=manifest,
+                        sh=lambda *args: (0, output)), patch(f"{__name__}.open", create=True):
+        _, notes = measure(True, "fixture", "field_obs_measure")
+    assert notes == [
+        "REGRESS measure field-obs/steady_idle timed_ops 0 -> 1",
+        "WARN measure field-obs/app_data timed_ops 600 -> 900 (+50%)",
+        "REGRESS measure field-obs/app_data field_alloc 0 -> 1",
+    ], notes
 
 
 def matches_harness(command: str, name: str) -> bool:
@@ -432,10 +465,12 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
             if old is None:
                 continue
             exact = (k in EXACT or (name == "FRAME" and k in FRAME_EXACT)
-                     or (name == "MONO_COST" and k in MONO_EXACT))
+                     or (name == "MONO_COST" and k in MONO_EXACT)
+                     or (name == "FIELD-OBS" and (k in FIELD_EXACT
+                                                  or (k in FIELD_SIZED and case.endswith("/steady_idle")))))
             if exact and val > old:
                 notes.append(f"REGRESS measure {case} {k} {old:g} -> {val:g}")
-            elif k in SIZED and old > 0 and val > old * (1 + WARN):
+            elif (k in SIZED or (name == "FIELD-OBS" and k in FIELD_SIZED)) and old > 0 and val > old * (1 + WARN):
                 notes.append(f"WARN measure {case} {k} {old:g} -> {val:g} (+{(val / old - 1) * 100:.0f}%)")
     if only is not None and not rows and not failed:
         return {}, ["ERROR filtered measure run produced no measurement rows"]
@@ -692,6 +727,7 @@ def main(argv: list[str]) -> int:
     if "--test-measure-parser" in argv:
         test_measure_parser()
         test_measure_ratchet()
+        test_field_obs_ratchet()
         print("measure parser and ratchet fixtures: PASS")
         return 0
     if "--only" in argv:

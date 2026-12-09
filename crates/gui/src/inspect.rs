@@ -892,6 +892,9 @@ pub struct FrameReport {
     pub drawn: crate::scene::Drawn,
     /// Resources held when the frame completed.
     pub footprint: Footprint,
+    /// The frame's field record and attribution (ADR-0051 §3.5): its
+    /// typed causes, counts, times and charged ops, as sent to a pool.
+    pub record: crate::profile::Frame,
 }
 
 /// What paint did in one frame (ADR-0016): how many chunks it painted, how
