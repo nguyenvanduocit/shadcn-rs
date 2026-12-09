@@ -688,10 +688,15 @@ fn class_3_a_bound_closure_disposes_its_signal_while_it_runs() -> Result<(), Sce
             cold,
         )?;
         assert_eq!(width(&s), 20.0);
-        s.act("dispose while it runs", || kill.set(true));
+        // The eval that disposes gives a new value: a write it drops would
+        // leave 20 (issue 742).
+        s.act("dispose while it runs", || {
+            kill.set(true);
+            w.set(30.0);
+        });
         s.settle()?;
         assert!(!owner.is_alive() && !gone.is_alive(), "disposed inside the eval");
-        assert_eq!(width(&s), 20.0, "the value it gave as it disposed lands");
+        assert_eq!(width(&s), 30.0, "the value it gave as it disposed lands");
         s.act("new width", || w.set(40.0));
         s.settle()?;
         assert_eq!(width(&s), 40.0, "it follows the signal it still reads");
@@ -782,6 +787,9 @@ fn class_2_a_handler_writes_and_reaches_the_gate_again() -> Result<(), ScenarioE
                 div().on_click(move |_| {
                     o.borrow_mut().push("write".to_owned());
                     count.set(count.get_untracked() + 1);
+                    // Right after the write: the effect has run by now, not
+                    // inside the nested call (issue 742).
+                    o.borrow_mut().push("set".to_owned());
                     let answer = gui::engine::call_out(gui::engine::Site::Click, || count.get_untracked() * 10);
                     o.borrow_mut().push(format!("nested {answer:?}"));
                     o.borrow_mut().push("end".to_owned());
@@ -794,12 +802,12 @@ fn class_2_a_handler_writes_and_reaches_the_gate_again() -> Result<(), ScenarioE
         s.settle()?;
         assert_eq!(
             *order.borrow(),
-            ["write", "effect 1", "nested Some(10)", "end"],
+            ["write", "effect 1", "set", "nested Some(10)", "end"],
             "the effect ran at the write, inside the handler; the nested call answered after it"
         );
         order.borrow_mut().clear();
         s.click(20.0, 20.0);
-        assert_eq!(*order.borrow(), ["write", "effect 2", "nested Some(20)", "end"]);
+        assert_eq!(*order.borrow(), ["write", "effect 2", "set", "nested Some(20)", "end"]);
         owner.dispose();
     }
     Ok(())
@@ -1215,4 +1223,593 @@ fn class_3_a_node_disposed_inside_its_own_reader() {
         );
     }
     scope.dispose();
+}
+
+// ── Batch 2b: keyed rows (GUI-MONO-ROWS) ──────────────────────────────────
+//
+// `Rows<T, K>` splits into a non-generic commit over row identities and a
+// per-`(T, K)` store (D265). These pin what the split must keep: a row's
+// view or the key fn that panics (class 1), a row that writes the list's
+// source as it mounts or as it is torn down (class 2), a cleanup that
+// disposes what the source reads while the commit runs (class 3), moves
+// made while the commit is held in a leaving row (class 8), and equal keys
+// told apart by occurrence (class 11). Each runs plain and cold.
+
+type Item = (u32, u32);
+
+/// The rows' texts (`k<key> p<payload> i<index>`) in order, with their nodes.
+fn rows_shown(s: &Scenario) -> Vec<(String, gui::geometry::NodeId)> {
+    s.last()
+        .walk()
+        .filter_map(|n| match &n.content {
+            gui::layout::Content::Text { content, .. } if content.starts_with('k') => Some((content.to_string(), n.id)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(s: &Scenario) -> Vec<String> {
+    rows_shown(s).into_iter().map(|(t, _)| t).collect()
+}
+
+/// The text a row shows, following its item and index.
+fn row_text(r: gui::component::Row<Item, u32>) -> Element {
+    gui::text_bound(move || format!("k{} p{} i{}", r.key(), r.item().1, r.index())).into_element()
+}
+
+/// A list of `items` keyed by `.0`, each row built by `view`.
+fn listed(
+    items: Signal<Vec<Item>>,
+    view: impl Fn(gui::component::Row<Item, u32>) -> Element + Clone + 'static,
+    cold: bool,
+) -> Result<Scenario, ScenarioError> {
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(gui::component::each(move || items.get(), |it: &Item| it.0, view))
+                .into_element()
+        },
+        320,
+        480,
+        1.0,
+    )?;
+    s.check_cold(cold);
+    s.settle()?;
+    Ok(s)
+}
+
+fn want(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, (k, p))| format!("k{k} p{p} i{i}"))
+        .collect()
+}
+
+/// Class 1: a row's view panics as it mounts. The rows around it mount, the
+/// panic goes to the caller once, the identity is held (no row, the indices
+/// closed up around it), and the next commit tries it again. Plain and cold.
+#[test]
+fn class_1_a_row_view_that_panics_is_held_and_tried_again() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (3, 0)]);
+        let fail = Rc::new(Cell::new(true));
+        let f = Rc::clone(&fail);
+        let mut s = listed(
+            items,
+            move |r| {
+                assert!(!(r.key() == 4 && f.get()), "the view of 4 panicked");
+                row_text(r)
+            },
+            cold,
+        )?;
+        let mounts = gui::component::structure_stats();
+        s.act("insert 4 and 5", || {
+            items.set(vec![(1, 0), (4, 0), (2, 0), (5, 0), (3, 0)])
+        });
+        let out = catch_unwind(AssertUnwindSafe(|| s.settle()));
+        let caught = match out {
+            Err(payload) => text(&*payload),
+            Ok(Err(e)) => e.to_string(),
+            Ok(Ok(())) => String::new(),
+        };
+        assert!(caught.contains("the view of 4 panicked"), "cold {cold}: {caught}");
+        assert_eq!(
+            texts(&s),
+            ["k1 p0 i0", "k2 p0 i1", "k5 p0 i2", "k3 p0 i3"],
+            "cold {cold}: 4 is held, the others mount and close up"
+        );
+        let did = gui::component::structure_stats().since(mounts);
+        assert_eq!(did.mounts, 1, "cold {cold}: only 5 mounted");
+        fail.set(false);
+        s.act("payload", || items.set(vec![(1, 1), (4, 0), (2, 0), (5, 0), (3, 0)]));
+        s.settle()?;
+        assert_eq!(
+            texts(&s),
+            want(&[(1, 1), (4, 0), (2, 0), (5, 0), (3, 0)]),
+            "cold {cold}: the next commit mounts 4"
+        );
+    }
+    Ok(())
+}
+
+/// Class 1: the key fn panics while the source is read. The rows stay as
+/// the last commit left them, same nodes, and the next good read commits
+/// the move it missed. Plain and cold.
+#[test]
+fn class_1_a_key_fn_that_panics_keeps_the_rows() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let (items, fail) = (Signal::new(vec![(1, 0), (2, 0), (3, 0)]), Signal::new(false));
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(gui::component::each(
+                        move || items.get(),
+                        move |it: &Item| {
+                            assert!(!(fail.get() && it.0 == 3), "the key fn panicked");
+                            it.0
+                        },
+                        row_text,
+                    ))
+                    .into_element()
+            },
+            320,
+            480,
+            1.0,
+        )?;
+        s.check_cold(cold);
+        s.settle()?;
+        let before = rows_shown(&s);
+        s.act("move, the key fn failing", || {
+            fail.set(true);
+            items.set(vec![(3, 0), (1, 0), (2, 0)]);
+        });
+        let out = catch_unwind(AssertUnwindSafe(|| s.settle()));
+        let caught = match out {
+            Err(payload) => text(&*payload),
+            Ok(Err(e)) => e.to_string(),
+            Ok(Ok(())) => String::new(),
+        };
+        assert!(caught.contains("the key fn panicked"), "cold {cold}: {caught}");
+        assert_eq!(
+            rows_shown(&s),
+            before,
+            "cold {cold}: the rows as the last commit left them"
+        );
+        s.act("the key fn mended", || fail.set(false));
+        s.settle()?;
+        let after = rows_shown(&s);
+        assert_eq!(
+            after.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+            want(&[(3, 0), (1, 0), (2, 0)]),
+            "cold {cold}: the move lands"
+        );
+        let node = |rows: &[(String, gui::geometry::NodeId)], k: &str| {
+            rows.iter().find(|(t, _)| t.starts_with(k)).map(|(_, id)| *id)
+        };
+        for k in ["k1", "k2", "k3"] {
+            assert_eq!(node(&before, k), node(&after, k), "cold {cold}: {k} kept its node");
+        }
+    }
+    Ok(())
+}
+
+/// Class 2: a row reaches the list's source again. Its effect, made as it
+/// mounts, adds the row after it: the effect runs once the commit is whole,
+/// and the next frame lists the write. Its view writing the source while
+/// the commit runs is the misuse fault, naming the render; the list then
+/// goes on. Plain and cold.
+#[test]
+fn class_2_a_row_that_writes_the_source() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (3, 0)]);
+        let rude = Rc::new(Cell::new(false));
+        let r2 = Rc::clone(&rude);
+        let mut s = listed(
+            items,
+            move |r| {
+                let key = r.key();
+                if key == 8 {
+                    Effect::new(move || {
+                        if !items.with(|v| v.iter().any(|it| it.0 == 9)) {
+                            items.update(|v| v.push((9, 0)));
+                        }
+                    });
+                }
+                if key == 6 && r2.get() {
+                    items.update(|v| v.push((7, 0)));
+                }
+                row_text(r)
+            },
+            cold,
+        )?;
+        s.act("add 8", || items.update(|v| v.push((8, 0))));
+        s.settle()?;
+        assert_eq!(
+            texts(&s),
+            want(&[(1, 0), (2, 0), (3, 0), (8, 0), (9, 0)]),
+            "cold {cold}"
+        );
+        rude.set(true);
+        s.act("add 6", || items.update(|v| v.insert(0, (6, 0))));
+        let out = catch_unwind(AssertUnwindSafe(|| s.settle()));
+        let caught = match out {
+            Err(payload) => text(&*payload),
+            Ok(Err(e)) => e.to_string(),
+            Ok(Ok(())) => String::new(),
+        };
+        assert!(caught.contains("a render wrote live state"), "cold {cold}: {caught}");
+        rude.set(false);
+        s.act("take 2 out", || items.update(|v| v.retain(|it| it.0 != 2)));
+        s.settle()?;
+        let now = items.get_untracked();
+        assert_eq!(texts(&s), want(&now), "cold {cold}: the list goes on");
+    }
+    Ok(())
+}
+
+/// Class 3: a row's cleanup, run as the commit tears it down, disposes the
+/// scope that owns a signal the list's source reads, and writes the source.
+/// The commit finishes, the next read leaves the dependency gone, and the
+/// list goes on following the signal it still reads. Plain and cold.
+#[test]
+fn class_3_a_cleanup_disposes_what_the_source_reads_mid_commit() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (3, 0)]);
+        let side = Scope::new();
+        let extra = side.run(|| Signal::new(7_u32));
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(gui::component::each(
+                        move || {
+                            let mut v = items.get();
+                            if side.is_alive() {
+                                v.push((extra.get(), 0));
+                            }
+                            v
+                        },
+                        |it: &Item| it.0,
+                        move |r| {
+                            if r.key() == 2 {
+                                on_cleanup(move || {
+                                    if side.is_alive() {
+                                        side.dispose();
+                                    }
+                                    items.update(|v| v.push((5, 0)));
+                                });
+                            }
+                            row_text(r)
+                        },
+                    ))
+                    .into_element()
+            },
+            320,
+            480,
+            1.0,
+        )?;
+        s.check_cold(cold);
+        s.settle()?;
+        assert_eq!(texts(&s), want(&[(1, 0), (2, 0), (3, 0), (7, 0)]), "cold {cold}");
+        s.act("take 2 out", || items.update(|v| v.retain(|it| it.0 != 2)));
+        s.settle()?;
+        assert!(
+            !side.is_alive() && !extra.is_alive(),
+            "cold {cold}: disposed by the cleanup"
+        );
+        assert_eq!(texts(&s), want(&[(1, 0), (3, 0), (5, 0)]), "cold {cold}");
+        s.act("move", || items.update(|v| v.reverse()));
+        s.settle()?;
+        assert_eq!(texts(&s), want(&[(5, 0), (3, 0), (1, 0)]), "cold {cold}");
+    }
+    Ok(())
+}
+
+/// Class 8: the list sits in a branch that leaves with an exit, so its
+/// commits are held (frozen). Moves and a payload change made then wait;
+/// the branch comes back before its exit ends (revived), and the held
+/// commit lands them: same rows, same nodes, nothing mounted. Plain and
+/// cold.
+#[test]
+fn class_8_moves_while_the_commit_is_held_land_on_revival() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (3, 0), (4, 0)]);
+        let open = Signal::new(true);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(gui::component::show(
+                        move || open.get(),
+                        move || {
+                            div()
+                                .duration_ms(200.0)
+                                .exit_animation(gui::Animation::exit().fade(0.0))
+                                .child(gui::component::each(move || items.get(), |it: &Item| it.0, row_text))
+                        },
+                    ))
+                    .into_element()
+            },
+            320,
+            480,
+            1.0,
+        )?;
+        s.check_cold(cold);
+        s.play_motion();
+        s.settle()?;
+        let before = rows_shown(&s);
+        let stats = gui::component::structure_stats();
+        s.act("close", || open.set(false));
+        s.settle()?;
+        s.act("move while leaving", || {
+            items.update(|v| {
+                v.reverse();
+                v.swap(0, 1);
+            });
+            items.update(|v| {
+                if let Some(it) = v.get_mut(2) {
+                    it.1 = 5;
+                }
+            });
+        });
+        s.settle()?;
+        assert_eq!(
+            texts(&s),
+            before.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+            "cold {cold}: a leaving list shows what it last committed"
+        );
+        s.wait(std::time::Duration::from_millis(50));
+        s.settle()?;
+        s.act("open again", || open.set(true));
+        s.settle()?;
+        let after = rows_shown(&s);
+        let now = items.get_untracked();
+        assert_eq!(
+            after.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(),
+            want(&now),
+            "cold {cold}: the held moves land"
+        );
+        for (k, _) in &now {
+            let find = |rows: &[(String, gui::geometry::NodeId)]| {
+                rows.iter()
+                    .find(|(t, _)| t.starts_with(&format!("k{k} ")))
+                    .map(|(_, id)| *id)
+            };
+            assert_eq!(find(&before), find(&after), "cold {cold}: {k} kept its node");
+        }
+        let did = gui::component::structure_stats().since(stats);
+        assert_eq!(did.mounts, 0, "cold {cold}: nothing mounted, the branch revived");
+    }
+    Ok(())
+}
+
+/// Class 11: equal keys are told apart by occurrence. Every row shows, the
+/// key is reported once while it stays duplicated, the n-th row with a key
+/// keeps the n-th one's node whatever its payload, and a duplicate that
+/// goes and comes back is reported again. Plain and cold.
+#[test]
+fn class_11_equal_keys_are_rows_by_occurrence() -> Result<(), ScenarioError> {
+    // The frames' reports carry what the commits found.
+    let dups = |s: &mut Scenario| -> Vec<gui::component::DuplicateKey> {
+        s.take_reports().into_iter().flat_map(|r| r.duplicate_keys).collect()
+    };
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (1, 1)]);
+        let mut s = listed(items, row_text, cold)?;
+        assert_eq!(texts(&s), want(&[(1, 0), (2, 0), (1, 1)]), "cold {cold}");
+        let reported = dups(&mut s);
+        assert_eq!(reported.len(), 1, "cold {cold}: {reported:?}");
+        assert_eq!((reported[0].key.as_str(), reported[0].count), ("1", 2), "cold {cold}");
+        let before = rows_shown(&s);
+        s.act("swap the ones", || items.set(vec![(1, 1), (2, 0), (1, 0)]));
+        s.settle()?;
+        let after = rows_shown(&s);
+        assert_eq!(texts(&s), want(&[(1, 1), (2, 0), (1, 0)]), "cold {cold}");
+        assert_eq!(before[0].1, after[0].1, "cold {cold}: the first 1 is the same row");
+        assert_eq!(before[2].1, after[2].1, "cold {cold}: the second 1 is the same row");
+        assert!(dups(&mut s).is_empty(), "cold {cold}: reported once");
+        s.act("one 1", || items.set(vec![(2, 0), (1, 1)]));
+        s.settle()?;
+        assert_eq!(texts(&s), want(&[(2, 0), (1, 1)]), "cold {cold}");
+        assert_eq!(
+            rows_shown(&s)[1].1,
+            before[0].1,
+            "cold {cold}: the 1 left is the first one"
+        );
+        assert!(dups(&mut s).is_empty(), "cold {cold}");
+        s.act("two again", || items.set(vec![(1, 3), (2, 0), (1, 1)]));
+        s.settle()?;
+        assert_eq!(texts(&s), want(&[(1, 3), (2, 0), (1, 1)]), "cold {cold}");
+        assert_eq!(dups(&mut s).len(), 1, "cold {cold}: reported again");
+    }
+    Ok(())
+}
+
+/// A key whose drop is logged: equal and hashed by its id alone.
+#[derive(Debug)]
+struct LoggedKey {
+    id: u32,
+    log: Rc<RefCell<Vec<u32>>>,
+}
+
+impl Clone for LoggedKey {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            log: Rc::clone(&self.log),
+        }
+    }
+}
+
+impl PartialEq for LoggedKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for LoggedKey {}
+
+impl std::hash::Hash for LoggedKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+impl Drop for LoggedKey {
+    fn drop(&mut self) {
+        self.log.borrow_mut().push(self.id);
+    }
+}
+
+/// Class 4 (GUI-MONO-ROWS r2): the rows a commit tears down go the last
+/// placed first, and each one's record (its key) is dropped right after its
+/// own teardown, before the next row's: clearing [1, 2, 3] drops 3's
+/// record, then 2's, then 1's, as before the split. Plain.
+#[test]
+fn class_4_a_cleared_list_drops_each_key_after_its_own_teardown() -> Result<(), ScenarioError> {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let items = Signal::new(vec![1_u32, 2, 3]);
+    let l = Rc::clone(&log);
+    let mut s = Scenario::measuring(
+        move || {
+            let l = Rc::clone(&l);
+            div()
+                .child(gui::component::each(
+                    move || items.get(),
+                    move |it: &u32| LoggedKey {
+                        id: *it,
+                        log: Rc::clone(&l),
+                    },
+                    |_| Element::Empty,
+                ))
+                .into_element()
+        },
+        320,
+        480,
+        1.0,
+    )?;
+    s.settle()?;
+    log.borrow_mut().clear();
+    s.act("clear", || items.set(Vec::new()));
+    s.settle()?;
+    // The records go 3, 2, 1, each right after its own row's teardown; the
+    // rows' scopes (each holding its key in its place signal) are freed
+    // after, in the same order.
+    assert_eq!(*log.borrow(), [3, 2, 1, 3, 2, 1], "each key goes right after its row");
+    Ok(())
+}
+
+/// What a commit that removes `n` rows of a plain list allocates, in bytes,
+/// in `pass` (the cold one checks frames and allocates for its check too).
+fn removal_bytes(pass: gui::testing::Pass, n: u32) -> Result<u64, ScenarioError> {
+    let items = Signal::new((0..n.saturating_mul(2)).collect::<Vec<u32>>());
+    let mut s = Scenario::measuring(
+        move || {
+            div()
+                .child(gui::component::each(
+                    move || items.get(),
+                    |it: &u32| *it,
+                    |_| Element::Empty,
+                ))
+                .into_element()
+        },
+        320,
+        480,
+        1.0,
+    )?;
+    pass.scenario(&mut s);
+    s.settle()?;
+    let (settled, heap) = gui::heap::measure(|| {
+        s.act("remove every other row", || items.update(|v| v.retain(|k| k % 2 == 1)));
+        s.settle()
+    });
+    settled?;
+    Ok(heap.map_or(0, |h| h.allocated))
+}
+
+/// Temporary bytes per removed row (GUI-MONO-ROWS r2, D265's allowance): a
+/// commit that removes 1,024 rows allocates no more than before the split.
+/// Measured with the cold check off, then run once more checked cold.
+#[test]
+fn removing_rows_allocates_what_it_did_before_the_split() -> Result<(), ScenarioError> {
+    let result = RefCell::new(Ok(()));
+    gui::testing::both_passes(|pass| {
+        let bytes = match removal_bytes(pass, 1_024) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                *result.borrow_mut() = Err(e);
+                return;
+            }
+        };
+        pass.measured(|| {
+            println!("REMOVAL-BYTES 1024: {bytes}");
+            assert!(
+                bytes <= REMOVAL_BYTES_BEFORE + 8,
+                "{bytes} bytes, before the split {REMOVAL_BYTES_BEFORE}"
+            );
+        });
+    });
+    result.into_inner()
+}
+
+/// [`removing_rows_allocates_what_it_did_before_the_split`]'s figure on the
+/// pre-split commit (HEAD `d6fff50c`), same tree.
+const REMOVAL_BYTES_BEFORE: u64 = 740_625;
+
+/// Class 8 (GUI-MONO-ROWS r2): revival inside one list. Rows 1 and 2 leave;
+/// 1 comes back with a new payload at a new index; 3 leaves and takes 1's
+/// freed record slot; 3's exit ends while 2's plays; 2 comes back at index
+/// 0. Every row shows its own data and the revived row keeps its node.
+/// Plain and cold.
+#[test]
+fn class_8_rows_revived_in_the_list_keep_their_records() -> Result<(), ScenarioError> {
+    for cold in [false, true] {
+        let items = Signal::new(vec![(1, 0), (2, 0), (3, 0), (4, 0)]);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(gui::component::each(
+                        move || items.get(),
+                        |it: &Item| it.0,
+                        |r: gui::component::Row<Item, u32>| {
+                            let ms = if r.key() == 2 { 400.0 } else { 100.0 };
+                            div()
+                                .duration_ms(ms)
+                                .exit_animation(gui::Animation::exit().fade(0.0))
+                                .child(row_text(r))
+                                .into_element()
+                        },
+                    ))
+                    .into_element()
+            },
+            320,
+            480,
+            1.0,
+        )?;
+        s.check_cold(cold);
+        s.play_motion();
+        s.settle()?;
+        let node_of = |rows: &[(String, gui::geometry::NodeId)], k: u32| {
+            rows.iter()
+                .find(|(t, _)| t.starts_with(&format!("k{k} ")))
+                .map(|(_, id)| *id)
+        };
+        let two = node_of(&rows_shown(&s), 2);
+        s.act("1 and 2 leave", || items.set(vec![(3, 0), (4, 0)]));
+        s.settle()?;
+        s.act("1 back", || items.set(vec![(3, 0), (4, 0), (1, 7)]));
+        s.settle()?;
+        s.act("3 leaves", || items.set(vec![(4, 0), (1, 7)]));
+        s.settle()?;
+        s.wait(std::time::Duration::from_millis(150));
+        s.settle()?;
+        s.act("2 back", || items.set(vec![(2, 9), (4, 0), (1, 7)]));
+        s.settle()?;
+        assert_eq!(
+            texts(&s),
+            ["k2 p9 i0", "k4 p0 i1", "k1 p7 i2"],
+            "cold {cold}: each row its own data"
+        );
+        assert_eq!(node_of(&rows_shown(&s), 2), two, "cold {cold}: 2 kept its node");
+    }
+    Ok(())
 }

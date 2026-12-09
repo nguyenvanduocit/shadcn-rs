@@ -20,6 +20,16 @@
 //! occurrence: the n-th row with an equal key is (key, n), every item is
 //! shown, and the duplicate is reported in every build ([`take_duplicate_keys`]).
 //!
+//! **One store per item and key type** (GUI-MONO 2b, D264/D265): what reads
+//! an item or a key (the key matching, the occurrences, the item and index
+//! writes, a row's mount, the cold listing and the referee's own listing) is
+//! compiled per `(T, K)` in [`Rows`]; everything that works on row identities
+//! alone (the longest increasing run, the teardown, the exits and their
+//! order, the referee's checks) is compiled once, in [`Core`]. The store is
+//! entered once per commit and once per mounted row, never per kept row
+//! (after Leptos's keyed diff, `tachys/src/view/keyed.rs`: generic over the
+//! key only, it yields an index mapping that the rest applies).
+//!
 //! **A cold frame never runs the commit** ([`Rows::cold`]): it lists the
 //! source again, takes the live row of each (key, occurrence) as it is and
 //! mounts the ones the live tree lacks inside the fork (ADR-0026, "What a cold
@@ -27,17 +37,18 @@
 //! commit keeps no undo log of the retained tree. **The structural referee**
 //! ([`referee`]) lists every control node's source and compares it with the
 //! range the node gave its parent and with each row's signals. It shares no
-//! code with the diff, the LIS or the commit.
+//! code with the diff, the LIS or the commit: its mapping from identity to
+//! record is its own.
 
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Debug};
 use std::hash::{Hash, Hasher};
 use std::panic::Location;
 use std::rc::Rc;
 
-use super::presence::{Exits, leaving_copy, may_exit, successors};
+use super::presence::{Exit, Exits, leaving_copy, may_exit, successors};
 use super::{
     ComponentElement, Fault, Id, InstanceKey, PopCurrent, apply_marks, cleared, contain, contain_binding, create,
     opaque, path_step, resolve_into, unmount, with_tree,
@@ -161,7 +172,10 @@ where
         Location::caller(),
         Rc::new(items),
         Rc::new(key),
-        Rc::new(move |row| view(row).into_element()),
+        Rc::new(move |row| {
+            store_call();
+            view(row).into_element()
+        }),
     ))
 }
 
@@ -201,6 +215,7 @@ impl IntoElement for Show {
             }),
             Rc::new(|branch: &bool| *branch),
             Rc::new(move |row: Row<bool, bool>| {
+                store_call();
                 if row.key() {
                     then()
                 } else {
@@ -255,7 +270,10 @@ where
         Location::caller(),
         Rc::new(move || vec![Chosen(which())]),
         Rc::new(Chosen::clone),
-        Rc::new(move |row: Row<Chosen<K>, Chosen<K>>| view(&row.key().0).into_element()),
+        Rc::new(move |row: Row<Chosen<K>, Chosen<K>>| {
+            store_call();
+            view(&row.key().0).into_element()
+        }),
     ))
 }
 
@@ -327,7 +345,6 @@ pub(super) trait State {
     /// The rows that leave, playing their exits (none: empty, no
     /// allocation).
     fn leaving(&self) -> Vec<Id>;
-    /// The referee's findings against `range`, what the node gave its parent.
     /// The referee's findings for node `me` against `tree`, what the live
     /// root last gave layout ([`referee`]).
     fn referee(&self, me: Id, tree: &Physical) -> Vec<String>;
@@ -361,16 +378,13 @@ where
     fn fresh(&self) -> Box<dyn State> {
         Box::new(Rows {
             desc: self.clone(),
-            next_row: 0,
             rows: Vec::new(),
             read: None,
             held: Vec::new(),
             reported: Vec::new(),
-            exits: Exits::default(),
+            left: Vec::new(),
             leaving_by_key: HashMap::new(),
-            #[cfg(debug_assertions)]
-            shown: None,
-            merged: Vec::new(),
+            core: Core::new(self.site, self.name),
         })
     }
 }
@@ -407,9 +421,9 @@ struct Read<T, K> {
     keys: Vec<K>,
 }
 
+/// The store of a keyed node: what reads its items and keys, compiled per
+/// `(T, K)` (GUI-MONO 2b). Its identity work goes to [`Core`].
 struct Rows<T: 'static, K: 'static> {
-    /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
-    next_row: u64,
     desc: Desc<T, K>,
     /// The rows, in the order the parent is given them.
     rows: Vec<Kept<T, K>>,
@@ -420,12 +434,48 @@ struct Rows<T: 'static, K: 'static> {
     /// The keys duplicated at the last commit, reported once while they
     /// stay so.
     reported: Vec<K>,
+    /// The leaving rows' records, each at the slot its exit names
+    /// ([`Leave::slot`]).
+    left: Vec<Option<Kept<T, K>>>,
+    /// Each leaving row's slot and instance by its identity in the source
+    /// (key, occurrence): a revival finds it in O(1) (K4d r1, D).
+    leaving_by_key: HashMap<(K, u32), (usize, Id)>,
+    core: Core,
+}
+
+impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
+    fn clone(&self) -> Self {
+        Self {
+            desc: self.desc.clone(),
+            rows: self.rows.clone(),
+            read: self.read.clone(),
+            held: self.held.clone(),
+            reported: self.reported.clone(),
+            left: self.left.clone(),
+            leaving_by_key: self.leaving_by_key.clone(),
+            core: self.core.clone(),
+        }
+    }
+}
+
+/// The exits that ended, the last placed first, and each shown row's place.
+type Ended = (Vec<Exit<Id, Leave>>, HashMap<Id, usize>);
+
+/// What a keyed node keeps that no item or key type touches: the rows'
+/// order, their exits and the referee's record. Compiled once (GUI-MONO 2b).
+#[derive(Clone)]
+struct Core {
+    site: &'static Location<'static>,
+    name: &'static str,
+    /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
+    next_row: u64,
     /// The rows that left with an exit to play, frozen, by instance, each
     /// at the place it held ([`Exits`], ADR-0026 "Leaving").
-    exits: Exits<Id, Leave<T, K>>,
-    /// Each leaving row's instance by its identity in the source (key,
-    /// occurrence): a revival finds it in O(1) (K4d r1, D).
-    leaving_by_key: HashMap<(K, u32), Id>,
+    exits: Exits<Id, Leave>,
+    /// How many record slots the leaving rows have used, and those free
+    /// again (reset once none leaves).
+    slots: usize,
+    free: Vec<usize>,
     /// What the node showed as its last live commit began, read from the
     /// range it gave its parent (debug builds): the referee's own record of
     /// the order a commit started from (K4d r1, E).
@@ -436,38 +486,84 @@ struct Rows<T: 'static, K: 'static> {
     merged: Vec<Id>,
 }
 
-/// A row that leaves: what the commit kept of it, and when its exits end.
-struct Leave<T: 'static, K: 'static> {
-    kept: Kept<T, K>,
+/// A row that leaves: its layout identity, the slot of its record in the
+/// store, and when its exits end.
+#[derive(Clone, Debug)]
+struct Leave {
+    ident: ElementKey,
+    slot: usize,
     /// Pending until layout reports the resolved deadline.
     until: Option<u64>,
 }
 
-impl<T: 'static, K: Clone + 'static> Clone for Leave<T, K> {
-    fn clone(&self) -> Self {
-        Self {
-            kept: self.kept.clone(),
-            until: self.until,
+/// The commit's mapping from the old rows to the new places: the common
+/// prefix `..start`, the suffix (`old_end..` to `new_end..`), each middle
+/// place's old row (or [`NONE`]) and the old rows that left, by their
+/// places among the old rows (one word per row, as before the split).
+struct Diff {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+    from: Vec<usize>,
+    gone: Vec<usize>,
+}
+
+impl Diff {
+    /// The old row new place `j` keeps, and whether it moves (off the
+    /// longest increasing run `stays`).
+    fn source(&self, j: usize, stays: &[bool]) -> (Option<usize>, bool) {
+        if j < self.start {
+            return (Some(j), false);
         }
+        if j >= self.new_end {
+            return (Some(self.old_end.saturating_add(j.saturating_sub(self.new_end))), false);
+        }
+        let m = j.saturating_sub(self.start);
+        let f = self.from.get(m).copied().filter(|&f| f != NONE);
+        (f, f.is_some() && !stays.get(m).copied().unwrap_or(false))
     }
 }
 
-impl<T: Clone + 'static, K: Clone + 'static> Clone for Rows<T, K> {
-    fn clone(&self) -> Self {
-        Self {
-            desc: self.desc.clone(),
-            next_row: self.next_row,
-            rows: self.rows.clone(),
-            read: self.read.clone(),
-            held: self.held.clone(),
-            reported: self.reported.clone(),
-            exits: self.exits.clone(),
-            leaving_by_key: self.leaving_by_key.clone(),
-            #[cfg(debug_assertions)]
-            shown: self.shown.clone(),
-            merged: self.merged.clone(),
-        }
+/// A record as the referee reads it (non-generic): what [`Core::referee`]
+/// checks against the tree and the source listing.
+struct Record {
+    inst: Id,
+    ident: ElementKey,
+    occ: u32,
+    /// The index its row's signal says.
+    index: usize,
+    /// Whether its row's signal says another key than the record.
+    other_key: bool,
+}
+
+/// A place of the source as the referee lists it (non-generic).
+struct Listed {
+    /// Its place in the source (for its key's text).
+    at: usize,
+    occ: u32,
+    /// The record of its identity, by the referee's own mapping.
+    row: Option<usize>,
+    /// Whether its identity is also leaving.
+    leaving: bool,
+    /// Whether the record's item differs from the source's.
+    stale: bool,
+}
+
+/// A text made only when it is printed (a finding's key).
+struct Lazy<F>(F);
+
+impl<F: Fn() -> String> fmt::Display for Lazy<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&(self.0)())
     }
+}
+
+/// Whose key [`Core::referee`] says in a finding.
+#[derive(Clone, Copy)]
+enum KeyOf {
+    Record(usize),
+    Exit(usize),
+    Source(usize),
 }
 
 /// No old row: a new place's row is mounted.
@@ -483,19 +579,14 @@ where
     /// in a turn (held, [`Self::held`]).
     fn mount(
         desc: &Desc<T, K>,
-        next_row: &mut u64,
+        core: &mut Core,
         me: Id,
         scope: Scope,
         (key, occ): (K, u32),
         item: T,
         index: usize,
     ) -> Option<Kept<T, K>> {
-        let namespace = with_tree(|tree| tree.get(me).map(|node| node.namespace))?;
-        // A structural placement can be reproduced in another window or thread.
-        // The generational instance and scope remain the identities for callbacks.
-        let serial = *next_row;
-        let ident = path_step(namespace, serial);
-        *next_row = serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids());
+        let ident = core.next_ident(me)?;
         let view = Rc::clone(&desc.view);
         let place = Place {
             key: key.clone(),
@@ -509,7 +600,7 @@ where
             view(Row { item, place })
         })?;
         let (item, place) = made?;
-        bump(|s| s.mounts = s.mounts.saturating_add(1));
+        tally(Tally::Mount);
         Some(Kept {
             key,
             occ,
@@ -521,17 +612,240 @@ where
     }
 
     /// The order given from now on: the present rows, each leaving one
-    /// put back at its place.
+    /// put back at its place. None leaving (most lists, most commits): the
+    /// rows, into the buffer kept, no list of them made first (K4d r1, F).
     fn merge(&mut self) {
-        // None leaving (most lists, most commits): the rows, into the
-        // buffer kept, no list of them made first (K4d r1, F).
-        if self.exits.is_empty() {
-            self.merged.clear();
-            self.merged.extend(self.rows.iter().map(|r| r.inst));
+        let merged = &mut self.core.merged;
+        merged.clear();
+        merged.extend(self.rows.iter().map(|r| r.inst));
+        self.core.merge_exits();
+    }
+
+    /// Tear down the leaving rows whose exits ended, the last placed first;
+    /// each one's record goes right after its own teardown (as before the
+    /// split: class 4).
+    fn end_exits(&mut self, me: Id) {
+        let Some((ended, mut at)) = self.core.ended(me) else {
+            return;
+        };
+        let mut all = crate::engine::Gather::new();
+        for (n, e) in ended.into_iter().enumerate() {
+            let kept = self.left.get_mut(e.row.slot).and_then(Option::take);
+            let identity = kept.as_ref().map(|k| (k.key.clone(), k.occ));
+            if let Some(identity) = &identity
+                && self.leaving_by_key.get(identity) == Some(&(e.row.slot, e.id))
+            {
+                self.leaving_by_key.remove(identity);
+            }
+            self.core.end_one(me, &mut all, n, &e, &mut at);
+        }
+        self.core.after_ended(me, &at);
+        self.forget_left();
+        all.finish();
+    }
+
+    /// What left goes, the last placed first (the teardown order), each
+    /// row's record dropped right after its own teardown (class 4): a row
+    /// whose output declares an exit that plays leaves (frozen, its scope
+    /// alive, at its place) and its record is kept for its revival; any
+    /// other is unmounted, its scope disposed. One word and one byte per
+    /// removed row, as before the split.
+    fn tear_down(&mut self, me: Id, gone: &[usize], old: &mut [Option<Kept<T, K>>]) {
+        let now = crate::clock::frame_nanos();
+        let play = EXITS_PLAY.get();
+        let nominated: Vec<bool> = gone
+            .iter()
+            .map(|&i| {
+                play && !suppressed(Suppress::NoLeave)
+                    && old
+                        .get(i)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|r| row_may_exit(r.inst))
+            })
+            .collect();
+        let anchored = !self.core.exits.is_empty() || nominated.contains(&true);
+        let next: HashMap<Id, Option<Id>> = if anchored {
+            let torn: HashSet<Id> = gone
+                .iter()
+                .zip(&nominated)
+                .filter(|(_, n)| !**n)
+                .filter_map(|(&i, _)| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
+                .collect();
+            let gone_ids: HashSet<Id> = gone
+                .iter()
+                .filter_map(|&i| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
+                .collect();
+            self.core.next_of(&torn, &gone_ids)
+        } else {
+            HashMap::new()
+        };
+        let mut torn_now: HashMap<Id, Option<Id>> = HashMap::new();
+        for (n, (&i, nominated)) in gone.iter().zip(nominated).rev().enumerate() {
+            let Some(row) = old.get_mut(i).and_then(Option::take) else {
+                continue;
+            };
+            if n == 0 && suppressed(Suppress::DropRecord) {
+                continue;
+            }
+            let before = next.get(&row.inst).copied().flatten();
+            if nominated {
+                let slot = self.core.start_exit(me, row.inst, row.ident, before, now);
+                self.leaving_by_key.insert((row.key.clone(), row.occ), (slot, row.inst));
+                if self.left.len() <= slot {
+                    self.left.resize_with(slot.saturating_add(1), || None);
+                }
+                if let Some(at) = self.left.get_mut(slot) {
+                    *at = Some(row);
+                }
+            } else {
+                if anchored {
+                    torn_now.insert(row.inst, before);
+                }
+                finish_row(me, row.inst, row.ident);
+                tally(Tally::Unmount);
+            }
+        }
+        self.core.exits.removed(&torn_now);
+    }
+
+    /// None leaving: the leaving records' slots start again.
+    fn forget_left(&mut self) {
+        if self.core.exits.is_empty() && self.core.slots > 0 {
+            self.left.clear();
+            self.leaving_by_key.clear();
+            self.core.free.clear();
+            self.core.slots = 0;
+        }
+    }
+
+    /// Back before its exit ended: the same row, thawed, never a new mount
+    /// (ADR-0026, "Leaving").
+    fn revive(&mut self, me: Id, key: &K, occ: u32) -> Option<Kept<T, K>> {
+        if self.core.exits.is_empty() || suppressed(Suppress::Revive) {
+            return None;
+        }
+        let (slot, inst) = self.leaving_by_key.remove(&(key.clone(), occ))?;
+        if self.left.get(slot).and_then(Option::as_ref).map(|k| k.inst) != Some(inst) {
+            return None;
+        }
+        let slot = self.core.revive(me, inst)?;
+        let row = self.left.get_mut(slot).and_then(Option::take);
+        self.forget_left();
+        row
+    }
+
+    /// The commit's mapping (the store's one pass over the keys per commit).
+    fn diff(old: &[Kept<T, K>], keys: &[K], occ: &[u32]) -> Diff {
+        let n = keys.len();
+        let same = |o: Option<&Kept<T, K>>, j: usize| {
+            o.is_some_and(|o| keys.get(j) == Some(&o.key) && occ.get(j) == Some(&o.occ))
+        };
+        // The common prefix and suffix are kept in place.
+        let mut start = 0_usize;
+        while start < n && same(old.get(start), start) {
+            start = start.saturating_add(1);
+        }
+        let (mut old_end, mut new_end) = (old.len(), n);
+        while old_end > start && new_end > start && same(old.get(old_end.saturating_sub(1)), new_end.saturating_sub(1))
+        {
+            old_end = old_end.saturating_sub(1);
+            new_end = new_end.saturating_sub(1);
+        }
+        // The middle: each new place's old row, by identity.
+        let mid = new_end.saturating_sub(start);
+        let mut from = vec![NONE; mid];
+        let mut gone = Vec::new();
+        let mut wanted: HashMap<(&K, u32), usize> = HashMap::with_capacity(mid);
+        for j in start..new_end {
+            if let (Some(k), Some(&o)) = (keys.get(j), occ.get(j)) {
+                wanted.insert((k, o), j.saturating_sub(start));
+            }
+        }
+        for (i, row) in old.iter().enumerate().take(old_end).skip(start) {
+            match wanted.get(&(&row.key, row.occ)).and_then(|&j| from.get_mut(j)) {
+                Some(at) => *at = i,
+                None => gone.push(i),
+            }
+        }
+        Diff {
+            start,
+            old_end,
+            new_end,
+            from,
+            gone,
+        }
+    }
+
+    /// A kept or revived row gets its new item and index, each written only
+    /// when it changed.
+    fn write(row: &Kept<T, K>, item: T, index: usize) {
+        if !row.item.with_untracked(|was| *was == item) {
+            row.item.set(item);
+        }
+        if row.place.with_untracked(|p| p.index != index) {
+            row.place.update(|p| p.index = index);
+        }
+    }
+
+    /// The referee's record of what node `me` shows as a live commit
+    /// begins (exits play, else none starts and those left end now).
+    #[cfg(debug_assertions)]
+    fn record_shown(&mut self, me: Id) {
+        if !EXITS_PLAY.get() {
+            self.core.shown = None;
             return;
         }
-        let present: Vec<Id> = self.rows.iter().map(|r| r.inst).collect();
+        let mut by_ident = HashMap::with_capacity(self.rows.len().saturating_add(self.core.exits.len()));
+        for r in &self.rows {
+            by_ident.insert(r.ident, (r.inst, false));
+        }
+        self.core.shown = Some(Rc::new(self.core.shown_now(me, by_ident)));
+    }
+}
+
+impl Core {
+    fn new(site: &'static Location<'static>, name: &'static str) -> Self {
+        Self {
+            site,
+            name,
+            next_row: 0,
+            exits: Exits::default(),
+            slots: 0,
+            free: Vec::new(),
+            #[cfg(debug_assertions)]
+            shown: None,
+            merged: Vec::new(),
+        }
+    }
+
+    /// The key the next row under node `me` is placed by. A structural
+    /// placement can be reproduced in another window or thread; the
+    /// generational instance and scope remain the identities for callbacks.
+    fn next_ident(&mut self, me: Id) -> Option<ElementKey> {
+        let namespace = with_tree(|tree| tree.get(me).map(|node| node.namespace))?;
+        let serial = self.next_row;
+        let ident = path_step(namespace, serial);
+        self.next_row = serial.checked_add(1).unwrap_or_else(|| crate::engine::exhausted_ids());
+        Some(ident)
+    }
+
+    fn order(&self) -> Vec<Id> {
+        self.merged.clone()
+    }
+
+    /// `merged` holds the present rows: each leaving one put back at its
+    /// place among them.
+    fn merge_exits(&mut self) {
+        if self.exits.is_empty() {
+            return;
+        }
+        let present = self.merged.clone();
         self.exits.order_into(&present, &mut self.merged);
+        self.misplace();
+    }
+
+    /// A test's fault: the first leaving row one place off.
+    fn misplace(&mut self) {
         if suppressed(Suppress::Misplace)
             && let Some(at) = self.merged.iter().position(|id| self.exits.iter().any(|e| e.id == *id))
         {
@@ -544,24 +858,62 @@ where
         }
     }
 
-    /// Freeze a nominated row at its old place until layout reports its exits.
-    fn start_exit(&mut self, me: Id, row: Kept<T, K>, before: Option<Id>, now: u64) {
-        if let Some(own) = with_tree(|t| t.get(row.inst).map(|i| i.scope)) {
+    /// Where each row of `gone` stands as it leaves, and where the exits
+    /// before a row torn down now go: what follows it in the order given
+    /// among what stays (`torn` goes at once). Only asked when an exit is
+    /// in play: a list with none pays nothing.
+    fn next_of(&self, torn: &HashSet<Id>, gone: &HashSet<Id>) -> HashMap<Id, Option<Id>> {
+        self.merged
+            .iter()
+            .copied()
+            .zip(successors(&self.merged, |id| !torn.contains(&id)))
+            .filter(|(id, _)| gone.contains(id))
+            .collect()
+    }
+
+    /// Freeze a nominated row at its old place until layout reports its
+    /// exits; the slot its record goes to.
+    fn start_exit(&mut self, me: Id, inst: Id, ident: ElementKey, before: Option<Id>, now: u64) -> usize {
+        if let Some(own) = with_tree(|t| t.get(inst).map(|i| i.scope)) {
             own.freeze();
         }
-        let inst = row.inst;
-        self.leaving_by_key.insert((row.key.clone(), row.occ), inst);
-        self.exits.leave(inst, Leave { kept: row, until: None }, before, now);
+        let slot = self.free.pop().unwrap_or_else(|| {
+            let slot = self.slots;
+            self.slots = slot.saturating_add(1);
+            slot
+        });
+        self.exits.leave(
+            inst,
+            Leave {
+                ident,
+                slot,
+                until: None,
+            },
+            before,
+            now,
+        );
         due_by(me, None);
         FROZE.set(true);
         bump_presence(|s| s.leaves = s.leaves.saturating_add(1));
+        slot
     }
 
-    /// Tear down the rows whose exits ended by now (all of them once exits
-    /// stop playing: instant or reduced motion), the last placed first.
-    fn end_exits(&mut self, me: Id) {
+    /// Exit `inst` taken out: its identity is back. Its record's slot.
+    fn revive(&mut self, me: Id, inst: Id) -> Option<usize> {
+        let back = self.exits.revive(inst)?;
+        self.free.push(back.row.slot);
         if self.exits.is_empty() {
-            return;
+            DUE.with_borrow_mut(|due| due.retain(|(_, node)| *node != me));
+        }
+        Some(back.row.slot)
+    }
+
+    /// The rows whose exits ended by now (all of them once exits stop
+    /// playing: instant or reduced motion), the last placed first, and the
+    /// places of the order given; `None` when none ended.
+    fn ended(&mut self, me: Id) -> Option<Ended> {
+        if self.exits.is_empty() {
+            return None;
         }
         let now = crate::clock::frame_nanos();
         let play = EXITS_PLAY.get();
@@ -571,44 +923,81 @@ where
         if ended.is_empty() {
             // Due for an end that went with a revival: the next one's.
             due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
-            return;
+            return None;
         }
         let at: HashMap<Id, usize> = self.merged.iter().enumerate().map(|(n, &id)| (id, n)).collect();
         ended.sort_by_key(|e| std::cmp::Reverse(at.get(&e.id).copied().unwrap_or(usize::MAX)));
-        let mut all = crate::engine::Gather::new();
-        for (n, e) in ended.into_iter().enumerate() {
-            let identity = (e.row.kept.key.clone(), e.row.kept.occ);
-            if self.leaving_by_key.get(&identity) == Some(&e.id) {
-                self.leaving_by_key.remove(&identity);
-            }
-            if n == 0 && suppressed(Suppress::DropExit) {
-                continue;
-            }
-            all.run(|| finish_row(me, e.id, e.row.kept.ident));
-            bump(|s| s.unmounts = s.unmounts.saturating_add(1));
-            bump_presence(|s| s.exits_ended = s.exits_ended.saturating_add(1));
+        Some((ended, at))
+    }
+
+    /// Tear down the `n`-th row whose exit ended; its record slot is free.
+    fn end_one(
+        &mut self,
+        me: Id,
+        all: &mut crate::engine::Gather,
+        n: usize,
+        e: &Exit<Id, Leave>,
+        at: &mut HashMap<Id, usize>,
+    ) {
+        at.remove(&e.id);
+        self.free.push(e.row.slot);
+        if n == 0 && suppressed(Suppress::DropExit) {
+            return;
         }
-        // The next end of those still leaving.
+        all.run(|| finish_row(me, e.id, e.row.ident));
+        tally(Tally::Unmount);
+        bump_presence(|s| s.exits_ended = s.exits_ended.saturating_add(1));
+    }
+
+    /// After the ended rows went: the next end of those still leaving, and
+    /// the order from now on (what was given less what ended, the leaving
+    /// at their places).
+    fn after_ended(&mut self, me: Id, at: &HashMap<Id, usize>) {
         if !self.exits.is_empty() {
             due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
         }
-        self.merge();
-        all.finish();
+        if self.exits.is_empty() {
+            self.merged.retain(|id| at.contains_key(id));
+        } else {
+            let exits = &mut self.exits;
+            let present: Vec<Id> = self
+                .merged
+                .iter()
+                .copied()
+                .filter(|id| at.contains_key(id) && exits.get_mut(*id).is_none())
+                .collect();
+            exits.order_into(&present, &mut self.merged);
+            self.misplace();
+        }
+    }
+
+    fn report_exits(&mut self, reports: &[(Id, Option<u64>)]) -> Option<u64> {
+        let mut earliest = None;
+        for &(id, duration) in reports {
+            #[cfg(test)]
+            count_hidden_lookup();
+            if let Some(exit) = self.exits.get_mut(id) {
+                let end = exit.since.saturating_add(duration.unwrap_or(0));
+                exit.row.until = Some(end);
+                earliest = Some(earliest.map_or(end, |e: u64| e.min(end)));
+            }
+        }
+        earliest
     }
 }
 
 /// What a control node showed as a live commit began (K4d r1, E), read
 /// from the range it gave its parent, not from its order's making: the
-/// referee places each leaving row by it ([`Rows::placement`]).
+/// referee places each leaving row by it ([`Core::placement`]).
 #[cfg(debug_assertions)]
 #[derive(Debug, Default)]
 struct Shown {
     /// The rows, in the order the range gave them.
     order: Vec<Id>,
     /// Those of them leaving then.
-    leaving: std::collections::HashSet<Id>,
+    leaving: HashSet<Id>,
     /// Those present then whose output declares an exit that takes time.
-    exiting: std::collections::HashSet<Id>,
+    exiting: HashSet<Id>,
 }
 
 /// Whether `el` or a node under it declares an exit that takes time
@@ -641,24 +1030,14 @@ fn declares_exit<'a>(el: &'a Element, todo: &mut Vec<&'a Element>) -> bool {
 }
 
 #[cfg(debug_assertions)]
-impl<T, K> Rows<T, K>
-where
-    T: Clone + Eq + 'static,
-    K: Clone + Eq + Hash + Debug + 'static,
-{
-    /// What node `me` shows now: its range's rows, in order.
-    fn shown_now(&self, me: Id) -> Shown {
-        let n = self.rows.len().saturating_add(self.exits.len());
-        let mut by_ident: HashMap<ElementKey, (Id, bool)> = HashMap::with_capacity(n);
-        by_ident.extend(
-            self.rows
-                .iter()
-                .map(|r| (r.ident, (r.inst, false)))
-                .chain(self.exits.iter().map(|e| (e.row.kept.ident, (e.id, true)))),
-        );
+impl Core {
+    /// What node `me` shows now: its range's rows, in order. `by_ident`
+    /// holds the present rows by the key they are placed by.
+    fn shown_now(&self, me: Id, mut by_ident: HashMap<ElementKey, (Id, bool)>) -> Shown {
+        by_ident.extend(self.exits.iter().map(|e| (e.row.ident, (e.id, true))));
         let range = with_tree(|t| t.get(me).and_then(|i| i.range.clone()));
         let mut shown = Shown {
-            order: Vec::with_capacity(n),
+            order: Vec::with_capacity(by_ident.len()),
             ..Shown::default()
         };
         // One walk buffer for every row: a commit's record allocates a
@@ -690,22 +1069,27 @@ where
     /// revival takes its place to whoever stood before it). And a row
     /// shown then, present, declaring an exit, while exits play, is not
     /// torn down at once.
-    fn placement(&self, before: &Shown, tree: &Physical) -> Vec<String> {
-        let site = self.desc.site;
-        let name = self.desc.name;
+    fn placement(
+        &self,
+        records: &[Record],
+        before: &Shown,
+        tree: &Physical,
+        key: &dyn Fn(KeyOf) -> String,
+    ) -> Vec<String> {
+        let site = self.site;
+        let name = self.name;
         let mut wrong = Vec::new();
-        let present: std::collections::HashSet<Id> = self.rows.iter().map(|r| r.inst).collect();
-        let leaving: HashMap<Id, &K> = self.exits.iter().map(|e| (e.id, &e.row.kept.key)).collect();
+        let present: HashSet<Id> = records.iter().map(|r| r.inst).collect();
+        let leaving: HashMap<Id, usize> = self.exits.iter().map(|e| (e.id, e.row.slot)).collect();
         // Now: every row whose node layout got, in the tree's order.
-        let mut now: Vec<(usize, Id)> = self
-            .rows
+        let mut now: Vec<(usize, Id)> = records
             .iter()
             .map(|r| (r.ident, r.inst))
-            .chain(self.exits.iter().map(|e| (e.row.kept.ident, e.id)))
+            .chain(self.exits.iter().map(|e| (e.row.ident, e.id)))
             .filter_map(|(k, id)| tree.at(k).map(|(at, _)| (at, id)))
             .collect();
         now.sort_unstable_by_key(|(at, _)| *at);
-        let shown_now: std::collections::HashSet<Id> = now.iter().map(|(_, id)| *id).collect();
+        let shown_now: HashSet<Id> = now.iter().map(|(_, id)| *id).collect();
         // Then: for each place, the first row after it still shown, a
         // revived one (leaving then, present now) passed over.
         let counts = |id: &Id| shown_now.contains(id) && !(before.leaving.contains(id) && present.contains(id));
@@ -718,13 +1102,14 @@ where
             }
         }
         for (n, (_, id)) in now.iter().enumerate() {
-            let Some(key) = leaving.get(id) else { continue };
+            let Some(&slot) = leaving.get(id) else { continue };
             // Not shown then (no record yet): nothing to place it by.
             let Some(&expected) = follows.get(id) else { continue };
             let actual = now.get(n.saturating_add(1)).map(|(_, id)| *id);
             if actual != expected {
                 wrong.push(format!(
-                    "{name} at {site}: the leaving row of key {key:?} stands before {actual:?}, where it left it stood before {expected:?}"
+                    "{name} at {site}: the leaving row of key {} stands before {actual:?}, where it left it stood before {expected:?}",
+                    key(KeyOf::Exit(slot))
                 ));
             }
         }
@@ -736,6 +1121,177 @@ where
                         "{name} at {site}: a row that left with an exit to play was torn down at once"
                     ));
                 }
+            }
+        }
+        wrong
+    }
+}
+
+impl Core {
+    /// The referee's checks for node `me` (see [`referee`]): each record
+    /// against the instance it names, each leaving row, the rows mounted
+    /// under the node, and the source as the store listed it (`listed`,
+    /// by its own mapping) against the records and `tree`. `key` gives a
+    /// key's text for a finding.
+    fn referee(
+        &self,
+        me: Id,
+        tree: &Physical,
+        records: &[Record],
+        listed: &[Listed],
+        key: &dyn Fn(KeyOf) -> String,
+    ) -> Vec<String> {
+        let site = self.site;
+        let name = self.name;
+        let mut wrong = Vec::new();
+        // The live row instances: what the instance tree holds under the
+        // node, whatever its records say.
+        let live: HashSet<Id> =
+            with_tree(|t| t.get(me).map(|i| i.children.values().copied().collect())).unwrap_or_default();
+        // Each record checked against the instance it names.
+        for (at, r) in records.iter().enumerate() {
+            let named = with_tree(|t| t.get(r.inst).map(|i| (i.key, i.scope.is_alive())));
+            match named {
+                None | Some((_, false)) => wrong.push(format!(
+                    "{name} at {site}: the record of key {} names an instance that is gone",
+                    key(KeyOf::Record(at))
+                )),
+                Some((ident, true)) if ident != Some(r.ident) => wrong.push(format!(
+                    "{name} at {site}: the record of key {} names the instance of another row",
+                    key(KeyOf::Record(at))
+                )),
+                Some(_) => {}
+            }
+            if r.other_key {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {} says another key",
+                    key(KeyOf::Record(at))
+                ));
+            }
+            if !live.contains(&r.inst) {
+                wrong.push(format!(
+                    "{name} at {site}: the record of key {} names no row of the node",
+                    key(KeyOf::Record(at))
+                ));
+            }
+        }
+        // Each leaving row: a live instance under the node, frozen, never
+        // also present, its node in the tree where it was placed.
+        let present_ids: HashSet<Id> = records.iter().map(|r| r.inst).collect();
+        for e in self.exits.iter() {
+            // A key's text only for a finding.
+            let k = Lazy(|| key(KeyOf::Exit(e.row.slot)));
+            let named = with_tree(|t| t.get(e.id).map(|i| (i.key, i.scope.is_alive(), i.scope.is_frozen())));
+            match named {
+                None | Some((_, false, _)) => wrong.push(format!(
+                    "{name} at {site}: the leaving row of key {k} names an instance that is gone"
+                )),
+                Some((ident, true, frozen)) => {
+                    if ident != Some(e.row.ident) {
+                        wrong.push(format!(
+                            "{name} at {site}: the leaving row of key {k} names the instance of another row"
+                        ));
+                    }
+                    if !frozen {
+                        wrong.push(format!("{name} at {site}: the leaving row of key {k} is not frozen"));
+                    }
+                }
+            }
+            if !live.contains(&e.id) {
+                wrong.push(format!(
+                    "{name} at {site}: the leaving row of key {k} is not a row of the node"
+                ));
+            }
+            if present_ids.contains(&e.id) {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {k} is both present and leaving"
+                ));
+            }
+            if places_node(e.id) && tree.at(e.row.ident).is_none() {
+                wrong.push(format!(
+                    "{name} at {site}: the leaving row of key {k} is not in the tree while its exit plays"
+                ));
+            }
+        }
+        #[cfg(debug_assertions)]
+        if let Some(before) = &self.shown {
+            wrong.extend(self.placement(records, before, tree, key));
+        }
+        let leaving_ids: HashSet<Id> = self.exits.iter().map(|e| e.id).collect();
+        for id in &live {
+            if !present_ids.contains(id) && !leaving_ids.contains(id) {
+                wrong.push(format!(
+                    "{name} at {site}: a row is mounted under the node and not in the node's rows (present or leaving)"
+                ));
+            }
+        }
+        // The source, row by row, against the records and the tree.
+        let mut last: Option<(usize, usize)> = None;
+        let mut visited: HashSet<Id> = HashSet::with_capacity(records.len());
+        for (index, l) in listed.iter().enumerate() {
+            let k = Lazy(|| key(KeyOf::Source(l.at)));
+            let occ = l.occ;
+            if l.leaving {
+                wrong.push(format!(
+                    "{name} at {site}: key {k} (#{occ}) is in the source and still leaving: it came back and was not revived"
+                ));
+            }
+            let Some(row) = l.row.and_then(|r| records.get(r)) else {
+                wrong.push(format!(
+                    "{name} at {site}: key {k} (#{occ}) is in the source and not mounted"
+                ));
+                continue;
+            };
+            visited.insert(row.inst);
+            if tree.twice.contains(&row.ident) {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {k} is placed twice in the tree"
+                ));
+            }
+            if l.stale {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {k} holds an item the source no longer has"
+                ));
+            }
+            if row.index != index {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {k} says index {}, the source {index}",
+                    row.index
+                ));
+            }
+            if places_node(row.inst) && tree.at(row.ident).is_none() {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {k} is mounted and its node is not in the tree"
+                ));
+            }
+            // Its first node in the tree: after the row before's, under the
+            // same parent.
+            let Some((pos, parent)) = anchor(row.inst, tree) else {
+                continue;
+            };
+            if let Some((before, under)) = last {
+                if pos <= before {
+                    wrong.push(format!(
+                        "{name} at {site}: the row of key {k} is out of the source's order in the tree"
+                    ));
+                }
+                if parent != under {
+                    wrong.push(format!(
+                        "{name} at {site}: the row of key {k} is under another parent than the rows before it"
+                    ));
+                }
+            }
+            last = Some((pos, parent));
+        }
+        // Nothing left over: every record and every row under the node is
+        // one the source has.
+        for (at, r) in records.iter().enumerate() {
+            if !visited.contains(&r.inst) {
+                wrong.push(format!(
+                    "{name} at {site}: the row of key {} (#{}) is not in the source",
+                    key(KeyOf::Record(at)),
+                    r.occ
+                ));
             }
         }
         wrong
@@ -764,6 +1320,14 @@ fn row_may_exit(inst: Id) -> bool {
     })
 }
 
+/// A revived row: its scope thawed.
+fn thaw(inst: Id) {
+    if let Some(own) = with_tree(|t| t.get(inst).map(|i| i.scope)) {
+        own.thaw();
+    }
+    bump_presence(|s| s.revives = s.revives.saturating_add(1));
+}
+
 impl<T, K> State for Rows<T, K>
 where
     T: Clone + Eq + 'static,
@@ -780,182 +1344,60 @@ where
     }
 
     fn commit(&mut self, me: Id, scope: Scope) -> Vec<Id> {
-        // Exits play (else none starts, and those left end now): the
-        // referee's record of what this commit starts from.
+        store_call();
         #[cfg(debug_assertions)]
-        {
-            self.shown = EXITS_PLAY.get().then(|| Rc::new(self.shown_now(me)));
-        }
+        self.record_shown(me);
         // Exits that played out go first: their rows are torn down.
         self.end_exits(me);
         let Some(Read { items, keys }) = self.read.take() else {
-            return self.order();
+            return self.core.order();
         };
-        bump(|s| s.commits = s.commits.saturating_add(1));
+        tally(Tally::Commit);
         let occ = occurrences(&keys, Some((&self.desc, &mut self.reported)));
         if keys.is_empty() && suppressed(Suppress::KeepStale) {
-            return self.order();
+            return self.core.order();
         }
         // Held identities are tried again.
         self.held.clear();
         let old = std::mem::take(&mut self.rows);
-        let n = keys.len();
-        let same = |o: Option<&Kept<T, K>>, j: usize| {
-            o.is_some_and(|o| keys.get(j) == Some(&o.key) && occ.get(j) == Some(&o.occ))
-        };
-        // The common prefix and suffix are kept in place.
-        let mut start = 0_usize;
-        while start < n && same(old.get(start), start) {
-            start = start.saturating_add(1);
-        }
-        let (mut old_end, mut new_end) = (old.len(), n);
-        while old_end > start && new_end > start && same(old.get(old_end.saturating_sub(1)), new_end.saturating_sub(1))
-        {
-            old_end = old_end.saturating_sub(1);
-            new_end = new_end.saturating_sub(1);
-        }
-        // The middle: each new place's old row, by identity.
-        let mid = new_end.saturating_sub(start);
-        let mut from = vec![NONE; mid];
-        let mut gone = Vec::new();
-        {
-            let mut wanted: HashMap<(&K, u32), usize> = HashMap::with_capacity(mid);
-            for j in start..new_end {
-                if let (Some(k), Some(&o)) = (keys.get(j), occ.get(j)) {
-                    wanted.insert((k, o), j.saturating_sub(start));
-                }
-            }
-            for (i, row) in old.iter().enumerate().take(old_end).skip(start) {
-                match wanted.get(&(&row.key, row.occ)).and_then(|&j| from.get_mut(j)) {
-                    Some(at) => *at = i,
-                    None => gone.push(i),
-                }
-            }
-        }
-        let stays = longest_increasing(&from);
+        let diff = Self::diff(&old, &keys, &occ);
+        let stays = longest_increasing(&diff.from);
         let mut old: Vec<Option<Kept<T, K>>> = old.into_iter().map(Some).collect();
-        // What left goes first, before anything new mounts: a row whose
-        // output declares an exit that plays leaves (frozen, its scope
-        // alive, at its place); any other is unmounted, its scope disposed.
-        // The last placed first: the teardown order.
-        let now = crate::clock::frame_nanos();
-        let play = EXITS_PLAY.get();
-        let nominated: Vec<bool> = gone
-            .iter()
-            .map(|&i| {
-                play && !suppressed(Suppress::NoLeave)
-                    && old
-                        .get(i)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|r| row_may_exit(r.inst))
-            })
-            .collect();
-        // Where each row that leaves stands, and where the exits before a
-        // row torn down now go: what follows it among what stays. Only
-        // when an exit is in play (a list with none pays nothing).
-        let anchored = !self.exits.is_empty() || nominated.contains(&true);
-        let next: HashMap<Id, Option<Id>> = if anchored {
-            let torn: std::collections::HashSet<Id> = gone
-                .iter()
-                .zip(&nominated)
-                .filter(|(_, n)| !**n)
-                .filter_map(|(&i, _)| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
-                .collect();
-            let gone_ids: std::collections::HashSet<Id> = gone
-                .iter()
-                .filter_map(|&i| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
-                .collect();
-            self.merged
-                .iter()
-                .copied()
-                .zip(successors(&self.merged, |id| !torn.contains(&id)))
-                .filter(|(id, _)| gone_ids.contains(id))
-                .collect()
-        } else {
-            HashMap::new()
-        };
-        let mut torn_now: HashMap<Id, Option<Id>> = HashMap::new();
-        for (n, (i, nominated)) in gone.into_iter().zip(nominated).rev().enumerate() {
-            if let Some(row) = old.get_mut(i).and_then(Option::take) {
-                if n == 0 && suppressed(Suppress::DropRecord) {
-                    continue;
-                }
-                let before = next.get(&row.inst).copied().flatten();
-                if nominated {
-                    self.start_exit(me, row, before, now);
-                } else {
-                    if anchored {
-                        torn_now.insert(row.inst, before);
-                    }
-                    finish_row(me, row.inst, row.ident);
-                    bump(|s| s.unmounts = s.unmounts.saturating_add(1));
-                }
-            }
-        }
-        self.exits.removed(&torn_now);
-        let mut rows = Vec::with_capacity(n);
+        // What left goes first, before anything new mounts; the records of
+        // those that leave are kept for their revival.
+        self.tear_down(me, &diff.gone, &mut old);
+        let mut rows = Vec::with_capacity(keys.len());
         let mut moved = 0_u64;
         // The first row moved (its place now, its place before): what a
         // suppressed move leaves where it was (tests).
         let mut first_moved: Option<(usize, usize)> = None;
         for (j, item) in items.into_iter().enumerate() {
-            let source = if j < start {
-                Some(j)
-            } else if j >= new_end {
-                Some(old_end.saturating_add(j.saturating_sub(new_end)))
-            } else {
-                let m = j.saturating_sub(start);
-                let f = from.get(m).copied().filter(|&f| f != NONE);
-                if f.is_some() && !stays.get(m).copied().unwrap_or(false) {
-                    moved = moved.saturating_add(1);
-                    if first_moved.is_none() {
-                        first_moved = f.map(|f| (rows.len(), f));
-                    }
+            let (source, moves) = diff.source(j, &stays);
+            if moves {
+                moved = moved.saturating_add(1);
+                if first_moved.is_none() {
+                    first_moved = source.map(|f| (rows.len(), f));
                 }
-                f
-            };
+            }
             let index = rows.len();
             if let Some(row) = source.and_then(|i| old.get_mut(i).and_then(Option::take)) {
-                if !row.item.with_untracked(|was| *was == item) {
-                    row.item.set(item);
-                }
-                if row.place.with_untracked(|p| p.index != index) {
-                    row.place.update(|p| p.index = index);
-                }
+                Self::write(&row, item, index);
                 rows.push(row);
                 continue;
             }
             let (Some(key), Some(&o)) = (keys.get(j), occ.get(j)) else {
                 continue;
             };
-            // Back before its exit ended: the same row, thawed, never a
-            // new mount (ADR-0026, "Leaving").
-            if !self.exits.is_empty()
-                && !suppressed(Suppress::Revive)
-                && let Some(inst) = self.leaving_by_key.remove(&(key.clone(), o))
-                && let Some(back) = self.exits.revive(inst)
-            {
-                let row = back.row.kept;
-                if self.exits.is_empty() {
-                    DUE.with_borrow_mut(|due| due.retain(|(_, node)| *node != me));
-                }
-                if !row.item.with_untracked(|was| *was == item) {
-                    row.item.set(item);
-                }
-                if row.place.with_untracked(|p| p.index != index) {
-                    row.place.update(|p| p.index = index);
-                }
-                if let Some(own) = with_tree(|t| t.get(row.inst).map(|i| i.scope)) {
-                    own.thaw();
-                }
-                bump_presence(|s| s.revives = s.revives.saturating_add(1));
+            if let Some(row) = self.revive(me, key, o) {
+                Self::write(&row, item, index);
+                thaw(row.inst);
                 rows.push(row);
                 continue;
             }
             if suppressed(Suppress::Insert) {
                 continue;
             }
-            match Self::mount(&self.desc, &mut self.next_row, me, scope, (key.clone(), o), item, index) {
+            match Self::mount(&self.desc, &mut self.core, me, scope, (key.clone(), o), item, index) {
                 Some(row) => rows.push(row),
                 None => self.held.push((key.clone(), o)),
             }
@@ -972,26 +1414,31 @@ where
         {
             std::mem::swap(&mut a.inst, &mut b.inst);
         }
-        bump(|s| s.moves = s.moves.saturating_add(moved));
+        tally(Tally::Moves(moved));
         self.rows = rows;
         self.merge();
-        self.order()
+        self.core.order()
     }
 
     fn cold(&mut self, me: Id, scope: Scope) -> Vec<Id> {
         let Some(Read { items, keys }) = self.read.take() else {
-            return self.order();
+            return self.core.order();
         };
         let occ = occurrences::<T, K>(&keys, None);
-        let live: HashMap<(&K, u32), Id> = self.rows.iter().map(|r| ((&r.key, r.occ), r.inst)).collect();
+        let live: HashMap<(&K, u32), usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, r)| ((&r.key, r.occ), at))
+            .collect();
         let mut order = Vec::with_capacity(keys.len());
         for ((item, key), &o) in items.into_iter().zip(&keys).zip(&occ) {
-            if let Some(&id) = live.get(&(key, o)) {
-                order.push(id);
+            if let Some(row) = live.get(&(key, o)).and_then(|&at| self.rows.get(at)) {
+                order.push(row.inst);
             } else if !self.held.iter().any(|(k, h)| k == key && *h == o)
                 && let Some(row) = Self::mount(
                     &self.desc,
-                    &mut self.next_row,
+                    &mut self.core,
                     me,
                     scope,
                     (key.clone(), o),
@@ -1004,8 +1451,8 @@ where
         }
         // The leaving rows, as the live node holds them (a cold frame never
         // freezes, thaws or ends one), at their places among the rows.
-        let mut merged = Vec::with_capacity(order.len().saturating_add(self.exits.len()));
-        self.exits.order_into(&order, &mut merged);
+        let mut merged = Vec::with_capacity(order.len().saturating_add(self.core.exits.len()));
+        self.core.exits.order_into(&order, &mut merged);
         merged
     }
 
@@ -1014,197 +1461,86 @@ where
     }
 
     fn order(&self) -> Vec<Id> {
-        self.merged.clone()
+        self.core.order()
     }
 
     fn leaving(&self) -> Vec<Id> {
-        self.exits.iter().map(|e| e.id).collect()
+        self.core.exits.iter().map(|e| e.id).collect()
     }
 
     fn report_exits(&mut self, reports: &[(Id, Option<u64>)]) -> Option<u64> {
-        let mut earliest = None;
-        for &(id, duration) in reports {
-            #[cfg(test)]
-            count_hidden_lookup();
-            if let Some(exit) = self.exits.get_mut(id) {
-                let end = exit.since.saturating_add(duration.unwrap_or(0));
-                exit.row.until = Some(end);
-                earliest = Some(earliest.map_or(end, |e: u64| e.min(end)));
-            }
-        }
-        earliest
+        self.core.report_exits(reports)
     }
 
     fn referee(&self, me: Id, tree: &Physical) -> Vec<String> {
-        let site = self.desc.site;
-        let name = self.desc.name;
-        let mut wrong = Vec::new();
         let (items, keys): (Vec<T>, Vec<K>) = crate::reactive::untracked(|| {
             let items = (self.desc.items)();
             let keys = items.iter().map(|t| (self.desc.key)(t)).collect();
             (items, keys)
         });
-        // The live row instances: what the instance tree holds under the
-        // node, whatever its records say.
-        let live: std::collections::HashSet<Id> =
-            with_tree(|t| t.get(me).map(|i| i.children.values().copied().collect())).unwrap_or_default();
-        // Each record checked against the instance it names.
-        for r in &self.rows {
-            let named = with_tree(|t| t.get(r.inst).map(|i| (i.key, i.scope.is_alive())));
-            match named {
-                None | Some((_, false)) => wrong.push(format!(
-                    "{name} at {site}: the record of key {:?} names an instance that is gone",
-                    r.key
-                )),
-                Some((ident, true)) if ident != Some(r.ident) => wrong.push(format!(
-                    "{name} at {site}: the record of key {:?} names the instance of another row",
-                    r.key
-                )),
-                Some(_) => {}
-            }
-            if r.place.with_untracked(|p| p.key != r.key) {
-                wrong.push(format!("{name} at {site}: the row of key {:?} says another key", r.key));
-            }
-            if !live.contains(&r.inst) {
-                wrong.push(format!(
-                    "{name} at {site}: the record of key {:?} names no row of the node",
-                    r.key
-                ));
-            }
-        }
-        // Each leaving row: a live instance under the node, frozen, never
-        // also present, its node in the tree where it was placed.
-        let present_ids: std::collections::HashSet<Id> = self.rows.iter().map(|r| r.inst).collect();
-        for e in self.exits.iter() {
-            let r = &e.row.kept;
-            let named = with_tree(|t| t.get(e.id).map(|i| (i.key, i.scope.is_alive(), i.scope.is_frozen())));
-            match named {
-                None | Some((_, false, _)) => wrong.push(format!(
-                    "{name} at {site}: the leaving row of key {:?} names an instance that is gone",
-                    r.key
-                )),
-                Some((ident, true, frozen)) => {
-                    if ident != Some(r.ident) {
-                        wrong.push(format!(
-                            "{name} at {site}: the leaving row of key {:?} names the instance of another row",
-                            r.key
-                        ));
-                    }
-                    if !frozen {
-                        wrong.push(format!(
-                            "{name} at {site}: the leaving row of key {:?} is not frozen",
-                            r.key
-                        ));
-                    }
-                }
-            }
-            if !live.contains(&e.id) {
-                wrong.push(format!(
-                    "{name} at {site}: the leaving row of key {:?} is not a row of the node",
-                    r.key
-                ));
-            }
-            if present_ids.contains(&e.id) {
-                wrong.push(format!(
-                    "{name} at {site}: the row of key {:?} is both present and leaving",
-                    r.key
-                ));
-            }
-            if places_node(e.id) && tree.at(r.ident).is_none() {
-                wrong.push(format!(
-                    "{name} at {site}: the leaving row of key {:?} is not in the tree while its exit plays",
-                    r.key
-                ));
-            }
-        }
-        #[cfg(debug_assertions)]
-        if let Some(before) = &self.shown {
-            wrong.extend(self.placement(before, tree));
-        }
-        let leaving_ids: std::collections::HashSet<Id> = self.exits.iter().map(|e| e.id).collect();
-        for id in &live {
-            if !present_ids.contains(id) && !leaving_ids.contains(id) {
-                wrong.push(format!(
-                    "{name} at {site}: a row is mounted under the node and not in the node's rows (present or leaving)"
-                ));
-            }
-        }
-        // The source, row by row, against the records and the tree.
-        let by_identity: HashMap<(&K, u32), &Kept<T, K>> = self.rows.iter().map(|r| ((&r.key, r.occ), r)).collect();
-        let leaving_by_identity: std::collections::HashSet<(&K, u32)> =
-            self.exits.iter().map(|e| (&e.row.kept.key, e.row.kept.occ)).collect();
+        // The referee's own mapping (failure class 11): the records and the
+        // leaving rows by identity, made here, never the commit's.
+        let by_identity: HashMap<(&K, u32), usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(at, r)| ((&r.key, r.occ), at))
+            .collect();
+        let leaving: HashMap<(&K, u32), usize> = self
+            .left
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, r)| r.as_ref().map(|r| ((&r.key, r.occ), slot)))
+            .collect();
         let mut counted: HashMap<&K, u32> = HashMap::new();
-        let mut present = 0_usize;
-        let mut last: Option<(usize, usize)> = None;
-        let mut visited: std::collections::HashSet<Id> = std::collections::HashSet::with_capacity(self.rows.len());
-        for (item, key) in items.iter().zip(&keys) {
+        let mut listed = Vec::with_capacity(keys.len());
+        for (at, (item, key)) in items.iter().zip(&keys).enumerate() {
             let n = counted.entry(key).or_insert(0);
             let occ = *n;
             *n = n.saturating_add(1);
             if self.held.iter().any(|(k, h)| k == key && *h == occ) {
                 continue;
             }
-            let index = present;
-            present = present.saturating_add(1);
-            if leaving_by_identity.contains(&(key, occ)) {
-                wrong.push(format!(
-                    "{name} at {site}: key {key:?} (#{occ}) is in the source and still leaving: it came back and was not revived"
-                ));
-            }
-            let Some(row) = by_identity.get(&(key, occ)) else {
-                wrong.push(format!(
-                    "{name} at {site}: key {key:?} (#{occ}) is in the source and not mounted"
-                ));
-                continue;
-            };
-            visited.insert(row.inst);
-            if tree.twice.contains(&row.ident) {
-                wrong.push(format!(
-                    "{name} at {site}: the row of key {key:?} is placed twice in the tree"
-                ));
-            }
-            if row.item.with_untracked(|v| v != item) {
-                wrong.push(format!(
-                    "{name} at {site}: the row of key {key:?} holds an item the source no longer has"
-                ));
-            }
-            let at = row.place.with_untracked(|p| p.index);
-            if at != index {
-                wrong.push(format!(
-                    "{name} at {site}: the row of key {key:?} says index {at}, the source {index}"
-                ));
-            }
-            if places_node(row.inst) && tree.at(row.ident).is_none() {
-                wrong.push(format!(
-                    "{name} at {site}: the row of key {key:?} is mounted and its node is not in the tree"
-                ));
-            }
-            // Its first node in the tree: after the row before's, under the
-            // same parent.
-            let Some((pos, parent)) = anchor(row.inst, tree) else {
-                continue;
-            };
-            if let Some((before, under)) = last {
-                if pos <= before {
-                    wrong.push(format!(
-                        "{name} at {site}: the row of key {key:?} is out of the source's order in the tree"
-                    ));
-                }
-                if parent != under {
-                    wrong.push(format!(
-                        "{name} at {site}: the row of key {key:?} is under another parent than the rows before it"
-                    ));
-                }
-            }
-            last = Some((pos, parent));
+            let row = by_identity.get(&(key, occ)).copied();
+            listed.push(Listed {
+                at,
+                occ,
+                row,
+                leaving: leaving.contains_key(&(key, occ)),
+                stale: row
+                    .and_then(|r| self.rows.get(r))
+                    .is_some_and(|r| r.item.with_untracked(|v| v != item)),
+            });
         }
-        // Nothing left over: every record and every row under the node is
-        // one the source has.
-        for r in &self.rows {
-            if !visited.contains(&r.inst) {
+        let records: Vec<Record> = self
+            .rows
+            .iter()
+            .map(|r| {
+                let (index, other_key) = r.place.with_untracked(|p| (p.index, p.key != r.key));
+                Record {
+                    inst: r.inst,
+                    ident: r.ident,
+                    occ: r.occ,
+                    index,
+                    other_key,
+                }
+            })
+            .collect();
+        let text = |of: KeyOf| -> String {
+            let key = match of {
+                KeyOf::Record(at) => self.rows.get(at).map(|r| &r.key),
+                KeyOf::Exit(slot) => self.left.get(slot).and_then(Option::as_ref).map(|r| &r.key),
+                KeyOf::Source(at) => keys.get(at),
+            };
+            key.map_or_else(|| "(no record)".to_owned(), |k| format!("{k:?}"))
+        };
+        let mut wrong = self.core.referee(me, tree, &records, &listed, &text);
+        // Each leaving row's record is at the slot its exit names.
+        for e in self.core.exits.iter() {
+            if self.left.get(e.row.slot).and_then(Option::as_ref).map(|r| r.inst) != Some(e.id) {
                 wrong.push(format!(
-                    "{name} at {site}: the row of key {:?} (#{}) is not in the source",
-                    r.key, r.occ
+                    "{} at {}: a leaving row has no record of its key",
+                    self.core.name, self.core.site
                 ));
             }
         }
@@ -1318,6 +1654,7 @@ fn row_slot(ident: ElementKey) -> InstanceKey {
 /// Mount a row under control node `control`, `setup` (its view) run once,
 /// untracked, in a new scope under `scope`. `None` when it panicked in a
 /// turn: the half-made row is torn down, the panic goes to the arbiter.
+/// Only the call of `setup` is compiled per row type.
 fn mount_row(
     control: Id,
     scope: Scope,
@@ -1325,6 +1662,15 @@ fn mount_row(
     name: &'static str,
     setup: impl FnOnce() -> Element,
 ) -> Option<Id> {
+    let (id, own) = row_instance(control, scope, ident, name);
+    let pop = PopCurrent;
+    let made = crate::engine::attempt(|| crate::reactive::body(own, name, setup));
+    drop(pop);
+    row_made(control, id, ident, made)
+}
+
+/// A new row instance under `control`, current; its scope.
+fn row_instance(control: Id, scope: Scope, ident: ElementKey, name: &'static str) -> (Id, Scope) {
     let own = scope.run(Scope::new);
     let id = create(Some((control, ident)), own, name, false);
     with_tree(|t| {
@@ -1338,9 +1684,11 @@ fn mount_row(
         }
     });
     with_tree(|t| t.current.push(id));
-    let pop = PopCurrent;
-    let made = crate::engine::attempt(|| crate::reactive::body(own, name, setup));
-    drop(pop);
+    (id, own)
+}
+
+/// What a row's view made: installed, or the half-made row torn down.
+fn row_made(control: Id, id: Id, ident: ElementKey, made: Result<Element, crate::engine::Failed>) -> Option<Id> {
     match made {
         Ok(element) => {
             super::install(id, element);
@@ -1545,7 +1893,7 @@ pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
         Vec::new()
     };
     // The rows that leave show frozen and inert, their exits playing.
-    let leaving: std::collections::HashSet<Id> = with_tree(|t| {
+    let leaving: HashSet<Id> = with_tree(|t| {
         t.get(id)
             .and_then(|i| i.control.as_ref())
             .map(|c| c.leaving().into_iter().collect())
@@ -1761,6 +2109,16 @@ impl StructureStats {
             moves: self.moves.saturating_sub(before.moves),
         }
     }
+
+    /// `dyn` calls into a keyed node's per-`(T, K)` store since the thread
+    /// started (GUI-MONO 2b, D265), counted by the callee: the store's live
+    /// commit and a row's view behind `desc.view`. One per commit and one
+    /// per mounted row, never per kept row (measures).
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn store_calls() -> u64 {
+        STORE_CALLS.get()
+    }
 }
 
 /// What leaving rows did since the thread started (ADR-0026, "Leaving").
@@ -1808,18 +2166,17 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
             place: Signal::new(Place { key: k, index: k }),
         })
         .collect();
+    let mut core = Core::new(desc.site, desc.name);
+    core.next_row = u64::try_from(n).unwrap_or_default();
     let mut state = Rows {
         desc,
-        next_row: u64::try_from(n).unwrap_or_default(),
         rows,
         read: None,
         held: Vec::new(),
         reported: Vec::new(),
-        exits: Exits::default(),
+        left: Vec::new(),
         leaving_by_key: HashMap::new(),
-        #[cfg(debug_assertions)]
-        shown: None,
-        merged: Vec::new(),
+        core,
     };
     state.merge();
     crate::heap::allocations(|| state.merge()).1
@@ -1842,10 +2199,42 @@ pub fn structure_stats() -> StructureStats {
     STRUCTURE.get()
 }
 
-fn bump(f: impl FnOnce(&mut StructureStats)) {
+/// What a structure count records.
+#[derive(Clone, Copy)]
+enum Tally {
+    /// A live commit.
+    Commit,
+    /// A row mounted.
+    Mount,
+    Unmount,
+    Moves(u64),
+}
+
+/// Count `what` (not per row type: GUI-MONO 2b).
+fn tally(what: Tally) {
     let mut s = STRUCTURE.get();
-    f(&mut s);
+    match what {
+        Tally::Commit => s.commits = s.commits.saturating_add(1),
+        Tally::Mount => s.mounts = s.mounts.saturating_add(1),
+        Tally::Unmount => s.unmounts = s.unmounts.saturating_add(1),
+        Tally::Moves(n) => s.moves = s.moves.saturating_add(n),
+    }
     STRUCTURE.set(s);
+}
+
+/// A `dyn` call into a keyed node's typed store has begun: counted by the
+/// callee, the store's [`State::commit`] and a row view behind `desc.view`
+/// (testing builds; [`StructureStats::store_calls`]).
+#[inline]
+fn store_call() {
+    #[cfg(feature = "testing")]
+    STORE_CALLS.set(STORE_CALLS.get().saturating_add(1));
+}
+
+#[cfg(feature = "testing")]
+crate::engine::engine_local! {
+    /// [`StructureStats::store_calls`].
+    [Fork] static STORE_CALLS: Cell<u64> = const { Cell::new(0) };
 }
 
 crate::engine::engine_local! {

@@ -600,7 +600,7 @@ fn called_out(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn F
     reach_erased(site, owner, f, Reaching::Callback);
 }
 
-/// What kind of user code the gate reaches: what [`lent`] enters around it.
+/// What kind of user code the gate reaches: what [`run_lent`] enters around it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaching {
     /// A caller's closure ([`call_out_of`]): in a debug build its reads are
@@ -647,7 +647,7 @@ fn reach_erased(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn
     let _context = crate::field::context(site, owner, None);
     if !dispatching() {
         if super::forking() {
-            lent(f, kind);
+            run_lent(f, kind);
             return;
         }
         // `in_turn` of it: no turn runs and no fork, so a turn of the
@@ -661,7 +661,7 @@ fn reach_erased(site: Site, owner: Option<crate::reactive::OwnerId>, f: &mut dyn
 /// Run `f`, user code inside a turn: its panic to the arbiter, and whether
 /// it ran to its end in what it wrote.
 fn reached(f: &mut dyn FnMut(), kind: Reaching) {
-    if let Err(p) = catch_unwind(AssertUnwindSafe(|| lent(&mut *f, kind))) {
+    if let Err(p) = catch_unwind(AssertUnwindSafe(|| run_lent(&mut *f, kind))) {
         raise(p);
         contained(crate::reactive::flush_unbatched);
     }
@@ -671,8 +671,9 @@ fn reached(f: &mut dyn FnMut(), kind: Reaching) {
 /// (ADR-0035, D4). The call of `f` is the one call through `dyn` the gate
 /// makes per user-code call (issue 733): the lend and, in a debug build, a
 /// callback's own read context are entered here as guards around it.
+/// Not `lent`: that name is [`super::lent`]'s, whether a lend is open.
 #[inline]
-fn lent(f: &mut dyn FnMut(), kind: Reaching) {
+fn run_lent(f: &mut dyn FnMut(), kind: Reaching) {
     super::lend(|| {
         #[cfg(debug_assertions)]
         if kind == Reaching::Callback {

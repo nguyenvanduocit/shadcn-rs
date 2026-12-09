@@ -370,3 +370,150 @@ passed on the tree before the change. Broken variants, run and reverted: `in_own
 gate (the class 3/19 test went red: the second handler ran after its owner was disposed); `in_owner` answering
 the fork answer outside a fork (the class 1 key test and the class 3/19 test went red: the parent did not hear
 the key). `dispatch_kinds` passes plain and cold.
+
+## Batch 2b (2026-12-09, task GUI-MONO-ROWS): the keyed `Rows<T, K>` split
+
+`Rows<T, K>` keeps only what reads an item or a key: the typed records, the diff (prefix, suffix, middle map),
+the item and index writes, a row's mount, the cold listing, the revival lookup and the referee's own listing. A
+non-generic `Core` holds the identity work: the row serial, the exits (`Exits<Id, Leave>`, `Leave` = ident,
+record slot, until), the teardown, exit start, revival, exit ends and their order, `merged`, and every referee
+check (on `Record`/`Listed` rows the store builds; key text through `&dyn Fn(KeyOf)`, made only for a finding).
+Leaving records live in a per-store slab `left: Vec<Option<Kept>>` indexed by `Leave::slot`. Shape is an
+inversion of the handoff's: no `dyn` per commit or per mount at all (Leptos `tachys/src/view/keyed.rs`: generic
+over the key, it yields an index mapping the rest applies). `mount_row` is split into a non-generic
+`row_instance`/`row_made` around the generic call of the view. `StructureStats::store_calls()` (testing
+feature) counts entries into the typed store: one per live commit plus one per mounted row.
+
+### Runtime gate (`MONO_COST-MEASURE`, release, min of 5 after a warm-up; each side taken twice, same tree)
+
+The 10k harness is `mono_cost.rs` `rows_*`: an `each` over 10,000 `(u32, u32)` rows keyed by `.0`, one edit and
+settle measured per round. Other tasks edited `gui` (app, events, layout) between my first before (06:41) and
+after (06:58): dispatch moved +1.9% with no control code in it. So the before was retaken on the after tree with
+HEAD's `control.rs` put back by Write (plus a `store_calls` stub), then the split restored (sha1 checked).
+
+| case | before (run 1 / run 2) | after (run 1 / run 2) | delta | store_calls |
+|---|---|---|---|---|
+| rows_same | 20,766,671 / 20,765,518 | 21,105,858 / 21,105,606 | +1.6% | 1 |
+| rows_append | 20,668,561 / 20,662,254 | 21,096,155 / 20,987,506 | +1.6% | 2 (1 mount) |
+| rows_move | 32,535,556 / 32,510,518 | 32,658,245 / 32,629,445 | +0.4% | 1 |
+| rows_remove | 24,045,053 / 24,048,324 | 24,371,144 / 24,370,281 | +1.3% | 1 |
+| rows_reverse | 30,331,959 / 30,334,228 | 30,443,048 / 30,480,760 | +0.4% | 1 |
+| dispatch | 537,439,955 / 537,432,812 | 537,361,968 / 537,334,148 | -0.0% | |
+| read | 858,121,315 / 858,109,229 | 858,113,646 / 858,090,651 | -0.0% | |
+| rebuild | 100,517,340 / 100,654,345 | 100,490,889 / 100,326,392 | -0.2% | |
+| recompute | 358,550,694 / 358,534,224 | 358,530,581 / 358,527,464 | -0.0% | |
+| write (new, issue 738b) | 675,065,125 / 675,059,085 | 675,083,496 / 675,091,506 | +0.0% | |
+
+All within +3.0%; store_calls = 1 + mounts in every rows case. Setups, unmounts, bindings, alloc and frame_alloc
+identical in every case. `bytes` rises by 111 in rows_remove (3,474,178 → 3,474,289) and about 105 in rebuild
+(which removes a row): the teardown's per-gone vectors carry `Gone` (24 B) and `Option<usize>` slots instead of
+`usize` and `bool`; same allocation count. The +1.6% on an unchanged recommit is likely the store/core call
+boundary (`diff`, `tear_down`, `merge_exits` are out of line now); not profiled.
+
+### Compile (mono stats)
+
+`cargo rustc -p chatcn --lib --features gallery -- -Zdump-mono-stats=... -Zdump-mono-stats-format=json`. The
+first after run hit a full `/Volumes/Build`; rerun once the volume was cleared (load 4.6, swap 2.4 GB at start;
+swap peaked at 5.5 GB during chatcn codegen and fell back to 3.5 GB). Stats in
+`/Volumes/Build/shadcn-rs/agents/GUI-MONO-ROWS/mono-{before,after}/`.
+
+| | items | instantiations | size estimate |
+|---|---|---|---|
+| before (1d tree, 06:31) | 94,324 | 1,791,311 | 25,722,209 |
+| after 2b | 94,234 | 1,334,040 (0.745x) | 17,694,257 (0.688x, -31.2%) |
+| against phase 1 (41,516,807; 2,851,775) | | 0.468x | 0.426x (-57.4%) |
+
+Batch 2's targets (<= 24.9M, <= 1.7M) are met. `gui::component::control` items alone fall 1,800,923 →
+936,862; the rest is the std generics the per-`(T, K)` identity code pulled in, now compiled once: `slice::Iter::
+fold` -584k, `Rows::referee` -317k, `HashMap::extend` -223k, `LocalKey::try_with` -185k (the per-type `bump`
+closures), `Rows::commit` -168k, the stable sort of ended exits -159k and -151k, `map_fold` -144k. The new typed
+pieces add little: `Rows::diff` +85k, `revive` +33k, `record_shown` +30k, `write` +17k.
+
+**rlib:** the after build ran to its end: `libchatcn-c78a37899131a684.rlib` = **1,717,364,624 bytes (1.72 GB)**,
+from 2.35 GB (0.732x; 3.20 GB at phase 1; batch 2 target <= 2.0 GB met).
+
+### Tests
+
+`mono_erasure.rs` 2b section (plain and `GUI_COLD_CHECK=1`): class 1 a row view that panics is held and tried
+again; class 1 a key fn that panics keeps the rows; class 2 a row that writes the source (an effect's write lands;
+a view's direct write is the misuse fault "a render wrote live state", and the list goes on); class 3 a cleanup
+disposes what the source reads mid-commit; class 8 moves while the commit is held (the list in a leaving branch)
+land on revival; class 11 equal keys are rows by occurrence. New seeded generator `rows_seeded.rs` (48 seeds × 24
+frames: insert, remove, move, payload, reverse, duplicate, replace, clear; panicking views and key fns; rows with
+a 100 ms exit; an identity model independent of the commit) checks texts, node identity and views == cleanups.
+`k4d_presence` (18) and `duplicate_keys` pass cold; `gui-pbt` `keyed_each` passes plain and cold (read-only).
+Broken variants, run and reverted:
+- V1 `held` never cleared: the class 1 view test (referee: "the row of key 2 says index 2, the source 1"), the
+  class 2 test and the generator (seed 2) went red.
+- V2 no item/index write on revival: the generator went red (seed 4, "holds an item the source no longer has",
+  "says index 2, the source 4"); the class 8 test does not see it (it revives the `show` branch, whose item and
+  index do not change).
+- V3 a leaving row's record dropped from the slab: class 8 and the generator went red ("a leaving row has no
+  record of its key").
+- `component::slice_tests::a_sleeping_layer_woken_after_another_opened_paints_above_it` fails ("Some(2) over
+  Some(7)") with the split and also with HEAD's `control.rs` code put back by Write on the same tree (then the
+  split restored, sha1 checked): not 2b's; filed to SCROLL-SPACE.
+- Issue 738a: `Signal::with_untracked` swallowing a reader's panic: gui-pbt `reactive_graph` went red at
+  "step 0 ReadVia(0, 5, 0): a panicking reader of node 0" (signal.rs reverted, no diff).
+
+### Round 2 (review findings)
+
+The same-tree before is HEAD's `Rows` used as a temporary module that `Desc::fresh` picked when
+`GUI_MONO_BEFORE` was set. The module and the switch were removed after these runs.
+
+- **Key drop order (class 4).** In the split, clearing `[1, 2, 3]` dropped the keys as `[1, 2, 3, 3, 2, 1]`,
+  where HEAD gave `[3, 2, 1, 3, 2, 1]`. `Rows::tear_down` is generic again, following HEAD: rows go in reverse,
+  and each record is dropped right after its own `finish_row`. A leaving row's exit is started by
+  `Core::start_exit`. `Rows::end_exits` drops each ended record after `Core::end_one`. Test:
+  `class_4_a_cleared_list_drops_each_key_after_its_own_teardown` (red on the split, green now).
+- **Bytes per removed row.** `Diff::gone` is a `Vec<usize>` again, nominations a `Vec<bool>`, and there is no
+  slot vector. `removing_rows_allocates_what_it_did_before_the_split` removes 1,024 of 2,048 rows (debug, with
+  measured and cold passes):
+
+  | | bytes |
+  |---|---|
+  | HEAD | 740,625 |
+  | split r1 | 780,529 (red) |
+  | split r2 | 740,625 |
+
+  MONO_COST `bytes` now equals before in every rows case: 3,474,210 in `rows_remove`. Rebuild matches before
+  within ±8 in 9 of 10 samples (19,965,868 to 19,965,892). One sample showed +4,104 B and 2 extra
+  allocations, and that did not repeat in 4 more pairs.
+- **`store_calls` counts at the call sites.** The count is taken by the callee: `State::commit` and the view
+  closures that `each`, `Show` and `dynamic_view` build. It is no longer taken inside `tally`.
+  Broken variant V4 adds an uncounted-by-the-store `desc.view` call per kept row. With it, `rows_same` and
+  `rows_move` read 10,001 against 1 and fail. The variant was reverted.
+- **Class 8 revival in the list.** `class_8_rows_revived_in_the_list_keep_their_records` (plain and cold):
+  - rows 1 and 2 leave;
+  - 1 revives with a new payload and a new index;
+  - 3 leaves and reuses 1's slot;
+  - 3's exit ends while 2's still plays;
+  - 2 revives at index 0.
+
+  The result is `["k2 p9 i0", "k4 p0 i1", "k1 p7 i2"]`, and row 2 keeps its node.
+
+MONO_COST, release, two runs per side, same tree:
+
+| case | before (run 1 / run 2) | after (run 1 / run 2) | delta | bytes |
+|---|---|---|---|---|
+| rows_same | 20,765,713 / 20,766,921 | 21,134,535 / 21,134,813 | +1.8% | = |
+| rows_append | 20,669,315 / 20,669,079 | 21,126,922 / 21,111,844 | +2.2% | = |
+| rows_move | 32,541,442 / 32,518,675 | 32,925,735 / 32,895,726 | +1.2% | = |
+| rows_remove | 24,045,701 / 24,048,600 | 24,399,922 / 24,413,652 | +1.5% | = |
+| rows_reverse | 30,348,007 / 30,357,970 | 30,707,399 / 30,700,955 | +1.2% | = |
+| rebuild | 100,550,690 / 100,947,814 | 100,519,562 / 101,748,539 | -0.0% / +0.8% | ±8 |
+
+Every delta is within +3.0%. Setups, unmounts, bindings, alloc and frame_alloc are identical, and
+store_calls = 1 + mounts.
+
+**Mono stats** were taken at load 7.4 and swap 2.2 GB, in `mono-after-r2/`:
+
+| | size | instantiations |
+|---|---|---|
+| r1 | 17,694,257 | |
+| r2 | 18,267,265 | 1,382,576 |
+| change | +573,008 | |
+
+`gui::component::control` accounts for +94,711 of the size rise (+0.5%). The generic `tear_down` adds +93k and
+`end_exits` +44k; `commit` falls -50k. The other +433k is outside `control`: other agents' edits since r1. The
+result is still -29% against the 1d before.

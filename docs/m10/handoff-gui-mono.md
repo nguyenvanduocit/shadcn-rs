@@ -301,6 +301,20 @@ D265 is canonical; it supersedes the "Proposed budget" line of the bench section
   [measure](measure-gui-mono.md) "Batch 1d". Batch 1 is complete; batch 2's size, instantiation and rlib targets
   need 2b.
 
+## Status (2b, task GUI-MONO-ROWS)
+
+- Done: `Rows<T, K>` keeps the typed records, diff, writes, mount, cold listing and the referee's listing; a
+  non-generic `Core` does the teardown, exits, revival, order and every referee check. No `dyn` per commit or per
+  mounted row (better than D265's allowance); `store_calls` = 1 + mounts in every 10k case. MONO_COST rows cases
+  +0.4% to +1.6% on the same tree, the rest flat, counts identical. Issues 738 and 742 folded. Numbers in
+  [measure](measure-gui-mono.md) "Batch 2b".
+- Size -31.2% on the 1d tree (17.69M, 0.426x of phase 1), instantiations 1.33M (0.468x), chatcn debug rlib
+  1.72 GB: batch 2's targets (<= 24.9M, <= 1.7M, <= 2.0 GB) are met.
+- r2: The record teardown is generic again, so each key drops right after its own `finish_row` in reverse,
+  as HEAD did. Removal bytes equal HEAD's (740,625 for 1,024 rows). `store_calls` is counted at the dyn call
+  sites, and a per-kept-row view call is caught. A class 8 test covers revival inside the list. `control`
+  grows by +95k of mono size. Details in [measure](measure-gui-mono.md) "Round 2".
+
 ## Revision D269: 1a is a hot/cold split, not a `dyn` chain
 
 Round 1 erased the chain behind `dyn` (D264 1a). Mono size fell 14.7%, but the release cost rose: read +37.7%,
