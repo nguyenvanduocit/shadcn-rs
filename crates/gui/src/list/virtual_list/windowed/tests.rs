@@ -1566,7 +1566,7 @@ fn list_anchor_over_places_first_and_last_rows_in_a_short_viewport() {
 
 #[test]
 fn list_anchor_seeded_opens_with_mixed_heights() {
-    crate::testing::run_seeded(3, &[], |seed| {
+    crate::testing::run_seeded(3, &[4, 7, 9, 17, 18, 20, 25, 26, 27], |seed| {
         let mut rng = crate::testing::Rng::new(seed);
         let rows = 256;
         for (sample, row) in [rng.below(4), 4 + rng.below(rows - 8), rows - 1 - rng.below(4)]
@@ -1595,9 +1595,33 @@ fn list_anchor_seeded_opens_with_mixed_heights() {
                 OpeningFixture::Regular
             };
             let (mut s, state, _, part) = aligned_list_fixture(rows, row, height, false, None, (138.0, 1.0), fixture);
-            assert_aligned(&s, part);
             let (y, cut) = expected_open_viewport(rows, row, height);
-            let viewport = state.scroll().unwrap().layout().unwrap().bounds;
+            // These fixtures have 6 px of viewport padding, a 16 px part,
+            // and zero overlay depth. Keep the part whole inside that span.
+            let expected = 138.0_f64.clamp(y + 14.0, y + cut - 14.0);
+            let layout = state.scroll().unwrap().layout().unwrap();
+            let frame = s.last();
+            let raw = frame.node(frame.ref_index(part).unwrap()).unwrap().bounds(OUTSIDE);
+            let scroll = frame
+                .node(frame.index_of(layout.id).unwrap())
+                .unwrap()
+                .scroll(OUTSIDE)
+                .unwrap();
+            let centre = f64::from(raw.y) + f64::from(raw.height) / 2.0;
+            let offset = f64::from(scroll.offset.1);
+            // The fixture checks D257's presented bound. Check the alignment
+            // before snapping, then account for the floor at device scale 1.
+            let unsnapped = centre - offset;
+            assert!(
+                (unsnapped - expected).abs() <= 0.5,
+                "seed {seed}, row {row}, unsnapped centre {unsnapped}, model centre {expected}"
+            );
+            assert_eq!(
+                f64::from(part_centre(&s, part)),
+                centre - offset.floor(),
+                "seed {seed}, row {row}"
+            );
+            let viewport = layout.bounds;
             assert_eq!(f64::from(viewport.y), y, "seed {seed}, row {row}");
             assert_eq!(f64::from(viewport.height), cut, "seed {seed}, row {row}");
 
