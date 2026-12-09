@@ -1401,7 +1401,7 @@ struct WindowState {
 /// Match native releases before the ordered stream records their logical keys.
 /// A modifier or layout change can change winit's logical value mid-press.
 #[derive(Default)]
-pub(crate) struct NativeKeyPairs(foldhash::HashMap<(DeviceId, PhysicalKey), crate::events::Key>);
+pub(crate) struct NativeKeyPairs(crate::hash::Map<(DeviceId, PhysicalKey), crate::events::Key>);
 
 impl NativeKeyPairs {
     pub(crate) fn pair(&mut self, physical: (DeviceId, PhysicalKey), event: &mut input_log::Event) {

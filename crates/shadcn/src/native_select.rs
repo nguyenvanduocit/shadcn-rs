@@ -218,7 +218,7 @@ fn render(p: &NativeSelect) -> Div {
         move || {
             // Values may repeat in separate option groups. Their occurrence in
             // display order distinguishes them without keying on localized text.
-            let mut occurrences = std::collections::HashMap::<String, usize>::new();
+            let mut occurrences = gui::hash::Map::<String, usize>::default();
             all.with(|choices| {
                 choices
                     .iter()

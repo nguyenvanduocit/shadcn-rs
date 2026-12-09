@@ -149,13 +149,13 @@ fn a_million_entry_map_is_disposed_at_std_cost() {
     let (std_v, std_v_a) = std_drop(RUNS, values);
     let ratio = inert.as_secs_f64() / std_s.as_secs_f64().max(f64::MIN_POSITIVE);
     eprintln!(
-        "HashMap<u64, String>, {ENTRIES} entries: check teardown {:.2} ns/entry, {inert_a} allocations; std drop \
+        "Map<u64, String>, {ENTRIES} entries: check teardown {:.2} ns/entry, {inert_a} allocations; std drop \
          {:.2} ns/entry, {std_s_a} allocations; ratio {ratio:.3}",
         per_entry(inert),
         per_entry(std_s),
     );
     eprintln!(
-        "HashMap<u64, Box<caller value>>, {ENTRIES} entries: check teardown {:.2} ns/entry, {fresh_a} allocations; \
+        "Map<u64, Box<caller value>>, {ENTRIES} entries: check teardown {:.2} ns/entry, {fresh_a} allocations; \
          std drop {:.2} ns/entry, {std_v_a} allocations; ratio {:.3}, overhead {:.2} ns per box",
         per_entry(fresh),
         per_entry(std_v),

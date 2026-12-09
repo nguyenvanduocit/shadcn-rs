@@ -475,7 +475,7 @@ fn laid_out_in(dir: &Path, name: &str, ts: &mut TextSystem) -> Vec<FrameNode> {
     let doc = roxmltree::Document::parse(&source).unwrap_or_else(|e| panic!("{name}.html: {e}"));
     let root = div().child(build(doc.root_element())).into_element();
     let frame = layout(&root, WIDTH, HEIGHT, &UiState::default(), &mut Motion::default(), ts);
-    let mut positions = std::collections::HashMap::new();
+    let mut positions = gui::hash::Map::default();
     frame
         .walk()
         .cloned()

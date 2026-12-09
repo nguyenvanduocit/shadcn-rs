@@ -5,8 +5,8 @@
 //! are one key for their box, their paint, the hit test and accessibility;
 //! the rows built stay as many when the source's row count changes.
 
+use crate::hash::Map;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 
 use accesskit::{Action, ActionRequest, Role as AccessRole, TreeId};
 
@@ -251,7 +251,7 @@ fn check_group_tree(
     rows: &[GroupRow],
     renamed: bool,
     fault: Option<u64>,
-) -> HashMap<u64, accesskit_consumer::FullNodeId> {
+) -> Map<u64, accesskit_consumer::FullNodeId> {
     use accesskit_consumer::{FilterResult, NodeRef};
     let filter = |node: &NodeRef<'_>| {
         if node.role() == Role::GenericContainer {
@@ -261,7 +261,7 @@ fn check_group_tree(
         }
     };
     let mut todo = vec![tree.state().root()];
-    let mut built = HashMap::new();
+    let mut built = Map::default();
     let mut groups = Vec::new();
     while let Some(node) = todo.pop() {
         todo.extend(node.children());
@@ -278,7 +278,7 @@ fn check_group_tree(
         }
     }
     let total = rows.iter().filter(|row| matches!(row, GroupRow::Option(_))).count();
-    let mut expected = HashMap::<u64, Vec<_>>::new();
+    let mut expected = Map::<u64, Vec<_>>::default();
     let mut heading = None;
     let mut rank = 0_usize;
     for &row in rows {
@@ -308,7 +308,7 @@ fn check_group_tree(
         }
     }
     assert_eq!(groups.len(), expected.len(), "synthetic groups");
-    let mut ids = HashMap::new();
+    let mut ids = Map::default();
     for (key, members) in expected {
         let label = if renamed && key == 0 {
             "renamed".to_owned()
@@ -2410,8 +2410,8 @@ fn since(before: StructureStats) -> StructureStats {
 /// What the rows did, by key: views run, cleanups run, bindings run.
 #[derive(Default)]
 struct Log {
-    views: RefCell<HashMap<ElementKey, u32>>,
-    cleanups: RefCell<HashMap<ElementKey, u32>>,
+    views: RefCell<Map<ElementKey, u32>>,
+    cleanups: RefCell<Map<ElementKey, u32>>,
     bindings: Cell<u32>,
 }
 
@@ -2433,7 +2433,7 @@ impl Log {
     }
 }
 
-fn bump(map: &RefCell<HashMap<ElementKey, u32>>, k: ElementKey) {
+fn bump(map: &RefCell<Map<ElementKey, u32>>, k: ElementKey) {
     let mut m = map.borrow_mut();
     let n = m.entry(k).or_insert(0);
     *n = n.saturating_add(1);
@@ -2677,7 +2677,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
     s.hover(100.0, 200.0);
     // Each step's accessibility id of each row built, by key: a row kept
     // from one step to the next keeps its id, and no id is two keys'.
-    let ids = |s: &Scenario| -> HashMap<ElementKey, crate::geometry::NodeId> {
+    let ids = |s: &Scenario| -> Map<ElementKey, crate::geometry::NodeId> {
         s.last()
             .walk()
             .filter_map(|n| {
@@ -2688,7 +2688,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
     };
     let mut was = ids(&s);
     assert!(was.len() > 5, "each row is its row instance's root");
-    let mut every: HashMap<accesskit::NodeId, ElementKey> = HashMap::new();
+    let mut every: Map<accesskit::NodeId, ElementKey> = Map::default();
     for dy in [120.0, 200.0, -90.0, 300.0, -400.0, 250.0] {
         s.wheel(dy);
         s.settle().unwrap();
@@ -2712,7 +2712,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
     // Paint order is data order.
     assert!(rows.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1), "{rows:?}");
     let u = s.pipeline_mut().access_tree(1.0, "page");
-    let access: HashMap<accesskit::NodeId, accesskit::Node> = u.nodes.into_iter().collect();
+    let access: Map<accesskit::NodeId, accesskit::Node> = u.nodes.into_iter().collect();
     let frame = s.last();
     let mut checked = 0;
     for (i, n) in frame.entries() {
@@ -2764,7 +2764,7 @@ fn rows_recycled_near_the_end_of_ten_million_are_one_key_for_bounds_paint_hit_an
 #[test]
 fn the_focused_row_stays_the_same_row_while_scrolled_away() {
     let state = ListState::new(24.0);
-    let handles: Rc<RefCell<HashMap<ElementKey, crate::FocusHandle>>> = Rc::default();
+    let handles: Rc<RefCell<Map<ElementKey, crate::FocusHandle>>> = Rc::default();
     let log = Rc::new(Log::default());
     let (h, l) = (Rc::clone(&handles), Rc::clone(&log));
     let ui = move || {
@@ -3314,7 +3314,7 @@ fn rows_inserted_above_keep_the_readers_rows_in_place() {
 #[test]
 fn a_row_focused_then_scrolled_away_at_once_keeps_focus() {
     let state = ListState::new(30.0);
-    let handles: Rc<RefCell<HashMap<ElementKey, crate::FocusHandle>>> = Rc::default();
+    let handles: Rc<RefCell<Map<ElementKey, crate::FocusHandle>>> = Rc::default();
     let h = Rc::clone(&handles);
     let ui = move || {
         let h = Rc::clone(&h);
@@ -3354,7 +3354,7 @@ fn a_row_focused_then_scrolled_away_at_once_keeps_focus() {
 
 /// Focus handles of a focusable list's rows, by the row of the data each
 /// was mounted at (`index_untracked`, so equal keys are told apart).
-type Handles = Rc<RefCell<HashMap<u64, crate::FocusHandle>>>;
+type Handles = Rc<RefCell<Map<u64, crate::FocusHandle>>>;
 
 /// A list of `rows()` rows keyed `key(i)`, 24 tall each, each row focusable
 /// with its handle kept in `handles` by its row when mounted.

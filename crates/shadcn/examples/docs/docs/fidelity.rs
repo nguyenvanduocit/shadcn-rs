@@ -247,7 +247,7 @@ fn by_demo(catalog: &Catalog, verdicts: &Verdicts, nav: &Nav) -> Element {
             .filter(|j| j.page == entry.page.name)
             .map(|j| j.demo.as_str())
             .collect();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = gui::hash::Set::default();
         demos.retain(|d| seen.insert(*d));
         for (i, demo) in demos.iter().enumerate() {
             let (light, dark) = verdicts.of(entry.page.name, demo);

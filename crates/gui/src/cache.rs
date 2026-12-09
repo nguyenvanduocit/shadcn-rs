@@ -3,7 +3,7 @@
 //! screen shows, however many keys a transition passes through on the way
 //! (a colour per frame while a button fades on hover).
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::hash::Hash;
 
 /// Frames an entry outlives its last use: the frame that drew it and the next,
@@ -11,7 +11,7 @@ use std::hash::Hash;
 const KEEP: u64 = 2;
 
 pub(crate) struct FrameCache<K, V> {
-    entries: HashMap<K, Entry<V>>,
+    entries: Map<K, Entry<V>>,
     frame: u64,
 }
 
@@ -23,7 +23,7 @@ struct Entry<V> {
 impl<K, V> Default for FrameCache<K, V> {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: Map::default(),
             frame: 0,
         }
     }

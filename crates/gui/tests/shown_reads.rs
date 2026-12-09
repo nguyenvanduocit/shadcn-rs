@@ -386,7 +386,7 @@ fn input_holds_no_reader_token_of_its_own() {
 #[test]
 fn every_allowed_function_still_reads_geometry() {
     let source = interact();
-    let reading: std::collections::HashSet<&str> = reads(&source).into_iter().map(|(_, current, _)| current).collect();
+    let reading: gui::hash::Set<&str> = reads(&source).into_iter().map(|(_, current, _)| current).collect();
     let stale: Vec<_> = ALLOWED
         .iter()
         .filter(|(name, _)| !reading.contains(name))

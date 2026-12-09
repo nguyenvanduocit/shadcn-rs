@@ -2,7 +2,7 @@
 //! "Teardown has one order"): a map by slot that also keeps an order, so
 //! nothing walks them in a hash map's order, which changes from run to run.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 
 use super::{Id, InstanceKey};
 
@@ -11,14 +11,14 @@ use super::{Id, InstanceKey};
 #[derive(Clone, Default)]
 pub(super) struct Children {
     order: Vec<Option<(InstanceKey, Id)>>,
-    index: HashMap<InstanceKey, usize>,
+    index: Map<InstanceKey, usize>,
 }
 
 impl Children {
     pub(super) fn with_capacity(n: usize) -> Self {
         Self {
             order: Vec::with_capacity(n),
-            index: HashMap::with_capacity(n),
+            index: Map::with_capacity_and_hasher(n, crate::hash::Fixed::default()),
         }
     }
 
@@ -79,7 +79,8 @@ impl Children {
     /// Put the children in the order of `ids` (each one of them, a control
     /// node's rows after a commit); one not named keeps its place after.
     pub(super) fn reorder(&mut self, ids: &[Id]) {
-        let mut by_id: HashMap<Id, InstanceKey> = HashMap::with_capacity(self.index.len());
+        let mut by_id: Map<Id, InstanceKey> =
+            Map::with_capacity_and_hasher(self.index.len(), crate::hash::Fixed::default());
         for (slot, id) in self.iter() {
             by_id.insert(*id, *slot);
         }

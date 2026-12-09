@@ -30,7 +30,7 @@
 //! ledger with it, and replays it (ADR-0026, "What a cold frame runs").
 //! It holds no time and runs nothing: when an exit ends is motion's to say.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -145,17 +145,17 @@ pub(crate) struct Exits<I, R> {
     /// out (compacted once most are).
     slots: Vec<Option<Exit<I, R>>>,
     /// Each leaving identity's slot.
-    at: HashMap<I, usize>,
+    at: Map<I, usize>,
     /// The exits standing before each identity (present or leaving).
-    standing: HashMap<I, Vec<I>>,
+    standing: Map<I, Vec<I>>,
 }
 
 impl<I, R> Default for Exits<I, R> {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
-            at: HashMap::new(),
-            standing: HashMap::new(),
+            at: Map::default(),
+            standing: Map::default(),
         }
     }
 }
@@ -209,7 +209,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
     /// exit ended. The exits that stood before it take its place.
     pub(crate) fn revive(&mut self, id: I) -> Option<Exit<I, R>> {
         let back = self.take(id)?;
-        let mut gone = HashMap::with_capacity(1);
+        let mut gone = Map::with_capacity_and_hasher(1, crate::hash::Fixed::default());
         gone.insert(back.id, back.before);
         self.reanchor(&gone);
         self.compact();
@@ -226,7 +226,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
             return Vec::new();
         }
         let out: Vec<Exit<I, R>> = ids.into_iter().filter_map(|id| self.take(id)).collect();
-        let gone: HashMap<I, Option<I>> = out.iter().map(|e| (e.id, e.before)).collect();
+        let gone: Map<I, Option<I>> = out.iter().map(|e| (e.id, e.before)).collect();
         self.reanchor(&gone);
         self.compact();
         out
@@ -240,7 +240,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
 
     /// Present rows `gone` left with no exit, each with what followed it
     /// (`gone[id]`): the exits that stood before one take its place.
-    pub(crate) fn removed(&mut self, gone: &HashMap<I, Option<I>>) {
+    pub(crate) fn removed(&mut self, gone: &Map<I, Option<I>>) {
         if !gone.is_empty() {
             self.reanchor(gone);
         }
@@ -278,8 +278,8 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
     /// one stood (`gone[id]`), followed through a run of gone ones; a run
     /// that loops (never made by the node) ends last. O(|gone| + what
     /// stood before them): each identity's end of run is found once.
-    fn reanchor(&mut self, gone: &HashMap<I, Option<I>>) {
-        let mut end: HashMap<I, Option<I>> = HashMap::with_capacity(gone.len());
+    fn reanchor(&mut self, gone: &Map<I, Option<I>>) {
+        let mut end: Map<I, Option<I>> = Map::with_capacity_and_hasher(gone.len(), crate::hash::Fixed::default());
         for &g in gone.keys() {
             if !self.standing.contains_key(&g) {
                 continue;
@@ -310,7 +310,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
 
     /// Where the run of gone identities from `from` ends: the first one
     /// after it not gone, `None` for last (or a loop). Memoized in `end`.
-    fn end_of_run(from: I, gone: &HashMap<I, Option<I>>, end: &mut HashMap<I, Option<I>>) -> Option<I> {
+    fn end_of_run(from: I, gone: &Map<I, Option<I>>, end: &mut Map<I, Option<I>>) -> Option<I> {
         let mut path = Vec::new();
         let mut at = Some(from);
         let target = loop {
@@ -362,7 +362,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
         }
         out.reserve(present.len().saturating_add(self.len()));
         // What stands before each identity, in the order the exits started.
-        let mut before: HashMap<I, Vec<usize>> = HashMap::with_capacity(self.len());
+        let mut before: Map<I, Vec<usize>> = Map::with_capacity_and_hasher(self.len(), crate::hash::Fixed::default());
         let mut last = Vec::new();
         for (at, e) in self.slots.iter().enumerate() {
             let Some(e) = e else { continue };
@@ -385,7 +385,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
     }
 
     /// Exit `at`, with what stands before it, unless given already.
-    fn emit_exit(&self, at: usize, before: &HashMap<I, Vec<usize>>, done: &mut [bool], out: &mut Vec<I>) {
+    fn emit_exit(&self, at: usize, before: &Map<I, Vec<usize>>, done: &mut [bool], out: &mut Vec<I>) {
         let (Some(d), Some(Some(e))) = (done.get_mut(at), self.slots.get(at)) else {
             return;
         };
@@ -399,7 +399,7 @@ impl<I: Copy + Eq + Hash, R> Exits<I, R> {
     /// `root`, after the exits that stand before it (each after its own),
     /// depth first without recursion: a cleared list of ten thousand rows
     /// is one chain of ten thousand.
-    fn emit(&self, root: I, before: &HashMap<I, Vec<usize>>, done: &mut [bool], out: &mut Vec<I>) {
+    fn emit(&self, root: I, before: &Map<I, Vec<usize>>, done: &mut [bool], out: &mut Vec<I>) {
         let mut stack: Vec<(I, usize)> = vec![(root, 0)];
         while let Some(top) = stack.last_mut() {
             let (id, next) = *top;
@@ -543,7 +543,7 @@ mod tests {
     fn an_exit_before_a_row_gone_with_no_exit_takes_its_place() {
         let mut e = Exits::default();
         leave_all(&mut e, &[1, 2, 3], &[1], 0);
-        let gone: HashMap<u32, Option<u32>> = [(2, Some(3))].into_iter().collect();
+        let gone: Map<u32, Option<u32>> = [(2, Some(3))].into_iter().collect();
         e.removed(&gone);
         assert_eq!(order(&e, &[3]), [1, 3]);
     }

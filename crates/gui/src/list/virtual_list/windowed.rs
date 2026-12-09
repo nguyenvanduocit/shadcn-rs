@@ -28,7 +28,7 @@
 //!   of the state.
 
 #[cfg(debug_assertions)]
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::rc::Rc;
 
 use super::{LISTS, ListState, Plan, pixels, resize, row_wrapper, thumb, total};
@@ -215,7 +215,8 @@ fn check_keys(
             }
             return;
         }
-        let mut seen: HashMap<ElementKey, u32> = HashMap::with_capacity(usize::try_from(n).unwrap_or(0));
+        let mut seen: Map<ElementKey, u32> =
+            Map::with_capacity_and_hasher(usize::try_from(n).unwrap_or(0), crate::hash::Fixed::default());
         for i in 0..n {
             let c = seen.entry(key(i)).or_insert(0);
             *c = c.saturating_add(1);

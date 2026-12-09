@@ -3,8 +3,8 @@
 //! node resolves, under a tracker of its own, and a change tells the
 //! screen reader of that node alone, rendering and mounting nothing.
 
+use crate::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
@@ -28,7 +28,7 @@ pub(super) fn full(s: &mut Scenario) -> TreeUpdate {
     s.pipeline_mut().access_tree(1.0, "page")
 }
 
-pub(super) fn by_id(u: &TreeUpdate) -> HashMap<NodeId, Node> {
+pub(super) fn by_id(u: &TreeUpdate) -> Map<NodeId, Node> {
     u.nodes.iter().cloned().collect()
 }
 
@@ -42,9 +42,9 @@ impl TreeChangeHandler for Quiet {
 }
 
 /// Every node a screen reader holds, as AccessKit's consumer keeps it.
-pub(super) fn held(tree: &Tree) -> HashMap<NodeId, Node> {
+pub(super) fn held(tree: &Tree) -> Map<NodeId, Node> {
     let state = tree.state();
-    let mut out = HashMap::new();
+    let mut out = Map::default();
     let mut stack = vec![NodeId(0)];
     while let Some(id) = stack.pop() {
         let node = state.node_by_tree_local_id(id, TreeId::ROOT).unwrap();

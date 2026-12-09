@@ -1,12 +1,9 @@
 //! A handler a caller gives a part runs as the caller's, not as the part's
 //! component that calls it: what it starts outlives the part.
 
-#![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
 #![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,6 +21,7 @@ fn scenario(f: impl Fn() -> Element + Clone + 'static) -> Scenario {
 
 #[test]
 fn a_tags_inputs_key_handler_runs_as_the_caller_and_outlives_the_input_that_called_it() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
@@ -63,6 +61,7 @@ fn a_tags_inputs_key_handler_runs_as_the_caller_and_outlives_the_input_that_call
 /// goes to several facades.
 #[test]
 fn a_callback_the_caller_holds_passes_through_facade_setters() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
@@ -88,6 +87,7 @@ fn a_callback_the_caller_holds_passes_through_facade_setters() {
 /// which would have taken it, is never called again.
 #[test]
 fn a_replaced_tags_input_key_handler_is_never_called_again() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let second = Signal::new(false);
     let l = Rc::clone(&log);
@@ -187,6 +187,7 @@ fn a_sidebar_menu_buttons_click_opens_its_group() {
 #[test]
 fn a_primitive_layering_a_click_on_the_callers_node_keeps_the_callers() {
     use shadcn::{ButtonSize, ButtonVariant, CollapsibleOptions, button, collapsible, popover, tooltip};
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
@@ -230,6 +231,7 @@ fn a_menu_item_whose_select_handler_keeps_it_open_leaves_the_menu_open() {
         MenuItem, SelectEvent, dropdown_menu, dropdown_menu_checkbox_item, dropdown_menu_content, dropdown_menu_item,
         dropdown_menu_radio_group, dropdown_menu_radio_item, dropdown_menu_trigger,
     };
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let picked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let p = Rc::clone(&picked);
     let (bold, size) = (Signal::new(false), Signal::new("narrow".to_owned()));

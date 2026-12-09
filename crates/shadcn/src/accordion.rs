@@ -224,7 +224,7 @@ mod tests {
         // Focus is the window's: read in a turn of it (ADR-0015).
         let focus = s.read(gui::focus::focused);
         let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
-        let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().cloned().collect();
+        let nodes: gui::hash::Map<_, _> = tree.nodes.iter().cloned().collect();
         let focus = nodes.get(&tree.focus)?;
         focus.children().iter().find_map(|c| {
             nodes

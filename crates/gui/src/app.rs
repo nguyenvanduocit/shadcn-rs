@@ -1895,7 +1895,7 @@ crate::engine::engine_local! {
 /// one container runs at its first. The ones run are a set (Opus r11: a
 /// scan of those before each was 2.3 s a frame at 20,000 handles).
 fn after_layout(frame: &Frame) -> bool {
-    let mut ran: foldhash::HashSet<ScrollHandle> = foldhash::HashSet::default();
+    let mut ran: crate::hash::Set<ScrollHandle> = crate::hash::Set::default();
     let mut changed = false;
     for (handle, built) in frame.handles.iter().filter_map(|&slot| {
         let b = frame.behaviour(frame.at_address(slot)?)?;

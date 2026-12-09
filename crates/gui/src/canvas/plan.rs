@@ -140,7 +140,7 @@ struct Run {
     data: Vec<f32>,
     /// Per device pixel (x, y) of the dust: the colour sums weighted by
     /// covered area times alpha, and that weight.
-    dust: foldhash::HashMap<(i32, i32), [f32; 4]>,
+    dust: crate::hash::Map<(i32, i32), [f32; 4]>,
     /// Which of 64 × 64 cells over `cut` the run's boxes and dust touch: an
     /// object drawn meanwhile that touches none of them leaves the run
     /// going (it and the boxes do not overlap, so their order shows nowhere).
@@ -152,7 +152,7 @@ impl Run {
         Self {
             cut,
             data: Vec::new(),
-            dust: foldhash::HashMap::default(),
+            dust: crate::hash::Map::default(),
             cells: [0; 64],
         }
     }

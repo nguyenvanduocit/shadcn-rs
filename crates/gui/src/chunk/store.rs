@@ -180,7 +180,7 @@ pub(crate) struct Store {
     free_buffers: Vec<u32>,
     textures: Vec<Option<StoreTexture>>,
     free_textures: Vec<u32>,
-    pub(crate) pages: foldhash::HashMap<u64, GpuPage>,
+    pub(crate) pages: crate::hash::Map<u64, GpuPage>,
     generation: u64,
     /// Bytes written this frame, and since the last flush.
     pub uploaded: u64,
@@ -199,7 +199,7 @@ impl Store {
             free_buffers: Vec::new(),
             textures: Vec::new(),
             free_textures: Vec::new(),
-            pages: foldhash::HashMap::default(),
+            pages: crate::hash::Map::default(),
             generation: 0,
             uploaded: 0,
             since_flush: 0,

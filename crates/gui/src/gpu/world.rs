@@ -217,10 +217,10 @@ struct Anchored {
 /// What the renderer keeps for canvases.
 #[derive(Default)]
 pub(super) struct WorldTiles {
-    tiles: foldhash::HashMap<TileKey, Tile>,
+    tiles: crate::hash::Map<TileKey, Tile>,
     canvases: std::collections::BTreeMap<u64, Canvas>,
     /// Paths of huge objects anchored near the camera: by world, object.
-    anchored: foldhash::HashMap<(u64, u32), Anchored>,
+    anchored: crate::hash::Map<(u64, u32), Anchored>,
     planner: Option<Planner>,
     /// Tile raster passes for this frame: the texture, its draws, and
     /// whether the pass clears it (its first part).
@@ -250,7 +250,7 @@ pub(super) struct WorldTiles {
 
 #[derive(Default)]
 struct Scratch {
-    held: foldhash::HashSet<TileKey>,
+    held: crate::hash::Set<TileKey>,
     keys: Vec<TileKey>,
     by_age: Vec<(u64, TileKey)>,
 }
@@ -938,7 +938,7 @@ impl GpuRenderer {
                 wants.push(*key);
             }
         }
-        let seen: foldhash::HashSet<TileKey> = wants.iter().copied().collect();
+        let seen: crate::hash::Set<TileKey> = wants.iter().copied().collect();
         let ring: Vec<TileKey> = by_distance(&target, target.covering(&ahead, PREFETCH, &extent))
             .into_iter()
             .map(|p| target.key(id, p))
@@ -965,7 +965,7 @@ impl GpuRenderer {
             canvas.wants.clone_from(&wants);
             shown = canvas.shown;
         }
-        let has = |tiles: &foldhash::HashMap<TileKey, Tile>, k: &TileKey| tiles.get(k).is_some_and(|t| t.tex.is_some());
+        let has = |tiles: &crate::hash::Map<TileKey, Tile>, k: &TileKey| tiles.get(k).is_some_and(|t| t.tex.is_some());
         // Nothing to show at all: the whole-world tiles now, whatever the cost.
         let any_ready = whole_tiles.iter().chain(&visible).any(|k| has(&self.world.tiles, k))
             || shown.is_some_and(|t| {
@@ -1296,7 +1296,7 @@ struct Stage {
 /// camera has moved that far or zoomed, or the object changed.
 #[expect(clippy::too_many_arguments, reason = "an object, the camera and the cache")]
 fn reanchored(
-    anchored: &mut foldhash::HashMap<(u64, u32), Anchored>,
+    anchored: &mut crate::hash::Map<(u64, u32), Anchored>,
     frame: u64,
     world: u64,
     i: u32,

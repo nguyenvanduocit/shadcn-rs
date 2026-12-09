@@ -33,7 +33,9 @@ impl BuildHasher for Fixed {
 }
 
 /// A hash map with reproducible bucket order.
+#[expect(clippy::disallowed_types, reason = "this alias fixes the hasher to gui::hash::Fixed")]
 pub type Map<K, V> = std::collections::HashMap<K, V, Fixed>;
 
 /// A hash set with reproducible bucket order.
+#[expect(clippy::disallowed_types, reason = "this alias fixes the hasher to gui::hash::Fixed")]
 pub type Set<K> = std::collections::HashSet<K, Fixed>;

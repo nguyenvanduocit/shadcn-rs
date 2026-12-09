@@ -773,11 +773,8 @@ pub fn command_shortcut(keys: &str) -> Text {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
 mod tests {
+    #[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
     use std::cell::RefCell;
 
     use super::*;
@@ -858,6 +855,7 @@ mod tests {
 
     gui::engine_local! {
         /// The context the probe found (the live frame's: a cold frame's is put back).
+        #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
         [Fork] static FOUND: RefCell<Option<Rc<CommandContext>>> = RefCell::new(None);
     }
 

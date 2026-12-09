@@ -40,7 +40,7 @@
 //! Chains declared twice among one parent's elements (a duplicate key, a
 //! user error) are judged only by the last.
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{Map, Set};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::Discriminant;
 
@@ -93,8 +93,8 @@ fn seg_of(kid: &Element, index: usize) -> Option<(Seg, &Element)> {
 
 #[derive(Default)]
 struct DeclaredText {
-    spans: HashMap<Vec<PathSeg>, std::rc::Rc<[crate::element::SpanSpec]>>,
-    marks: HashMap<Vec<PathSeg>, std::rc::Rc<[Element]>>,
+    spans: Map<Vec<PathSeg>, std::rc::Rc<[crate::element::SpanSpec]>>,
+    marks: Map<Vec<PathSeg>, std::rc::Rc<[Element]>>,
 }
 
 fn declared_children<'a>(
@@ -146,14 +146,14 @@ pub(crate) struct Referee {
     text: DeclaredText,
     path: Vec<PathSeg>,
     /// Each chain declared since it was last shown, with the id it had.
-    last: HashMap<u64, NodeId>,
+    last: Map<u64, NodeId>,
     /// Each id ever shown, with the chain it was shown for.
-    ever: HashMap<NodeId, u64>,
+    ever: Map<NodeId, u64>,
     /// Chains declared twice among one parent's elements since they were
     /// last undeclared: no id is owed them.
-    twice: HashSet<u64>,
+    twice: Set<u64>,
     /// Where each chain was first shown, for what a refutation says.
-    shown_at: HashMap<u64, String>,
+    shown_at: Map<u64, String>,
     /// Frames judged.
     pub(crate) frames: u64,
     /// The last frame's nodes paired with no element.
@@ -162,7 +162,7 @@ pub(crate) struct Referee {
     /// for the next to fill again: a pass that declares what the last did
     /// allocates nothing in the referee (a layout's own budget, measured
     /// on a tree that has one, stays the layout's).
-    observed: HashSet<u64>,
+    observed: Set<u64>,
 }
 
 /// One frame's walk: each element's chain, and each frame node's.
@@ -174,7 +174,7 @@ struct Walk<'f> {
     /// The roots of the layers each node declares.
     layers: Vec<Vec<usize>>,
     /// Every chain declared, and whether twice.
-    declared: HashMap<u64, bool>,
+    declared: Map<u64, bool>,
     /// Each frame node paired: its chain, and whether declared twice.
     shown: Vec<Option<(u64, bool, Seg)>>,
 }
@@ -185,7 +185,7 @@ impl Walk<'_> {
     fn below(&mut self, el: &Element, at: Option<usize>, chain: u64, twice: bool, path: &mut Vec<PathSeg>) {
         let kids: Vec<_> = declared_children(el, self.text, path).collect();
         let segs: Vec<Option<(Seg, &Element)>> = kids.iter().enumerate().map(|(i, k)| seg_of(k, i)).collect();
-        let mut count: HashMap<Seg, u32> = HashMap::new();
+        let mut count: Map<Seg, u32> = Map::default();
         for (s, _) in segs.iter().flatten() {
             let c = count.entry(*s).or_insert(0);
             *c = c.saturating_add(1);
@@ -245,7 +245,7 @@ impl Walk<'_> {
 }
 
 /// Every chain `el`'s elements below it declare, its own chain `chain`.
-fn declared_below(el: &Element, chain: u64, into: &mut HashSet<u64>, text: &DeclaredText, path: &mut Vec<PathSeg>) {
+fn declared_below(el: &Element, chain: u64, into: &mut Set<u64>, text: &DeclaredText, path: &mut Vec<PathSeg>) {
     for (i, k) in declared_children(el, text, path).enumerate() {
         if let Some((seg, e)) = seg_of(k, i) {
             let h = chain_of(chain, &seg);
@@ -333,7 +333,7 @@ impl Referee {
             text: &self.text,
             children,
             layers,
-            declared: HashMap::new(),
+            declared: Map::default(),
             shown: vec![None; n],
         };
         if let Some((seg, el)) = seg_of(root, 0) {
@@ -359,7 +359,7 @@ impl Referee {
             .entries()
             .filter(|(i, _)| walk.shown.get(*i).is_none_or(Option::is_none))
             .count();
-        let mut seen: HashSet<NodeId> = HashSet::with_capacity(frame.len());
+        let mut seen: Set<NodeId> = Set::with_capacity_and_hasher(frame.len(), crate::hash::Fixed::default());
         for (i, node) in frame.entries() {
             let id = node.id;
             let mine = walk.shown.get(i).copied().flatten();

@@ -728,7 +728,7 @@ impl RandomTree {
     pub fn mounted(tree: crate::Signal<Self>) -> Element {
         let children = crate::Computed::new(move || {
             tree.with(|model| {
-                let mut children = std::collections::HashMap::<u64, Vec<u64>>::new();
+                let mut children = crate::hash::Map::<u64, Vec<u64>>::default();
                 for node in &model.nodes {
                     if let Some(parent) = node.parent.and_then(|p| model.nodes.get(p)) {
                         children.entry(parent.key).or_default().push(node.key);
@@ -742,7 +742,7 @@ impl RandomTree {
 
     fn mounted_node(
         tree: crate::Signal<Self>,
-        children: crate::Computed<std::collections::HashMap<u64, Vec<u64>>>,
+        children: crate::Computed<crate::hash::Map<u64, Vec<u64>>>,
         key: u64,
     ) -> Element {
         let current = crate::Computed::new(move || {

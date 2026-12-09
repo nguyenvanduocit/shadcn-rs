@@ -78,7 +78,7 @@ pub(super) struct FrameData {
     /// its draw's target and naming the entry of the next clip of its
     /// effective chain; clip 0 is none.
     pub pclips: Vec<f32>,
-    pclip_ids: foldhash::HashMap<(u32, u32, u32), u32>,
+    pclip_ids: crate::hash::Map<(u32, u32, u32), u32>,
     /// The clips of a walk being written, kept across frames.
     walk: Vec<u32>,
     pub stops: Vec<f32>,
@@ -91,7 +91,7 @@ impl Default for FrameData {
     fn default() -> Self {
         Self {
             pclips: vec![0.0; ENTRY],
-            pclip_ids: foldhash::HashMap::default(),
+            pclip_ids: crate::hash::Map::default(),
             walk: Vec::new(),
             stops: Vec::new(),
             slugs: Vec::new(),
@@ -318,7 +318,7 @@ impl Tables {
         &mut self,
         scene: &Scene,
         plan: &Plan,
-        kept: &foldhash::HashMap<ChunkId, super::chunks::Kept>,
+        kept: &crate::hash::Map<ChunkId, super::chunks::Kept>,
         tree: &ClipTree,
     ) {
         let props = &scene.properties;
@@ -462,20 +462,20 @@ pub(super) struct Plan {
     ids: Vec<ChunkId>,
     states: Vec<crate::scene::State>,
     /// The chunks drawn under each transform and effect (their state).
-    by_transform: foldhash::HashMap<u32, Vec<usize>>,
-    by_effect: foldhash::HashMap<u32, Vec<usize>>,
+    by_transform: crate::hash::Map<u32, Vec<usize>>,
+    by_effect: crate::hash::Map<u32, Vec<usize>>,
     /// What each layer's texels read ([`ClipKeys`]), by what was read: the
     /// layers whose keys walked each clip, and those whose keys composed
     /// through each transform. A layer is drawn again when anything it
     /// read changes. An index may name a layer that read it once and no
     /// longer does (its keys then have nothing of it to forget), never
     /// miss one that does.
-    clip_readers: foldhash::HashMap<u32, Vec<u32>>,
-    through_readers: foldhash::HashMap<u32, Vec<u32>>,
+    clip_readers: crate::hash::Map<u32, Vec<u32>>,
+    through_readers: crate::hash::Map<u32, Vec<u32>>,
     /// The canvas's entries under each clip (a chunk's, or a layer's
     /// composite under its output clip), keyed again ([`Shown::rev`]): a
     /// clip changing signs no chunk.
-    by_clip: foldhash::HashMap<u32, Vec<usize>>,
+    by_clip: crate::hash::Map<u32, Vec<usize>>,
     /// The chunks showing canvases, and what their tiles were at.
     canvases: Vec<(usize, u64)>,
     /// Effects folded (devtools).
@@ -511,7 +511,7 @@ fn space_of(props: &Properties, t: u32) -> (u32, [u32; 5]) {
 /// (in a layer, that layer's keys read it, [`Plan::clip_readers`]). The
 /// index may name more than a clip reaches now (an output clip changed
 /// leaves the old one's), never less.
-fn index_output_clip(by_clip: &mut foldhash::HashMap<u32, Vec<usize>>, lp: &LayerPlan) {
+fn index_output_clip(by_clip: &mut crate::hash::Map<u32, Vec<usize>>, lp: &LayerPlan) {
     if lp.clip == 0 {
         return;
     }
@@ -524,7 +524,7 @@ fn index_output_clip(by_clip: &mut foldhash::HashMap<u32, Vec<usize>>, lp: &Laye
 }
 
 /// `l` among the readers of `id` (once).
-fn index_reader(readers: &mut foldhash::HashMap<u32, Vec<u32>>, id: u32, l: u32) {
+fn index_reader(readers: &mut crate::hash::Map<u32, Vec<u32>>, id: u32, l: u32) {
     let list = readers.entry(id).or_default();
     if !list.contains(&l) {
         list.push(l);
@@ -617,9 +617,9 @@ struct PassPlan {
 /// each layer's composite. Emptied as a frame begins, kept for its room.
 #[derive(Default)]
 struct Built {
-    ops: foldhash::HashMap<usize, std::ops::Range<usize>>,
+    ops: crate::hash::Map<usize, std::ops::Range<usize>>,
     flat: Vec<Op>,
-    composites: foldhash::HashMap<u32, Option<Composite>>,
+    composites: crate::hash::Map<u32, Option<Composite>>,
 }
 
 #[derive(Clone)]
@@ -986,7 +986,7 @@ impl GpuRenderer {
         };
         // Only branches with a blur can expand an ancestor's layer. Index
         // them once by effect, independent of how many chunks each holds.
-        let mut blur_branches = foldhash::HashSet::default();
+        let mut blur_branches = crate::hash::Set::default();
         for (id, f) in (0_u32..).zip(&fx) {
             if f.has_blur {
                 for (parent, _) in props.effect_chain(id, 0) {
@@ -1058,10 +1058,10 @@ impl GpuRenderer {
             });
         }
         // What each chunk is drawn under, to find it from what changed.
-        let mut by_transform: foldhash::HashMap<u32, Vec<usize>> = foldhash::HashMap::default();
-        let mut by_effect: foldhash::HashMap<u32, Vec<usize>> = foldhash::HashMap::default();
+        let mut by_transform: crate::hash::Map<u32, Vec<usize>> = crate::hash::Map::default();
+        let mut by_effect: crate::hash::Map<u32, Vec<usize>> = crate::hash::Map::default();
         let mut canvases = Vec::new();
-        let mut by_clip: foldhash::HashMap<u32, Vec<usize>> = foldhash::HashMap::default();
+        let mut by_clip: crate::hash::Map<u32, Vec<usize>> = crate::hash::Map::default();
         for (i, c) in scene.chunks.iter().enumerate() {
             by_transform.entry(c.state.transform).or_default().push(i);
             // Under a clip on the canvas: its entry is keyed again when the
@@ -1097,8 +1097,8 @@ impl GpuRenderer {
             states: scene.chunks.iter().map(|c| c.state).collect(),
             by_transform,
             by_effect,
-            clip_readers: foldhash::HashMap::default(),
-            through_readers: foldhash::HashMap::default(),
+            clip_readers: crate::hash::Map::default(),
+            through_readers: crate::hash::Map::default(),
             by_clip,
             canvases,
             folded,
@@ -1622,7 +1622,7 @@ impl GpuRenderer {
         let mut answer = false;
         {
             let mut rects: Vec<[f32; 4]> = Vec::new();
-            let mut halos: foldhash::HashMap<u32, Rect> = foldhash::HashMap::default();
+            let mut halos: crate::hash::Map<u32, Rect> = crate::hash::Map::default();
             for &i in list {
                 if let Ok(Some((id, r))) = halo(i) {
                     halos.entry(id).and_modify(|a| *a = a.union(&r)).or_insert(r);
@@ -1872,7 +1872,7 @@ impl GpuRenderer {
     /// What of the canvas this frame redraws: what changed since it was last drawn.
     fn damage(&mut self, plan: &Plan, clips: Vec<Rect>, screen: Rect, whole: bool, fresh: bool) -> Vec<Rect> {
         let mut rects = clips;
-        let mut next: foldhash::HashMap<u64, (u64, Rect)> = foldhash::HashMap::default();
+        let mut next: crate::hash::Map<u64, (u64, Rect)> = crate::hash::Map::default();
         next.reserve(plan.shown.len());
         for e in &plan.shown {
             let (key, sig, rect) = (e.key, e.mark(), e.rect.unwrap_or_default());
@@ -2128,7 +2128,9 @@ impl GpuRenderer {
             cold.folded == plan.folded,
             "frame {frame}: folds differ from a whole plan"
         );
-        for (l, lp) in &cold.layers {
+        let mut layers: Vec<_> = cold.layers.iter().collect();
+        layers.sort_unstable_by_key(|&(&id, _)| id);
+        for (l, lp) in layers {
             let mine = plan.layers.get(l).map(|p| (p.content, p.clip));
             assert!(
                 mine == Some((lp.content, lp.clip)),
@@ -3641,6 +3643,55 @@ fn opaque_over(scene: &Scene, c: usize, r: Rect) -> bool {
 #[cfg(test)]
 mod layer_extent_tests {
     use super::*;
+
+    #[test]
+    fn whole_plan_fault_names_the_lowest_mismatching_layer() {
+        for seed in [0, 1] {
+            crate::testing::with_hash_seed(seed, || {
+                let viewport = PixelRect {
+                    x: 0,
+                    y: 0,
+                    width: 32,
+                    height: 32,
+                };
+                let mut gpu = GpuRenderer::headless().expect("GPU");
+                let mut scene = Scene::new((32, 32), 1.0, None);
+                for _ in 0..8 {
+                    let effect = scene.add_effect(crate::scene::EffectNode {
+                        filters: crate::style::Filters::repeat(1, Filter::Brightness(1.0)),
+                        region: Some(viewport),
+                        ..Default::default()
+                    });
+                    scene.push_under(
+                        crate::scene::State {
+                            effect,
+                            ..Default::default()
+                        },
+                        vec![Item::Rect {
+                            bounds: Bounds {
+                                x: 0.0,
+                                y: 0.0,
+                                width: 32.0,
+                                height: 32.0,
+                            },
+                            color: Color::BLACK,
+                        }],
+                    );
+                }
+                gpu.render_scene(&scene, &Changed::all(), &mut Glyphs::for_os());
+                let mut plan = gpu.plan(&scene, viewport);
+                for layer in [4, 5] {
+                    plan.layers.get_mut(&layer).expect("filtered layer").clip = 1;
+                }
+                let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    gpu.check_plan(&scene, &plan);
+                }))
+                .expect_err("both layer clips differ");
+                let said = fault.downcast_ref::<String>().expect("a diagnostic");
+                assert!(said.contains("layer 4's content or output clip"), "seed {seed}: {said}");
+            });
+        }
+    }
 
     #[test]
     fn oversized_effect_allocates_only_the_visible_region() {

@@ -5,19 +5,17 @@
 //! (research §9, ADR-0025 "Group 5").
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "a scenario that cannot run, or a node not found, is a failed test; counters are small"
 )]
 
+use gui::hash::Map;
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -135,7 +133,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, the states a
 /// list tells and relations by their targets' names.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)
@@ -216,7 +214,7 @@ fn dump(update: &TreeUpdate) -> String {
 fn focused_label(s: &mut Scenario) -> Option<String> {
     let mut ts = gui::text::TextSystem::new();
     let update = access_tree(s, &mut ts);
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let n = nodes.get(&update.focus)?;
     let n = n.active_descendant().and_then(|active| nodes.get(&active)).unwrap_or(n);
     name(n).or_else(|| n.children().iter().find_map(|c| nodes.get(c).and_then(|c| name(c))))
@@ -419,7 +417,7 @@ fn focused_option(s: &mut Scenario) -> Option<String> {
     // The listbox holds focus and tells assistive technology its active option.
     let mut ts = gui::text::TextSystem::new();
     let update = access_tree(s, &mut ts);
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let list = nodes.get(&update.focus)?;
     if list.role() != gui::Role::ListBox {
         return None;
@@ -1337,7 +1335,7 @@ fn select_a11y() {
         .expect("the trigger is read");
     assert_eq!(combo.label(), Some("Fruit"), "named by its label, not its text");
     assert_eq!(combo.value(), Some("Banana"), "its value is the chosen label");
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let inside: Vec<_> = combo.children().iter().filter_map(|c| nodes.get(c)).collect();
     assert!(
         inside
@@ -2647,10 +2645,12 @@ fn palette_of(items: usize) -> Arc<Vec<CommandSection>> {
     ])
 }
 
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 fn command_scenario(picked: Rc<RefCell<Vec<String>>>) -> (Scenario, Command, TextField) {
     command_scenario_of(picked, palette())
 }
 
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 fn command_scenario_of(
     picked: Rc<RefCell<Vec<String>>>,
     sections: Arc<Vec<CommandSection>>,
@@ -2744,6 +2744,7 @@ fn command_scenario_of(
 
 #[test]
 fn a_command_walks_a_virtual_list_by_data_and_picks() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let picked: Rc<RefCell<Vec<String>>> = Rc::default();
     let (mut s, cmd, search) = command_scenario(Rc::clone(&picked));
     s.act("focus", || search.focus.focus());
@@ -2785,6 +2786,7 @@ fn a_command_walks_a_virtual_list_by_data_and_picks() {
 
 #[test]
 fn a_composing_input_method_keeps_the_command_keys() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let picked: Rc<RefCell<Vec<String>>> = Rc::default();
     let (mut s, cmd, search) = command_scenario(Rc::clone(&picked));
     s.act("focus", || search.focus.focus());
@@ -2802,6 +2804,7 @@ fn a_composing_input_method_keeps_the_command_keys() {
 
 #[test]
 fn command_a11y() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let picked: Rc<RefCell<Vec<String>>> = Rc::default();
     let (mut s, _cmd, search) = command_scenario(picked);
     s.act("focus", || search.focus.focus());
@@ -3440,6 +3443,7 @@ fn a_tree_of_any_depth_lays_out() {
 #[test]
 fn a_command_of_a_million_items_filters_off_the_ui_thread() {
     const N: usize = 1_000_000;
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let picked: Rc<RefCell<Vec<String>>> = Rc::default();
     let (mut s, cmd, search) = command_scenario_of(Rc::clone(&picked), palette_of(N));
     s.act("focus", || search.focus.focus());
@@ -3570,6 +3574,7 @@ fn a_virtual_tree_scrolled_through_keeps_focus_for_the_rows_it_shows() {
 
 /// The parent's half of a forwarded-callback test: a timer the callback
 /// starts, and the child it hides. Made in the parent's setup.
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 fn parent_timer(log: &Rc<RefCell<Vec<String>>>, shown: Signal<bool>) -> impl Fn() + Clone + 'static {
     let log = Rc::clone(log);
     move || {
@@ -3598,6 +3603,7 @@ fn clicking_child(act: impl Fn() + 'static) -> Element {
 
 #[test]
 fn a_commands_pick_runs_as_the_root_that_gave_it_and_outlives_the_row_that_picked() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {
@@ -3642,6 +3648,7 @@ fn a_commands_pick_runs_as_the_root_that_gave_it_and_outlives_the_row_that_picke
 
 #[test]
 fn a_tags_inputs_on_add_runs_as_the_root_that_gave_it_and_outlives_the_part_that_added() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log: Rc<RefCell<Vec<String>>> = Rc::default();
     let l = Rc::clone(&log);
     let mut s = scenario(move || {

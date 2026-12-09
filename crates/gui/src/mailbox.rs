@@ -229,8 +229,8 @@ struct Boxes {
     /// By place in the order made.
     by_place: std::collections::BTreeMap<u64, Place>,
     /// Each mailbox's place, by id and by address.
-    of_id: std::collections::HashMap<u64, u64>,
-    of_address: std::collections::HashMap<Address, u64>,
+    of_id: crate::hash::Map<u64, u64>,
+    of_address: crate::hash::Map<Address, u64>,
     /// The place the next one made takes.
     next: u64,
 }

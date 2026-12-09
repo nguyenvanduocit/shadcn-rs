@@ -483,8 +483,8 @@ struct Read {
 pub struct Accessibility {
     speech: announcement::Sent,
     last_sent_focus: Option<NodeId>,
-    kept: foldhash::HashMap<NodeId, Kept>,
-    groups: foldhash::HashMap<NodeId, GroupKept>,
+    kept: crate::hash::Map<NodeId, Kept>,
+    groups: crate::hash::Map<NodeId, GroupKept>,
     window: Option<WindowKept>,
     stamp: u64,
     /// Where it read the frame's change log up to.
@@ -493,19 +493,19 @@ pub struct Accessibility {
     slots: Vec<Option<Slot>>,
     focus_at: Vec<Option<FocusId>>,
     /// Label defaults depend on the current carrier even when the label itself is unchanged.
-    labels: foldhash::HashMap<NodeRef, Vec<usize>>,
-    associations: foldhash::HashMap<usize, (Option<NodeRef>, Option<NodeRef>)>,
+    labels: crate::hash::Map<NodeRef, Vec<usize>>,
+    associations: crate::hash::Map<usize, (Option<NodeRef>, Option<NodeRef>)>,
     /// Per frame node, its children in the frame, and the nodes without a parent.
     kids: Vec<Vec<u32>>,
     roots: Vec<u32>,
     /// Deferred layer roots indexed by their declarer in [`Frame::up`].
     /// The frame rebuild defines these links. The roots depend on their
     /// declarer's language and remain window children.
-    layer_kids: foldhash::HashMap<usize, Vec<usize>>,
+    layer_kids: crate::hash::Map<usize, Vec<usize>>,
     /// The node each focus handle is on.
-    focus: foldhash::HashMap<FocusId, NodeId>,
+    focus: crate::hash::Map<FocusId, NodeId>,
     /// The nodes that have relations.
-    relating: foldhash::HashSet<NodeId>,
+    relating: crate::hash::Set<NodeId>,
     /// The layers of the frame last read, and its top modal layer's floor
     /// then (everything before it is hidden).
     layers: crate::layer::Stack,
@@ -517,7 +517,7 @@ pub struct Accessibility {
     effective_lang: Vec<u32>,
     /// The language tags read, each once.
     langs: Vec<Rc<str>>,
-    lang_ids: foldhash::HashMap<Rc<str>, u32>,
+    lang_ids: crate::hash::Map<Rc<str>, u32>,
     /// Scratch kept across updates.
     seen: Vec<u64>,
     list: Vec<NodeId>,
@@ -677,7 +677,7 @@ impl Accessibility {
                                     k.runs
                                         .iter()
                                         .map(|(id, node)| (*id, node))
-                                        .collect::<foldhash::HashMap<_, _>>()
+                                        .collect::<crate::hash::Map<_, _>>()
                                 })
                                 .get(rid)
                                 .copied()
@@ -1287,7 +1287,7 @@ impl Accessibility {
             return false;
         };
         self.list.clear();
-        let mut projected = foldhash::HashSet::default();
+        let mut projected = crate::hash::Set::default();
         let mut run: Option<(NodeId, GroupKept)> = None;
         for &child in self.kids.get(i).into_iter().flatten() {
             let Ok(at) = usize::try_from(child) else { continue };
@@ -1351,8 +1351,8 @@ impl Accessibility {
     }
 
     fn keep_group(
-        groups: &mut foldhash::HashMap<NodeId, GroupKept>,
-        kept: &foldhash::HashMap<NodeId, Kept>,
+        groups: &mut crate::hash::Map<NodeId, GroupKept>,
+        kept: &crate::hash::Map<NodeId, Kept>,
         run: Option<(NodeId, GroupKept)>,
         emit: &mut Vec<(NodeId, Node)>,
     ) {

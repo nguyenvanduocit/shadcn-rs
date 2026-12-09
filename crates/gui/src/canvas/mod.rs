@@ -833,7 +833,7 @@ pub(crate) struct TextBody {
 /// unchanged; a lookup walks O(log n) layers.
 #[derive(Debug, Default)]
 pub(crate) struct Labels {
-    layer: std::collections::HashMap<usize, (std::sync::Weak<TextBody>, Arc<Shaped>)>,
+    layer: crate::hash::Map<usize, (std::sync::Weak<TextBody>, Arc<Shaped>)>,
     below: Option<Arc<Labels>>,
 }
 
@@ -855,7 +855,7 @@ impl Labels {
     /// `batch` on top of `head`, merging down while a layer below is no
     /// more than twice the one above.
     fn with(head: Option<Arc<Self>>, batch: Vec<(Arc<TextBody>, Shaped)>) -> Arc<Self> {
-        let mut layer: std::collections::HashMap<_, _> = batch
+        let mut layer: crate::hash::Map<_, _> = batch
             .into_iter()
             .map(|(t, s)| (Arc::as_ptr(&t).addr(), (Arc::downgrade(&t), Arc::new(s))))
             .collect();
@@ -1917,7 +1917,7 @@ impl Picture for CanvasPicture {
                 Box::new(self.world.unshaped.iter().filter_map(|i| self.world.object(*i)))
             };
             let mut batch: Vec<(Arc<TextBody>, Shaped)> = Vec::new();
-            let mut in_batch = std::collections::HashSet::new();
+            let mut in_batch = crate::hash::Set::default();
             for o in base.chain(self.world.live.iter().map(|(_, o)| o)) {
                 if let Body::Text(t) = &o.body
                     && labels.as_ref().is_none_or(|l| l.get(t).is_none())

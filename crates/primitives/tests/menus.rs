@@ -8,10 +8,6 @@
 //! what a screen reader is told as a snapshot.
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::panic,
     clippy::arithmetic_side_effects,
@@ -19,8 +15,9 @@
     reason = "a scenario that cannot run, or a node not found, is a failed test; counters are small"
 )]
 
+use gui::hash::Map;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -43,6 +40,7 @@ use primitives::navigation_menu::{
 use primitives::toolbar::Toolbar;
 use primitives::{Availability, Item, Wrap};
 
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 type Log = Rc<RefCell<Vec<String>>>;
 
 /// Hand `v`, made in a setup, out to the test: in an effect, as a setup
@@ -725,7 +723,7 @@ fn a_group_is_named_by_its_label_only_when_it_has_one() {
     });
     let mut ts = gui::text::TextSystem::new();
     let tree = access_tree(&mut s, &mut ts);
-    let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let groups: Vec<&Node> = tree
         .nodes
         .iter()
@@ -1694,7 +1692,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, flags and
 /// relations by their targets' names.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)
@@ -2062,7 +2060,7 @@ fn what_a_screen_reader_is_told_of_a_menu_filter() {
     plain(&mut s, NamedKey::ArrowDown);
     let mut ts = gui::text::TextSystem::new();
     let tree = access_tree(&mut s, &mut ts);
-    let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let search = tree
         .nodes
         .iter()

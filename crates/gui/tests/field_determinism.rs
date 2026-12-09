@@ -1,52 +1,13 @@
-//! Keep an inventory of direct uses of the standard library's randomized
-//! collections. Additions require reviewing the traversal for observable
-//! ordering; the recorded-log tests exercise the actual dispatch order.
+//! Keep the D280 exceptions to the randomized collection ban visible.
+//! Clippy checks resolved types. This inventory also sees the deliberately
+//! rejected examples in the engine's documentation.
 
 use std::path::Path;
 
 const REVIEWED: &[&str] = &[
-    "access/bound.rs",
-    "access/tests.rs",
-    "cache.rs",
-    "canvas/mod.rs",
-    "canvas/planner.rs",
-    "component.rs",
-    "component/children.rs",
-    "component/control.rs",
-    "component/presence.rs",
-    "compositor/replay.rs",
-    "devtools.rs",
-    "engine.rs",
-    "engine/disposal_cost.rs",
-    "engine/verify.rs",
-    "focus.rs",
-    "gpu/mod.rs",
-    "gpu/path.rs",
-    "gpu/slug.rs",
-    "holder.rs",
-    "inspect.rs",
-    "interact.rs",
-    "layout/engine/calc.rs",
-    "layout/frame.rs",
-    "layout/layers.rs",
-    "layout/mod.rs",
-    "layout/patch.rs",
-    "layout/referee.rs",
-    // Stable model IDs select independent range roots. Child order comes from the model.
-    "layout/referee/tests.rs",
-    "layout/state.rs",
-    "layout/tests.rs",
-    "list/virtual_list/windowed.rs",
-    "list/virtual_list/windowed/tests.rs",
-    "mailbox.rs",
-    "motion.rs",
-    "random.rs",
-    "reactive/runtime.rs",
-    "scene.rs",
-    // A parent-key lookup returns children in the order they were pushed from the model.
-    "testing.rs",
-    "text/color_glyph.rs",
-    "value/source.rs",
+    "engine.rs", // Negative examples for Parts.
+    "hash.rs",   // The alias definitions supply Fixed explicitly.
+    "random.rs", // Entropy for the recorded seed.
 ];
 
 #[expect(clippy::expect_used, reason = "an unreadable source tree is a failed audit")]

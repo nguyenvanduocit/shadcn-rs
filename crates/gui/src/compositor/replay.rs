@@ -1397,7 +1397,7 @@ pub(crate) fn play(
     };
     // The log draws its frames itself.
     let draws = log.observed.iter().any(|o| matches!(o.what, Observation::Drawn(..)));
-    let unpresented: foldhash::HashSet<_> = log
+    let unpresented: crate::hash::Set<_> = log
         .observed
         .iter()
         .filter_map(|o| match o.what {
@@ -1423,7 +1423,7 @@ pub(crate) fn play(
     // The live frames drawn, as the replay drew each.
     let mut frames: std::collections::BTreeMap<u64, Shown> = std::collections::BTreeMap::new();
     // The live frames drawn before any commit: empty windows.
-    let mut blank: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut blank: crate::hash::Set<u64> = crate::hash::Set::default();
     // The frame the events are routed in, as the log last said.
     let mut routed: Option<Option<u64>> = None;
     let shown_for =

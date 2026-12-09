@@ -2,7 +2,7 @@
 //! the small ids a glyph is keyed by (a face, a set of variation
 //! coordinates), and each glyph rasterized from them (ADR-0019).
 
-use foldhash::HashMap;
+use crate::hash::Map;
 use std::sync::Arc;
 
 use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
@@ -107,9 +107,9 @@ pub(crate) struct Fonts {
     faces: Vec<FontData>,
     /// Whether each face has a colour table (COLR, sbix or CBDT) at all.
     colored: Vec<bool>,
-    face_ids: HashMap<(u64, u32), u32>,
+    face_ids: Map<(u64, u32), u32>,
     axes: Vec<Vec<i16>>,
-    axes_ids: HashMap<Vec<i16>, u16>,
+    axes_ids: Map<Vec<i16>, u16>,
     /// Scratch: the coordinates [`Fonts::axes`] looks up, and those an
     /// intercept reads an outline at.
     bits: Vec<i16>,
@@ -118,7 +118,7 @@ pub(crate) struct Fonts {
     /// frame: result-neutral, an entry a pure function of its key (the
     /// face's bytes), never changed; those of faces a check interned go
     /// with them ([`Fonts::forget_since`]).
-    color: HashMap<(u32, u32), bool>,
+    color: Map<(u32, u32), bool>,
     /// Each glyph's skip-ink intercept with an underline's band, by
     /// [`InkKey`]: an outline is read once for a size and band.
     ink: InkCache,
@@ -151,7 +151,7 @@ const MAX_INK: usize = 4096;
 #[derive(Default)]
 pub(crate) struct InkCache {
     /// Each key's intercept and its slot in `ring`.
-    map: HashMap<InkKey, (Option<(f32, f32)>, usize)>,
+    map: Map<InkKey, (Option<(f32, f32)>, usize)>,
     /// The key in each slot, and whether it was used since the hand passed.
     ring: Vec<(InkKey, bool)>,
     hand: usize,
@@ -245,12 +245,12 @@ impl Fonts {
             lcx: LayoutContext::new(),
             faces: Vec::new(),
             colored: Vec::new(),
-            face_ids: HashMap::default(),
+            face_ids: Map::default(),
             axes: Vec::new(),
-            axes_ids: HashMap::default(),
+            axes_ids: Map::default(),
             bits: Vec::new(),
             coords: Vec::new(),
-            color: HashMap::default(),
+            color: Map::default(),
             ink: InkCache::default(),
             sent: (0, 0),
         }
@@ -382,8 +382,8 @@ pub struct Glyphs {
     faces: Vec<FontData>,
     axes: Vec<Vec<i16>>,
     /// The autohinter's analysis of each face's scripts, done once a face.
-    styles: HashMap<u32, GlyphStyles>,
-    hinting: HashMap<(u32, u16, u32), Option<HintingInstance>>,
+    styles: Map<u32, GlyphStyles>,
+    hinting: Map<(u32, u16, u32), Option<HintingInstance>>,
     pub(crate) settings: TextSettings,
     pub(crate) gamma: super::gamma::GammaParams,
     pub(crate) table: Arc<super::gamma::MaskGamma>,
@@ -400,8 +400,8 @@ impl Glyphs {
         Self {
             faces: Vec::new(),
             axes: Vec::new(),
-            styles: HashMap::default(),
-            hinting: HashMap::default(),
+            styles: Map::default(),
+            hinting: Map::default(),
             settings,
             gamma,
             table,

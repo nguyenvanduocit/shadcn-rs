@@ -14803,6 +14803,7 @@ pub fn gui::observe::InputObserver::clone(&self) -> gui::observe::InputObserver
 pub fn gui::observe::InputObserver::eq(&self, &Self) -> bool
 pub fn gui::observe::InputObserver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::observe::InputObserver::new(impl core::ops::function::Fn(gui::observe::InputSeen) + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn gui::observe::InputObserver::tell(&self, gui::observe::InputSeen) -> bool
 pub fn gui::observe::InputSeen::clone(&self) -> gui::observe::InputSeen
 pub fn gui::observe::InputSeen::eq(&self, &gui::observe::InputSeen) -> bool
 pub fn gui::observe::InputSeen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -18538,10 +18539,10 @@ pub gui::layout::Stats::placements: u64
 pub gui::layout::Stats::ran: gui::layout::Asks
 pub gui::layout::Stats::scanned: u64
 pub gui::layout::Stats::work: u64
-pub gui::layout::UiState::active: std::collections::hash::set::HashSet<gui::geometry::NodeId>
+pub gui::layout::UiState::active: gui::hash::Set<gui::geometry::NodeId>
 pub gui::layout::UiState::focus_visible: bool
 pub gui::layout::UiState::focused: core::option::Option<gui::focus::FocusId>
-pub gui::layout::UiState::hovered: std::collections::hash::set::HashSet<gui::geometry::NodeId>
+pub gui::layout::UiState::hovered: gui::hash::Set<gui::geometry::NodeId>
 pub gui::layout::UiState::scale: f32
 pub gui::layout::Visits::placed: u64
 pub gui::layout::Visits::rebuilt: u64

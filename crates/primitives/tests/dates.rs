@@ -13,8 +13,8 @@
     reason = "a scenario that cannot run, or a node not found, is a failed test"
 )]
 
+use gui::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use accesskit::{Node, NodeId, TreeUpdate};
@@ -678,7 +678,7 @@ fn calendar_look(c: Single) -> Element {
 }
 
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let mut out = String::new();
     let mut stack = vec![(NodeId(0), 0_usize)];
     while let Some((id, depth)) = stack.pop() {

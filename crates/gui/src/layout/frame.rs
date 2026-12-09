@@ -883,19 +883,19 @@ gui_api! {
 #[derive(Clone, Default)]
 pub struct Frame {
     pub(super) refs: FrameRefs,
-    pub(super) by_id: foldhash::HashMap<NodeId, usize>,
+    pub(super) by_id: crate::hash::Map<NodeId, usize>,
     /// Generational entries and their independent paint-order links.
     slots: SlotTree<Option<FrameNode>>,
-    sticky: foldhash::HashMap<Slot, StickyLayout>,
-    sticky_by_scroller: foldhash::HashMap<Slot, foldhash::HashSet<Slot>>,
+    sticky: crate::hash::Map<Slot, StickyLayout>,
+    sticky_by_scroller: crate::hash::Map<Slot, crate::hash::Set<Slot>>,
     publication_order: RefCell<PublicationOrder>,
-    pub(crate) row_roles: foldhash::HashMap<NodeId, crate::access::RowRole>,
+    pub(crate) row_roles: crate::hash::Map<NodeId, crate::access::RowRole>,
     pub(crate) row_faults: crate::hash::Map<NodeId, crate::access::RowFault>,
     /// Shared with the layout tree, which keeps each node's.
     pub(crate) behaviour: Vec<Option<Rc<Behaviour>>>,
     /// Layers presented above the main tree in stacking order.
     pub layers: Vec<Layer>,
-    layer_numbers: foldhash::HashMap<Slot, usize>,
+    layer_numbers: crate::hash::Map<Slot, usize>,
     pub(in crate::layout) viewport: Bounds,
     /// The device pixels to the logical one it was laid out at
     /// ([`crate::layout::UiState::scale`]; zero when not known, logical pixels taken
@@ -939,9 +939,9 @@ struct PublicationOrder {
 /// single-carrier case fits inline. Report duplicates after publication.
 #[derive(Clone, Default)]
 pub(super) struct FrameRefs {
-    carriers: foldhash::HashMap<crate::NodeRef, smallvec::SmallVec<[Slot; 1]>>,
-    duplicates: foldhash::HashSet<crate::NodeRef>,
-    reported: foldhash::HashSet<crate::NodeRef>,
+    carriers: crate::hash::Map<crate::NodeRef, smallvec::SmallVec<[Slot; 1]>>,
+    duplicates: crate::hash::Set<crate::NodeRef>,
+    reported: crate::hash::Set<crate::NodeRef>,
     order_dirty: bool,
 }
 

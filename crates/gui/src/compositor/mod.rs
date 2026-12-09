@@ -246,8 +246,8 @@ enum Latched {
 pub struct Accepted {
     outbox: Outbox,
     fling: Option<scroll::Flinging>,
-    glides: foldhash::HashMap<u64, scroll::Gliding>,
-    finished_glides: foldhash::HashMap<u64, (u64, u64)>,
+    glides: crate::hash::Map<u64, scroll::Gliding>,
+    finished_glides: crate::hash::Map<u64, (u64, u64)>,
     scroll_wake: bool,
     flings: bool,
 }
@@ -558,8 +558,8 @@ impl Compositing {
 /// on a page of any size with lookups alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TableIndex {
-    by_instance: foldhash::HashMap<u64, u32>,
-    reached: foldhash::HashSet<HitTarget>,
+    by_instance: crate::hash::Map<u64, u32>,
+    reached: crate::hash::Set<HitTarget>,
 }
 
 impl TableIndex {
@@ -567,7 +567,7 @@ impl TableIndex {
     /// ends at, so a table of any length is indexed in one allocation a map
     /// (issue 249), not one per doubling.
     pub(crate) fn of(scrollers: &[ScrollNode], hits: &[Hit]) -> Self {
-        let mut by_instance = foldhash::HashMap::with_capacity_and_hasher(scrollers.len(), Default::default());
+        let mut by_instance = crate::hash::Map::with_capacity_and_hasher(scrollers.len(), Default::default());
         by_instance.extend(
             scrollers
                 .iter()
@@ -575,7 +575,7 @@ impl TableIndex {
                 .filter_map(|(i, s)| Some((s.instance, u32::try_from(i).ok()?))),
         );
         let reaching = hits.iter().filter(|h| !h.below_modal);
-        let mut reached = foldhash::HashSet::with_capacity_and_hasher(reaching.clone().count(), Default::default());
+        let mut reached = crate::hash::Set::with_capacity_and_hasher(reaching.clone().count(), Default::default());
         reached.extend(reaching.map(|h| h.target));
         Self { by_instance, reached }
     }
@@ -870,7 +870,7 @@ impl Commit {
         self.clear();
         let same_order =
             old.chunks.len() == new.chunks.len() && old.chunks.iter().zip(&new.chunks).all(|(a, b)| a.id == b.id);
-        let kept: foldhash::HashMap<ChunkId, &Chunk> = old.chunks.iter().map(|c| (c.id, c)).collect();
+        let kept: crate::hash::Map<ChunkId, &Chunk> = old.chunks.iter().map(|c| (c.id, c)).collect();
         self.chunks.extend(
             new.chunks
                 .iter()
@@ -1614,7 +1614,7 @@ pub struct Compositor {
     endpoint_time: Option<u64>,
     endpoint_chunks: Vec<usize>,
     /// Where each chunk is in `scene.chunks`.
-    index: foldhash::HashMap<ChunkId, usize>,
+    index: crate::hash::Map<ChunkId, usize>,
     scrolls: Scrolls,
     glyphs: Glyphs,
     /// Drawn over every frame until replaced (the debug overlay, the HUD),
@@ -1688,7 +1688,7 @@ impl Compositor {
             endpoint_chunks: Vec::new(),
             scene: Scene::default(),
             spaces: compose::CommittedSpaces::default(),
-            index: foldhash::HashMap::default(),
+            index: crate::hash::Map::default(),
             scrolls: Scrolls::default(),
             glyphs,
             overlay: None,
@@ -1991,7 +1991,7 @@ impl Compositor {
         scene.scale = commit.scale;
         scene.background = commit.background;
         if commit.reorder {
-            let mut by_id: foldhash::HashMap<ChunkId, Chunk> = std::mem::take(&mut scene.chunks)
+            let mut by_id: crate::hash::Map<ChunkId, Chunk> = std::mem::take(&mut scene.chunks)
                 .into_iter()
                 .map(|c| (c.id, c))
                 .collect();

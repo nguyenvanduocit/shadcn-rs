@@ -3,12 +3,9 @@
 //! flooding the UI, huge text, keyed churn), and one composite app that uses
 //! many shadcn components together.
 
-#![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -1439,6 +1436,7 @@ const RANDOM_EDITS: usize = 20;
 /// makes 20 seeded edits (add, remove, restyle, retext).
 fn random_tree() -> Render {
     let tree = Signal::new(RandomTree::new(RANDOM_SEED, RANDOM_NODES, Topology::Mixed));
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let rng = Rc::new(RefCell::new(Rng::new(RANDOM_SEED)));
     Box::new(move || {
         let t = theme();

@@ -5,18 +5,16 @@
 //! reader is told of it.
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "a scenario that cannot run, or a node not found, is a failed test; counters are small"
 )]
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use gui::hash::Map;
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -114,7 +112,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, state and
 /// relations by their targets' names.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)
@@ -232,6 +230,7 @@ fn collapsible_opens_by_its_trigger_unless_disabled() {
 
 #[test]
 fn collapsible_controlled_by_a_value_only_asks() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let (disabled, keep) = (Signal::new(false), Signal::new(false));
@@ -618,7 +617,9 @@ fn pagination_steps_and_pages_within_the_count() {
 
 #[test]
 fn pagination_clamps_a_page_written_out_of_range_when_asked() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<usize>>> = Rc::default();
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let clamped = |clamp: bool, heard: &Rc<RefCell<Vec<usize>>>| {
         let options = Signal::new(ten_pages().clamp(clamp));
         let held: Held<Pagination> = Rc::default();
@@ -678,6 +679,7 @@ fn avatar_status_follows_the_load_and_the_fallback_waits_its_delay() {
     // 0: missing, 1: pending, 2: failed, 3: decoded (an `ImageLoad` has no equality).
     let load = Signal::new(1_u8);
     let picture = gui::ImageSource::from_rgba(1, 1, &[0, 0, 0, 255]).expect("one pixel");
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let told: Rc<RefCell<Vec<Status>>> = Rc::default();
     let t2 = Rc::clone(&told);
     let held: Held<(Avatar, Fallback, Fallback)> = Rc::default();
@@ -995,6 +997,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
 #[test]
 fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() {
     const ROWS: u64 = 1_000_000;
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let held: Rc<RefCell<Option<(ScrollArea, ListState)>>> = Rc::default();
     let h = Rc::clone(&held);
     let mut s = scenario(move || {
@@ -1524,6 +1527,7 @@ fn splitter_panels_take_no_pointer_while_a_drag_runs() {
 
 #[test]
 fn splitter_controlled_by_a_value_only_asks() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<Vec<f64>>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let held: SplitHeld = Rc::default();
@@ -1595,13 +1599,16 @@ struct CarouselSetup {
     /// Indicators with no group: buttons, each going to its slide.
     lone_indicators: bool,
     opened: Rc<Cell<usize>>,
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     settled: Rc<RefCell<Vec<usize>>>,
     /// Each slide's control is a Tab stop, focused through these.
     focusable: bool,
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     focus: Rc<RefCell<Vec<FocusHandle>>>,
     /// Each slide's height (24 unless set).
     heights: Option<[f32; 4]>,
     /// The slides' keys, in order.
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     keys: Rc<RefCell<Vec<SlideKey>>>,
     /// The track eases to its snap over the move's duration, as the look's does.
     animated: bool,
@@ -2538,6 +2545,7 @@ fn accordion_many(open: Bind<Vec<&'static str>>, held: &Held<Sections>) -> Eleme
 
 #[test]
 fn accordion_multiple_opens_any_and_the_one_opened_goes_last() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<Vec<&'static str>>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let held: Held<Sections> = Rc::default();
@@ -2564,6 +2572,7 @@ fn accordion_multiple_opens_any_and_the_one_opened_goes_last() {
 
 #[test]
 fn accordion_controlled_by_a_value_only_asks() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<Option<&'static str>>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let options = Signal::new(AccordionOptions::default());
@@ -2692,6 +2701,7 @@ fn tabs_control_press_neither_selects_nor_focuses() {
 
 #[test]
 fn tabs_controlled_by_a_value_only_asks() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let h2 = Rc::clone(&heard);
     let options = Signal::new(TabsOptions::default());
@@ -3123,7 +3133,9 @@ type Resized = (usize, f64, Option<f64>);
 /// What a pixel splitter test hears.
 #[derive(Clone, Default)]
 struct SplitHeard {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     layouts: Rc<RefCell<Vec<Vec<f64>>>>,
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     resized: Rc<RefCell<Vec<Resized>>>,
     collapsed: Rc<Cell<usize>>,
     expanded: Rc<Cell<usize>>,
@@ -3882,6 +3894,7 @@ fn a_scroll_area_lets_go_of_the_list_its_leaving_child_made() {
 }
 
 /// A part that makes the area a virtualizer, its list kept for the test.
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 fn list_maker(area: ScrollArea, made: Rc<RefCell<Option<ListState>>>) -> Element {
     once::component(move || {
         let list = area.virtualizer(VirtualizerOptions::default());
@@ -3897,6 +3910,7 @@ fn list_maker(area: ScrollArea, made: Rc<RefCell<Option<ListState>>>) -> Element
 #[test]
 fn a_virtual_viewport_follows_the_list_a_sibling_makes_and_replaces() {
     let maker = Signal::new(0_u8);
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let made: Rc<RefCell<Option<ListState>>> = Rc::default();
     let m = Rc::clone(&made);
     let mut s = scenario(move || {

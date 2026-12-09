@@ -13,8 +13,8 @@
     reason = "a scenario that cannot run, or a node not found, is a failed test; counters and offsets are small"
 )]
 
+use gui::hash::Map;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use accesskit::{Node, NodeId, TreeUpdate};
@@ -904,7 +904,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, the modal
 /// and hidden flags and each relation by its target's name.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)

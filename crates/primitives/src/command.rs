@@ -50,8 +50,8 @@
 //! - The virtual list projects groups into the accessibility tree using
 //!   their heading rows, even when a heading is outside the viewport (D278).
 
+use gui::hash::Map;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -407,8 +407,8 @@ fn flatten_into(
     let any = shown.iter().any(|k| !k.is_empty());
     let mut rows = Vec::new();
     let before = reach.len();
-    let mut item_occurrences = HashMap::new();
-    let mut heading_occurrences = HashMap::new();
+    let mut item_occurrences = Map::default();
+    let mut heading_occurrences = Map::default();
     for ((section, s), kept) in sections.iter().enumerate().zip(&shown) {
         match s {
             CommandSection::Separator => rows.push(Row::Separator { section }),
@@ -480,7 +480,7 @@ pub fn options_of(rows: &[Row]) -> Vec<Option<(usize, usize)>> {
 }
 
 /// Equal values match the same search, so filtering preserves their occurrence numbers.
-fn occurrence_key<'a>(kind: &str, value: &'a str, occurrences: &mut HashMap<&'a str, usize>) -> ElementKey {
+fn occurrence_key<'a>(kind: &str, value: &'a str, occurrences: &mut Map<&'a str, usize>) -> ElementKey {
     let occurrence = occurrences.entry(value).or_default();
     let mut hasher = DefaultHasher::new();
     (kind, value, *occurrence).hash(&mut hasher);

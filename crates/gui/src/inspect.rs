@@ -4,7 +4,7 @@
 //! Pure functions over [`FrameNode`]s; painting them is the overlay's
 //! job (`record_overlay`).
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{Map, Set};
 use std::fmt;
 use std::time::Duration;
 
@@ -271,8 +271,8 @@ pub fn diff(before: &[FrameNode], after: &[FrameNode]) -> LayoutDiff {
         after.get(..front).unwrap_or(&[]),
         &mut push,
     );
-    let old: HashMap<NodeId, (usize, &FrameNode)> = old_mid.iter().enumerate().map(|(i, r)| (r.id, (i, r))).collect();
-    let mut seen: HashSet<NodeId> = HashSet::with_capacity(new_mid.len());
+    let old: Map<NodeId, (usize, &FrameNode)> = old_mid.iter().enumerate().map(|(i, r)| (r.id, (i, r))).collect();
+    let mut seen: Set<NodeId> = Set::with_capacity_and_hasher(new_mid.len(), crate::hash::Fixed::default());
     // Where each node that stayed was, in the order they are now: those off
     // its longest increasing run changed places with the rest (paint and
     // hit testing go in this order), reported unless another change of
@@ -296,7 +296,7 @@ pub fn diff(before: &[FrameNode], after: &[FrameNode]) -> LayoutDiff {
     // moved to another parent is another node, so they had the same one
     // before), in the order
     // they are now, against the order they were in.
-    let mut siblings: HashMap<(Option<crate::layout::Slot>, Option<NodeId>), Vec<usize>> = HashMap::new();
+    let mut siblings: Map<(Option<crate::layout::Slot>, Option<NodeId>), Vec<usize>> = Map::default();
     for (k, &(_, now, _)) in stayed.iter().enumerate() {
         let parent = now.parent.and_then(|p| after.get(p)).map(|p| p.id);
         siblings.entry((now.layer_root, parent)).or_default().push(k);
@@ -366,7 +366,7 @@ pub(crate) fn cold_diff(before: &crate::layout::Frame, after: &crate::layout::Fr
 /// while the rest moved around it. A node with another change is reported
 /// for that, so the run explains the order by those first, and an
 /// unchanged node is called reordered only where nothing else can be.
-fn increasing_run(seq: &[(usize, bool)]) -> HashSet<usize> {
+fn increasing_run(seq: &[(usize, bool)]) -> Set<usize> {
     let n = seq.len();
     let heavy = u64::try_from(n).unwrap_or(u64::MAX).saturating_add(1);
     let size = seq.iter().map(|&(at, _)| at.saturating_add(1)).max().unwrap_or(0);
@@ -403,7 +403,7 @@ fn increasing_run(seq: &[(usize, bool)]) -> HashSet<usize> {
             q = q.saturating_add(q.isolate_lowest_one());
         }
     }
-    let mut run = HashSet::new();
+    let mut run = Set::default();
     let mut at = best.1;
     while let Some(k) = at {
         run.insert(k);
@@ -634,7 +634,7 @@ pub fn dump(nodes: &[FrameNode]) -> String {
     // A node's path is derived from its parent's (ADR-0026: paths are not
     // stored); a parent comes before its children in tree order.
     let mut paths: Vec<(usize, String)> = Vec::with_capacity(nodes.len());
-    let mut layers = HashMap::new();
+    let mut layers = Map::default();
     for r in nodes {
         let seg = NodePath::new(vec![r.seg].into()).to_string();
         let (depth, path) = match r.parent.and_then(|p| paths.get(p)) {

@@ -6,9 +6,9 @@
 //! sharing its parent's table until it provides something of its own
 //! (copy-on-write), as Vue's `provides` does.
 
+use crate::hash::Map;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -1817,7 +1817,7 @@ pub(crate) struct Leaving(crate::engine::Ends<Scopes>);
 /// ([`crate::engine::Ends`], ADR-0035).
 pub(crate) struct Scopes {
     order: Vec<LeavingScope>,
-    terminal: HashMap<crate::reactive::OwnerId, Vec<(crate::motion::StageReport, crate::motion::Stage)>>,
+    terminal: Map<crate::reactive::OwnerId, Vec<(crate::motion::StageReport, crate::motion::Stage)>>,
 }
 
 pub(crate) struct LeavingScope {
@@ -1831,7 +1831,7 @@ impl Leaving {
     fn new(scopes: Vec<LeavingScope>) -> Self {
         Self(crate::engine::Ends::new(Scopes {
             order: scopes,
-            terminal: HashMap::new(),
+            terminal: Map::default(),
         }))
     }
 

@@ -1475,14 +1475,14 @@ impl LinkKey {
 /// than [`Chains::FLOOR`]), however few links are made after: what a view
 /// that closed held goes with the next frame's end.
 struct Chains {
-    found: foldhash::HashMap<LinkKey, std::sync::Weak<Link>>,
+    found: crate::hash::Map<LinkKey, std::sync::Weak<Link>>,
     /// Its links let go since it was last swept.
     dead: &'static std::sync::atomic::AtomicUsize,
 }
 
 static CHAINS: std::sync::LazyLock<std::sync::Mutex<Chains>> = std::sync::LazyLock::new(|| {
     std::sync::Mutex::new(Chains {
-        found: foldhash::HashMap::default(),
+        found: crate::hash::Map::default(),
         dead: &DEAD,
     })
 });
@@ -2520,7 +2520,7 @@ mod chain_tests {
     /// A table of its own, counting its own links let go.
     fn table() -> Chains {
         Chains {
-            found: foldhash::HashMap::default(),
+            found: crate::hash::Map::default(),
             dead: Box::leak(Box::new(std::sync::atomic::AtomicUsize::new(0))),
         }
     }

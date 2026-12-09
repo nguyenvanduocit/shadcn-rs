@@ -286,7 +286,7 @@ fn a_move_reaches_every_transform_under_it() {
         transforms: vec![t(0), t(0), t(1), t(2), t(0)],
         ..Properties::default()
     };
-    let own: foldhash::HashMap<u32, (f32, f32)> = [(1, (0.0, -10.0)), (3, (5.0, 0.0))].into_iter().collect();
+    let own: crate::hash::Map<u32, (f32, f32)> = [(1, (0.0, -10.0)), (3, (5.0, 0.0))].into_iter().collect();
     assert_eq!(
         compose::totals(&props, &own),
         vec![(0.0, 0.0), (0.0, -10.0), (0.0, -10.0), (5.0, -10.0), (0.0, 0.0)]

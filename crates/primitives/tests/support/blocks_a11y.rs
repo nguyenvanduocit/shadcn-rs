@@ -1,5 +1,5 @@
 use accesskit::{Node, NodeId, TreeUpdate};
-use std::collections::HashMap;
+use gui::hash::Map;
 
 fn name(n: &Node) -> Option<String> {
     n.label().or_else(|| n.value()).map(str::to_owned)
@@ -8,7 +8,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, flags and
 /// relations by their targets' names.
 pub(super) fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)

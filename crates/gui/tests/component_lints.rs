@@ -274,7 +274,7 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for path in entries {
         if path.is_dir() {
             files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
+        } else if path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
         }
     }
@@ -287,7 +287,7 @@ fn sources() -> Vec<Source> {
         let root = crates.join(krate).join("src");
         let mut paths = Vec::new();
         files(&root, &mut paths);
-        for path in paths {
+        for path in paths.into_iter().filter(|path| !path.ends_with("tests.rs")) {
             let file = path
                 .strip_prefix(&root)
                 .expect("under src")
@@ -1332,11 +1332,12 @@ fn the_gate_lint_finds_every_spelling() {
 /// What clippy bans in `primitives` and `shadcn` (ADR-0028), kept: both
 /// files have every ban and the root's test allowances, and are the same.
 #[test]
-fn the_clippy_bans_are_kept() {
+fn disallowed_types_and_component_bans_are_kept() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let read = |p: PathBuf| std::fs::read_to_string(&p).expect("a clippy.toml");
     let primitives = read(crates.join("primitives/clippy.toml"));
     let shadcn = read(crates.join("shadcn/clippy.toml"));
+    let gui = read(crates.join("gui/clippy.toml"));
     assert_eq!(primitives, shadcn, "primitives' and shadcn's clippy.toml differ");
     let root = read(crates.join("../clippy.toml"));
     for line in root.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
@@ -1374,10 +1375,122 @@ fn the_clippy_bans_are_kept() {
     ] {
         assert!(primitives.contains(banned), "{banned} is not banned");
     }
+    for config in [&gui, &primitives, &shadcn] {
+        for banned in [
+            "\"std::collections::HashMap\"",
+            "\"std::collections::HashSet\"",
+            "\"std::collections::hash_map::RandomState\"",
+            "\"std::hash::RandomState\"",
+            "\"foldhash::HashMap\"",
+            "\"foldhash::HashSet\"",
+            "\"foldhash::fast::RandomState\"",
+            "\"foldhash::quality::RandomState\"",
+            "\"foldhash::fast::SeedableRandomState\"",
+            "\"foldhash::quality::SeedableRandomState\"",
+            "\"foldhash::SharedSeed::global_random\"",
+        ] {
+            assert!(
+                config.contains(banned),
+                "{banned} is missing from a D280 clippy configuration"
+            );
+        }
+    }
 }
 
 fn fixture(src: &str) -> syn::File {
     syn::parse_file(src).expect("the fixture parses")
+}
+
+fn suppresses_disallowed_types(meta: &syn::Meta) -> bool {
+    let syn::Meta::List(list) = meta else {
+        return false;
+    };
+    let args = || {
+        list.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .expect("lint attribute arguments")
+    };
+    if list.path.is_ident("cfg_attr") {
+        return args().iter().skip(1).any(suppresses_disallowed_types);
+    }
+    if list.path.is_ident("allow") || list.path.is_ident("expect") {
+        return args().iter().any(|arg| {
+            let mut path = arg.path().segments.iter().map(|segment| &segment.ident);
+            path.next().is_some_and(|ident| ident == "clippy")
+                && path.next().is_some_and(|ident| ident == "disallowed_types")
+                && path.next().is_none()
+        });
+    }
+    false
+}
+
+fn broad_type_suppressions(file: &syn::File) -> Vec<String> {
+    fn suppressed(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|attr| suppresses_disallowed_types(&attr.meta))
+    }
+
+    #[derive(Default)]
+    struct Modules(Vec<String>);
+
+    impl<'ast> Visit<'ast> for Modules {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            if suppressed(&module.attrs) {
+                self.0.push(format!("module `{}`", module.ident));
+            }
+            syn::visit::visit_item_mod(self, module);
+        }
+    }
+
+    let mut hits = Modules::default();
+    if suppressed(&file.attrs) {
+        hits.0.push("file or crate".to_owned());
+    }
+    hits.visit_file(file);
+    hits.0
+}
+
+#[test]
+fn disallowed_types_exceptions_stay_local() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut hits = Vec::new();
+    for krate in ["gui", "primitives", "shadcn"] {
+        let root = crates.join(krate);
+        let mut paths = Vec::new();
+        files(&root, &mut paths);
+        for path in paths {
+            let source = std::fs::read_to_string(&path).expect("source");
+            if source.contains("disallowed_types") {
+                hits.extend(
+                    broad_type_suppressions(&fixture(&source))
+                        .into_iter()
+                        .map(|scope| format!("{}: {scope}", path.display())),
+                );
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "narrow disallowed_types exceptions to the item that uses the type:\n{}",
+        hits.join("\n")
+    );
+}
+
+#[test]
+fn disallowed_types_scope_guard_catches_broad_forms() {
+    let examples = fixture(
+        r#"
+        #![expect(clippy::disallowed_types, reason = "file")]
+        #[allow(clippy::disallowed_types)] mod external;
+        mod inline {
+            #![cfg_attr(test, expect(clippy::disallowed_types, reason = "test module"))]
+        }
+        #[expect(clippy::disallowed_types, reason = "specific item")]
+        fn local() {}
+    "#,
+    );
+    assert_eq!(
+        broad_type_suppressions(&examples),
+        ["file or crate", "module `external`", "module `inline`"]
+    );
 }
 
 /// The signal lint finds a cell held directly, through a pointer, and

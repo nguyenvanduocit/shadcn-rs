@@ -188,7 +188,7 @@ impl Coordinates {
     }
 
     fn nearest(&self, first: u64, keys: &[ElementKey], row: u64) -> Option<(u64, u64)> {
-        let previous: foldhash::HashMap<_, _> = self
+        let previous: crate::hash::Map<_, _> = self
             .plan
             .keys
             .iter()

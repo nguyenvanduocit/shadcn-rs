@@ -84,11 +84,11 @@ pub(crate) struct Group {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Table {
-    pub(crate) entries: foldhash::HashMap<Slot, Entry>,
-    pub(crate) groups: foldhash::HashMap<Slot, Group>,
-    pub(crate) by_content: foldhash::HashMap<u32, Slot>,
+    pub(crate) entries: crate::hash::Map<Slot, Entry>,
+    pub(crate) groups: crate::hash::Map<Slot, Group>,
+    pub(crate) by_content: crate::hash::Map<u32, Slot>,
     #[cfg(debug_assertions)]
-    pub(crate) reference: foldhash::HashMap<Slot, (Option<Slot>, Constraint)>,
+    pub(crate) reference: crate::hash::Map<Slot, (Option<Slot>, Constraint)>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -114,7 +114,7 @@ impl Table {
         scroller: Slot,
         applied: (f32, f32),
         scale: f32,
-        shifts: &mut foldhash::HashMap<Slot, Shift>,
+        shifts: &mut crate::hash::Map<Slot, Shift>,
         mut evaluated: impl FnMut(Entry, Option<Shift>, Shift),
     ) {
         let Some(group) = self.groups.get(&scroller) else {

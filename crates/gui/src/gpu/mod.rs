@@ -53,7 +53,7 @@ mod world;
 
 pub use self::world::RASTER_BUDGET;
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::sync::Arc;
 
 use self::arena::Scratch;
@@ -681,9 +681,9 @@ pub struct GpuRenderer {
     canvas: Option<Canvas>,
     mono: Atlas,
     color: Atlas,
-    glyphs: foldhash::HashMap<GlyphSlot, Option<Placed>>,
+    glyphs: crate::hash::Map<GlyphSlot, Option<Placed>>,
     /// Which colour glyphs take the text's colour (keyed by it).
-    foreground: foldhash::HashMap<GlyphKey, bool>,
+    foreground: crate::hash::Map<GlyphKey, bool>,
     /// The gamma table glyph coverage is corrected by, and what it was made from.
     gamma_texture: wgpu::Texture,
     gamma_view: wgpu::TextureView,
@@ -694,7 +694,7 @@ pub struct GpuRenderer {
     lcd: Option<Subpixel>,
     /// The text settings' generation the glyphs and table were made at.
     text_generation: Option<u64>,
-    icons: HashMap<IconKey, Option<Placed>>,
+    icons: Map<IconKey, Option<Placed>>,
     /// Icons rasterized and not yet drawn into their page.
     masks: Vec<MaskDraw>,
     images: FrameCache<usize, Option<ImageTexture>>,
@@ -713,13 +713,13 @@ pub struct GpuRenderer {
     /// whole (`GUI_COLD_CHECK`).
     cold_plan: bool,
     /// The images kept chunks show, and how many show each.
-    image_refs: foldhash::HashMap<usize, u32>,
+    image_refs: crate::hash::Map<usize, u32>,
     /// Chunks drawn for this frame only (an overlay's).
     transient_ids: Vec<ChunkId>,
     /// This frame went over the whole scene: what it did not hold leaves.
     swept: bool,
     /// Each chunk kept on the GPU, by id.
-    kept: foldhash::HashMap<ChunkId, Kept>,
+    kept: crate::hash::Map<ChunkId, Kept>,
     /// State slots, one a chunk.
     slots: Ids,
     /// Bumped at each encoding: a chunk's encoding has its own.
@@ -733,18 +733,18 @@ pub struct GpuRenderer {
     pending_masks: Vec<MaskJob>,
     /// What each part of the canvas shows: an entry's signature and the
     /// pixels it covers (the damage of the next frame is what differs).
-    shown: foldhash::HashMap<u64, (u64, Rect)>,
+    shown: crate::hash::Map<u64, (u64, Rect)>,
     /// Layers kept with what they hold, and the effects the last frame
     /// drew in a layer (a layer of any other is given back).
-    layers: foldhash::HashMap<u32, CachedLayer>,
-    layered: foldhash::HashSet<u32>,
+    layers: crate::hash::Map<u32, CachedLayer>,
+    layered: crate::hash::Set<u32>,
     /// The layers the last plan drew, as stages, by effect: what hit
     /// testing reads ([`Self::shown_stages`]), made again only when they
     /// change; `stage_work` is where they are made.
     shown_stages: std::sync::Arc<[crate::scene::LayerStage]>,
     stage_work: Vec<crate::scene::LayerStage>,
     /// Whether an effect's primitives overlap, by what they were.
-    overlaps: foldhash::HashMap<u32, (u64, bool)>,
+    overlaps: crate::hash::Map<u32, (u64, bool)>,
     /// This frame's tables for paths and curve text, and its reads.
     fr: FrameData,
     /// Where reads of what lies below land (`read.rs`).
@@ -765,7 +765,7 @@ pub struct GpuRenderer {
     work: frame::FrameWork,
     /// Boxes drawn as paths (under a turn), by their geometry, and the
     /// frame each was last drawn in.
-    shape_paths: foldhash::HashMap<frame::ShapeKey, (Path, u64)>,
+    shape_paths: crate::hash::Map<frame::ShapeKey, (Path, u64)>,
     /// Bytes between two passes' globals (the adapter's uniform alignment).
     uniform_stride: u64,
     /// Data chunks (ADR-0018): their kinds, GPU state and data.
@@ -1321,7 +1321,7 @@ impl GpuRenderer {
             lost,
             wake,
             dual_source,
-            foreground: foldhash::HashMap::default(),
+            foreground: crate::hash::Map::default(),
             gamma_texture,
             gamma_view,
             gamma,
@@ -1350,22 +1350,22 @@ impl GpuRenderer {
             tables: frame::Tables::default(),
             planned: None,
             cold_plan: crate::app::cold_check_asked(),
-            image_refs: foldhash::HashMap::default(),
+            image_refs: crate::hash::Map::default(),
             transient_ids: Vec::new(),
             swept: false,
-            kept: foldhash::HashMap::default(),
+            kept: crate::hash::Map::default(),
             slots: Ids::default(),
             epoch: 0,
             transient: Vec::new(),
             transient_index: Vec::new(),
             transient_slots: Vec::new(),
             pending_masks: Vec::new(),
-            shown: foldhash::HashMap::default(),
-            layers: foldhash::HashMap::default(),
-            layered: foldhash::HashSet::default(),
+            shown: crate::hash::Map::default(),
+            layers: crate::hash::Map::default(),
+            layered: crate::hash::Set::default(),
             shown_stages: std::sync::Arc::from(Vec::new()),
             stage_work: Vec::new(),
-            overlaps: foldhash::HashMap::default(),
+            overlaps: crate::hash::Map::default(),
             fr: FrameData::default(),
             reads: read::Reads::new(&device),
             blurring: 0,
@@ -1377,7 +1377,7 @@ impl GpuRenderer {
             globals: Scratch::new(&device, "gui globals", wgpu::BufferUsages::UNIFORM, 256 * 16),
             globals_shown: Vec::new(),
             work: frame::FrameWork::default(),
-            shape_paths: foldhash::HashMap::default(),
+            shape_paths: crate::hash::Map::default(),
             // A dynamic offset must be a multiple of the alignment, so the
             // stride is the block rounded up to it, not the larger of the two.
             uniform_stride: GLOBALS
@@ -1408,8 +1408,8 @@ impl GpuRenderer {
             blank,
             window: None,
             canvas: None,
-            glyphs: foldhash::HashMap::default(),
-            icons: HashMap::new(),
+            glyphs: crate::hash::Map::default(),
+            icons: Map::default(),
             masks: Vec::new(),
             images: FrameCache::default(),
             waited: std::time::Duration::ZERO,

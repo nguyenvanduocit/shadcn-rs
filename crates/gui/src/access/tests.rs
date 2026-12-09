@@ -2,8 +2,8 @@
 //! contract and equals the whole tree; text fields expose their runs and
 //! take a selection; virtual lists expose rows and keep pinned ones.
 
+use crate::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 
 use crate::inspect::OUTSIDE;
 use std::rc::Rc;
@@ -256,7 +256,7 @@ fn full(s: &mut Scenario) -> TreeUpdate {
     s.pipeline_mut().access_tree(1.0, "page")
 }
 
-fn by_id(u: &TreeUpdate) -> HashMap<NodeId, Node> {
+fn by_id(u: &TreeUpdate) -> Map<NodeId, Node> {
     u.nodes.iter().cloned().collect()
 }
 
@@ -599,9 +599,9 @@ impl TreeChangeHandler for Quiet {
 }
 
 /// Every node of `tree` reachable from its root.
-fn held(tree: &Tree) -> HashMap<NodeId, Node> {
+fn held(tree: &Tree) -> Map<NodeId, Node> {
     let state = tree.state();
-    let mut out = HashMap::new();
+    let mut out = Map::default();
     let mut stack = vec![NodeId(0)];
     while let Some(id) = stack.pop() {
         let node = state

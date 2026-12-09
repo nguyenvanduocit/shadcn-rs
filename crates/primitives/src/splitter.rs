@@ -119,7 +119,7 @@
 //! item 13), so its handles are read as an unnamed separator.
 
 use gui::engine::{WorldCell, WorldRefCell};
-use std::collections::HashMap;
+use gui::hash::Map;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -582,7 +582,7 @@ pub trait Storage {
 /// unmounting and mounting again. It is the world's that made it: a check
 /// saves nothing into a live one (ADR-0034, S7).
 #[derive(Clone, Default)]
-pub struct MemoryStorage(Rc<WorldRefCell<HashMap<String, SavedLayout>>>);
+pub struct MemoryStorage(Rc<WorldRefCell<Map<String, SavedLayout>>>);
 
 /// Its saved layouts, read through the cell's lend (a `WorldRefCell`'s own
 /// `Debug` names it only, ADR-0035 D4): what the writer runs, it runs as
@@ -824,13 +824,13 @@ struct State {
     /// Each handle's box as last laid out, by the panel it follows: what
     /// the panels' sizes do not share, and the reach of the pointer. Read
     /// only for handles mounted now.
-    handle_boxes: WorldRefCell<HashMap<usize, Bounds>>,
+    handle_boxes: WorldRefCell<Map<usize, Bounds>>,
     /// The handles mounted, for F6 and the pointer.
     handles: Collection<usize>,
     /// Each collapsed panel's size before it collapsed.
-    before_collapse: WorldRefCell<HashMap<usize, f64>>,
+    before_collapse: WorldRefCell<Map<usize, f64>>,
     /// What each panel was last told of its size, in its unit.
-    told: WorldRefCell<HashMap<usize, f64>>,
+    told: WorldRefCell<Map<usize, f64>>,
     /// The group's length when its layout was last worked out afresh.
     init_size: WorldCell<Option<f32>>,
     /// The panels changed since the layout was last worked out: the next
@@ -969,10 +969,10 @@ impl Splitter {
             state: Signal::new(State {
                 options: Rc::new(options),
                 direction: direction.into(),
-                handle_boxes: WorldRefCell::new("a splitter's handle boxes", HashMap::new()),
+                handle_boxes: WorldRefCell::new("a splitter's handle boxes", Map::default()),
                 handles: Collection::new(),
-                before_collapse: WorldRefCell::new("a splitter's sizes before a collapse", HashMap::new()),
-                told: WorldRefCell::new("a splitter's sizes told", HashMap::new()),
+                before_collapse: WorldRefCell::new("a splitter's sizes before a collapse", Map::default()),
+                told: WorldRefCell::new("a splitter's sizes told", Map::default()),
                 init_size: WorldCell::new("a splitter's length when laid out afresh", None),
                 stale: WorldCell::new("whether a splitter's layout is stale", false),
                 content: WorldCell::new("a splitter's content box this pass", None),

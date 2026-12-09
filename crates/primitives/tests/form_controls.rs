@@ -4,18 +4,16 @@
 //! screen reader is told of all of them.
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "a scenario that cannot run, or a node not found, is a failed test; counters are small"
 )]
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use gui::hash::Map;
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -103,9 +101,11 @@ fn boxed(name: &'static str, focus: FocusHandle) -> Div {
 }
 
 /// What a callback heard, in order.
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 type Log<T> = Rc<RefCell<Vec<T>>>;
 
 fn heard<T: 'static>() -> (Log<T>, Log<T>) {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let log = Rc::new(RefCell::new(Vec::new()));
     (Rc::clone(&log), log)
 }
@@ -938,7 +938,7 @@ fn a_button_held_by_a_finger_to_the_max_lets_go_and_both_buttons_click_after() {
 fn at_press(s: &mut Scenario, role: accesskit::Role, label: &str) {
     let mut ts = gui::text::TextSystem::new();
     let tree = access_tree(s, &mut ts);
-    let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let target = tree
         .nodes
         .iter()
@@ -1371,6 +1371,7 @@ fn progress_reads_an_invalid_value_as_indeterminate() {
 
 #[test]
 fn a_form_sends_a_slider_and_a_pin_checks_and_resets_them_and_skips_them_disabled() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let made = Rc::new(RefCell::new(None));
     let probe = Rc::clone(&made);
     let slots = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
@@ -1458,7 +1459,7 @@ fn name(n: &Node) -> Option<String> {
 
 /// The name of node `id`, or the names below it joined: what a relation to
 /// it reads.
-fn text_of(nodes: &HashMap<NodeId, &Node>, id: NodeId) -> Option<String> {
+fn text_of(nodes: &Map<NodeId, &Node>, id: NodeId) -> Option<String> {
     let n = nodes.get(&id)?;
     name(n).or_else(|| {
         let parts: Vec<String> = n.children().iter().filter_map(|c| text_of(nodes, *c)).collect();
@@ -1468,7 +1469,7 @@ fn text_of(nodes: &HashMap<NodeId, &Node>, id: NodeId) -> Option<String> {
 
 /// The tree from the window down, a line per node: role, name, state.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let mut out = String::new();
     let mut stack = vec![(NodeId(0), 0_usize)];
     while let Some((id, depth)) = stack.pop() {

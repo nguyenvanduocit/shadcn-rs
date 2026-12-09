@@ -30,7 +30,7 @@
 //! to a unit once, as a position, and each cut is the difference of two
 //! such positions, so what is applied is exactly what the container moved.
 
-use foldhash::HashMap;
+use crate::hash::Map;
 
 use super::motion::{self, Exact};
 use super::outbox::{Moved, Outbox, ScrollerId};
@@ -522,27 +522,27 @@ type Step = (u64, Exact);
 pub(super) struct Scrolls {
     outbox: Outbox,
     /// What each container shows above its committed base; none, nothing.
-    owed: HashMap<ScrollerId, Owed>,
+    owed: Map<ScrollerId, Owed>,
     gesture: Option<Gesture>,
-    glides: HashMap<ScrollerId, Gliding>,
+    glides: Map<ScrollerId, Gliding>,
     /// Endpoints may be queued for a vblank that an incoming event had
     /// not seen. Retain their time until the older stamps expire.
-    finished_glides: HashMap<ScrollerId, (u64, u64)>,
+    finished_glides: Map<ScrollerId, (u64, u64)>,
     /// A glide's intermediate displacement rides the next pull but does
     /// not ask for a main frame. Input, flings and completed glides do.
     wake: bool,
     /// What the compositor moved each container by lately, when: its speed.
-    moves: HashMap<ScrollerId, Vec<Step>>,
+    moves: Map<ScrollerId, Vec<Step>>,
     /// Whether a trackpad gesture is flung on after the fingers lift: the
     /// platform sends no momentum of its own.
     flings: bool,
     /// When the user last scrolled each container, on the frame clock: its
     /// overlay scrollbar shows from then, and fades. A program's scroll
     /// shows none.
-    touched: HashMap<ScrollerId, u64>,
+    touched: Map<ScrollerId, u64>,
     /// Kept between commits, empty: a commit's bookkeeping allocates
     /// nothing once warm (each container it visits, once).
-    aggs: HashMap<ScrollerId, Agg>,
+    aggs: Map<ScrollerId, Agg>,
     /// A main frame's reach, kept between frames: given back with the
     /// commit answering it ([`super::Commit::reach`]), so granting frames
     /// while a container moves allocates nothing once warm.
@@ -603,15 +603,15 @@ impl Scrolls {
         });
         Self {
             outbox,
-            owed: HashMap::default(),
+            owed: Map::default(),
             gesture,
             glides,
             finished_glides,
             wake,
-            moves: HashMap::default(),
+            moves: Map::default(),
             flings,
-            touched: HashMap::default(),
-            aggs: HashMap::default(),
+            touched: Map::default(),
+            aggs: Map::default(),
             reach_spare: Vec::new(),
             pull_spare: Vec::new(),
             uncommitted,
@@ -1440,7 +1440,7 @@ impl Scrolls {
         // Each container's aggregate, made at its first entry: one lookup
         // of the tables apiece (Codex r9 I2: one pass over the entries, in
         // the order moved; nothing scans the runs for a container).
-        let agg = |aggs: &mut HashMap<ScrollerId, Agg>, id: ScrollerId| -> Agg {
+        let agg = |aggs: &mut Map<ScrollerId, Agg>, id: ScrollerId| -> Agg {
             visit();
             *aggs.entry(id).or_insert_with(|| {
                 visit();

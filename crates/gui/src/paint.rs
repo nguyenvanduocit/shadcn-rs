@@ -113,7 +113,7 @@ pub struct Painter {
     /// and how many times it gained it.
     window_inactive: bool,
     activations: u64,
-    chunks: foldhash::HashMap<ChunkId, Retained>,
+    chunks: crate::hash::Map<ChunkId, Retained>,
     /// The most room [`Self::chunks`] has had: what its table holds, as it
     /// never shrinks. Its `capacity()` is not: a removed entry leaves a
     /// tombstone that counts against it until the next rehash, so it falls
@@ -130,16 +130,16 @@ pub struct Painter {
     /// (the same `Arc`s) while equal, so a commit leaves them out.
     compositing: Compositing,
     /// The thumbs placed, by scroll container.
-    thumb_nodes: foldhash::HashMap<NodeKey, ThumbNode>,
+    thumb_nodes: crate::hash::Map<NodeKey, ThumbNode>,
     /// Each scroll container of the last tables, by its identity (its key
     /// and the component instance whose output it is), as the instance it
     /// is ([`ScrollNode::instance`]): one that leaves them and comes back
     /// under the same key, or whose component another replaced at its key,
     /// is a new one.
-    scroll_instances: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
+    scroll_instances: crate::hash::Map<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
     /// The last map of them emptied, kept for the next layout's
     /// ([`Self::mount_scrollers`]).
-    scroll_spare: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
+    scroll_spare: crate::hash::Map<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
     /// Frame changes already reconciled into the scroll mounts.
     scroll_read: ReadAt,
     scroll_epoch: u64,
@@ -237,7 +237,7 @@ struct TablesWork {
 
 struct TableRecording {
     work: TablesWork,
-    was: foldhash::HashMap<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
+    was: crate::hash::Map<(NodeKey, Option<crate::reactive::OwnerId>), ScrollMount>,
     floor: usize,
 }
 
@@ -571,7 +571,7 @@ impl Moved {
 /// Ids kept for keys across frames, freed when a frame no longer has them.
 #[derive(Default)]
 struct Ids {
-    by_key: foldhash::HashMap<u64, (u32, u64)>,
+    by_key: crate::hash::Map<u64, (u32, u64)>,
     free: Vec<u32>,
     /// One past the highest id handed out.
     next: u32,

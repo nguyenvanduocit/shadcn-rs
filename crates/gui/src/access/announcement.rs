@@ -35,7 +35,7 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct Speech {
     entries: Vec<Entry>,
-    owners: foldhash::HashSet<reactive::OwnerId>,
+    owners: crate::hash::Set<reactive::OwnerId>,
     next: u64,
     /// Highest identity the adapter has received. Its label is sealed.
     published: u64,

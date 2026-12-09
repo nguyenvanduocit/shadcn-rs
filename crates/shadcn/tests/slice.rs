@@ -79,7 +79,7 @@ fn tab_states(s: &mut Scenario) -> Vec<(String, bool)> {
     let mut ts = gui::text::TextSystem::new();
     let focus = s.read(gui::focus::focused);
     let tree = gui::access::tree(s.last(), focus, 1.0, "w", &mut ts);
-    let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: gui::hash::Map<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let mut out = Vec::new();
     let mut stack = vec![accesskit::NodeId(0)];
     while let Some(id) = stack.pop() {

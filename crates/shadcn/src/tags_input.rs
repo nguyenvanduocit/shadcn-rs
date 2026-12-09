@@ -205,7 +205,7 @@ impl IntoElement for TagsInputRoot {
             let invalid = gui::Computed::new(move || self.invalid.get());
             let rows = gui::component::each(
                 move || {
-                    let mut occurrences = std::collections::HashMap::<String, usize>::new();
+                    let mut occurrences = gui::hash::Map::<String, usize>::default();
                     tags.tags()
                         .into_iter()
                         .map(|tag| {

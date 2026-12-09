@@ -6,7 +6,7 @@
 //! without `unsafe`: a handle is an address with no provenance, never read
 //! through.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::sync::{OnceLock, RwLock};
 
 /// `fraction × basis + px`: a percentage plus a length, the `calc()` shadcn
@@ -22,7 +22,7 @@ pub struct CalcSum {
 #[derive(Default)]
 struct Table {
     sums: Vec<CalcSum>,
-    index: HashMap<(u32, u32), usize>,
+    index: Map<(u32, u32), usize>,
 }
 
 fn table() -> &'static RwLock<Table> {

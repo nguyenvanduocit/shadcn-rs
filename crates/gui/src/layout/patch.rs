@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -129,7 +129,7 @@ fn acting_mark_children(
     value: Option<&crate::edit::RangeValue>,
     inline_objects: usize,
 ) -> Vec<Element> {
-    let mut keys = foldhash::HashSet::default();
+    let mut keys = crate::hash::Set::default();
     marks
         .iter()
         .filter_map(|mark| {
@@ -2055,7 +2055,7 @@ impl LayoutTree {
         self.hold_layers(pass, parent, declared, Some(&mut homes.old), !hid, path, inherit);
         // Children are found by place first (a list that did not reorder
         // matches child for child), by key and kind only past a mismatch.
-        let mut index: Option<HashMap<(PathSeg, u8), usize>> = None;
+        let mut index: Option<Map<(PathSeg, u8), usize>> = None;
         let mut structure = relocated;
         let mut last_taken: Option<usize> = None;
         let mut reach = engine::Change::None;

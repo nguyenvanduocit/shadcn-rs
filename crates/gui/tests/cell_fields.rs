@@ -24,7 +24,8 @@
 #[path = "common/sources.rs"]
 mod sources;
 
-use std::collections::{BTreeSet, HashMap};
+use gui::hash::Map;
+use std::collections::BTreeSet;
 
 use syn::visit::Visit;
 
@@ -154,11 +155,11 @@ fn is_cell(id: &str) -> bool {
 /// each file declares, by name, and the names its `use`s bring in.
 #[derive(Default)]
 struct Aliases {
-    declared: HashMap<String, HashMap<String, Vec<syn::Type>>>,
+    declared: Map<String, Map<String, Vec<syn::Type>>>,
     /// By file: each name a `use` brings in, with the files of the module
     /// it names (none known: a relative or outside path, any file of the
     /// crate).
-    imported: HashMap<String, HashMap<String, Option<Vec<String>>>>,
+    imported: Map<String, Map<String, Option<Vec<String>>>>,
 }
 
 impl Aliases {
@@ -247,7 +248,7 @@ fn holds_cell(ty: &syn::Type, file: &str, aliases: &Aliases) -> bool {
 /// The names a `use` tree brings in (the last ident, or its rename), each
 /// with its module's path from the crate root when the tree starts at
 /// `crate` (else `None`: any file of the crate may declare it).
-fn use_names(tree: &syn::UseTree, path: &mut Vec<String>, out: &mut HashMap<String, Option<Vec<String>>>) {
+fn use_names(tree: &syn::UseTree, path: &mut Vec<String>, out: &mut Map<String, Option<Vec<String>>>) {
     let module =
         || (path.first().map(String::as_str) == Some("crate")).then(|| path.get(1..).unwrap_or_default().to_vec());
     match tree {
@@ -280,8 +281,8 @@ fn macro_items(m: &syn::Macro) -> Option<syn::File> {
 /// One file's type aliases and imports ([`Aliases`]).
 #[derive(Default)]
 struct CollectAliases {
-    declared: HashMap<String, Vec<syn::Type>>,
-    imported: HashMap<String, Option<Vec<String>>>,
+    declared: Map<String, Vec<syn::Type>>,
+    imported: Map<String, Option<Vec<String>>>,
 }
 
 impl<'v> Visit<'v> for CollectAliases {
@@ -459,7 +460,7 @@ fn the_field_lint_sees_through_aliases_variants_and_crates() {
         struct Tree { marks: Marks, again: Option<Again>, own: crate::engine::WorldRefCell<Vec<u8>> }
         enum Slot { Empty, Held(u32, std::cell::Cell<bool>), Named { at: Arc<AtomicU64> } }
         some_macro! { struct Made { inside: Cell<u8> } }
-        struct Plain { at: (f32, f32), map: HashMap<u64, Vec<u8>> }
+        struct Plain { at: (f32, f32), map: Map<u64, Vec<u8>> }
         #[cfg(test)]
         struct Probe { seen: Cell<u8> }
         struct Root(Rc<Life>, Cell<bool>);

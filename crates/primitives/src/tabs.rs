@@ -45,7 +45,7 @@
 //! selected tab has been laid out (`Tabs/TabsIndicator.vue:34-71`). The
 //! look draws a bar from it ([`Tabs::indicator_part`]).
 
-use std::collections::HashSet;
+use gui::hash::Set;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -196,7 +196,7 @@ impl<T: Clone + Eq + Hash> TabBounds<T> {
         }
     }
 
-    fn absent(&self, present: &HashSet<&T>) -> Vec<u64> {
+    fn absent(&self, present: &Set<&T>) -> Vec<u64> {
         let mut ordered: Vec<_> = self.entries.iter().collect();
         ordered.sort_unstable_by_key(|(_, (index, _))| *index);
         ordered

@@ -1385,7 +1385,7 @@ fn built(s: &Spec, keyed: bool, emptied: bool) -> Element {
     let mut content = crate::style::ContentStyle::default();
     content.text.case = s.case;
     if let Some(t) = &s.text {
-        let mut seen = HashSet::new();
+        let mut seen = Set::default();
         let p = s.kids.iter().fold(text(t.clone()), |p, k| {
             p.child(built(k, k.key.is_none_or(|key| seen.insert(key)), emptied))
                 .span(" and more")
@@ -1441,7 +1441,7 @@ fn built(s: &Spec, keyed: bool, emptied: bool) -> Element {
         }
         d = d.width_ignores_content();
     }
-    let mut seen = HashSet::new();
+    let mut seen = Set::default();
     d.provide_content(content)
         .children(
             s.kids
@@ -3552,7 +3552,7 @@ fn follows(before: &[Option<NodeId>], after: &[Option<NodeId>]) {
         }
     }
     let shown: Vec<NodeId> = after.iter().flatten().copied().collect();
-    let distinct: std::collections::HashSet<NodeId> = shown.iter().copied().collect();
+    let distinct: crate::hash::Set<NodeId> = shown.iter().copied().collect();
     assert_eq!(distinct.len(), shown.len(), "no two named nodes share an id: {after:?}");
 }
 

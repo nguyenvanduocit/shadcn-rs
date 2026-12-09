@@ -8,7 +8,7 @@
 //!
 //! Shaping happens elsewhere; this module only turns one glyph id at one size into pixels.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::io::Cursor;
 
 use skrifa::bitmap::{BitmapData, BitmapFormat, BitmapGlyph, BitmapStrikes, Origin};
@@ -249,7 +249,7 @@ fn canvas_edge(start: i32, end: i32) -> Option<u16> {
 /// glyph many times (Noto's flags reuse a handful of shapes thousands of times).
 #[derive(Default)]
 struct PathCache {
-    paths: HashMap<GlyphId, Option<BezPath>>,
+    paths: Map<GlyphId, Option<BezPath>>,
 }
 
 impl PathCache {

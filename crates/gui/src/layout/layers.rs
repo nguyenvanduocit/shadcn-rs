@@ -1,5 +1,6 @@
+use crate::hash::Map;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::rc::Rc;
 
 use taffy::AvailableSpace;
@@ -118,7 +119,7 @@ impl LayoutTree {
     pub(super) fn take_oldest(
         &self,
         todo: &mut std::collections::VecDeque<LayerTodo>,
-        carried: &HashMap<(NodeId, PathSeg), u64>,
+        carried: &Map<(NodeId, PathSeg), u64>,
     ) -> Option<LayerTodo> {
         let opened = |t: &LayerTodo| {
             self.extra(t.declarer)
@@ -134,7 +135,7 @@ impl LayoutTree {
 
     /// Two live declarers can have the same path during an exit. Their
     /// opening histories belong to the separate declarers.
-    pub(super) fn carried_opened(&self, t: &LayerTodo, carried: &HashMap<(NodeId, PathSeg), u64>) -> Option<u64> {
+    pub(super) fn carried_opened(&self, t: &LayerTodo, carried: &Map<(NodeId, PathSeg), u64>) -> Option<u64> {
         let owner = self.extra(t.declarer)?;
         carried.get(&(owner.id, owner.layers.get(t.held)?.seg)).copied()
     }

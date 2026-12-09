@@ -47,7 +47,7 @@ struct Queue {
     waiting: VecDeque<Request>,
     working: usize,
     /// The tiles being planned: not asked again while they are.
-    planning: std::collections::HashSet<TileKey>,
+    planning: crate::hash::Set<TileKey>,
     /// Workers take nothing while held (tests: what waits is then exactly
     /// what was wanted, whatever the scheduler does).
     held: bool,
@@ -82,7 +82,7 @@ impl Planner {
                 queue: Mutex::new(Queue {
                     waiting: VecDeque::new(),
                     working: 0,
-                    planning: std::collections::HashSet::new(),
+                    planning: crate::hash::Set::default(),
                     held: false,
                     stop: false,
                 }),

@@ -133,7 +133,7 @@ fn exit_visibility_queries_only_nominated_roots() {
         let idle = tree.exit_checks;
         tree.layout(&tree_for(20.0), 400.0, 300.0, &state, &mut motion, &mut text);
         let quiet = tree.exit_checks;
-        assert_eq!(tree.exit_roots.get(&owner).map(foldhash::HashSet::len), Some(2));
+        assert_eq!(tree.exit_roots.get(&owner).map(crate::hash::Set::len), Some(2));
         scope.dispose();
         (idle, quiet)
     }

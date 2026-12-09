@@ -506,7 +506,8 @@ pub fn run(debug: gui::DebugTools, setup: impl FnOnce() + Send + 'static) -> ! {
         .filter(|directory| !directory.is_empty())
         .map(|directory| gui::field::FieldConfig::new(directory, gui::field::app!()));
     let options = RunOptions::default().debug(debug).field(field);
-    gui::run(
+    shadcn::run(
+        gui::field::app!(),
         "shadcn-rs docs",
         move || {
             setup();
@@ -645,8 +646,7 @@ fn sweep(s: &mut Scenario, nav: &Nav, catalog: &Catalog) -> Result<(), ScenarioE
         s.settle()?;
         s.settle()?;
         let frame = s.last();
-        let nodes: std::collections::HashMap<_, _> =
-            frame.walk().filter_map(|n| Some((frame.index_of(n.id)?, n))).collect();
+        let nodes: gui::hash::Map<_, _> = frame.walk().filter_map(|n| Some((frame.index_of(n.id)?, n))).collect();
         for n in frame.walk() {
             let Some(i) = frame.index_of(n.id) else { continue };
             let preview = frame

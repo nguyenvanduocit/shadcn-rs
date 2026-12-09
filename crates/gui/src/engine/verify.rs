@@ -12,9 +12,10 @@
 )]
 
 use super::{ForkMap, ForkSlab, SlabId, in_cold_frame};
+use crate::hash::Map;
 use crate::testing::{DRAIN_HASH_SEEDS, Rng, run_seeded, with_hash_seed};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 
@@ -584,7 +585,7 @@ fn map_seen(m: &ForkMap<u64, u32>) -> Vec<(u64, u32)> {
 fn a_fork_map_in_a_check_is_the_std_map_and_live_is_untouched() {
     run_seeded(64, &[], |seed| {
         let mut rng = Rng::new(seed);
-        let mut model: HashMap<u64, u32> = HashMap::new();
+        let mut model: Map<u64, u32> = Map::default();
         MAP.with_borrow_mut(|m| {
             for k in m.iter().map(|(k, _)| *k).collect::<Vec<_>>() {
                 m.remove(&k);

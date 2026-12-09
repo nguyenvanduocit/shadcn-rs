@@ -14,7 +14,7 @@ struct Cached {
 }
 
 #[derive(Default)]
-pub(super) struct CaseCache(foldhash::HashMap<u64, Cached>);
+pub(super) struct CaseCache(crate::hash::Map<u64, Cached>);
 
 impl CaseCache {
     pub fn get(&mut self, p: Paragraph<'_>, case: TextCase, frame: u64) -> Option<Arc<DisplayText>> {

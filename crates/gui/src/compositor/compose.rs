@@ -71,12 +71,12 @@ fn get(v: &[Vec<u32>], i: u32) -> &[u32] {
 pub(super) struct CommittedSpaces {
     pub(super) raw: Properties,
     sums: Vec<ScrollSum>,
-    roots: foldhash::HashSet<u32>,
+    roots: crate::hash::Set<u32>,
     stack: Vec<u32>,
     reached: Marks,
-    sticky: foldhash::HashMap<u32, (f32, f32)>,
-    sticky_groups: foldhash::HashSet<crate::layout::Slot>,
-    sticky_scratch: foldhash::HashMap<crate::layout::Slot, super::sticky::Shift>,
+    sticky: crate::hash::Map<u32, (f32, f32)>,
+    sticky_groups: crate::hash::Set<crate::layout::Slot>,
+    sticky_scratch: crate::hash::Map<crate::layout::Slot, super::sticky::Shift>,
     #[cfg(any(test, feature = "testing"))]
     pub(super) visits: u64,
 }
@@ -294,17 +294,17 @@ impl CommittedSpaces {
 #[derive(Default)]
 pub(super) struct Sources {
     /// A transform's own displacement (a moving node's, a scroll content's).
-    own: foldhash::HashMap<u32, (f32, f32)>,
+    own: crate::hash::Map<u32, (f32, f32)>,
     /// A moving node's matrix, replacing its transform's.
-    set: foldhash::HashMap<u32, Option<GroupTransform>>,
+    set: crate::hash::Map<u32, Option<GroupTransform>>,
     /// A destination recording already contains this displacement. Its
     /// pivot, clip and mask must use the same fractional coordinates.
-    phase: foldhash::HashMap<u32, (f32, f32)>,
+    phase: crate::hash::Map<u32, (f32, f32)>,
     /// A thumb's transform and its offset at the top plus how far it is
     /// along, by its transform: looked up once each (Opus r11 I1).
-    thumbs: foldhash::HashMap<u32, (f32, f32)>,
+    thumbs: crate::hash::Map<u32, (f32, f32)>,
     /// A moving effect's opacity and optional blur.
-    effects: foldhash::HashMap<u32, (f32, Option<f32>)>,
+    effects: crate::hash::Map<u32, (f32, Option<f32>)>,
     pub(super) moved: Vec<(NodeKey, (f32, f32))>,
     pub(super) turned: Vec<(NodeKey, crate::style::Painted)>,
 }
@@ -344,7 +344,7 @@ impl Sources {
 /// frame at rest costs nothing whatever the count of containers.
 #[derive(Default)]
 pub(super) struct ScrollShown {
-    pub(super) sticky: foldhash::HashMap<crate::layout::Slot, super::sticky::Shift>,
+    pub(super) sticky: crate::hash::Map<crate::layout::Slot, super::sticky::Shift>,
     #[cfg(test)]
     pub(super) sticky_evals: usize,
     #[cfg(test)]
@@ -370,7 +370,7 @@ pub(super) struct ScrollShown {
     last: Vec<u32>,
     /// This frame's: what it visits, and each once.
     visit: Vec<u32>,
-    once: foldhash::HashSet<u32>,
+    once: crate::hash::Set<u32>,
 }
 
 impl ScrollShown {
@@ -588,7 +588,7 @@ impl Compositor {
 
 /// Each transform's displacement, its own and its ancestors' (a
 /// transform's offset is the whole way to the window).
-pub(super) fn totals(props: &Properties, own: &foldhash::HashMap<u32, (f32, f32)>) -> Vec<(f32, f32)> {
+pub(super) fn totals(props: &Properties, own: &crate::hash::Map<u32, (f32, f32)>) -> Vec<(f32, f32)> {
     let n = props.transforms.len();
     let own_of = |i: usize| {
         u32::try_from(i)
@@ -761,9 +761,9 @@ fn sticky_offsets(
     scale: f32,
     sticky: &super::sticky::Table,
     _reference: bool,
-) -> foldhash::HashMap<u32, (f32, f32)> {
-    let mut offsets = foldhash::HashMap::default();
-    let mut shifts = foldhash::HashMap::default();
+) -> crate::hash::Map<u32, (f32, f32)> {
+    let mut offsets = crate::hash::Map::default();
+    let mut shifts = crate::hash::Map::default();
     for (&scroller, group) in &sticky.groups {
         let applied = raw.transform(group.content).scroll;
         #[cfg(debug_assertions)]
@@ -786,7 +786,7 @@ fn parent_scroll(
     props: &Properties,
     mut at: u32,
     scale: f32,
-    sticky: &foldhash::HashMap<u32, (f32, f32)>,
+    sticky: &crate::hash::Map<u32, (f32, f32)>,
 ) -> (f32, f32) {
     let mut scroll = ScrollSum::default();
     for _ in &props.transforms {
@@ -945,7 +945,7 @@ pub(super) struct Work {
     changed_e: Marks,
     list: Vec<u32>,
     stack: Vec<u32>,
-    totals: foldhash::HashMap<u32, (f32, f32)>,
+    totals: crate::hash::Map<u32, (f32, f32)>,
     /// A transform's ancestors whose totals are not known yet.
     chain: Vec<u32>,
     /// The clips and effects to compose again.

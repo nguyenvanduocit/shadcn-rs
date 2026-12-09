@@ -40,9 +40,9 @@
 //! mounts read their sources directly at each resolve, so it changes no
 //! live state.
 
+use crate::hash::Map;
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::panic::Location;
 use std::rc::{Rc, Weak};
 
@@ -126,7 +126,7 @@ struct List {
     at: Vec<usize>,
     free: Vec<usize>,
     /// The first key of each chain.
-    heads: HashMap<u64, usize>,
+    heads: Map<u64, usize>,
 }
 
 impl List {
@@ -636,7 +636,7 @@ struct SignalReaders {
 #[derive(Default)]
 struct Readers {
     last: u64,
-    by: HashMap<(usize, u32), SignalReaders>,
+    by: Map<(usize, u32), SignalReaders>,
 }
 
 crate::engine::engine_local! {

@@ -4,8 +4,8 @@
 //! (ADR-0024: a press or focus outside, Escape, a scroll), scrolling, Tab
 //! through the focus scopes, and text editing.
 
+use crate::hash::Set;
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 use accesskit::{Action, ActionData, ActionRequest};
 
@@ -1018,7 +1018,7 @@ pub(crate) type KeyPath = smallvec::SmallVec<[(Option<usize>, NodeId); 8]>;
 
 /// Repair all shifted indices in one walk after a handler changes the tree.
 pub(crate) fn repair_key_path(frame: &Frame, path: &mut [(Option<usize>, NodeId)]) {
-    let mut missing = foldhash::HashMap::default();
+    let mut missing = crate::hash::Map::default();
     for (at, id) in path {
         if !at.and_then(|i| frame.node(i)).is_some_and(|n| n.id == *id) {
             *at = None;
@@ -1932,7 +1932,7 @@ impl InputState {
     }
 
     /// Whether `self.chain` holds other nodes than `paths` names.
-    fn chain_differs(&self, frame: &Frame, marks: &Marked, paths: &HashSet<NodeId>) -> bool {
+    fn chain_differs(&self, frame: &Frame, marks: &Marked, paths: &Set<NodeId>) -> bool {
         if marks.epoch == Some(frame.epoch()) {
             return marks.nodes != self.chain;
         }
@@ -1945,7 +1945,7 @@ impl InputState {
 
     /// `paths` as the nodes of `self.chain` (kept, so a change allocates
     /// nothing once it has held as many).
-    fn set_paths(frame: &Frame, chain: &[usize], paths: &mut HashSet<NodeId>) {
+    fn set_paths(frame: &Frame, chain: &[usize], paths: &mut Set<NodeId>) {
         paths.clear();
         paths.extend(chain.iter().filter_map(|&i| frame.node(i).map(|n| n.id)));
     }

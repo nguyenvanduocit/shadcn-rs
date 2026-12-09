@@ -89,7 +89,8 @@ impl InputObserver {
         Self(Arc::new(observe))
     }
 
-    fn tell(&self, seen: InputSeen) -> bool {
+    /// Tell it of `seen`, as the window does; `false` when it panicked. One observer calls another through this.
+    pub fn tell(&self, seen: InputSeen) -> bool {
         // Caught by the engine's one catching site; its panic is dropped
         // quietly, and the observer is called no more.
         crate::engine::attempt(|| (self.0)(seen))

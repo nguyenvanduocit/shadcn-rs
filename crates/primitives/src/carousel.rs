@@ -130,7 +130,7 @@
 //! auto-scroll runs.
 
 use gui::engine::{WorldCell, WorldRefCell};
-use std::collections::{HashMap, HashSet};
+use gui::hash::{Map, Set};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -659,7 +659,7 @@ struct State {
     scrolling: WorldCell<Option<f32>>,
     /// The slides laid out, as a set, kept from pass to pass for letting go
     /// of the heights of those that left.
-    present: WorldRefCell<HashSet<SlideKey>>,
+    present: WorldRefCell<Set<SlideKey>>,
     /// The slides and heights those passes stepped through: the measure of
     /// their work, for tests.
     #[cfg(any(test, feature = "testing"))]
@@ -682,7 +682,7 @@ pub struct Carousel {
     /// The slides as last laid out, in order.
     order: Signal<Vec<SlideKey>>,
     /// Each slide's height as last laid out.
-    heights: Signal<HashMap<SlideKey, f32>>,
+    heights: Signal<Map<SlideKey, f32>>,
     /// The viewport's length along the axis, as last laid out.
     viewport: Signal<f32>,
     /// What a drag or a fling has moved the track past its snap, px.
@@ -756,7 +756,7 @@ impl Carousel {
             tabs: Signal::new(Members::new()),
             tab_nodes: Signal::labeled("carousel tab nodes", Vec::new()),
             order: Signal::labeled("carousel slides", Vec::new()),
-            heights: Signal::labeled("carousel slide heights", HashMap::new()),
+            heights: Signal::labeled("carousel slide heights", Map::default()),
             viewport: Signal::labeled("carousel viewport", 0.0),
             shift: Signal::labeled("carousel shift", 0.0),
             motion: Signal::labeled("carousel motion", Motion::Snap),
@@ -791,7 +791,7 @@ impl Carousel {
                 at: WorldCell::new("where a carousel's track was sent", 0.0),
                 pending: WorldCell::new("a carousel's pending snap", None),
                 scrolling: WorldCell::new("a carousel's auto-scroll", None),
-                present: WorldRefCell::new("a carousel's slides laid out", HashSet::new()),
+                present: WorldRefCell::new("a carousel's slides laid out", Set::default()),
                 #[cfg(any(test, feature = "testing"))]
                 prune_work: WorldCell::new("a carousel's prune work (tests)", 0),
             }),
@@ -824,7 +824,7 @@ impl Carousel {
                 present.clear();
                 present.extend(now.iter().copied());
                 #[cfg(any(test, feature = "testing"))]
-                let kept = me.heights.with_untracked(HashMap::len);
+                let kept = me.heights.with_untracked(Map::len);
                 #[cfg(any(test, feature = "testing"))]
                 let steps = u64::try_from(now.len().saturating_add(kept)).unwrap_or(u64::MAX);
                 if me.heights.with_untracked(|h| h.keys().any(|k| !present.contains(k))) {
@@ -1933,7 +1933,7 @@ impl Carousel {
     pub fn kept_slides(self) -> usize {
         let order = self.order.with_untracked(Vec::len);
         self.heights
-            .with_untracked(HashMap::len)
+            .with_untracked(Map::len)
             .max(order)
             .max(self.tab_nodes.with_untracked(Vec::len))
     }

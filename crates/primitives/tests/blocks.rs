@@ -5,16 +5,14 @@
 //! told of a separator, a label, hidden text and a roving group (ADR-0025).
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
     reason = "a scenario that cannot run, or a node not found, is a failed test"
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -65,6 +63,7 @@ struct Radios {
     before: FocusHandle,
     after: FocusHandle,
     items: [FocusHandle; 4],
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     moved: Rc<RefCell<Vec<&'static str>>>,
 }
 
@@ -375,6 +374,7 @@ fn probe(bind: Bind<String>) -> (Scenario, gui::component::once::UseModel<String
 
 #[test]
 fn controlled_and_uncontrolled_with_one_equality_rule_and_a_fixed_owner() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let heard: Rc<RefCell<Vec<String>>> = Rc::default();
     let hear = || {
         let heard = Rc::clone(&heard);
@@ -461,6 +461,7 @@ fn a_form_reset_puts_a_typed_field_back() {
 fn presence_tells_its_four_stages_as_the_engine_reaches_them() {
     use gui::{Animation, Stage};
     let open = Signal::new(true);
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let seen = Rc::new(RefCell::new(Vec::<Stage>::new()));
     let log = Rc::clone(&seen);
     let mut s = scenario(move || {
@@ -483,6 +484,7 @@ fn presence_tells_its_four_stages_as_the_engine_reaches_them() {
         })
         .into_element()
     });
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let take = |seen: &Rc<RefCell<Vec<Stage>>>| std::mem::take(&mut *seen.borrow_mut());
     assert_eq!(
         take(&seen),
@@ -523,6 +525,7 @@ fn presence_tells_its_four_stages_as_the_engine_reaches_them() {
 fn a_kept_part_tells_its_stages_itself() {
     use gui::Stage;
     let open = Signal::new(true);
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let seen = Rc::new(RefCell::new(Vec::<Stage>::new()));
     let log = Rc::clone(&seen);
     let mut s = scenario(move || {
@@ -705,8 +708,10 @@ fn a_highlight_moves_by_data_index_to_rows_never_built() {
 }
 
 /// Three toolbar buttons, Y unavailable: each click pushes its name.
+#[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
 fn toolbar() -> (Scenario, [FocusHandle; 3], Rc<RefCell<Vec<&'static str>>>) {
     let items = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let clicked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let log = Rc::clone(&clicked);
     let s = scenario(move || {

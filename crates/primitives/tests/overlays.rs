@@ -7,10 +7,6 @@
 //! told of each.
 
 #![expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
-#![expect(
     clippy::expect_used,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -20,8 +16,10 @@
 #[global_allocator]
 static HEAP: gui::heap::Counting = gui::heap::COUNTING;
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use gui::hash::Map;
+use std::cell::Cell;
+#[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -163,7 +161,7 @@ fn name(n: &Node) -> Option<String> {
 /// The tree from the window down, a line per node: role, name, flags and
 /// relations by their targets' names.
 fn dump(update: &TreeUpdate) -> String {
-    let nodes: HashMap<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: Map<NodeId, &Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let named = |id: &NodeId| {
         nodes
             .get(id)
@@ -355,6 +353,7 @@ struct DialogPage {
     dialog: Dialog,
     trigger: FocusHandle,
     inner: FocusHandle,
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     asked: Rc<RefCell<Vec<&'static str>>>,
 }
 
@@ -362,6 +361,7 @@ struct DialogPage {
 /// caller's veto refuses whatever `refuse` says.
 fn dialog_page(props: Open, modal: bool, refuse: Option<&'static str>) -> DialogPage {
     let inner = FocusHandle::new();
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let asked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let heard = Rc::clone(&asked);
     let got: Got<Dialog> = Rc::default();
@@ -831,6 +831,7 @@ impl Tips {
 #[test]
 fn a_drawer_asks_before_each_change_and_closes_when_swiped_away() {
     let inner = FocusHandle::new();
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let asked: Rc<RefCell<Vec<(bool, ChangeReason)>>> = Rc::default();
     let heard = Rc::clone(&asked);
     let refuse_escape = Rc::new(Cell::new(true));
@@ -1166,6 +1167,7 @@ fn a_non_modal_dialog_opened_by_code_closes_once_on_the_next_press_of_what_opene
     // of that button instead of reopening".
     let open = Signal::new(false);
     let toggle = FocusHandle::new();
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let asked: Rc<RefCell<Vec<&'static str>>> = Rc::default();
     let heard = Rc::clone(&asked);
     let got: Got<Dialog> = Rc::default();
@@ -1332,6 +1334,7 @@ struct DrawerPage {
     drawer: Drawer,
     inner: FocusHandle,
     page: FocusHandle,
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     asked: Rc<RefCell<Vec<(bool, ChangeReason)>>>,
     page_clicks: Rc<Cell<u32>>,
 }
@@ -1344,6 +1347,7 @@ const ON_DRAWER: (f32, f32) = (600.0, 450.0);
 
 fn drawer_page(props: Open, options: impl Fn() -> DrawerOptions + 'static) -> DrawerPage {
     let (inner, page) = (FocusHandle::new(), FocusHandle::new());
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let asked: Rc<RefCell<Vec<(bool, ChangeReason)>>> = Rc::default();
     let page_clicks = Rc::new(Cell::new(0_u32));
     let (heard, clicks) = (Rc::clone(&asked), Rc::clone(&page_clicks));
@@ -1648,6 +1652,7 @@ fn the_window_losing_focus_drops_an_opening_swipe_and_the_next_starts_fresh() {
 
 #[test]
 fn a_drawer_is_settled_after_its_animations_and_gives_focus_to_the_node_named() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let settled: Rc<RefCell<Vec<bool>>> = Rc::default();
     let heard = Rc::clone(&settled);
     let settled_callback = gui::Callback::new(move |value| heard.borrow_mut().push(value));
@@ -2352,6 +2357,7 @@ fn pressing_a_toast_leaves_an_open_popover_open() {
 
 #[test]
 fn a_drawer_is_not_settled_by_an_interrupted_close_nor_by_its_root_unmounting() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let settled: Rc<RefCell<Vec<bool>>> = Rc::default();
     let heard = Rc::clone(&settled);
     let open = Signal::new(false);
@@ -2437,6 +2443,7 @@ fn a_drawer_is_not_settled_by_an_interrupted_close_nor_by_its_root_unmounting() 
 /// that stays declared plays its exit there and is told it ended.
 #[test]
 fn an_exit_in_a_layer_ends_and_is_told() {
+    #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let seen: Rc<RefCell<Vec<Stage>>> = Rc::default();
     let log = Rc::clone(&seen);
     let open = Signal::new(true);
@@ -2585,14 +2592,14 @@ struct TabPage {
     before: FocusHandle,
     after: FocusHandle,
     /// Each toast's own focus and its Close's, by id.
-    toasts: Rc<HashMap<u64, (FocusHandle, FocusHandle)>>,
+    toasts: Rc<Map<u64, (FocusHandle, FocusHandle)>>,
 }
 
 /// A button, the toasts (each with a Close) on their layer, and a button
 /// after them.
 fn tab_page() -> TabPage {
     let (before, after) = (FocusHandle::new(), FocusHandle::new());
-    let toasts: Rc<HashMap<u64, (FocusHandle, FocusHandle)>> =
+    let toasts: Rc<Map<u64, (FocusHandle, FocusHandle)>> =
         Rc::new((1..=3).map(|i| (i, (FocusHandle::new(), FocusHandle::new()))).collect());
     let got: Rc<Cell<Option<Toaster<&'static str>>>> = Rc::default();
     let (g, handles) = (Rc::clone(&got), Rc::clone(&toasts));

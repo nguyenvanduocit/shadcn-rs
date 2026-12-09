@@ -1,7 +1,7 @@
 //! A project's files as a tree: folders that fold open and closed
 //! (`collapsible`) and ghost-button rows, one file selected.
 
-use std::collections::HashMap;
+use gui::hash::Map;
 
 use gui::prelude::*;
 use gui::{Element, Icon, ScenarioError, Signal, div, icon};
@@ -69,7 +69,7 @@ fn folders(nodes: &[Node], into: &mut Vec<&'static str>) {
 
 /// The tree's state: which folders are open and which file is selected.
 struct Tree {
-    open: HashMap<&'static str, Signal<bool>>,
+    open: Map<&'static str, Signal<bool>>,
     selected: Signal<&'static str>,
 }
 

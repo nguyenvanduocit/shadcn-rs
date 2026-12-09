@@ -447,9 +447,9 @@ pub(crate) struct Runtime {
     #[cfg(debug_assertions)]
     body: Option<(NodeId, &'static str)>,
     #[cfg(debug_assertions)]
-    captures: std::collections::HashMap<NodeId, std::collections::BTreeMap<(usize, u32), BodyReads>>,
+    captures: crate::hash::Map<NodeId, std::collections::BTreeMap<(usize, u32), BodyReads>>,
     #[cfg(debug_assertions)]
-    body_signals: std::collections::HashMap<NodeId, std::collections::HashSet<NodeId>>,
+    body_signals: crate::hash::Map<NodeId, crate::hash::Set<NodeId>>,
     nodes: Vec<Node>,
     /// Each slot's next generations, live and a fork's, by the one slot
     /// rule of every arena ([`crate::engine::Generations`], ADR-0028 rule
@@ -557,7 +557,7 @@ pub(crate) struct Runtime {
     /// index, and the control node's scope: what its notification marks
     /// pending. A render node is owned through its owner's `owned` list,
     /// not a link, so this is its one way up. One entry per control node.
-    structures: std::collections::HashMap<usize, NodeId>,
+    structures: crate::hash::Map<usize, NodeId>,
 }
 
 /// What runs that must write nothing live: a component's render or setup
@@ -2460,7 +2460,7 @@ enum BodyReads {
 impl Runtime {
     fn snapshot_fault(&self, source: NodeId) -> Option<String> {
         let mut pending = vec![source];
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = crate::hash::Set::default();
         while let Some(id) = pending.pop() {
             if !visited.insert(id) {
                 continue;
@@ -3542,11 +3542,11 @@ pub(crate) struct ColdLog {
     /// Each live node the frame wrote, and where its record is in `undo`.
     logged_nodes: crate::hash::Map<usize, usize>,
     /// Each live link the frame wrote, and where its record is in `undo`.
-    logged_links: std::collections::HashMap<usize, usize>,
+    logged_links: crate::hash::Map<usize, usize>,
     /// Live nodes whose value the frame replaced with its own.
-    owned: std::collections::HashSet<usize>,
+    owned: crate::hash::Set<usize>,
     /// Live computeds the frame computed again (it trusts no live cache).
-    distrusted: std::collections::HashSet<usize>,
+    distrusted: crate::hash::Set<usize>,
     /// The live queues and counters while the frame runs.
     aside: Aside,
 }
@@ -3596,7 +3596,7 @@ struct Aside {
     held_seen: u64,
     /// The live control nodes' trackers: the fork starts from a copy, and
     /// what it adds goes with it.
-    structures: std::collections::HashMap<usize, NodeId>,
+    structures: crate::hash::Map<usize, NodeId>,
 }
 
 impl Runtime {
@@ -3865,9 +3865,9 @@ fn cold_enter() -> Box<dyn Any> {
             wrote: Vec::new(),
             undo: Vec::new(),
             logged_nodes: crate::hash::Map::default(),
-            logged_links: std::collections::HashMap::new(),
-            owned: std::collections::HashSet::new(),
-            distrusted: std::collections::HashSet::new(),
+            logged_links: crate::hash::Map::default(),
+            owned: crate::hash::Set::default(),
+            distrusted: crate::hash::Set::default(),
             aside,
         }));
     });

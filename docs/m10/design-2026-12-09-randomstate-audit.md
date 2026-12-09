@@ -68,6 +68,8 @@ order) is required where the order reaches app code or fault reports.
 | O18 | `crates/primitives/src/select.rs` indexed option positions | The positions cache owned caller values and dropped them by bucket. | Tear them down in ascending option position. |
 | O19 | `crates/gui/src/component/control.rs` leaving-key index | Cold copies cloned keys by bucket, and dropping or clearing the whole index did the same for destructors. | Share keys during cold copies. Drop handles in ascending engine instance order. |
 | O20 | `crates/gui/src/chunk/runtime.rs` chunk eviction, cold reset and renderer teardown | Eviction and reset dropped caller-provided chunk state in bucket order. The renderer also owns caller-defined kind implementations. | Ascending chunk key for chunk state and ascending engine `KindId` for implementations. |
+| O21 | `crates/gui/src/layout/mod.rs` `LayoutTree::repair` | Returning unreachable IDs and extra slots in bucket order changes which IDs and slots a retry issues. Releasing an extra also drops its retained state. | Release in ascending `NodeId` order. The layout generator varies insertion order and hash seed, then checks retained destructor order and actual ID and extra-slot reuse. |
+| O22 | `crates/gui/src/gpu/frame.rs` `check_plan` | Multiple layer mismatches in the cold-plan comparison compete for the first reported layer. | Compare by ascending layer ID. A broken plan with two bad layers must name the lowest ID under both hash seeds. |
 
 ### Already ordered (no change; these are the precedents)
 
@@ -140,6 +142,11 @@ exist. The caller's key is never compared.
   gui::hash::{Map, Set} (D280)". The two alias definitions in `gui::hash` carry `#[expect(clippy::disallowed_types,
   reason = ..)]`. Clippy resolves paths through `use .. as`, relative paths and macro expansions, which answers
   class 14 by construction. The handoff asks for a red proof of each spelling.
+  `gui::random::fresh` also has a local expectation for the existing process entropy source. It supplies the recorded
+  random seed and constructs no collection.
+  Both foldhash `SeedableRandomState` types and `SharedSeed::global_random` are banned as well.
+  The component lint rejects file, crate and module scopes on `allow/expect(clippy::disallowed_types)`,
+  including under `cfg_attr`, so an exception for one banned type cannot hide another across a module.
 - **No iteration lint.** `clippy::iter_over_hash_type` sees only `for` loops, not iterator chains (O1 is a
   `.keys().map(..)` chain), so it would be a class-14 hole that looks like a guard. With tier 1 enforced by type,
   replay holds at every site anyway. Tier 2 is enforced by the drain-order tests and the review checklist.

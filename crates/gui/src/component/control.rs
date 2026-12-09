@@ -40,9 +40,9 @@
 //! code with the diff, the LIS or the commit: its mapping from identity to
 //! record is its own.
 
+use crate::hash::{Map, Set};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Debug};
 use std::hash::{Hash, Hasher};
 use std::panic::Location;
@@ -542,7 +542,7 @@ fn audit_r2_leaving_index_shares_keys_and_drops_in_instance_order() {
 }
 
 /// The exits that ended, the last placed first, and each shown row's place.
-type Ended = (Vec<Exit<Id, Leave>>, HashMap<Id, usize>);
+type Ended = (Vec<Exit<Id, Leave>>, Map<Id, usize>);
 
 /// What a keyed node keeps that no item or key type touches: the rows'
 /// order, their exits and the referee's record. Compiled once (GUI-MONO 2b).
@@ -747,22 +747,22 @@ where
             })
             .collect();
         let anchored = !self.core.exits.is_empty() || nominated.contains(&true);
-        let next: HashMap<Id, Option<Id>> = if anchored {
-            let torn: HashSet<Id> = gone
+        let next: Map<Id, Option<Id>> = if anchored {
+            let torn: Set<Id> = gone
                 .iter()
                 .zip(&nominated)
                 .filter(|(_, n)| !**n)
                 .filter_map(|(&i, _)| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
                 .collect();
-            let gone_ids: HashSet<Id> = gone
+            let gone_ids: Set<Id> = gone
                 .iter()
                 .filter_map(|&i| old.get(i).and_then(Option::as_ref).map(|r| r.inst))
                 .collect();
             self.core.next_of(&torn, &gone_ids)
         } else {
-            HashMap::new()
+            Map::default()
         };
-        let mut torn_now: HashMap<Id, Option<Id>> = HashMap::new();
+        let mut torn_now: Map<Id, Option<Id>> = Map::default();
         for (n, (&i, nominated)) in gone.iter().zip(nominated).rev().enumerate() {
             let Some(row) = old.get_mut(i).and_then(Option::take) else {
                 continue;
@@ -840,7 +840,7 @@ where
         let mid = new_end.saturating_sub(start);
         let mut from = vec![NONE; mid];
         let mut gone = Vec::new();
-        let mut wanted: HashMap<(&K, u32), usize> = HashMap::with_capacity(mid);
+        let mut wanted: Map<(&K, u32), usize> = Map::with_capacity_and_hasher(mid, crate::hash::Fixed::default());
         for j in start..new_end {
             if let (Some(k), Some(&o)) = (keys.get(j), occ.get(j)) {
                 wanted.insert((k, o), j.saturating_sub(start));
@@ -880,7 +880,10 @@ where
             self.core.shown = None;
             return;
         }
-        let mut by_ident = HashMap::with_capacity(self.rows.len().saturating_add(self.core.exits.len()));
+        let mut by_ident = Map::with_capacity_and_hasher(
+            self.rows.len().saturating_add(self.core.exits.len()),
+            crate::hash::Fixed::default(),
+        );
         for r in &self.rows {
             by_ident.insert(r.ident, (r.inst, false));
         }
@@ -947,7 +950,7 @@ impl Core {
     /// before a row torn down now go: what follows it in the order given
     /// among what stays (`torn` goes at once). Only asked when an exit is
     /// in play: a list with none pays nothing.
-    fn next_of(&self, torn: &HashSet<Id>, gone: &HashSet<Id>) -> HashMap<Id, Option<Id>> {
+    fn next_of(&self, torn: &Set<Id>, gone: &Set<Id>) -> Map<Id, Option<Id>> {
         self.merged
             .iter()
             .copied()
@@ -1010,7 +1013,7 @@ impl Core {
             due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
             return None;
         }
-        let at: HashMap<Id, usize> = self.merged.iter().enumerate().map(|(n, &id)| (id, n)).collect();
+        let at: Map<Id, usize> = self.merged.iter().enumerate().map(|(n, &id)| (id, n)).collect();
         ended.sort_by_key(|e| std::cmp::Reverse(at.get(&e.id).copied().unwrap_or(usize::MAX)));
         Some((ended, at))
     }
@@ -1022,7 +1025,7 @@ impl Core {
         all: &mut crate::engine::Gather,
         n: usize,
         e: &Exit<Id, Leave>,
-        at: &mut HashMap<Id, usize>,
+        at: &mut Map<Id, usize>,
     ) {
         at.remove(&e.id);
         self.free.push(e.row.slot);
@@ -1037,7 +1040,7 @@ impl Core {
     /// After the ended rows went: the next end of those still leaving, and
     /// the order from now on (what was given less what ended, the leaving
     /// at their places).
-    fn after_ended(&mut self, me: Id, at: &HashMap<Id, usize>) {
+    fn after_ended(&mut self, me: Id, at: &Map<Id, usize>) {
         if !self.exits.is_empty() {
             due_by(me, self.exits.iter().filter_map(|e| e.row.until).min());
         }
@@ -1080,9 +1083,9 @@ struct Shown {
     /// The rows, in the order the range gave them.
     order: Vec<Id>,
     /// Those of them leaving then.
-    leaving: HashSet<Id>,
+    leaving: Set<Id>,
     /// Those present then whose output declares an exit that takes time.
-    exiting: HashSet<Id>,
+    exiting: Set<Id>,
 }
 
 /// Whether `el` or a node under it declares an exit that takes time
@@ -1118,7 +1121,7 @@ fn declares_exit<'a>(el: &'a Element, todo: &mut Vec<&'a Element>) -> bool {
 impl Core {
     /// What node `me` shows now: its range's rows, in order. `by_ident`
     /// holds the present rows by the key they are placed by.
-    fn shown_now(&self, me: Id, mut by_ident: HashMap<ElementKey, (Id, bool)>) -> Shown {
+    fn shown_now(&self, me: Id, mut by_ident: Map<ElementKey, (Id, bool)>) -> Shown {
         by_ident.extend(self.exits.iter().map(|e| (e.row.ident, (e.id, true))));
         let range = with_tree(|t| t.get(me).and_then(|i| i.range.clone()));
         let mut shown = Shown {
@@ -1164,8 +1167,8 @@ impl Core {
         let site = self.site;
         let name = self.name;
         let mut wrong = Vec::new();
-        let present: HashSet<Id> = records.iter().map(|r| r.inst).collect();
-        let leaving: HashMap<Id, usize> = self.exits.iter().map(|e| (e.id, e.row.slot)).collect();
+        let present: Set<Id> = records.iter().map(|r| r.inst).collect();
+        let leaving: Map<Id, usize> = self.exits.iter().map(|e| (e.id, e.row.slot)).collect();
         // Now: every row whose node layout got, in the tree's order.
         let mut now: Vec<(usize, Id)> = records
             .iter()
@@ -1174,11 +1177,12 @@ impl Core {
             .filter_map(|(k, id)| tree.at(k).map(|(at, _)| (at, id)))
             .collect();
         now.sort_unstable_by_key(|(at, _)| *at);
-        let shown_now: HashSet<Id> = now.iter().map(|(_, id)| *id).collect();
+        let shown_now: Set<Id> = now.iter().map(|(_, id)| *id).collect();
         // Then: for each place, the first row after it still shown, a
         // revived one (leaving then, present now) passed over.
         let counts = |id: &Id| shown_now.contains(id) && !(before.leaving.contains(id) && present.contains(id));
-        let mut follows: HashMap<Id, Option<Id>> = HashMap::with_capacity(before.order.len());
+        let mut follows: Map<Id, Option<Id>> =
+            Map::with_capacity_and_hasher(before.order.len(), crate::hash::Fixed::default());
         let mut next: Option<Id> = None;
         for id in before.order.iter().rev() {
             follows.insert(*id, next);
@@ -1231,7 +1235,7 @@ impl Core {
         let mut wrong = Vec::new();
         // The live row instances: what the instance tree holds under the
         // node, whatever its records say.
-        let live: HashSet<Id> =
+        let live: Set<Id> =
             with_tree(|t| t.get(me).map(|i| i.children.values().copied().collect())).unwrap_or_default();
         // Each record checked against the instance it names.
         for (at, r) in records.iter().enumerate() {
@@ -1262,7 +1266,7 @@ impl Core {
         }
         // Each leaving row: a live instance under the node, frozen, never
         // also present, its node in the tree where it was placed.
-        let present_ids: HashSet<Id> = records.iter().map(|r| r.inst).collect();
+        let present_ids: Set<Id> = records.iter().map(|r| r.inst).collect();
         for e in self.exits.iter() {
             // A key's text only for a finding.
             let k = Lazy(|| key(KeyOf::Exit(e.row.slot)));
@@ -1302,7 +1306,7 @@ impl Core {
         if let Some(before) = &self.shown {
             wrong.extend(self.placement(records, before, tree, key));
         }
-        let leaving_ids: HashSet<Id> = self.exits.iter().map(|e| e.id).collect();
+        let leaving_ids: Set<Id> = self.exits.iter().map(|e| e.id).collect();
         for id in &live {
             if !present_ids.contains(id) && !leaving_ids.contains(id) {
                 wrong.push(format!(
@@ -1312,7 +1316,7 @@ impl Core {
         }
         // The source, row by row, against the records and the tree.
         let mut last: Option<(usize, usize)> = None;
-        let mut visited: HashSet<Id> = HashSet::with_capacity(records.len());
+        let mut visited: Set<Id> = Set::with_capacity_and_hasher(records.len(), crate::hash::Fixed::default());
         for (index, l) in listed.iter().enumerate() {
             let k = Lazy(|| key(KeyOf::Source(l.at)));
             let occ = l.occ;
@@ -1510,7 +1514,7 @@ where
             return self.core.order();
         };
         let occ = occurrences::<T, K>(&keys, None);
-        let live: HashMap<(&K, u32), usize> = self
+        let live: Map<(&K, u32), usize> = self
             .rows
             .iter()
             .enumerate()
@@ -1565,19 +1569,19 @@ where
         });
         // The referee's own mapping (failure class 11): the records and the
         // leaving rows by identity, made here, never the commit's.
-        let by_identity: HashMap<(&K, u32), usize> = self
+        let by_identity: Map<(&K, u32), usize> = self
             .rows
             .iter()
             .enumerate()
             .map(|(at, r)| ((&r.key, r.occ), at))
             .collect();
-        let leaving: HashMap<(&K, u32), usize> = self
+        let leaving: Map<(&K, u32), usize> = self
             .left
             .iter()
             .enumerate()
             .filter_map(|(slot, r)| r.as_ref().map(|r| ((&r.key, r.occ), slot)))
             .collect();
-        let mut counted: HashMap<&K, u32> = HashMap::new();
+        let mut counted: Map<&K, u32> = Map::default();
         let mut listed = Vec::with_capacity(keys.len());
         for (at, (item, key)) in items.iter().zip(&keys).enumerate() {
             let n = counted.entry(key).or_insert(0);
@@ -1639,7 +1643,7 @@ where
 /// again only after it was resolved and came back (`reported`: the keys
 /// duplicated at the last commit).
 fn occurrences<T, K: Clone + Eq + Hash + Debug>(keys: &[K], report: Option<(&Desc<T, K>, &mut Vec<K>)>) -> Vec<u32> {
-    let mut seen: HashMap<&K, u32> = HashMap::with_capacity(keys.len());
+    let mut seen: Map<&K, u32> = Map::with_capacity_and_hasher(keys.len(), crate::hash::Fixed::default());
     let mut repeated = Vec::new();
     let occ = keys
         .iter()
@@ -1817,7 +1821,7 @@ fn remove_row(control: Id, id: Id, ident: ElementKey) {
 /// node placed by a key, at its place in document order and under its
 /// parent's place. Built from the elements alone.
 pub(super) struct Physical {
-    placed: HashMap<ElementKey, (usize, usize)>,
+    placed: Map<ElementKey, (usize, usize)>,
     /// Keys placed on more than one node.
     twice: Vec<ElementKey>,
 }
@@ -1825,7 +1829,7 @@ pub(super) struct Physical {
 impl Physical {
     pub(super) fn of(root: Option<&Element>) -> Self {
         let mut tree = Self {
-            placed: HashMap::new(),
+            placed: Map::default(),
             twice: Vec::new(),
         };
         let mut next = 0_usize;
@@ -1978,7 +1982,7 @@ pub(super) fn resolve_control(id: Id) -> Rc<[Element]> {
         Vec::new()
     };
     // The rows that leave show frozen and inert, their exits playing.
-    let leaving: HashSet<Id> = with_tree(|t| {
+    let leaving: Set<Id> = with_tree(|t| {
         t.get(id)
             .and_then(|i| i.control.as_ref())
             .map(|c| c.leaving().into_iter().collect())

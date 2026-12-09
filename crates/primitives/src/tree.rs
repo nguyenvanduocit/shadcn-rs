@@ -59,8 +59,8 @@
 //! - Values compare by key, the tree's one equality (reka compares a single
 //!   choice by key and copies the item, `useSelectionBehavior.ts:28-35`).
 
+use gui::hash::Set;
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -522,7 +522,7 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
         });
         let rows = Computed::new(move || {
             let expanded = expanded.get();
-            let open: HashSet<&K> = expanded.iter().collect();
+            let open: Set<&K> = expanded.iter().collect();
             let data = state.with_untracked(|s| s.data.clone());
             Shared(Rc::new(Rows::new(flatten(&data, &open))))
         });
@@ -570,7 +570,7 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
             let rows = me.rows_untracked();
             let stop = me.stop.get_untracked();
             let focused = gui::untracked(gui::focus::focused);
-            let laid: HashSet<FocusId> = now.iter().map(|i| i.focus.id()).collect();
+            let laid: Set<FocusId> = now.iter().map(|i| i.focus.id()).collect();
             me.focus.retain(|k, h| {
                 rows.index_of(k).is_some()
                     && (laid.contains(&h.id()) || stop.as_ref() == Some(k) || focused == Some(h.id()))
@@ -703,10 +703,10 @@ impl<N: Clone + 'static, K: Clone + PartialEq + Eq + Hash + 'static, M: Choice<K
         self.value.update(|m| {
             let mut all = m.values();
             if !on {
-                let below: HashSet<&K> = below.iter().collect();
+                let below: Set<&K> = below.iter().collect();
                 all.retain(|k| !below.contains(k));
             }
-            let mut held: HashSet<&K> = all.iter().collect();
+            let mut held: Set<&K> = all.iter().collect();
             let mut added = Vec::new();
             if on {
                 for k in &below {
@@ -951,7 +951,7 @@ fn is_below<N, K>(rows: &Rows<N, K>, at: usize, of: usize) -> bool {
 }
 
 /// The open part of `data` as rows, depth first, without recursion.
-fn flatten<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>, open: &HashSet<&K>) -> Vec<Row<N, K>> {
+fn flatten<N: Clone, K: Clone + Eq + Hash>(data: &TreeData<N, K>, open: &Set<&K>) -> Vec<Row<N, K>> {
     let mut rows = Vec::new();
     // Each level's nodes left to walk, reversed so the next is at the end,
     // with that level's depth, parent row and size.

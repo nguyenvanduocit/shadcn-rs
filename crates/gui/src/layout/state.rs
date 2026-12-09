@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use crate::hash::{Map, Set};
 
 use crate::geometry::NodeId;
 
@@ -14,12 +14,12 @@ pub(crate) type ScrollId = NodeId;
 /// changed, not what is kept, and the log holds at most the ids kept.
 #[derive(Clone, Debug)]
 pub(crate) struct ByScroller<V> {
-    map: HashMap<NodeId, V>,
+    map: Map<NodeId, V>,
     /// The ids written since the last layout pass took them (a pass reads
     /// the state shared, and takes them as it places them). The world's
     /// that made the state: a check's copy is its own (review r18,
     /// decision 2).
-    pub(super) changed: crate::engine::WorldRefCell<HashSet<NodeId>>,
+    pub(super) changed: crate::engine::WorldRefCell<Set<NodeId>>,
     /// Entries visited by writes (tests: a write is O(1)).
     #[cfg(test)]
     pub(crate) visited: u64,
@@ -28,10 +28,10 @@ pub(crate) struct ByScroller<V> {
 impl<V> Default for ByScroller<V> {
     fn default() -> Self {
         Self {
-            map: HashMap::default(),
+            map: Map::default(),
             changed: crate::engine::WorldRefCell::new(
                 "the scroll containers written (`ByScroller::changed`)",
-                HashSet::default(),
+                Set::default(),
             ),
             #[cfg(test)]
             visited: 0,
@@ -65,7 +65,7 @@ impl<V> ByScroller<V> {
     }
 
     /// The ids written since the last call, the log emptied.
-    pub(super) fn take_written(&self) -> HashSet<NodeId> {
+    pub(super) fn take_written(&self) -> Set<NodeId> {
         self.changed.take()
     }
 

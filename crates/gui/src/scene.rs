@@ -454,7 +454,7 @@ pub enum Depends {
 /// reach them ([`Properties::depends`]): what tells two chunks in one
 /// group from two in equal groups, whatever ids a painter gave them.
 #[derive(Debug, Default)]
-pub struct Groups(std::collections::HashMap<u32, u32>);
+pub struct Groups(crate::hash::Map<u32, u32>);
 
 impl Groups {
     /// Effect `id`'s number: the next one the first time it is asked for.

@@ -18,7 +18,7 @@
 #[cfg(test)]
 pub(crate) mod reference;
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::f32::consts::PI;
 
 use super::arena::{Arena, Range, Scratch};
@@ -449,12 +449,12 @@ pub(crate) struct Paths {
     freed: Vec<Range>,
     slots: u32,
     free_slots: Vec<u32>,
-    sets: HashMap<(u64, bool), CurveSet>,
-    cache: HashMap<JobKey, Job>,
-    seen: HashMap<JobKey, u32>,
+    sets: Map<(u64, bool), CurveSet>,
+    cache: Map<JobKey, Job>,
+    seen: Map<JobKey, u32>,
     /// Dashed paths, cut once: by the path's key and the dash's bits, with
     /// the frame they were last drawn in.
-    dashed: HashMap<(u64, Vec<u32>), (Path, u64)>,
+    dashed: Map<(u64, Vec<u32>), (Path, u64)>,
     /// Jobs to flatten and bin this frame.
     dirty: Vec<JobKey>,
     frame: u64,
@@ -535,10 +535,10 @@ impl Paths {
             belt: wgpu::util::StagingBelt::new(device.clone(), 4 << 20),
             slots: 0,
             free_slots: Vec::new(),
-            sets: HashMap::new(),
-            cache: HashMap::new(),
-            seen: HashMap::new(),
-            dashed: HashMap::new(),
+            sets: Map::default(),
+            cache: Map::default(),
+            seen: Map::default(),
+            dashed: Map::default(),
             dirty: Vec::new(),
             frame: 0,
             pending: None,

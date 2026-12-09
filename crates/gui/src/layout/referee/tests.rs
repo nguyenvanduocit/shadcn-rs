@@ -2,7 +2,7 @@
 //! judged frame by frame, and the holes the architect's ruling names
 //! (H1–H4) probed one by one.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
@@ -232,7 +232,7 @@ fn build(
     scopes: &[Scope],
     boom: Signal<u32>,
     modes: &[(Signal<bool>, bool)],
-    ranges: &mut HashMap<u32, ModelRange>,
+    ranges: &mut Map<u32, ModelRange>,
 ) -> Element {
     let mut el = if m.text {
         let mut t = text("t").display(shown(m.hidden));
@@ -570,12 +570,75 @@ fn said(p: &(dyn std::any::Any + Send)) -> String {
 /// judging every layout; a refuted identity fails with the seed and the
 /// edits that led to it.
 fn generate(seed: u64, steps: usize) {
+    repair_reuses_lost_slots_in_reverse_id_order(seed);
     deferred_root_edits(seed, steps);
     generate_with(seed, steps, crate::layout::Faults::default());
     frame_slot::slot_edits(seed, steps);
     tracked_edits(seed, steps, false);
     policy_edits(seed, steps, false);
     crate::value::rebind_panic_tests::rebind_edits(seed, steps);
+}
+
+fn repair_reuses_lost_slots_in_reverse_id_order(seed: u64) {
+    use crate::geometry::{NodePath, PathSeg};
+    use crate::layout::identity::{Evidence, Ident};
+    use crate::layout::{Extra, Inherit, NO_SLOT};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct DropProbe(NodeId, Rc<RefCell<Vec<NodeId>>>);
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+
+    crate::testing::with_hash_seed(seed, || {
+        let mut rng = Rng::new(seed);
+        let mut tree = LayoutTree::new();
+        let el = div().into_element();
+        let dropped = Rc::new(RefCell::new(Vec::new()));
+        // A failed pass left extras and identity records for unreachable nodes.
+        let mut pending = Vec::new();
+        let mut issued = Vec::new();
+        for index in 0..(8 + rng.index(24)) {
+            let id = tree.ids.mint();
+            let path = NodePath::new([PathSeg::Index(index)].into());
+            let ev = Evidence::of(&el);
+            let mut extra = Box::new(Extra::new(id, path.clone(), ev, Inherit::root(), 0, NO_SLOT));
+            let probe = DropProbe(id, Rc::clone(&dropped));
+            extra.element = div()
+                .on_click(move |_| {
+                    std::hint::black_box(&probe);
+                })
+                .into_element();
+            let slot = tree.alloc(extra);
+            pending.push((id, slot, Ident { path, ev }));
+            issued.push((id, slot));
+        }
+        while !pending.is_empty() {
+            let (id, slot, ident) = pending.swap_remove(rng.index(pending.len()));
+            tree.by_id.insert(id, (slot, ident));
+        }
+        tree.repair();
+        assert!(tree.by_id.is_empty());
+        assert!(tree.extras.iter().all(Option::is_none));
+        assert!(dropped.borrow().iter().copied().eq(issued.iter().map(|&(id, _)| id)));
+        for (id, slot) in issued.into_iter().rev() {
+            let reused = tree.ids.mint();
+            assert_eq!(reused.slot(), id.slot(), "repair ID reuse order, seed {seed}");
+            let extra = Box::new(Extra::new(
+                reused,
+                NodePath::new([PathSeg::Index(0)].into()),
+                Evidence::of(&el),
+                Inherit::root(),
+                0,
+                NO_SLOT,
+            ));
+            assert_eq!(tree.alloc(extra), slot, "repair extra reuse order, seed {seed}");
+        }
+    });
 }
 
 fn deferred_mount_scenario(open: Signal<bool>, implicit_anchor: bool) -> crate::Scenario {
@@ -820,7 +883,7 @@ fn tracked_edits(seed: u64, steps: usize, broken: bool) {
     let boom = Signal::new(0);
     let reads = modes.clone();
     let mut s = crate::Scenario::measuring(
-        move || build(&model, &[], boom, &reads, &mut HashMap::new()),
+        move || build(&model, &[], boom, &reads, &mut Map::default()),
         300,
         300,
         1.0,
@@ -923,7 +986,7 @@ struct GeneratedLayout {
     motion: Motion,
     text: TextSystem,
     referee: Referee,
-    ranges: HashMap<u32, ModelRange>,
+    ranges: Map<u32, ModelRange>,
 }
 
 impl GeneratedLayout {
@@ -934,7 +997,7 @@ impl GeneratedLayout {
             motion,
             text,
             referee,
-            ranges: HashMap::new(),
+            ranges: Map::default(),
         }
     }
 
@@ -1014,7 +1077,7 @@ fn deferred_siblings_after_each_keep_their_static_places() {
     let mut after = root.clone();
     after.kids[1].docked = false;
     let (mut tree, mut motion, mut text, mut referee) = tree3();
-    let mut ranges = HashMap::new();
+    let mut ranges = Map::default();
     let boom = Signal::new(0);
     let mut before_ids = None;
     for model in [root, after] {
@@ -1245,7 +1308,7 @@ fn generate_span_layers(seed: u64) -> Result<(), crate::ScenarioError> {
         1.0,
     )?;
     let mut text = TextSystem::new();
-    let mut ids = HashMap::new();
+    let mut ids = Map::default();
     let mut previous_hit = [None; 3];
     let mut previous = Vec::new();
     let mut expected_setups = [0_usize; 3];

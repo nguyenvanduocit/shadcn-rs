@@ -275,7 +275,7 @@ impl Recorder {
 
     fn click_in(&mut self, region: &str, label: &str) -> Result {
         let frame = self.s.last();
-        let regions: std::collections::HashSet<_> = frame
+        let regions: gui::hash::Set<_> = frame
             .walk()
             .filter(|node| node.name == Some(region))
             .filter_map(|node| frame.index_of(node.id))

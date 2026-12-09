@@ -2843,7 +2843,7 @@ fn the_lint_follows_aliases_weak_and_other_files() {
     let shadcn = r"
         #[derive(Clone, Debug, Default)]
         #[expect(clippy::disallowed_types, reason = 'its own; written by its handlers')]
-        pub struct MemoryStorage(Rc<RefCell<HashMap<String, u32>>>);
+        pub struct MemoryStorage(Rc<RefCell<Map<String, u32>>>);
     "
     .replace('\'', "\"");
     let found = handles(&[

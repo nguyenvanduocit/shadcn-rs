@@ -22,7 +22,7 @@
 //! no scroll, so `behavior: "smooth"` lands at once.
 
 use gui::engine::WorldRefCell;
-use std::collections::HashSet;
+use gui::hash::Set;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
@@ -246,7 +246,7 @@ struct Engine {
     settle: Option<Settle>,
     default_applied: bool,
     pending: Option<(u64, MessageScrollerScrollOptions)>,
-    handled_anchors: HashSet<ElementKey>,
+    handled_anchors: Set<ElementKey>,
     /// Bumped by each programmatic scroll; the timer that ends autoscrolling
     /// acts only for the last.
     autoscroll_run: u64,
@@ -819,7 +819,7 @@ impl MessageScroller {
                 settle: None,
                 default_applied: false,
                 pending: None,
-                handled_anchors: HashSet::new(),
+                handled_anchors: Set::default(),
                 autoscroll_run: 0,
                 dirty: false,
             };
@@ -1185,14 +1185,11 @@ fn scroll_button(state: MessageScroller, direction: MessageScrollerDirection) ->
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_types,
-    reason = "test and example state the test reads back, not a component's"
-)]
 mod tests {
     use super::*;
     use gui::Scenario;
     use gui::layout::Content;
+    #[expect(clippy::disallowed_types, reason = "RefCell is used only for test-local state")]
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1235,6 +1232,7 @@ mod tests {
     /// A 400×600 thread of `msgs` under a provider with `props`, settled,
     /// and the provider's scroller (as a control inside it reads it).
     fn scenario(props: MessageScrollerProps, msgs: Signal<Vec<Msg>>) -> (Scenario, MessageScroller) {
+        #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
         let got: Rc<RefCell<Option<MessageScroller>>> = Rc::default();
         let into = Rc::clone(&got);
         let mut s = Scenario::measuring(
@@ -1298,6 +1296,7 @@ mod tests {
     fn a_viewport_replaced_in_one_update_keeps_the_anchor_lookup() {
         let msgs = Signal::new(thread_of(100));
         let which = Signal::new(false);
+        #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
         let got: Rc<RefCell<Option<MessageScroller>>> = Rc::default();
         let into = Rc::clone(&got);
         let mut s = Scenario::measuring(

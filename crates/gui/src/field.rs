@@ -1021,7 +1021,7 @@ struct Live {
     pending: bool,
     access_nodes: usize,
     frame: u64,
-    owners: foldhash::HashMap<OwnerId, &'static str>,
+    owners: crate::hash::Map<OwnerId, &'static str>,
     context: Context,
     panicked: Vec<(PanicKey, Panic)>,
 }
@@ -1090,7 +1090,7 @@ fn enter(sender: Option<Sender>) {
             pending: false,
             access_nodes: 0,
             frame: 0,
-            owners: foldhash::HashMap::default(),
+            owners: crate::hash::Map::default(),
             context: Context::EMPTY,
             panicked: Vec::new(),
         })

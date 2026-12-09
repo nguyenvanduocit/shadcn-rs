@@ -16,6 +16,7 @@ disallowed-macros = [
 # `gui::clipboard::copy` is not public. `crates/gui/tests/component_lints.rs` checks this file keeps these bans and
 # that primitives' and shadcn's files are the same.
 disallowed-methods = [
+    { path = "foldhash::SharedSeed::global_random", reason = "hash seeds must be reproducible; use gui::hash::Fixed (D280)" },
     { path = "std::thread::spawn", reason = "work off the UI thread goes through gui::spawn: owned by its scope, cancelled with it, never started in a check (ADR-0026, ADR-0028)" },
     { path = "std::thread::Builder::spawn", reason = "work off the UI thread goes through gui::spawn (ADR-0028)" },
     { path = "std::thread::Builder::spawn_scoped", reason = "work off the UI thread goes through gui::spawn (ADR-0028)" },
@@ -68,6 +69,16 @@ disallowed-methods = [
 # no interior-mutable collection is handed from one component to another.
 # Each cell left is its owner's alone, and says so where it is declared.
 disallowed-types = [
+    { path = "foldhash::fast::SeedableRandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::quality::SeedableRandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::HashMap", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::HashSet", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::hash_map::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::hash::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::HashMap", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::HashSet", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::fast::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::quality::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
     { path = "std::cell::RefCell", reason = "an owner-only cell says so with `#[expect]`; membership across components is `gui::Registry` or `gui::Holder`" },
     { path = "std::fs::File", reason = "file I/O is an app's, through a port it makes (ADR-0028)" },
     { path = "std::fs::OpenOptions", reason = "file I/O is an app's, through a port it makes (ADR-0028)" },

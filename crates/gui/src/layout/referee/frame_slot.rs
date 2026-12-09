@@ -473,7 +473,7 @@ fn list_shift(rows: u32, down: bool, probe_placements: bool) -> Result<WindowShi
                 let outside = crate::inspect::OUTSIDE;
                 (node.id, (node.bounds(outside), node.space(outside)))
             })
-            .collect::<std::collections::HashMap<_, _>>()
+            .collect::<crate::hash::Map<_, _>>()
     };
     let old = row_boxes(&s);
     let sample = measure_list(&mut s, |s| {
@@ -659,7 +659,7 @@ fn group_scroll_through() -> Result<(), ScenarioError> {
             list.window()
                 .chain(list.pinned())
                 .map(|row| row / 3)
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<crate::hash::Set<_>>()
                 .len()
         });
         let p = s.pipeline_mut();
@@ -912,7 +912,7 @@ fn scroll_space_measure() -> Result<(), ScenarioError> {
         let shown = s.presented();
         let sight = crate::inspect::OUTSIDE;
         let content = shown.scrollers.first().expect("plain scroller").content;
-        let mut inside = std::collections::HashSet::from([content]);
+        let mut inside = [content].into_iter().collect::<crate::hash::Set<_>>();
         inside.extend(shown.hits.iter().filter_map(|hit| {
             let node = frame.node(frame.at_address(hit.target.slot?)?)?;
             let band = frame.interest_of(node)?;
@@ -1888,7 +1888,7 @@ fn list_coords_first_upward_impulse_keeps_built_rows_under_the_pointer() -> Resu
     s.settle()?;
     s.act("interior", || list.scroll_to_row(500_000));
     s.settle()?;
-    let hits: std::collections::HashMap<_, _> = s
+    let hits: crate::hash::Map<_, _> = s
         .last()
         .walk()
         .filter(|n| n.name == Some("hit row"))

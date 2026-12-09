@@ -111,7 +111,7 @@ mod cx {
         /// a window as it is made and as its last handle drops, never by
         /// its close.
         [Shared("a live index from a window's salt to its handle, held weakly; a stack entry names the salt, which forks")]
-        static WINDOW_OF: RefCell<std::collections::HashMap<u64, Weak<FocusRoot>>> = RefCell::default();
+        static WINDOW_OF: RefCell<crate::hash::Map<u64, Weak<FocusRoot>>> = RefCell::default();
         /// The thread's own window: what code with no window current runs
         /// in (the reactive core used with no window, a test's top level
         /// before any window's turn). Made once, never closed nor replaced,
@@ -1078,7 +1078,7 @@ struct Focusables {
     /// `chains`.
     paths: Vec<(FocusId, NodeId, usize, usize)>,
     /// The first shown target for each handle in the published frame.
-    targets: foldhash::HashMap<FocusId, usize>,
+    targets: crate::hash::Map<FocusId, usize>,
     /// The nodes from each shown one up, through layers, with their last
     /// steps: one buffer, no allocation per node.
     chains: Vec<(NodeId, PathSeg)>,

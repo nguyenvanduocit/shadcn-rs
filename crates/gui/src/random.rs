@@ -92,6 +92,10 @@ pub fn seed(seed: u64) {
 
 /// A seed no run shares: the process's hasher keys, which the standard
 /// library takes from the system once per thread.
+#[expect(
+    clippy::disallowed_types,
+    reason = "sample process entropy at the recorded random seed boundary"
+)]
 fn fresh() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();

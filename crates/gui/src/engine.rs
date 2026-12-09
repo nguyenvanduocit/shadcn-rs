@@ -2993,7 +2993,7 @@ engine_local! {
     /// of the undo log (PostgreSQL's `nextval`, ARIES's log sequence
     /// numbers), so no rollback, nor a value made live while a check runs,
     /// ever has an id handed out again.
-    [Shared("the id cursors: identity is never rolled back (ADR-0028, rule 3); a cursor only moves on, and a fork's is its own")] static ID_CURSORS: RefCell<foldhash::HashMap<CursorKey, IdCursor>> = RefCell::default();
+    [Shared("the id cursors: identity is never rolled back (ADR-0028, rule 3); a cursor only moves on, and a fork's is its own")] static ID_CURSORS: RefCell<crate::hash::Map<CursorKey, IdCursor>> = RefCell::default();
 }
 
 /// A kind's place among the cursors: where it is declared (file, line,
@@ -4119,7 +4119,7 @@ mod tests {
         );
         // Many short-lived threads, each one id: no number per thread.
         static NEXT: super::IdKind = super::IdKind::new("test");
-        let mut seen = foldhash::HashSet::default();
+        let mut seen = crate::hash::Set::default();
         for _ in 0..2_000 {
             let id = std::thread::spawn(|| super::unique_id(&NEXT)).join().expect("a thread");
             assert!(seen.insert(id), "{id} handed out twice");
@@ -4565,7 +4565,7 @@ mod tests {
         }
         handed.push(slab.insert(2));
         // An id is its slot, generation and world (ADR-0034, S6).
-        let unique: foldhash::HashSet<_> = handed.iter().collect();
+        let unique: crate::hash::Set<_> = handed.iter().collect();
         assert_eq!(unique.len(), handed.len(), "no id handed out twice: {handed:?}");
     }
 

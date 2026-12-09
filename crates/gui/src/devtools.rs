@@ -1458,8 +1458,7 @@ fn focused(frame: &Frame) -> String {
 /// What a screen reader hears, as a tree: containers without a name fold
 /// into their parent, so the meaningful nodes stand out.
 fn a11y(frame: &Frame, update: &accesskit::TreeUpdate, root: Option<usize>) -> String {
-    let nodes: std::collections::HashMap<NodeId, &accesskit::Node> =
-        update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let nodes: crate::hash::Map<NodeId, &accesskit::Node> = update.nodes.iter().map(|(id, n)| (*id, n)).collect();
     let start = match root {
         Some(i) => match frame.node(i).map(|n| access::id_of(n.id)) {
             Some(id) if nodes.contains_key(&id) => id,

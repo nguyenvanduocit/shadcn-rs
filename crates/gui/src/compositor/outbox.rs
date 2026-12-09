@@ -22,7 +22,7 @@
 
 use std::collections::VecDeque;
 
-use foldhash::HashMap;
+use crate::hash::Map;
 
 use super::motion::Exact;
 use super::{NodeKey, ScrollDelta};
@@ -62,7 +62,7 @@ impl Moved {
 /// probe however many containers it holds, so nothing done here is
 /// quadratic in them (Codex r8 6).
 #[derive(Clone, Debug, Default)]
-pub(super) struct Sums(pub(super) HashMap<ScrollerId, Moved>);
+pub(super) struct Sums(pub(super) Map<ScrollerId, Moved>);
 
 impl Sums {
     /// `id`'s entry, made empty if it has none.

@@ -223,10 +223,10 @@ impl Update {
 pub(super) struct ClipTree {
     nodes: Vec<Node>,
     /// The clips whose parent each clip is.
-    children: Vec<foldhash::HashSet<u32>>,
+    children: Vec<crate::hash::Set<u32>>,
     /// The clips in each transform's space, and that space's map to the canvas.
-    by_transform: foldhash::HashMap<u32, foldhash::HashSet<u32>>,
-    matrices: foldhash::HashMap<u32, Option<[f32; 6]>>,
+    by_transform: crate::hash::Map<u32, crate::hash::Set<u32>>,
+    matrices: crate::hash::Map<u32, Option<[f32; 6]>>,
     scale: u32,
     /// The pass each clip was last decided in ([`Self::pass`]).
     visited: Vec<u32>,
@@ -289,7 +289,7 @@ pub(super) struct KeyTarget {
 pub(super) struct ClipKeys {
     /// Each clip's key: whether it was made through the target's space,
     /// the key (of its walk from it on).
-    keys: foldhash::HashMap<u32, (bool, u64)>,
+    keys: crate::hash::Map<u32, (bool, u64)>,
     /// The target they were made for: whether its pixels are its own, its
     /// space, its walks' end, its origin.
     made: Option<(bool, u32, u32, u32, u32)>,
@@ -299,7 +299,7 @@ pub(super) struct ClipKeys {
     absolute: bool,
     /// The transforms between a clip keyed in the target's space and that
     /// space: a key through them holds while each does.
-    through: foldhash::HashSet<u32>,
+    through: crate::hash::Set<u32>,
     /// Clips and transforms read for the first time since their owner last
     /// took them ([`Self::take_reads`]).
     fresh: Vec<u32>,
@@ -655,7 +655,7 @@ impl ClipTree {
         let n = props.clips.len();
         let old = std::mem::take(&mut self.nodes);
         self.nodes = vec![Node::default(); n];
-        self.children = vec![foldhash::HashSet::default(); n];
+        self.children = vec![crate::hash::Set::default(); n];
         self.visited = vec![0; n];
         self.pass = 0;
         self.by_transform.clear();
@@ -865,8 +865,8 @@ fn parent_of(props: &Properties, id: u32) -> u32 {
 struct Ancestry {
     /// Each clip met: its depth by its parents, or `None` when they never
     /// reach the root.
-    reach: foldhash::HashMap<u32, Option<u32>>,
-    walking: foldhash::HashSet<u32>,
+    reach: crate::hash::Map<u32, Option<u32>>,
+    walking: crate::hash::Set<u32>,
     path: Vec<u32>,
     /// Clips stepped over.
     work: usize,

@@ -76,6 +76,7 @@ Each class names the question to ask and where it bit us.
     K4e: parking N hidden siblings scanned N(N−1)/2 entries.*
 14. **Lint holes.** A lint that bans a call must also catch it through `use` aliases, renames, sibling
     modules, relative paths and macros, and its test must include each of those forms.
+    **Shared-lint suppression:** an allow/expect written for one ban also silences another ban carried by the same lint.
     *K4g: `Instant::now()` was missed under an alias, a sibling import, a relative path and a macro.*
 15. **State gated per mechanism.** When a node gains a state that must stop all of its user code (frozen,
     disposed, poisoned), is the state checked at the one gate every engine-to-user call passes through, or

@@ -731,7 +731,7 @@ impl HitIndex {
     /// The index of `hits`, made now.
     pub(crate) fn build(hits: &[crate::compositor::Hit]) -> Self {
         let mut bounds = Vec::with_capacity(hits.len());
-        let mut by_space: foldhash::HashMap<u32, usize> = foldhash::HashMap::default();
+        let mut by_space: crate::hash::Map<u32, usize> = crate::hash::Map::default();
         let mut members: Vec<(u32, Vec<u32>)> = Vec::new();
         for (i, h) in hits.iter().enumerate() {
             let sl = |v: f32| v.max(0.0) + SLACK;
@@ -1239,7 +1239,7 @@ impl<'a> LevelSlice<'_, 'a> {
 }
 
 /// What a texel shows, by its level and its centre's bits ([`Levelled::shown`]).
-type Measured = foldhash::HashMap<(usize, u32, u32), Option<f32>>;
+type Measured = crate::hash::Map<(usize, u32, u32), Option<f32>>;
 
 /// A box's clip chain read level by level ([`HitView::keeps`]): level `k`
 /// below `levels.len()` is the layer `levels.get(k)` (inner first), the

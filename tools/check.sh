@@ -60,6 +60,11 @@ done
 touched() { for c in $crates; do for want in "$@"; do [ "$c" = "$want" ] && return 0; done; done; return 1; }
 echo "touched crates:${crates:- none}"
 
+if [ "$mode" = "--full" ] || touched gui primitives shadcn || printf '%s\n' "$files" | grep -qx 'tools/check.sh'; then
+  step "D280 Clippy ban scope"
+  cargo test -q --locked -p gui --test component_lints disallowed_types_ || fail=1
+fi
+
 if [ "$mode" = "--full" ] || touched gui primitives shadcn; then
   step "motion referee (overlay, toast and hover walks)"
   cargo test --locked -p shadcn --example docs motion_check_overlay || fail=1

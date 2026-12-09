@@ -81,7 +81,7 @@ pub struct MotionCheck {
     previous: VecDeque<(u64, Pixels, Pixels, bool)>,
     start: Option<(u64, Pixels)>,
     #[cfg(debug_assertions)]
-    samples: foldhash::HashMap<crate::compositor::NodeKey, ([f32; 4], [f32; 4])>,
+    samples: crate::hash::Map<crate::compositor::NodeKey, ([f32; 4], [f32; 4])>,
 }
 
 impl MotionCheck {
@@ -123,7 +123,7 @@ impl MotionCheck {
             previous: VecDeque::new(),
             start: None,
             #[cfg(debug_assertions)]
-            samples: foldhash::HashMap::default(),
+            samples: crate::hash::Map::default(),
         }
     }
 
@@ -138,7 +138,7 @@ impl MotionCheck {
     /// gives a tighter interval than the maximum slope over the entire curve.
     #[cfg(debug_assertions)]
     pub(crate) fn properties(&mut self, expected: &crate::scene::Scene, actual: &crate::scene::Scene) -> bool {
-        let mut next = foldhash::HashMap::default();
+        let mut next = crate::hash::Map::default();
         for m in expected.compositing.moving.iter() {
             let values = |s: &crate::scene::Scene| {
                 let entry = s.properties.transform(m.transform.unwrap_or(0));

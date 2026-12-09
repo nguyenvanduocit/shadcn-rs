@@ -23,7 +23,7 @@ mod ranges;
 mod raster;
 pub mod settings;
 
-use foldhash::HashMap;
+use crate::hash::Map;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
@@ -389,7 +389,7 @@ struct Shaped {
     used: u64,
     /// Where each of its inline boxes stands in its text, by id: a box is
     /// found at once, however many there are ([`box_range`]).
-    boxes: HashMap<u64, usize>,
+    boxes: Map<u64, usize>,
     /// Its lines as broken the last time or two before ([`Broken`]): a
     /// text drawn at a few widths (labels of one text in boxes of their
     /// own) swaps between them rather than breaking again.
@@ -486,7 +486,7 @@ struct Piece {
 pub struct TextSystem {
     cases: case::CaseCache,
     fonts: Fonts,
-    shaped: HashMap<u64, Shaped>,
+    shaped: Map<u64, Shaped>,
     frame: u64,
     /// Pieces shaped since last asked ([`TextSystem::take_shaped`]).
     shapes: u64,
@@ -506,7 +506,7 @@ pub struct TextSystem {
     scratch: DrawScratch,
     /// Pieces kept shaped while a retained paint chunk shows them (ADR-0016),
     /// however long since a frame drew them; by how many chunks.
-    pinned: HashMap<u64, u32>,
+    pinned: Map<u64, u32>,
     /// Glyph origins round to whole pixels at 1x (ADR-0020: Chrome on
     /// Linux), the ellipsis's as the text's.
     whole_origins: bool,
@@ -518,7 +518,7 @@ pub struct TextSystem {
     trims: Vec<(usize, f32)>,
     /// Where clamps keep their last lines to, by line, room and end
     /// ([`TextSystem::kept_fit`]), and the frame each was last asked.
-    fits: HashMap<u64, (usize, u64)>,
+    fits: Map<u64, (usize, u64)>,
     /// Scratch: a clamped line's word boundaries, and the prefixes a clamp
     /// may keep of it ([`TextSystem::kept_fit`]).
     ends: Vec<usize>,
@@ -533,7 +533,7 @@ pub struct TextSystem {
     /// them ([`TextSystem::text_runs`]), by text: cut into characters and
     /// words once per text, whatever width it is laid out at; as many
     /// texts as the working set reads ([`TextSystem::bound_hidden`]).
-    hidden_lines: HashMap<u64, access::HiddenLines>,
+    hidden_lines: Map<u64, access::HiddenLines>,
     /// Hidden lines cut into characters, ever.
     hidden_segmented: u64,
     /// Scratch: hidden lines' texts by which go first ([`TextSystem::bound_hidden`]).
@@ -557,20 +557,20 @@ impl Default for TextSystem {
 #[cfg(debug_assertions)]
 pub(crate) struct LiveCaches {
     cases: case::CaseCache,
-    shaped: HashMap<u64, Shaped>,
+    shaped: Map<u64, Shaped>,
     shapes: u64,
     drawn: Scratch<u64>,
     key_runs: Vec<PieceRun>,
     key_boxes: Vec<(usize, u32, u32, u32, u64)>,
     scratch: DrawScratch,
-    pinned: HashMap<u64, u32>,
+    pinned: Map<u64, u32>,
     units: Units,
     trims: Vec<(usize, f32)>,
-    fits: HashMap<u64, (usize, u64)>,
+    fits: Map<u64, (usize, u64)>,
     ends: Vec<usize>,
     prefixes: Vec<Prefix>,
     lines_broken: u64,
-    hidden_lines: HashMap<u64, access::HiddenLines>,
+    hidden_lines: Map<u64, access::HiddenLines>,
     hidden_segmented: u64,
     hidden_order: Vec<(u64, u64)>,
     apart_order: Vec<(u64, u64)>,
@@ -768,7 +768,7 @@ impl TextSystem {
         let gamma = gamma_for(&settings);
         Self {
             fonts: Fonts::new(),
-            shaped: HashMap::default(),
+            shaped: Map::default(),
             cases: case::CaseCache::default(),
             frame: 0,
             shapes: 0,
@@ -781,17 +781,17 @@ impl TextSystem {
             key_runs: Vec::new(),
             key_boxes: Vec::new(),
             scratch: DrawScratch::default(),
-            pinned: HashMap::default(),
+            pinned: Map::default(),
             whole_origins: cfg!(all(unix, not(target_os = "macos"))),
             units: Units::default(),
             trims: Vec::new(),
             apart_order: Vec::new(),
-            fits: HashMap::default(),
+            fits: Map::default(),
             ends: Vec::new(),
             prefixes: Vec::new(),
             lines_broken: 0,
             scores_visited: 0,
-            hidden_lines: HashMap::default(),
+            hidden_lines: Map::default(),
             hidden_segmented: 0,
             hidden_order: Vec::new(),
         }
@@ -3128,12 +3128,12 @@ impl TextSystem {
     pub(crate) fn forget_shaped(&mut self) {
         // Its room too: a pool thread that shaped a big table once does
         // not keep a table's worth of slots while idle.
-        self.shaped = HashMap::default();
+        self.shaped = Map::default();
         self.cases = case::CaseCache::default();
         // And where clamps kept their lines to: a worker never ends a
         // frame, so nothing else would let these go.
-        self.fits = HashMap::default();
-        self.hidden_lines = HashMap::default();
+        self.fits = Map::default();
+        self.hidden_lines = Map::default();
         self.frame = self.frame.saturating_add(1);
     }
 

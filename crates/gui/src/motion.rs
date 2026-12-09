@@ -10,7 +10,7 @@
 //! row mounted until its animation ends. Layout samples motion by node id
 //! on the frame clock and releases its state when the ledger drops the row.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 use std::ops::BitOr;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1098,7 +1098,7 @@ impl NodeState {
 pub struct Motion {
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     pub(crate) referee_at: Option<u64>,
-    nodes: HashMap<NodeId, NodeState>,
+    nodes: Map<NodeId, NodeState>,
     /// When the last finite motion of the last pass ends, nanoseconds on
     /// the frame clock.
     settles_at: Option<u64>,

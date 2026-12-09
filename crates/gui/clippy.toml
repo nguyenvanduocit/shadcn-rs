@@ -1,3 +1,17 @@
+# D280: hash tables in engine code use a reproducible seed.
+disallowed-types = [
+    { path = "foldhash::fast::SeedableRandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::quality::SeedableRandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::HashMap", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::HashSet", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::collections::hash_map::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "std::hash::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::HashMap", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::HashSet", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::fast::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+    { path = "foldhash::quality::RandomState", reason = "iteration order varies per process; use gui::hash::{Map, Set}, BTreeMap or Vec (D280)" },
+]
+
 # The workspace's settings (clippy reads the nearest clippy.toml, this one for gui).
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
@@ -10,4 +24,8 @@ allow-indexing-slicing-in-tests = true
 # the registry itself, is the one exception (allowed there by attribute).
 disallowed-macros = [
     { path = "std::thread_local", reason = "declare per-thread engine state with crate::engine::engine_local!, which gives it a cold policy" },
+]
+
+disallowed-methods = [
+    { path = "foldhash::SharedSeed::global_random", reason = "hash seeds must be reproducible; use gui::hash::Fixed (D280)" },
 ]

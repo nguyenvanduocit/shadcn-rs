@@ -11,8 +11,8 @@
 //! that language (8); every step equals a cold build and an independent
 //! model (11), in [`seeded_attribute_edits_match_a_cold_build_and_the_model`].
 
+use crate::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -36,7 +36,7 @@ fn counting(render: impl Fn() -> Element + Clone + 'static, height: u32) -> Scen
 }
 
 /// The one node of `nodes` labelled `label`.
-fn labelled<'a>(nodes: &'a HashMap<NodeId, Node>, label: &str) -> (NodeId, &'a Node) {
+fn labelled<'a>(nodes: &'a Map<NodeId, Node>, label: &str) -> (NodeId, &'a Node) {
     let mut hits = nodes.iter().filter(|(_, n)| n.label() == Some(label));
     let (id, n) = hits.next().unwrap_or_else(|| panic!("no node labelled {label}"));
     assert!(hits.next().is_none(), "two nodes labelled {label}");
@@ -65,9 +65,8 @@ fn a11y_set_r2_deferred_layer_inherits_its_declarers_language() {
     let nodes = by_id(&first);
     let (id, popup) = labelled(&nodes, "popup");
     let child = *popup.children().first().unwrap();
-    let tags = |nodes: &HashMap<NodeId, Node>| {
-        [id, child].map(|id| nodes.get(&id).and_then(Node::language).map(str::to_owned))
-    };
+    let tags =
+        |nodes: &Map<NodeId, Node>| [id, child].map(|id| nodes.get(&id).and_then(Node::language).map(str::to_owned));
     let initial = tags(&nodes);
     let mut tree = Tree::new(first, true);
     s.act("change declarer language", || lang.set("de".to_owned()));
@@ -302,7 +301,7 @@ fn lang_reaches_every_node_and_run_beneath(cold: bool) {
     s.check_cold(cold);
     let first = update(&mut s);
     let mut tree = Tree::new(first, true);
-    let check = |nodes: &HashMap<NodeId, Node>, want: Option<&str>| {
+    let check = |nodes: &Map<NodeId, Node>, want: Option<&str>| {
         assert_eq!(labelled(nodes, "section").1.language(), want, "the box");
         let value = |v: &str| {
             nodes
@@ -534,8 +533,8 @@ fn fixed_page(m: &Model, field: TextField) -> Element {
 /// The tree a reader holds, without ids (a row moved to the other section
 /// is a new node there): role, name, value and the four attributes, by
 /// child order from the window.
-fn canon(nodes: &HashMap<NodeId, Node>) -> String {
-    fn walk(nodes: &HashMap<NodeId, Node>, id: NodeId, depth: usize, out: &mut String) {
+fn canon(nodes: &Map<NodeId, Node>) -> String {
+    fn walk(nodes: &Map<NodeId, Node>, id: NodeId, depth: usize, out: &mut String) {
         let Some(n) = nodes.get(&id) else {
             writeln!(out, "{:depth$}missing {id:?}", "").unwrap();
             return;
@@ -565,7 +564,7 @@ fn canon(nodes: &HashMap<NodeId, Node>) -> String {
 /// The model's referee: each row as the reader holds it (the raw node, not
 /// AccessKit's inherited reading) states what the model says, its text the
 /// row's tag; the input's runs the first section's.
-fn matches_model(nodes: &HashMap<NodeId, Node>, m: &Model) -> Result<(), String> {
+fn matches_model(nodes: &Map<NodeId, Node>, m: &Model) -> Result<(), String> {
     for r in &m.rows {
         let (_, n) = labelled(nodes, &format!("row {}", r.key));
         let lang = m.lang_of(r);

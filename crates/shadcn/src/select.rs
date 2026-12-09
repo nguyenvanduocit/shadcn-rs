@@ -776,7 +776,7 @@ impl Flat {
             entries,
             None,
             DescriptionKeys::default(),
-            &mut std::collections::HashMap::new(),
+            &mut gui::hash::Map::default(),
         );
         flat
     }
@@ -786,7 +786,7 @@ impl Flat {
         entries: &[Entry],
         group: Option<usize>,
         keys: DescriptionKeys,
-        headings: &mut std::collections::HashMap<u64, u64>,
+        headings: &mut gui::hash::Map<u64, u64>,
     ) {
         for entry in entries {
             match entry {
@@ -1507,7 +1507,7 @@ mod tests {
         );
         let mut ts = gui::text::TextSystem::new();
         let tree = gui::access::tree(s.last(), gui::focus::focused(), 1.0, "w", &mut ts);
-        let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().cloned().collect();
+        let nodes: gui::hash::Map<_, _> = tree.nodes.iter().cloned().collect();
         let groups: Vec<_> = tree
             .nodes
             .iter()

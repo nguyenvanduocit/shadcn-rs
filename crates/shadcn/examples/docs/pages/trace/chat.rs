@@ -1,8 +1,8 @@
 //! The trace demos that play a conversation: an agent thinks, runs tools and
 //! answers, streamed by timers in place of a model (Vue's simulated `Chat`).
 
+use gui::hash::Map;
 use std::cell::Cell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -69,7 +69,7 @@ struct Chat {
     /// The collapsible rows a reader or the stream opened or closed, by
     /// `<message id>-<row>`; a row not in it shows its default. One signal
     /// made with the chat, so a render only reads it.
-    open: Signal<HashMap<String, bool>>,
+    open: Signal<Map<String, bool>>,
 }
 
 /// One step of a stream: wait, then change the chat.
@@ -81,7 +81,7 @@ impl Chat {
             messages: Signal::labeled("chat messages", messages),
             busy: Signal::labeled("chat busy", false),
             run: Rc::new(Cell::new(0)),
-            open: Signal::labeled("chat rows open", HashMap::new()),
+            open: Signal::labeled("chat rows open", Map::default()),
         }
     }
 
@@ -125,7 +125,7 @@ impl Chat {
     fn play(&self, messages: Vec<Msg>, steps: Vec<Step>) {
         let id = self.run.get().wrapping_add(1);
         self.run.set(id);
-        self.open.update(HashMap::clear);
+        self.open.update(Map::clear);
         self.messages.replace(messages);
         self.busy.set(true);
         next(self.clone(), id, Rc::new(steps), 0);
@@ -134,7 +134,7 @@ impl Chat {
     /// Stop any stream and clear the conversation.
     fn reset(&self) {
         self.run.set(self.run.get().wrapping_add(1));
-        self.open.update(HashMap::clear);
+        self.open.update(Map::clear);
         self.messages.replace(Vec::new());
         self.busy.set(false);
     }

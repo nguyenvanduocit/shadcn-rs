@@ -55,7 +55,7 @@
 //!   speech. Dismissing the toast or moving it past the limit drops its
 //!   handle and withdraws any pending speech.
 
-use std::collections::HashMap;
+use gui::hash::Map;
 use std::time::Duration;
 
 use gui::access::{self, Live};
@@ -471,7 +471,7 @@ impl<T: Clone + 'static> Toaster<T> {
         // Promise completions may arrive from another window. The port runs
         // in this toaster's window and drops its handles when its owner ends.
         let speech = owner.run(|| {
-            let mut pending = HashMap::new();
+            let mut pending = Map::default();
             gui::port(move |message| match message {
                 Speech::Show(id, text, live) => {
                     pending.insert(id, owner.run(|| access::announce(text, live)));

@@ -35,7 +35,7 @@ pub(crate) mod referee;
 mod state;
 mod write;
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{Map, Set};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -108,9 +108,9 @@ pub(crate) type Node = engine::Node<BoxStyle, Leaf>;
 #[derive(Clone, Debug, Default)]
 pub struct UiState {
     /// Nodes that receive hover styles in this frame.
-    pub hovered: HashSet<NodeId>,
+    pub hovered: Set<NodeId>,
     /// Nodes that receive pressed styles in this frame.
-    pub active: HashSet<NodeId>,
+    pub active: Set<NodeId>,
     /// The offsets of the scroll containers without a handle, by identity
     /// ([`ScrollId`]), exactly ([`crate::compositor::motion`]).
     pub(crate) scroll: ByScroller<crate::compositor::motion::Exact>,
@@ -840,24 +840,24 @@ pub struct LayoutTree {
     /// `extras`, so their trackers end before it.
     probe: binding::Node,
     /// Nodes by path and by focus id, to mark what interactive state names.
-    by_path: foldhash::HashMap<NodePath, u32>,
+    by_path: crate::hash::Map<NodePath, u32>,
     /// Each node built and not released, by its id: its slot and what it
     /// was built as, kept apart from its extra so a pass that panicked with
     /// the extra out of the tree still knows what the node is ([`Self::repair`]).
-    by_id: foldhash::HashMap<NodeId, (u32, identity::Ident)>,
+    by_id: crate::hash::Map<NodeId, (u32, identity::Ident)>,
     /// Only stamped row output roots (D058), kept across clean passes.
-    exit_roots: foldhash::HashMap<crate::reactive::OwnerId, foldhash::HashSet<u32>>,
+    exit_roots: crate::hash::Map<crate::reactive::OwnerId, crate::hash::Set<u32>>,
     /// Rows whose visibility this pass could have changed.
-    exit_nominees: foldhash::HashSet<crate::reactive::OwnerId>,
-    row_nominees: foldhash::HashSet<u32>,
-    row_targets: foldhash::HashMap<NodeId, Vec<NodeId>>,
+    exit_nominees: crate::hash::Set<crate::reactive::OwnerId>,
+    row_nominees: crate::hash::Set<u32>,
+    row_targets: crate::hash::Map<NodeId, Vec<NodeId>>,
     retired_rows: Vec<NodeId>,
     #[cfg(test)]
     exit_checks: usize,
-    by_focus: foldhash::HashMap<FocusId, u32>,
+    by_focus: crate::hash::Map<FocusId, u32>,
     /// The field showing each text field handle, by its focus: one at a
     /// time ([`LayoutTree::claim_fields`]).
-    by_field: foldhash::HashMap<FocusId, u32>,
+    by_field: crate::hash::Map<FocusId, u32>,
     /// Fields resolved since the last claim: whose handle each shows.
     mounting: Vec<(FocusId, u32)>,
     seen: Option<Seen>,
@@ -876,7 +876,7 @@ pub struct LayoutTree {
     /// each with its content's kind (ADR-0026, "As built (K4e)", D039). A
     /// node built at a path takes the first of the same kind there; else a
     /// cold id. No record of the window's tree is read.
-    carried_ids: foldhash::HashMap<NodePath, Vec<(NodeId, u8)>>,
+    carried_ids: crate::hash::Map<NodePath, Vec<(NodeId, u8)>>,
     /// Nodes released and repaired (tests: what identity's bookkeeping
     /// visits is what it releases or repairs).
     #[cfg(test)]
@@ -934,11 +934,11 @@ pub struct LayoutTree {
     /// declarers and segments, where they opened. Which layer opened first is
     /// retained state, as a scroll offset is, so a cold build paints the
     /// layers in the order the window does.
-    carried: HashMap<(NodeId, PathSeg), u64>,
+    carried: Map<(NodeId, PathSeg), u64>,
     /// What the window's bindings hold over runs that panicked, by node
     /// (a cold check, [`layout_carrying`]): reused as they are, never run
     /// again, so a hold never switches the check off (ADR-0015, rule 6).
-    held: HashMap<NodePath, binding::HeldNode>,
+    held: Map<NodePath, binding::HeldNode>,
     /// The window size the last pass laid out at.
     size: (f32, f32),
     /// The motion generation the last pass sampled at.
@@ -1021,8 +1021,8 @@ impl LayoutTree {
     /// What its nodes' bindings hold over runs that panicked in turns, by
     /// path, for a cold build to reuse ([`binding::HeldNode`]). A walk of
     /// the nodes, on a cold check's path only.
-    fn held_values(&self) -> HashMap<NodePath, binding::HeldNode> {
-        let mut values: HashMap<_, _> = self
+    fn held_values(&self) -> Map<NodePath, binding::HeldNode> {
+        let mut values: Map<_, _> = self
             .extras
             .iter()
             .flatten()
@@ -1068,7 +1068,7 @@ impl LayoutTree {
     /// Each layer it holds, by its declarer and segment, with when it opened: the
     /// order a cold build paints the layers in (a walk of the nodes, on a
     /// cold check's path only).
-    fn held_layers_opened(&self) -> HashMap<(NodeId, PathSeg), u64> {
+    fn held_layers_opened(&self) -> Map<(NodeId, PathSeg), u64> {
         self.extras
             .iter()
             .flatten()
@@ -1128,17 +1128,17 @@ impl LayoutTree {
                 Vec::new(),
             )),
             probe: binding::Node::new(crate::reactive::detached(|| crate::reactive::RenderNode::new(|| {}))),
-            by_path: foldhash::HashMap::default(),
-            by_id: foldhash::HashMap::default(),
-            exit_roots: foldhash::HashMap::default(),
-            exit_nominees: foldhash::HashSet::default(),
+            by_path: crate::hash::Map::default(),
+            by_id: crate::hash::Map::default(),
+            exit_roots: crate::hash::Map::default(),
+            exit_nominees: crate::hash::Set::default(),
             row_nominees: Default::default(),
             row_targets: Default::default(),
             retired_rows: Vec::new(),
             #[cfg(test)]
             exit_checks: 0,
-            by_focus: foldhash::HashMap::default(),
-            by_field: foldhash::HashMap::default(),
+            by_focus: crate::hash::Map::default(),
+            by_field: crate::hash::Map::default(),
             mounting: Vec::new(),
             seen: None,
             #[cfg(test)]
@@ -1147,7 +1147,7 @@ impl LayoutTree {
             faults: FAULTS.with(std::cell::Cell::get),
             #[cfg(debug_assertions)]
             referee: (!crate::engine::forking() && referee::wanted()).then(Box::default),
-            carried_ids: foldhash::HashMap::default(),
+            carried_ids: crate::hash::Map::default(),
             #[cfg(test)]
             identity_steps: 0,
             #[cfg(test)]
@@ -1167,8 +1167,8 @@ impl LayoutTree {
             lists: Rc::default(),
             detached: crate::engine::forking(),
             opened: 0,
-            carried: HashMap::new(),
-            held: HashMap::new(),
+            carried: Map::default(),
+            held: Map::default(),
             size: (-1.0, -1.0),
             motion_seen: 0,
         }
@@ -1458,7 +1458,7 @@ impl LayoutTree {
         node: &Node,
         motion: &mut Motion,
         below: bool,
-        nominees: &mut foldhash::HashSet<crate::reactive::OwnerId>,
+        nominees: &mut crate::hash::Set<crate::reactive::OwnerId>,
         retired: &mut Vec<identity::Slot>,
     ) {
         if let Some(e) = self.extra(node.user) {
@@ -1686,11 +1686,11 @@ impl LayoutTree {
     /// retained node holds is released, and counted (tests: none is).
     /// O(retained nodes), once per panicking pass.
     fn repair(&mut self) {
-        let mut by_slot: foldhash::HashMap<u32, NodeId> = foldhash::HashMap::default();
+        let mut by_slot: crate::hash::Map<u32, NodeId> = crate::hash::Map::default();
         for (&id, (u, _)) in &self.by_id {
             by_slot.insert(*u, id);
         }
-        let mut reached: foldhash::HashSet<NodeId> = foldhash::HashSet::default();
+        let mut reached: crate::hash::Set<NodeId> = crate::hash::Set::default();
         let mut root = self.root.take();
         if let Some(n) = root.as_mut() {
             self.repair_node(n, NO_SLOT, NO_SLOT, &by_slot, &mut reached);
@@ -1703,12 +1703,14 @@ impl LayoutTree {
                 self.release_layer(l);
             }
         }
-        let lost: Vec<(NodeId, u32)> = self
+        let mut lost: Vec<(NodeId, u32)> = self
             .by_id
             .iter()
             .filter(|(id, _)| !reached.contains(id))
             .map(|(id, (u, _))| (*id, *u))
             .collect();
+        // Returning ids to the free list determines which ids the next pass issues.
+        lost.sort_unstable_by_key(|&(id, _)| id);
         #[cfg(test)]
         {
             self.lost = self.lost.saturating_add(u64::try_from(lost.len()).unwrap_or(u64::MAX));
@@ -1724,7 +1726,7 @@ impl LayoutTree {
             }
         }
         if !lost.is_empty() {
-            let gone: foldhash::HashSet<u32> = lost.iter().map(|&(_, u)| u).collect();
+            let gone: crate::hash::Set<u32> = lost.iter().map(|&(_, u)| u).collect();
             self.by_path.retain(|_, u| !gone.contains(u));
             self.by_focus.retain(|_, u| !gone.contains(u));
             self.by_field.retain(|_, u| !gone.contains(u));
@@ -1738,8 +1740,8 @@ impl LayoutTree {
         node: &mut Node,
         parent: u32,
         anchor: u32,
-        by_slot: &foldhash::HashMap<u32, NodeId>,
-        reached: &mut foldhash::HashSet<NodeId>,
+        by_slot: &crate::hash::Map<u32, NodeId>,
+        reached: &mut crate::hash::Set<NodeId>,
     ) {
         let u = node.user;
         let Some(&id) = by_slot.get(&u) else { return };
@@ -1821,7 +1823,7 @@ impl LayoutTree {
         // them (a detached tree, the cold check's, leaves them to the
         // window's own).
         let written = if self.detached {
-            HashSet::new()
+            Set::default()
         } else {
             let mut w = state.scroll.take_written();
             w.extend(state.scroll_generation.take_written());

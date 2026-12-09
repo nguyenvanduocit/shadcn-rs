@@ -9,7 +9,7 @@
 //! keep 1/16 of a curve pixel and offsets are not biased) and in holding a
 //! list of every curve, for the full-scan variant.
 
-use std::collections::HashMap;
+use crate::hash::Map;
 
 use super::arena::{Arena, Range};
 use crate::text::GlyphKey;
@@ -58,7 +58,7 @@ pub(crate) struct Blob {
 
 pub(crate) struct Slugs {
     pub(crate) blobs: Arena,
-    cache: HashMap<SlugKey, Option<Blob>>,
+    cache: Map<SlugKey, Option<Blob>>,
     frame: u64,
     /// Blobs encoded since made, for tests and devtools.
     pub(crate) encoded: u64,
@@ -68,7 +68,7 @@ impl Slugs {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         Self {
             blobs: Arena::new(device, "gui slug blobs", 16, 1 << 14),
-            cache: HashMap::new(),
+            cache: Map::default(),
             frame: 0,
             encoded: 0,
         }
