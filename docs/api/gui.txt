@@ -11429,6 +11429,8 @@ pub fn gui::element::Common::clone(&self) -> gui::element::Common
 pub fn gui::element::Common::default() -> gui::element::Common
 pub fn gui::element::Deferred::anchor_part(self, gui::element::ElementKey) -> Self
 pub fn gui::element::Deferred::anchor_part(self, gui::element::ElementKey) -> Self
+pub fn gui::element::Deferred::anchor_span(self, gui::access::NodeRef, gui::element::ElementKey) -> Self
+pub fn gui::element::Deferred::anchor_span(self, gui::access::NodeRef, gui::element::ElementKey) -> Self
 pub fn gui::element::Deferred::clone(&self) -> gui::element::Deferred
 pub fn gui::element::Deferred::clone(&self) -> gui::element::Deferred
 pub fn gui::element::Deferred::into_element(self) -> gui::element::Element
@@ -18529,6 +18531,7 @@ pub gui::layout::Visits::rebuilt: u64
 pub gui::layout::Visits::repainted: u64
 pub gui::layout::Visits::resolved: u64
 pub gui::layout::Visits::row_role_checks: u64
+pub gui::layout::Visits::span_anchor_visits: u64
 pub gui::layout::Visits::walked: u64
 pub gui::layout::engine::Align::Center
 pub gui::layout::engine::Align::End

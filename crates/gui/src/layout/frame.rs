@@ -872,6 +872,8 @@ gui_api! {
         /// The live invoker whose subtree its Tab stops follow
         /// ([`crate::Deferred::tab_after`]).
         pub tab_after: Option<crate::NodeRef>,
+        /// The resolved span invoker when there is no explicit Tab target.
+        pub(crate) tab_span: Option<NodeId>,
     }
 }
 

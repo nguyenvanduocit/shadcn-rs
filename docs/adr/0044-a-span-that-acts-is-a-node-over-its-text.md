@@ -57,6 +57,25 @@ free.
    a span (`color(move || if hot.get() …)`) repaints the paragraph and does not lay it out. Fragments are a
    layout output of the paragraph, so a re-wrap moves the span node's box in the same pass.
 
+### Component layers on spans of a bound paragraph (D279, 2026-12-09)
+
+A bound paragraph's spans are made in its layout binding, after structure ran, so a component in a span's
+`child` layer there has no owner (issue 665). Such a component is not mounted from the binding. It is declared
+in structure, outside `text_spans`, by a box that contains the paragraph, usually as a row of a control node keyed
+like the spans, and anchored with `Deferred::anchor_span(text: NodeRef, span: ElementKey)`:
+- **Owner.** The control node that declares it owns setup, keyed identity, disposal, panic, re-entry, leaving and
+  the cold rebuild (ADR-0026, ADR-0041). The text binding never mounts. A re-bound paragraph does no setups.
+- **Anchor.** The union box (§2) of the span node keyed `span` among the span nodes of the paragraph carrying
+  `text`, resolved when the layer is laid out. The paragraph must be the declarer or in-flow below it.
+- **No anchor, no layer.** When the paragraph, the key or the span's fragments are missing, the layer is hidden
+  (no paint, hit, Tab stop or accessibility node; placement `None`). It is never placed against anything else.
+- **Focus.** With no `tab_after`, its Tab stops follow the span node.
+- A component inside a bound span layer stays a fault that keeps the last good paragraph, and its message names
+  `anchor_span`. Element-only span layers in bound paragraphs, and component span layers in static paragraphs, are
+  unchanged.
+
+Peers, alternatives and tests: [design-2026-12-09-gui-span-layer](../m10/design-2026-12-09-gui-span-layer.md).
+
 ## Peers
 
 - **Compose `TextLinkScope`**

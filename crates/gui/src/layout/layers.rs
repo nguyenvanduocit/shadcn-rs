@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::rc::Rc;
 
 use taffy::AvailableSpace;
@@ -574,12 +575,168 @@ pub(super) fn frame_bounds_by_ref(frame: &Frame, owner: usize, target: crate::No
     (frame.node(owner)?.layer_root == n.layer_root && frame.is_below(i, owner)).then(|| frame.window_rect(i, n.bounds))
 }
 
-/// The box of the node keyed `key` at or below node `anchor` of `frame`,
-/// through layers, once placed.
-pub(super) fn frame_bounds_by_key(frame: &Frame, anchor: Option<usize>, key: ElementKey) -> Option<Bounds> {
-    let anchor = anchor?;
-    frame
-        .entries_from(anchor)
-        .find(|(i, n)| n.seg.element_key() == Some(key) && frame.is_below(*i, anchor))
-        .map(|(i, n)| frame.window_rect(i, n.bounds))
+impl LayoutTree {
+    /// Walk the declarer's subtree, then its earlier owned layers in paint
+    /// order. A held root only counts once the current pass has published it.
+    pub(super) fn frame_bounds_by_key(
+        &self,
+        frame: &Frame,
+        anchor: Option<usize>,
+        earlier: usize,
+        key: ElementKey,
+    ) -> Option<Bounds> {
+        let mut root = anchor?;
+        let mut owned = BinaryHeap::new();
+        loop {
+            for (at, node) in frame.subtree(root) {
+                if node.seg.element_key() == Some(key) {
+                    return Some(frame.window_rect(at, node.bounds));
+                }
+                if earlier == 0 {
+                    continue;
+                }
+                let Some(extra) = self.by_id.get(&node.id).and_then(|(slot, _)| self.extra(*slot)) else {
+                    continue;
+                };
+                for held in &extra.layers {
+                    let Some(child) = held.node.as_ref().and_then(|node| self.placed_at(frame, node.user)) else {
+                        continue;
+                    };
+                    if let Some(order) = frame.layer_of(child)
+                        && order <= earlier
+                        && order
+                            .checked_sub(1)
+                            .and_then(|i| frame.layers.get(i))
+                            .is_some_and(|layer| layer.root == child && layer.owner == Some(at))
+                    {
+                        owned.push(Reverse((order, child)));
+                    }
+                }
+            }
+            let Reverse((_, next)) = owned.pop()?;
+            root = next;
+        }
+    }
+}
+
+pub(super) fn frame_span_anchor(
+    frame: &Frame,
+    owner: Option<usize>,
+    text: crate::NodeRef,
+    key: ElementKey,
+    visits: &mut u64,
+) -> Option<(NodeId, Bounds)> {
+    *visits = visits.saturating_add(1);
+    let owner = owner?;
+    let paragraph = frame.ref_index(text)?;
+    let node = frame.node(paragraph)?;
+    if !node.acting_text
+        || node.look.invisible
+        || node.layer_root != frame.node(owner)?.layer_root
+        || !frame.is_below(paragraph, owner)
+    {
+        return None;
+    }
+    let (at, span) = frame.children(paragraph).find(|(_, child)| {
+        *visits = visits.saturating_add(1);
+        child.seg == PathSeg::SpanKey(key) && child.span.is_some()
+    })?;
+    (!span.span.as_ref()?.fragments.is_empty()).then(|| (span.id, frame.window_rect(at, span.bounds)))
+}
+
+#[cfg(test)]
+#[test]
+fn gui_span_layer_part_miss_stops_at_declarer_subtree() {
+    use crate::styled::Styled;
+    use crate::{IntoElement, Motion, deferred, div};
+
+    let owner = crate::NodeRef::new();
+    let root = div()
+        .child(deferred(
+            Positioning::At { x: 70.0, y: 50.0 },
+            div().size(12.0).key(127),
+        ))
+        .child(
+            div()
+                .node_ref(owner)
+                .child(div().key(1))
+                .child(deferred(Positioning::At { x: 90.0, y: 60.0 }, div().size(12.0).key(2))),
+        )
+        .children((2..128).map(|key| div().key(key)))
+        .into_element();
+    let mut tree = super::LayoutTree::new();
+    tree.layout(
+        &root,
+        320.0,
+        260.0,
+        &crate::layout::UiState::default(),
+        &mut Motion::default(),
+        &mut crate::text::TextSystem::new(),
+    );
+    let frame = tree.frame();
+    let at = frame.ref_index(owner).expect("declarer laid out");
+    let start = super::frame::walk_visits();
+    let earlier = frame.layers.len();
+    assert_eq!(earlier, 2);
+    assert_eq!(tree.frame_bounds_by_key(frame, Some(at), earlier, 127), None);
+    assert_eq!(super::frame::walk_visits() - start, 3);
+}
+
+#[cfg(test)]
+#[test]
+fn gui_span_layer_search_stays_in_its_paragraph_without_allocating() {
+    use crate::{IntoElement, Motion, Side, SideAlign, Signal, deferred, div, span, text_spans};
+    let paragraph = crate::NodeRef::new();
+    let revision = Signal::new(false);
+    let root = div()
+        .child(
+            text_spans(move || {
+                let first = if revision.get() { "First extended " } else { "First " };
+                vec![
+                    span(first).key(1).on_click(|_| {}),
+                    span("Second").key(2).on_click(|_| {}),
+                ]
+            })
+            .node_ref(paragraph),
+        )
+        .children((3..200).map(|key| crate::text("").span(span("decoy").key(key).on_click(|_| {}))))
+        .child(
+            deferred(
+                Positioning::Anchored {
+                    side: Side::Bottom,
+                    align: SideAlign::Start,
+                    offset: 0.0,
+                    match_width: false,
+                    fit_height: false,
+                },
+                div(),
+            )
+            .anchor_span(paragraph, 2),
+        )
+        .into_element();
+    let mut tree = super::LayoutTree::new();
+    let state = crate::layout::UiState::default();
+    let mut motion = Motion::default();
+    let mut text = crate::text::TextSystem::new();
+    let frame = tree.layout(&root, 320.0, 260.0, &state, &mut motion, &mut text);
+    let owner = frame.first_root();
+    let start = super::frame::walk_visits();
+    let mut visits = 0;
+    let ((), allocations) = crate::heap::allocations(|| {
+        for _ in 0..1_000 {
+            let found = frame_span_anchor(std::hint::black_box(frame), owner, paragraph, 2, &mut visits);
+            assert!(found.is_some());
+        }
+    });
+    assert_eq!(allocations, 0);
+    assert_eq!(visits, 3_000);
+    assert_eq!(super::frame::walk_visits() - start, 2_000);
+    let layer = frame.layers[0];
+    let id = frame.node(layer.root).expect("layer root").id;
+    for step in 1..=1_000 {
+        revision.set(step % 2 == 1);
+        let frame = tree.layout(&root, 320.0, 260.0, &state, &mut motion, &mut text);
+        assert_eq!(frame.node(frame.layers[0].root).expect("retained layer").id, id);
+        assert_eq!(frame.layers[0].anchor == layer.anchor, step % 2 == 0);
+    }
 }

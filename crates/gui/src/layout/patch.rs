@@ -429,11 +429,7 @@ impl LayoutTree {
         }
         if r.hidden && !offstage {
             // Hidden now: it and what it holds leave the frame, retained.
-            let mut nominees = std::mem::take(&mut self.exit_nominees);
-            let mut retired = std::mem::take(&mut self.retired_frame);
-            self.leave_frame(node, pass.motion, false, &mut nominees, &mut retired);
-            self.retired_frame = retired;
-            self.exit_nominees = nominees;
+            self.withdraw_subtree(node, pass.motion);
         }
         let objects = self.lay_objects(node, el);
         self.sum_below(node);
@@ -684,21 +680,11 @@ impl LayoutTree {
                 if held.placement == Positioning::InFlow {
                     continue;
                 }
-                let Some(n) = held.node.as_mut() else {
-                    if !self.detached && held.unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&d.child)) {
-                        held.unbuilt = Some(d.child.clone());
-                        self.nominate_unbuilt_exits(&d.child);
-                    }
-                    continue;
-                };
-                let extra = self.extra(n.user);
-                let layer = extra.map_or(0, |e| e.layer);
-                let inherit = extra.and_then(|e| e.inherit.clone()).unwrap_or_else(|| Inherit {
-                    invisible: true,
-                    ..mine.clone()
-                });
+                self.clear_span_placement(d);
                 let memo = held.memo.take();
-                if self.patch(pass, n, &d.child, &inherit, layer, false, true) == Some(engine::Change::None) {
+                if self.patch_unplaced_layer(pass, held.node.as_mut(), &mut held.unbuilt, d, mine)
+                    == Some(engine::Change::None)
+                {
                     held.memo = memo;
                 }
             }
@@ -706,10 +692,82 @@ impl LayoutTree {
         if let Some(owner) = self.extra_mut(declarer) {
             owner.layers = layers;
         } else {
-            self.release_all(layers.into_iter().filter_map(|held| held.node));
+            for layer in layers {
+                self.release_layer(layer);
+            }
         }
         if let Err(failed) = ran {
             failed.go_on();
+        }
+    }
+
+    pub(super) fn patch_unplaced_layer(
+        &mut self,
+        pass: &mut Pass<'_>,
+        slot: Option<&mut Node>,
+        unbuilt: &mut Option<Element>,
+        deferred: &crate::Deferred,
+        mine: &Inherit,
+    ) -> Option<engine::Change> {
+        let Some(node) = slot else {
+            if !self.detached && unbuilt.as_ref().is_none_or(|was| !was.ptr_eq(&deferred.child)) {
+                *unbuilt = Some(deferred.child.clone());
+                self.nominate_unbuilt_exits(&deferred.child);
+            }
+            return None;
+        };
+        let extra = self.extra(node.user);
+        let layer = extra.map_or(0, |e| e.layer);
+        let inherit = extra.and_then(|e| e.inherit.clone()).unwrap_or_else(|| Inherit {
+            invisible: true,
+            ..mine.clone()
+        });
+        self.patch(pass, node, &deferred.child, &inherit, layer, false, true)
+    }
+
+    pub(super) fn clear_span_placement(&self, deferred: &crate::Deferred) {
+        if matches!(deferred.anchor, crate::element::LayerAnchor::Span { .. }) {
+            self.clear_layer_placement(deferred.placed);
+        }
+    }
+
+    pub(super) fn clear_layer_placement(&self, report: Option<crate::Signal<Option<crate::placement::Placement>>>) {
+        if !self.detached
+            && let Some(report) = report.filter(crate::Signal::is_alive)
+        {
+            crate::reactive::untracked(|| report.set(None));
+        }
+    }
+
+    pub(super) fn withdraw_subtree(&mut self, node: &Node, motion: &mut crate::Motion) {
+        if !self.detached {
+            // A retained descendant may not be patched during this hide.
+            // Its layer won't reach the placement loop to clear its report.
+            self.clear_span_placements_below(node);
+        }
+        let mut nominees = std::mem::take(&mut self.exit_nominees);
+        let mut retired = std::mem::take(&mut self.retired_frame);
+        self.leave_frame(node, motion, false, &mut nominees, &mut retired);
+        self.retired_frame = retired;
+        self.exit_nominees = nominees;
+    }
+
+    fn clear_span_placements_below(&self, node: &Node) {
+        if let Some(extra) = self.extra(node.user)
+            && !extra.layers.is_empty()
+        {
+            let kids = extra.paragraph_children.as_deref().or_else(|| extra.element.kids());
+            for child in kids.into_iter().flatten() {
+                if let Element::Deferred(deferred) = child {
+                    self.clear_span_placement(deferred);
+                }
+            }
+            for held in extra.layers.iter().filter_map(|held| held.node.as_ref()) {
+                self.clear_span_placements_below(held);
+            }
+        }
+        for child in &node.children {
+            self.clear_span_placements_below(child);
         }
     }
 
@@ -742,9 +800,9 @@ impl LayoutTree {
         for (i, kid) in kids.iter().enumerate() {
             let Element::Deferred(d) = kid else { continue };
             let seg = kid.seg(i);
-            aligned &= held
-                .get(k)
-                .is_some_and(|h| h.seg == seg && h.node.as_ref().is_none_or(|n| self.fits(n, &d.child, seg)));
+            aligned &= held.get(k).is_some_and(|h| {
+                h.seg == seg && h.report == d.placed && h.node.as_ref().is_none_or(|n| self.fits(n, &d.child, seg))
+            });
             k = k.saturating_add(1);
         }
         if aligned && held.len() == k {
@@ -765,7 +823,7 @@ impl LayoutTree {
             let at = held
                 .iter()
                 .position(|h| h.seg == seg && h.node.as_ref().is_none_or(|n| self.fits(n, &d.child, seg)));
-            let layer = match at {
+            let mut layer = match at {
                 Some(at) => held.remove(at),
                 None => {
                     // The fault: an in-flow or offstage child at the
@@ -783,26 +841,37 @@ impl LayoutTree {
                     HeldLayer {
                         seg,
                         placement: d.positioning,
+                        report: d.placed,
                         binding: None,
                         binding_root: None,
                         inline_child: None,
                         node,
                         unbuilt: None,
                         memo: None,
+                        span_anchor: None,
                         path: None,
                         opened: 0,
                     }
                 }
             };
+            self.update_layer_report(&mut layer, d.placed);
             now.push(layer);
         }
         for h in held {
-            if let Some(n) = h.node {
-                self.release(n);
-            }
+            self.release_layer(h);
         }
         if let Some(ex) = self.extra_mut(declarer) {
             ex.layers = now;
+        }
+    }
+
+    fn update_layer_report(
+        &self,
+        layer: &mut HeldLayer,
+        report: Option<crate::Signal<Option<crate::placement::Placement>>>,
+    ) {
+        if layer.report != report {
+            self.clear_layer_placement(std::mem::replace(&mut layer.report, report));
         }
     }
 

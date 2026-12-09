@@ -1042,7 +1042,393 @@ fn deferred_siblings_after_each_keep_their_static_places() {
 /// judging every layout.
 #[test]
 fn seeded_structural_edits_keep_every_declared_nodes_id() {
-    crate::testing::run_seeded(24, &[], |seed| generate(seed, 40));
+    crate::testing::run_seeded(24, &[], |seed| {
+        generate(seed, 40);
+        generate_span_layers(seed).expect("span layers settle");
+    });
+}
+
+struct SpanLayerModel {
+    spans: Vec<u64>,
+    layers: Vec<(usize, u64)>,
+    width: u16,
+    clamp: u16,
+    hidden: bool,
+    part_x: Option<u16>,
+}
+
+impl SpanLayerModel {
+    fn edit(&mut self, rng: &mut Rng) {
+        let key = rng.below(8);
+        let layer = usize::try_from(rng.below(3)).expect("layer index");
+        match rng.below(9) {
+            0 => self.spans.insert(0, key),
+            1 => self.spans.retain(|&span| span != key),
+            2 if !self.spans.is_empty() => self.spans.rotate_left(1),
+            3 if let Some(span) = self.spans.first_mut() => *span = key,
+            4 => {
+                if let Some(at) = self.layers.iter().position(|&(id, _)| id == layer) {
+                    self.layers.remove(at);
+                } else {
+                    self.layers.push((layer, key));
+                }
+            }
+            5 if let Some((_, target)) = self.layers.iter_mut().find(|(id, _)| *id == layer) => *target = key,
+            6 => self.clamp = if self.clamp == 1 { 30 } else { 1 },
+            7 => self.part_x = self.part_x.is_none().then_some(200),
+            8 if self.part_x.is_some() => {
+                self.part_x = Some(190 + u16::try_from(rng.below(30)).expect("small offset"));
+            }
+            _ => self.width = if self.width == 115 { 175 } else { 115 },
+        }
+    }
+}
+
+fn citation(key: u64) -> String {
+    format!("Citation {key}: several linked words")
+}
+
+fn generated_part_layers(
+    x: Signal<Option<u16>>,
+    owner: crate::NodeRef,
+    placed: Signal<Option<crate::placement::Placement>>,
+) -> impl IntoElement {
+    crate::component::dynamic_view(
+        move || x.get().is_some(),
+        move |&present| {
+            let mut declarer = div().size(16.0).node_ref(owner);
+            if present {
+                declarer = declarer.child(crate::deferred_at(
+                    move || Positioning::At {
+                        x: f32::from(x.get().unwrap_or(200)),
+                        y: 12.0,
+                    },
+                    div().size(8.0).key(501),
+                ));
+            }
+            declarer.child(
+                deferred(
+                    Positioning::Anchored {
+                        side: crate::Side::Bottom,
+                        align: crate::SideAlign::Start,
+                        offset: 0.0,
+                        match_width: false,
+                        fit_height: false,
+                    },
+                    div().size(8.0),
+                )
+                .anchor_part(501)
+                .placement(placed),
+            )
+        },
+    )
+}
+
+/// Use AccessKit's character positions in the paragraph's text runs. The
+/// model supplies the byte range and this reads no span node or placement.
+fn run_union(runs: &[crate::text::TextRun], bytes: std::ops::Range<usize>) -> Option<crate::Bounds> {
+    runs.iter()
+        .filter(|run| !run.hidden && run.range.start < bytes.end && bytes.start < run.range.end)
+        .flat_map(|run| {
+            let start = run.character_at(bytes.start);
+            let end = run.character_at(bytes.end.saturating_sub(1)).saturating_add(1);
+            run.positions
+                .iter()
+                .zip(&run.widths)
+                .take(end)
+                .skip(start)
+                .filter_map(move |(&x, &width)| {
+                    let x = if run.rtl {
+                        run.bounds.right() - x - width
+                    } else {
+                        run.bounds.x + x
+                    };
+                    (width > 0.0).then_some(crate::Bounds { x, width, ..run.bounds })
+                })
+        })
+        .reduce(|a, b| a.union(&b))
+}
+
+fn generate_span_layers(seed: u64) -> Result<(), crate::ScenarioError> {
+    use crate::layout::Content;
+    use crate::{NodeRef, Role, Scenario, Side, SideAlign, component, span, text_spans};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut rng = Rng::new(seed ^ 0x4c41_5945_5253);
+    let mut model = SpanLayerModel {
+        spans: vec![1, 2, 3],
+        layers: vec![(0, 2)],
+        width: 175,
+        clamp: 30,
+        hidden: false,
+        part_x: Some(200),
+    };
+    let spans = Signal::new(model.spans.clone());
+    let declarations = Signal::new(model.layers.clone());
+    let width = Signal::new(model.width);
+    let clamp = Signal::new(model.clamp);
+    let hidden = Signal::new(model.hidden);
+    let part_x = Signal::new(model.part_x);
+    let part_owner = NodeRef::new();
+    let part_report = Signal::new(None);
+    let paragraph = NodeRef::new();
+    let refs = [NodeRef::new(), NodeRef::new(), NodeRef::new()];
+    let placements = std::array::from_fn::<_, 3, _>(|_| Signal::new(None));
+    let setups = Rc::new(Cell::new([0_usize; 3]));
+    let count = setups.clone();
+    let panic_once = Rc::new(Cell::new(false));
+    let armed = panic_once.clone();
+    let mut sc = Scenario::measuring(
+        move || {
+            let count = count.clone();
+            let armed = armed.clone();
+            let span_owner = div()
+                .display(move || shown(hidden.get()))
+                .child(
+                    text_spans(move || {
+                        spans.with(|keys| {
+                            keys.iter()
+                                .flat_map(|&key| {
+                                    [
+                                        span(citation(key)).acts(|a| a.key(key).focusable().on_click(|_| {})),
+                                        span(" "),
+                                    ]
+                                })
+                                .collect()
+                        })
+                    })
+                    .node_ref(paragraph)
+                    .width(move || f32::from(width.get()))
+                    .line_clamp(move || clamp.get()),
+                )
+                .child(each(
+                    move || declarations.get(),
+                    |row| *row,
+                    move |row| {
+                        let (layer, key) = row.key();
+                        let count = count.clone();
+                        let armed = armed.clone();
+                        let target = refs[layer];
+                        deferred(
+                            Positioning::Anchored {
+                                side: Side::Bottom,
+                                align: SideAlign::Start,
+                                offset: 0.0,
+                                match_width: false,
+                                fit_height: false,
+                            },
+                            component(move || {
+                                assert!(layer != 1 || !armed.replace(false), "generated layer setup");
+                                let mut counts = count.get();
+                                counts[layer] += 1;
+                                count.set(counts);
+                                div()
+                                    .node_ref(target)
+                                    .size(12.0)
+                                    .focusable()
+                                    .role(Role::Button)
+                                    .aria_label(format!("Evidence {layer}"))
+                            }),
+                        )
+                        .anchor_span(paragraph, key)
+                        .placement(placements[layer])
+                    },
+                ));
+            div()
+                .child(deferred(Positioning::At { x: 230.0, y: 6.0 }, div().size(8.0).key(501)))
+                .child(span_owner)
+                .child(generated_part_layers(part_x, part_owner, part_report))
+        },
+        250,
+        360,
+        1.0,
+    )?;
+    let mut text = TextSystem::new();
+    let mut ids = HashMap::new();
+    let mut previous_hit = [None; 3];
+    let mut previous = Vec::new();
+    let mut expected_setups = [0_usize; 3];
+    for step in 0..27 {
+        match step {
+            0 => {}
+            1 => model.spans.insert(0, 4),
+            2 => model.width = 115,
+            3 => model.spans.retain(|&key| key != 2),
+            4 => model.spans.push(2),
+            5 => model.clamp = 1,
+            6 => model.clamp = 30,
+            7 => {
+                panic_once.set(true);
+                sc.act("introduce a failing layer", || declarations.set(vec![(0, 2), (1, 2)]));
+                let failed = std::panic::catch_unwind(AssertUnwindSafe(|| sc.frame("layer setup panics")));
+                assert!(failed.is_err());
+                assert!(!panic_once.get());
+                assert_eq!(setups.get(), expected_setups);
+                model.layers.push((1, 3));
+            }
+            8 => {
+                model.hidden = true;
+                model.layers.clear();
+                model.part_x = None;
+            }
+            9 => {
+                model.hidden = false;
+                model.layers.push((0, 2));
+                model.part_x = Some(205);
+            }
+            _ => model.edit(&mut rng),
+        }
+        for &(layer, _) in model.layers.iter().filter(|&row| !previous.contains(row)) {
+            expected_setups[layer] += 1;
+        }
+        previous.clone_from(&model.layers);
+        ids.retain(|row, _| model.layers.contains(row));
+        sc.act("span and layer declarations", || {
+            spans.set(model.spans.clone());
+            declarations.set(model.layers.clone());
+            width.set(model.width);
+            clamp.set(model.clamp);
+            hidden.set(model.hidden);
+            part_x.set(model.part_x);
+        });
+        sc.settle()?;
+        let idle = sc.frame("unchanged generated layers")?;
+        assert_eq!(
+            idle.visits.span_anchor_visits, 0,
+            "seed {seed}, step {step}: steady anchor visits"
+        );
+        assert_eq!(setups.get(), expected_setups, "seed {seed}, step {step}: setups");
+        let reported = sc.read(|| placements.map(|placement| placement.get()));
+        let part_anchor = sc.read(|| part_report.get()).expect("generated part layer").anchor;
+        let frame = sc.last();
+        let owner = frame.ref_index(part_owner).expect("part declarer");
+        let own_box = frame.window_rect(owner, frame.node(owner).expect("part owner node").bounds);
+        let expected_part = model.part_x.map_or(own_box, |x| crate::Bounds {
+            x: f32::from(x),
+            y: 12.0,
+            width: 8.0,
+            height: 8.0,
+        });
+        assert_eq!(part_anchor, expected_part, "seed {seed}, step {step}: owned part");
+        let tab = crate::focus::tab_order(frame, &crate::layer::Stack::of(frame));
+        let presented = sc.presented();
+        for (layer, previous) in previous_hit.iter_mut().enumerate() {
+            if !model.layers.iter().any(|&(i, _)| i == layer) {
+                assert!(
+                    reported[layer].is_none(),
+                    "seed {seed}, step {step}: stale report after close"
+                );
+            }
+            if frame.ref_index(refs[layer]).is_none()
+                && let Some((id, (x, y))) = previous.take()
+            {
+                assert_ne!(
+                    crate::clip::hit_in(&presented, (x, y), |_| true).map(|hit| hit.key),
+                    Some(id)
+                );
+            }
+        }
+        if model.hidden {
+            assert!(frame.ref_index(paragraph).is_none() && tab.is_empty());
+            assert!(reported.iter().all(Option::is_none));
+            continue;
+        }
+        let at = frame.ref_index(paragraph).expect("laid out paragraph");
+        let node = frame.node(at).expect("paragraph");
+        let Content::Text {
+            content,
+            text: style,
+            runs,
+            boxes,
+        } = &node.content
+        else {
+            panic!("expected paragraph content");
+        };
+        let area = frame.window_rect(at, node.content_box);
+        let para = crate::text::Paragraph { content, runs, boxes };
+        let runs = text.paragraph_runs(para, style, crate::layout::text_width(style, &node.content_box));
+        let access = crate::access::tree(frame, None, 1.0, "generated layers", &mut text);
+        for &(layer, key) in &model.layers {
+            let label = format!("Evidence {layer}");
+            let accessible = access.nodes.iter().any(|(_, n)| n.label() == Some(label.as_str()));
+            let target = frame.ref_index(refs[layer]);
+            let needle = citation(key);
+            let expected = content
+                .find(&needle)
+                .and_then(|start| run_union(&runs, start..start + needle.len()))
+                .map(|bounds| bounds.translated(area.x, area.y));
+            match expected {
+                Some(expected) => {
+                    let target = target.unwrap_or_else(|| panic!("seed {seed}, step {step}: missing layer {layer}"));
+                    let id = frame.node(target).expect("layer root").id;
+                    assert_eq!(*ids.entry((layer, key)).or_insert(id), id);
+                    assert!(accessible);
+                    let published = frame.layers.iter().find(|l| l.root == target).expect("published layer");
+                    let box_at = |at| frame.node(at).map(|n| frame.window_rect(at, n.bounds));
+                    let area = box_at(target).expect("card box");
+                    let point = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+                    let key_at = |at| frame.node(at).map(|n| crate::compositor::NodeKey::of(n.id));
+                    let front = frame
+                        .layers
+                        .iter()
+                        .rev()
+                        .find(|l| box_at(l.root).is_some_and(|b| b.contains(point.0, point.1)))
+                        .and_then(|l| key_at(l.root));
+                    assert_eq!(
+                        crate::clip::hit_in(&presented, point, |_| true).map(|hit| hit.key),
+                        front
+                    );
+                    previous_hit[layer] = key_at(target).map(|id| (id, point));
+                    let observed = [
+                        published.anchor.expect("anchor"),
+                        reported[layer].expect("placement").anchor,
+                    ];
+                    for actual in observed {
+                        assert!(
+                            (expected.x - actual.x).abs() <= 1.0
+                                && (expected.right() - actual.right()).abs() <= 1.0
+                                && (expected.y - actual.y).abs() <= 1.0
+                                && (expected.bottom() - actual.bottom()).abs() <= 1.0,
+                            "seed {seed}, step {step}, span {key}: expected {expected:?}, got {actual:?}",
+                        );
+                    }
+                }
+                None => {
+                    assert!(
+                        target.is_none() && !accessible && reported[layer].is_none(),
+                        "seed {seed}, step {step}, span {key}: missing anchor still exposes a layer"
+                    );
+                }
+            }
+        }
+        let mut expected_tab = Vec::new();
+        let mut keys = Vec::new();
+        for (at, span) in frame
+            .children(at)
+            .filter(|(at, n)| n.span.is_some() && frame.shown(*at))
+        {
+            expected_tab.push(at);
+            let crate::geometry::PathSeg::SpanKey(key) = span.seg else {
+                continue;
+            };
+            if keys.contains(&key) {
+                continue;
+            }
+            keys.push(key);
+            for layer in &frame.layers {
+                if model
+                    .layers
+                    .iter()
+                    .any(|&(i, target)| target == key && frame.ref_index(refs[i]) == Some(layer.root))
+                {
+                    expected_tab.push(layer.root);
+                }
+            }
+        }
+        assert_eq!(tab, expected_tab, "seed {seed}, step {step}: span Tab order");
+    }
+    Ok(())
 }
 
 /// The 24 seeds of [`seeded_structural_edits_keep_every_declared_nodes_id`]

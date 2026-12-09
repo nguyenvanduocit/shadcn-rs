@@ -1446,7 +1446,9 @@ impl BoundText {
             .map(|(index, span)| {
                 let spec = span.append(&mut content, owner, index);
                 if let Some(name) = spec.node.as_ref().and_then(unexpanded_component) {
-                    crate::engine::go_on(Box::new(format!("gui: component in a bound span layer: {name}")));
+                    crate::engine::go_on(Box::new(format!(
+                        "gui: component in a bound span layer: {name}; declare it outside text_spans with Deferred::anchor_span (D279)"
+                    )));
                 }
                 spec
             })
@@ -1751,11 +1753,19 @@ pub enum Positioning {
 
 #[derive(Clone)]
 pub(crate) enum TabTarget {
+    Default,
     Fixed(Option<crate::NodeRef>),
     Bound {
         owner: Option<crate::reactive::OwnerId>,
         read: Rc<dyn Fn() -> Option<crate::NodeRef>>,
     },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum LayerAnchor {
+    Declarer,
+    Part(ElementKey),
+    Span { text: crate::NodeRef, key: ElementKey },
 }
 
 /// A subtree that can occupy its declared slot or paint on a separate layer.
@@ -1768,20 +1778,33 @@ pub struct Deferred {
     pub(crate) child: Element,
     /// Where layout reports how the layer was placed.
     pub(crate) placed: Option<crate::reactive::Signal<Option<crate::placement::Placement>>>,
-    /// The keyed node inside the declaring node it is placed against.
-    pub(crate) anchor_part: Option<ElementKey>,
+    pub(crate) anchor: LayerAnchor,
     /// The invoker whose subtree the layer follows in sequential focus order.
     pub(crate) tab_after: TabTarget,
 }
 
 impl Deferred {
-    /// Place it against the node keyed `part` inside the node that declares
-    /// it (reka's `PopoverAnchor`), not against that node; while no such
-    /// node is laid out, against the declaring node.
+    /// Place it against the first already laid-out node keyed `part` in
+    /// paint order. The search covers the declarer's in-flow subtree and
+    /// earlier layers owned by that subtree, including nested layers. If
+    /// none matches, place it against the declarer.
     #[must_use]
     pub fn anchor_part(self, part: ElementKey) -> Self {
         Self {
-            anchor_part: Some(part),
+            anchor: LayerAnchor::Part(part),
+            ..self
+        }
+    }
+
+    /// Place the layer against the union of the keyed span's line boxes in
+    /// the paragraph named by `text`. The paragraph must be in the declaring
+    /// node's in-flow subtree. An absent span hides the layer while its content
+    /// stays mounted. Its Tab stops follow the span unless overridden with
+    /// [`Self::tab_after`].
+    #[must_use]
+    pub fn anchor_span(self, text: crate::NodeRef, span: ElementKey) -> Self {
+        Self {
+            anchor: LayerAnchor::Span { text, key: span },
             ..self
         }
     }
@@ -3464,8 +3487,8 @@ pub fn deferred(positioning: Positioning, child: impl IntoElement) -> Deferred {
         positioning,
         bound: None,
         placed: None,
-        anchor_part: None,
-        tab_after: TabTarget::Fixed(None),
+        anchor: LayerAnchor::Declarer,
+        tab_after: TabTarget::Default,
         child: child.into_element(),
     }
 }

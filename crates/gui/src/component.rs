@@ -2315,7 +2315,7 @@ fn resolve_element(
                     positioning: r.positioning,
                     bound: r.bound.clone(),
                     placed: r.placed,
-                    anchor_part: r.anchor_part,
+                    anchor: r.anchor,
                     tab_after: r.tab_after.clone(),
                     child,
                 }))
@@ -2522,7 +2522,7 @@ fn marked(mut raw: Element, mark @ (key, place, slot): RootMark, owner: crate::r
             positioning: d.positioning,
             bound: d.bound.clone(),
             placed: d.placed,
-            anchor_part: d.anchor_part,
+            anchor: d.anchor,
             tab_after: d.tab_after.clone(),
             child: marked(d.child.clone(), mark, owner),
         }));

@@ -664,6 +664,7 @@ struct LayerTodo {
 struct HeldLayer {
     seg: PathSeg,
     placement: Positioning,
+    report: Option<crate::Signal<Option<crate::placement::Placement>>>,
     binding: Option<Box<binding::PositionBinding>>,
     binding_root: Option<NodeId>,
     inline_child: Option<(Element, Element)>,
@@ -673,6 +674,8 @@ struct HeldLayer {
     /// The unbuilt content last inspected for offstage exit roots.
     unbuilt: Option<Element>,
     memo: Option<LayerMemo>,
+    /// The span lookup can be reused even when the layer is unplaced.
+    span_anchor: Option<SpanAnchorMemo>,
     /// Where its root goes, as the last pass declared it (its declarer's
     /// path and its segment): handed on again while those stay, so a pass
     /// that declares it allocates no path (issue 188).
@@ -726,6 +729,8 @@ pub struct Visits {
     pub rebuilt: u64,
     /// Virtual rows whose resolved semantic item roles were checked.
     pub row_role_checks: u64,
+    /// Paragraph lookups and child visits made while resolving span anchors.
+    pub span_anchor_visits: u64,
     #[cfg(test)]
     pub(crate) interest_moves: u64,
     #[cfg(test)]
@@ -751,6 +756,7 @@ impl Visits {
         self.placed = self.placed.saturating_add(o.placed);
         self.rebuilt = self.rebuilt.saturating_add(o.rebuilt);
         self.row_role_checks = self.row_role_checks.saturating_add(o.row_role_checks);
+        self.span_anchor_visits = self.span_anchor_visits.saturating_add(o.span_anchor_visits);
         #[cfg(test)]
         {
             self.interest_moves = self.interest_moves.saturating_add(o.interest_moves);
@@ -772,6 +778,14 @@ struct LayerMemo {
     origin: (f32, f32),
     placed: Option<crate::placement::Placement>,
     over_budget: Option<layers::OverBudget>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct SpanAnchorMemo {
+    text: crate::NodeRef,
+    key: crate::ElementKey,
+    owner: Option<NodeId>,
+    resolved: Option<(NodeId, Bounds)>,
 }
 
 /// The layout tree kept across frames (ADR-0014): the window's root and each
@@ -884,6 +898,9 @@ pub struct LayoutTree {
     /// list this pass fills, kept so it allocates nothing.
     layer_ids: Vec<NodeId>,
     layer_ids_now: Vec<NodeId>,
+    /// End of the slot journal after the last completed layer pass. Scroll
+    /// updates can write the frame before the next layout pass begins.
+    span_anchor_read: ReadAt,
     /// The layers a pass has found declared and not laid out yet, kept
     /// between passes for its memory alone (issue 188): empty outside a
     /// pass, and emptied as one starts.
@@ -1141,6 +1158,7 @@ impl LayoutTree {
             frame_invalidated: false,
             layer_ids: Vec::new(),
             layer_ids_now: Vec::new(),
+            span_anchor_read: ReadAt::default(),
             layer_todo: std::collections::VecDeque::new(),
             spare_homes: (Vec::new(), Vec::new()),
             joining: Vec::new(),
@@ -1564,11 +1582,16 @@ impl LayoutTree {
             self.release(c);
         }
         for l in layers {
-            if let Some(n) = l.node {
-                self.release(n);
-            }
+            self.release_layer(l);
         }
         self.retired_frame.extend(address);
+    }
+
+    fn release_layer(&mut self, layer: HeldLayer) {
+        self.clear_layer_placement(layer.report);
+        if let Some(node) = layer.node {
+            self.release(node);
+        }
     }
 
     /// How many ids it has freed: what holds state by id lets go of what
@@ -1677,9 +1700,7 @@ impl LayoutTree {
         let orphans: Vec<(u32, Vec<HeldLayer>)> = std::mem::take(&mut self.lent);
         for (_, layers) in orphans {
             for l in layers {
-                if let Some(n) = l.node {
-                    self.release(n);
-                }
+                self.release_layer(l);
             }
         }
         let lost: Vec<(NodeId, u32)> = self
@@ -1749,6 +1770,7 @@ impl LayoutTree {
         }
         for l in &mut layers {
             l.memo = None;
+            l.span_anchor = None;
             l.unbuilt = None;
             if let Some(n) = l.node.as_mut() {
                 self.repair_node(n, NO_SLOT, u, by_slot, reached);

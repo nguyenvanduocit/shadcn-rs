@@ -1556,7 +1556,11 @@ fn tab_order_from(
     for (k, layer) in frame.layers.iter().enumerate() {
         crate::interact::visited();
         let own = k.saturating_add(1);
-        let invoker = layer.tab_after.and_then(|name| frame.ref_index(name)).filter(|&i| {
+        let target = layer
+            .tab_after
+            .and_then(|name| frame.ref_index(name))
+            .or_else(|| layer.tab_span.and_then(|id| frame.index_of(id)));
+        let invoker = target.filter(|&i| {
             let Some(n) = frame.node(i) else { return false };
             let at = frame.layer_number(n);
             if at < stack.floor_layer || at == own {

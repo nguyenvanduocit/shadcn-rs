@@ -8,10 +8,10 @@ use crate::motion::Motion;
 use crate::style::Display;
 use crate::text::TextSystem;
 
-use super::layers::frame_bounds_by_key;
+use super::layers::frame_span_anchor;
 use super::{
-    Frame, Inherit, Layer, LayerMemo, LayerTodo, LayoutTree, Len, NO_SLOT, Pass, Stats, UiState, Visits, engine, leaf,
-    need, set_style,
+    Frame, Inherit, Layer, LayerMemo, LayerTodo, LayoutTree, Len, NO_SLOT, Pass, Since, SpanAnchorMemo, Stats, UiState,
+    Visits, engine, leaf, need, set_style,
 };
 
 /// How a pass writes a layer's part of the frame: every node pushed anew
@@ -149,6 +149,10 @@ impl LayoutTree {
     fn tab_target(&mut self, layer: &LayerTodo, root: u32) -> Option<crate::NodeRef> {
         use crate::element::TabTarget;
         let (owner, read) = match &layer.deferred.tab_after {
+            TabTarget::Default => {
+                self.extra_mut(root)?.tab_binding = None;
+                return None;
+            }
             TabTarget::Fixed(name) => {
                 self.extra_mut(root)?.tab_binding = None;
                 return *name;
@@ -336,6 +340,9 @@ impl LayoutTree {
         text: &mut TextSystem,
         frame: &mut Frame,
     ) {
+        let published = frame.slot_changes.end();
+        let same_projection = frame.scale == state.scale
+            && matches!(frame.slot_changes.since(&mut self.span_anchor_read), Since::Logged([]));
         let viewport = Bounds {
             x: 0.0,
             y: 0.0,
@@ -475,7 +482,11 @@ impl LayoutTree {
             let Some(h) = self.extra_mut(t.declarer).and_then(|e| e.layers.get_mut(t.held)) else {
                 continue;
             };
-            h.unbuilt = None;
+            let mut unbuilt = h.unbuilt.take();
+            let mut span_anchor = h.span_anchor.take();
+            if !matches!(t.deferred.anchor, crate::element::LayerAnchor::Span { .. }) {
+                span_anchor = None;
+            }
             let (mut slot, memo, opened, placement) = (h.node.take(), h.memo.take(), h.opened, h.placement);
             let opened = if opened == 0 {
                 self.carried_opened(&t, &carried).unwrap_or_else(|| {
@@ -488,12 +499,75 @@ impl LayoutTree {
             let mut awake = true;
             let laid = crate::engine::attempt(|| -> Option<LayerMemo> {
                 // The node it was declared in, as placed.
+                use crate::element::{LayerAnchor, TabTarget};
                 let owner = self.placed_at(frame, t.declarer);
-                let anchor = t
-                    .deferred
-                    .anchor_part
-                    .and_then(|k| frame_bounds_by_key(frame, owner, k))
-                    .or_else(|| self.bounds_at(frame, t.declarer));
+                let mut span = None;
+                let anchor = match t.deferred.anchor {
+                    LayerAnchor::Declarer => self.bounds_at(frame, t.declarer),
+                    LayerAnchor::Part(key) => self
+                        .frame_bounds_by_key(frame, owner, layer, key)
+                        .or_else(|| self.bounds_at(frame, t.declarer)),
+                    LayerAnchor::Span { text: paragraph, key } => {
+                        let owner_id = owner.and_then(|i| frame.node(i)).map(|n| n.id);
+                        // Anchors are in the declarer's in-flow tree, already
+                        // published in this pass. Writes to later layers
+                        // cannot change that paragraph's geometry.
+                        let held = span_anchor
+                            .filter(|m| {
+                                !full
+                                    && same_projection
+                                    && frame.slot_changes.end() == published
+                                    && m.text == paragraph
+                                    && m.key == key
+                                    && m.owner == owner_id
+                            })
+                            .unwrap_or_else(|| {
+                                publication_step(|| frame.order_duplicate_refs());
+                                let resolved = frame_span_anchor(
+                                    frame,
+                                    owner,
+                                    paragraph,
+                                    key,
+                                    &mut self.visits.span_anchor_visits,
+                                );
+                                SpanAnchorMemo {
+                                    text: paragraph,
+                                    key,
+                                    owner: owner_id,
+                                    resolved,
+                                }
+                            });
+                        span_anchor = Some(held);
+                        let Some((id, bounds)) = held.resolved else {
+                            awake = false;
+                            self.clear_span_placement(&t.deferred);
+                            if let Some(node) = slot.as_ref().filter(|n| self.placed_at(frame, n.user).is_some()) {
+                                self.withdraw_subtree(node, motion);
+                                // The anchor can return without changing the layer's
+                                // description. Resample the root's motion then too.
+                                if let Some(extra) = self.extra_mut(node.user).filter(|extra| extra.motion) {
+                                    extra.own |= need::RESOLVE;
+                                }
+                            }
+                            self.patch_unplaced_layer(
+                                &mut Pass {
+                                    state,
+                                    motion,
+                                    todo: &mut todo,
+                                },
+                                slot.as_mut(),
+                                &mut unbuilt,
+                                &t.deferred,
+                                &root_inherit,
+                            );
+                            self.retire_frame_slots(frame);
+                            return None;
+                        };
+                        span = Some(id);
+                        Some(bounds)
+                    }
+                };
+                unbuilt = None;
                 // A layer inherits its look from the window's root, not its
                 // anchor, as content portalled to `<body>` does: a menu
                 // opened from a bold button is not bold. Whether it shows
@@ -588,6 +662,11 @@ impl LayoutTree {
                 let position = layer.saturating_sub(1);
                 structural |= self.layer_ids.get(position) != Some(&id);
                 let tab_after = self.tab_target(&t, node.user);
+                let tab_span = if matches!(t.deferred.tab_after, TabTarget::Default) {
+                    span
+                } else {
+                    None
+                };
                 let moved = memo.is_none_or(|m| m.origin != origin || m.placed != opened);
                 let anchor_moved = matches!(placement, Positioning::Anchored { .. } | Positioning::Over { .. })
                     && memo.is_some_and(|m| m.anchor != anchor || m.part != part_at);
@@ -631,11 +710,12 @@ impl LayoutTree {
                     owner,
                     anchor,
                     tab_after,
+                    tab_span,
                 };
                 publication_step(|| {
                     frame.number_layer(root, layer);
                     if let Some(layer) = frame.layers.get_mut(position) {
-                        let retabbed = layer.tab_after != now.tab_after;
+                        let retabbed = layer.tab_after != now.tab_after || layer.tab_span != now.tab_span;
                         *layer = now;
                         if retabbed {
                             frame.changed(super::Changed {
@@ -675,10 +755,13 @@ impl LayoutTree {
             match self.extra_mut(t.declarer).and_then(|e| e.layers.get_mut(t.held)) {
                 Some(h) => {
                     h.node = slot;
+                    h.unbuilt = unbuilt;
                     h.memo = memo;
+                    h.span_anchor = span_anchor;
                     h.opened = if awake { opened } else { 0 };
                 }
                 None => {
+                    self.clear_layer_placement(t.deferred.placed);
                     if let Some(n) = slot {
                         self.release(n);
                     }
@@ -722,6 +805,7 @@ impl LayoutTree {
         leaf::end_pass();
         motion.left(&self.released, &|id| self.by_id.contains_key(&id));
         self.released.clear();
+        let _changes = frame.slot_changes.since(&mut self.span_anchor_read);
     }
 
     fn retire_frame_slots(&mut self, frame: &mut Frame) {

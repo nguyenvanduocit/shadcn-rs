@@ -4195,14 +4195,799 @@ mod tests {
     }
 
     #[test]
-    fn gui_span_bound_layer_with_unexpanded_component_signals_a_fault() -> Result<(), ScenarioError> {
+    fn gui_span_layer_mounts_once_across_rebinds() -> Result<(), ScenarioError> {
+        use crate::component::{each, show};
+        use crate::{FocusHandle, NodeRef, Positioning, Side, SideAlign, component, deferred, span, text_spans};
+        use std::cell::Cell;
+
+        let items = Signal::new(vec![(1_u64, 0), (2, 0), (3, 0)]);
+        let spans = Signal::new(vec![1, 2, 3]);
+        let revision = Signal::new(0);
+        let open = Signal::new(false);
+        let placement = Signal::new(None);
+        let paragraph = NodeRef::new();
+        let card = NodeRef::new();
+        let trigger = FocusHandle::new();
+        let next = FocusHandle::new();
+        let card_focus = FocusHandle::new();
+        let counts = Rc::new(Cell::new((0, 0)));
+        let mounts = counts.clone();
         let mut s = Scenario::measuring(
-            || {
+            move || {
+                let mounts = mounts.clone();
+                div()
+                    .child(
+                        text_spans(move || {
+                            let token = if revision.get() % 2 == 0 { "Claim" } else { "Case" };
+                            spans.with(|keys| {
+                                keys.iter()
+                                    .map(|&key| {
+                                        span(format!(" {token} {key} has enough words to wrap. ")).acts(|a| {
+                                            let a = a.key(key).on_click(|_| {});
+                                            if key == 2 {
+                                                a.track_focus(trigger)
+                                            } else if key == 3 {
+                                                a.track_focus(next)
+                                            } else {
+                                                a
+                                            }
+                                        })
+                                    })
+                                    .collect()
+                            })
+                        })
+                        .node_ref(paragraph),
+                    )
+                    .child(each(
+                        move || items.get(),
+                        |item| item.0,
+                        move |row| {
+                            let key = row.key();
+                            let mounts = mounts.clone();
+                            show(
+                                move || key == 2 && open.get(),
+                                move || {
+                                    let mounts = mounts.clone();
+                                    deferred(
+                                        Positioning::Anchored {
+                                            side: Side::Bottom,
+                                            align: SideAlign::Start,
+                                            offset: 0.0,
+                                            match_width: false,
+                                            fit_height: false,
+                                        },
+                                        component(move || {
+                                            let (setups, unmounts) = mounts.get();
+                                            mounts.set((setups + 1, unmounts));
+                                            let counts = mounts.clone();
+                                            crate::on_unmounted(move || {
+                                                let (setups, unmounts) = counts.get();
+                                                counts.set((setups, unmounts + 1));
+                                            });
+                                            div()
+                                                .node_ref(card)
+                                                .track_focus(card_focus)
+                                                .role(Role::Button)
+                                                .aria_label("evidence layer")
+                                                .child(crate::text_bound(move || format!("Evidence {}", row.item().1)))
+                                        }),
+                                    )
+                                    .placement(placement)
+                                    .anchor_span(paragraph, key)
+                                },
+                            )
+                        },
+                    ))
+            },
+            214,
+            300,
+            1.0,
+        )?;
+        s.settle()?;
+        s.act("open keyed layer", || open.set(true));
+        s.settle()?;
+        let assert_anchor = |s: &Scenario| {
+            let frame = s.last();
+            let (at, span) = frame
+                .entries()
+                .find(|(_, n)| n.seg == crate::geometry::PathSeg::SpanKey(2))
+                .expect("anchored span");
+            assert_eq!(
+                frame.layers[0].anchor,
+                Some(frame.window_rect(at, span.bounds(crate::inspect::OUTSIDE)))
+            );
+        };
+        assert_anchor(&s);
+        let card_index = s.last().ref_index(card).expect("layer shown");
+        let card_id = s.last().node(card_index).expect("layer root").id;
+        for step in 1..=10 {
+            s.act("rebind same spans and update evidence", || {
+                revision.set(step);
+                items.set(vec![(1, 0), (2, step), (3, 0)]);
+            });
+            s.settle()?;
+            assert_anchor(&s);
+        }
+        assert!(s.locate("Evidence 10").is_ok());
+        s.act("insert before and move the keyed span", || spans.set(vec![4, 3, 1, 2]));
+        s.settle()?;
+        assert_anchor(&s);
+        s.act("restore reading order", || spans.set(vec![1, 2, 3]));
+        s.resize(150, 300)?;
+        s.settle()?;
+        assert_anchor(&s);
+        assert_eq!(s.last().index_of(card_id), s.last().ref_index(card));
+        assert_eq!(counts.get(), (1, 0));
+
+        s.act("focus invoker", || trigger.focus());
+        s.press(NamedKey::Tab, Modifiers::default());
+        s.settle()?;
+        assert!(s.read(|| card_focus.is_focused()));
+        let bounds = s
+            .last()
+            .node(s.last().ref_index(card).expect("focused card"))
+            .expect("card box")
+            .bounds(crate::inspect::OUTSIDE);
+        let point = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        s.act("remove span while its layer holds focus", || spans.set(vec![1, 7, 3]));
+        s.settle()?;
+        assert!(s.last().layers.is_empty());
+        assert!(s.last().ref_index(card).is_none());
+        assert!(s.read(|| placement.get()).is_none());
+        assert!(!s.read(|| card_focus.is_focused()));
+        assert!(s.locate("Evidence 10").is_err());
+        assert_ne!(
+            crate::clip::hit_in(&s.presented(), point, |_| true).map(|hit| hit.key),
+            Some(crate::compositor::NodeKey::of(card_id)),
+        );
+        assert!(
+            !s.pipeline_mut()
+                .access_update(1.0, "spans")
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("evidence layer"))
+        );
+        assert_eq!(counts.get(), (1, 0));
+
+        s.act("return anchor", || spans.set(vec![1, 2, 3]));
+        s.settle()?;
+        assert_anchor(&s);
+        assert_eq!(counts.get(), (1, 0));
+        let duplicates = s.pipeline.tree.duplicates();
+        s.act("introduce a second span with the anchored key", || {
+            spans.set(vec![1, 2, 2, 3])
+        });
+        s.settle()?;
+        assert!(s.pipeline.tree.duplicates() > duplicates);
+        assert_anchor(&s);
+        s.act("dispose the row", || items.set(vec![(1, 0), (3, 0)]));
+        s.settle()?;
+        assert_eq!(counts.get(), (1, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_part_can_anchor_to_an_earlier_owned_layer() -> Result<(), ScenarioError> {
+        let report = Signal::new(None);
+        let key = Signal::new(45);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(crate::deferred(
+                        crate::Positioning::At { x: 70.0, y: 55.0 },
+                        div().size(20.0).child(div().size(12.0).key(45)).child(crate::deferred(
+                            crate::Positioning::At { x: 90.0, y: 76.0 },
+                            div().size(10.0).key(46),
+                        )),
+                    ))
+                    .child(crate::component::dynamic_view(
+                        move || key.get(),
+                        move |&part| {
+                            crate::deferred(
+                                crate::Positioning::Anchored {
+                                    side: crate::Side::Bottom,
+                                    align: crate::SideAlign::Start,
+                                    offset: 0.0,
+                                    match_width: false,
+                                    fit_height: false,
+                                },
+                                div().size(12.0),
+                            )
+                            .anchor_part(part)
+                            .placement(report)
+                        },
+                    ))
+            },
+            220,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        let anchor = s
+            .read(|| report.get())
+            .expect("placed against the earlier layer")
+            .anchor;
+        assert_eq!(
+            (anchor.x, anchor.y, anchor.width, anchor.height),
+            (70.0, 55.0, 12.0, 12.0)
+        );
+        s.act("anchor to the nested layer, now earlier in the stack", || key.set(46));
+        s.settle()?;
+        let anchor = s.read(|| report.get()).expect("placed against the nested layer").anchor;
+        assert_eq!(
+            (anchor.x, anchor.y, anchor.width, anchor.height),
+            (90.0, 76.0, 10.0, 10.0)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_dropped_as_declarer_hides_clears_placement() -> Result<(), ScenarioError> {
+        let paragraph = crate::NodeRef::new();
+        let report = Signal::new(None);
+        let shown = Signal::new(true);
+        let open = Signal::new(true);
+        let mounted = Signal::new(true);
+        let mut s = Scenario::measuring(
+            move || {
+                div().child(crate::component::show(
+                    move || mounted.get(),
+                    move || {
+                        div()
+                            .display(move || {
+                                if shown.get() {
+                                    crate::Display::Block
+                                } else {
+                                    crate::Display::None
+                                }
+                            })
+                            .child(
+                                crate::text_spans(|| vec![crate::span("reference").key(1).on_click(|_| {})])
+                                    .node_ref(paragraph),
+                            )
+                            .child(crate::component::show(
+                                move || open.get(),
+                                move || test_span_layer(paragraph, 1, div().size(12.0)).placement(report),
+                            ))
+                    },
+                ))
+            },
+            220,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        assert!(s.read(|| report.get()).is_some());
+        s.act("hide the declarer and close its layer", || {
+            shown.set(false);
+            open.set(false);
+        });
+        s.settle()?;
+        assert!(s.last().layers.is_empty());
+        assert_eq!(s.read(|| report.get()), None);
+        s.act("restore the declarer and its layer", || {
+            shown.set(true);
+            open.set(true);
+        });
+        s.settle()?;
+        assert!(s.read(|| report.get()).is_some());
+        s.act("remove the declarer with its layer", || mounted.set(false));
+        s.settle()?;
+        assert!(s.last().layers.is_empty());
+        assert_eq!(s.read(|| report.get()), None);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_steady_pass_does_not_walk_anchor_nodes() {
+        use crate::layout::{LayoutTree, UiState, walk_visits};
+        let mut motion = crate::Motion::default();
+        let mut text_system = crate::text::TextSystem::new();
+        let mut visits = [0; 2];
+        for (count, show) in visits.iter_mut().zip([false, true]) {
+            let paragraph = crate::NodeRef::new();
+            let mut root = div().child(
                 crate::text_spans(|| {
-                    vec![crate::span("preview").acts(|a| {
+                    vec![
+                        crate::span("one").key(1).on_click(|_| {}),
+                        crate::span("two").key(2).on_click(|_| {}),
+                    ]
+                })
+                .node_ref(paragraph),
+            );
+            if show {
+                root = root.child(test_span_layer(paragraph, 2, div().size(12.0)));
+            }
+            let root = root.into_element();
+            let mut tree = LayoutTree::new();
+            let state = UiState::default();
+            tree.layout(&root, 220.0, 200.0, &state, &mut motion, &mut text_system);
+            let before = walk_visits();
+            tree.layout(&root, 220.0, 200.0, &state, &mut motion, &mut text_system);
+            *count = walk_visits() - before;
+        }
+        assert_eq!(visits, [0, 0]);
+    }
+
+    #[test]
+    fn gui_span_layer_cached_anchor_tracks_scroll_projection() -> Result<(), ScenarioError> {
+        let paragraph = crate::NodeRef::new();
+        let report = Signal::new(None);
+        let scroll = crate::ScrollHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(
+                        div()
+                            .size(120.0)
+                            .overflow_y(crate::style::Overflow::Scroll)
+                            .track_scroll(&scroll)
+                            .child(div().height(48.0))
+                            .child(
+                                crate::text_spans(|| vec![crate::span("reference").key(1).on_click(|_| {})])
+                                    .node_ref(paragraph),
+                            )
+                            .child(div().height(200.0)),
+                    )
+                    .child(test_span_layer(paragraph, 1, div().size(12.0)).placement(report))
+            },
+            240,
+            220,
+            1.0,
+        )?;
+        s.settle()?;
+        let before = s.read(|| report.get()).expect("initial placement").anchor;
+        s.act("move the committed scroll projection", || scroll.scroll_to((0.0, 24.0)));
+        let moved = s.frame("scroll changes the anchor")?;
+        let after = s.read(|| report.get()).expect("scrolled placement").anchor;
+        assert_eq!(after, before.translated(0.0, -24.0));
+        assert!(moved.visits.span_anchor_visits > 0);
+        assert_eq!(s.frame("stable scroll projection")?.visits.span_anchor_visits, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_explicit_tab_target_wins() -> Result<(), ScenarioError> {
+        let paragraph = crate::NodeRef::new();
+        let override_ref = crate::NodeRef::new();
+        let invoker = crate::FocusHandle::new();
+        let other = crate::FocusHandle::new();
+        let card = crate::FocusHandle::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(
+                        crate::text_spans(move || {
+                            vec![crate::span("reference").acts(|a| a.key(1).track_focus(invoker))]
+                        })
+                        .node_ref(paragraph),
+                    )
+                    .child(div().size(20.0).node_ref(override_ref).track_focus(other))
+                    .child(test_span_layer(paragraph, 1, div().size(20.0).track_focus(card)).tab_after(override_ref))
+            },
+            230,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        s.act("start at the span", || invoker.focus());
+        s.press(NamedKey::Tab, Modifiers::default());
+        s.settle()?;
+        assert!(s.read(|| other.is_focused()));
+        s.press(NamedKey::Tab, Modifiers::default());
+        s.settle()?;
+        assert!(s.read(|| card.is_focused()));
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_panics_keep_the_paragraph_and_other_card() -> Result<(), ScenarioError> {
+        let fail_binding = Signal::new(false);
+        let attempt = Signal::new(0);
+        let paragraph = crate::NodeRef::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(
+                        crate::text_spans(move || {
+                            assert!(!fail_binding.get(), "paragraph binding");
+                            vec![crate::span("retained reference").key(2).on_click(|_| {})]
+                        })
+                        .node_ref(paragraph),
+                    )
+                    .child(test_span_layer(paragraph, 2, text("surviving evidence")))
+                    .child(crate::component::dynamic_view(
+                        move || attempt.get(),
+                        move |&step| {
+                            if step == 0 {
+                                return Element::Empty;
+                            }
+                            test_span_layer(
+                                paragraph,
+                                2,
+                                crate::component(move || {
+                                    assert!(step != 1, "card setup");
+                                    text("recovered evidence")
+                                }),
+                            )
+                            .into_element()
+                        },
+                    ))
+            },
+            230,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        let anchor = s.last().layers[0].anchor;
+        s.act("panic in another card's setup", || attempt.set(1));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle())).is_err());
+        assert_eq!(s.last().layers[0].anchor, anchor);
+        s.act("retry the card", || attempt.set(2));
+        s.settle()?;
+        assert!(s.locate("recovered evidence").is_ok());
+        s.act("panic in the paragraph binding", || fail_binding.set(true));
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle())).is_err());
+        assert_eq!(s.last().layers[0].anchor, anchor);
+        assert!(s.locate("surviving evidence").is_ok());
+        s.act("repair the binding", || fail_binding.set(false));
+        s.settle()?;
+        assert!(s.last().layers.iter().all(|layer| layer.anchor == anchor));
+        Ok(())
+    }
+
+    fn test_span_layer(paragraph: crate::NodeRef, key: crate::ElementKey, child: impl IntoElement) -> crate::Deferred {
+        crate::deferred(
+            crate::Positioning::Anchored {
+                side: crate::Side::Bottom,
+                align: crate::SideAlign::Start,
+                offset: 0.0,
+                match_width: false,
+                fit_height: false,
+            },
+            child,
+        )
+        .anchor_span(paragraph, key)
+    }
+
+    #[test]
+    fn gui_span_layer_reentry_removes_its_span_in_the_same_frame() -> Result<(), ScenarioError> {
+        use std::cell::Cell;
+        let paragraph = crate::NodeRef::new();
+        let active = Signal::new(false);
+        let drops = Rc::new(Cell::new(0));
+        let count = drops.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let count = count.clone();
+                div()
+                    .child(
+                        crate::text_spans(move || {
+                            if active.get() {
+                                vec![crate::span("transient reference").key(1).on_click(|_| {})]
+                            } else {
+                                Vec::new()
+                            }
+                        })
+                        .node_ref(paragraph),
+                    )
+                    .child(crate::component::show(
+                        move || active.get(),
+                        move || {
+                            let count = count.clone();
+                            test_span_layer(
+                                paragraph,
+                                1,
+                                crate::component(move || {
+                                    let count = count.clone();
+                                    crate::on_unmounted(move || count.set(count.get() + 1));
+                                    crate::reactive::Effect::new(move || active.set(false));
+                                    text("transient evidence")
+                                }),
+                            )
+                        },
+                    ))
+            },
+            250,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        s.act("show then let the setup's effect change the claims", || {
+            active.set(true)
+        });
+        s.frame("commit the reentrant setup")?;
+        assert!(s.last().layers.is_empty());
+        s.settle()?;
+        assert_eq!(drops.get(), 1);
+        assert!(s.locate("transient evidence").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_nested_owners_withdraw_on_anchor_loss_and_hidden_branches() -> Result<(), ScenarioError> {
+        let outer = crate::NodeRef::new();
+        let inner = crate::NodeRef::new();
+        let exists = Signal::new(true);
+        let hidden = Signal::new(false);
+        let outer_placement = Signal::new(None);
+        let inner_placement = Signal::new(None);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(
+                        div()
+                            .display(move || {
+                                if hidden.get() {
+                                    crate::Display::None
+                                } else {
+                                    crate::Display::Block
+                                }
+                            })
+                            .child(
+                                crate::text_spans(move || {
+                                    vec![
+                                        crate::span("outer reference")
+                                            .key(if exists.get() { 1 } else { 3 })
+                                            .on_click(|_| {}),
+                                    ]
+                                })
+                                .node_ref(outer),
+                            )
+                            .child(
+                                test_span_layer(
+                                    outer,
+                                    1,
+                                    crate::component(move || {
+                                        div()
+                                            .child(
+                                                crate::text_spans(|| {
+                                                    vec![crate::span("inner reference").key(2).on_click(|_| {})]
+                                                })
+                                                .node_ref(inner),
+                                            )
+                                            .child(
+                                                test_span_layer(inner, 2, text("nested evidence"))
+                                                    .placement(inner_placement),
+                                            )
+                                    }),
+                                )
+                                .placement(outer_placement),
+                            ),
+                    )
+                    // The key exists, but only through another layer's edge.
+                    .child(test_span_layer(inner, 2, text("out of flow invoker")))
+            },
+            260,
+            220,
+            1.0,
+        )?;
+        s.settle()?;
+        assert!(s.locate("nested evidence").is_ok());
+        assert!(s.locate("out of flow invoker").is_err());
+        for (remove, hide) in [(true, false), (false, true)] {
+            s.act("withdraw the owning subtree", || {
+                exists.set(!remove);
+                hidden.set(hide);
+            });
+            s.settle()?;
+            assert!(s.last().layers.is_empty());
+            assert!(s.read(|| outer_placement.get()).is_none());
+            assert!(s.read(|| inner_placement.get()).is_none());
+            s.act("show the owning subtree again", || {
+                exists.set(true);
+                hidden.set(false);
+            });
+            s.settle()?;
+            assert!(s.locate("nested evidence").is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_resamples_motion_when_its_anchor_returns() -> Result<(), ScenarioError> {
+        let paragraph = crate::NodeRef::new();
+        let layer = crate::NodeRef::new();
+        let present = Signal::new(true);
+        let mut s = Scenario::measuring(
+            move || {
+                div()
+                    .child(
+                        crate::text_spans(move || {
+                            vec![
+                                crate::span("reference")
+                                    .key(if present.get() { 1 } else { 2 })
+                                    .on_click(|_| {}),
+                            ]
+                        })
+                        .node_ref(paragraph),
+                    )
+                    .child(test_span_layer(
+                        paragraph,
+                        1,
+                        div()
+                            .size(20.0)
+                            .node_ref(layer)
+                            .duration_ms(200.0)
+                            .animation(crate::Animation::enter().zoom(0.5).after_mount(true)),
+                    ))
+            },
+            230,
+            200,
+            1.0,
+        )?;
+        s.play_motion();
+        s.frame("enter")?;
+        s.wait(Duration::from_millis(250));
+        s.frame("finish entering")?;
+        s.act("lose the anchor", || present.set(false));
+        s.frame("withdraw")?;
+        s.act("bring back the anchor", || present.set(true));
+        s.frame("enter again")?;
+        let frame = s.last();
+        let root = frame
+            .node(frame.ref_index(layer).expect("visible layer"))
+            .expect("layer root");
+        assert!(
+            root.moving.is_some(),
+            "the restored layer restarted its entry animation"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_lost_anchor_ends_exit_and_discards_late_answers() -> Result<(), ScenarioError> {
+        use std::cell::{Cell, RefCell};
+        let paragraph = crate::NodeRef::new();
+        let present = Signal::new(true);
+        let open = Signal::new(true);
+        let owner_alive = Signal::new(true);
+        let sender = Rc::new(RefCell::new(None));
+        let channel = sender.clone();
+        let deliveries = Rc::new(Cell::new(0));
+        let delivered = deliveries.clone();
+        let unmounts = Rc::new(Cell::new(0));
+        let ended = unmounts.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let channel = channel.clone();
+                let delivered = delivered.clone();
+                let ended = ended.clone();
+                div().child(crate::component::show(
+                    move || owner_alive.get(),
+                    move || {
+                        let channel = channel.clone();
+                        let delivered = delivered.clone();
+                        let ended = ended.clone();
+                        div()
+                            .child(
+                                crate::text_spans(move || {
+                                    if present.get() {
+                                        vec![crate::span("reference").key(1).on_click(|_| {})]
+                                    } else {
+                                        Vec::new()
+                                    }
+                                })
+                                .node_ref(paragraph),
+                            )
+                            .child(crate::component::show(
+                                move || open.get(),
+                                move || {
+                                    let channel = channel.clone();
+                                    let delivered = delivered.clone();
+                                    let ended = ended.clone();
+                                    test_span_layer(
+                                        paragraph,
+                                        1,
+                                        crate::component(move || {
+                                            let delivered = delivered.clone();
+                                            *channel.borrow_mut() = Some(crate::mailbox::mailbox(move |()| {
+                                                delivered.set(delivered.get() + 1);
+                                            }));
+                                            crate::on_unmounted(move || ended.set(ended.get() + 1));
+                                            div()
+                                                .duration_ms(200.0)
+                                                .exit_animation(crate::Animation::exit().fade(0.0))
+                                                .child(text("evidence during exit"))
+                                        }),
+                                    )
+                                },
+                            ))
+                    },
+                ))
+            },
+            200,
+            160,
+            1.0,
+        )?;
+        s.play_motion();
+        s.settle()?;
+        s.act("start the card exit", || open.set(false));
+        s.settle()?;
+        assert!(s.locate("evidence during exit").is_ok());
+        s.act("remove the anchor during the exit", || present.set(false));
+        s.settle()?;
+        assert!(s.locate("evidence during exit").is_err());
+        s.wait(Duration::from_millis(250));
+        s.settle()?;
+        assert_eq!(unmounts.get(), 1);
+        assert!(sender.borrow().as_ref().expect("card sender").send(()).is_err());
+        assert_eq!(deliveries.get(), 0);
+        s.act("mount the paragraph and its layer", || {
+            present.set(true);
+            open.set(true);
+        });
+        s.settle()?;
+        assert!(s.locate("evidence during exit").is_ok());
+        s.act("dispose the paragraph's owner", || owner_alive.set(false));
+        s.wait(Duration::from_millis(250));
+        s.settle()?;
+        assert!(s.last().layers.is_empty());
+        assert_eq!(unmounts.get(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_layer_belongs_to_its_virtual_row() -> Result<(), ScenarioError> {
+        let list = crate::list::ListState::new(26.0);
+        let paragraph = crate::NodeRef::new();
+        let mut s = Scenario::measuring(
+            move || {
+                div().child(
+                    crate::list::virtual_each(
+                        &list,
+                        || 1_000,
+                        |i| i,
+                        move |row| {
+                            if row.key() == 0 {
+                                div()
+                                    .height(26.0)
+                                    .child(
+                                        crate::text_spans(|| vec![crate::span("row zero").key(1).on_click(|_| {})])
+                                            .node_ref(paragraph),
+                                    )
+                                    .child(test_span_layer(paragraph, 1, text("row zero evidence")))
+                            } else {
+                                div().height(26.0).child(text(format!("row {}", row.key())))
+                            }
+                        },
+                    )
+                    .height(120.0),
+                )
+            },
+            230,
+            200,
+            1.0,
+        )?;
+        s.settle()?;
+        assert_eq!(s.last().layers.len(), 1);
+        s.act("scroll past the prefetched window", || list.scroll_to_row(200));
+        s.settle()?;
+        assert!(s.last().ref_index(paragraph).is_none());
+        assert!(s.last().layers.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn gui_span_bound_layer_with_unexpanded_component_signals_a_fault() -> Result<(), ScenarioError> {
+        let invalid = Signal::new(false);
+        let setups = Rc::new(std::cell::Cell::new(0));
+        let count = setups.clone();
+        let mut s = Scenario::measuring(
+            move || {
+                let count = count.clone();
+                crate::text_spans(move || {
+                    if !invalid.get() {
+                        return vec![crate::span("last good paragraph")];
+                    }
+                    let count = count.clone();
+                    vec![crate::span("invalid preview").acts(|a| {
                         a.child(crate::deferred(
                             crate::Positioning::At { x: 10.0, y: 20.0 },
-                            div().child(crate::component::dynamic_view(|| true, |_| text("popup component"))),
+                            div().child(crate::component(move || {
+                                count.set(count.get() + 1);
+                                text("popup component")
+                            })),
                         ))
                     })]
                 })
@@ -4211,13 +4996,15 @@ mod tests {
             150,
             1.0,
         )?;
-        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()))
-            .expect_err("a component in a bound span layer must never disappear silently");
-        assert!(
-            failure
-                .downcast_ref::<String>()
-                .is_some_and(|why| why.contains("component in a bound span layer"))
-        );
+        s.settle()?;
+        s.act("add a component inside the binding", || invalid.set(true));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.settle()));
+        assert_eq!(setups.get(), 0, "the binding must never mount the component");
+        let failure = result.expect_err("a component in a bound span layer must never disappear silently");
+        assert!(failure.downcast_ref::<String>().is_some_and(|why| {
+            why.contains("component in a bound span layer") && why.contains("Deferred::anchor_span (D279)")
+        }));
+        assert!(s.locate("last good paragraph").is_ok());
         Ok(())
     }
 
