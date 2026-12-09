@@ -815,6 +815,9 @@ pub struct LayoutTree {
     /// each pass from the root element, made again only when that changed,
     /// so a pass allocates nothing for it.
     root_path: NodePath,
+    /// The deferred root declaration and its implicit window-sized declarer.
+    /// Reuse the anchor while the declaration stays the same.
+    viewport_anchor: Option<(Element, Element)>,
     /// The frame as laid out, kept and written in place (ADR-0013).
     frame: Rc<Frame>,
     /// What signal writes marked since the last pass.
@@ -1101,6 +1104,7 @@ impl LayoutTree {
             focused: None,
             focused_slots: Vec::new(),
             root_path: NodePath::new([PathSeg::Index(0)].into()),
+            viewport_anchor: None,
             frame: Rc::default(),
             marks: Rc::new(crate::engine::WorldRefCell::new(
                 "a layout tree's marks (`LayoutTree::marks`)",
@@ -1176,7 +1180,7 @@ impl LayoutTree {
     #[cfg(debug_assertions)]
     pub(crate) fn judge_identity(&mut self, root: Option<&Element>) {
         if let (Some(r), Some(root)) = (self.referee.as_deref_mut(), root) {
-            check_without_walk_count(|| r.judge(root, &self.frame));
+            check_without_walk_count(|| r.judge(root, self.viewport_anchor.is_some(), &self.frame));
         }
     }
 
@@ -1376,6 +1380,7 @@ impl LayoutTree {
     /// the interactive state, the size or what moves changed since the last.
     #[must_use]
     pub fn is_clean(&self, root: &Element, width: f32, height: f32, state: &UiState) -> bool {
+        let root = self.laid_out_root(root);
         let root_same = self.root.as_ref().and_then(|n| self.extra(n.user)).is_some_and(|e| {
             // An offstage root waits for its own marks alone.
             let needs = if e.offstage {
@@ -1390,6 +1395,16 @@ impl LayoutTree {
             && self.marks.with(Vec::is_empty)
             && self.size == (width, height)
             && self.seen.as_ref().is_some_and(|s| s.same_as(state))
+    }
+
+    fn viewport_anchor_for(&self, root: &Element) -> Option<&Element> {
+        let (declared, anchor) = self.viewport_anchor.as_ref()?;
+        declared.ptr_eq(root).then_some(anchor)
+    }
+
+    /// The root whose paths this layout assigned for the given declaration.
+    pub(crate) fn laid_out_root<'a>(&'a self, declared: &'a Element) -> &'a Element {
+        self.viewport_anchor_for(declared).unwrap_or(declared)
     }
 
     fn extra(&self, u: u32) -> Option<&Extra> {

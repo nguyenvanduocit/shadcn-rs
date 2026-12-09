@@ -2124,7 +2124,7 @@ impl Element {
     /// Inline declarations are transparent. Two independently floating
     /// declarations need a box for the outer layer to place and for the
     /// inner one to use as its declarer.
-    fn nested_deferred(self) -> Self {
+    pub(crate) fn nested_deferred(self) -> Self {
         let Self::Deferred(outer) = &self else { return self };
         let Self::Deferred(_) = &outer.child else { return self };
         let inner = outer.child.clone().nested_deferred();

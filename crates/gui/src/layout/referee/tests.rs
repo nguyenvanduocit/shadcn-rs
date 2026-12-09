@@ -570,11 +570,181 @@ fn said(p: &(dyn std::any::Any + Send)) -> String {
 /// judging every layout; a refuted identity fails with the seed and the
 /// edits that led to it.
 fn generate(seed: u64, steps: usize) {
+    deferred_root_edits(seed, steps);
     generate_with(seed, steps, crate::layout::Faults::default());
     frame_slot::slot_edits(seed, steps);
     tracked_edits(seed, steps, false);
     policy_edits(seed, steps, false);
     crate::value::rebind_panic_tests::rebind_edits(seed, steps);
+}
+
+fn deferred_mount_scenario(open: Signal<bool>, implicit_anchor: bool) -> crate::Scenario {
+    let mut scenario = crate::Scenario::measuring(
+        move || {
+            let layer = deferred(
+                Positioning::Fill,
+                div().child(div().size(80.0).child(crate::component::show(
+                    move || open.get(),
+                    || {
+                        div()
+                            .size(40.0)
+                            .animation(Animation::enter().zoom(0.5).after_mount(true))
+                    },
+                ))),
+            );
+            if implicit_anchor {
+                layer.into_element()
+            } else {
+                div().child(layer).into_element()
+            }
+        },
+        300,
+        200,
+        1.0,
+    )
+    .expect("scenario");
+    scenario.play_motion();
+    scenario.frame("mount the layer").expect("frame");
+    scenario
+}
+
+fn root_content(nested: bool) -> crate::Div {
+    let content = div().named("root content").size(30.0);
+    if nested {
+        content.child(deferred(
+            Positioning::At { x: 60.0, y: 45.0 },
+            div().named("nested root content").size(12.0),
+        ))
+    } else {
+        content
+    }
+}
+
+#[test]
+fn deferred_root_plays_after_mount_animation_under_an_existing_parent() {
+    for implicit_anchor in [false, true] {
+        let open = Signal::new(false);
+        let mut scenario = deferred_mount_scenario(open, implicit_anchor);
+        scenario.act("insert animated child", || open.set(true));
+        scenario.frame("enter").expect("frame");
+        assert!(
+            scenario.motion_deadline().is_some(),
+            "after_mount deadline, implicit anchor {implicit_anchor}"
+        );
+    }
+}
+
+fn deferred_root_edits(seed: u64, steps: usize) {
+    let mut rng = Rng::new(seed);
+    let fill = Some(Positioning::Fill);
+    let placements = [
+        None,
+        fill,
+        Some(Positioning::InFlow),
+        Some(Positioning::At { x: 25.0, y: 40.0 }),
+    ];
+    let mode = Signal::new(Positioning::Fill);
+    let interrupted = Signal::new(false);
+    let declarations = [false, true].map(|nested| {
+        crate::deferred_at(
+            move || mode.get(),
+            root_content(nested).width(move || {
+                if interrupted.get() {
+                    std::panic::panic_any("deferred root binding");
+                }
+                30.0
+            }),
+        )
+        .into_element()
+    });
+    let (mut live, mut motion, mut text, mut referee) = tree3();
+    let state = UiState::default();
+    let mut previous_id = None;
+    let mut was_present = false;
+    let page = div().into_element();
+    let edits = [
+        (fill, false, false),
+        (None, true, false),
+        (fill, false, true),
+        (fill, false, false),
+        (None, false, false),
+        (fill, false, false),
+    ]
+    .into_iter()
+    .chain((0..steps).map(|_| {
+        let placement = placements.get(rng.index(placements.len())).copied().flatten();
+        (placement, placement.is_none() && rng.chance(0.5), rng.chance(0.5))
+    }));
+    for (step, (placement, page_present, nested)) in edits.enumerate() {
+        let (declared, reference) = if let Some(positioning) = placement {
+            mode.set(positioning);
+            (
+                if nested { &declarations[1] } else { &declarations[0] },
+                div().child(deferred(positioning, root_content(nested))).into_element(),
+            )
+        } else if page_present {
+            (&page, page.clone())
+        } else {
+            (&Element::Empty, Element::Empty)
+        };
+        referee.observe(&reference, placement.is_some());
+        if step == 3 {
+            interrupted.set(true);
+            let failed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                live.layout(declared, 300.0, 200.0, &state, &mut motion, &mut text);
+            }))
+            .expect_err("the deferred binding panicked");
+            assert_eq!(said(&*failed), "deferred root binding");
+            interrupted.set(false);
+        }
+        let actual = live.layout(declared, 300.0, 200.0, &state, &mut motion, &mut text);
+        referee
+            .check_layout(&reference, placement.is_some(), actual)
+            .unwrap_or_else(|why| panic!("deferred root, seed {seed}, step {step}: {why}"));
+        let mut fresh = LayoutTree::new();
+        let cold = fresh.layout(&reference, 300.0, 200.0, &state, &mut Motion::default(), &mut text);
+        let read = |frame: &Frame, name| {
+            let node = frame.walk().find(|n| n.name == Some(name))?;
+            let index = frame.index_of(node.id)?;
+            Some((frame.layer_of(index), crate::testing::window_bounds(frame, node)))
+        };
+        for name in ["root content", "nested root content"] {
+            assert_eq!(
+                read(actual, name),
+                read(cold, name),
+                "{name} differs from an explicit viewport parent, seed {seed}, step {step}"
+            );
+        }
+        let id = named(actual, "root content");
+        assert_eq!(id.is_some(), placement.is_some(), "seed {seed}, step {step}");
+        if let Some(id) = id {
+            if was_present {
+                assert_eq!(Some(id), previous_id, "placement edit remounted root content");
+            } else {
+                assert_ne!(Some(id), previous_id, "re-added root reused its retired id");
+            }
+            previous_id = Some(id);
+        }
+        was_present = id.is_some();
+    }
+
+    deferred_root_mount_edits(seed, &mut rng);
+}
+
+fn deferred_root_mount_edits(seed: u64, rng: &mut Rng) {
+    let open = Signal::new(false);
+    let mut scenario = deferred_mount_scenario(open, true);
+    scenario.check_cold(true);
+    for _ in 0..=rng.below(3) {
+        scenario.act("add animated child", || open.set(true));
+        scenario.frame("enter").expect("frame");
+        assert!(
+            scenario.motion_deadline().is_some(),
+            "after_mount deadline, seed {seed}"
+        );
+        scenario.act("remove animated child", || open.set(false));
+        scenario.frame("remove").expect("frame");
+    }
 }
 
 fn policy_edits(seed: u64, steps: usize, broken: bool) {
@@ -771,7 +941,7 @@ impl GeneratedLayout {
     fn frame(&mut self, model: &M, scopes: &[Scope], boom: Signal<u32>, seed: u64, log: &[String], may_panic: bool) {
         let el = build(model, scopes, boom, &[], &mut self.ranges);
         self.ranges.retain(|_, range| std::mem::take(&mut range.seen));
-        self.referee.observe(&el);
+        self.referee.observe(&el, false);
         let laid = std::panic::catch_unwind(AssertUnwindSafe(|| {
             judge(&mut self.tree, &mut self.motion, &mut self.text, &mut self.referee, &el)
         }));
@@ -849,7 +1019,7 @@ fn deferred_siblings_after_each_keep_their_static_places() {
     let mut before_ids = None;
     for model in [root, after] {
         let el = build(&model, &[], boom, &[], &mut ranges);
-        referee.observe(&el);
+        referee.observe(&el, false);
         let frame = tree.layout(&el, 300.0, 200.0, &UiState::default(), &mut motion, &mut text);
         let ids = refs.map(|reference| {
             let index = frame.ref_index(reference).expect("declaring node is visible");
@@ -1175,10 +1345,10 @@ fn observing_the_same_declarations_again_allocates_nothing() {
         .child(deferred(Positioning::At { x: 4.0, y: 4.0 }, div().child(text("c"))))
         .into_element();
     let mut r = Referee::default();
-    r.observe(&el);
+    r.observe(&el, false);
     let ((), n) = crate::heap::allocations(|| {
         for _ in 0..4 {
-            r.observe(&el);
+            r.observe(&el, false);
         }
     });
     assert_eq!(n, 0, "{n} allocations observing the same tree again");

@@ -297,11 +297,12 @@ impl Referee {
     /// (C). An exit's ghost is spliced back one pass after its node was
     /// removed (`Motion::splice`): the pass between does not declare it, so
     /// its ghost is judged as a declaration made again.
-    pub(crate) fn observe(&mut self, root: &Element) {
+    pub(crate) fn observe(&mut self, root: &Element, viewport_anchor: bool) {
         let mut declared = std::mem::take(&mut self.observed);
         declared.clear();
         if let Some((seg, el)) = seg_of(root, 0) {
-            let h = chain_of(0, &seg);
+            // An implicit anchor and an ordinary page have separate identities.
+            let h = chain_of(u64::from(viewport_anchor), &seg);
             declared.insert(h);
             self.path.push(seg.at);
             declared_below(el, h, &mut declared, &self.text, &mut self.path);
@@ -313,7 +314,7 @@ impl Referee {
     }
 
     /// Judge `frame`, laid out from `root`: the first assertion that fails.
-    pub(crate) fn check(&mut self, root: &Element, frame: &Frame) -> Result<(), String> {
+    pub(crate) fn check_layout(&mut self, root: &Element, viewport_anchor: bool, frame: &Frame) -> Result<(), String> {
         let n = frame.capacity_used();
         let mut children = vec![Vec::new(); n];
         let mut layers = vec![Vec::new(); n];
@@ -336,13 +337,16 @@ impl Referee {
             shown: vec![None; n],
         };
         if let Some((seg, el)) = seg_of(root, 0) {
-            let h = chain_of(0, &seg);
+            let h = chain_of(u64::from(viewport_anchor), &seg);
             walk.declared.insert(h, false);
             let at = frame.first_root().filter(|&i| {
                 frame
                     .node(i)
                     .is_some_and(|r| r.layer_root.is_none() && r.parent.is_none() && shows(el, &r.content))
             });
+            if viewport_anchor && at.is_none() {
+                return Err(String::from("a deferred root has no viewport anchor"));
+            }
             if let Some(slot) = at.and_then(|a| walk.shown.get_mut(a)) {
                 *slot = Some((h, false, seg));
             }
@@ -421,13 +425,18 @@ impl Referee {
         Ok(())
     }
 
-    /// [`Self::check`], failing as the cold check does.
+    #[cfg(test)]
+    pub(crate) fn check(&mut self, root: &Element, frame: &Frame) -> Result<(), String> {
+        self.check_layout(root, false, frame)
+    }
+
+    /// [`Self::check_layout`], failing as the cold check does.
     #[expect(
         clippy::panic,
         reason = "an identity the referee refutes fails the debug build's check"
     )]
-    pub(crate) fn judge(&mut self, root: &Element, frame: &Frame) {
-        if let Err(why) = self.check(root, frame) {
+    pub(crate) fn judge(&mut self, root: &Element, viewport_anchor: bool, frame: &Frame) {
+        if let Err(why) = self.check_layout(root, viewport_anchor, frame) {
             panic!("identity referee, frame {}: {why}", self.frames);
         }
     }

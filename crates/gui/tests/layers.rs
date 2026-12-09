@@ -107,6 +107,68 @@ fn taken(log: &Log) -> Vec<String> {
 }
 
 #[test]
+fn deferred_root_fills_the_window_as_a_layer() {
+    for root in [
+        deferred(Positioning::Fill, div().named("probe-fill").size(24.0)).into_element(),
+        gui::deferred_at(Positioning::Fill, div().named("probe-fill").size(24.0)).into_element(),
+    ] {
+        let s = scenario(move || root);
+        let frame = s.last();
+        let content = frame
+            .walk()
+            .find(|node| node.name == Some("probe-fill"))
+            .expect("the root's content is placed");
+        let index = frame.index_of(content.id).expect("published node");
+        assert_eq!(frame.layer_of(index), Some(1));
+        assert_eq!(
+            gui::testing::window_bounds(frame, content),
+            gui::Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: 800.0,
+                height: 600.0,
+            }
+        );
+    }
+}
+
+#[test]
+fn deferred_root_publishes_nested_layers_and_accessibility() {
+    let inner = || {
+        deferred(
+            Positioning::At { x: 32.0, y: 48.0 },
+            div()
+                .named("inner")
+                .role(Role::Button)
+                .aria_label("Inner layer")
+                .size(32.0),
+        )
+    };
+    for root in [
+        deferred(Positioning::Fill, inner()).into_element(),
+        deferred(Positioning::Fill, gui::once::component(inner)).into_element(),
+    ] {
+        let s = scenario(move || root);
+        let frame = s.last();
+        let node = frame.walk().find(|n| n.name == Some("inner")).expect("nested layer");
+        let index = frame.index_of(node.id).expect("published node");
+        assert_eq!(frame.layer_of(index), Some(2));
+        assert_eq!(
+            gui::testing::window_bounds(frame, node),
+            gui::Bounds {
+                x: 32.0,
+                y: 48.0,
+                width: 32.0,
+                height: 32.0,
+            }
+        );
+        let access = gui::access::tree(frame, None, 1.0, "w", &mut gui::text::TextSystem::new());
+        let tree = dump(&access);
+        assert!(tree.contains("Button \"Inner layer\""), "{tree}");
+    }
+}
+
+#[test]
 fn a_dismiss_request_carries_its_reason_and_the_owner_may_veto_it() {
     let open = Signal::new(false);
     let log: Log = Rc::default();

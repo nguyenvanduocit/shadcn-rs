@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use taffy::AvailableSpace;
 
-use crate::element::{Element, Positioning};
+use crate::element::{Element, IntoElement, Positioning, div};
 use crate::geometry::Bounds;
 use crate::motion::Motion;
 use crate::style::Display;
@@ -198,6 +198,12 @@ impl LayoutTree {
         if !self.detached && !crate::reactive::is_cold() {
             LIVE_PASSES.set(LIVE_PASSES.get().saturating_add(1));
         }
+        let anchor = matches!(root, Element::Deferred(_)).then(|| {
+            self.viewport_anchor_for(root)
+                .cloned()
+                .unwrap_or_else(|| div().child(root.clone().nested_deferred()).into_element())
+        });
+        let placed_root = anchor.as_ref().unwrap_or(root);
         // The referee sees every pass's elements, a pass inside a frame too
         // (it judges only the frame): what one pass removed is gone.
         #[cfg(debug_assertions)]
@@ -207,10 +213,12 @@ impl LayoutTree {
             .is_some_and(super::referee::Referee::has_bound_spans);
         #[cfg(debug_assertions)]
         if let Some(r) = self.referee.as_deref_mut() {
-            r.observe(root);
+            r.observe(placed_root, anchor.is_some());
         }
         let mut frame = std::mem::take(Rc::make_mut(&mut self.frame));
-        let laid = crate::engine::attempt(|| self.pass(root, width, height, state, motion, text, &mut frame));
+        let laid = crate::engine::attempt(|| {
+            self.pass(root, anchor.as_ref(), width, height, state, motion, text, &mut frame);
+        });
         *Rc::make_mut(&mut self.frame) = frame;
         if let Err(failed) = laid {
             self.recover(motion);
@@ -220,7 +228,7 @@ impl LayoutTree {
         if let Some(r) = self.referee.as_deref_mut()
             && (had_bound || r.has_bound_spans())
         {
-            r.observe(root);
+            r.observe(placed_root, anchor.is_some());
         }
         if !self.exit_nominees.is_empty() {
             self.report_exit_visibility();
@@ -319,7 +327,8 @@ impl LayoutTree {
     )]
     fn pass(
         &mut self,
-        root: &Element,
+        declared: &Element,
+        anchor: Option<&Element>,
         width: f32,
         height: f32,
         state: &UiState,
@@ -357,6 +366,7 @@ impl LayoutTree {
         let mut todo = std::mem::take(&mut self.layer_todo);
         todo.clear();
         let inherit = Inherit::root();
+        let root = anchor.unwrap_or(declared);
         // The window root's place is its own segment, derived each pass
         // (D046, rule 2): a key changed is another root.
         let seg = root.seg(0);
@@ -374,6 +384,14 @@ impl LayoutTree {
         // back whatever happens: a panic leaves it retained.
         let mut slot = self.root.take();
         let laid = crate::engine::attempt(|| {
+            // A page root and the implicit viewport anchor are different
+            // owners even when both are unkeyed divs.
+            if anchor.is_some() != self.viewport_anchor.is_some()
+                && let Some(old) = slot.take()
+            {
+                self.release(old);
+            }
+            self.viewport_anchor = anchor.map(|anchor| (declared.clone(), anchor.clone()));
             let shown = self
                 .renew(
                     &mut Pass {

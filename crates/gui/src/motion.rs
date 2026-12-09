@@ -1498,6 +1498,7 @@ impl Motion {
     }
 
     /// Schedule a second pass when an after-mount animation or a natural height requires it.
+    /// `previous` is the root the last layout used to assign paths.
     pub(crate) fn finish(&mut self, previous: Option<&Element>) -> bool {
         let mut again = std::mem::take(&mut self.again);
 

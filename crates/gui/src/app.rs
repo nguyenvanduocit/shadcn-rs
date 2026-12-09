@@ -145,9 +145,8 @@ pub struct Pipeline {
     visits: crate::layout::Visits,
     /// What moves across frames.
     motion: Motion,
-    /// The tree the last layout pass laid out, where a node that leaves is
-    /// found to play its exit.
-    last_root: Option<Element>,
+    /// The previous layout's root, including any implicit viewport anchor.
+    last_layout_root: Option<Element>,
     /// Check each frame against one built cold (`GUI_COLD_CHECK`).
     cold_check: bool,
     /// The scene the cold frame painted, what the live paint must equal.
@@ -324,7 +323,7 @@ impl Pipeline {
             logged: Vec::new(),
             visits: crate::layout::Visits::default(),
             motion: Motion::default(),
-            last_root: None,
+            last_layout_root: None,
             // A debug build's check: a release build has none to run.
             cold_check: cold_check_asked(),
             cold_scene: None,
@@ -1033,7 +1032,7 @@ impl Pipeline {
         match crate::engine::attempt(|| self.lay_out_once()) {
             Ok(timings) => {
                 #[cfg(debug_assertions)]
-                self.tree.judge_identity(self.last_root.as_ref());
+                self.tree.judge_identity(self.last_layout_root.as_ref());
                 timings
             }
             Err(failed) => {
@@ -1041,7 +1040,7 @@ impl Pipeline {
                 match crate::engine::attempt(|| self.lay_out_once()) {
                     Ok(timings) => {
                         #[cfg(debug_assertions)]
-                        self.tree.judge_identity(self.last_root.as_ref());
+                        self.tree.judge_identity(self.last_layout_root.as_ref());
                         timings
                     }
                     Err(failed) => {
@@ -1201,14 +1200,14 @@ impl Pipeline {
             self.layout_stats.add(stats);
             self.visits.add(visits);
         }
-        let again = self.motion.finish(self.last_root.as_ref());
+        let again = self.motion.finish(self.last_layout_root.as_ref());
         reactive::in_phase(reactive::Phase::Render, false, || {
             leaving.end_with_stages(self.motion.reached())
         });
         // Scroll containers mounted and unmounted, as laid out: what the
         // compositor scrolled is taken in by the mount it moved alone.
         crate::layout::publication_step(|| self.painter.mount_scrollers(self.tree.frame()));
-        self.last_root = Some(root);
+        self.last_layout_root = Some(self.tree.laid_out_root(&root).clone());
         timings.build = timings.build.saturating_add(t1.duration_since(t0));
         timings.layout = timings.layout.saturating_add(t1.elapsed());
         again
