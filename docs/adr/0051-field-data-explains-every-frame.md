@@ -248,8 +248,8 @@ As built (D318): the second pass is not on the UI thread.
 
 ## 4. Records
 
-All records are little-endian and start with version byte 1. They are written into a recycled pool of 64 preallocated
-8 KB blocks. A block holds one `FrameRecord` and its attribution block. When the pool is full, the frame's block is
+All records are little-endian. A `FrameRecord` and its attribution block each start with version byte 1 and
+share one of 64 recycled, preallocated 8 KB blocks. When the pool is full, the frame's block is
 dropped, and the drop is counted. The UI thread never blocks and never allocates. The exact layouts are in
 `profile/record.rs` and in the tables of the fixtures README.
 
@@ -260,9 +260,9 @@ dropped, and the drop is counted. The UI thread never blocks and never allocates
 | 0 | `version` u8, `flags` u8 (1 = a value was clipped), `window` u16, `page` u16, `cause_bits` u16 |
 | 8 | `frame` u64, `commit` u64, `t0_ns` u64, `first_input_seq` u32, `inputs` u32 |
 | 40 | 10 × u32 ns: `input`, `timers_mail`, `effects`, `build`, `bindings`, `layout`, `shape`, `paint`, `commit`, `forgiven` |
-| 80 | `shown_ns`, `gpu_ns`, `render_ns` and `input_to_shown_us` (u32 each), `missed_vblanks` u16, `jank` u8 |
+| 80 | `shown_ns` (from `t0_ns`), `gpu_ns`, `render_ns` and `input_to_shown_us` (u32 each), `missed_vblanks` u16, `jank` u8, 5 reserved bytes |
 | 104 | 38 × u32 counts, in `record::COUNTS` order |
-| 256 | `detectors` u32 |
+| 256 | `detectors` u32, 4 reserved bytes |
 | 264 | 8 × (`name` u32, `writes` u16, pad u16): the top signal writes |
 | 328 | pad to 384 |
 
@@ -274,15 +274,19 @@ dropped, and the drop is counted. The UI thread never blocks and never allocates
   `_unchanged`, `glyphs`, `chunks` and `_recorded`, `_relaid`, `_repainted`, `_unchanged`, `_moved`, `_visited`,
   `encoded`, `uploaded_bytes`, `atlas_bytes`, `damage_px`, `damage_rects`, `layers`, `layers_kept`, `nodes`,
   `access_sent`, `allocations`, `allocated_bytes`, `duplicate_keys` and `late_writes`.
-- There is no baseline flag. A sent record with no detector bit and no missed vblank is a 1 Hz baseline frame.
+- Frame priority does not travel in the flags. The sender can include frames beyond the 1 Hz baseline when
+  space permits. `first_input_seq` and `inputs` are UI-work summaries.
 
 ### 4.2 Attribution block: one per frame, at most 7,176 bytes
 
-**Header (8 B):** `version` u8, `flags` u8 (1 = folded), `entries` u16, `folded_ops` u32.
+**Header (8 B):** `version` u8, `flags` u8 (1 = folded, 2 = folded count clipped), `entries` u16, `folded_ops` u32.
 
-**Entries (at most 256, 28 B each),** in first-touch (execution) order: `site` u32, `cause` u32, `phase` u8, `op`
+**Entries (at most 256, 28 B each),** in first-touch (execution) order: `site` u32, `why` u32, `phase` u8, `op`
 u8, `flags` u16, `count` u32, `unchanged` u32, `self_ns` u32, `max_ns` u32. Entry flags: 1 resident, 2 entering,
 4 saturated, 8 folded.
+
+`why` kind codes start at 0 with Unknown, Signal, Input, Scroll, Resize, Animation, Mail, Timer, Mount, Theme,
+Engine. The last op code is Other (19). See the fixtures README for the full wire enums.
 
 **Past 256 entries**, the entries with the least self time fold into `(<other>, cause kind, phase, op)`. Ties go
 to the later-touched entry. If even those are too many, they fold into `(<other>, Unknown, phase, op)`. Every op
@@ -291,14 +295,16 @@ folded.
 
 ### 4.3 `PresentRecord`: one per render-thread frame, 64 bytes
 
-Compositor-only frames are included. Fields: `version` u8, `flags` u8 (1 without UI, 2 renewed, 4 saturated),
-`inputs` u16, `gpu_ns` u32, `commit` u64, `vblank_ns`, `target_ns`, `drawing_ns`, `submitted_ns` and `shown_ns`
-(u64 each), `first_input_seq` u32, and pad.
+| offset | fields |
+|---|---|
+| 0 | `version` u8 = 2, `flags` u8, `inputs` u16 (clipped summary), `gpu_ns` u32 |
+| 8 | `commit`, `vblank_ns`, `target_ns`, `drawing_ns`, `submitted_ns`, `shown_ns` (u64 each) |
+| 56 | `present_seq` u32, `input_to_shown_us` u32 (oldest member, clipped) |
 
-- `shown_ns` is shown-by: when the next acquire returns. The acquire blocks until the previous present is shown, so
-  it is accurate to one vblank.
-- GPU time joins by commit sequence.
-- Present records travel at the end of the `frames` blob (§7) and join to frame records by `commit`.
+Flags are 1 without UI, 2 renewed, 4 saturated, 8 estimated shown-by, 16 GPU timed, 32 GPU timing lost and
+64 gesture input-latency. `shown_ns` is session-monotonic shown-by from the next acquire, or an estimate when
+the compositor goes idle. Zero marks a failed draw. The blob supplies the OS window and the exact input
+sequences and arrivals for each present (§7).
 
 ### 4.4 Names
 
@@ -369,6 +375,13 @@ The next start sends whatever is left.
   means zero wakeups. A count leaves the sender's counters only when the log that carries it is delivered (seeded
   conservation generator `crates/gui-telemetry/src/worker/conserve.rs`). The session log carries `gui::VERSION`
   (D312).
+- Close (D321, restated by D322). A second thread only POSTs. The owner thread stays the spool's only writer and
+  never blocks on the network. On close the owner spools the closing window and pending events, waits at most
+  100 ms for in-flight answers, then exits. Drop joins the owner, never the transport. A group not yet answered is
+  resent on the next start. That is at-least-once delivery. For `frames` logs, the reader identifies a resend by
+  (`session_id`, `kind`, `window_index`, digest of `blob`, digest of `names`).
+  Several frame batches share one reporting-window index, and distinct name spills can share the same empty
+  blob. The blob digest preserves distinct batches and the names digest preserves distinct spills.
 - **Volume (D310, the owner 2026-12-09, supersedes D297's numbers).** Every frame's record and attribution go in
   `frames` logs: at most 500 KB per active minute and 125 MB per install per day. A window and its frames logs take
   at most a sixth of a minute's bytes. Names are charged first; a name is cut to 256 B. When frames do not fit,
@@ -380,41 +393,49 @@ The next start sends whatever is left.
 **Windows.** A window is a fixed 10 s of session-monotonic time, aligned to the session start. Windows are sent while
 frames flow, never while idle. The README is fixed to say so.
 
-**Log kinds.** These are the JSON shapes of the fixtures README, which is canonical. Every log carries
+**Log kinds.** These are the sender's JSON shapes. Every log carries
 gui-telemetry's decoration: `ddsource`, `service`, `version`, `commit`, `session_id`, `ddtags`, `date`, `message`,
 `status`, `kind`.
 
 | kind | content | target size |
 |---|---|---|
-| `session` | `mono0_epoch_ms`, `os`, `arch`, `cpus`, `displays: [{id, refresh_ns}]`, `telemetry_version`, `gui` | once per run |
-| `window` | `window_index`, `t0_ns`, `dur_ns`, `frames`, `frames_dropped`, `profile_folded`, `names` (delta), `pages`, `profile` (blob) | ≤ 12 KB |
-| `frames` | `window_index`, `frames`, `blob`. The blob holds the frame records with their blocks, then the present records. A window may have several | ≤ 4 KB |
-| `incident` | §5 | ≤ 32 KB each, deduplicated |
+| `session` | `mono0_epoch_ms`, `os`, `arch`, `cpus`, `displays` (currently empty), `telemetry_version` (2), `gui`, `telemetry` (crate version), `build` (`debug\|release`) | once per run |
+| `window` | `window_index`, `t0_ns`, `dur_ns`, `frames`, `frames_dropped`, `frames_sent`, `frames_unsent`, `presents_sent`, `presents_unsent`, `presents_dropped`, `gpu_times_lost`, `incidents_unsent`, `profile_folded`, `names`, optional `names_cut`, `pages`, `profile`, `resident_bytes`, `cpu_us`, `dropped.*` | profile ≤ 10 KiB before deflate |
+| `frames` | `window_index`, `frames`, optional `presents` count, `blob`. A names spill has zero frames, an empty v2 blob, a `names` delta and optional `names_cut`. | about 48 KiB |
+| `incident` | §5 fields. A gesture uses `window`, `input_seq` (its first), and `present_seq` when a present carried its end. A standalone gesture omits `frame` and `present_seq`. | perf capture ≤ 32 KiB, deduplicated |
+| `event` | app-provided attributes under `app.<key>` | charged to the daily cap |
 
 `pages` is keyed by page name. Each page holds `frames`, `phases_us` (p50, p95 and max of each UI field, `ui`,
 `render`, `gpu`, `shown` and `input_to_shown`), `jank` by class, `missed_vblanks`, and `waste`. The profile blob
 itself keeps page ids.
 
+The `names` delta is `{sites: [[id, parent, name]], names: [[id, text]], pages: [[id, name]]}`. Loss counters
+are `dropped.spool`, `dropped.cut`, `dropped.messages`, `dropped.volume`, `dropped.volume_frames`,
+`dropped.rejected`, `dropped.lost_frames`, `dropped.unreadable`, `dropped.lost_presents` and `dropped.rum`.
+
 **RUM.**
 
 | event | content |
 |---|---|
-| `view` | one per page visit: `view.name` = page, `view.url` = `app://<service>/<page>` |
-| `action` | `click`, `scroll`, or `custom` (keys and other input); `action.target.name` = component path; `context: {frame, input_seq, mono_ns, shown_ns, latency_ms, components, input_kind}` |
+| `view` | one `view.id` per visit, updated with `_dd.document_version`. `view.name` = page, `view.url` = `app://<service>/<page>` |
+| `action` | `click`, `scroll`, or `custom` (keys and other input). `action.target.name` = component path. Context includes `window`, `frame`, `input_seq`, `present_seq`, `mono_ns`, `shown_ns`, `latency_ms`, `components` and `input_kind`. Unavailable identities are null. |
 | scroll `action` | one per gesture, adding `frames`, `missed` and `distance_px`; its `input_seq` is the gesture's first and its `latency_ms` the gesture's p95 |
-| `long_task` | frames ≥ 50 ms, with `context.frame` |
-| `error` | one per perf incident |
+| `long_task` | frames with UI plus render ≥ 50 ms, with `context.window` and `context.frame` |
+| `error` | one per perf incident, with context `window`, `frame`, `detector`, `signature` and optional `present_seq` and `input_seq`. Gesture errors have a null frame. |
 
-RUM's `session.id` equals the logs' `session_id`.
+RUM's `session.id` equals the logs' `session_id`. Under queue pressure the oldest view snapshots yield to
+actions, errors and long tasks. Discarded RUM events count in `dropped.rum`.
 
 **Blobs and requests** (measured by FIELD-SPIKE):
 
 | rule | detail |
 |---|---|
 | one attribute per blob | Each blob is zlib (HTTP `deflate`) then base64, in one string attribute. There is no chunking: the intake keeps a string attribute whole up to at least 1,040,000 characters. |
+| frames blob v2 | Version byte 2, ULEB128 frame count, then each 384-byte frame and its attribution block. The present section starts with the OS window (little-endian u16) and a ULEB128 present count. Each 64-byte present is followed by a ULEB128 member count and that many 12-byte entries (`input_seq` little-endian u32, `arrival_ns` little-endian u64). |
+| profile blob v1 | ULEB128 header `version, folded, stacks`, then ULEB128 fields `page, why, phase, site, op, count, unchanged, self_ns, max_ns` for each stack. |
 | deflated request bodies | Request bodies are sent `Content-Encoding: deflate` (zlib, `miniz_oxide`), which cuts blob-heavy logs to about 0.75 of their size. Budgets count the uncompressed JSON. |
-| hard stop per log | A log at or above about 1 MiB gets a **202 with its attributes silently dropped**, join keys included. So the sender never lets a log grow past 1,000,000 bytes of JSON. It cuts the blob, never the keys, and counts each cut. The per-kind sizes above are targets; 48 KB stays the per-log volume ceiling. |
-| batch limits | A request holds at most 5 MB of uncompressed JSON and at most 1,000 logs. The 200-log batch the worker uses today can exceed 5 MB. |
+| hard stop per log | A log at or above about 1 MiB gets a **202 with its attributes silently dropped**, join keys included. The sender uses a 1,000,000-byte JSON hard stop. It records bytes removed in `cut`. An oversize `frames` log is dropped whole, counted in `dropped.cut`. |
+| batch limits | A request holds at most 5 MB of uncompressed JSON and at most 1,000 logs. |
 | nesting | At most 19 levels below the log root. Anything deeper arrives as a string; flat ids keep well inside this. |
 | investigator wait | Logs appear in search 10–25 s after the send. `field.py pull` and FIELD-ACCEPT's live run wait at least 60 s before calling data missing. |
 | Continuous Profiler | Rejected: it needs a secret API key (D295). |
@@ -429,8 +450,8 @@ unchanged: `Config::enabled(false)`, or `GUI_TELEMETRY=off`. A replay never send
 **Join keys.**
 
 - `session_id` on every log.
-- `(window, frame)` for a frame record, linked to its present record by `commit`.
-- `input_seq` for inputs.
+- `(window, frame)` for a UI frame and `(window, present_seq)` for a present, scoped to the session.
+- `(window, input_seq)` for an input's exact present membership. Per-input latency is `shown_ns - arrival_ns`.
 - Session-monotonic ns, anchored by `mono0_epoch_ms`.
 
 ## 8. Investigator tooling and exports

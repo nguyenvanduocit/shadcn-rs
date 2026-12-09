@@ -14,7 +14,8 @@ import json
 import math
 import struct
 import zlib
-from collections import defaultdict
+from bisect import bisect_left
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,6 +62,8 @@ STEADY_MASK = sum(1 << i for i, k in enumerate(WHY_KINDS) if k not in ("Unknown"
 REC_SATURATED = 1  # FrameRecord.flags: a value was clipped to its field
 ENTRY_RESIDENT, ENTRY_ENTERING, ENTRY_SATURATED, ENTRY_FOLDED = 1, 2, 4, 8  # attribution entry flags
 PRESENT_NO_UI, PRESENT_RENEWED, PRESENT_SATURATED = 1, 2, 4  # PresentRecord.flags
+PRESENT_ESTIMATED, PRESENT_GESTURE_LATENCY = 8, 64
+PRESENT_GPU_TIMED, PRESENT_GPU_LOST = 16, 32
 ROOT_SITE, OTHER_SITE = 0, 1  # site 0 is the root (empty name), site 1 `<other>`, the fold target
 PAGE_NONE, PAGE_OTHER = 0, 0xFFFF
 
@@ -86,13 +89,15 @@ RECORD_KEYS = ("version", "flags", "window", "page", "cause_bits", "frame", "com
                "inputs")
 JOINED_KEYS = ("shown_ns", "gpu_ns", "render_ns", "input_to_shown_us", "missed_vblanks", "jank")
 # Attribution block: header (version u8, flags u8, entries u16, folded ops u32), then at most 256 28-byte entries.
-# ADR-0051 s4.2 says 24 bytes an entry but lists 28 bytes of fields; gui::profile keeps all 28.
 BLOCK = struct.Struct("<BBHI")
 BLOCK_ENTRIES = 256
 BLOCK_FOLDED, BLOCK_SATURATED = 1, 2  # header flags: some entry holds folded ops; the folded count was clipped
 ENTRY = struct.Struct("<IIBBHIIII")
 # PresentRecord, 64 bytes.
-PRESENT = struct.Struct("<BBHIQQQQQQI4x")
+FRAMES_VERSION = PRESENT_VERSION = 2
+PRESENT = struct.Struct("<BBHIQQQQQQII")
+OS_WINDOW = struct.Struct("<H")
+PRESENT_MEMBER = struct.Struct("<IQ")
 PROFILE_FIELDS = ("page", "why", "phase", "site", "op", "count", "unchanged", "self_ns", "max_ns")
 assert len(COUNT_FIELDS) == 38 and RECORD.size == 384 and ENTRY.size == 28 and PRESENT.size == 64
 assert BLOCK.size == 8
@@ -139,12 +144,12 @@ def get_varint(buf, pos: int) -> tuple[int, int]:
             raise FormatError("truncated varint")
         byte = buf[pos]
         pos += 1
+        if shift == 63 and byte > 1:
+            raise FormatError("varint exceeds u64")
         result |= (byte & 0x7F) << shift
         if byte < 0x80:
             return result, pos
         shift += 7
-        if shift > 70:
-            raise FormatError("varint too long")
 
 
 def blob_out(raw: bytes) -> str:
@@ -216,7 +221,7 @@ def unpack_record(buf, pos: int = 0) -> dict:
 ENTRY_KEYS = ("site", "why", "phase", "op", "flags", "count", "unchanged", "self_ns", "max_ns")
 PRESENT_KEYS = (
     "version", "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns",
-    "shown_ns", "first_input_seq",
+    "shown_ns", "present_seq", "input_to_shown_us",
 )
 
 
@@ -255,21 +260,26 @@ def decode_block(raw, pos: int) -> tuple[list, dict, int]:
     return entries, head, pos + n * ENTRY.size
 
 
-def encode_frames(records, presents=()) -> bytes:
-    """A `frames` blob: version, varint count, each frame record with its attribution block, then present records."""
-    out = bytearray([VERSION])
+def encode_frames(records, presents=(), window=0) -> bytes:
+    """A v2 frames blob with exact membership in the OS window's present section."""
+    out = bytearray([FRAMES_VERSION])
     put_varint(out, len(records))
     for r in records:
         out += pack_record(r)
         out += encode_block(r.get("entries", ()))
+    out += OS_WINDOW.pack(window)
     put_varint(out, len(presents))
     for p in presents:
-        out += PRESENT.pack(VERSION, *(p.get(k, 0) for k in PRESENT_KEYS[1:]))
+        out += PRESENT.pack(PRESENT_VERSION, *(p.get(k, 0) for k in PRESENT_KEYS[1:]))
+        members = p.get("members", ())
+        put_varint(out, len(members))
+        for member in members:
+            out += PRESENT_MEMBER.pack(*member)
     return bytes(out)
 
 
-def decode_frames(raw: bytes) -> tuple[list, list]:
-    if not raw or raw[0] != VERSION:
+def decode_frames(raw: bytes) -> tuple[list, list, int]:
+    if not raw or raw[0] != FRAMES_VERSION:
         raise FormatError(f"frames blob version {raw[:1].hex()}")
     count, pos = get_varint(raw, 1)
     records = []
@@ -280,19 +290,31 @@ def decode_frames(raw: bytes) -> tuple[list, list]:
         r["entries"], head, pos = decode_block(raw, pos + RECORD.size)
         r.update(head)
         records.append(r)
-    count, pos = get_varint(raw, pos)
+    if pos + OS_WINDOW.size > len(raw):
+        raise FormatError("truncated present section window")
+    window, = OS_WINDOW.unpack_from(raw, pos)
+    count, pos = get_varint(raw, pos + OS_WINDOW.size)
     presents = []
     for _ in range(count):
         if pos + PRESENT.size > len(raw):
             raise FormatError("truncated present record")
         present = dict(zip(PRESENT_KEYS, PRESENT.unpack_from(raw, pos)))
-        if present["version"] != VERSION:
+        if present["version"] != PRESENT_VERSION:
             raise FormatError(f"present record version {present['version']}")
+        if not present["present_seq"]:
+            raise FormatError("zero present sequence")
+        members, pos = get_varint(raw, pos + PRESENT.size)
+        end = pos + members * PRESENT_MEMBER.size
+        if end > len(raw):
+            raise FormatError("truncated present membership")
+        present.update(window=window, members=tuple(PRESENT_MEMBER.iter_unpack(memoryview(raw)[pos:end])))
+        if members and (not present["shown_ns"] or any(not seq for seq, _ in present["members"])):
+            raise FormatError("present membership requires a shown time and nonzero input sequences")
         presents.append(present)
-        pos += PRESENT.size
+        pos = end
     if pos != len(raw):
         raise FormatError(f"{len(raw) - pos} trailing bytes in frames blob")
-    return records, presents
+    return records, presents, window
 
 
 def encode_profile(stacks, folded=0) -> bytes:
@@ -445,20 +467,28 @@ def digest(value) -> str | None:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def view_revision(event):
+    return dig(event, "_dd.document_version") or 0, dig(event, "view.time_spent") or 0
+
+
 def event_key(event, rum: bool) -> tuple:
     """What makes two copies of one event the same event, whatever shape or pull they came from."""
     if rum:
         kind = dig(event, "type")
-        return ("rum", dig(event, "session.id"), kind, dig(event, f"{kind}.id"), None if kind == "view" else
-                dig(event, "date"))
+        ident = dig(event, f"{kind}.id")
+        return ("rum", dig(event, "session.id"), kind, ident,
+                digest({k: v for k, v in event.items() if k != "_dd_id"}) if ident is None else None)
     kind = dig(event, "kind")
     if kind == "session":
         return ("log", dig(event, "session_id"), kind)
-    if kind in ("window", "frames", "incident"):
-        # The names delta too: a window's names spill into `frames` logs with the same empty blob (X7).
+    if kind == "frames":
+        return ("log", dig(event, "session_id"), kind, dig(event, "window_index"),
+                digest(dig(event, "blob")), digest(dig(event, "names")))
+    if kind in ("window", "incident"):
         return ("log", dig(event, "session_id"), kind, dig(event, "window_index"), dig(event, "frame"),
                 dig(event, "incident.signature"), digest(dig(event, "blob")), digest(dig(event, "profile")),
-                digest(dig(event, "names")), dig(event, "date") if kind == "incident" else None)
+                digest(dig(event, "names")), dig(event, "date") if kind == "incident" else None,
+                dig(event, "window"), dig(event, "present_seq"), dig(event, "input_seq"))
     plain = {k: v for k, v in event.items() if k != "_dd_id"}
     return ("log", dig(event, "session_id"), kind, digest(plain))
 
@@ -498,6 +528,9 @@ class Session:
         self.stacks = []
         self.records = {}
         self.presents = []
+        self.presents_by_id = {}
+        self.present_membership = {}
+        self.covering_presents = defaultdict(list)
         self.problems = []
 
     service = property(lambda self: str(self.meta.get("service", "?")))
@@ -560,21 +593,47 @@ class Session:
         for log in self.incidents:
             if dig(log, "blob") is not None:
                 log["_frames"] = self._take_frames(log, f"incident {dig(log, 'incident.signature')}")
-        self.presents.sort(key=lambda p: p["commit"])
+        self.presents = sorted(self.presents_by_id.values(), key=lambda p: (p["drawing_ns"], p["window"], p["present_seq"]))
+        # In sequence order, only presents that advance the highest shown commit can
+        # be the first covering present. Their commits are strictly increasing.
+        for p in sorted(self.presents, key=lambda p: p["present_seq"]):
+            if p["shown_ns"] and p["commit"]:
+                covering = self.covering_presents[p["window"]]
+                if not covering or p["commit"] > covering[-1]["commit"]:
+                    covering.append(p)
         self.views.sort(key=lambda v: dig(v, "date", 0))
         self.actions.sort(key=lambda a: dig(a, "date", 0))
 
     def _take_frames(self, log, label) -> list:
         try:
-            records, presents = decode_frames(blob_in(dig(log, "blob")))
+            records, presents, _ = decode_frames(blob_in(dig(log, "blob")))
+            self._index_presents(presents)
         except (FormatError, ValueError, struct.error) as error:
             self.problems.append(f"{label}: {error}")
             return []
         for r in records:
             self.records.setdefault((r["window"], r["frame"]), r)
-        known = {p["commit"] for p in self.presents}
-        self.presents += [p for p in presents if p["commit"] not in known]
         return [(r["window"], r["frame"]) for r in records]
+
+    def _index_presents(self, presents):
+        """Validate the whole capture before adding any present or membership to the session."""
+        new_presents, new_members = {}, {}
+        for p in presents:
+            window, present_seq = p["window"], p["present_seq"]
+            key = (window, present_seq)
+            old = new_presents.get(key, self.presents_by_id.get(key))
+            if old is not None:
+                if old != p:
+                    raise FormatError(f"conflicting present capture for window {window} present {present_seq}")
+                continue
+            new_presents[key] = p
+            for seq, arrival in p["members"]:
+                member = (window, seq)
+                if member in new_members or member in self.present_membership:
+                    raise FormatError(f"conflicting membership for window {window} input {seq}")
+                new_members[member] = (present_seq, arrival)
+        self.presents_by_id.update(new_presents)
+        self.present_membership.update(new_members)
 
 
 class Store:
@@ -632,7 +691,7 @@ class Store:
                 old = self.seen.get(key)
                 if old is not None:
                     self.duplicates += 1
-                    if (dig(event, "view.time_spent") or 0) > (dig(old, "view.time_spent") or 0):
+                    if view_revision(event) > view_revision(old):
                         s.views[s.views.index(old)] = event
                         self.seen[key] = event
                     return
@@ -827,14 +886,96 @@ def sessions_text(store: Store) -> str:
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Joins (ADR-0051 s7 join keys): inputs by input_seq, frames by (window, frame), incidents by frame.
+# Joins use the session and OS window before any frame, present or input identity.
 
 
-def record_for_input(session: Session, seq: int):
-    for r in session.sorted_records():
-        if r["inputs"] and r["first_input_seq"] <= seq < r["first_input_seq"] + r["inputs"]:
-            return r
-    return None
+def action_frame(session, action):
+    return session.records.get((dig(action, "context.window"), dig(action, "context.frame")))
+
+
+def action_present(session, action):
+    window = dig(action, "context.window")
+    seq = dig(action, "context.input_seq")
+    present_seq = dig(action, "context.present_seq")
+    member = session.present_membership.get((window, seq))
+    if member and (present_seq is None or present_seq == member[0]):
+        present_seq, arrival = member
+    else:
+        arrival = None
+    return present_seq, session.presents_by_id.get((window, present_seq)), arrival
+
+
+def frame_present(session, frame):
+    if not frame["commit"] or not frame["shown_ns"]:
+        return None
+    covering = session.covering_presents.get(frame["window"], ())
+    i = bisect_left(covering, frame["commit"], key=lambda p: p["commit"])
+    return covering[i] if i < len(covering) else None
+
+
+def gpu_timing(present, frame=None):
+    if present:
+        if present["flags"] & PRESENT_GPU_LOST:
+            return None, "lost"
+        if present["flags"] & PRESENT_GPU_TIMED:
+            return present["gpu_ns"], "measured"
+    elif frame and frame["gpu_ns"]:
+        return frame["gpu_ns"], "measured"
+    return None, "unavailable"
+
+
+def present_detector(present):
+    return "input-latency" if present["flags"] & PRESENT_GESTURE_LATENCY else ""
+
+
+INCIDENT_KEYS = ("window", "frame", "present_seq", "input_seq")
+
+
+def incident_identity(event, rum=False):
+    prefix = "context" if rum else "incident"
+    keys = [dig(event, f"{prefix}.{key}") for key in ("signature", "detector")]
+    return (*keys, *(dig(event, f"context.{key}" if rum else key) for key in INCIDENT_KEYS))
+
+
+def incident_rows(session):
+    errors = defaultdict(deque)
+    for error in session.errors:
+        if dig(error, "context.signature") and dig(error, "context.detector"):
+            date = dig(error, "date") if session.anchor_ms else None
+            errors[incident_identity(error, rum=True), date].append(error)
+    rows = []
+    for log in session.incidents:
+        t0 = dig(log, "t0_ns")
+        date = session.anchor_ms + t0 // 1_000_000 if session.anchor_ms and t0 is not None else None
+        matches = errors.get((incident_identity(log), date))
+        error = matches.popleft() if matches else None
+        rows.append({
+            "t_ns": dig(log, "t0_ns", session.mono_of_date(dig(log, "date"))),
+            "kind": "incident", "incident": dig(log, "incident.kind"),
+            "signature": dig(log, "incident.signature"), "detector": dig(log, "incident.detector"),
+            **{key: dig(log, key) for key in INCIDENT_KEYS},
+            "page": dig(log, "page"), "jank": dig(log, "jank"), "latency_ms": dig(log, "latency_ms"),
+            "top": dig(log, "top") or [], "attached_frames": len(log.get("_frames", [])),
+            "rum_errors": [dig(error, "error.id")] if error else [], "rum_only": False,
+        })
+    for matches in errors.values():
+        for e in matches:
+            rows.append({
+                "t_ns": session.mono_of_date(dig(e, "date")), "kind": "incident", "incident": "perf",
+                "signature": dig(e, "context.signature"), "detector": dig(e, "context.detector"),
+                **{key: dig(e, f"context.{key}") for key in INCIDENT_KEYS},
+                "page": dig(e, "view.name"), "jank": None, "latency_ms": None, "top": [], "attached_frames": 0,
+                "rum_errors": [dig(e, "error.id")], "rum_only": True,
+            })
+    return rows
+
+
+def incident_context(row):
+    keys = " ".join(f"{key} {row[key]}" for key in INCIDENT_KEYS if row[key] is not None)
+    errors = ", ".join(row["rum_errors"])
+    return (f"{keys} page {row['page']}, signature {row['signature']}, "
+            f"jank {row['jank']}, latency {row['latency_ms']} ms, {row['attached_frames']} frames attached"
+            + (f", RUM {'only ' if row['rum_only'] else ''}error {errors}" if errors else ""))
 
 
 def action_kind(action) -> str:
@@ -848,8 +989,29 @@ def top_entries(session, entries, n=3, key="self_ns"):
 
 
 def entry_text(e) -> str:
-    return (f"{e['site'].split('>')[-1]}.{e['op']} x{e['count']} ({e['unchanged']} unch) {ms(e['self_ns'])}ms "
+    return (f"{e['site']}.{e['op']} x{e['count']} ({e['unchanged']} unch) {ms(e['self_ns'])}ms "
             f"[{e['why']} / {e['phase']}]")
+
+
+def window_telemetry(session):
+    extras = defaultdict(lambda: defaultdict(int))
+    for log in session.frames_logs:
+        for key in ("names_cut", "cut"):
+            if dig(log, key) is not None:
+                extras[dig(log, "window_index")][key] += dig(log, key)
+    fields = ("frames_sent", "frames_unsent", "frames_dropped", "presents_sent", "presents_unsent",
+              "presents_dropped", "gpu_times_lost", "incidents_unsent", "resident_bytes", "cpu_us")
+    for w in session.windows:
+        info = {key: dig(w, key) for key in fields if dig(w, key) is not None}
+        dropped = dict(dig(w, "dropped") or {})
+        dropped.update({key.removeprefix("dropped."): value for key, value in w.items() if key.startswith("dropped.")})
+        if dropped:
+            info["dropped"] = dropped
+        frame_logs = extras.pop(dig(w, "window_index"), {})
+        for key in ("names_cut", "cut"):
+            if key in w or key in frame_logs:
+                info[key] = (dig(w, key) or 0) + frame_logs.get(key, 0)
+        yield w, info
 
 
 def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
@@ -858,11 +1020,12 @@ def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
         rows.append({"t_ns": session.mono_of_date(dig(v, "date")), "kind": "view",
                      "page": dig(v, "view.name"), "view": dig(v, "view.id"),
                      "time_spent_ms": round((dig(v, "view.time_spent") or 0) / 1e6, 1)})
-    for w in session.windows:
+    for w, telemetry in window_telemetry(session):
         pages = dig(w, "pages") or {}
         rows.append({
             "t_ns": int(dig(w, "t0_ns", 0)), "kind": "window", "window": dig(w, "window_index"),
             "frames": dig(w, "frames"), "profile_folded": w.get("_folded", dig(w, "profile_folded", 0)),
+            **telemetry,
             "pages": {
                 name: {
                     "frames": p.get("frames"), "ui_p95_ms": round((dig(p, "phases_us.ui.p95") or 0) / 1e3, 2),
@@ -872,51 +1035,65 @@ def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
                 } for name, p in pages.items()
             },
         })
-    incident_frames = defaultdict(list)
-    for log in session.incidents:
-        frame = dig(log, "frame")
-        detector = dig(log, "incident.detector") or dig(log, "incident.kind")
-        incident_frames[frame].append(detector)
+    incidents = incident_rows(session)
+    incident_frames, frame_actions = defaultdict(list), defaultdict(list)
+    keyed_presents = {}
+    for row in incidents:
+        incident_frames[row["window"], row["frame"]].append(row["detector"] or row["incident"])
+    for action in session.actions:
+        key = (dig(action, "context.window"), dig(action, "context.frame"))
+        frame_actions[key].append(f"{action_kind(action)}#{dig(action, 'context.input_seq')}")
+        seq = dig(action, "context.present_seq")
+        if key in session.records and seq is not None:
+            previous = keyed_presents.get(key)
+            if previous is None or seq < previous[0]:
+                keyed_presents[key] = (seq, dig(action, "context.shown_ns"))
     for r in session.sorted_records():
-        actions = [a for a in session.actions
-                   if r["inputs"] and r["first_input_seq"] <= int(dig(a, "context.input_seq", -1))
-                   < r["first_input_seq"] + r["inputs"]]
+        key = (r["window"], r["frame"])
+        if key in keyed_presents:
+            present_seq, shown_ns = keyed_presents[key]
+            p = session.presents_by_id.get((r["window"], present_seq))
+        else:
+            p = frame_present(session, r)
+            present_seq = p["present_seq"] if p else None
+            shown_ns = None
+        if p:
+            shown_ns = p["shown_ns"] or None
+        elif shown_ns is None and 0 < r["shown_ns"] < 0xFFFFFFFF:
+            shown_ns = r["t0_ns"] + r["shown_ns"]
+        gpu_ns, gpu_status = gpu_timing(p, r)
         rows.append({
             "t_ns": r["t0_ns"], "kind": "frame", "window": r["window"], "frame": r["frame"], "commit": r["commit"],
             "page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
             "inputs": [r["first_input_seq"], r["inputs"]] if r["inputs"] else [],
             "ui_ms": round(ui_total(r) / 1e6, 3), "layout_ms": round(r["ui"]["layout"] / 1e6, 3),
-            "render_ms": round(r["render_ns"] / 1e6, 3), "gpu_ms": round(r["gpu_ns"] / 1e6, 3),
-            "shown_ms": round(r["shown_ns"] / 1e6, 3), "missed": r["missed_vblanks"],
+            "render_ms": round(r["render_ns"] / 1e6, 3),
+            "gpu_ms": round(gpu_ns / 1e6, 3) if gpu_ns is not None else None, "gpu_status": gpu_status,
+            "shown_ms": round((shown_ns - r["t0_ns"]) / 1e6, 3) if shown_ns is not None else None,
+            "missed": r["missed_vblanks"], "shown_ns": shown_ns, "present_seq": present_seq,
+            "input_to_shown_ms": r["input_to_shown_us"] / 1000 if r["input_to_shown_us"] else None,
             "jank": name_of(JANK, r["jank"]), "detectors": detectors_text(r["detectors"]),
-            "baseline": not r["detectors"] and not r["missed_vblanks"], "damage_px": r["counts"]["damage_px"],
+            "damage_px": r["counts"]["damage_px"],
             "top": [entry_text(e) for e in top_entries(session, r["entries"])],
-            "actions": [f"{action_kind(a)}#{dig(a, 'context.input_seq')}" for a in actions],
-            "incidents": incident_frames.get(r["frame"], []),
+            "actions": frame_actions.get(key, []), "incidents": incident_frames.get(key, []),
         })
-    for a in session.actions:
-        seq = dig(a, "context.input_seq")
-        joined = record_for_input(session, int(seq)) if seq is not None else None
-        present = present_for_input(session, int(seq)) if seq is not None and joined is None else None
+    for p in session.presents:
+        gpu_ns, gpu_status = gpu_timing(p)
         rows.append({
-            "t_ns": int(dig(a, "context.mono_ns") or session.mono_of_date(dig(a, "date"))), "kind": "action",
-            "input": action_kind(a), "input_seq": seq, "target": dig(a, "action.target.name"),
-            "latency_ms": dig(a, "context.latency_ms"), "frame": dig(a, "context.frame"),
-            "joined": "record" if joined else f"compositor present, commit {present['commit']}" if present
-            else "no record (frame not sent)",
+            "t_ns": p["shown_ns"] or p["drawing_ns"], "kind": "present", "window": p["window"],
+            "present_seq": p["present_seq"], "commit": p["commit"], "shown_ns": p["shown_ns"] or None,
+            "estimated": bool(p["flags"] & PRESENT_ESTIMATED), "detector": present_detector(p),
+            "gpu_ns": gpu_ns, "gpu_status": gpu_status,
+            "members": [{"input_seq": seq, "arrival_ns": arrival, "input_to_shown_ns": p["shown_ns"] - arrival}
+                        for seq, arrival in p["members"]],
         })
-    for log in session.incidents:
-        rows.append({
-            "t_ns": int(dig(log, "t0_ns") or session.mono_of_date(dig(log, "date"))), "kind": "incident",
-            "incident": dig(log, "incident.kind"), "detector": dig(log, "incident.detector"),
-            "frame": dig(log, "frame"), "page": dig(log, "page"),
-            "top": [f"{t.get('site')} {t.get('op')} [{t.get('why')} / {t.get('phase')}]"
-                    for t in (dig(log, "top") or [])[:3]],
-        })
+    rows.extend(dict(r, kind="action") for r in interaction_rows([session]))
+    rows.extend(incidents)
     for t in session.long_tasks:
         rows.append({"t_ns": session.mono_of_date(dig(t, "date")), "kind": "long_task",
+                     "window": dig(t, "context.window"),
                      "frame": dig(t, "context.frame"), "duration_ms": round((dig(t, "long_task.duration") or 0) / 1e6, 1)})
-    order = {"view": 0, "window": 1, "action": 2, "frame": 3, "incident": 4, "long_task": 5}
+    order = {"view": 0, "window": 1, "action": 2, "frame": 3, "present": 4, "incident": 5, "long_task": 6}
     rows.sort(key=lambda r: (r["t_ns"], order[r["kind"]]))
     if start_s is not None:
         rows = [r for r in rows if r["t_ns"] >= start_s * 1e9 or r["kind"] == "window" and r["t_ns"] + 10e9 > start_s * 1e9]
@@ -931,34 +1108,49 @@ def timeline_text(session: Session, rows) -> str:
         t = f"{r['t_ns'] / 1e9:9.3f}s"
         k = r["kind"]
         if k == "view":
-            out.append(f"{t} VIEW    {r['page']} ({r['time_spent_ms']} ms)")
+            out.append(f"{t} VIEW    {r['page']} ({r['view']}, {r['time_spent_ms']} ms)")
         elif k == "window":
             out.append(f"{t} WINDOW  {r['window']}: {r['frames']} frames, folded {r['profile_folded']}")
+            telemetry = {key: value for key, value in r.items()
+                         if key not in ("t_ns", "kind", "window", "frames", "profile_folded", "pages", "dropped")}
+            telemetry.update({f"dropped.{key}": value for key, value in r.get("dropped", {}).items() if value})
+            if telemetry:
+                out.append(f"{'':19}" + ", ".join(f"{key} {value}" for key, value in telemetry.items()))
             for name, p in r["pages"].items():
                 jank = ", ".join(f"{j} {n}" for j, n in (p["jank"] or {}).items() if n) or "none"
                 out.append(f"{'':11}         {name}: {p['frames']} frames, ui p95 {p['ui_p95_ms']} ms, shown p95 "
                            f"{p['shown_p95_ms']} ms, missed {p['missed_vblanks']}, jank {jank}, unchanged "
                            f"{100 * p['waste_share']:.0f}% of ops")
         elif k == "frame":
-            flags = " baseline" if r["baseline"] else ""
             det = f" DETECT {r['detectors']}" if r["detectors"] else ""
-            inputs = f" inputs #{r['inputs'][0]}+{r['inputs'][1]}" if r["inputs"] else ""
+            inputs = f" {r['inputs'][1]} UI inputs, first #{r['inputs'][0]}" if r["inputs"] else ""
             out.append(f"{t} FRAME   {r['frame']} {r['page'].split('>')[-1]} causes {r['causes']}{inputs} ui "
-                       f"{r['ui_ms']} (layout {r['layout_ms']}) render {r['render_ms']} gpu {r['gpu_ms']} shown "
-                       f"{r['shown_ms']} ms missed {r['missed']} jank {r['jank']} damage {r['damage_px']}{det}{flags}")
+                       f"{r['ui_ms']} (layout {r['layout_ms']}) render {r['render_ms']} gpu {gpu_text(r)} shown "
+                       f"{r['shown_ms']} ms missed {r['missed']} jank {r['jank']} damage {r['damage_px']}{det}")
+            out.append(f"{'':19}window {r['window']} present {r['present_seq']} shown {r['shown_ns']} ns "
+                       f"input-to-shown {r['input_to_shown_ms']} ms")
             for line in r["top"]:
                 out.append(f"{'':19}{line}")
             if r["actions"] or r["incidents"]:
                 out.append(f"{'':19}joins: actions {r['actions']} incidents {r['incidents']}")
         elif k == "action":
-            out.append(f"{t} ACTION  {r['input']} #{r['input_seq']} on {r['target']} latency {r['latency_ms']} ms "
-                       f"-> frame {r['frame']} ({r['joined']})")
+            latency = (f"gesture p95 {r['gesture_p95_ms']} ms, {r['frames']} frames, {r['missed']} missed, "
+                       f"{r['distance_px']} px" if r["frames"] is not None else f"latency {r['latency_ms']} ms")
+            out.append(f"{t} ACTION  {r['input']} #{r['input_seq']} on {r['target']} {latency} "
+                       f"-> window {r['window']} frame {r['frame']} present {r['present_seq']} "
+                       f"shown {r['shown_ns']} ns ({r['record'] or 'no capture'})")
+        elif k == "present":
+            det = f" DETECT {r['detector']}" if r["detector"] else ""
+            shown = f"shown {r['shown_ns']} ns" if r["shown_ns"] is not None else "unshown"
+            out.append(f"{t} PRESENT {r['present_seq']} window {r['window']} commit {r['commit']} "
+                       f"{shown}{' estimated' if r['estimated'] else ''}, {len(r['members'])} inputs{det}"
+                       + (", gpu lost" if r["gpu_status"] == "lost" else ""))
         elif k == "incident":
-            out.append(f"{t} INCIDENT {r['incident']} {r['detector'] or ''} frame {r['frame']} page {r['page']}")
-            for line in r["top"]:
-                out.append(f"{'':19}{line}")
+            out.append(f"{t} INCIDENT {r['incident']} {r['detector'] or ''} {incident_context(r)}")
+            for top in r["top"][:3]:
+                out.append(f"{'':19}{entry_text(top)}")
         else:
-            out.append(f"{t} LONGTASK frame {r['frame']} {r['duration_ms']} ms")
+            out.append(f"{t} LONGTASK window {r['window']} frame {r['frame']} {r['duration_ms']} ms")
     return "\n".join(out)
 
 
@@ -1001,48 +1193,58 @@ def rank_text(rows, by) -> str:
 # interaction: input -> frames -> present (ADR-0051 s8)
 
 
-def present_for_input(session: Session, seq: int):
-    """The compositor-only present (no UI frame) that applied input `seq`, joined by input sequence."""
-    for p in session.presents:
-        if p["flags"] & PRESENT_NO_UI and p["inputs"] and p["first_input_seq"] <= seq < p["first_input_seq"] + p["inputs"]:
-            return p
-    return None
-
-
 def interaction_rows(sessions) -> list:
     rows = []
     for session in sessions:
         for a in session.actions:
-            seq = dig(a, "context.input_seq")
-            r = record_for_input(session, int(seq)) if seq is not None else None
-            p = present_for_input(session, int(seq)) if seq is not None and r is None else None
+            r = action_frame(session, a)
+            present_seq, p, arrival = action_present(session, a)
+            kind = action_kind(a)
+            mono = dig(a, "context.mono_ns")
+            start = arrival if arrival is not None else mono
+            shown = (p["shown_ns"] or None) if p else dig(a, "context.shown_ns")
+            latency = shown - arrival if shown is not None and arrival is not None else None
+            exact_ms = latency / 1e6 if latency is not None else None
+            reported_ms = dig(a, "context.latency_ms")
+            gesture = dig(a, "context.frames") is not None
+            gpu_ns, gpu_status = gpu_timing(p, r)
             row = {
-                "session": session.id, "input": action_kind(a), "input_seq": seq,
-                "target": dig(a, "action.target.name"), "latency_ms": dig(a, "context.latency_ms"),
-                "frame": dig(a, "context.frame"), "frames": dig(a, "context.frames"),
-                "missed": dig(a, "context.missed"), "record": "frame" if r else "present" if p else None,
+                "session": session.id, "input": kind, "input_seq": dig(a, "context.input_seq"),
+                "t_ns": start if start is not None else session.mono_of_date(dig(a, "date")),
+                "window": dig(a, "context.window"), "view": dig(a, "view.id"), "page": dig(a, "view.name"),
+                "target": dig(a, "action.target.name"), "latency_ms": reported_ms if gesture or exact_ms is None else exact_ms,
+                "frame": dig(a, "context.frame"), "present_seq": present_seq,
+                "shown_ns": shown, "arrival_ns": arrival, "input_to_shown_ns": latency, "input_to_shown_ms": exact_ms,
+                "frames": dig(a, "context.frames"), "missed": dig(a, "context.missed"),
+                "distance_px": dig(a, "context.distance_px"), "gesture_p95_ms": reported_ms if gesture else None,
+                "record": "frame" if r else "present" if p else None,
+                "gpu_ms": round(gpu_ns / 1e6, 3) if gpu_ns is not None else None, "gpu_status": gpu_status,
             }
-            mono = int(dig(a, "context.mono_ns") or 0)
-            if p is not None:  # compositor-only: no UI frame ran, the render thread presented the input
+            if p:
                 row.update({
-                    "commit": p["commit"], "queue_ms": round(max(0, p["drawing_ns"] - mono) / 1e6, 3), "ui_ms": 0.0,
-                    "ui_phases_ms": {}, "render_ms": round(max(0, p["submitted_ns"] - p["drawing_ns"]) / 1e6, 3),
-                    "gpu_ms": round(p["gpu_ns"] / 1e6, 3),
-                    "present_ms": round(max(0, p["shown_ns"] - p["submitted_ns"] - p["gpu_ns"]) / 1e6, 3),
-                    "input_to_shown_ms": round(max(0, p["shown_ns"] - mono) / 1e6, 3),
-                    "sites": [f"compositor present, commit {p['commit']} shown again, no UI work"],
+                    "commit": p["commit"], "present_detector": present_detector(p),
+                    "shown_estimated": bool(p["flags"] & PRESENT_ESTIMATED),
+                    "queue_ms": round(max(0, p["drawing_ns"] - start) / 1e6, 3) if start is not None else None,
+                    "ui_ms": 0.0 if p["flags"] & PRESENT_NO_UI else None, "ui_phases_ms": {},
+                    "render_ms": round(max(0, p["submitted_ns"] - p["drawing_ns"]) / 1e6, 3),
+                    "present_ms": round(max(0, shown - p["submitted_ns"] - gpu_ns) / 1e6, 3)
+                    if shown is not None and gpu_ns is not None else None,
+                    "sites": [],
                 })
-            if r is not None:
+            if r:
                 ui = ui_total(r)
                 row.update({
-                    "queue_ms": round(max(0, r["t0_ns"] - mono) / 1e6, 3),
+                    "queue_ms": round(max(0, r["t0_ns"] - start) / 1e6, 3) if start is not None else None,
                     "ui_ms": round(ui / 1e6, 3),
                     "ui_phases_ms": {k: round(v / 1e6, 3) for k, v in r["ui"].items() if v and k != "shape"},
-                    "render_ms": round(r["render_ns"] / 1e6, 3), "gpu_ms": round(r["gpu_ns"] / 1e6, 3),
-                    "present_ms": round(max(0, r["shown_ns"] - ui - r["render_ns"] - r["gpu_ns"]) / 1e6, 3),
-                    "input_to_shown_ms": round(r["input_to_shown_us"] / 1e3, 3),
+                    "frame_page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
+                    "detectors": detectors_text(r["detectors"]),
                     "sites": [entry_text(e) for e in top_entries(session, r["entries"], 4)],
                 })
+                if not p:
+                    row.update(render_ms=r["render_ns"] / 1e6,
+                               present_ms=round(max(0, r["shown_ns"] - ui - r["render_ns"] - gpu_ns) / 1e6, 3)
+                               if r["shown_ns"] and gpu_ns is not None else None)
             rows.append(row)
     return rows
 
@@ -1057,7 +1259,8 @@ def interaction_summary(rows) -> list:
         rec = [r for r in items if r["record"]]
 
         def mean(key, rec=rec):
-            return round(sum(r[key] for r in rec) / len(rec), 3) if rec else None
+            values = [r[key] for r in rec if r[key] is not None]
+            return round(sum(values) / len(values), 3) if values else None
         out.append({
             "input": kind, "n": len(items), "p50_ms": percentile(lat, 0.5), "p95_ms": percentile(lat, 0.95),
             "max_ms": max(lat, default=0), "with_record": len(rec), "queue_ms": mean("queue_ms"),
@@ -1067,6 +1270,10 @@ def interaction_summary(rows) -> list:
     return out
 
 
+def gpu_text(row):
+    return row["gpu_status"] if row["gpu_ms"] is None else row["gpu_ms"]
+
+
 def interaction_text(rows) -> str:
     summary = interaction_summary(rows)
     head = table(
@@ -1074,15 +1281,21 @@ def interaction_text(rows) -> str:
           s["render_ms"], s["gpu_ms"], s["present_ms"]) for s in summary],
         ("input", "n", "p50 ms", "p95 ms", "max ms", "records", "queue", "ui", "render", "gpu", "present"),
     )
-    lines = [head, "", "per input (breakdown where the frame record, or a compositor-only present, was sent):"]
+    lines = [head]
     for r in rows:
-        extra = f" frames {r['frames']} missed {r['missed']}" if r["frames"] is not None else ""
+        extra = (f" gesture p95 {r['gesture_p95_ms']} ms, {r['frames']} frames, {r['missed']} missed, "
+                 f"{r['distance_px']} px") if r["frames"] is not None else ""
         lines.append(f"{r['session'][:8]} {r['input']} #{r['input_seq']} {r['target']} {r['latency_ms']} ms "
-                     f"frame {r['frame']}{extra}")
+                     f"page {r['page']} window {r['window']} frame {r['frame']} present {r['present_seq']} "
+                     f"shown {r['shown_ns']} ns{extra}")
         if r["record"]:
-            phases = " ".join(f"{k} {v}" for k, v in r["ui_phases_ms"].items()) or "none: compositor only"
+            phases = " ".join(f"{k} {v}" for k, v in r["ui_phases_ms"].items()) or "-"
             lines.append(f"    queue {r['queue_ms']} | ui {r['ui_ms']} ({phases}) | render {r['render_ms']} | gpu "
-                         f"{r['gpu_ms']} | present {r['present_ms']} = {r['input_to_shown_ms']} ms input-to-shown")
+                         f"{gpu_text(r)} | present {r['present_ms']} | input-to-shown {r['input_to_shown_ms']} ms")
+            if r.get("causes"):
+                lines.append(f"    frame page {r['frame_page']}, causes {r['causes']}, detectors {r['detectors'] or 'none'}")
+            if r.get("present_detector"):
+                lines.append(f"    present detector {r['present_detector']}")
             lines += [f"      {s}" for s in r["sites"]]
     return "\n".join(lines)
 
@@ -1155,6 +1368,21 @@ def findings(session: Session, window=None) -> list:
     return found
 
 
+def explain_detectors(session, window):
+    def in_scope(t_ns):
+        return window is None or t_ns // 10**10 == window
+
+    incidents = [r for r in incident_rows(session) if in_scope(r["t_ns"])]
+    frames = [{"frame": r["frame"], "window": r["window"], "t_ns": r["t0_ns"],
+               "page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
+               "detectors": detectors_text(r["detectors"]), "top": top_entries(session, r["entries"])}
+              for r in session.sorted_records() if r["detectors"] and in_scope(r["t0_ns"])]
+    presents = [{"window": p["window"], "present_seq": p["present_seq"], "shown_ns": p["shown_ns"],
+                 "detector": present_detector(p)}
+                for p in session.presents if present_detector(p) and in_scope(p["shown_ns"])]
+    return {"incidents": incidents, "detector_frames": frames, "detector_presents": presents}
+
+
 def explain_text(session: Session, at_s=None, limit=10) -> str:
     window = int(at_s // 10) if at_s is not None else None
     out = [f"EXPLAIN session {session.id}: {session.service} {session.version} on {session.os}, start "
@@ -1167,20 +1395,19 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
         out += [f"DATA PROBLEM: {p}" for p in session.problems]
 
     out.append("\n== Detector incidents")
-    incidents = [i for i in session.incidents if window is None or
-                 int((dig(i, "t0_ns") or 0) // 10**10) == window]
-    if not incidents:
+    detected = explain_detectors(session, window)
+    if not any(detected.values()):
         out.append("none")
-    for log in incidents:
-        kind = dig(log, "incident.kind")
-        frame = dig(log, "frame")
-        t = (dig(log, "t0_ns") or 0) / 1e9
-        out.append(f"- {kind} {dig(log, 'incident.detector') or ''} at {t:.2f} s, frame {frame}, page "
-                   f"{dig(log, 'page')}, jank {dig(log, 'jank')}, latency {dig(log, 'latency_ms')} ms, "
-                   f"{len(log.get('_frames', []))} frames attached")
-        for top in (dig(log, "top") or [])[:3]:
-            out.append(f"    {top.get('site')} | why {top.get('why')} | phase {top.get('phase')} | op {top.get('op')}"
-                       f" | {top.get('count')} ops, {top.get('unchanged')} unchanged, {ms(top.get('self_ns', 0))} ms")
+    for row in detected["incidents"]:
+        out.append(f"- {row['incident']} {row['detector'] or ''} at {row['t_ns'] / 1e9:.3f} s, {incident_context(row)}")
+        out.extend(f"    {entry_text(e)}" for e in row["top"][:3])
+    for p in detected["detector_presents"][:limit]:
+        out.append(f"- DETECT {p['detector']} on window {p['window']} present {p['present_seq']} "
+                   f"shown {p['shown_ns']} ns")
+    for r in detected["detector_frames"][:limit]:
+        out.append(f"- DETECT {r['detectors']} on window {r['window']} frame {r['frame']} at {r['t_ns'] / 1e9:.3f} s, "
+                   f"page {r['page']}, causes {r['causes']}")
+        out.extend(f"    {entry_text(e)}" for e in r["top"])
 
     out.append("\n== Findings (site | why | phase | op)")
     found = findings(session, window)
@@ -1302,11 +1529,8 @@ def interaction_records(session, selector: str):
             continue
         if not selector.isdigit() and action_kind(a) != selector:
             continue
-        frames = int(dig(a, "context.frames") or 1)
-        recs = [r for r in session.sorted_records()
-                if r["inputs"] and r["first_input_seq"] <= int(seq) + frames - 1 and
-                int(seq) < r["first_input_seq"] + r["inputs"]]
-        picked.append((f"{action_kind(a)}#{seq}", recs))
+        record = action_frame(session, a)
+        picked.append((f"{action_kind(a)}#{seq}", [record] if record else []))
     return picked
 
 

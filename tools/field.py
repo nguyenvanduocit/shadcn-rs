@@ -10,7 +10,7 @@ payload formats are in tools/fixtures/field/README.md.
 import argparse
 import contextlib
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import hashlib
 import importlib
@@ -334,7 +334,9 @@ def flame_samples(args, sessions):
 def trace_records(args, session):
     records = session.sorted_records()
     if args.interaction:
-        records = [r for _, recs in fp.interaction_records(session, args.interaction) for r in recs]
+        selected = {(r["window"], r["frame"]) for _, recs in fp.interaction_records(session, args.interaction)
+                    for r in recs}
+        records = [r for r in records if (r["window"], r["frame"]) in selected]
     if args.page:
         records = [r for r in records if fp.page_matches(session.names.page(r["page"]), args.page)]
     if args.window is not None:
@@ -429,7 +431,8 @@ def cmd_explain(args):
             at = float(args.at)
     if args.json:
         window = int(at // 10) if at is not None else None
-        print(json.dumps({"session": session.id, "findings": fp.findings(session, window)}, indent=1))
+        print(json.dumps({"session": session.id, **fp.explain_detectors(session, window),
+                          "findings": fp.findings(session, window), "problems": session.problems}, indent=1))
     else:
         print(fp.explain_text(session, at, args.limit))
 
@@ -483,9 +486,11 @@ def conformance():
     """The decoder's layouts against gui::profile's source (FIELD-TYPES): offsets, widths and enum orders.
 
     Reads the Rust text, not this tool's tables, so a layout change on either side fails here. Returns
-    (name, ok, detail) checks; none when the gui source is absent."""
-    if not GUI_PROFILE.exists() or not (GUI_PROFILE_DIR / "record.rs").exists():
-        return []
+    (name, ok, detail) checks, including a failure when layout sources are absent."""
+    missing = [p for p in (GUI_PROFILE, *(GUI_PROFILE_DIR / name for name in ("record.rs", "detect.rs", "site.rs",
+                                                                             "fold.rs"))) if not p.is_file()]
+    if missing:
+        return [("gui::profile layout sources are available", False, ", ".join(map(str, missing)))]
     profile = GUI_PROFILE.read_text()
     record = (GUI_PROFILE_DIR / "record.rs").read_text()
     detect = (GUI_PROFILE_DIR / "detect.rs").read_text()
@@ -560,7 +565,7 @@ def conformance():
     theirs = [(int(o), int(w)) for w, o in re.findall(r"w\.u(\d+)\((\d+),", block.group(0))] if block else None
     same("attribution block header", theirs, struct_offsets(fp.BLOCK.format))
     present = re.search(r"impl PresentRecord \{.*?fn encode\(.*?\n    \}", record, re.S)
-    theirs = sorted((int(o), int(w), n) for w, o, n in re.findall(r"w\.u(\d+)\((\d+), (?:self\.(\w+)|VERSION)",
+    theirs = sorted((int(o), int(w), n) for w, o, n in re.findall(r"w\.u(\d+)\((\d+), (?:self\.(\w+)|PRESENT_VERSION)",
                                                                    present.group(0))) if present else None
     ours = sorted((o, w, n if n != "version" else "") for (o, w), n in zip(struct_offsets(fp.PRESENT.format),
                                                                             fp.PRESENT_KEYS))
@@ -642,21 +647,28 @@ def review_r2(check, store, seed, a, b, samples, decoded):
           r["ui"]["input"] == 1 and r["ui"]["forgiven"] == 10 and r["counts"]["writes"] == 100 and
           r["counts"]["late_writes"] == 137 and r["top_writes"] == [(5, 9)], r)
     present = bytearray(64)
-    struct.pack_into("<BBHIQQQQQQI", present, 0, 1, 1, 3, 700, 99, 10, 20, 30, 40, 50, 4242)
-    _, presents = fp.decode_frames(bytes([1, 0, 1]) + bytes(present))
+    for offset, width, value in ((0, 1, 2), (1, 1, 65), (2, 2, 128), (4, 4, 700), (8, 8, 99), (16, 8, 10),
+                                 (24, 8, 20), (32, 8, 30), (40, 8, 40), (48, 8, 50000), (56, 4, 4242), (60, 4, 49)):
+        present[offset:offset + width] = value.to_bytes(width, "little")
+    members = tuple((2 * i + 1, 1000 + i) for i in range(128))
+    present_section = b"\x07\x00\x01" + bytes(present) + b"\x80\x01" + b"".join(
+        struct.pack("<IQ", *member) for member in members)
+    _, presents, window = fp.decode_frames(b"\x02\x00" + present_section)
     check("hand-packed PresentRecord decodes field by field", presents and {k: presents[0][k] for k in (
         "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns", "shown_ns",
-        "first_input_seq")} == {"flags": 1, "inputs": 3, "gpu_ns": 700, "commit": 99, "vblank_ns": 10,
-                                 "target_ns": 20, "drawing_ns": 30, "submitted_ns": 40, "shown_ns": 50,
-                                 "first_input_seq": 4242}, presents)
+        "present_seq", "input_to_shown_us", "members", "window")} ==
+          {"flags": 65, "inputs": 128, "gpu_ns": 700, "commit": 99, "vblank_ns": 10, "target_ns": 20,
+           "drawing_ns": 30, "submitted_ns": 40, "shown_ns": 50000, "present_seq": 4242, "input_to_shown_us": 49,
+           "members": members, "window": 7} and window == 7, presents)
     stacks = fp.decode_profile(leb128([1, 0, 1, 2, why, 3, 10, 13, 240, 230, 7_000_000, 40_000]))
     check("hand-packed profile decodes field by field", stacks == [{
         "page": 2, "why": why, "phase": 3, "site": 10, "op": 13, "count": 240, "unchanged": 230,
         "self_ns": 7_000_000, "max_ns": 40_000}], stacks)
 
-    gesture = [r for r in fp.interaction_rows([a]) if r["record"] == "present"]
+    gesture = [r for r in fp.interaction_rows([a]) if r["input_seq"] == seed["sessions"]["a"]["gesture"]["first_input"]]
     check("interaction joins a compositor-only scroll to its present record", len(gesture) == 1 and
-          gesture[0]["ui_ms"] == 0.0 and gesture[0]["gpu_ms"] > 0 and gesture[0]["queue_ms"] > 0 and
+          gesture[0]["record"] == "present" and gesture[0]["ui_ms"] == 0.0 and gesture[0]["gpu_ms"] > 0 and
+          gesture[0]["queue_ms"] > 0 and
           gesture[0]["input_to_shown_ms"] > gesture[0]["queue_ms"], gesture)
 
     steady = [f for f in fp.findings(a) if f["kind"] == "steady-redraw"]
@@ -669,13 +681,17 @@ def review_r2(check, store, seed, a, b, samples, decoded):
           all(d[1].get("max") == s[1]["max"] for d, s in zip(decoded["samples"], samples)), decoded["types"])
 
     bad = []
+    no_presents = b"\x07\x00\x00"
     for label, raw in (
-            ("FrameRecord", bytes([1, 1]) + bytes([2]) + bytes(rec[1:]) + struct.pack("<BBHI", 1, 0, 0, 0) + b"\0"),
-            ("PresentRecord", bytes([1, 0, 1]) + bytes([2]) + bytes(present[1:])),
-            ("attribution block", bytes([1, 1]) + bytes(rec) + struct.pack("<BBHI", 2, 0, 0, 0) + b"\0"),
-            ("attribution code", bytes([1, 1]) + bytes(rec) + struct.pack("<BBHI", 1, 0, 1, 0) +
-             entry_bytes(10, why, 3, 99, 0, 1, 0, 0, 0) + b"\0"),
-            ("frames blob", bytes([2, 0, 0]))):
+            ("FrameRecord", b"\x02\x01\x02" + bytes(rec[1:]) + struct.pack("<BBHI", 1, 0, 0, 0) + no_presents),
+            ("PresentRecord", b"\x02\x00\x07\x00\x01\x01" + present_section[4:]),
+            ("attribution block", b"\x02\x01" + bytes(rec) + struct.pack("<BBHI", 2, 0, 0, 0) + no_presents),
+            ("attribution code", b"\x02\x01" + bytes(rec) + struct.pack("<BBHI", 1, 0, 1, 0) +
+             entry_bytes(10, why, 3, 99, 0, 1, 0, 0, 0) + no_presents),
+            ("frames blob", b"\x01\x00\x00"),
+            ("present window", b"\x02\x00\x07"),
+            ("present member count overflow", b"\x02\x00\x07\x00\x01" + bytes(present) + b"\x80" * 9 + b"\x02"),
+            ("present membership", b"\x02\x00" + present_section[:-1])):
         try:
             fp.decode_frames(raw)
             bad.append(label)
@@ -738,6 +754,175 @@ def run(argv):
     return out.getvalue(), result
 
 
+def present_referee(run_command, data, session, expected):
+    """Compare the CLI to facts from the fixture plan, independently of the wire reader."""
+    select = [session, *data, "--json"]
+    timeline = json.loads(run_command(["timeline", *select])[0])
+    actions = json.loads(run_command(["interaction", *select])[0])["inputs"]
+    explanation = json.loads(run_command(["explain", *select])[0])
+    sparse = expected["sparse"]
+    window, frame = sparse["window"], sparse["frame"]
+    ui, wheel = sparse["ui_present"], sparse["wheel_present"]
+    gesture = expected["gesture"]
+    out = []
+
+    def check(name, ok):
+        out.append((name, bool(ok)))
+
+    presents = {r["present_seq"]: r for r in timeline if r["kind"] == "present"}
+    check("timeline present preserves estimated shown-by", {seq for seq, p in presents.items() if p["estimated"]}
+          == {sparse["estimated_present"]})
+    check("present identities survive shared commits and repeated captures",
+          len(presents) == expected["presents"] and sum(r["kind"] == "present" for r in timeline) == len(presents) and
+          ui in presents and wheel in presents and presents[ui]["commit"] == presents[wheel]["commit"])
+    frame_row = next((r for r in timeline if r["kind"] == "frame" and r["frame"] == frame), {})
+    check("sparse UI frame joins only its keyed actions", frame_row.get("actions") == ["key#1", "key#3"] and
+          frame_row.get("present_seq") == ui and frame_row.get("window") == window)
+    check("sparse present members come from entries", [m["input_seq"] for m in presents.get(ui, {}).get("members", [])]
+          == [1, 3] and [m["input_seq"] for m in presents.get(wheel, {}).get("members", [])] == [2])
+    for command, rows in (("interaction", actions), ("timeline", [r for r in timeline if r["kind"] == "action"])):
+        inputs = {r["input_seq"]: r for r in rows}
+        check(f"{command} action preserves estimated shown-by", inputs[2].get("shown_estimated") is True and
+              inputs[1].get("shown_estimated") is False)
+        check(f"{command} reports queue, render and GPU timings",
+              [inputs[2].get(k) for k in ("queue_ms", "render_ms", "gpu_ms")] ==
+              [round(v, 3) for v in sparse["wheel_timings_ms"]])
+        check(f"{command} reports sparse action joins and exact nanosecond latency",
+              all(seq in inputs and
+                  (inputs[seq]["window"], inputs[seq]["frame"], inputs[seq]["present_seq"],
+                   inputs[seq]["shown_ns"], inputs[seq]["input_to_shown_ns"]) ==
+                  (window, None if seq == 2 else frame, wheel if seq == 2 else ui, sparse["shown_ns"][str(seq)],
+                   sparse["shown_ns"][str(seq)] - sparse["arrivals"][str(seq)]) for seq in (1, 2, 3)))
+        g = inputs.get(gesture["first_input"], {})
+        check(f"{command} reports one action with gesture metrics and first-present join",
+              sum(r["input_seq"] == gesture["first_input"] for r in rows) == 1 and
+              (g.get("input"), g.get("present_seq"), g.get("frames"), g.get("missed"), g.get("distance_px"),
+               g.get("gesture_p95_ms")) == ("scroll", gesture["first_present"], gesture["frames"],
+                                           gesture["missed"], gesture["distance_px"], gesture["latency_ms"]))
+    check("view snapshots collapse to two visits with stable view IDs",
+          [r["view"] for r in timeline if r["kind"] == "view"] == expected["view_ids"] and
+          [r["view"] for r in actions if r["input_seq"] in (1, gesture["first_input"])] == expected["view_ids"])
+    for command, rows in (("explain", explanation["incidents"]),
+                          ("timeline", [r for r in timeline if r["kind"] == "incident"])):
+        incidents = [r for r in rows if r["input_seq"] == gesture["first_input"]]
+        check(f"{command} joins a gesture incident by window, input and optional ending present",
+              len(incidents) == 1 and
+              (incidents[0]["frame"], incidents[0]["window"], incidents[0]["present_seq"],
+               incidents[0]["rum_errors"], incidents[0]["rum_only"]) ==
+              (None, window, gesture["incident_present"], [gesture["error_id"]], False))
+    flagged = [r["present_seq"] for r in timeline if r["kind"] == "present" and r["detector"] == "input-latency"]
+    wanted = [gesture["incident_present"]] if gesture["incident_present"] is not None else []
+    check("flag 64 reports gesture latency through timeline and explain", flagged == wanted and
+          [p["present_seq"] for p in explanation["detector_presents"]] == wanted)
+    check("frame detector incidents keep attribution and join RUM", any(
+        r["detector"] == "waste" and r["frame"] and r["top"] and r["rum_errors"] and not r["rum_only"]
+        for r in explanation["incidents"]) and any(
+        "waste" in r["detectors"].split(",") for r in explanation["detector_frames"]))
+    window_row = next(r for r in timeline if r["kind"] == "window")
+    check("sender counters, process usage and spilled name cuts survive both JSON shapes",
+          window_row["dropped"] == {"spool": 1, "cut": 2, "messages": 3, "volume": 4, "volume_frames": 5,
+                                    "rejected": 6, "lost_frames": 7, "unreadable": 8, "lost_presents": 9, "rum": 10}
+          and (window_row["names_cut"], window_row["incidents_unsent"], window_row["resident_bytes"],
+               window_row["cpu_us"]) == (3, 5, 26_214_400, 1_250_000)
+          and window_row["frames_sent"] + window_row["frames_unsent"] == window_row["frames"])
+    return out
+
+
+def present_rejections(check):
+    def capture(window, present, seq, arrival):
+        header = struct.pack("<BBHIQQQQQQII", 2, 0, 1, 1, 9, 10, 20, 30, 40, 50, present, 0)
+        return b"\x02\x00" + struct.pack("<HB", window, 1) + header + b"\x01" + struct.pack("<IQ", seq, arrival)
+
+    store = fp.Store()
+    for i, raw in enumerate((capture(7, 3, 5, 12), capture(7, 3, 5, 12), capture(8, 3, 5, 13),
+                             capture(7, 4, 5, 14), capture(7, 3, 5, 15))):
+        store.add({"session_id": "isolated", "kind": "frames", "window_index": i, "blob": fp.blob_out(raw)})
+    s = store.find("isolated")
+    s.finish()
+    check("dedupes repeated captures across log windows, rejects conflicting captures and membership",
+          s.present_membership == {(7, 5): (3, 12), (8, 5): (3, 13)} and
+          set(s.presents_by_id) == {(7, 3), (8, 3)} and len(s.problems) == 2 and
+          "conflicting membership" in s.problems[0] and "conflicting present capture" in s.problems[1], s.problems)
+    s.actions = [{"context": {"window": 8, "frame": 99, "input_seq": 5, "mono_ns": 44}},
+                 {"context": {"window": 7, "input_seq": 6, "mono_ns": 49}},
+                 {"context": {"input_seq": 5, "mono_ns": 12}},
+                 {"context": {"window": 7, "input_seq": 5, "present_seq": 88, "mono_ns": 12}}]
+    rows = fp.interaction_rows([s])
+    check("missing or unmatched join keys leave captures unresolved; membership overrides rounded RUM arrival",
+          (rows[0]["present_seq"], rows[0]["record"], rows[0]["input_to_shown_ns"]) == (3, "present", 37) and
+          [r["record"] for r in rows[1:]] == [None, None, None] and rows[-1]["present_seq"] == 88, rows)
+
+
+def round2_repros(check):
+    def present(seq, commit, flags, shown, gpu):
+        return (struct.pack("<BBHIQQQQQQII", 2, flags, 1 if shown else 0, gpu, commit, 1, 2, 3, 4, shown, seq, 0)
+                + (b"\x01" + struct.pack("<IQ", seq, 1) if shown else b"\x00"))
+
+    for label, shown, duration, keyed in (("tie", 500, 499, None), ("clipped", 5_000_000_001, 0xFFFFFFFF, None),
+                                         ("keyed", 5_000_000_001, 0xFFFFFFFF, 4)):
+        store = fp.Store()
+        record = bytearray(384)
+        struct.pack_into("<BBHHHQQQII", record, 0, 1, 1, 7, 0, 0, 10, 4, 1, 1, 1)
+        struct.pack_into("<I", record, 80, duration)
+        # Captures can arrive out of order. The failed present cannot show the frame.
+        raw = (b"\x02\x01" + record + b"\x01" + bytes(7) + b"\x07\x00\x04"
+               + present(4, 6, 16, shown, 12_000_000) + present(2, 4, 16, 0, 0)
+               + present(3, 5, 32, shown, 0) + present(1, 3, 16, shown, 0))
+        store.add(dict(kind="frames", session_id="s", window_index=0, blob=fp.blob_out(raw)))
+        for seq in (3, 1, 4):
+            store.add(dict(type="action", session={"id": "s"}, action={"id": str(seq), "type": "click"},
+                           context={"window": 7, "frame": 10 if seq == keyed else None,
+                                    "input_seq": seq, "present_seq": seq}))
+        for window in (7, 8):
+            store.add(dict(type="long_task", session={"id": "s"}, date=0,
+                           long_task={"id": str(window), "duration": 50_000_000}, context={"window": window, "frame": 10}))
+        s = store.find("s")
+        s.finish()
+        rows = fp.timeline_rows(s)
+        frame = next(r for r in rows if r["kind"] == "frame")
+        if keyed:
+            action = next(r for r in rows if r["kind"] == "action" and r["frame"] == 10)
+            check("clipped frame agrees with keyed RUM action even when an earlier capture covers its commit",
+                  (frame["present_seq"], frame["shown_ns"]) == (action["present_seq"], action["shown_ns"]) ==
+                  (keyed, shown), frame)
+        else:
+            check(f"{label} frame uses the first covering present and its shown time",
+                  (frame["present_seq"], frame["shown_ns"]) == (3, shown), frame)
+        if label == "clipped":
+            actions = fp.interaction_rows([s])
+            check("lost GPU time is excluded while measured zero contributes to the mean",
+                  [r["gpu_ms"] for r in actions] == [None, 0.0, 12.0] and
+                  fp.interaction_summary(actions)[0]["gpu_ms"] == 6.0 and "gpu lost" in fp.interaction_text(actions),
+                  actions)
+            tasks = [r for r in rows if r["kind"] == "long_task"]
+            check("long-task window survives JSON row and text output",
+                  [(r.get("window"), r["frame"]) for r in tasks] == [(7, 10), (8, 10)] and
+                  all(f"LONGTASK window {w} frame 10" in fp.timeline_text(s, tasks) for w in (7, 8)), tasks)
+
+    s = fp.Session("incidents")
+    s.meta["mono0_epoch_ms"] = 1000
+    keys = {"window": 7, "input_seq": 5}
+    s.incidents = [dict({"incident.signature": "sig", "incident.detector": "input-latency"}, t0_ns=t, **keys)
+                   for t in (10_000_001, 10_000_002, 20_000_001)]
+    s.errors = [{"date": 1000 + date, "error": {"id": ident}, "context": {
+        "signature": "sig", "detector": "input-latency", **keys, "window": window}}
+        for ident, date, window in (("later", 20, 7), ("first", 10, 7), ("second", 10, 7), ("other window", 10, 8))]
+    incidents = fp.incident_rows(s)
+    check("repeated incident identities match one error per log by keys and RUM timestamp",
+          [(r["rum_only"], r["rum_errors"]) for r in incidents] ==
+          [(False, ["first"]), (False, ["second"]), (False, ["later"]), (True, ["other window"])], incidents)
+
+
+def frames_resend_referee():
+    store = fp.Store()
+    for blob, names in (("batch A", None), ("batch B", None), ("empty", {"names": [[1, "first"]]}),
+                        ("empty", {"names": [[2, "second"]]})):
+        log = {"session_id": "resend", "window_index": 0, "kind": "frames", "blob": blob, "names": names}
+        store.add(log)
+        store.add(dict(log, _dd_id=blob + str(names)))
+    return len(store.find("resend").frames_logs) == 4 and store.duplicates == 4
+
+
 def selftest_obs():
     checks = []
 
@@ -776,7 +961,7 @@ def selftest_obs():
     check("sessions lists both", a.id[:8] in text and b.id[:8] in text and "perf:scroll-row-work" in text, text)
 
     text, _ = run(["timeline", a.id[:8], *data, "--from", "29", "--to", "33"])
-    check("timeline joins an action to its frame record", "ACTION  wheel" in text and "(record)" in text, text[:400])
+    check("timeline joins an action to its frame record", "ACTION  scroll" in text and "(frame)" in text, text[:400])
     check("timeline shows the incident and the detector bit", "INCIDENT perf scroll-row-work" in text and
           "DETECT scroll-row-work" in text)
     rows = fp.timeline_rows(a)
@@ -855,7 +1040,7 @@ def selftest_obs():
           and sum(doc["profiles"][0]["weights"]) == fp.totals(samples)["self"])
     trace = json.loads(paths["trace.json"].read_text())["traceEvents"]
     check("trace has UI, render and GPU tracks, inputs and incidents", {e.get("tid") for e in trace} >= {1, 2, 3} and
-          any(e["name"].startswith("input wheel") for e in trace) and
+          any(e["name"].startswith("input scroll") for e in trace) and
           any(e["name"].startswith("incident perf") for e in trace) and
           any(e.get("args", {}).get("synthetic") for e in trace))
     text, written = run(["flame", a.id[:8], *data, "--page", "AppDataPage", "--interaction", "click",
@@ -889,14 +1074,73 @@ def selftest_obs():
 
     text, _ = run(["interaction", *data])
     summary = {r["input"]: r for r in fp.interaction_summary(fp.interaction_rows(store.select([])))}
-    check("interaction covers click, key and wheel", {"click", "key", "wheel"} <= set(summary), summary.keys())
+    check("interaction covers click, key and scroll", {"click", "key", "scroll"} <= set(summary), summary.keys())
     check("interaction breaks down a recorded click", "queue" in text and "input-to-shown" in text and
           summary["click"]["with_record"] >= 1, text[:500])
 
     review_r2(check, store, seed, a, b, samples, decoded)
+    for spec in seed["sessions"].values():
+        for name, ok in present_referee(run, data, spec["id"], spec):
+            check(f"{spec['id'][:8]} {name}", ok)
+    present_rejections(check)
+    round2_repros(check)
+    check("resent frames batches and name spills dedupe by both payload digests", frames_resend_referee())
+    adr = ROOT / "docs/adr/0051-field-data-explains-every-frame.md"
+    check("ADR specifies the frames resend key including both payload digests",
+          "(`session_id`, `kind`, `window_index`, digest of `blob`, digest of `names`)" in adr.read_text())
+    _, trace_files = run(["flame", a.id, *data, "--interaction", "key", "--format", "trace",
+                          "--out", str(out / "a-key")])
+    slices = json.loads(trace_files[0][0].read_text())["traceEvents"]
+    counts = Counter((e["name"], e["ts"]) for e in slices if e["name"].startswith("frame "))
+    check("interaction trace emits one slice per frame, even for two matching inputs",
+          sum(counts.values()) == len(counts) and any(name == f"frame {seed['sessions']['a']['sparse']['frame']}"
+                                                     for name, _ in counts), counts)
 
-    layout = conformance()
-    checks += layout or [("conforms to gui::profile (skipped: no gui source)", True, "")]
+    from unittest.mock import patch
+
+    decode_frames = fp.decode_frames
+
+    def drop_gesture_flag(raw):
+        records, presents, window = decode_frames(raw)
+        for p in presents:
+            p["flags"] &= ~64
+        return records, presents, window
+
+    with patch.object(fp, "decode_frames", drop_gesture_flag):
+        answers = present_referee(run, data, a.id, seed["sessions"]["a"])
+    check("CLI referee fails when the decoder drops present flag 64",
+          [name for name, ok in answers if not ok] == ["flag 64 reports gesture latency through timeline and explain"],
+          answers)
+    with patch.object(fp, "PRESENT_ESTIMATED", 0):
+        answers = present_referee(run, data, a.id, seed["sessions"]["a"])
+    check("CLI referee fails when the reader drops present flag 8",
+          [name for name, ok in answers if not ok] == [
+              "timeline present preserves estimated shown-by", "interaction action preserves estimated shown-by",
+              "timeline action preserves estimated shown-by"], answers)
+
+    import field_dd as dd
+
+    configured = "b4c374e4-fe70-4168-adae-e26563ef9138"
+    config = {"env": {dd.RUM_APPLICATION_KEY: configured}, "dotenv": {}}
+    try:
+        dd.rum_query("*", dd.SHARED_RUM_APPLICATION, **config)
+    except dd.DatadogError as error:
+        check("RUM query itself enforces the configured application", dd.RUM_APPLICATION_KEY in str(error) and
+              dd.rum_query("*", **config) == f"@application.id:{configured}")
+    else:
+        check("RUM query itself enforces the configured application", False)
+    with patch.object(dd, "SHARED_RUM_APPLICATION", None):
+        try:
+            dd.rum_query("*", env={}, dotenv={})
+        except dd.DatadogError as error:
+            check("RUM query refuses cleanly with no configured application", dd.RUM_APPLICATION_KEY in str(error))
+        else:
+            check("RUM query refuses cleanly with no configured application", False)
+
+    checks += conformance()
+    with patch(__name__ + ".GUI_PROFILE", fp.FIXTURES / "absent-profile.rs"):
+        missing_layout = conformance()
+    check("layout conformance fails when its Rust source is missing", any(not ok for _, ok, _ in missing_layout))
 
     failed = [c for c in checks if not c[1]]
     for name, ok, detail in checks:
@@ -927,11 +1171,11 @@ def main(argv=None):
     p.add_argument("--max", type=int, default=None)
     p.add_argument("--application", default=None, help="RUM application id (default from the environment)")
     data(sub.add_parser("sessions", help="sessions with app, version, OS, duration, frames, pages, incidents"))
-    p = data(sub.add_parser("timeline", help="views, windows, frames, actions and incidents of one session, joined"))
+    p = data(sub.add_parser("timeline", help="views, windows, frames, presents, actions and incidents of one session, joined"))
     p.add_argument("session")
     p.add_argument("--from", dest="start", type=float, help="seconds since session start")
     p.add_argument("--to", dest="end", type=float)
-    p.add_argument("--kinds", help="comma list of view,window,frame,action,incident,long_task")
+    p.add_argument("--kinds", help="comma list of view,window,frame,present,action,incident,long_task")
     p = data(sub.add_parser("rank", help="site x why x phase x op ranked across sessions"))
     p.add_argument("sessions", nargs="*", help="session id prefixes, service or service@version (default all)")
     p.add_argument("--by", choices=sorted(fp.RANK_KEYS), default="waste")
@@ -940,7 +1184,7 @@ def main(argv=None):
     p = data(sub.add_parser("flame", help="pprof, speedscope and Chrome trace exports"), json_flag=False)
     p.add_argument("sessions", nargs="*")
     p.add_argument("--page", help="page name or its last segment")
-    p.add_argument("--interaction", help="an input_seq or an input kind (click, key, wheel, ...)")
+    p.add_argument("--interaction", help="an input_seq or an input kind (click, key, scroll, ...)")
     p.add_argument("--frames", action="store_true", help="from the sent frame records instead of window profiles")
     p.add_argument("--window", type=int, help="one 10 s window")
     p.add_argument("--type", choices=sorted(fp.TYPE_ALIASES), default="time", help="speedscope sample type")

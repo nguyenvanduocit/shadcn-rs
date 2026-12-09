@@ -38,6 +38,14 @@ UI_BOX = {"Input": "input", "Effects": "effects", "Build": "build", "Layout": "l
           "Commit": "commit"}
 INTERVAL = 16_666_667
 END_NS = 60_000_000_000
+WINDOW = 7
+WINDOW_TELEMETRY = {
+    "frames_dropped": 2, "presents_dropped": 3, "gpu_times_lost": 4, "incidents_unsent": 5,
+    "resident_bytes": 26_214_400, "cpu_us": 1_250_000, "names_cut": 1,
+    **{f"dropped.{key}": i for i, key in enumerate((
+        "spool", "cut", "messages", "volume", "volume_frames", "rejected", "lost_frames",
+        "unreadable", "lost_presents", "rum"), 1)},
+}
 
 DEFECTS = {
     "scroll": {"name": "per-row reshape on scroll", "finding": "per-row-scroll", "detector": "scroll-row-work",
@@ -108,6 +116,7 @@ class Sim:
             self.at(4.0 + i * INTERVAL / 1e9, entries=[self.e("Card", anim, "Paint", "Record", 1),
                                                      self.e("Card", anim, "Layout", "LayoutAsk", 1)],
                     causes=("Animation",), damage=24_000, upload=2_000)
+        self.at(4.0, sparse=True)
         self.at(12.0, navigate=True)
         t = 12.5
         while t < 50.0:
@@ -130,6 +139,14 @@ class Sim:
         out = {"entries": list(c.get("entries", ())), "causes": set(c.get("causes", ())), "inputs": [],
                "writes": defaultdict(int), "damage": c.get("damage", 0), "upload": c.get("upload", 0), "gpu": 0,
                "actions": []}
+        if c.get("sparse"):
+            first = (1, "key", t_ns - 3_123_456)
+            self.sparse_wheel = (2, "scroll", t_ns - 2_234_567)
+            last = (3, "key", t_ns - 1_345_678)
+            self.seq = 3
+            out["inputs"] += [first, last]
+            out["actions"] += [("key", item, "App>Sidebar>HomePage") for item in (first, last)]
+            out["causes"].add("Input")
         if c.get("navigate"):
             seq = self.input("click", t_ns)
             out["inputs"].append(seq)
@@ -253,22 +270,50 @@ class Sim:
         """A wheel gesture at 58.0-58.5 s that the render thread applies alone: present records flagged without UI,
         no UI frame. Its own random stream, so the UI frames above do not change."""
         rng = random.Random(self.spec["seed"] * 1000 + 7)
-        self.presents, self.gesture = [], []
+        self.gesture = []
+        self.gesture_presents = []
         for i in range(30):
             t = 58_000_000_000 + i * INTERVAL
             vblank = math.ceil(t / INTERVAL) * INTERVAL
             self.seq += 1
-            mono = vblank - rng.randint(1_000_000, 4_000_000)
+            mono = vblank - 43_000_000 - rng.randint(1_000_000, 4_000_000)
             shown_ui = [f for f in self.frames if f["t0_ns"] <= vblank]
             drawing = vblank + rng.randint(200_000, 500_000)
             submitted = drawing + rng.randint(300_000, 700_000)
-            self.presents.append({
-                "flags": fp.PRESENT_NO_UI, "inputs": 1, "gpu_ns": rng.randint(500_000, 900_000),
+            self.gesture_presents.append({
+                "flags": fp.PRESENT_NO_UI | fp.PRESENT_GPU_TIMED, "inputs": 1, "gpu_ns": rng.randint(500_000, 900_000),
                 "commit": shown_ui[-1]["commit"], "vblank_ns": vblank, "target_ns": vblank + INTERVAL,
                 "drawing_ns": drawing, "submitted_ns": submitted, "shown_ns": vblank + INTERVAL,
-                "first_input_seq": self.seq,
+                "members": [(self.seq, mono)],
             })
             self.gesture.append((self.seq, mono))
+        self.sparse_frame = next(f for f in self.frames if f["first_input_seq"] == 1)
+        target = self.sparse_frame["t0_ns"] + self.sparse_frame["shown_ns"] + INTERVAL
+        seq, _, arrival = self.sparse_wheel
+        self.sparse_present = {
+            "flags": fp.PRESENT_NO_UI | fp.PRESENT_ESTIMATED | fp.PRESENT_GPU_TIMED, "inputs": 1, "gpu_ns": 700_000,
+            "commit": self.sparse_frame["commit"], "vblank_ns": target - INTERVAL, "target_ns": target,
+            "drawing_ns": target - 2_000_000, "submitted_ns": target - 1_000_000, "shown_ns": target,
+            "members": [(seq, arrival)],
+        }
+        self.ui_presents = {f["frame"]: self.ui_present(f) for f in self.frames}
+        self.presents = sorted([*self.ui_presents.values(), self.sparse_present, *self.gesture_presents],
+                               key=lambda p: p["drawing_ns"])
+        for seq, present in enumerate(self.presents, 1):
+            present["present_seq"] = seq
+            present["input_to_shown_us"] = max(
+                ((present["shown_ns"] - arrival) // 1000 for _, arrival in present["members"]), default=0)
+
+    def ui_present(self, frame):
+        t0, shown = frame["t0_ns"], frame["t0_ns"] + frame["shown_ns"]
+        drawing = t0 + fp.ui_total(frame)
+        return {
+            "flags": fp.PRESENT_GPU_TIMED, "inputs": frame["inputs"], "gpu_ns": frame["gpu_ns"],
+            "commit": frame["commit"],
+            "vblank_ns": t0, "target_ns": t0 + INTERVAL, "drawing_ns": drawing,
+            "submitted_ns": drawing + frame["render_ns"], "shown_ns": shown,
+            "members": [(seq, arrival) for seq, _, arrival in frame["_inputs"]],
+        }
 
     def cost(self, count, mean):
         total = worst = 0
@@ -361,7 +406,7 @@ class Sim:
             "duplicate_keys": 0, "late_writes": 0,
         }
         frame = {
-            "flags": 0, "detectors": 0, "window": 0, "frame": len(self.frames) + 1, "commit": len(self.frames) + 1, "t0_ns": t0,
+            "flags": 0, "detectors": 0, "window": WINDOW, "frame": len(self.frames) + 1, "commit": len(self.frames) + 1, "t0_ns": t0,
             "page": self.page, "cause_bits": sum(1 << fp.WHY[k] for k in causes),
             "first_input_seq": min((s for s, _, _ in inputs), default=0), "inputs": len(inputs), "ui": ui,
             "shown_ns": shown, "gpu_ns": gpu, "render_ns": render, "missed_vblanks": missed, "jank": jank,
@@ -408,6 +453,22 @@ class Sim:
             f["detectors"] = bits
 
     # ---- payloads -------------------------------------------------------------------------------------------
+    def gesture_metrics(self):
+        latency = sorted((p["shown_ns"] - arrival) // 1000
+                         for p, (_, arrival) in zip(self.gesture_presents, self.gesture))
+        return {"latency_ms": latency[math.ceil(0.95 * len(latency)) - 1] / 1000,
+                "frames": len(latency), "missed": 0, "distance_px": 36 * len(latency)}
+
+    def gesture_incident(self):
+        last = self.gesture_presents[-1]
+        metadata = {"input_seq": self.gesture[0][0], "t0_ns": END_NS}
+        present = None
+        if self.label == "a":
+            present = last
+            metadata.update(present_seq=last["present_seq"], t0_ns=last["shown_ns"])
+            last["flags"] |= 64
+        return metadata, present
+
     def payloads(self):
         spec = self.spec
         anchor = spec["anchor_ms"]
@@ -421,7 +482,7 @@ class Sim:
 
         logs = [log("session", "session start", 0, mono0_epoch_ms=anchor, os=spec["os"], arch=spec["arch"],
                     cpus=8, displays=[{"id": 0, "refresh_ns": INTERVAL}], telemetry_version=2,
-                    gui=f"0.1.0 {spec['commit']}")]
+                    gui=f"0.1.0 {spec['commit']}", telemetry="0.1.0", build="release")]
         rum = []
         sent = {"sites": set(), "names": set(), "pages": set()}
         baseline, second = set(), -1  # the 1 Hz baseline: the first frame of each second
@@ -430,6 +491,7 @@ class Sim:
                 second = f["t0_ns"] // 1_000_000_000
                 baseline.add(f["frame"])
         incidents = self.incidents()
+        gesture_incident, gesture_present = self.gesture_incident()
         for index in range(END_NS // 10**10):
             lo, hi = index * 10**10, (index + 1) * 10**10
             frames = [f for f in self.frames if lo <= f["t0_ns"] < hi]
@@ -440,18 +502,27 @@ class Sim:
                     logs.append(log("incident", f"perf {inc['detector']} on {inc['top'][0]['site']}", inc["t0_ns"],
                                     status="warn", **{"incident.kind": "perf", "incident.detector": inc["detector"],
                                                       "incident.signature": inc["signature"]},
-                                    page=PAGES[inc["page"] - 1], frame=inc["frame"], window=0,
+                                    page=PAGES[inc["page"] - 1], frame=inc["frame"], window=WINDOW,
                                     t0_ns=inc["t0_ns"], top=inc["top"], jank=inc["jank"],
-                                    latency_ms=inc["latency_ms"], blob=fp.blob_out(fp.encode_frames(inc["frames"]))))
-            sent_frames = [f for f in frames if f["detectors"] or f["missed_vblanks"] or f["frame"] in baseline]
+                                    latency_ms=inc["latency_ms"],
+                                    blob=fp.blob_out(fp.encode_frames(inc["frames"], window=WINDOW))))
+            if index == END_NS // 10**10 - 1:
+                logs.append(log("incident", "input-latency", gesture_incident["t0_ns"], status="warn",
+                                **{"incident.kind": "perf", "incident.detector": "input-latency",
+                                   "incident.signature": self.gesture_signature()},
+                                page=PAGES[1], window=WINDOW, top=[], latency_ms=self.gesture_metrics()["latency_ms"],
+                                blob=fp.blob_out(fp.encode_frames([], [gesture_present] if gesture_present else [], WINDOW)),
+                                **gesture_incident))
+            sent_frames = [f for f in frames if f["detectors"] or f["missed_vblanks"] or
+                           f["frame"] in baseline or f["_inputs"]]
             for start in range(0, len(sent_frames), 48):
                 chunk = sent_frames[start:start + 48]
                 logs.append(log("frames", "frame records", hi, window_index=index, frames=len(chunk),
-                                blob=fp.blob_out(fp.encode_frames(chunk))))
+                                blob=fp.blob_out(fp.encode_frames(chunk, window=WINDOW))))
             presents = [p for p in self.presents if lo <= p["vblank_ns"] < hi]
             if presents:
                 logs.append(log("frames", "present records", hi, window_index=index, frames=0,
-                                presents=len(presents), blob=fp.blob_out(fp.encode_frames([], presents))))
+                                presents=len(presents), blob=fp.blob_out(fp.encode_frames([], presents, WINDOW))))
             stacks = defaultdict(lambda: dict.fromkeys(("count", "unchanged", "self_ns", "max_ns"), 0))
             for f in frames:
                 for e in f["entries"]:
@@ -461,11 +532,25 @@ class Sim:
                     s["max_ns"] = max(s["max_ns"], e["max_ns"])
             profile = [dict(zip(("page", "why", "phase", "site", "op"), k), **v) for k, v in sorted(stacks.items())]
             delta = self.delta(sent, frames, incidents, lo, hi)
+            telemetry = WINDOW_TELEMETRY if index == 0 else {}
+            if index == 0:
+                delta["names"].append([98, "z" * 253 + "…"])
+                logs.append(log("frames", "frame records", hi, window_index=index, frames=0,
+                                blob=fp.blob_out(fp.encode_frames([], window=WINDOW)), names_cut=2,
+                                names={"sites": [], "names": [[99, "x" * 253 + "…"], [100, "y" * 253 + "…"]], "pages": []}))
             logs.append(log("window", "window profile", hi, window_index=index, t0_ns=lo,
-                            dur_ns=min(hi, END_NS) - lo, frames=len(frames), frames_dropped=0, profile_folded=0,
-                            names=delta, pages=self.summaries(frames), profile=fp.blob_out(fp.encode_profile(profile))))
+                            dur_ns=min(hi, END_NS) - lo, frames=len(frames), frames_sent=len(sent_frames),
+                            frames_unsent=len(frames) - len(sent_frames), presents_sent=len(presents), presents_unsent=0,
+                            profile_folded=0, names=delta, pages=self.summaries(frames),
+                            profile=fp.blob_out(fp.encode_profile(profile)), **telemetry))
         rum += self.rum_events()
         return logs, rum
+
+    def gesture_signature(self):
+        sig = 0xcbf29ce484222325
+        for byte in b"input-latency\x00\x03\x00\x00\x00":
+            sig = ((sig ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+        return f"{sig:016x}"
 
     def names(self):
         n = fp.Names()
@@ -592,47 +677,61 @@ class Sim:
             return {"type": kind, "date": anchor + t_ns // 1_000_000, "application": {"id": app_id},
                     "session": {"id": self.session, "type": "user"},
                     "view": {"id": v["id"], "url": f"app://{spec['service']}/{v['name']}", "name": v["name"]},
-                    "service": spec["service"], "version": spec["version"], "source": "gui",
+                    "service": spec["service"], "version": spec["version"], "source": "flutter",
                     "os": {"name": spec["os"]}, "_dd": {"format_version": 2}, **fields}
         out = []
         for v in views:
-            out.append(event("view", v["t"], view={"id": v["id"], "url": f"app://{spec['service']}/{v['name']}",
-                                                   "name": v["name"], "time_spent": v["spent"], "is_active": False}))
+            visit = {"id": v["id"], "url": f"app://{spec['service']}/{v['name']}", "name": v["name"]}
+            for version, spent, active in ((1, 0, True), (2, v["spent"], False)):
+                out.append(event("view", v["t"], view=dict(visit, time_spent=spent, is_active=active),
+                                 _dd={"format_version": 2, "document_version": version}))
         gesture = [f for f in self.frames if any(k == "wheel" for _, k, _ in f["_inputs"])]
         for f in self.frames:
             for kind, (seq, input_kind, mono), target in f["_actions"]:
-                context = {"frame": f["frame"], "input_seq": seq, "mono_ns": mono, "input_kind": input_kind,
-                           "shown_ns": f["t0_ns"] + f["shown_ns"], "components": target}
+                p = self.ui_presents[f["frame"]]
+                context = {"window": WINDOW, "frame": f["frame"], "input_seq": seq, "mono_ns": mono,
+                           "input_kind": kind, "present_seq": p["present_seq"], "shown_ns": p["shown_ns"],
+                           "components": target.split(">")}
                 if kind == "scroll":
                     lat = [g["input_to_shown_us"] / 1000 for g in gesture]
                     context.update(latency_ms=round(fp.percentile(lat, 0.95), 1), frames=len(gesture),
                                    missed=sum(g["missed_vblanks"] for g in gesture), distance_px=36 * len(gesture))
                 else:
-                    context["latency_ms"] = round((f["t0_ns"] - mono + f["shown_ns"]) / 1e6, 1)
+                    context["latency_ms"] = (p["shown_ns"] - mono) / 1e6
                 action_type = kind if kind in ("click", "scroll") else "custom"
                 out.append(event("action", mono, action={"id": uuid_of(f"{self.session}-action-{seq}"),
                                                          "type": action_type, "target": {"name": target}},
                                  context=context))
-        if self.gesture:
-            (seq, mono), first = self.gesture[0], self.presents[0]
-            lat = [(p["shown_ns"] - m) / 1e6 for p, (_, m) in zip(self.presents, self.gesture)]
+        first_wheel, _, wheel_at = self.sparse_wheel
+        for (seq, mono), first, metrics in (
+                ((first_wheel, wheel_at), self.sparse_present,
+                 {"latency_ms": (self.sparse_present["shown_ns"] - wheel_at) // 1000 / 1000,
+                  "frames": 1, "missed": 0, "distance_px": 36}),
+                (self.gesture[0], self.gesture_presents[0], self.gesture_metrics())):
             out.append(event("action", mono, action={"id": uuid_of(f"{self.session}-action-{seq}"), "type": "scroll",
                                                      "target": {"name": "App>Sidebar>AppDataPage>FileList"}},
-                             context={"frame": None, "commit": first["commit"], "input_seq": seq, "mono_ns": mono,
-                                      "input_kind": "wheel", "shown_ns": first["shown_ns"],
-                                      "components": "App>Sidebar>AppDataPage>FileList",
-                                      "latency_ms": round(fp.percentile(lat, 0.95), 1), "frames": len(self.gesture),
-                                      "missed": 0, "distance_px": 36 * len(self.gesture)}))
+                             context={"window": WINDOW, "frame": None, "present_seq": first["present_seq"],
+                                      "input_seq": seq, "mono_ns": mono, "input_kind": "scroll",
+                                      "shown_ns": first["shown_ns"], "components": PAGES[1].split(">") + ["FileList"],
+                                      **metrics}))
         for f in self.frames:
             busy = fp.ui_total(f) + f["render_ns"]
             if busy >= 50_000_000:
                 out.append(event("long_task", f["t0_ns"], long_task={"id": uuid_of(f"{self.session}-lt-{f['frame']}"),
-                                                                    "duration": busy}, context={"frame": f["frame"]}))
+                                                                    "duration": busy},
+                                 context={"window": WINDOW, "frame": f["frame"]}))
         for inc in self.incidents():
             out.append(event("error", inc["t0_ns"], error={"id": uuid_of(f"{self.session}-err-{inc['signature']}"),
                                                           "message": f"perf {inc['detector']}", "source": "custom"},
-                             context={"frame": inc["frame"], "detector": inc["detector"],
+                             context={"window": WINDOW, "frame": inc["frame"], "detector": inc["detector"],
                                       "signature": inc["signature"]}))
+        gesture_incident, _ = self.gesture_incident()
+        at = gesture_incident.pop("t0_ns")
+        signature = self.gesture_signature()
+        out.append(event("error", at, error={"id": uuid_of(f"{self.session}-err-gesture"), "message": "input-latency",
+                                             "source": "source"},
+                         context={"window": WINDOW, "frame": None, "signature": signature,
+                                  "detector": "input-latency", **gesture_incident}))
         out.sort(key=lambda e: (e["date"], e["type"]))
         return out
 
@@ -685,7 +784,26 @@ def build() -> dict:
             files[f"{label}-rum-api.jsonl"] = "".join(json.dumps(api_rum(i, x)) + "\n" for i, x in enumerate(rum))
         seed["sessions"][label] = {"id": sim.session, "service": spec["service"], "version": spec["version"],
                                    "os": spec["os"], "seed": spec["seed"], "defects": list(spec["defects"]),
-                                   "frames": len(sim.frames)}
+                                   "frames": len(sim.frames), "presents": len(sim.presents),
+                                   "view_ids": [uuid_of(f"{sim.session}-view-{n}") for n in range(2)],
+                                   "sparse": {"window": WINDOW, "frame": sim.sparse_frame["frame"],
+                                              "ui_present": sim.ui_presents[sim.sparse_frame["frame"]]["present_seq"],
+                                              "wheel_present": sim.sparse_present["present_seq"],
+                                              "estimated_present": sim.sparse_present["present_seq"],
+                                              "wheel_timings_ms": [(sim.sparse_present["drawing_ns"] -
+                                                                    sim.sparse_wheel[2]) / 1e6, 1.0, 0.7],
+                                              "shown_ns": {1: sim.ui_presents[sim.sparse_frame["frame"]]["shown_ns"],
+                                                           2: sim.sparse_present["shown_ns"],
+                                                           3: sim.ui_presents[sim.sparse_frame["frame"]]["shown_ns"]},
+                                              "arrivals": {1: sim.sparse_frame["t0_ns"] - 3_123_456,
+                                                           2: sim.sparse_frame["t0_ns"] - 2_234_567,
+                                                           3: sim.sparse_frame["t0_ns"] - 1_345_678}},
+                                   "gesture": {"first_input": sim.gesture[0][0],
+                                               "first_present": sim.gesture_presents[0]["present_seq"],
+                                               "incident_present": sim.gesture_presents[-1]["present_seq"]
+                                               if label == "a" else None,
+                                               "error_id": uuid_of(f"{sim.session}-err-gesture"),
+                                               **sim.gesture_metrics()}}
         for name in spec["defects"]:
             seed["defects"].append(dict(DEFECTS[name], session=label, key=name))
     seed["absent"] = [dict(DEFECTS[name], session=label, key=name) for label, spec in SESSIONS.items()

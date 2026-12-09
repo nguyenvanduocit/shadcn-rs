@@ -272,9 +272,8 @@ class Client:
             max_events: int | None = None) -> Iterator[dict]:
         """RUM events of the gui-telemetry application only, enforced twice: the query carries the filter as its own
         AND term, and every returned event of another application is dropped and counted in `dropped_rum`."""
-        if application and application != self.application:
-            raise DatadogError(0, f"RUM pulls only read the gui-telemetry application ({RUM_APPLICATION_KEY})")
-        return self._own_rum(self.search(RUM, rum_query(query, self.application), start, end, max_events))
+        scoped = rum_query(query, application, env={RUM_APPLICATION_KEY: self.application}, dotenv={})
+        return self._own_rum(self.search(RUM, scoped, start, end, max_events))
 
     def _own_rum(self, events: Iterator[dict]) -> Iterator[dict]:
         for event in events:
@@ -294,7 +293,9 @@ _APPLICATION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 def gui_telemetry_application(env: dict[str, str] | None = None, dotenv: dict[str, str] | None = None) -> str:
     """The one RUM application a pull may read: GUI_TELEMETRY_RUM_APPLICATION, else gui-telemetry's shared one."""
     application = setting(RUM_APPLICATION_KEY, env, dotenv) or SHARED_RUM_APPLICATION
-    if not _APPLICATION_ID.match(application):
+    if not application:
+        raise DatadogError(0, f"no gui-telemetry RUM application configured ({RUM_APPLICATION_KEY})")
+    if not _APPLICATION_ID.fullmatch(application):
         raise DatadogError(0, f"{RUM_APPLICATION_KEY} is not a RUM application id")
     return application
 
@@ -331,11 +332,14 @@ def check_group(query: str) -> None:
         raise DatadogError(0, "the RUM query has unbalanced parentheses or quotes")
 
 
-def rum_query(query: str, application: str) -> str:
+def rum_query(query: str, application: str | None = None, *, env: dict[str, str] | None = None,
+              dotenv: dict[str, str] | None = None) -> str:
     """`query` restricted to one RUM application: the filter is a separate AND term and the user query one balanced
     group. There is no way to pull without the filter."""
-    if not _APPLICATION_ID.match(application):
-        raise DatadogError(0, "not a RUM application id")
+    configured = gui_telemetry_application(env, dotenv)
+    if application is not None and application != configured:
+        raise DatadogError(0, f"RUM pulls only read the gui-telemetry application ({RUM_APPLICATION_KEY})")
+    application = configured
     query = query.strip()
     if not query or query == "*":
         return f"@application.id:{application}"
@@ -651,20 +655,20 @@ def self_test() -> int:
     # RUM is always filtered to one application.
     app = "f8804b77-c0df-4d7f-bd0a-81556b2be68e"
     other = "35a5d8aa-0000-4000-8000-000000000000"
-    check("rum query is filtered", rum_query("@type:action", app) == f"@application.id:{app} AND (@type:action)")
-    check("rum wildcard keeps the filter", rum_query("*", app) == f"@application.id:{app}")
+    check("rum query is filtered", rum_query("@type:action", app, **hermetic) == f"@application.id:{app} AND (@type:action)")
+    check("rum wildcard keeps the filter", rum_query("*", **hermetic) == f"@application.id:{app}")
     check("rum balanced groups and quoted parens pass",
-          rum_query('(@type:action OR @type:view) @view.name:"a (b"', app).startswith(f"@application.id:{app} AND (")
-          and rum_query(r"@view.name:a\(b", app).endswith(r"a\(b)"))
+          rum_query('(@type:action OR @type:view) @view.name:"a (b"', app, **hermetic).startswith(f"@application.id:{app} AND (")
+          and rum_query(r"@view.name:a\(b", app, **hermetic).endswith(r"a\(b)"))
     for escape in ("*) OR (*", "*) OR @application.id:*", ") (", "(*", '"*) OR (*', "a\\"):
         try:
-            rum_query(escape, app)
+            rum_query(escape, app, **hermetic)
             check(f"rum query cannot escape its group: {escape}", False)
         except DatadogError:
             pass
     try:
-        rum_query("x", "not-an-id; *")
-        check("rum rejects a bad application id", False)
+        rum_query("x", other, **hermetic)
+        check("rum rejects a different application id", False)
     except DatadogError:
         pass
 

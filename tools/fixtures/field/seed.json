@@ -15,7 +15,44 @@
     "remount",
     "steady"
    ],
-   "frames": 505
+   "frames": 505,
+   "presents": 536,
+   "view_ids": [
+    "08eabfe6-fb2e-8923-5aa7-d98736cd6a6f",
+    "57687881-e842-0ba9-f053-a7840a4600e6"
+   ],
+   "sparse": {
+    "window": 7,
+    "frame": 2,
+    "ui_present": 2,
+    "wheel_present": 4,
+    "estimated_present": 4,
+    "wheel_timings_ms": [
+     33.567901,
+     1.0,
+     0.7
+    ],
+    "shown_ns": {
+     "1": 4016666747,
+     "2": 4033333414,
+     "3": 4016666747
+    },
+    "arrivals": {
+     "1": 3996876624,
+     "2": 3997765513,
+     "3": 3998654402
+    }
+   },
+   "gesture": {
+    "first_input": 131,
+    "first_present": 504,
+    "incident_present": 533,
+    "error_id": "1159b6b5-6db6-20ab-af18-fbfaeb11a9f4",
+    "latency_ms": 63.452,
+    "frames": 30,
+    "missed": 0,
+    "distance_px": 1080
+   }
   },
   "b": {
    "id": "9c4b9a74-cd9c-9354-e28e-27b518096cd5",
@@ -28,7 +65,44 @@
     "remount",
     "steady"
    ],
-   "frames": 505
+   "frames": 505,
+   "presents": 536,
+   "view_ids": [
+    "bf20ea6b-d755-6b90-9578-ac40fd6f1ec1",
+    "8a2d6077-1334-7f1e-f058-0b5ee1906f54"
+   ],
+   "sparse": {
+    "window": 7,
+    "frame": 2,
+    "ui_present": 2,
+    "wheel_present": 4,
+    "estimated_present": 4,
+    "wheel_timings_ms": [
+     33.567901,
+     1.0,
+     0.7
+    ],
+    "shown_ns": {
+     "1": 4016666747,
+     "2": 4033333414,
+     "3": 4016666747
+    },
+    "arrivals": {
+     "1": 3996876624,
+     "2": 3997765513,
+     "3": 3998654402
+    }
+   },
+   "gesture": {
+    "first_input": 131,
+    "first_present": 504,
+    "incident_present": null,
+    "error_id": "5d04d836-b368-50b2-5d5a-6454c16cdb1f",
+    "latency_ms": 63.555,
+    "frames": 30,
+    "missed": 0,
+    "distance_px": 1080
+   }
   }
  },
  "defects": [

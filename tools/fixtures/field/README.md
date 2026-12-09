@@ -7,9 +7,8 @@ current and runs every investigator command on them offline.
 
 The binary layouts follow `gui::profile` (FIELD-TYPES: `crates/gui/src/profile.rs`, `profile/record.rs`,
 `profile/fold.rs`, `profile/site.rs`, `profile/detect.rs`). `selftest-obs` reads that Rust source and fails if an
-offset, a width, a size or an enum order differs from the decoder's. The JSON shapes (log attributes, how blobs
-travel, the names delta, RUM context) are not fixed by any code yet: FIELD-SEND-A and FIELD-SEND-B should either
-send them as below or change this file and the decoder with them.
+offset, a width, a size or an enum order differs from the decoder's. The JSON shapes follow
+[gui-telemetry](../../../crates/gui-telemetry/README.md).
 
 | file | shape | session |
 |---|---|---|
@@ -28,6 +27,12 @@ Both sessions: 60 s at 60 Hz. HomePage for 12 s, then a click to AppDataPage. A 
 100 ms until 50 s. A wheel gesture scrolls the file list at 30–32 s, a row is clicked at 45 s and five keys are
 pressed at 47 s.
 
+The sparse input case puts keys 1 and 3 in one UI frame and wheel input 2 in a compositor-only present
+of the same commit. At 58 s, a slow compositor gesture produces one scroll action with p95 latency.
+Session a marks the present that carried the end with flag 64 and repeats that present in its incident capture.
+Session b reports a standalone gesture incident without a present identity. Each incident has a matching RUM
+error. The two page visits each have an initial and final view snapshot with the same view ID.
+
 | defect | site | why | phase | op | detector | in |
 |---|---|---|---|---|---|---|
 | per-row reshape on scroll | `App>Sidebar>AppDataPage>FileList>Row>Cell>Text` | `Scroll(App>Sidebar>AppDataPage>FileList)` | Layout | Shape | scroll-row-work | a |
@@ -44,16 +49,40 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
 `date` (epoch ms), `message`, `status`, `kind`.
 
 - `session`: `mono0_epoch_ms` (session-monotonic 0 in epoch ms, the anchor of every `*_ns` time), `os`, `arch`,
-  `cpus`, `displays: [{id, refresh_ns}]`, `telemetry_version`, `gui`.
+  `cpus`, `displays` (the sender currently sends an empty list; fixtures set `id` and `refresh_ns`),
+  `telemetry_version`, `gui`, `telemetry` (crate version) and `build` (`debug` or `release`).
 - `window`: `window_index` (10 s windows aligned to session start), `t0_ns`, `dur_ns`, `frames`, `frames_dropped`,
   `profile_folded`, `names` (the delta, below), `pages` (below), `profile` (blob). `window_index` is a JSON
   integer with no width limit: a u16 would wrap after 7.6 days of session (FIELD-SEND-A must not narrow it). It is
   not `FrameRecord.window`, which is the OS window id.
-- `frames`: `window_index`, `frames` (records in the blob), `blob`. A window may have several `frames` logs.
+  `frames_sent` and `frames_unsent` count frames kept and left out of the window's share. `presents_sent`
+  and `presents_unsent` count whole presents kept and left out. `presents_dropped` counts the feed's lost
+  presents, `gpu_times_lost` counts lost timings and `incidents_unsent` counts perf incidents left out.
+  Process usage travels in `resident_bytes` and `cpu_us`.
+- `frames`: `window_index`, `frames` (records in the blob), optional `presents` count, and `blob`. A window
+  may have several `frames` logs. Names that exceed the window log's share continue in `frames` logs with
+  zero frames and an empty v2 blob. Window and spill logs can carry `names_cut`, a count of names shortened
+  to at most 256 bytes including the final ellipsis.
 - `incident` with `incident.kind: "perf"`: `incident.detector`, `incident.signature` (16 hex), `page` (name),
   `frame`, `window`, `t0_ns` (of the frame that fired), `top` (up to 10 `{site, why, phase, op, count, unchanged,
   self_ns}` with names resolved), `jank`, `latency_ms`, and `blob`: a frames blob of the offending frames plus the
-  2 before, at most 8. ADR-0040 incidents keep their own fields.
+  2 before, at most 8. A gesture incident has `window`, its first `input_seq`, `latency_ms` (p95), and
+  `present_seq` if a present carried its end. ADR-0040 incidents keep their own fields.
+- `event`: app fields under `app.<key>`.
+
+A trimmed log carries `cut`, the bytes removed to fit the 1,000,000-byte hard stop. An oversize frames log
+is dropped whole. Window logs carry the sender's loss counters.
+
+| Counter | What it counts |
+|---|---|
+| `dropped.spool` | logs lost to a full spool or partial write |
+| `dropped.cut` | logs lost at the hard stop |
+| `dropped.messages` | inputs or app events lost at a full queue |
+| `dropped.volume`, `dropped.volume_frames` | logs refused by the daily cap across all kinds, and the frames they accounted for |
+| `dropped.rejected` | logs refused by intake |
+| `dropped.lost_frames`, `dropped.lost_presents` | frames and presents accounted for by logs lost to spool eviction, cutting or refusal |
+| `dropped.unreadable` | records that did not decode |
+| `dropped.rum` | RUM events discarded before delivery |
 
 `pages` in a window log is keyed by page **name**, not id: `{frames, phases_us: {<ui field>|ui|render|gpu|shown|
 input_to_shown: {p50, p95, max}}, jank: {<class>: n}, missed_vblanks, waste: {ops, unchanged, self_ns, waste_ns}}`.
@@ -66,36 +95,35 @@ decoding, so their order does not matter.
 
 ## RUM
 
-New sender keys: `presents_dropped`, `gpu_times_lost`, `presents_sent`,
-`presents_unsent`, `incidents_unsent`, `dropped.lost_presents`, and `dropped.rum` (RUM events discarded before
-delivery) on window logs. A frames log
-with presents includes their count in `presents`. A slow-scroll incident includes `present_seq` and `input_seq`
-in place of a UI frame identity. RUM actions carry `context.window` and `context.present_seq`.
-
-- `view`: one per page visit. `view.name` = page, `view.url` = `app://<service>/<page>`, `view.time_spent` in ns.
+- `view`: one `view.id` per page visit, with `_dd.document_version` for snapshot revisions.
+  `view.name` = page, `view.url` = `app://<service>/<page>`, `view.time_spent` in ns.
 - `action`: `action.type` (`click`, `scroll`, or `custom` for keys); `action.target.name` = component path;
-  `context: {frame, input_seq, mono_ns, shown_ns, latency_ms, components, input_kind}`. A scroll action is one per
+  `context: {window, frame, input_seq, present_seq, mono_ns, shown_ns, latency_ms, components, input_kind, …}`.
+  A scroll action is one per
   gesture. It adds `frames`, `missed` and `distance_px`; its `input_seq` is the gesture's first and its
-  `latency_ms` the gesture's p95.
-- `long_task`: a frame whose UI plus render time is at least 50 ms; `context.frame`.
-- `error`: one per `perf` incident; `context: {frame, detector, signature}`.
+  `latency_ms` the gesture's p95. Its present identity refers to the first input's present.
+- `long_task`: a frame whose UI plus render time is at least 50 ms, with `context.window` and `context.frame`.
+- `error`: one per `perf` incident with context `{window, frame, detector, signature}` and optional
+  `present_seq` and `input_seq`. A gesture's frame is null and its present, if supplied, carried the end.
 
-RUM `session.id` equals the logs' `session_id`.
+RUM `session.id` equals the logs' `session_id`. Under pressure the sender drops the oldest view snapshot
+before dropping actions, errors or long tasks.
 
 ## Blobs
 
 A blob is zlib (HTTP `deflate`, RFC 9110 §8.4.1.2, what `miniz_oxide` writes), then base64, in one JSON string.
-The reader also takes raw deflate, gzip, and a list of strings joined in order, in case FIELD-SPIKE finds that
-long attributes must be split.
+The reader also accepts raw deflate, gzip and a list of strings joined in order.
 
 **`profile` blob** (§6, `gui::profile::fold`): unsigned LEB128 varints `version, folded, stacks`, then per stack,
 in key order, `page, why, phase, site, op, count, unchanged, self_ns, max_ns`. A folded stack has site `<other>`,
 why Unknown and op Other. `folded` counts the stacks folded to fit the byte share plus the additions folded on
 arrival (the profile holds at most 5,131 stacks between clears).
 
-**`frames` blob** (§4): byte 0 = version, a varint record count, then per record the 384-byte `FrameRecord`
-followed by its attribution block; then a varint count of `PresentRecord`s and the records. The framing around
-the records is this tool's choice; the records and the block are `gui::profile::record`'s encodings.
+**`frames` blob v2** (§4): version byte 2, ULEB128 frame count, then each 384-byte `FrameRecord` and its
+attribution block. Next comes the present section's little-endian u16 OS window and ULEB128 present count.
+Each 64-byte `PresentRecord` is immediately followed by a ULEB128 member count and that many 12-byte
+members (little-endian u32 input sequence and u64 arrival in session-monotonic ns). The exact join key is
+`(session, OS window, input_seq)`. The member's latency is its present's `shown_ns` minus its own `arrival_ns`.
 
 `FrameRecord`, little-endian, 384 bytes (`record.rs`, `mod at`):
 
@@ -115,9 +143,10 @@ was clipped), `entries` u16 (more than 256 is an error), `folded_ops` u32 (exact
 entries flagged folded, clipped at u32::MAX); then at most 256 entries of 28 bytes: `site` u32, `why` u32, `phase` u8, `op` u8, `flags` u16 (1 resident, 2 entering, 4
 saturated, 8 folded), `count` u32, `unchanged` u32, `self_ns` u32, `max_ns` u32.
 
-`PresentRecord`, 64 bytes: `version` u8, `flags` u8 (1 without UI, 2 renewed, 4 saturated), `inputs` u16,
+`PresentRecord`, 64 bytes: `version` u8 (2), `flags` u8, `inputs` u16 (clipped summary),
 `gpu_ns` u32, `commit` u64, `vblank_ns` u64, `target_ns` u64, `drawing_ns` u64, `submitted_ns` u64, `shown_ns`
-u64, `first_input_seq` u32, pad.
+u64 (absolute session-monotonic time), `present_seq` u32, `input_to_shown_us` u32. Flags are 1 without UI,
+2 renewed, 4 saturated, 8 estimated shown-by, 16 GPU timed, 32 GPU timing lost and 64 gesture input-latency.
 
 ## Enumerations (wire code = index)
 
@@ -137,24 +166,10 @@ u64, `first_input_seq` u32, pad.
 
 ## Where ADR-0051 is ambiguous or differs from what is built
 
-1. §4.2 says an attribution entry is 24 bytes, but its fields add up to 28. `gui::profile` keeps all 28, plus an
-   8-byte block header (version, flags, entries, folded ops) that §4.2 does not mention. Worst case 7.2 KB a frame.
-2. §4.1 gives the groups, not the field order. The built order puts `page` and `cause_bits` before `frame`, puts
-   `input_to_shown_us` before `missed_vblanks` and `jank`, has 38 counts, and stores `detectors` as its own u32
-   at 256. There is no baseline flag: the tool treats a sent record with no detector bit and no missed vblank as
-   the 1 Hz baseline.
-3. §3.2 lists no `Unknown` kind; the built `Cause` has kind 0 = Unknown ("no mark recorded"), which shifts every
-   other kind code by one. `Op` gains `Other` (the fold op). Input kinds and engine reasons are named only in code.
-4. §4.3 lists no window in `PresentRecord`, and §7 sends present records in no log. Here they travel at the end
-   of the `frames` blob and join by `commit`.
-5. §6 does not frame the profile blob; `gui::profile::fold` leads with `version, folded, stacks`. Pages have
-   their own id table in the names delta.
-6. §5 and §7 say "deflated". Read as zlib (HTTP `deflate`), base64 in a string attribute; a list of chunks is
-   accepted until FIELD-SPIKE settles long attributes.
-7. Window summaries key pages by name and give spreads in µs; the profile blob keeps page ids.
-8. RUM `input_kind` is carried in `context`, so key presses (action type `custom`) can be told from other custom
-   actions. A scroll gesture's action carries its first input sequence and its frame and missed counts.
-9. Rank, flame and diff collapse an Input why to its kind (`Input(pointer)`); `timeline` keeps the sequence.
-10. §11's flame check ("the defect's site box holds ≥ 50% of its phase's self time") is read in the flame tree
+1. §3.2 describes causes by name. The wire enum starts at 0 with Unknown. Op code 19 is Other, used for folds.
+2. The profile header in §7 specifies the wire framing for §6. Window summaries use page names and µs.
+   Profile stacks use page IDs.
+3. Rank, flame and diff collapse an Input why to its kind (`Input(pointer)`). Timeline keeps the sequence.
+4. §11's flame check ("the defect's site box holds ≥ 50% of its phase's self time") is read in the flame tree
     why → phase → site → op: the share of the site within its why's phase node. For an op that is counted but not
     timed (Remount), the share is of ops, since its self time is 0.
