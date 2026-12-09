@@ -372,6 +372,8 @@ pub enum Observation {
     /// the platform found it on screen as each came; `None`: before the
     /// first.
     Seen(Option<u64>),
+    /// Idle UI hover converged on this presentation at the observation time.
+    Hover(Option<u64>),
     /// The numbered main frame's count digest.
     Frame(u64, u64),
 }
@@ -419,6 +421,12 @@ pub struct FieldFacts {
     pub cut: bool,
     /// Whether a clean session end was recorded.
     pub clean: bool,
+}
+
+impl FieldFacts {
+    pub(crate) fn setup_stamp(&self) -> Option<&str> {
+        self.header.iter().find_map(|line| line.strip_prefix("setup-ns "))
+    }
 }
 
 pub(crate) fn incident_fields(rest: &str) -> Result<(&str, u64, u64), String> {
@@ -542,7 +550,9 @@ impl InputLog {
                     }
                     header.source.push_str(&text);
                 }
-                "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" if let Some(facts) = &mut field => {
+                "build" | "gui" | "profile" | "seed" | "wall" | "content" | "env" | "setup-ns"
+                    if let Some(facts) = &mut field =>
+                {
                     facts.header.push(line.to_owned());
                 }
                 "field" if rest.is_empty() && field.is_some() => explicit_field = true,
@@ -671,6 +681,8 @@ fn observation_line(at: f64, what: Observation) -> String {
         Observation::Mail(site, nth) => format!("mail {site:016x} {nth}"),
         Observation::Seen(Some(n)) => format!("seen {n}"),
         Observation::Seen(None) => "seen none".to_owned(),
+        Observation::Hover(Some(n)) => format!("hover {n}"),
+        Observation::Hover(None) => "hover none".to_owned(),
         Observation::Frame(n, digest) => format!("frame {n} {digest:016x}"),
     };
     format!("{:.6} obs {what}", at * 1000.0)
@@ -700,6 +712,8 @@ fn parse_observation(rest: &str) -> Result<Observation, String> {
         ),
         ["seen", "none"] => Observation::Seen(None),
         ["seen", n] => Observation::Seen(Some(frame(n)?)),
+        ["hover", "none"] => Observation::Hover(None),
+        ["hover", n] => Observation::Hover(Some(frame(n)?)),
         ["frame", n, digest] => Observation::Frame(
             frame(n)?,
             u64::from_str_radix(digest, 16).map_err(|_| format!("not a frame digest: {digest}"))?,
@@ -1858,6 +1872,7 @@ enum Output {
 /// A line the recorder writes: an event, an observation, or a grant for a
 /// frame presented then.
 pub(crate) enum Line {
+    Setup,
     Event(Event),
     Observed(Observation),
     Grant(Instant),
@@ -1874,6 +1889,7 @@ impl Line {
         let since = |t: Instant| t.saturating_duration_since(start).as_secs_f64();
         let t = since(at);
         match self {
+            Self::Setup => format!("setup-ns {}", at.saturating_duration_since(start).as_nanos()),
             Self::Event(mut event) => {
                 if redacted {
                     redact(&mut event);
@@ -2356,6 +2372,7 @@ mod tests {
             ],
             observed: [
                 (0, Observation::Seen(None)),
+                (0, Observation::Hover(None)),
                 (0, Observation::Grant(Some(0.016_5))),
                 (1, Observation::Drawn(3, Some(0.033))),
                 (1, Observation::Submitted(3)),
@@ -2368,6 +2385,7 @@ mod tests {
                 (1, Observation::Mail(0xfedc_ba98_7654_3210, 0)),
                 (1, Observation::Mail(1, 7)),
                 (1, Observation::Seen(Some(3))),
+                (1, Observation::Hover(Some(3))),
                 (2, Observation::Committed),
                 (5, Observation::Grant(None)),
                 (6, Observation::Aborted),

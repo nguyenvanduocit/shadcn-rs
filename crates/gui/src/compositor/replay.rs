@@ -1366,6 +1366,11 @@ pub(crate) fn play(
 ) -> Result<std::collections::BTreeMap<u64, Shown>, String> {
     // Mail is delivered where the log took it, and nowhere else.
     let synthetic = field.is_some() && log.observed.is_empty();
+    let advance_clock = if field.is_some() && !synthetic {
+        clock::advance_recorded
+    } else {
+        clock::advance_to
+    };
     if !synthetic {
         s.mail_as_logged();
     } else {
@@ -1397,6 +1402,17 @@ pub(crate) fn play(
     };
     // The log draws its frames itself.
     let draws = log.observed.iter().any(|o| matches!(o.what, Observation::Drawn(..)));
+    // Field captures with a setup stamp also log idle UI hover turns.
+    let hover_as_logged = field.is_some()
+        && !synthetic
+        && log
+            .field
+            .as_ref()
+            .and_then(super::input_log::FieldFacts::setup_stamp)
+            .is_some();
+    if hover_as_logged {
+        s.hover_as_logged();
+    }
     let unpresented: crate::hash::Set<_> = log
         .observed
         .iter()
@@ -1439,15 +1455,16 @@ pub(crate) fn play(
             .and_then(|d| u64::try_from(d.as_nanos()).ok())
             .unwrap_or(u64::MAX)
     };
+    let advance = |s: &mut Scenario, seconds| s.advance_replay(Duration::from_nanos(nanos(seconds)), advance_clock);
     let mut next_frame = 0;
     for (index, (line, line_at)) in lines(log).into_iter().enumerate() {
         if let Some(field) = &mut field {
-            if field.before(index, |at| s.advance_replay(Duration::from_nanos(nanos(at)))) {
+            if field.before(index, |at| advance(s, at)) {
                 return Ok(frames);
             }
             if synthetic && nanos(line_at) >= next_frame && index != 0 {
                 let time = nanos(line_at);
-                s.advance_replay(Duration::from_nanos(time));
+                advance(s, line_at);
                 if let Some(m) = held.sample(time) {
                     send_move(s, m);
                 }
@@ -1462,12 +1479,10 @@ pub(crate) fn play(
                 {
                     field.input();
                 }
-                // Each event at its own time, as the live threads stamp it
-                // (`at`); the clock never goes back (a frame drawn for a
-                // display time after it moved it on).
+                // The event stamp advances elapsed time. In field replay
+                // only a main frame grant supplies the next frame sample.
                 let now = nanos(e.at);
-                let at = Duration::from_nanos(now);
-                s.advance_replay(at);
+                advance(s, e.at);
                 if let Some(field) = &field
                     && !matches!(e.event, Event::Told(Told::Paste { .. }))
                 {
@@ -1550,7 +1565,7 @@ pub(crate) fn play(
                             if matches!(told, Told::Quit) {
                                 s.pipeline_mut().close().ok();
                                 field.before(index.saturating_add(1), |at| {
-                                    s.advance_replay(Duration::from_nanos(nanos(at)));
+                                    advance(s, at);
                                 });
                                 return Ok(frames);
                             }
@@ -1633,7 +1648,7 @@ pub(crate) fn play(
             // the input, as live: what the moves held and the compositor
             // scrolled before it first (Codex r12 7).
             Line::Observed(Observation::Mail(site, nth)) => {
-                s.advance_replay(Duration::from_nanos(nanos(line_at)));
+                advance(s, line_at);
                 if let Some(field) = &field {
                     field.action();
                 }
@@ -1683,15 +1698,30 @@ pub(crate) fn play(
                 let h = s.parts().1;
                 h.draw_observed(present, !unpresented.contains(&n));
                 let shown = s.shown();
-                s.pipeline_mut().converge(&shown);
+                if !hover_as_logged {
+                    s.pipeline_mut().converge(&shown);
+                }
                 frames.insert(n, shown);
+            }
+            Line::Observed(Observation::Hover(frame)) => {
+                advance(s, line_at);
+                if let Some(field) = &field {
+                    field.action();
+                }
+                let shown = match frame {
+                    Some(n) => frames
+                        .get(&n)
+                        .cloned()
+                        .ok_or_else(|| format!("hover frame {n} was not drawn"))?,
+                    None => Shown::BeforeFirst,
+                };
+                s.pipeline_mut().converge(&shown);
             }
             Line::Observed(Observation::Grant(present)) => {
                 // The UI's clock ran on to the grant, and the timers due by
                 // then ran first, as live (Codex r12 5a: one due between
                 // the last input and the grant went in the frame there).
-                let granted = Duration::from_nanos(nanos(line_at));
-                s.advance_replay(granted);
+                advance(s, line_at);
                 if let Some(field) = &field {
                     field.action();
                 }
@@ -1744,7 +1774,7 @@ pub(crate) fn play(
         }
     }
     if let Some(field) = &mut field
-        && field.before(field.eof(), |at| s.advance_replay(Duration::from_nanos(nanos(at))))
+        && field.before(field.eof(), |at| advance(s, at))
     {
         return Ok(frames);
     }
@@ -1764,7 +1794,7 @@ pub(crate) fn play(
         if synthetic {
             if let Some(at) = field.incident_time() {
                 watchdog::phase(WatchPhase::Line);
-                s.advance_replay(Duration::from_nanos(nanos(at)));
+                advance(s, at);
                 watchdog::phase(WatchPhase::Engine);
             }
             if !log.events.is_empty() || field.incident_time().is_some() {

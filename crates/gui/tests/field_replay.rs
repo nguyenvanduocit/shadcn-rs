@@ -665,6 +665,66 @@ fn rows(more: bool) -> gui::Element {
 }
 
 #[test]
+fn setup_timer_keeps_its_delay_after_a_late_window_start() {
+    use std::time::Duration;
+
+    if !in_isolated_process("setup_timer_keeps_its_delay_after_a_late_window_start") {
+        return;
+    }
+    let setup = || {
+        let expanded = gui::Signal::new(false);
+        gui::clock::after(Duration::from_millis(700), move || expanded.set(true));
+        move || rows(expanded.get())
+    };
+    let _origin = gui::clock::current_time();
+    std::thread::sleep(Duration::from_millis(950));
+    let log = record_digests("late-setup", setup, 1);
+    assert_eq!(replay(&log, setup), Replayed::Clean, "{log}");
+    assert!(log.lines().any(|line| line.starts_with("setup-ns ")), "{log}");
+}
+
+#[test]
+fn presentation_hover_starts_its_timer_at_the_ui_turn() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    if !in_isolated_process("presentation_hover_starts_its_timer_at_the_ui_turn") {
+        return;
+    }
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let setup = {
+        let samples = Arc::clone(&samples);
+        move || {
+            move || {
+                let samples = Arc::clone(&samples);
+                div()
+                    .size(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .child(div().height(80.0))
+                    .child(div().height(100.0).on_hover(move |over| {
+                        if over {
+                            let samples = Arc::clone(&samples);
+                            gui::clock::after(Duration::from_millis(30), move || {
+                                samples.lock().expect("samples").push(gui::clock::current_nanos());
+                            });
+                        }
+                    }))
+                    .into_element()
+            }
+        }
+    };
+    let log = format!(
+        "{HEADER}setup-ns 0\n0 resize 100 100 1\n10 obs grant 20\n11 obs commit\n12 obs drawn 1 20\n\
+         25 obs seen 1\n25 move 50 50\n30 wheel pixels 0 -70 changed\n\
+         990 obs drawn 2 1000\n995 obs grant 1005\n996 obs commit\n\
+         1004 obs hover 2\n1010 obs grant 1020\n1011 obs commit\n\
+         1050 obs grant 1060\n1051 obs commit\n"
+    );
+    assert_eq!(replay(&log, setup), Replayed::Clean, "{log}");
+    assert_eq!(*samples.lock().expect("samples"), [1_034_000_000]);
+}
+
+#[test]
 fn replacing_the_header_seed_changes_a_recorded_digest() {
     if !in_isolated_process("replacing_the_header_seed_changes_a_recorded_digest") {
         return;
@@ -1020,6 +1080,116 @@ fn a_recorded_click_reproduces_ten_times() {
     assert!(parsed.observed.is_empty(), "{minimized}");
     assert!(parsed.events.len() <= 10, "{minimized}");
     assert!(reproduces(&minimized));
+}
+
+#[expect(clippy::panic, reason = "the submit probe supplies the incident for field replay")]
+fn form_page() -> impl Fn() -> gui::Element + Clone {
+    let field = gui::TextField::new("");
+    let interaction = gui::Interaction::new();
+    move || {
+        div()
+            .width(200.0)
+            .display(gui::Display::Flex)
+            .flex_direction(gui::FlexDirection::Column)
+            .child(
+                gui::text_input(&field)
+                    .named("name")
+                    .placeholder("Your name")
+                    .height(40.0)
+                    .interaction(interaction)
+                    .border(1.0)
+                    .border_color(gui::Color::WHITE)
+                    .duration_ms(150.0)
+                    .transition(Properties::BORDER_COLOR)
+                    .into_element()
+                    .restyle(move |style| {
+                        style.when(interaction.focus_visible(), |style| {
+                            style.border_color(gui::Color::BLACK)
+                        })
+                    }),
+            )
+            .child(div().height(40.0).on_click(move |_| {
+                if field.text() == "Ada" {
+                    panic!("field replay submit probe");
+                }
+            }))
+            .into_element()
+    }
+}
+
+#[test]
+fn form_replay_waits_for_presented_focus_and_text() {
+    use std::time::Duration;
+
+    if !in_isolated_process("form_replay_waits_for_presented_focus_and_text") {
+        return;
+    }
+    gui::testing::run_seeded(4, &[], |seed| {
+        let mut rng = gui::testing::Rng::new(seed);
+        record_and_replay_form(
+            Duration::from_millis(85 + rng.below(20)),
+            Duration::from_millis(12 + rng.below(9)),
+        );
+    });
+}
+
+#[expect(clippy::expect_used, reason = "recording the live fixture must succeed")]
+fn record_and_replay_form(focus_delay: std::time::Duration, interval: std::time::Duration) {
+    use gui::compositor::{ShownText, input_log::Event};
+    use std::time::{Duration, Instant};
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!("field-replay-form-{}", std::process::id()));
+    let _cleanup = CaptureDir(&dir);
+    let config = gui::field::FieldConfig::new(&dir, gui::field::app!()).with_full_content();
+    let mut app = gui::offscreen(
+        form_page,
+        gui::RunOptions::default().field(Some(config)),
+        (200, 100),
+        1.0,
+        interval,
+    )
+    .expect("window");
+    let wait = |ready: &mut dyn FnMut() -> bool| {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(10), "field recording timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let click = |app: &mut gui::window::Offscreen, y| {
+        app.send(Event::Moved(10.0, y));
+        app.send(Event::Primary(true));
+        app.send(Event::Primary(false));
+    };
+    let shows = |app: &gui::window::Offscreen, focused: bool, value: &str| {
+        app.presented().texts.iter().any(|(_, text)| {
+            matches!(text.as_ref(), ShownText::Field { focused: is_focused, content, .. }
+                if *is_focused == focused && content.as_ref() == value)
+        })
+    };
+    wait(&mut || shows(&app, false, ""));
+    std::thread::sleep(focus_delay);
+    click(&mut app, 20.0);
+    wait(&mut || shows(&app, true, ""));
+    std::thread::sleep(Duration::from_millis(150));
+    app.send(Event::Commit("Ada".to_owned()));
+    wait(&mut || shows(&app, true, "Ada"));
+    click(&mut app, 60.0);
+    let report = || {
+        std::fs::read_dir(&dir).ok()?.flatten().find_map(|entry| {
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            text.contains(" incident panic ").then_some(text)
+        })
+    };
+    wait(&mut || report().is_some());
+    drop(app);
+    wait(&mut || report().is_some_and(|text| text.ends_with("end clean\n")));
+    let report = report().expect("sealed report");
+    assert!(report.contains(" obs hover "), "{report}");
+    let result = replay(&report, form_page);
+    assert!(matches!(result, Replayed::Reproduced { .. }), "{result:?}\n{report}");
 }
 
 struct CaptureDir<'a>(&'a std::path::Path);

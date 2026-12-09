@@ -842,6 +842,25 @@ impl Pipeline {
         self.turn(|p| p.rehover_shown(shown)).unwrap_or_default()
     }
 
+    fn converge_idle(&mut self, shown: &Shown) -> bool {
+        use crate::compositor::{Seen, input_log};
+        let seen = shown.seen();
+        if !crate::field::hover_ready(seen) {
+            return false;
+        }
+        let _sample = if !matches!(shown, Shown::Gone(_)) && self.checked != Some(self.hover_key(shown)) {
+            let frame = match seen {
+                Seen::BeforeFirst => None,
+                Seen::Frame(frame) => Some(frame),
+            };
+            let observation = input_log::Observation::Hover(frame);
+            Some(crate::field::sample(input_log::Line::Observed(observation)))
+        } else {
+            None
+        };
+        self.converge(shown)
+    }
+
     /// [`Self::converge`], inside its turn.
     fn rehover_shown(&mut self, shown: &Shown) -> bool {
         let key = self.hover_key(shown);
@@ -1236,7 +1255,7 @@ impl Pipeline {
         scale: f32,
         report: &mut FrameReport,
     ) {
-        self.turn(|p| p.draw_frame(target, begin, size, scale, report));
+        self.turn(|p| p.draw_frame(target, begin, size, scale, report, true));
     }
 
     /// [`Self::draw_with`], inside its turn.
@@ -1247,6 +1266,7 @@ impl Pipeline {
         size: (u32, u32),
         scale: f32,
         report: &mut FrameReport,
+        hover_inline: bool,
     ) {
         let logical = (u32_to_f32(size.0) / scale, u32_to_f32(size.1) / scale);
         if logical != self.size {
@@ -1422,7 +1442,9 @@ impl Pipeline {
         // boxes under a resting pointer are compared as it shows them. The
         // render thread's shows later, at the vblank the UI's idle timer
         // waits for ([`Self::converge`]).
-        self.converge(&target.presented());
+        if hover_inline {
+            self.converge(&target.presented());
+        }
         let drawn = target.drawn();
         self.held = target.held();
         report.number = self.frames;
@@ -2158,7 +2180,8 @@ impl WindowHandler for Live {
         let update = self
             .pipeline
             .turn(|pipeline| {
-                pipeline.draw_frame(target, begin, size, scale, &mut self.report);
+                // Live hover follows presentation in the idle turn.
+                pipeline.draw_frame(target, begin, size, scale, &mut self.report, false);
                 drawn = true;
                 crate::field::stage_frame(&self.report);
                 title.map(|title| {
@@ -2318,7 +2341,7 @@ impl WindowHandler for Live {
         // however late the UI hears of it. Both from one look at the
         // timeline: a frame entering between two would be missed.
         let (now, next) = target.shown_and_next();
-        if self.pipeline.converge(&now) || crate::component::take_due() {
+        if self.pipeline.converge_idle(&now) || crate::component::take_due() {
             wake.redraw = true;
         }
         if let Some(next) = next {
@@ -2436,10 +2459,13 @@ where
     // turn's. Reduced motion before it, so what it builds reads it.
     let reduced = options.reduced_motion;
     // The devtools' reports name the signals each frame wrote and read.
-    let mut pipeline = Pipeline::made(debug.log || attached.is_some(), |t| {
-        crate::environment::put_reduced_motion(t, reduced);
-        decoration::decorate(chrome, decorations, setup())
-    });
+    let mut pipeline = {
+        let _sample = crate::field::sample(crate::compositor::input_log::Line::Setup);
+        Pipeline::made(debug.log || attached.is_some(), |t| {
+            crate::environment::put_reduced_motion(t, reduced);
+            decoration::decorate(chrome, decorations, setup())
+        })
+    };
     if debug.overlay {
         pipeline.toggle_overlay();
     }
@@ -2575,6 +2601,7 @@ pub struct Queued {
 struct ReplayWindow {
     chrome: reactive::Signal<Chrome>,
     access: bool,
+    hover_as_logged: bool,
 }
 
 impl Scenario {
@@ -2645,7 +2672,11 @@ impl Scenario {
             size,
             blank,
             scale,
-            Some(ReplayWindow { chrome, access: false }),
+            Some(ReplayWindow {
+                chrome,
+                access: false,
+                hover_as_logged: false,
+            }),
         )
     }
 
@@ -2682,6 +2713,12 @@ impl Scenario {
         self.logged_mail = true;
     }
 
+    pub(crate) fn hover_as_logged(&mut self) {
+        if let Some(field) = &mut self.field {
+            field.hover_as_logged = true;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn mail_as_arrived(&mut self) {
         self.logged_mail = false;
@@ -2693,9 +2730,9 @@ impl Scenario {
         self.pipeline.mail_waiting(at, wait).0
     }
 
-    pub(crate) fn advance_replay(&mut self, at: Duration) {
+    pub(crate) fn advance_replay(&mut self, at: Duration, advance: fn(Duration) -> bool) {
         if at >= clock::current_time() {
-            self.pipeline.turn(|_| clock::advance_to(at));
+            self.pipeline.turn(|_| advance(at));
         }
     }
 
@@ -2892,7 +2929,7 @@ impl Scenario {
                 .turn(|pipeline| {
                     use crate::field::replay::{WatchPhase, phase};
                     let previous = (report.number == 0).then(|| phase(WatchPhase::Setup));
-                    pipeline.draw_frame(headless, begin, size, scale, report);
+                    pipeline.draw_frame(headless, begin, size, scale, report, !field.hover_as_logged);
                     if let Some(previous) = previous {
                         phase(previous);
                     }
@@ -5102,6 +5139,52 @@ mod tests {
         let mut seen = std::mem::take(&mut *log.borrow_mut());
         seen.sort();
         assert_eq!(seen, ["A false", "B true"], "hover follows the frame on screen");
+    }
+
+    #[test]
+    fn live_setup_reads_one_elapsed_time_without_telemetry() {
+        assert!(!crate::field::enabled());
+        let mut samples = None;
+        let _handler = live(
+            || {
+                let before = clock::current_nanos();
+                std::thread::sleep(Duration::from_millis(5));
+                samples = Some((before, clock::current_nanos()));
+                || div().into_element()
+            },
+            RunOptions::default(),
+        );
+        let (before, after) = samples.expect("live setup ran");
+        assert_eq!(before, after, "setup uses its turn's elapsed time");
+    }
+
+    #[test]
+    fn live_hover_converges_in_idle_without_telemetry() {
+        assert!(!crate::field::enabled());
+        let swapped = crate::reactive::Signal::new(false);
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut handler = live(|| two_boxes(swapped, &log), RunOptions::default());
+        let gpu = GpuRenderer::headless().expect("a renderer");
+        let mut target = Headless::new(gpu, Glyphs::for_os(), false);
+        let size = (400, 100);
+        handler.resized((400.0, 100.0));
+
+        let begin = target.begin(clock::current_nanos());
+        handler.frame(&mut target, begin, size, 1.0);
+        handler.input(Input::PointerMoved { x: 50.0, y: 20.0 }, &target.shown());
+        assert_eq!(std::mem::take(&mut *log.borrow_mut()), ["A true"]);
+
+        swapped.set(true);
+        // Make the new presentation available before the live frame call
+        // returns, so the frame's own convergence would see it.
+        let begin = target.begin(clock::current_nanos());
+        handler.frame(&mut target, begin, size, 1.0);
+        assert!(log.borrow().is_empty(), "frame converged hover: {:?}", log.borrow());
+
+        handler.idle(&mut target);
+        let mut seen = std::mem::take(&mut *log.borrow_mut());
+        seen.sort();
+        assert_eq!(seen, ["A false", "B true"]);
     }
 
     /// Boxes A and B side by side, 100 by 40, A on the left until

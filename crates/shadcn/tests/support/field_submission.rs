@@ -73,12 +73,12 @@ fn field_replays_a_form_submission() {
     reference.click(profile.0, profile.1);
     reference.settle().expect("profile layout");
     let control = |name| {
-        let bounds = reference
-            .last()
+        let frame = reference.last();
+        let node = frame
             .walk()
             .find(|node| node.name == Some(name))
-            .expect("worked form control")
-            .bounds(gui::inspect::OUTSIDE);
+            .expect("worked form control");
+        let bounds = gui::testing::window_bounds(frame, node);
         (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0)
     };
     let name = control("name");

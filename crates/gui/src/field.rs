@@ -1016,6 +1016,7 @@ pub(crate) const HOP_BUDGET: Duration = Duration::from_millis(50);
 
 struct Live {
     sender: Option<Sender>,
+    drawn: u64,
     frames: [Summary; HISTORY],
     next: usize,
     pending: bool,
@@ -1085,6 +1086,7 @@ fn enter(sender: Option<Sender>) {
     LIVE.with_borrow_mut(|live| {
         *live = Some(Live {
             sender,
+            drawn: 0,
             frames: std::array::from_fn(|_| Summary::default()),
             next: 0,
             pending: false,
@@ -1123,9 +1125,29 @@ pub(crate) fn told(event: Told) {
 pub(crate) fn record(at: Instant, line: Line) {
     with_live(|live| {
         if let Some(sender) = &live.sender {
+            if let Line::Drawn(frame, _) = &line {
+                live.drawn = *frame;
+            }
             sender.send(at, line);
         }
     });
+}
+
+/// The UI can see the renderer's timeline before it consumes the queued draw
+/// record. That record wakes the UI again, with the draw now ordered before
+/// the hover turn that uses it.
+pub(crate) fn hover_ready(seen: crate::compositor::Seen) -> bool {
+    let crate::compositor::Seen::Frame(frame) = seen else {
+        return true;
+    };
+    with_live(|live| live.sender.is_none() || frame <= live.drawn).unwrap_or(true)
+}
+
+/// Pin the UI turn's elapsed time and record the same sample if enabled.
+pub(crate) fn sample(line: Line) -> crate::clock::ElapsedSample {
+    let at = Instant::now();
+    record(at, line);
+    crate::clock::sample_elapsed(at)
 }
 
 pub(crate) fn stage_access_nodes(nodes: usize) {

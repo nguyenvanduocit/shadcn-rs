@@ -364,7 +364,7 @@ impl Driver {
             } else if !rest.starts_with("incident-count ") && !rest.starts_with("report ") {
                 let mut words = rest.split_whitespace();
                 match words.next() {
-                    Some("obs") if !matches!(words.next(), Some("grant" | "mail")) => {}
+                    Some("obs") if !matches!(words.next(), Some("grant" | "mail" | "hover")) => {}
                     Some("paste") => {}
                     _ => last_action = number,
                 }
@@ -640,7 +640,10 @@ fn execute<C: FnOnce() -> crate::Element + Clone + 'static>(
         .stack_size(crate::layout::STACK)
         .spawn(move || {
             let epoch = ui_origin.epoch;
-            crate::clock::script_fresh(Duration::ZERO);
+            // An observed schedule has no frame sample until its first grant.
+            if log.observed.is_empty() {
+                crate::clock::script_fresh(ui_origin.time());
+            }
             crate::clock::set_wall_epoch(epoch);
             PUBLISHER.with_borrow_mut(|slot| *slot = Some(ui_origin));
             engine_start();
@@ -712,6 +715,15 @@ fn watch_result(recv: &mpsc::Receiver<Playback>, origin: &Origins, watch: Watch)
 
 fn origins_from(text: &str) -> Result<(InputLog, Arc<Origins>), String> {
     let log = InputLog::parse(text)?;
+    // Older captures lack a setup stamp and keep the original zero origin.
+    let setup = log
+        .field
+        .as_ref()
+        .and_then(crate::compositor::input_log::FieldFacts::setup_stamp)
+        .map(str::parse::<u64>)
+        .transpose()
+        .map_err(|_| "invalid setup time")?
+        .unwrap_or_default();
     let mut seed = 0x9e37_79b9_7f4a_7c15;
     let mut epoch = crate::clock::script_epoch();
     if let Some(facts) = &log.field {
@@ -735,7 +747,7 @@ fn origins_from(text: &str) -> Result<(InputLog, Arc<Origins>), String> {
             id: SESSION.fetch_add(1, Ordering::Relaxed),
             seed,
             epoch,
-            now: AtomicU64::new(0),
+            now: AtomicU64::new(setup),
             progress: Mutex::new(Progress::default()),
             cancelled: AtomicBool::new(false),
         }),
@@ -1324,6 +1336,67 @@ mod tests {
             assert_eq!(a.outcome, b.outcome);
             assert!(a.digests.len() > 10);
             assert_eq!(a.digests, b.digests);
+        });
+    }
+
+    #[test]
+    fn generated_recorded_turns_keep_the_last_granted_frame_time() {
+        crate::testing::run_seeded(8, &[], |seed| {
+            let mut rng = crate::testing::Rng::new(seed);
+            let start = 950 + rng.below(1000);
+            let setup_stamp = start * 1_000_000;
+            let grant = start + 10;
+            let present = start + 20 + rng.below(20);
+            let press = present + 5 + rng.below(50);
+            let timer = 1 + rng.below(5);
+            let next = press + timer + 5 + rng.below(10);
+            let log = format!(
+                "gui-input-log 3\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\nsetup-ns {setup_stamp}\n\
+                 {grant} obs grant {present}\n{} obs commit\n\
+                 {press} move 10 10\n{press} down\n{press} up\n\
+                 {next} obs grant {}\n{} obs commit\n",
+                grant + 1,
+                next + 8,
+                next + 1
+            );
+            let samples = Arc::new(Mutex::new(Vec::new()));
+            let outcome = replay(&log, {
+                let samples = Arc::clone(&samples);
+                move || {
+                    assert_eq!(crate::clock::current_nanos(), setup_stamp);
+                    let setup_samples = Arc::clone(&samples);
+                    crate::clock::after(Duration::from_millis(15), move || {
+                        setup_samples
+                            .lock()
+                            .expect("setup timer sample")
+                            .push((crate::clock::current_nanos(), crate::clock::frame_nanos()));
+                    });
+                    move || {
+                        let samples = Arc::clone(&samples);
+                        div()
+                            .size(100.0)
+                            .on_click(move |_| {
+                                let read = || (crate::clock::current_nanos(), crate::clock::frame_nanos());
+                                samples.lock().expect("samples").push(read());
+                                let samples = Arc::clone(&samples);
+                                crate::clock::after(Duration::from_millis(timer), move || {
+                                    samples.lock().expect("samples").push(read());
+                                });
+                            })
+                            .into_element()
+                    }
+                }
+            });
+            assert_eq!(outcome, Replayed::Clean, "{log}");
+            assert_eq!(
+                *samples.lock().expect("samples"),
+                [
+                    ((start + 15) * 1_000_000, present * 1_000_000),
+                    (press * 1_000_000, present * 1_000_000),
+                    ((press + timer) * 1_000_000, present * 1_000_000),
+                ],
+                "{log}"
+            );
         });
     }
 }

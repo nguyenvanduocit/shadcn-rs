@@ -241,12 +241,18 @@ pub fn instant(seconds: f32) -> Instant {
     start().checked_add(d).unwrap_or_else(start)
 }
 
+#[derive(Clone, Copy)]
+struct Elapsed {
+    scripted: Option<Duration>,
+    sampled: Option<Duration>,
+}
+
 crate::engine::engine_local! {
     /// The time frames read, fixed per frame so one frame is consistent.
     /// Nanoseconds on the frame clock ([`Moment`]).
     [Fork] static FRAME_TIME: Cell<Option<u64>> = const { Cell::new(None) };
-    /// Where a script has set the clock, once one drives it.
-    [Fork] static SCRIPTED: Cell<Option<Duration>> = const { Cell::new(None) };
+    /// The script cursor and the elapsed sample of a recorded UI boundary.
+    [Fork] static ELAPSED: Cell<Elapsed> = const { Cell::new(Elapsed { scripted: None, sampled: None }) };
     /// The wall time at the clock's zero, once taken.
     [Fork] static WALL_EPOCH: Cell<Option<SystemTime>> = const { Cell::new(None) };
     /// The wall time of the frame being built, sampled as it began.
@@ -338,15 +344,39 @@ fn cold_exit(_: Box<dyn std::any::Any>) {
 
 /// The time on the clock: since the app started, or where a script set it.
 fn current() -> Duration {
-    SCRIPTED
-        .with(Cell::get)
+    let elapsed = ELAPSED.with(Cell::get);
+    elapsed
+        .sampled
+        .or(elapsed.scripted)
         .unwrap_or_else(|| crate::field::replay::origins().map_or_else(|| start().elapsed(), |origin| origin.time()))
+}
+
+pub(crate) struct ElapsedSample(Option<Duration>);
+
+impl Drop for ElapsedSample {
+    fn drop(&mut self) {
+        ELAPSED.with(|elapsed| {
+            elapsed.set(Elapsed {
+                sampled: self.0,
+                ..elapsed.get()
+            })
+        });
+    }
+}
+
+pub(crate) fn sample_elapsed(at: Instant) -> ElapsedSample {
+    let sampled = Some(at.saturating_duration_since(start()));
+    ELAPSED.with(|elapsed| {
+        let previous = elapsed.get();
+        elapsed.set(Elapsed { sampled, ..previous });
+        ElapsedSample(previous.sampled)
+    })
 }
 
 /// Whether a script drives the clock ([`script`]).
 #[must_use]
 pub fn scripted() -> bool {
-    SCRIPTED.with(Cell::get).is_some() || crate::field::replay::origins().is_some()
+    ELAPSED.with(Cell::get).scripted.is_some() || crate::field::replay::origins().is_some()
 }
 
 /// The time on the clock now, exact: real time, or where a script set it.
@@ -502,25 +532,44 @@ fn start_script(at: Duration, wall: SystemTime) {
 /// then at its own time, earliest first (one a timer schedules on the way
 /// included); returns whether any ran. A clock set back runs nothing.
 pub fn advance_to(to: Duration) -> bool {
+    advance_with(to, set_scripted)
+}
+
+/// Replay the UI's elapsed time. Input refresh and timer turns still sample
+/// motion at the last main frame's time, as they do in a live window.
+pub(crate) fn advance_recorded(to: Duration) -> bool {
+    advance_with(to, set_elapsed)
+}
+
+fn advance_with(to: Duration, set_time: fn(Duration)) -> bool {
     // As [`run_due_timers`]: a timer that panics leaves the others due on
     // the way to run, and the clock reaches `to`.
     let mut all = crate::engine::Gather::new();
     let mut ran = false;
     while let Some(timer) = take_due(to) {
-        set_scripted(timer.due.max(current()));
+        set_time(timer.due.max(current()));
         run_timer(&timer, &mut all);
         ran = true;
     }
-    set_scripted(to);
+    set_time(to);
     all.finish();
     ran
 }
 
 fn set_scripted(at: Duration) {
-    SCRIPTED.with(|s| s.set(Some(at)));
-    crate::field::replay::publish_time(at);
+    set_elapsed(at);
     // What a timer's work reads as "now" (an animation it starts) is its own time.
     FRAME_TIME.with(|f| f.set(Some(at.nanos())));
+}
+
+fn set_elapsed(at: Duration) {
+    ELAPSED.with(|elapsed| {
+        elapsed.set(Elapsed {
+            scripted: Some(at),
+            ..elapsed.get()
+        })
+    });
+    crate::field::replay::publish_time(at);
 }
 
 /// Remove and return the earliest timer due by `by`; in a fork, none. A
