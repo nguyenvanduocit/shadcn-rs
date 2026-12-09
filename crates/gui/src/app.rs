@@ -2479,6 +2479,12 @@ impl WindowHandler for Live {
             self.pipeline.stale |= crate::component::take_due();
             wake.redraw = true;
         }
+        // A `record` samples the frames the compositor presents: the loop
+        // wakes to look, and asks for no frame of its own.
+        if self.attached.as_ref().is_some_and(crate::devtools::Attached::poll) {
+            let at = Instant::now().checked_add(crate::devtools::RECORD_POLL);
+            wake.next_timer = wake.next_timer.into_iter().chain(at).min();
+        }
         // The HUD's CPU and memory move while nothing else does: it paints
         // again once a second.
         if self.hud && !wake.redraw && !wake.animating {
@@ -2650,29 +2656,21 @@ pub(crate) fn measure_live_frames(frames: usize) -> Option<crate::heap::ThreadHe
 }
 
 /// Listen for devtools commands; `None` (and a line on stderr) when the
-/// socket cannot be made or the platform has none.
+/// socket cannot be made.
 fn attach() -> Option<Attached> {
-    #[cfg(unix)]
-    {
-        let attached = Attached::default();
-        let inbox = std::rc::Rc::clone(&attached.inbox);
-        let to_ui = crate::mailbox::mailbox(move |req: crate::devtools::Request| inbox.borrow_mut().push_back(req));
-        let path = crate::devtools::socket_path();
-        match crate::devtools::listen(&path, to_ui) {
-            Ok(()) => {
-                eprintln!("devtools: listening on {}", path.display());
-                Some(attached)
-            }
-            Err(e) => {
-                eprintln!("devtools: cannot listen on {}: {e}", path.display());
-                None
-            }
+    let attached = Attached::default();
+    let inbox = std::rc::Rc::clone(&attached.inbox);
+    let to_ui = crate::mailbox::mailbox(move |req: crate::devtools::Request| inbox.borrow_mut().push_back(req));
+    let path = crate::devtools::socket_path();
+    match crate::devtools::listen(&path, to_ui) {
+        Ok(()) => {
+            eprintln!("devtools: listening on {}", path.display());
+            Some(attached)
         }
-    }
-    #[cfg(not(unix))]
-    {
-        eprintln!("devtools: attaching needs a Unix socket; run the devtools headless instead");
-        None
+        Err(e) => {
+            eprintln!("devtools: cannot listen on {}: {e}", path.display());
+            None
+        }
     }
 }
 
