@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""Merge local field-report indexes and retained report metadata."""
+"""Field data tools.
+
+ADR-0040 field reports: `triage`, `selftest`.
+ADR-0051 field telemetry (investigator): `pull`, `sessions`, `timeline`, `rank`, `flame`, `diff`, `interaction`,
+`explain`, `make-fixtures`, `selftest-obs`. They read `field-cache/` (filled by `pull`) or `--data PATH`; the
+payload formats are in tools/fixtures/field/README.md.
+"""
 
 import argparse
+import contextlib
 import csv
 from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
+import importlib
+import importlib.util
 import io
 import json
 from pathlib import Path
 import re
 import shlex
+import shutil
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import field_profile as fp  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -221,19 +237,752 @@ def selftest():
     print("field selftest passed")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+# ----------------------------------------------------------------------------------------------------------------
+# ADR-0051 investigator commands.
+
+
+class Failure(Exception):
+    """A command that cannot run; the message says why."""
+
+
+def fixture_maker():
+    spec = importlib.util.spec_from_file_location("field_fixture_make", fp.FIXTURES / "make.py")
+    module = importlib.util.module_from_spec(spec)
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ among the fixtures
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def store_of(args):
+    paths = args.data or [fp.CACHE]
+    missing = [p for p in paths if not Path(p).exists()]
+    if missing:
+        raise Failure(f"no field data at {', '.join(map(str, missing))}: run `field.py pull` or pass --data "
+                      f"tools/fixtures/field")
+    store = fp.Store.load(paths)
+    if not store.sessions:
+        raise Failure(f"no ADR-0051 sessions in {', '.join(map(str, paths))}")
+    return store
+
+
+def emit(args, data, text):
+    print(json.dumps(data, indent=1, default=list) if getattr(args, "json", False) else text)
+
+
+def out_prefix(args, label):
+    if args.out:
+        prefix = Path(args.out)
+    else:
+        prefix = fp.CACHE / "out" / label
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    return prefix
+
+
+def cmd_pull(args):
+    try:
+        field_dd = importlib.import_module("field_dd")
+    except ImportError as error:
+        raise Failure(f"pull needs tools/field_dd.py (FIELD-SPIKE): {error}") from None
+    for name in ("Client", "pull", "DatadogError"):
+        if not hasattr(field_dd, name):
+            raise Failure(f"tools/field_dd.py has no `{name}` yet (FIELD-SPIKE is writing it)")
+    stamp_text = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    query = f"service:{args.service}" + (f" {args.query}" if args.query else "")
+    try:
+        client = field_dd.Client.from_env()
+        for kind in ("logs", "rum"):
+            path, count = field_dd.pull(client, kind, query, args.start, args.end, f"{args.service}-{kind}-{stamp_text}",
+                                        args.application if kind == "rum" else None, args.max)
+            print(f"{count} {kind} events -> {path}")
+    except field_dd.DatadogError as error:  # field_dd redacts the token from every error text
+        raise Failure(f"pull failed: {error}") from None
+
+
+def cmd_sessions(args):
+    store = store_of(args)
+    emit(args, fp.sessions_rows(store), fp.sessions_text(store))
+
+
+def cmd_timeline(args):
+    session = store_of(args).find(args.session)
+    rows = fp.timeline_rows(session, args.start, args.end)
+    if args.kinds:
+        rows = [r for r in rows if r["kind"] in args.kinds.split(",")]
+    emit(args, rows, fp.timeline_text(session, rows))
+
+
+def cmd_rank(args):
+    rows = fp.rank_rows(store_of(args).select(args.sessions), args.by, args.page, args.limit)
+    emit(args, rows, fp.rank_text(rows, args.by))
+
+
+def flame_samples(args, sessions):
+    if args.interaction:
+        samples = []
+        for session in sessions:
+            for label, records in fp.interaction_records(session, args.interaction):
+                samples += fp.samples_from_records(session, records, label, args.page)
+        return samples
+    if args.frames:
+        return [x for s in sessions for x in fp.samples_from_records(s, s.sorted_records(), page=args.page)]
+    return fp.samples_from_profiles(sessions, args.page, args.window)
+
+
+def trace_records(args, session):
+    records = session.sorted_records()
+    if args.interaction:
+        records = [r for _, recs in fp.interaction_records(session, args.interaction) for r in recs]
+    if args.page:
+        records = [r for r in records if fp.page_matches(session.names.page(r["page"]), args.page)]
+    if args.window is not None:
+        records = [r for r in records if r["t0_ns"] // 10**10 == args.window]
+    return records
+
+
+def cmd_flame(args):
+    sessions = store_of(args).select(args.sessions)
+    samples = flame_samples(args, sessions)
+    if not samples:
+        raise Failure("no samples match (check --page, --interaction, --window)")
+    label = "-".join(filter(None, [sessions[0].id[:8] if len(sessions) == 1 else f"{len(sessions)}sessions",
+                                   args.page and args.page.split(">")[-1], args.interaction and f"i{args.interaction}",
+                                   args.frames and "frames", args.window is not None and f"w{args.window}"]))
+    prefix = out_prefix(args, label)
+    formats = ("pprof", "speedscope", "trace") if args.format == "all" else (args.format,)
+    written = []
+    first = sessions[0]
+    if "pprof" in formats:
+        path = prefix.with_name(prefix.name + ".pb.gz")
+        path.write_bytes(fp.to_pprof(samples, time_nanos=first.anchor_ms * 1_000_000,
+                                     duration_nanos=max(s.duration_ns for s in sessions),
+                                     comments=[f"ADR-0051 field profile: {s.service} {s.version} {s.id}"
+                                               for s in sessions]))
+        written.append((path, f"go tool pprof -http=: {path}  (-tagfocus page=..., -sample_index=waste_time)"))
+    if "speedscope" in formats:
+        path = prefix.with_name(prefix.name + ".speedscope.json")
+        profiles = [(label, samples)] if len(sessions) == 1 else [
+            (f"{s.service} {s.version} {s.id[:8]}", flame_samples(args, [s])) for s in sessions]
+        doc = fp.to_speedscope(profiles, args.type, label)
+        path.write_text(json.dumps(doc))
+        written.append((path, "open in https://www.speedscope.app"))
+    if "trace" in formats:
+        path = prefix.with_name(prefix.name + ".trace.json")
+        events = []
+        for pid, session in enumerate(sessions, 1):
+            doc = fp.to_trace(session, trace_records(args, session), session.actions, session.incidents, pid)
+            events += doc["traceEvents"]
+        path.write_text(json.dumps({"traceEvents": events, "displayTimeUnit": "ms",
+                                    "otherData": {"note": "per-site boxes are synthetic: first-touch order, self time"}}))
+        written.append((path, "open in chrome://tracing or https://ui.perfetto.dev"))
+    total = fp.totals(samples)
+    print(f"{len(samples)} stacks: {total.get('ops', 0)} ops, {fp.ms(total.get('self', 0))} ms self, "
+          f"{total.get('waste', 0)} unchanged, {fp.ms(total.get('waste_time', 0))} ms waste")
+    for path, hint in written:
+        print(f"{path}  # {hint}")
+    return written
+
+
+def cmd_diff(args):
+    store = store_of(args)
+    a, b = store.select([args.a]), store.select([args.b])
+    base, new = fp.diff_samples(a, b, args.per_kframes)
+    rows = fp.movers(base, new, args.limit)
+    prefix = out_prefix(args, f"diff-{args.a.replace('@', '_')}-{args.b.replace('@', '_')}")
+    paths = {
+        "base": prefix.with_name(prefix.name + ".base.pb.gz"), "new": prefix.with_name(prefix.name + ".new.pb.gz"),
+        "diff": prefix.with_name(prefix.name + ".diff.pb.gz"),
+        "speedscope": prefix.with_name(prefix.name + ".speedscope.json"),
+    }
+    paths["base"].write_bytes(fp.to_pprof(base))
+    paths["new"].write_bytes(fp.to_pprof(new))
+    paths["diff"].write_bytes(fp.to_pprof_diff(base, new))
+    paths["speedscope"].write_text(json.dumps(fp.to_speedscope([(f"A {args.a}", base), (f"B {args.b}", new)],
+                                                               args.type, f"{args.a} vs {args.b}")))
+    unit = " per 1,000 frames" if args.per_kframes else ""
+    emit(args, rows, fp.movers_text(rows, args.a, args.b, unit))
+    if not args.json:
+        print(f"go tool pprof -http=: -diff_base {paths['base']} {paths['new']}")
+        print(f"{paths['diff']}  # one profile, base negated with label pprof::base=true")
+        print(f"{paths['speedscope']}  # A and B as two profiles")
+    return paths, rows
+
+
+def cmd_interaction(args):
+    rows = fp.interaction_rows(store_of(args).select(args.sessions))
+    emit(args, {"summary": fp.interaction_summary(rows), "inputs": rows}, fp.interaction_text(rows))
+
+
+def cmd_explain(args):
+    session = store_of(args).find(args.session)
+    at = None
+    if args.at is not None:
+        if args.at.startswith("f"):
+            frame = int(args.at[1:])
+            hits = [r for r in session.records.values() if r["frame"] == frame]
+            if not hits:
+                raise Failure(f"frame {frame} was not sent; pass a time in seconds")
+            at = hits[0]["t0_ns"] / 1e9
+        else:
+            at = float(args.at)
+    if args.json:
+        window = int(at // 10) if at is not None else None
+        print(json.dumps({"session": session.id, "findings": fp.findings(session, window)}, indent=1))
+    else:
+        print(fp.explain_text(session, at, args.limit))
+
+
+def cmd_make_fixtures(_args):
+    for name, text in fixture_maker().build().items():
+        path = fp.FIXTURES / name
+        path.write_text(text)
+        print(f"{path.relative_to(ROOT)} {len(text)} bytes")
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# selftest-obs: every investigator command on the fixtures, offline.
+
+
+def referee(store, seed):
+    """Seed metadata (where each defect was planted) against the findings; independent of the attribution path."""
+    failures = []
+    for defect in seed["defects"]:
+        session = store.find(seed["sessions"][defect["session"]]["id"])
+        keys = {(f["kind"], f["site"], f["why"], f["phase"], f["op"]) for f in fp.findings(session)}
+        want = (defect["finding"], defect["site"], defect["why"], defect["phase"], defect["op"])
+        if want not in keys:
+            failures.append(f"{defect['session']}: {defect['name']} not named as {want}")
+    for defect in seed["absent"]:
+        session = store.find(seed["sessions"][defect["session"]]["id"])
+        if any(f["kind"] == defect["finding"] and f["site"] == defect["site"] for f in fp.findings(session)):
+            failures.append(f"{defect['session']}: {defect['name']} reported but was not planted")
+    return failures
+
+
+GUI_PROFILE = ROOT / "crates/gui/src/profile.rs"
+GUI_PROFILE_DIR = ROOT / "crates/gui/src/profile"
+
+
+def struct_offsets(fmt):
+    """Offset and width in bits of each value of a little-endian struct format (pad bytes skipped)."""
+    out, pos = [], 0
+    for count, code in re.findall(r"(\d*)([BHIQx])", fmt):
+        n, size = int(count or 1), {"B": 1, "H": 2, "I": 4, "Q": 8, "x": 1}[code]
+        if code == "x":
+            pos += n
+            continue
+        for _ in range(n):
+            out.append((pos, 8 * size))
+            pos += size
+    return out
+
+
+def conformance():
+    """The decoder's layouts against gui::profile's source (FIELD-TYPES): offsets, widths and enum orders.
+
+    Reads the Rust text, not this tool's tables, so a layout change on either side fails here. Returns
+    (name, ok, detail) checks; none when the gui source is absent."""
+    if not GUI_PROFILE.exists() or not (GUI_PROFILE_DIR / "record.rs").exists():
+        return []
+    profile = GUI_PROFILE.read_text()
+    record = (GUI_PROFILE_DIR / "record.rs").read_text()
+    detect = (GUI_PROFILE_DIR / "detect.rs").read_text()
+    site = (GUI_PROFILE_DIR / "site.rs").read_text()
+    fold = (GUI_PROFILE_DIR / "fold.rs").read_text()
+    checks = []
+
+    def snake(name):
+        return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+    def array(text, const):
+        m = re.search(rf"const {const}: \[\w+; \d+\] = \[(.*?)\];", text, re.S)
+        return [v.split("::")[1] for v in re.findall(r"\w+::\w+", m.group(1))] if m else None
+
+    def codes(text, impl, fn="code"):
+        m = re.search(rf"impl {impl} \{{(.*?)\n\}}", text, re.S)
+        f = m and re.search(rf"fn {fn}\(self\)[^{{]*\{{(.*?)\n    \}}", m.group(1), re.S)
+        return [name for name, _ in sorted(re.findall(r"Self::(\w+) => (\d+)", f.group(1)), key=lambda x: int(x[1]))] \
+            if f else None
+
+    def same(name, theirs, ours):
+        checks.append((f"conforms to gui::profile: {name}", theirs == ours, f"gui {theirs} vs tool {ours}"))
+
+    same("CauseKind codes", array(profile, "CAUSE_KINDS"), list(fp.WHY_KINDS))
+    same("InputKind codes", [snake(n) for n in codes(profile, "InputKind") or []], list(fp.INPUT_KINDS))
+    same("EngineReason codes", [snake(n).replace("_", "-") for n in codes(profile, "EngineReason") or []],
+         [fp.ENGINE_REASONS[k] for k in sorted(fp.ENGINE_REASONS)])
+    same("Op codes", codes(profile, "Op"), list(fp.OPS))
+    same("Phase codes", codes(profile, "Phase"), list(fp.PHASES))
+    same("entry flags", {k: int(v) for k, v in re.findall(r"pub\(crate\) const (RESIDENT|ENTERING|SATURATED|FOLDED):"
+                                                         r" u16 = (\d+);", profile)},
+         {"RESIDENT": fp.ENTRY_RESIDENT, "ENTERING": fp.ENTRY_ENTERING, "SATURATED": fp.ENTRY_SATURATED,
+          "FOLDED": fp.ENTRY_FOLDED})
+    same("UI times", [snake(n) for n in array(record, "UI_TIMES") or []], list(fp.UI_FIELDS))
+    same("counts", [snake(n) for n in array(record, "COUNTS") or []], list(fp.COUNT_FIELDS))
+    same("jank codes", [snake(n).replace("_", "-") for n in array(record, "JANKS") or []], list(fp.JANK))
+    same("detector bits", [snake(n).replace("_", "-") for n in array(detect, "DETECTORS") or []], list(fp.DETECTORS))
+    at = re.search(r"mod at \{(.*?)\n\}", record, re.S)
+    theirs = {k.lower(): int(v) for k, v in re.findall(r"const (\w+): usize = (\d+);", at.group(1))} if at else None
+    same("FrameRecord offsets (at)", theirs, fp.RECORD_AT)
+    offsets = [o for o, _ in struct_offsets(fp.RECORD.format)]
+    index = {"version": 0, "flags": 1, "window": 2, "page": 3, "cause": 4, "frame": 5, "commit": 6, "t0": 7,
+             "first_input": 8, "inputs": 9, "times": 10, "shown": 20, "gpu": 21, "render": 22, "input_to_shown": 23,
+             "missed": 24, "jank": 25, "counts": 26, "detectors": 64, "top_writes": 65}
+    mine = {k: offsets[i] for k, i in index.items()}
+    mine["end"] = offsets[-1] + 4
+    same("FrameRecord struct matches its offsets", mine, fp.RECORD_AT)
+    sizes = {k: int(v) for k, v in re.findall(r"const (\w+_BYTES|BLOCK_ENTRIES): usize = (\d+)", record)}
+    same("record sizes", {k: sizes.get(k) for k in ("FRAME_RECORD_BYTES", "PRESENT_RECORD_BYTES", "BLOCK_ENTRY_BYTES",
+                                                     "BLOCK_HEADER_BYTES", "BLOCK_ENTRIES")},
+         {"FRAME_RECORD_BYTES": fp.RECORD.size, "PRESENT_RECORD_BYTES": fp.PRESENT.size,
+          "BLOCK_ENTRY_BYTES": fp.ENTRY.size, "BLOCK_HEADER_BYTES": fp.BLOCK.size, "BLOCK_ENTRIES": 256})
+    def field(expr):
+        """`self.page.raw()` -> page, `e.key.site.raw()` -> site, `VERSION` -> version."""
+        expr = re.sub(r"\.(raw|code)\(\)$", "", expr.strip())
+        return expr.split(".")[-1].lower()
+
+    entry = re.search(r"fn write_entry\(.*?\n\}", record, re.S)
+    theirs = [(int(o or 0), int(w), field(x)) for w, o, x in
+              re.findall(r"w\.u(\d+)\(at(?:\.saturating_add\((\d+)\))?, ([^;]+)\);", entry.group(0))] if entry else None
+    same("attribution entry layout and field names",
+         theirs, [(o, w, n) for (o, w), n in zip(struct_offsets(fp.ENTRY.format), fp.ENTRY_KEYS)])
+    writer = re.search(r"impl FrameRecord \{.*?fn encode\(&self, out: &mut \[u8; FRAME_RECORD_BYTES\]\)(.*?)\n    \}",
+                       record, re.S)
+    theirs = sorted((fp.RECORD_AT[a.lower()], int(w), field(x)) for w, a, x in
+                    re.findall(r"w\.u(\d+)\(at::(\w+), ([^;]+)\);", writer.group(1))) if writer else None
+    record_offsets = struct_offsets(fp.RECORD.format)
+    ours = sorted((record_offsets[i][0], record_offsets[i][1], n) for i, n in
+                  [*enumerate(fp.RECORD_KEYS), *((20 + i, n) for i, n in enumerate(fp.JOINED_KEYS)), (64, "detectors")])
+    same("FrameRecord scalar fields: offsets, widths, names", theirs, ours)
+    block = re.search(r"fn encode_block\(.*?\n\}", record, re.S)
+    theirs = [(int(o), int(w)) for w, o in re.findall(r"w\.u(\d+)\((\d+),", block.group(0))] if block else None
+    same("attribution block header", theirs, struct_offsets(fp.BLOCK.format))
+    present = re.search(r"impl PresentRecord \{.*?fn encode\(.*?\n    \}", record, re.S)
+    theirs = sorted((int(o), int(w), n) for w, o, n in re.findall(r"w\.u(\d+)\((\d+), (?:self\.(\w+)|VERSION)",
+                                                                   present.group(0))) if present else None
+    ours = sorted((o, w, n if n != "version" else "") for (o, w), n in zip(struct_offsets(fp.PRESENT.format),
+                                                                            fp.PRESENT_KEYS))
+    same("PresentRecord layout", theirs, ours)
+    same("site, name and page ids", sorted(re.findall(r"pub\(crate\) const (ROOT|OTHER|NONE): Self = Self\(([\w:]+)\);",
+                                                site)),
+         sorted([("ROOT", str(fp.ROOT_SITE)), ("OTHER", str(fp.OTHER_SITE)), ("OTHER", "0"), ("NONE", str(fp.PAGE_NONE)),
+                 ("OTHER", "u16::MAX")]))
+    fields = re.search(r"fn stack_fields\(.*?\[(.*?)\]\s*\n\}", fold, re.S)
+    theirs = [re.search(r"(?:stack|cost)\.(\w+)", line).group(1) for line in fields.group(1).split(",")
+              if line.strip()] if fields else None
+    same("profile stack fields", theirs, list(fp.PROFILE_FIELDS))
+    header = re.search(r"put_varint\(out, VERSION\);\s*put_varint\(out, [^;]*\bfolded\b[^;]*\);\s*"
+                       r"put_varint\(out, as_u64\(stacks\.len\(\)\)\);", fold)
+    checks.append(("conforms to gui::profile: profile header is version, folded, stacks", bool(header), "fold.rs"))
+    same("block header flags and bound",
+         {**{k: int(v) for k, v in re.findall(r"pub\(crate\) const (BLOCK_FOLDED|BLOCK_SATURATED): u8 = (\d+);",
+                                              record)},
+          "BLOCK_ENTRIES": sizes.get("BLOCK_ENTRIES"),
+          "bounds": bool(re.search(r"if n > BLOCK_ENTRIES \{\s*return Err\(DecodeError::Bounds\)", record))},
+         {"BLOCK_FOLDED": fp.BLOCK_FOLDED, "BLOCK_SATURATED": fp.BLOCK_SATURATED,
+          "BLOCK_ENTRIES": fp.BLOCK_ENTRIES, "bounds": True})
+    return checks
+
+
+def leb128(values):
+    """Unsigned LEB128, written here rather than through field_profile, for the hand-packed checks."""
+    out = bytearray()
+    for v in values:
+        while True:
+            byte, v = v & 0x7F, v >> 7
+            out.append(byte | (0x80 if v else 0))
+            if not v:
+                break
+    return bytes(out)
+
+
+def review_r2(check, store, seed, a, b, samples, decoded):
+    """Cases from FIELD-TOOL review r1, each failing without its fix."""
+    single = fp.Store.load([fp.FIXTURES / "a-logs.json"]).find(a.id)
+    twice = fp.Store.load([fp.FIXTURES / "a-logs.json", fp.FIXTURES / "a-logs.json", fp.FIXTURES])
+    again = twice.find(a.id)
+    check("dedupe: a-logs.json loaded twice keeps 505 frames and its self time",
+          (again.frames, sum(s["self_ns"] for s in again.stacks), len(again.records), len(again.incidents)) ==
+          (single.frames, sum(s["self_ns"] for s in single.stacks), len(single.records), len(single.incidents))
+          and single.frames == seed["sessions"]["a"]["frames"],
+          (again.frames, single.frames, sum(s["self_ns"] for s in again.stacks)))
+    pulled = fp.Store.load([fp.FIXTURES / "b-logs-api.jsonl", fp.FIXTURES / "b-logs-api.jsonl",
+                            fp.FIXTURES / "b-rum-api.jsonl", fp.FIXTURES / "b-rum-api.jsonl"]).find(b.id)
+    check("dedupe: overlapping pulls (same Datadog ids) keep one copy",
+          (pulled.frames, len(pulled.actions), len(pulled.views)) == (b.frames, len(b.actions), len(b.views)),
+          (pulled.frames, len(pulled.actions), len(pulled.views)))
+
+    raw_rum = [json.loads(line) for line in (fp.FIXTURES / "b-rum-api.jsonl").read_text().splitlines()]
+    check("b-rum-api.jsonl has the real pull shape: no event date", raw_rum and
+          all("date" not in item["attributes"]["attributes"] for item in raw_rum))
+    views = [round(b.mono_of_date(fp.dig(v, "date")) / 1e9, 1) for v in b.views]
+    check("RUM time: a pulled event's date comes from the item timestamp", views == [0.0, 12.0] and
+          len({fp.dig(x, "date") for x in b.actions}) == len(b.actions), views)
+
+    def entry_bytes(*values):  # gui::profile::record::write_entry order: site, why, phase, op, flags, count,
+        return struct.pack("<IIBBHIIII", *values)  # unchanged, self_ns, max_ns
+    why = fp.why("Scroll", 9)
+    block = struct.pack("<BBHI", 1, 0, 1, 0) + entry_bytes(10, why, 3, 13, 1, 240, 230, 7_000_000, 40_000)
+    entries, _head, end = fp.decode_block(block, 0)
+    check("hand-packed attribution entry decodes field by field", end == len(block) and entries == [{
+        "site": 10, "why": why, "phase": 3, "op": 13, "flags": 1, "count": 240, "unchanged": 230,
+        "self_ns": 7_000_000, "max_ns": 40_000}], entries)
+    rec = bytearray(384)
+    for fmt, at, values in (("<BBHHH", 0, (1, 0, 7, 2, 8)), ("<QQQII", 8, (1234, 1235, 5_000_000_000, 77, 2)),
+                            ("<10I", 40, range(1, 11)), ("<IIIIHB", 80, (11, 12, 13, 14, 15, 3)),
+                            ("<38I", 104, range(100, 138)), ("<I", 256, (34,)), ("<IH", 264, (5, 9))):
+        struct.pack_into(fmt, rec, at, *values)
+    r = fp.unpack_record(bytes(rec))
+    want = {"window": 7, "page": 2, "cause_bits": 8, "frame": 1234, "commit": 1235, "t0_ns": 5_000_000_000,
+            "first_input_seq": 77, "inputs": 2, "shown_ns": 11, "gpu_ns": 12, "render_ns": 13,
+            "input_to_shown_us": 14, "missed_vblanks": 15, "jank": 3, "detectors": 34}
+    check("hand-packed FrameRecord decodes field by field", {k: r[k] for k in want} == want and
+          r["ui"]["input"] == 1 and r["ui"]["forgiven"] == 10 and r["counts"]["writes"] == 100 and
+          r["counts"]["late_writes"] == 137 and r["top_writes"] == [(5, 9)], r)
+    present = bytearray(64)
+    struct.pack_into("<BBHIQQQQQQI", present, 0, 1, 1, 3, 700, 99, 10, 20, 30, 40, 50, 4242)
+    _, presents = fp.decode_frames(bytes([1, 0, 1]) + bytes(present))
+    check("hand-packed PresentRecord decodes field by field", presents and {k: presents[0][k] for k in (
+        "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns", "shown_ns",
+        "first_input_seq")} == {"flags": 1, "inputs": 3, "gpu_ns": 700, "commit": 99, "vblank_ns": 10,
+                                 "target_ns": 20, "drawing_ns": 30, "submitted_ns": 40, "shown_ns": 50,
+                                 "first_input_seq": 4242}, presents)
+    stacks = fp.decode_profile(leb128([1, 0, 1, 2, why, 3, 10, 13, 240, 230, 7_000_000, 40_000]))
+    check("hand-packed profile decodes field by field", stacks == [{
+        "page": 2, "why": why, "phase": 3, "site": 10, "op": 13, "count": 240, "unchanged": 230,
+        "self_ns": 7_000_000, "max_ns": 40_000}], stacks)
+
+    gesture = [r for r in fp.interaction_rows([a]) if r["record"] == "present"]
+    check("interaction joins a compositor-only scroll to its present record", len(gesture) == 1 and
+          gesture[0]["ui_ms"] == 0.0 and gesture[0]["gpu_ms"] > 0 and gesture[0]["queue_ms"] > 0 and
+          gesture[0]["input_to_shown_ms"] > gesture[0]["queue_ms"], gesture)
+
+    steady = [f for f in fp.findings(a) if f["kind"] == "steady-redraw"]
+    check("steady-redraw names only redraw work (not the cache-hit ask in the same frames)", steady and
+          all((f["phase"], f["op"]) in fp.REDRAW_WORK for f in steady) and
+          any(f["site"] == "App>Sidebar>Nav>Item" and f["op"] == "Record" for f in steady), steady)
+
+    check("pprof: worst op is a worst_ns label, not a summed sample column",
+          "max" not in [t for t, _ in decoded["types"]] and len(decoded["samples"]) == len(samples) and
+          all(d[1].get("max") == s[1]["max"] for d, s in zip(decoded["samples"], samples)), decoded["types"])
+
+    bad = []
+    for label, raw in (
+            ("FrameRecord", bytes([1, 1]) + bytes([2]) + bytes(rec[1:]) + struct.pack("<BBHI", 1, 0, 0, 0) + b"\0"),
+            ("PresentRecord", bytes([1, 0, 1]) + bytes([2]) + bytes(present[1:])),
+            ("attribution block", bytes([1, 1]) + bytes(rec) + struct.pack("<BBHI", 2, 0, 0, 0) + b"\0"),
+            ("attribution code", bytes([1, 1]) + bytes(rec) + struct.pack("<BBHI", 1, 0, 1, 0) +
+             entry_bytes(10, why, 3, 99, 0, 1, 0, 0, 0) + b"\0"),
+            ("frames blob", bytes([2, 0, 0]))):
+        try:
+            fp.decode_frames(raw)
+            bad.append(label)
+        except fp.FormatError:
+            pass
+    try:
+        fp.decode_profile(leb128([2, 0, 0]))
+        bad.append("profile")
+    except fp.FormatError:
+        pass
+    check("unsupported versions and codes are rejected (record, present, block, profile)", not bad, bad)
+
+    try:
+        fp.blob_in(fp.blob_out(bytes(1001)), cap=1000)
+        capped = False
+    except fp.FormatError:
+        capped = True
+    check("blob inflate is capped", capped and fp.blob_in(fp.blob_out(bytes(1000)), cap=1000) == bytes(1000) and
+          fp.BLOB_CAP == 64 << 20)
+
+    third = fp.scaled([(("x",), {"ops": 1, "self": 1, "max": 5}, {})], 1 / 3)[0][1]
+    check("per-1,000-frame scaling keeps fractions", abs(third["ops"] - 1 / 3) < 1e-12 and third["max"] == 5, third)
+
+    # FIELD-TYPES r2 meanings.
+    def entry(count, flags):
+        return {"site": 10, "why": why, "phase": 3, "op": 13, "flags": flags, "count": count, "unchanged": 0,
+                "self_ns": 0, "max_ns": 0}
+    plain = fp.encode_block([entry(5, 0), entry(7, fp.ENTRY_FOLDED), entry(3, fp.ENTRY_FOLDED)])
+    huge = fp.encode_block([entry(0xFFFFFFFF, fp.ENTRY_FOLDED), entry(5, fp.ENTRY_FOLDED)])
+    _, head, _ = fp.decode_block(huge, 0)
+    check("block header: folded = sum of FOLDED entry counts; bit 1 when clipped",
+          struct.unpack_from("<BBHI", plain) == (1, 1, 3, 10) and
+          struct.unpack_from("<BBHI", huge) == (1, 3, 2, 0xFFFFFFFF) and head["folded_clipped"],
+          (struct.unpack_from("<BBHI", plain), struct.unpack_from("<BBHI", huge), head))
+    many = struct.pack("<BBHI", 1, 0, 257, 0) + entry_bytes(10, why, 3, 13, 0, 1, 0, 0, 0) * 257
+    try:
+        fp.decode_block(many, 0)
+        bounded = False
+    except fp.FormatError:
+        bounded = True
+    check("a block of more than 256 entries is rejected (DecodeError::Bounds)", bounded)
+    late = fp.Store()
+    session_log = next(e for e in fp.read_events(fp.FIXTURES / "a-logs.json") if e["kind"] == "session")
+    window_log = dict(next(e for e in fp.read_events(fp.FIXTURES / "a-logs.json") if e["kind"] == "window"),
+                      window_index=70_000, t0_ns=700_000 * 10**9)
+    for event in (session_log, window_log):
+        late.add(event)
+    for session in late.sessions.values():
+        session.finish()
+    late_text = fp.explain_text(late.find(a.id), at_s=700_005)
+    check("a 10 s window index past u16 (8 days in) loads and scopes",
+          "scope: window 70000" in late_text and "Mount(App)" in late_text and
+          fp.timeline_rows(late.find(a.id))[0]["window"] == 70_000, late_text[:300])
+
+
+def run(argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        result = main(argv)
+    return out.getvalue(), result
+
+
+def selftest_obs():
+    checks = []
+
+    def check(name, ok, detail=""):
+        checks.append((name, bool(ok), detail))
+
+    files = fixture_maker().build()
+    stale = [name for name, text in files.items()
+             if not (fp.FIXTURES / name).exists() or (fp.FIXTURES / name).read_text() != text]
+    check("fixtures match the generator (deterministic)", not stale, f"stale: {stale}; run make-fixtures")
+    seed = json.loads(files["seed.json"])
+    data = ["--data", str(fp.FIXTURES)]
+    store = fp.Store.load([fp.FIXTURES])
+    a = store.find(seed["sessions"]["a"]["id"])
+    b = store.find(seed["sessions"]["b"]["id"])
+    check("two sessions, intake and API shapes", len(store.sessions) == 2)
+    check("no decode problems", not a.problems and not b.problems, a.problems + b.problems)
+    check("frames joined across logs", len(a.records) > 100 and len(b.records) > 50, (len(a.records), len(b.records)))
+    check("session meta from the session log", a.anchor_ms and b.os == "windows" and a.interval_ns == 16_666_667)
+
+    # Byte round trips of the wire formats.
+    ok = True
+    for session in (a, b):
+        for log in session.frames_logs + session.windows:
+            for key, decode, encode in (("blob", fp.decode_frames, lambda x: fp.encode_frames(*x)),
+                                        ("profile", fp.decode_profile, fp.encode_profile)):
+                if fp.dig(log, key) is None:
+                    continue
+                raw = fp.blob_in(fp.dig(log, key))
+                ok &= encode(decode(raw)) == raw
+    check("frames and profile blobs re-encode byte for byte", ok)
+    check("raw deflate blobs also decode", fp.blob_in(
+        __import__("base64").b64encode(fp.zlib.compress(b"\x01\x00", 9)[2:-4]).decode()) == b"\x01\x00")
+
+    text, _ = run(["sessions", *data])
+    check("sessions lists both", a.id[:8] in text and b.id[:8] in text and "perf:scroll-row-work" in text, text)
+
+    text, _ = run(["timeline", a.id[:8], *data, "--from", "29", "--to", "33"])
+    check("timeline joins an action to its frame record", "ACTION  wheel" in text and "(record)" in text, text[:400])
+    check("timeline shows the incident and the detector bit", "INCIDENT perf scroll-row-work" in text and
+          "DETECT scroll-row-work" in text)
+    rows = fp.timeline_rows(a)
+    check("timeline has views per page", [r["page"] for r in rows if r["kind"] == "view"] ==
+          ["App>Sidebar>HomePage", "App>Sidebar>AppDataPage"])
+
+    def key(row):
+        return row["site"], row["why"], row["phase"], row["op"]
+    text, _ = run(["rank", *data, "--limit", "5"])
+    scroll = next(d for d in seed["defects"] if d["key"] == "scroll")
+    relayout = next(d for d in seed["defects"] if d["key"] == "relayout")
+    top = fp.rank_rows([a], "waste", limit=1)[0]
+    check("rank of session a puts the per-row reshape first", key(top) == key(scroll), top)
+    top = fp.rank_rows(store.select([]), "waste", limit=1)[0]
+    check("rank across sessions puts the relayout (in both) first", key(top) == key(relayout) and
+          top["sessions"] == 2, top)
+    check("rank prints shares", "waste%" in text and scroll["site"] in text)
+
+    for label, session in (("a", a), ("b", b)):
+        text, _ = run(["explain", session.id[:8], *data])
+        for defect in [d for d in seed["defects"] if d["session"] == label]:
+            line = (f"DEFECT {defect['finding']}: {defect['site']} | why {defect['why']} | phase {defect['phase']}"
+                    f" | op {defect['op']}")
+            check(f"explain {label} names {defect['name']}", line in text, line)
+        for defect in [d for d in seed["absent"] if d["session"] == label]:
+            check(f"explain {label} does not invent {defect['name']}",
+                  f"DEFECT {defect['finding']}: {defect['site']}" not in text)
+        check(f"explain {label} has every section", all(h in text for h in (
+            "== Detector incidents", "== Findings", "== What ran, by why", "== Did it change anything",
+            "== Top waste with component paths", "== Pages")))
+    text, _ = run(["explain", a.id[:8], *data, "--at", "31"])
+    check("explain --at scopes to the scroll window", "scope: window 3" in text and
+          f"DEFECT per-row-scroll: {scroll['site']}" in text and "DEFECT remount" not in text, text[:600])
+
+    check("referee passes on the fixtures", not referee(store, seed), referee(store, seed))
+    broken = fp.Store.load([fp.FIXTURES])
+    for session in broken.sessions.values():
+        whys = [s["why"] for s in session.stacks]
+        for s, w in zip(session.stacks, whys[1:] + whys[:1]):
+            s["why"] = w
+        for r in session.records.values():
+            for e in r["entries"]:
+                e["why"] = fp.why("Engine", 9)
+    check("referee fails with whys scrambled", referee(broken, seed))
+    zeroed = fp.Store.load([fp.FIXTURES])
+    for session in zeroed.sessions.values():
+        for s in session.stacks:
+            s["site"] = 0
+        for r in session.records.values():
+            for e in r["entries"]:
+                e["site"] = 0
+    check("referee fails with sites zeroed", referee(zeroed, seed))
+
+    out = fp.CACHE / "selftest"
+    text, written = run(["flame", a.id[:8], *data, "--format", "all", "--out", str(out / "a")])
+    paths = {p.name.split(".", 1)[1]: p for p, _ in written}
+    samples = fp.samples_from_profiles([a])
+    decoded = fp.from_pprof(paths["pb.gz"].read_bytes())
+    check("pprof sample types", [t for t, _ in decoded["types"]] == [t for t, _ in fp.SAMPLE_TYPES])
+    check("pprof round trip keeps totals", fp.totals(decoded["samples"]) == fp.totals(samples),
+          (fp.totals(decoded["samples"]), fp.totals(samples)))
+    check("pprof round trip keeps every stack and label",
+          sorted((n, tuple(sorted(v.items())), tuple(sorted(lb.items()))) for n, v, lb in decoded["samples"]) ==
+          sorted((n, tuple(sorted(v.items())), tuple(sorted(lb.items()))) for n, v, lb in samples))
+    for defect in [d for d in seed["defects"] if d["session"] == "a"]:
+        kind = "self" if defect["op"] in fp.TIMED_OPS else "ops"
+        under = [(n, v) for n, v, _ in decoded["samples"]
+                 if n[0] == defect["why"] and n[1] == f"phase:{defect['phase']}"]
+        mine = sum(v[kind] for n, v in under if ">".join(n[2:-1]) == defect["site"])
+        whole = sum(v[kind] for _, v in under)
+        check(f"flame: {defect['name']} box holds >= 50% of its phase", whole and 2 * mine >= whole,
+              (mine, whole))
+    doc = json.loads(paths["speedscope.json"].read_text())
+    frames = len(doc["shared"]["frames"])
+    check("speedscope is well formed", all(0 <= i < frames for p in doc["profiles"] for st in p["samples"] for i in st)
+          and sum(doc["profiles"][0]["weights"]) == fp.totals(samples)["self"])
+    trace = json.loads(paths["trace.json"].read_text())["traceEvents"]
+    check("trace has UI, render and GPU tracks, inputs and incidents", {e.get("tid") for e in trace} >= {1, 2, 3} and
+          any(e["name"].startswith("input wheel") for e in trace) and
+          any(e["name"].startswith("incident perf") for e in trace) and
+          any(e.get("args", {}).get("synthetic") for e in trace))
+    text, written = run(["flame", a.id[:8], *data, "--page", "AppDataPage", "--interaction", "click",
+                         "--format", "pprof", "--out", str(out / "a-click")])
+    clicked = fp.from_pprof(written[0][0].read_bytes())
+    check("per-interaction flame labels frames with the input",
+          clicked["samples"] and all(lb.get("interaction", "").startswith("click#") and "frame" in lb
+                                     for _, _, lb in clicked["samples"]))
+    if shutil.which("go"):
+        result = subprocess.run(["go", "tool", "pprof", "-top", "-symbolize=none", "-sample_index=self",
+                                 str(paths["pb.gz"])], capture_output=True, text=True, timeout=300)
+        check("go tool pprof opens the profile", result.returncode == 0 and "op:Shape" in result.stdout,
+              result.stderr[-400:])
+        result = subprocess.run(["go", "tool", "pprof", "-top", "-symbolize=none", "-tagfocus", "page=App>Sidebar>HomePage",
+                                 str(paths["pb.gz"])], capture_output=True, text=True, timeout=300)
+        check("go tool pprof filters by page tag", result.returncode == 0 and "Card" in result.stdout
+              and "FileList" not in result.stdout, result.stdout[-400:] + result.stderr[-400:])
+    else:
+        check("go tool pprof opens the profile (skipped: no go)", True)
+
+    text, (paths, rows) = run(["diff", "diskcleaner@0.3.0", "diskcleaner@0.3.1", *data, "--out", str(out / "ab")])
+    check("diff: the fixed per-row reshape is the top mover", rows and rows[0]["site"] == scroll["site"] and
+          rows[0]["op"] == "op:Shape"[3:] and rows[0]["d_self"] < 0, rows[:1])
+    neg = fp.from_pprof(paths["diff"].read_bytes())
+    check("diff pprof carries the negated base", any(lb.get("pprof::base") == "true" and v["self"] < 0
+                                                     for _, v, lb in neg["samples"]))
+    if shutil.which("go"):
+        result = subprocess.run(["go", "tool", "pprof", "-top", "-symbolize=none", "-diff_base", str(paths["base"]),
+                                 str(paths["new"])], capture_output=True, text=True, timeout=300)
+        check("go tool pprof -diff_base opens the pair", result.returncode == 0, result.stderr[-400:])
+
+    text, _ = run(["interaction", *data])
+    summary = {r["input"]: r for r in fp.interaction_summary(fp.interaction_rows(store.select([])))}
+    check("interaction covers click, key and wheel", {"click", "key", "wheel"} <= set(summary), summary.keys())
+    check("interaction breaks down a recorded click", "queue" in text and "input-to-shown" in text and
+          summary["click"]["with_record"] >= 1, text[:500])
+
+    review_r2(check, store, seed, a, b, samples, decoded)
+
+    layout = conformance()
+    checks += layout or [("conforms to gui::profile (skipped: no gui source)", True, "")]
+
+    failed = [c for c in checks if not c[1]]
+    for name, ok, detail in checks:
+        print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f"\n     {str(detail)[:800]}"))
+    print(f"selftest-obs: {len(checks) - len(failed)}/{len(checks)} passed")
+    return 1 if failed else 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    collect = sub.add_parser("triage")
+    collect = sub.add_parser("triage", help="ADR-0040: merge field-report indexes")
     collect.add_argument("directories", type=Path, nargs="+")
     collect.add_argument("--output", type=Path, default=ROOT / "docs/field-issues.tsv")
-    sub.add_parser("selftest")
-    args = parser.parse_args()
+    sub.add_parser("selftest", help="ADR-0040 triage self-test")
+
+    def data(p, json_flag=True):
+        p.add_argument("--data", action="append", type=Path, help="files or directories (default field-cache/)")
+        if json_flag:
+            p.add_argument("--json", action="store_true", help="machine-readable output")
+        return p
+
+    p = sub.add_parser("pull", help="Datadog logs and RUM for a service into field-cache/ (tools/field_dd.py)")
+    p.add_argument("--service", required=True)
+    p.add_argument("--query", default="", help="extra Datadog query terms")
+    p.add_argument("--from", dest="start", default="now-1d")
+    p.add_argument("--to", dest="end", default="now")
+    p.add_argument("--max", type=int, default=None)
+    p.add_argument("--application", default=None, help="RUM application id (default from the environment)")
+    data(sub.add_parser("sessions", help="sessions with app, version, OS, duration, frames, pages, incidents"))
+    p = data(sub.add_parser("timeline", help="views, windows, frames, actions and incidents of one session, joined"))
+    p.add_argument("session")
+    p.add_argument("--from", dest="start", type=float, help="seconds since session start")
+    p.add_argument("--to", dest="end", type=float)
+    p.add_argument("--kinds", help="comma list of view,window,frame,action,incident,long_task")
+    p = data(sub.add_parser("rank", help="site x why x phase x op ranked across sessions"))
+    p.add_argument("sessions", nargs="*", help="session id prefixes, service or service@version (default all)")
+    p.add_argument("--by", choices=sorted(fp.RANK_KEYS), default="waste")
+    p.add_argument("--page")
+    p.add_argument("--limit", type=int, default=20)
+    p = data(sub.add_parser("flame", help="pprof, speedscope and Chrome trace exports"), json_flag=False)
+    p.add_argument("sessions", nargs="*")
+    p.add_argument("--page", help="page name or its last segment")
+    p.add_argument("--interaction", help="an input_seq or an input kind (click, key, wheel, ...)")
+    p.add_argument("--frames", action="store_true", help="from the sent frame records instead of window profiles")
+    p.add_argument("--window", type=int, help="one 10 s window")
+    p.add_argument("--type", choices=sorted(fp.TYPE_ALIASES), default="time", help="speedscope sample type")
+    p.add_argument("--format", choices=("pprof", "speedscope", "trace", "all"), default="all")
+    p.add_argument("--out", help="output path prefix (default field-cache/out/<label>)")
+    p = data(sub.add_parser("diff", help="differential profile A -> B and the top movers"))
+    p.add_argument("a", help="session id prefix or service@version")
+    p.add_argument("b")
+    p.add_argument("--per-kframes", action="store_true", help="normalise both sides to 1,000 frames")
+    p.add_argument("--type", choices=sorted(fp.TYPE_ALIASES), default="time")
+    p.add_argument("--limit", type=int, default=15)
+    p.add_argument("--out")
+    p = data(sub.add_parser("interaction", help="input-to-shown breakdown per input kind"))
+    p.add_argument("sessions", nargs="*")
+    p = data(sub.add_parser("explain", help="the report an agent reads"))
+    p.add_argument("session")
+    p.add_argument("--at", help="seconds since session start, or f<frame>")
+    p.add_argument("--limit", type=int, default=10)
+    sub.add_parser("make-fixtures", help="regenerate tools/fixtures/field/")
+    sub.add_parser("selftest-obs", help="every investigator command on the fixtures, offline")
+    args = parser.parse_args(argv)
+    commands = {
+        "pull": cmd_pull, "sessions": cmd_sessions, "timeline": cmd_timeline, "rank": cmd_rank, "flame": cmd_flame,
+        "diff": cmd_diff, "interaction": cmd_interaction, "explain": cmd_explain, "make-fixtures": cmd_make_fixtures,
+    }
     if args.command == "selftest":
         selftest()
-    else:
+    elif args.command == "triage":
         triage(args.directories, args.output)
+    elif args.command == "selftest-obs":
+        return selftest_obs()
+    else:
+        try:
+            return commands[args.command](args)
+        except (Failure, LookupError, fp.FormatError) as error:
+            if argv is not None:
+                raise
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    status = main()
+    sys.exit(status if isinstance(status, int) else 0)

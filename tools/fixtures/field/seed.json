@@ -1,0 +1,126 @@
+{
+ "generator": "tools/fixtures/field/make.py",
+ "adr": "ADR-0051",
+ "interval_ns": 16666667,
+ "sessions": {
+  "a": {
+   "id": "bf2e95fa-764e-7422-cb46-95d1a73e58bf",
+   "service": "diskcleaner",
+   "version": "0.3.0",
+   "os": "macos",
+   "seed": 51,
+   "defects": [
+    "scroll",
+    "relayout",
+    "remount",
+    "steady"
+   ],
+   "frames": 505
+  },
+  "b": {
+   "id": "9c4b9a74-cd9c-9354-e28e-27b518096cd5",
+   "service": "diskcleaner",
+   "version": "0.3.1",
+   "os": "windows",
+   "seed": 52,
+   "defects": [
+    "relayout",
+    "remount",
+    "steady"
+   ],
+   "frames": 505
+  }
+ },
+ "defects": [
+  {
+   "name": "per-row reshape on scroll",
+   "finding": "per-row-scroll",
+   "detector": "scroll-row-work",
+   "site": "App>Sidebar>AppDataPage>FileList>Row>Cell>Text",
+   "why": "Scroll(App>Sidebar>AppDataPage>FileList)",
+   "phase": "Layout",
+   "op": "Shape",
+   "session": "a",
+   "key": "scroll"
+  },
+  {
+   "name": "wasted relayout on a progress tick",
+   "finding": "wasted-relayout",
+   "detector": "waste",
+   "site": "App>Sidebar>AppDataPage>FileList>Row",
+   "why": "Signal(scan.progress)",
+   "phase": "Layout",
+   "op": "LayoutRun",
+   "session": "a",
+   "key": "relayout"
+  },
+  {
+   "name": "remount on a key change",
+   "finding": "remount",
+   "detector": "remount",
+   "site": "App>Sidebar>AppDataPage>Details>Panel",
+   "why": "Signal(details.key)",
+   "phase": "Build",
+   "op": "Remount",
+   "session": "a",
+   "key": "remount"
+  },
+  {
+   "name": "redraw in a steady frame",
+   "finding": "steady-redraw",
+   "detector": "steady-redraw",
+   "site": "App>Sidebar>Nav>Item",
+   "why": "Engine(evicted)",
+   "phase": "Paint",
+   "op": "Record",
+   "session": "a",
+   "key": "steady"
+  },
+  {
+   "name": "wasted relayout on a progress tick",
+   "finding": "wasted-relayout",
+   "detector": "waste",
+   "site": "App>Sidebar>AppDataPage>FileList>Row",
+   "why": "Signal(scan.progress)",
+   "phase": "Layout",
+   "op": "LayoutRun",
+   "session": "b",
+   "key": "relayout"
+  },
+  {
+   "name": "remount on a key change",
+   "finding": "remount",
+   "detector": "remount",
+   "site": "App>Sidebar>AppDataPage>Details>Panel",
+   "why": "Signal(details.key)",
+   "phase": "Build",
+   "op": "Remount",
+   "session": "b",
+   "key": "remount"
+  },
+  {
+   "name": "redraw in a steady frame",
+   "finding": "steady-redraw",
+   "detector": "steady-redraw",
+   "site": "App>Sidebar>Nav>Item",
+   "why": "Engine(evicted)",
+   "phase": "Paint",
+   "op": "Record",
+   "session": "b",
+   "key": "steady"
+  }
+ ],
+ "absent": [
+  {
+   "name": "per-row reshape on scroll",
+   "finding": "per-row-scroll",
+   "detector": "scroll-row-work",
+   "site": "App>Sidebar>AppDataPage>FileList>Row>Cell>Text",
+   "why": "Scroll(App>Sidebar>AppDataPage>FileList)",
+   "phase": "Layout",
+   "op": "Shape",
+   "session": "b",
+   "key": "scroll"
+  }
+ ]
+}

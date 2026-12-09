@@ -1,0 +1,1683 @@
+"""Field profile formats, analysis and exports (ADR-0051 s4, s6-s8; FIELD-TOOL). Stdlib only.
+
+The byte layouts and the JSON shapes read here are written down in tools/fixtures/field/README.md, including where
+ADR-0051 left a choice open. `tools/field.py` is the command line; this module holds the decoders, the analyses
+(sessions, timeline, rank, interaction, explain, diff) and the exporters (pprof, speedscope, Chrome trace).
+"""
+
+from __future__ import annotations
+
+import base64
+import gzip
+import hashlib
+import json
+import math
+import struct
+import zlib
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tools/fixtures/field"
+CACHE = ROOT / "field-cache"
+
+
+class FormatError(ValueError):
+    """A payload that does not follow the documented layout."""
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Vocabulary (ADR-0051 s3), matching gui::profile (FIELD-TYPES). The index of each name is its wire code.
+
+WHY_KINDS = ("Unknown", "Signal", "Input", "Scroll", "Resize", "Animation", "Mail", "Timer", "Mount", "Theme",
+             "Engine")
+WHY = {name: index for index, name in enumerate(WHY_KINDS)}
+WHY_SHIFT = 28
+WHY_ID = (1 << WHY_SHIFT) - 1
+INPUT_SEQ_BITS = 24  # Input why id: input kind in bits 24..27, input sequence low 24 bits
+INPUT_KINDS = ("pointer", "key", "text", "wheel", "drag", "hover", "touch", "other")
+ENGINE_REASONS = {1: "evicted", 2: "device-lost", 3: "fonts", 4: "other"}
+SITE_WHYS = {"Scroll", "Animation", "Mail", "Timer", "Mount"}  # why ids that are site ids
+OPS = (
+    "Setup", "Body", "Unmount", "Remount", "Binding", "Effect", "Handler", "MailAnswer", "TimerRun",
+    "LayoutAsk", "LayoutRun", "Measure", "Place", "Shape", "Record", "PropertyMove", "Encode", "Upload", "AccessSend",
+    "Other",
+)
+OP = {name: index for index, name in enumerate(OPS)}
+TIMED_OPS = {
+    "Setup", "Body", "Binding", "Effect", "Handler", "MailAnswer", "TimerRun", "LayoutRun", "Shape", "Record",
+    "Encode", "Upload",
+}
+PHASES = ("Input", "Effects", "Build", "Layout", "Paint", "Commit", "Compose", "Encode", "Upload", "Gpu", "Present")
+PHASE = {name: index for index, name in enumerate(PHASES)}
+RENDER_PHASES = {"Compose", "Encode", "Upload", "Gpu", "Present"}
+JANK = ("none", "ui-cpu", "render-cpu", "gpu", "compositor", "stuffing")
+DETECTORS = ("steady-redraw", "scroll-row-work", "remount", "over-budget", "input-latency", "waste")
+# cause_bits: bit (1 << kind code) is set when a why of that kind is a root cause of the frame (rows mounting
+# because of a scroll set only the Scroll bit). The steady-redraw detector fires on cause_bits == 0; the explain
+# rule also counts a frame steady when only Unknown or Engine bits are set.
+STEADY_MASK = sum(1 << i for i, k in enumerate(WHY_KINDS) if k not in ("Unknown", "Engine"))
+REC_SATURATED = 1  # FrameRecord.flags: a value was clipped to its field
+ENTRY_RESIDENT, ENTRY_ENTERING, ENTRY_SATURATED, ENTRY_FOLDED = 1, 2, 4, 8  # attribution entry flags
+PRESENT_NO_UI, PRESENT_RENEWED, PRESENT_SATURATED = 1, 2, 4  # PresentRecord.flags
+ROOT_SITE, OTHER_SITE = 0, 1  # site 0 is the root (empty name), site 1 `<other>`, the fold target
+PAGE_NONE, PAGE_OTHER = 0, 0xFFFF
+
+UI_FIELDS = ("input", "timers_mail", "effects", "build", "bindings", "layout", "shape", "paint", "commit", "forgiven")
+COUNT_FIELDS = (  # gui::profile::record::COUNTS, snake_cased
+    "writes", "effects", "setups", "unmounts", "remounts", "bindings_ran", "bindings_unchanged",
+    "layout_asks", "layout_ran", "layout_unchanged", "placements", "measures",
+    "visits_resolved", "visits_walked", "visits_placed", "shaped", "shaped_unchanged", "glyphs",
+    "chunks", "chunks_recorded", "chunks_relaid", "chunks_repainted", "chunks_unchanged", "chunks_moved",
+    "chunks_visited", "encoded", "uploaded_bytes", "atlas_bytes", "damage_px", "damage_rects", "layers",
+    "layers_kept", "nodes", "access_sent", "allocations", "allocated_bytes", "duplicate_keys", "late_writes",
+)
+# Byte offset of each named FrameRecord field (gui::profile::record `at`); checked against RECORD by selftest-obs.
+RECORD_AT = {"version": 0, "flags": 1, "window": 2, "page": 4, "cause": 6, "frame": 8, "commit": 16, "t0": 24,
+             "first_input": 32, "inputs": 36, "times": 40, "shown": 80, "gpu": 84, "render": 88,
+             "input_to_shown": 92, "missed": 96, "jank": 98, "counts": 104, "detectors": 256, "top_writes": 264,
+             "end": 328}
+VERSION = 1
+# FrameRecord, 384 bytes (gui::profile::record `at`): keys 0-39, UI times 40-79, joined 80-103, counts 104-255,
+# detectors 256, top writes 264-327, pad.
+RECORD = struct.Struct("<BBHHHQQQII" + "10I" + "IIIIHB5x" + "38I" + "I4x" + "IH2x" * 8 + "56x")
+RECORD_KEYS = ("version", "flags", "window", "page", "cause_bits", "frame", "commit", "t0_ns", "first_input_seq",
+               "inputs")
+JOINED_KEYS = ("shown_ns", "gpu_ns", "render_ns", "input_to_shown_us", "missed_vblanks", "jank")
+# Attribution block: header (version u8, flags u8, entries u16, folded ops u32), then at most 256 28-byte entries.
+# ADR-0051 s4.2 says 24 bytes an entry but lists 28 bytes of fields; gui::profile keeps all 28.
+BLOCK = struct.Struct("<BBHI")
+BLOCK_ENTRIES = 256
+BLOCK_FOLDED, BLOCK_SATURATED = 1, 2  # header flags: some entry holds folded ops; the folded count was clipped
+ENTRY = struct.Struct("<IIBBHIIII")
+# PresentRecord, 64 bytes.
+PRESENT = struct.Struct("<BBHIQQQQQQI4x")
+PROFILE_FIELDS = ("page", "why", "phase", "site", "op", "count", "unchanged", "self_ns", "max_ns")
+assert len(COUNT_FIELDS) == 38 and RECORD.size == 384 and ENTRY.size == 28 and PRESENT.size == 64
+assert BLOCK.size == 8
+
+
+def why(kind: str, ident: int = 0) -> int:
+    return (WHY[kind] << WHY_SHIFT) | (ident & WHY_ID)
+
+
+def input_why(kind: str, seq: int) -> int:
+    return why("Input", (INPUT_KINDS.index(kind) << INPUT_SEQ_BITS) | (seq & ((1 << INPUT_SEQ_BITS) - 1)))
+
+
+def engine_why(reason: str) -> int:
+    return why("Engine", next(code for code, name in ENGINE_REASONS.items() if name == reason))
+
+
+def why_kind(value: int) -> str:
+    kind = value >> WHY_SHIFT
+    return WHY_KINDS[kind] if kind < len(WHY_KINDS) else f"kind{kind}"
+
+
+def name_of(table, index):
+    return table[index] if 0 <= index < len(table) else f"#{index}"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Varints, blobs and the binary records.
+
+
+def put_varint(out: bytearray, value: int) -> None:
+    if value < 0:
+        raise FormatError("negative varint")
+    while value >= 0x80:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+
+
+def get_varint(buf, pos: int) -> tuple[int, int]:
+    result = shift = 0
+    while True:
+        if pos >= len(buf):
+            raise FormatError("truncated varint")
+        byte = buf[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return result, pos
+        shift += 7
+        if shift > 70:
+            raise FormatError("varint too long")
+
+
+def blob_out(raw: bytes) -> str:
+    """A blob as sent: zlib (HTTP `deflate`, what miniz_oxide writes), then base64."""
+    return base64.b64encode(zlib.compress(raw, 9)).decode()
+
+
+BLOB_CAP = 64 << 20  # inflated bytes one blob may hold; a blob sent under 48 KB never comes near it
+
+
+def inflate(data: bytes, wbits: int, cap: int) -> bytes:
+    stream = zlib.decompressobj(wbits)
+    out = stream.decompress(data, cap + 1)
+    if len(out) > cap:
+        raise FormatError(f"blob inflates past {cap} bytes")
+    return out + stream.flush()
+
+
+def blob_in(value, cap: int = BLOB_CAP) -> bytes:
+    """Undo `blob_out`. Accepts a list of string chunks, zlib, gzip or raw deflate; inflates at most `cap` bytes."""
+    if isinstance(value, list):
+        value = "".join(value)
+    if not isinstance(value, str) or not value:
+        raise FormatError("missing blob")
+    data = base64.b64decode(value)
+    try:
+        return inflate(data, 47, cap)
+    except zlib.error:
+        try:
+            return inflate(data, -15, cap)
+        except zlib.error as error:
+            raise FormatError(f"blob does not inflate: {error}") from None
+
+
+def u32(value) -> int:
+    return max(0, min(int(value), 0xFFFFFFFF))
+
+
+def pack_record(r: dict) -> bytes:
+    top = list(r.get("top_writes", ()))[:8]
+    top += [(0, 0)] * (8 - len(top))
+    return RECORD.pack(
+        VERSION, r.get("flags", 0), r.get("window", 0), r.get("page", 0), r.get("cause_bits", 0), r["frame"],
+        r.get("commit", 0), r["t0_ns"], r.get("first_input_seq", 0), r.get("inputs", 0),
+        *(u32(r["ui"].get(k, 0)) for k in UI_FIELDS),
+        u32(r.get("shown_ns", 0)), u32(r.get("gpu_ns", 0)), u32(r.get("render_ns", 0)),
+        u32(r.get("input_to_shown_us", 0)), min(r.get("missed_vblanks", 0), 0xFFFF), r.get("jank", 0),
+        *(u32(r["counts"].get(k, 0)) for k in COUNT_FIELDS), u32(r.get("detectors", 0)),
+        *(min(v, 0xFFFF) if i % 2 else u32(v) for pair in top for i, v in enumerate(pair)),
+    )
+
+
+def unpack_record(buf, pos: int = 0) -> dict:
+    v = RECORD.unpack_from(buf, pos)
+    if v[0] != VERSION:
+        raise FormatError(f"frame record version {v[0]}")
+    r = dict(zip(RECORD_KEYS, v[:10]))
+    r["ui"] = dict(zip(UI_FIELDS, v[10:20]))
+    r.update(zip(JOINED_KEYS, v[20:26]))
+    if r["jank"] >= len(JANK):
+        raise FormatError(f"jank code {r['jank']}")
+    r["counts"] = dict(zip(COUNT_FIELDS, v[26:64]))
+    r["detectors"] = v[64]
+    pairs = v[65:81]
+    r["top_writes"] = [(pairs[i], pairs[i + 1]) for i in range(0, 16, 2) if pairs[i] or pairs[i + 1]]
+    return r
+
+
+ENTRY_KEYS = ("site", "why", "phase", "op", "flags", "count", "unchanged", "self_ns", "max_ns")
+PRESENT_KEYS = (
+    "version", "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns",
+    "shown_ns", "first_input_seq",
+)
+
+
+def encode_block(entries) -> bytes:
+    """An attribution block (s4.2, gui::profile::record::encode_block): its 8-byte header and the entries.
+
+    The header's `folded` is exactly the sum of the counts of the FOLDED entries, clipped at u32 with flag bit 1;
+    flag bit 0 says some entry holds folded ops."""
+    if len(entries) > BLOCK_ENTRIES:
+        raise FormatError(f"attribution block over {BLOCK_ENTRIES} entries")
+    folded = sum(e["count"] for e in entries if e["flags"] & ENTRY_FOLDED)
+    flags = (BLOCK_FOLDED if folded else 0) | (BLOCK_SATURATED if folded > 0xFFFFFFFF else 0)
+    out = bytearray(BLOCK.pack(VERSION, flags, len(entries), u32(folded)))
+    for e in entries:
+        out += ENTRY.pack(*(u32(e[k]) if k not in ("phase", "op", "flags") else e[k] for k in ENTRY_KEYS))
+    return bytes(out)
+
+
+def decode_block(raw, pos: int) -> tuple[list, dict, int]:
+    """Entries, the header (`folded_ops`, `folded_clipped`) and the position after the block."""
+    if pos + BLOCK.size > len(raw):
+        raise FormatError("truncated attribution block header")
+    version, flags, n, folded = BLOCK.unpack_from(raw, pos)
+    if version != VERSION:
+        raise FormatError(f"attribution block version {version}")
+    if n > BLOCK_ENTRIES:  # DecodeError::Bounds: checked before reading any entry
+        raise FormatError(f"attribution block of {n} entries, more than {BLOCK_ENTRIES}")
+    head = {"folded_ops": folded, "folded_clipped": bool(flags & BLOCK_SATURATED)}
+    pos += BLOCK.size
+    if pos + n * ENTRY.size > len(raw):
+        raise FormatError("truncated attribution block")
+    entries = [dict(zip(ENTRY_KEYS, ENTRY.unpack_from(raw, pos + i * ENTRY.size))) for i in range(n)]
+    for e in entries:  # as gui::profile::record::decode_block: an undefined code is an error, not a guess
+        if e["why"] >> WHY_SHIFT >= len(WHY_KINDS) or e["phase"] >= len(PHASES) or e["op"] >= len(OPS):
+            raise FormatError(f"attribution entry with an undefined code: {e}")
+    return entries, head, pos + n * ENTRY.size
+
+
+def encode_frames(records, presents=()) -> bytes:
+    """A `frames` blob: version, varint count, each frame record with its attribution block, then present records."""
+    out = bytearray([VERSION])
+    put_varint(out, len(records))
+    for r in records:
+        out += pack_record(r)
+        out += encode_block(r.get("entries", ()))
+    put_varint(out, len(presents))
+    for p in presents:
+        out += PRESENT.pack(VERSION, *(p.get(k, 0) for k in PRESENT_KEYS[1:]))
+    return bytes(out)
+
+
+def decode_frames(raw: bytes) -> tuple[list, list]:
+    if not raw or raw[0] != VERSION:
+        raise FormatError(f"frames blob version {raw[:1].hex()}")
+    count, pos = get_varint(raw, 1)
+    records = []
+    for _ in range(count):
+        if pos + RECORD.size > len(raw):
+            raise FormatError("truncated frame record")
+        r = unpack_record(raw, pos)
+        r["entries"], head, pos = decode_block(raw, pos + RECORD.size)
+        r.update(head)
+        records.append(r)
+    count, pos = get_varint(raw, pos)
+    presents = []
+    for _ in range(count):
+        if pos + PRESENT.size > len(raw):
+            raise FormatError("truncated present record")
+        present = dict(zip(PRESENT_KEYS, PRESENT.unpack_from(raw, pos)))
+        if present["version"] != VERSION:
+            raise FormatError(f"present record version {present['version']}")
+        presents.append(present)
+        pos += PRESENT.size
+    if pos != len(raw):
+        raise FormatError(f"{len(raw) - pos} trailing bytes in frames blob")
+    return records, presents
+
+
+def encode_profile(stacks, folded=0) -> bytes:
+    """A window `profile` (s6, gui::profile::fold): varints version, folded, stack count, nine per stack."""
+    out = bytearray()
+    for v in (VERSION, folded, len(stacks)):
+        put_varint(out, v)
+    for s in stacks:
+        for key in PROFILE_FIELDS:
+            put_varint(out, s[key])
+    return bytes(out)
+
+
+def profile_folded(raw: bytes) -> int:
+    """The header's `folded`: stacks folded to fit the share plus additions folded on arrival (gui::profile::fold)."""
+    return get_varint(raw, get_varint(raw, 0)[1])[0]
+
+
+def decode_profile(raw: bytes) -> list:
+    version, pos = get_varint(raw, 0) if raw else (None, 0)
+    if version != VERSION:
+        raise FormatError(f"profile blob version {version}")
+    _folded, pos = get_varint(raw, pos)
+    count, pos = get_varint(raw, pos)
+    stacks = []
+    for _ in range(count):
+        s = {}
+        for key in PROFILE_FIELDS:
+            s[key], pos = get_varint(raw, pos)
+        stacks.append(s)
+    if pos != len(raw):
+        raise FormatError(f"{len(raw) - pos} trailing bytes in profile blob")
+    return stacks
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Names: the per-session tables sent as deltas with each window (ADR-0051 s4.4).
+
+
+class Names:
+    def __init__(self):
+        self.sites = {ROOT_SITE: (None, ""), OTHER_SITE: (ROOT_SITE, "<other>")}
+        self.names = {0: "<other>"}
+        self.pages = {PAGE_NONE: "-", PAGE_OTHER: "<other>"}
+        self._paths = {}
+
+    def merge(self, delta) -> None:
+        if not isinstance(delta, dict):
+            return
+        for sid, parent, name in delta.get("sites", ()):
+            self.sites[int(sid)] = (int(parent), str(name))
+        for nid, name in delta.get("names", ()):
+            self.names[int(nid)] = str(name)
+        for pid, name in delta.get("pages", ()):
+            self.pages[int(pid)] = str(name)
+        self._paths.clear()
+
+    def path(self, sid: int) -> tuple:
+        if sid in self._paths:
+            return self._paths[sid]
+        segments, seen, cur = [], set(), sid
+        while cur != ROOT_SITE and cur not in seen:
+            seen.add(cur)
+            entry = self.sites.get(cur)
+            if entry is None:
+                segments.append(f"site#{cur}")
+                break
+            parent, name = entry
+            segments.append(name)
+            cur = parent
+        result = tuple(reversed(segments)) or ("<root>",)
+        self._paths[sid] = result
+        return result
+
+    def site(self, sid: int) -> str:
+        return ">".join(self.path(sid))
+
+    def name(self, nid: int) -> str:
+        return self.names.get(nid, f"name#{nid}")
+
+    def page(self, pid: int) -> str:
+        return self.pages.get(pid, f"page#{pid}")
+
+    def why(self, value: int, exact: bool = False) -> str:
+        kind, ident = why_kind(value), value & WHY_ID
+        if kind == "Signal":
+            return f"Signal({self.name(ident)})"
+        if kind == "Input":
+            text = name_of(INPUT_KINDS, ident >> INPUT_SEQ_BITS)
+            return f"Input({text}#{ident & ((1 << INPUT_SEQ_BITS) - 1)})" if exact else f"Input({text})"
+        if kind in SITE_WHYS:
+            return f"{kind}({self.site(ident)})"
+        if kind == "Resize":
+            return f"Resize(window {ident})"
+        if kind in ("Theme", "Unknown"):
+            return kind
+        if kind == "Engine":
+            return f"Engine({ENGINE_REASONS.get(ident, ident)})"
+        return f"{kind}#{ident}"
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Loading: intake bodies, Datadog API pulls and JSON lines, all reduced to plain log and RUM event objects.
+
+RUM_TYPES = {"view", "action", "error", "long_task", "resource"}
+
+
+def dig(obj, key, default=None):
+    """`obj[key]`, or the nested path for a dotted key (Datadog nests dotted attributes when it stores them)."""
+    if not isinstance(obj, dict):
+        return default
+    if key in obj:
+        return obj[key]
+    cur = obj
+    for part in key.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return default
+        cur = cur[part]
+    return cur
+
+
+def iso_ms(text):
+    """Epoch ms of a Datadog ISO timestamp (`2026-12-03T11:41:54.681Z`), or None."""
+    try:
+        return round(datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def unwrap(item):
+    """A Datadog API search item becomes the event it holds, with its Datadog id kept as `_dd_id`.
+
+    A pulled RUM event has no `date` of its own: the item's ISO `timestamp` stands in for it."""
+    attrs = item.get("attributes") if isinstance(item, dict) else None
+    if isinstance(attrs, dict) and isinstance(attrs.get("attributes"), dict) and "id" in item:
+        inner = dict(attrs["attributes"])
+        for key in ("service", "message", "status", "timestamp", "tags"):
+            if key in attrs and key not in inner:
+                inner[key] = attrs[key]
+        if inner.get("date") is None and attrs.get("timestamp") is not None:
+            inner["date"] = iso_ms(attrs["timestamp"])
+        inner["_dd_id"] = item["id"]
+        return inner
+    return item
+
+
+def digest(value) -> str | None:
+    if value is None:
+        return None
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def event_key(event, rum: bool) -> tuple:
+    """What makes two copies of one event the same event, whatever shape or pull they came from."""
+    if rum:
+        kind = dig(event, "type")
+        return ("rum", dig(event, "session.id"), kind, dig(event, f"{kind}.id"), None if kind == "view" else
+                dig(event, "date"))
+    kind = dig(event, "kind")
+    if kind == "session":
+        return ("log", dig(event, "session_id"), kind)
+    if kind in ("window", "frames", "incident"):
+        return ("log", dig(event, "session_id"), kind, dig(event, "window_index"), dig(event, "frame"),
+                dig(event, "incident.signature"), digest(dig(event, "blob")), digest(dig(event, "profile")),
+                dig(event, "date") if kind == "incident" else None)
+    plain = {k: v for k, v in event.items() if k != "_dd_id"}
+    return ("log", dig(event, "session_id"), kind, digest(plain))
+
+
+def expand(obj):
+    if isinstance(obj, list):
+        for item in obj:
+            yield from expand(item)
+    elif isinstance(obj, dict):
+        if isinstance(obj.get("data"), list) and "kind" not in obj and "type" not in obj:
+            for item in obj["data"]:
+                yield unwrap(item)
+        else:
+            yield unwrap(obj)
+
+
+def read_events(path: Path):
+    text = path.read_text()
+    if path.suffix in (".jsonl", ".ndjson"):
+        for line in text.splitlines():
+            if line.strip():
+                yield from expand(json.loads(line))
+    else:
+        yield from expand(json.loads(text))
+
+
+class Session:
+    def __init__(self, sid: str):
+        self.id = sid
+        self.meta = {}
+        self.names = Names()
+        self.windows = []
+        self.frames_logs = []
+        self.incidents = []
+        self.other_logs = []
+        self.views, self.actions, self.errors, self.long_tasks = [], [], [], []
+        self.stacks = []
+        self.records = {}
+        self.presents = []
+        self.problems = []
+
+    service = property(lambda self: str(self.meta.get("service", "?")))
+    version = property(lambda self: str(self.meta.get("version", "?")))
+    os = property(lambda self: str(self.meta.get("os", "?")))
+    anchor_ms = property(lambda self: int(self.meta.get("mono0_epoch_ms") or 0))
+
+    @property
+    def interval_ns(self) -> int:
+        displays = self.meta.get("displays") or [{}]
+        return int(displays[0].get("refresh_ns") or 16_666_667)
+
+    def mono_of_date(self, date) -> int:
+        return int((float(date) - self.anchor_ms) * 1_000_000) if date is not None else 0
+
+    def sorted_records(self):
+        return [self.records[k] for k in sorted(self.records, key=lambda k: (self.records[k]["t0_ns"], k))]
+
+    @property
+    def frames(self) -> int:
+        counted = sum(int(dig(w, "frames", 0) or 0) for w in self.windows)
+        return counted or len(self.records)
+
+    @property
+    def duration_ns(self) -> int:
+        ends = [int(dig(w, "t0_ns", 0)) + int(dig(w, "dur_ns", 0)) for w in self.windows]
+        ends += [r["t0_ns"] + r["shown_ns"] for r in self.records.values()]
+        ends += [self.mono_of_date(dig(e, "date")) for e in [*self.actions, *self.views, *self.long_tasks]
+                 if dig(e, "date") is not None]
+        ends += [p["shown_ns"] for p in self.presents]
+        return max(ends, default=0)
+
+    def page_names(self) -> list:
+        seen = {}
+        for v in self.views:
+            seen.setdefault(str(dig(v, "view.name")), None)
+        for w in self.windows:
+            for name in (dig(w, "pages") or {}):
+                seen.setdefault(name, None)
+        for r in self.sorted_records():
+            seen.setdefault(self.names.page(r["page"]), None)
+        return [p for p in seen if p not in ("-", "None")]
+
+    def finish(self) -> None:
+        self.windows.sort(key=lambda w: int(dig(w, "window_index", 0)))
+        for log in [*self.windows, *self.frames_logs, *self.incidents]:
+            self.names.merge(dig(log, "names"))
+        for w in self.windows:
+            index = int(dig(w, "window_index", 0))
+            try:
+                raw = blob_in(dig(w, "profile"))
+                w["_folded"] = profile_folded(raw)
+                for s in decode_profile(raw):
+                    s["window"] = index
+                    self.stacks.append(s)
+            except (FormatError, ValueError) as error:
+                self.problems.append(f"window {index}: profile {error}")
+        for log in self.frames_logs:
+            self._take_frames(log, f"frames log of window {dig(log, 'window_index')}")
+        for log in self.incidents:
+            if dig(log, "blob") is not None:
+                log["_frames"] = self._take_frames(log, f"incident {dig(log, 'incident.signature')}")
+        self.presents.sort(key=lambda p: p["commit"])
+        self.views.sort(key=lambda v: dig(v, "date", 0))
+        self.actions.sort(key=lambda a: dig(a, "date", 0))
+
+    def _take_frames(self, log, label) -> list:
+        try:
+            records, presents = decode_frames(blob_in(dig(log, "blob")))
+        except (FormatError, ValueError, struct.error) as error:
+            self.problems.append(f"{label}: {error}")
+            return []
+        for r in records:
+            self.records.setdefault((r["window"], r["frame"]), r)
+        known = {p["commit"] for p in self.presents}
+        self.presents += [p for p in presents if p["commit"] not in known]
+        return [(r["window"], r["frame"]) for r in records]
+
+
+class Store:
+    def __init__(self):
+        self.sessions = {}
+        self.seen_ids = set()
+        self.seen = {}
+        self.duplicates = 0
+
+    @classmethod
+    def load(cls, paths) -> "Store":
+        store = cls()
+        files = []
+        for path in map(Path, paths):
+            if path.is_dir():  # out/ and selftest/ hold this tool's own exports, not field data
+                files += sorted(p for p in path.rglob("*") if p.suffix in (".json", ".jsonl", ".ndjson")
+                                and not {"out", "selftest"} & set(p.relative_to(path).parts[:-1]))
+            elif path.exists():
+                files.append(path)
+        for path in files:
+            for event in read_events(path):
+                store.add(event)
+        for session in store.sessions.values():
+            session.finish()
+        return store
+
+    def session_for(self, sid) -> Session:
+        sid = str(sid)
+        if sid not in self.sessions:
+            self.sessions[sid] = Session(sid)
+        return self.sessions[sid]
+
+    def fresh(self, event, rum: bool) -> bool:
+        """False for a copy already loaded (same Datadog id, or the same event by `event_key`)."""
+        dd_id = event.get("_dd_id")
+        if dd_id is not None:
+            if dd_id in self.seen_ids:
+                self.duplicates += 1
+                return False
+            self.seen_ids.add(dd_id)
+        key = event_key(event, rum)
+        if key in self.seen:
+            self.duplicates += 1
+            return False
+        self.seen[key] = event
+        return True
+
+    def add(self, event) -> None:
+        if not isinstance(event, dict):
+            return
+        if dig(event, "type") in RUM_TYPES and dig(event, "session.id") is not None:
+            s = self.session_for(dig(event, "session.id"))
+            if dig(event, "type") == "view":  # a view is updated in place: keep its latest document
+                key = event_key(event, True)
+                old = self.seen.get(key)
+                if old is not None:
+                    self.duplicates += 1
+                    if (dig(event, "view.time_spent") or 0) > (dig(old, "view.time_spent") or 0):
+                        s.views[s.views.index(old)] = event
+                        self.seen[key] = event
+                    return
+            if not self.fresh(event, True):
+                return
+            {"view": s.views, "action": s.actions, "error": s.errors, "long_task": s.long_tasks}.get(
+                dig(event, "type"), []).append(event)
+            return
+        kind, sid = dig(event, "kind"), dig(event, "session_id")
+        if kind is None or sid is None or not self.fresh(event, False):
+            return
+        s = self.session_for(sid)
+        for key in ("service", "version", "commit"):
+            if dig(event, key) is not None:
+                s.meta.setdefault(key, dig(event, key))
+        if kind == "session":
+            for key, value in event.items():
+                s.meta[key] = value
+        elif kind == "window":
+            s.windows.append(event)
+        elif kind == "frames":
+            s.frames_logs.append(event)
+        elif kind == "incident":
+            s.incidents.append(event)
+        else:
+            s.other_logs.append(event)
+
+    def ordered(self) -> list:
+        return sorted(self.sessions.values(), key=lambda s: (s.anchor_ms, s.id))
+
+    def find(self, key: str) -> Session:
+        if key in self.sessions:
+            return self.sessions[key]
+        hits = [s for s in self.sessions.values() if s.id.startswith(key)]
+        if len(hits) != 1:
+            known = ", ".join(s.id[:8] for s in self.ordered())
+            raise LookupError(f"session {key!r} matches {len(hits)} sessions (known: {known})")
+        return hits[0]
+
+    def select(self, keys) -> list:
+        """Sessions by id prefix, `service@version` or `service`; no keys means every session."""
+        if not keys:
+            return self.ordered()
+        chosen = []
+        for key in keys:
+            if "@" in key:
+                service, version = key.split("@", 1)
+                hits = [s for s in self.ordered() if s.service == service and s.version == version]
+            else:
+                hits = [s for s in self.ordered() if s.service == key]
+                if not hits:
+                    hits = [self.find(key)]
+            if not hits:
+                raise LookupError(f"no session matches {key!r}")
+            chosen += [s for s in hits if s not in chosen]
+        return chosen
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Small helpers.
+
+
+def ms(ns) -> str:
+    return f"{ns / 1e6:.2f}"
+
+
+def pct(part, whole) -> str:
+    return f"{100 * part / whole:.1f}%" if whole else "-"
+
+
+def percentile(values, q):
+    values = sorted(values)
+    if not values:
+        return 0
+    return values[min(len(values) - 1, max(0, math.ceil(q * len(values)) - 1))]
+
+
+def waste_ns(s) -> int:
+    return s["self_ns"] * s["unchanged"] // s["count"] if s["count"] else 0
+
+
+def stamp(session: Session, mono_ns: int = 0) -> str:
+    if not session.anchor_ms:
+        return "-"
+    when = datetime.fromtimestamp((session.anchor_ms + mono_ns / 1e6) / 1000, timezone.utc)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def table(rows, headers) -> str:
+    cells = [list(map(str, headers))] + [[str(c) for c in row] for row in rows]
+    widths = [max(len(row[i]) for row in cells) for i in range(len(headers))]
+    lines = ["  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in cells]
+    lines.insert(1, "  ".join("-" * w for w in widths))
+    return "\n".join(lines)
+
+
+def resolve(session: Session, s, exact=False) -> dict:
+    n = session.names
+    return {
+        "page": n.page(s["page"]) if "page" in s else "-", "why": n.why(s["why"], exact),
+        "phase": name_of(PHASES, s["phase"]), "site": n.site(s["site"]), "op": name_of(OPS, s["op"]),
+    }
+
+
+def causes_text(bits: int) -> str:
+    return ",".join(k for i, k in enumerate(WHY_KINDS) if bits >> i & 1) or "none"
+
+
+def detectors_text(bits: int) -> str:
+    return ",".join(d for i, d in enumerate(DETECTORS) if bits >> i & 1)
+
+
+def ui_total(r) -> int:
+    return sum(v for k, v in r["ui"].items() if k not in ("shape", "forgiven"))
+
+
+def in_window(session, s, window) -> bool:
+    return window is None or s.get("window") == window
+
+
+class Agg:
+    __slots__ = ("count", "unchanged", "self_ns", "max_ns", "waste_ns", "sessions", "pages", "frames")
+
+    def __init__(self):
+        self.count = self.unchanged = self.self_ns = self.max_ns = self.waste_ns = 0
+        self.sessions, self.pages, self.frames = set(), set(), set()
+
+    def add(self, s, session=None, page=None, frame=None):
+        self.count += s["count"]
+        self.unchanged += s["unchanged"]
+        self.self_ns += s["self_ns"]
+        self.max_ns = max(self.max_ns, s["max_ns"])
+        self.waste_ns += waste_ns(s)
+        if session is not None:
+            self.sessions.add(session)
+        if page is not None:
+            self.pages.add(page)
+        if frame is not None:
+            self.frames.add(frame)
+        return self
+
+
+def aggregate_stacks(sessions, page=None, window=None, exact=False) -> dict:
+    """(site, why, phase, op) -> Agg over the window profiles of the sessions."""
+    out = defaultdict(Agg)
+    for session in sessions:
+        for s in session.stacks:
+            if not in_window(session, s, window):
+                continue
+            r = resolve(session, s, exact)
+            if page and not page_matches(r["page"], page):
+                continue
+            out[(r["site"], r["why"], r["phase"], r["op"])].add(s, session.id, r["page"])
+    return out
+
+
+def page_matches(name: str, wanted: str) -> bool:
+    return name == wanted or name.split(">")[-1] == wanted
+
+
+# --------------------------------------------------------------------------------------------------------------
+# sessions
+
+
+def sessions_rows(store: Store) -> list:
+    rows = []
+    for s in store.ordered():
+        kinds = defaultdict(int)
+        for log in s.incidents:
+            kind = str(dig(log, "incident.kind"))
+            kinds[f"perf:{dig(log, 'incident.detector')}" if kind == "perf" else kind] += 1
+        rows.append({
+            "session": s.id, "service": s.service, "version": s.version, "os": s.os, "start": stamp(s),
+            "duration_s": round(s.duration_ns / 1e9, 1), "frames": s.frames, "pages": s.page_names(),
+            "windows": len(s.windows), "records": len(s.records), "actions": len(s.actions),
+            "incidents": dict(sorted(kinds.items())), "problems": s.problems,
+        })
+    return rows
+
+
+def sessions_text(store: Store) -> str:
+    rows = sessions_rows(store)
+    body = table(
+        [(r["session"][:8], r["service"], r["version"], r["os"], r["start"], r["duration_s"], r["frames"],
+          len(r["pages"]), r["actions"], ", ".join(f"{k}x{v}" for k, v in r["incidents"].items()) or "-")
+         for r in rows],
+        ("session", "service", "version", "os", "start (UTC)", "dur s", "frames", "pages", "actions", "incidents"),
+    )
+    extra = [f"{r['session'][:8]} pages: {' | '.join(r['pages'])}" for r in rows]
+    extra += [f"{r['session'][:8]} problem: {p}" for r in rows for p in r["problems"]]
+    return "\n".join([body, *extra])
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Joins (ADR-0051 s7 join keys): inputs by input_seq, frames by (window, frame), incidents by frame.
+
+
+def record_for_input(session: Session, seq: int):
+    for r in session.sorted_records():
+        if r["inputs"] and r["first_input_seq"] <= seq < r["first_input_seq"] + r["inputs"]:
+            return r
+    return None
+
+
+def action_kind(action) -> str:
+    return str(dig(action, "context.input_kind") or dig(action, "action.type") or "?")
+
+
+def top_entries(session, entries, n=3, key="self_ns"):
+    ranked = sorted(entries, key=lambda e: (-e[key], e["site"], e["op"]))
+    return [dict(resolve(session, e), **{k: e[k] for k in ("count", "unchanged", "self_ns", "flags")})
+            for e in ranked[:n]]
+
+
+def entry_text(e) -> str:
+    return (f"{e['site'].split('>')[-1]}.{e['op']} x{e['count']} ({e['unchanged']} unch) {ms(e['self_ns'])}ms "
+            f"[{e['why']} / {e['phase']}]")
+
+
+def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
+    rows = []
+    for v in session.views:
+        rows.append({"t_ns": session.mono_of_date(dig(v, "date")), "kind": "view",
+                     "page": dig(v, "view.name"), "view": dig(v, "view.id"),
+                     "time_spent_ms": round((dig(v, "view.time_spent") or 0) / 1e6, 1)})
+    for w in session.windows:
+        pages = dig(w, "pages") or {}
+        rows.append({
+            "t_ns": int(dig(w, "t0_ns", 0)), "kind": "window", "window": dig(w, "window_index"),
+            "frames": dig(w, "frames"), "profile_folded": w.get("_folded", dig(w, "profile_folded", 0)),
+            "pages": {
+                name: {
+                    "frames": p.get("frames"), "ui_p95_ms": round((dig(p, "phases_us.ui.p95") or 0) / 1e3, 2),
+                    "shown_p95_ms": round((dig(p, "phases_us.shown.p95") or 0) / 1e3, 2),
+                    "missed_vblanks": p.get("missed_vblanks"), "jank": p.get("jank"),
+                    "waste_share": round(dig(p, "waste.unchanged", 0) / max(1, dig(p, "waste.ops", 0)), 3),
+                } for name, p in pages.items()
+            },
+        })
+    incident_frames = defaultdict(list)
+    for log in session.incidents:
+        frame = dig(log, "frame")
+        detector = dig(log, "incident.detector") or dig(log, "incident.kind")
+        incident_frames[frame].append(detector)
+    for r in session.sorted_records():
+        actions = [a for a in session.actions
+                   if r["inputs"] and r["first_input_seq"] <= int(dig(a, "context.input_seq", -1))
+                   < r["first_input_seq"] + r["inputs"]]
+        rows.append({
+            "t_ns": r["t0_ns"], "kind": "frame", "window": r["window"], "frame": r["frame"], "commit": r["commit"],
+            "page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
+            "inputs": [r["first_input_seq"], r["inputs"]] if r["inputs"] else [],
+            "ui_ms": round(ui_total(r) / 1e6, 3), "layout_ms": round(r["ui"]["layout"] / 1e6, 3),
+            "render_ms": round(r["render_ns"] / 1e6, 3), "gpu_ms": round(r["gpu_ns"] / 1e6, 3),
+            "shown_ms": round(r["shown_ns"] / 1e6, 3), "missed": r["missed_vblanks"],
+            "jank": name_of(JANK, r["jank"]), "detectors": detectors_text(r["detectors"]),
+            "baseline": not r["detectors"] and not r["missed_vblanks"], "damage_px": r["counts"]["damage_px"],
+            "top": [entry_text(e) for e in top_entries(session, r["entries"])],
+            "actions": [f"{action_kind(a)}#{dig(a, 'context.input_seq')}" for a in actions],
+            "incidents": incident_frames.get(r["frame"], []),
+        })
+    for a in session.actions:
+        seq = dig(a, "context.input_seq")
+        joined = record_for_input(session, int(seq)) if seq is not None else None
+        present = present_for_input(session, int(seq)) if seq is not None and joined is None else None
+        rows.append({
+            "t_ns": int(dig(a, "context.mono_ns") or session.mono_of_date(dig(a, "date"))), "kind": "action",
+            "input": action_kind(a), "input_seq": seq, "target": dig(a, "action.target.name"),
+            "latency_ms": dig(a, "context.latency_ms"), "frame": dig(a, "context.frame"),
+            "joined": "record" if joined else f"compositor present, commit {present['commit']}" if present
+            else "no record (frame not sent)",
+        })
+    for log in session.incidents:
+        rows.append({
+            "t_ns": int(dig(log, "t0_ns") or session.mono_of_date(dig(log, "date"))), "kind": "incident",
+            "incident": dig(log, "incident.kind"), "detector": dig(log, "incident.detector"),
+            "frame": dig(log, "frame"), "page": dig(log, "page"),
+            "top": [f"{t.get('site')} {t.get('op')} [{t.get('why')} / {t.get('phase')}]"
+                    for t in (dig(log, "top") or [])[:3]],
+        })
+    for t in session.long_tasks:
+        rows.append({"t_ns": session.mono_of_date(dig(t, "date")), "kind": "long_task",
+                     "frame": dig(t, "context.frame"), "duration_ms": round((dig(t, "long_task.duration") or 0) / 1e6, 1)})
+    order = {"view": 0, "window": 1, "action": 2, "frame": 3, "incident": 4, "long_task": 5}
+    rows.sort(key=lambda r: (r["t_ns"], order[r["kind"]]))
+    if start_s is not None:
+        rows = [r for r in rows if r["t_ns"] >= start_s * 1e9 or r["kind"] == "window" and r["t_ns"] + 10e9 > start_s * 1e9]
+    if end_s is not None:
+        rows = [r for r in rows if r["t_ns"] <= end_s * 1e9]
+    return rows
+
+
+def timeline_text(session: Session, rows) -> str:
+    out = [f"session {session.id} {session.service} {session.version} {session.os} start {stamp(session)} UTC"]
+    for r in rows:
+        t = f"{r['t_ns'] / 1e9:9.3f}s"
+        k = r["kind"]
+        if k == "view":
+            out.append(f"{t} VIEW    {r['page']} ({r['time_spent_ms']} ms)")
+        elif k == "window":
+            out.append(f"{t} WINDOW  {r['window']}: {r['frames']} frames, folded {r['profile_folded']}")
+            for name, p in r["pages"].items():
+                jank = ", ".join(f"{j} {n}" for j, n in (p["jank"] or {}).items() if n) or "none"
+                out.append(f"{'':11}         {name}: {p['frames']} frames, ui p95 {p['ui_p95_ms']} ms, shown p95 "
+                           f"{p['shown_p95_ms']} ms, missed {p['missed_vblanks']}, jank {jank}, unchanged "
+                           f"{100 * p['waste_share']:.0f}% of ops")
+        elif k == "frame":
+            flags = " baseline" if r["baseline"] else ""
+            det = f" DETECT {r['detectors']}" if r["detectors"] else ""
+            inputs = f" inputs #{r['inputs'][0]}+{r['inputs'][1]}" if r["inputs"] else ""
+            out.append(f"{t} FRAME   {r['frame']} {r['page'].split('>')[-1]} causes {r['causes']}{inputs} ui "
+                       f"{r['ui_ms']} (layout {r['layout_ms']}) render {r['render_ms']} gpu {r['gpu_ms']} shown "
+                       f"{r['shown_ms']} ms missed {r['missed']} jank {r['jank']} damage {r['damage_px']}{det}{flags}")
+            for line in r["top"]:
+                out.append(f"{'':19}{line}")
+            if r["actions"] or r["incidents"]:
+                out.append(f"{'':19}joins: actions {r['actions']} incidents {r['incidents']}")
+        elif k == "action":
+            out.append(f"{t} ACTION  {r['input']} #{r['input_seq']} on {r['target']} latency {r['latency_ms']} ms "
+                       f"-> frame {r['frame']} ({r['joined']})")
+        elif k == "incident":
+            out.append(f"{t} INCIDENT {r['incident']} {r['detector'] or ''} frame {r['frame']} page {r['page']}")
+            for line in r["top"]:
+                out.append(f"{'':19}{line}")
+        else:
+            out.append(f"{t} LONGTASK frame {r['frame']} {r['duration_ms']} ms")
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# rank
+
+
+RANK_KEYS = {"waste": "waste_ns", "time": "self_ns", "count": "count", "unchanged": "unchanged"}
+
+
+def rank_rows(sessions, by="waste", page=None, limit=20) -> list:
+    agg = aggregate_stacks(sessions, page)
+    total_self = sum(a.self_ns for a in agg.values())
+    total_waste = sum(a.waste_ns for a in agg.values())
+    key = RANK_KEYS[by]
+    ordered = sorted(agg.items(), key=lambda kv: (-getattr(kv[1], key), kv[0]))
+    rows = []
+    for (site, why_text, phase, op), a in ordered[:limit]:
+        rows.append({
+            "site": site, "why": why_text, "phase": phase, "op": op, "count": a.count, "unchanged": a.unchanged,
+            "self_ns": a.self_ns, "waste_ns": a.waste_ns, "max_ns": a.max_ns,
+            "time_share": round(a.self_ns / total_self, 4) if total_self else 0,
+            "waste_share": round(a.waste_ns / total_waste, 4) if total_waste else 0,
+            "sessions": len(a.sessions), "pages": sorted(a.pages),
+        })
+    return rows
+
+
+def rank_text(rows, by) -> str:
+    return f"ranked by {by}\n" + table(
+        [(i + 1, f"{100 * r['time_share']:.1f}%", f"{100 * r['waste_share']:.1f}%", ms(r["self_ns"]),
+          ms(r["waste_ns"]), ms(r["max_ns"]), r["count"], r["unchanged"], r["sessions"], r["phase"], r["op"], r["why"],
+          r["site"]) for i, r in enumerate(rows)],
+        ("#", "time%", "waste%", "self ms", "waste ms", "worst ms", "count", "unch", "sess", "phase", "op", "why",
+         "site"),
+    )
+
+
+# --------------------------------------------------------------------------------------------------------------
+# interaction: input -> frames -> present (ADR-0051 s8)
+
+
+def present_for_input(session: Session, seq: int):
+    """The compositor-only present (no UI frame) that applied input `seq`, joined by input sequence."""
+    for p in session.presents:
+        if p["flags"] & PRESENT_NO_UI and p["inputs"] and p["first_input_seq"] <= seq < p["first_input_seq"] + p["inputs"]:
+            return p
+    return None
+
+
+def interaction_rows(sessions) -> list:
+    rows = []
+    for session in sessions:
+        for a in session.actions:
+            seq = dig(a, "context.input_seq")
+            r = record_for_input(session, int(seq)) if seq is not None else None
+            p = present_for_input(session, int(seq)) if seq is not None and r is None else None
+            row = {
+                "session": session.id, "input": action_kind(a), "input_seq": seq,
+                "target": dig(a, "action.target.name"), "latency_ms": dig(a, "context.latency_ms"),
+                "frame": dig(a, "context.frame"), "frames": dig(a, "context.frames"),
+                "missed": dig(a, "context.missed"), "record": "frame" if r else "present" if p else None,
+            }
+            mono = int(dig(a, "context.mono_ns") or 0)
+            if p is not None:  # compositor-only: no UI frame ran, the render thread presented the input
+                row.update({
+                    "commit": p["commit"], "queue_ms": round(max(0, p["drawing_ns"] - mono) / 1e6, 3), "ui_ms": 0.0,
+                    "ui_phases_ms": {}, "render_ms": round(max(0, p["submitted_ns"] - p["drawing_ns"]) / 1e6, 3),
+                    "gpu_ms": round(p["gpu_ns"] / 1e6, 3),
+                    "present_ms": round(max(0, p["shown_ns"] - p["submitted_ns"] - p["gpu_ns"]) / 1e6, 3),
+                    "input_to_shown_ms": round(max(0, p["shown_ns"] - mono) / 1e6, 3),
+                    "sites": [f"compositor present, commit {p['commit']} shown again, no UI work"],
+                })
+            if r is not None:
+                ui = ui_total(r)
+                row.update({
+                    "queue_ms": round(max(0, r["t0_ns"] - mono) / 1e6, 3),
+                    "ui_ms": round(ui / 1e6, 3),
+                    "ui_phases_ms": {k: round(v / 1e6, 3) for k, v in r["ui"].items() if v and k != "shape"},
+                    "render_ms": round(r["render_ns"] / 1e6, 3), "gpu_ms": round(r["gpu_ns"] / 1e6, 3),
+                    "present_ms": round(max(0, r["shown_ns"] - ui - r["render_ns"] - r["gpu_ns"]) / 1e6, 3),
+                    "input_to_shown_ms": round(r["input_to_shown_us"] / 1e3, 3),
+                    "sites": [entry_text(e) for e in top_entries(session, r["entries"], 4)],
+                })
+            rows.append(row)
+    return rows
+
+
+def interaction_summary(rows) -> list:
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r["input"]].append(r)
+    out = []
+    for kind, items in sorted(groups.items()):
+        lat = [float(r["latency_ms"]) for r in items if r["latency_ms"] is not None]
+        rec = [r for r in items if r["record"]]
+
+        def mean(key, rec=rec):
+            return round(sum(r[key] for r in rec) / len(rec), 3) if rec else None
+        out.append({
+            "input": kind, "n": len(items), "p50_ms": percentile(lat, 0.5), "p95_ms": percentile(lat, 0.95),
+            "max_ms": max(lat, default=0), "with_record": len(rec), "queue_ms": mean("queue_ms"),
+            "ui_ms": mean("ui_ms"), "render_ms": mean("render_ms"), "gpu_ms": mean("gpu_ms"),
+            "present_ms": mean("present_ms"),
+        })
+    return out
+
+
+def interaction_text(rows) -> str:
+    summary = interaction_summary(rows)
+    head = table(
+        [(s["input"], s["n"], s["p50_ms"], s["p95_ms"], s["max_ms"], s["with_record"], s["queue_ms"], s["ui_ms"],
+          s["render_ms"], s["gpu_ms"], s["present_ms"]) for s in summary],
+        ("input", "n", "p50 ms", "p95 ms", "max ms", "records", "queue", "ui", "render", "gpu", "present"),
+    )
+    lines = [head, "", "per input (breakdown where the frame record, or a compositor-only present, was sent):"]
+    for r in rows:
+        extra = f" frames {r['frames']} missed {r['missed']}" if r["frames"] is not None else ""
+        lines.append(f"{r['session'][:8]} {r['input']} #{r['input_seq']} {r['target']} {r['latency_ms']} ms "
+                     f"frame {r['frame']}{extra}")
+        if r["record"]:
+            phases = " ".join(f"{k} {v}" for k, v in r["ui_phases_ms"].items()) or "none: compositor only"
+            lines.append(f"    queue {r['queue_ms']} | ui {r['ui_ms']} ({phases}) | render {r['render_ms']} | gpu "
+                         f"{r['gpu_ms']} | present {r['present_ms']} = {r['input_to_shown_ms']} ms input-to-shown")
+            lines += [f"      {s}" for s in r["sites"]]
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# explain: findings and the narrative an agent reads
+
+
+ROW_OPS = {"Setup", "Body", "Binding", "Effect", "LayoutRun", "Shape", "Record", "Remount", "Unmount"}
+# The work the steady-redraw rule names (the same work its detector counts): a layout run, a paint record, an encode.
+REDRAW_WORK = {("Layout", "LayoutRun"), ("Paint", "Record"), ("Encode", "Encode")}
+
+
+def findings(session: Session, window=None) -> list:
+    """Defects found from the data alone; each names site, why, phase and op. Rules in README `explain`."""
+    found, claimed = [], set()
+    agg = aggregate_stacks([session], window=window)
+
+    def add(kind, key, a, principle, detail, frames=None):
+        if key in claimed:
+            return
+        claimed.add(key)
+        site, why_text, phase, op = key
+        found.append({
+            "kind": kind, "site": site, "why": why_text, "phase": phase, "op": op, "count": a.count,
+            "unchanged": a.unchanged, "self_ns": a.self_ns, "waste_ns": a.waste_ns, "pages": sorted(a.pages),
+            "frames": frames, "principle": principle, "detail": detail,
+        })
+
+    for key, a in sorted(agg.items(), key=lambda kv: -kv[1].count):
+        if key[3] == "Remount" and a.count:
+            add("remount", key, a, "no remount that loses state",
+                f"{a.count} remounts: an instance of the same site and key path was unmounted and mounted again")
+    steady = defaultdict(Agg)
+    records = [r for r in session.sorted_records() if window is None or r["t0_ns"] // 10**10 == window]
+    steady_frames = defaultdict(set)
+    for r in records:
+        work = r["counts"]["layout_ran"] + r["counts"]["chunks_recorded"] + r["counts"]["encoded"]
+        if r["cause_bits"] & STEADY_MASK or not work:
+            continue
+        for e in r["entries"]:
+            res = resolve(session, e)
+            if (res["phase"], res["op"]) not in REDRAW_WORK:  # a cache-hit ask or a handler is not the redraw
+                continue
+            key = (res["site"], res["why"], res["phase"], res["op"])
+            steady[key].add(e, session.id, session.names.page(r["page"]), r["frame"])
+            steady_frames[key].add(r["frame"])
+    for key, a in sorted(steady.items(), key=lambda kv: (-kv[1].self_ns, kv[0])):
+        add("steady-redraw", key, agg.get(key, a), "no redraw in a steady frame",
+            f"ran in {len(steady_frames[key])} frames with no input, write, scroll, animation, timer, mail or resize",
+            len(steady_frames[key]))
+    for key, a in sorted(agg.items(), key=lambda kv: -kv[1].waste_ns):
+        site, why_text, phase, op = key
+        if not why_text.startswith("Scroll(") or op not in ROW_OPS:
+            continue
+        scroller = why_text[len("Scroll("):-1]
+        if site == scroller or not site.startswith(scroller + ">") or "gui::Scrollbar" in site:
+            continue
+        if a.count >= 64 and 2 * a.unchanged >= a.count:
+            add("per-row-scroll", key, a, "no per-row work in a long list",
+                f"{a.count} {op} ops on rows under the scroller on pure scroll, {pct(a.unchanged, a.count)} unchanged")
+    for key, a in sorted(agg.items(), key=lambda kv: -kv[1].waste_ns):
+        op = key[3]
+        if op in TIMED_OPS and a.count >= 64 and 2 * a.unchanged >= a.count:
+            label = {"LayoutRun": "wasted relayout", "Shape": "wasted reshape", "Record": "wasted record",
+                     "Binding": "wasted binding"}.get(op, f"wasted {op}")
+            add(label.replace(" ", "-"), key, a, "work in proportion to change",
+                f"{label}: {pct(a.unchanged, a.count)} of {a.count} ops gave the result they replaced, "
+                f"~{ms(a.waste_ns)} ms spent for nothing")
+    return found
+
+
+def explain_text(session: Session, at_s=None, limit=10) -> str:
+    window = int(at_s // 10) if at_s is not None else None
+    out = [f"EXPLAIN session {session.id}: {session.service} {session.version} on {session.os}, start "
+           f"{stamp(session)} UTC, {session.duration_ns / 1e9:.1f} s, {session.frames} frames, "
+           f"refresh {1e9 / session.interval_ns:.0f} Hz"]
+    if window is not None:
+        out.append(f"scope: window {window} ({window * 10}-{window * 10 + 10} s) around t={at_s:.3f} s")
+    out.append("pages: " + " | ".join(session.page_names()))
+    if session.problems:
+        out += [f"DATA PROBLEM: {p}" for p in session.problems]
+
+    out.append("\n== Detector incidents")
+    incidents = [i for i in session.incidents if window is None or
+                 int((dig(i, "t0_ns") or 0) // 10**10) == window]
+    if not incidents:
+        out.append("none")
+    for log in incidents:
+        kind = dig(log, "incident.kind")
+        frame = dig(log, "frame")
+        t = (dig(log, "t0_ns") or 0) / 1e9
+        out.append(f"- {kind} {dig(log, 'incident.detector') or ''} at {t:.2f} s, frame {frame}, page "
+                   f"{dig(log, 'page')}, jank {dig(log, 'jank')}, latency {dig(log, 'latency_ms')} ms, "
+                   f"{len(log.get('_frames', []))} frames attached")
+        for top in (dig(log, "top") or [])[:3]:
+            out.append(f"    {top.get('site')} | why {top.get('why')} | phase {top.get('phase')} | op {top.get('op')}"
+                       f" | {top.get('count')} ops, {top.get('unchanged')} unchanged, {ms(top.get('self_ns', 0))} ms")
+
+    out.append("\n== Findings (site | why | phase | op)")
+    found = findings(session, window)
+    if not found:
+        out.append("none: no rule fired")
+    for i, f in enumerate(found, 1):
+        out.append(f"{i}. DEFECT {f['kind']}: {f['site']} | why {f['why']} | phase {f['phase']} | op {f['op']}")
+        out.append(f"   {f['detail']}; self {ms(f['self_ns'])} ms, waste {ms(f['waste_ns'])} ms; pages "
+                   f"{', '.join(p.split('>')[-1] for p in f['pages'])}; breaks: {f['principle']}")
+
+    out.append("\n== What ran, by why (the write or event at the root of each op's chain)")
+    agg = aggregate_stacks([session], window=window)
+    by_why = defaultdict(Agg)
+    sites_by_why = defaultdict(lambda: defaultdict(int))
+    for (site, why_text, phase, op), a in agg.items():
+        by_why[why_text].count += a.count
+        by_why[why_text].unchanged += a.unchanged
+        by_why[why_text].self_ns += a.self_ns
+        by_why[why_text].waste_ns += a.waste_ns
+        sites_by_why[why_text][f"{site.split('>')[-1]}.{op}"] += a.self_ns
+    total = sum(a.self_ns for a in by_why.values())
+    rows = []
+    for why_text, a in sorted(by_why.items(), key=lambda kv: -kv[1].self_ns)[:limit]:
+        top = sorted(sites_by_why[why_text].items(), key=lambda kv: -kv[1])[:3]
+        rows.append((why_text, ms(a.self_ns), pct(a.self_ns, total), a.count, pct(a.unchanged, a.count),
+                     ", ".join(f"{k} {ms(v)}" for k, v in top)))
+    out.append(table(rows, ("why", "self ms", "time%", "ops", "unchanged", "top site.op (ms)")))
+
+    out.append("\n== Did it change anything")
+    records = [r for r in session.sorted_records() if window is None or r["t0_ns"] // 10**10 == window]
+    proven = [r for r in records if r["counts"]["damage_px"] == 0 and
+              (r["counts"]["layout_ran"] or r["counts"]["chunks_recorded"] or r["counts"]["encoded"])]
+    ops = sum(a.count for a in agg.values())
+    unchanged = sum(a.unchanged for a in agg.values())
+    out.append(f"{unchanged} of {ops} ops ({pct(unchanged, ops)}) gave the result they replaced; estimated waste "
+               f"{ms(sum(a.waste_ns for a in agg.values()))} ms of {ms(total)} ms self time.")
+    out.append(f"{len(proven)} of {len(records)} sent frame records did work with zero damage (wasted, proven)"
+               + (f": frames {', '.join(str(r['frame']) for r in proven[:8])}" if proven else "."))
+
+    out.append("\n== Top waste with component paths")
+    rows = rank_rows([session], "waste", limit=limit) if window is None else [
+        {"site": k[0], "why": k[1], "phase": k[2], "op": k[3], "waste_ns": a.waste_ns, "self_ns": a.self_ns,
+         "count": a.count, "unchanged": a.unchanged}
+        for k, a in sorted(agg.items(), key=lambda kv: -kv[1].waste_ns)[:limit]]
+    out.append(table([(ms(r["waste_ns"]), ms(r["self_ns"]), r["count"], r["unchanged"], r["phase"], r["op"],
+                       r["why"], r["site"]) for r in rows if r["waste_ns"]],
+                     ("waste ms", "self ms", "count", "unch", "phase", "op", "why", "site")))
+
+    out.append("\n== Pages (window summaries)")
+    for w in session.windows:
+        if window is not None and int(dig(w, "window_index", -1)) != window:
+            continue
+        for name, p in (dig(w, "pages") or {}).items():
+            jank = ", ".join(f"{j} {n}" for j, n in (p.get("jank") or {}).items() if n) or "none"
+            out.append(f"window {dig(w, 'window_index')} {name.split('>')[-1]}: {p.get('frames')} frames, ui p95 "
+                       f"{(dig(p, 'phases_us.ui.p95') or 0) / 1e3:.2f} ms, gpu p95 "
+                       f"{(dig(p, 'phases_us.gpu.p95') or 0) / 1e3:.2f} ms, shown p95 "
+                       f"{(dig(p, 'phases_us.shown.p95') or 0) / 1e3:.2f} ms, missed {p.get('missed_vblanks')}, "
+                       f"jank {jank}")
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Samples: stacks for the exporters. A stack is why -> phase -> site segments -> op (ADR-0051 s6).
+
+# Sample columns: every one adds up across samples, which is what pprof and speedscope do with them. The worst
+# single op (`max`) does not add up: it travels as the pprof label `worst_ns` and in trace args and text reports.
+SAMPLE_TYPES = (("ops", "count"), ("self", "nanoseconds"), ("waste", "count"), ("waste_time", "nanoseconds"))
+TYPE_ALIASES = {"count": "ops", "ops": "ops", "time": "self", "self": "self", "waste": "waste",
+                "waste_time": "waste_time"}
+WORST_LABEL = "worst_ns"
+
+
+def stack_names(session, s, exact=False) -> tuple:
+    r = resolve(session, s, exact)
+    return (r["why"], f"phase:{r['phase']}", *session.names.path(s["site"]), f"op:{r['op']}")
+
+
+def values_of(s) -> dict:
+    return {"ops": s["count"], "self": s["self_ns"], "waste": s["unchanged"], "waste_time": waste_ns(s),
+            "max": s["max_ns"]}
+
+
+def samples_from_profiles(sessions, page=None, window=None) -> list:
+    out = []
+    for session in sessions:
+        for s in session.stacks:
+            if not in_window(session, s, window):
+                continue
+            name = session.names.page(s["page"])
+            if page and not page_matches(name, page):
+                continue
+            out.append((stack_names(session, s), values_of(s), {"page": name}))
+    return out
+
+
+def samples_from_records(session, records, interaction=None, page=None) -> list:
+    out = []
+    for r in records:
+        name = session.names.page(r["page"])
+        if page and not page_matches(name, page):
+            continue
+        labels = {"page": name, "frame": r["frame"]}
+        if interaction:
+            labels["interaction"] = interaction
+        for e in r["entries"]:
+            out.append((stack_names(session, e), values_of(e), labels))
+    return out
+
+
+def interaction_records(session, selector: str):
+    """Records for one input (`123` = input_seq) or every input of a kind (`click`), with a label per input."""
+    picked = []
+    for a in session.actions:
+        seq = dig(a, "context.input_seq")
+        if seq is None:
+            continue
+        if selector.isdigit() and int(selector) != int(seq):
+            continue
+        if not selector.isdigit() and action_kind(a) != selector:
+            continue
+        frames = int(dig(a, "context.frames") or 1)
+        recs = [r for r in session.sorted_records()
+                if r["inputs"] and r["first_input_seq"] <= int(seq) + frames - 1 and
+                int(seq) < r["first_input_seq"] + r["inputs"]]
+        picked.append((f"{action_kind(a)}#{seq}", recs))
+    return picked
+
+
+def merge_samples(samples) -> list:
+    merged = {}
+    for names, values, labels in samples:
+        key = (names, tuple(sorted(labels.items())))
+        if key in merged:
+            cur = merged[key][1]
+            for k, v in values.items():
+                cur[k] = max(cur[k], v) if k == "max" else cur[k] + v
+        else:
+            merged[key] = (names, dict(values), dict(labels))
+    return list(merged.values())
+
+
+def totals(samples) -> dict:
+    out = defaultdict(int)
+    for _, values, _ in samples:
+        for k, v in values.items():
+            if k != "max":
+                out[k] += v
+    return dict(out)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# pprof profile.proto, written and read by hand (github.com/google/pprof/proto/profile.proto).
+
+
+class Proto:
+    def __init__(self):
+        self.buf = bytearray()
+
+    def key(self, field, wire):
+        put_varint(self.buf, field << 3 | wire)
+
+    def int(self, field, value):
+        self.key(field, 0)
+        put_varint(self.buf, value & 0xFFFFFFFFFFFFFFFF)
+
+    def bytes(self, field, data):
+        self.key(field, 2)
+        put_varint(self.buf, len(data))
+        self.buf += data
+
+    def packed(self, field, values):
+        inner = bytearray()
+        for v in values:
+            put_varint(inner, v & 0xFFFFFFFFFFFFFFFF)
+        self.bytes(field, inner)
+
+
+def to_pprof(samples, time_nanos=0, duration_nanos=0, comments=(), default="self") -> bytes:
+    strings, index = [""], {"": 0}
+
+    def s(text):
+        text = str(text)
+        if text not in index:
+            index[text] = len(strings)
+            strings.append(text)
+        return index[text]
+
+    p = Proto()
+    for name, unit in SAMPLE_TYPES:
+        vt = Proto()
+        vt.int(1, s(name))
+        vt.int(2, s(unit))
+        p.bytes(1, vt.buf)
+    functions = {}
+    for names, values, labels in samples:
+        locations = []
+        for name in reversed(names):
+            if name not in functions:
+                functions[name] = len(functions) + 1
+            locations.append(functions[name])
+        sample = Proto()
+        sample.packed(1, locations)
+        sample.packed(2, [round(values.get(name, 0)) for name, _ in SAMPLE_TYPES])
+        numeric = {WORST_LABEL: values["max"]} if "max" in values else {}
+        for key, value in [*labels.items(), *numeric.items()]:
+            label = Proto()
+            label.int(1, s(key))
+            if isinstance(value, int):
+                label.int(3, value)
+                if key == WORST_LABEL:
+                    label.int(4, s("nanoseconds"))
+            else:
+                label.int(2, s(value))
+            sample.bytes(3, label.buf)
+        p.bytes(2, sample.buf)
+    mapping = Proto()
+    mapping.int(1, 1)
+    mapping.int(5, s("field"))
+    mapping.int(7, 1)  # has_functions
+    p.bytes(3, mapping.buf)
+    for name, fid in functions.items():
+        loc, line = Proto(), Proto()
+        loc.int(1, fid)
+        loc.int(2, 1)
+        line.int(1, fid)
+        loc.bytes(4, line.buf)
+        p.bytes(4, loc.buf)
+        fn = Proto()
+        fn.int(1, fid)
+        fn.int(2, s(name))
+        fn.int(3, s(name))
+        fn.int(4, s("field"))
+        p.bytes(5, fn.buf)
+    period = Proto()
+    period.int(1, s("ops"))
+    period.int(2, s("count"))
+    p.bytes(11, period.buf)
+    p.int(12, 1)
+    p.int(9, time_nanos)
+    p.int(10, duration_nanos)
+    comment_ids = [s(c) for c in comments]
+    default_id = s(default)
+    for c in comment_ids:
+        p.int(13, c)
+    p.int(14, default_id)
+    for text in strings:
+        p.bytes(6, text.encode())
+    return gzip.compress(bytes(p.buf), mtime=0)
+
+
+def pb_fields(buf):
+    pos = 0
+    while pos < len(buf):
+        key, pos = get_varint(buf, pos)
+        field, wire = key >> 3, key & 7
+        if wire == 0:
+            value, pos = get_varint(buf, pos)
+        elif wire == 2:
+            n, pos = get_varint(buf, pos)
+            value, pos = bytes(buf[pos:pos + n]), pos + n
+        elif wire == 1:
+            value, pos = buf[pos:pos + 8], pos + 8
+        elif wire == 5:
+            value, pos = buf[pos:pos + 4], pos + 4
+        else:
+            raise FormatError(f"wire type {wire}")
+        yield field, wire, value
+
+
+def signed(value):
+    return value - (1 << 64) if value >= 1 << 63 else value
+
+
+def ints(wire, value):
+    if wire == 0:
+        return [signed(value)]
+    out, pos = [], 0
+    while pos < len(value):
+        v, pos = get_varint(value, pos)
+        out.append(signed(v))
+    return out
+
+
+def from_pprof(data: bytes) -> dict:
+    raw = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+    strings, types, samples_raw, locations, functions = [], [], [], {}, {}
+    for field, wire, value in pb_fields(raw):
+        if field == 6:
+            strings.append(value.decode())
+        elif field == 1:
+            vt = {f: v for f, _, v in pb_fields(value)}
+            types.append((vt.get(1, 0), vt.get(2, 0)))
+        elif field == 2:
+            samples_raw.append(value)
+        elif field == 4:
+            loc = {"lines": []}
+            for f, w, v in pb_fields(value):
+                if f == 1:
+                    loc["id"] = v
+                elif f == 4:
+                    loc["lines"].append({ff: vv for ff, _, vv in pb_fields(v)}.get(1, 0))
+            locations[loc["id"]] = loc
+        elif field == 5:
+            fn = {f: v for f, _, v in pb_fields(value)}
+            functions[fn[1]] = fn.get(2, 0)
+    samples = []
+    for value in samples_raw:
+        locs, vals, labels = [], [], {}
+        for f, w, v in pb_fields(value):
+            if f == 1:
+                locs += ints(w, v)
+            elif f == 2:
+                vals += ints(w, v)
+            elif f == 3:
+                lb = {ff: vv for ff, _, vv in pb_fields(v)}
+                labels[strings[lb.get(1, 0)]] = strings[lb[2]] if lb.get(2) else lb.get(3, 0)
+        names = tuple(strings[functions[fid]] for loc in reversed(locs) for fid in locations[loc]["lines"])
+        values = dict(zip((strings[t] for t, _ in types), vals))
+        if WORST_LABEL in labels:
+            values["max"] = labels.pop(WORST_LABEL)
+        samples.append((names, values, labels))
+    return {"types": [(strings[t], strings[u]) for t, u in types], "samples": samples}
+
+
+# --------------------------------------------------------------------------------------------------------------
+# speedscope and Chrome trace events
+
+
+def to_speedscope(profiles, kind="self", name="field") -> dict:
+    kind = TYPE_ALIASES[kind]
+    unit = dict(SAMPLE_TYPES)[kind]
+    frames, index = [], {}
+    doc = {
+        "$schema": "https://www.speedscope.app/file-format-schema.json", "shared": {"frames": frames},
+        "profiles": [], "name": name, "activeProfileIndex": 0, "exporter": "tools/field.py (ADR-0051)",
+    }
+    for title, samples in profiles:
+        stacks, weights = [], []
+        for names, values, _ in samples:
+            weight = values.get(kind, 0)
+            if weight <= 0:
+                continue
+            stack = []
+            for n in names:
+                if n not in index:
+                    index[n] = len(frames)
+                    frames.append({"name": n})
+                stack.append(index[n])
+            stacks.append(stack)
+            weights.append(weight)
+        doc["profiles"].append({
+            "type": "sampled", "name": title, "unit": "nanoseconds" if unit == "nanoseconds" else "none",
+            "startValue": 0, "endValue": sum(weights), "samples": stacks, "weights": weights,
+        })
+    return doc
+
+
+BOXES = (  # UI track boxes in order: (label, ui field)
+    ("input", "input"), ("timers and mail", "timers_mail"), ("effects", "effects"), ("build", "build"),
+    ("bindings", "bindings"), ("layout", "layout"), ("paint", "paint"), ("commit", "commit"),
+    ("forgiven wait", "forgiven"),
+)
+PHASE_BOX = {"Input": "input", "Effects": "effects", "Build": "build", "Layout": "layout", "Paint": "paint",
+             "Commit": "commit"}
+
+
+def entry_box(res) -> str:
+    if res["op"] == "Binding":
+        return "bindings"
+    if res["op"] in ("TimerRun", "MailAnswer"):
+        return "timers_mail"
+    return PHASE_BOX.get(res["phase"], "render")
+
+
+def to_trace(session: Session, records, actions=(), incidents=(), pid=1) -> dict:
+    events = [
+        {"ph": "M", "pid": pid, "name": "process_name",
+         "args": {"name": f"{session.service} {session.version} {session.id[:8]}"}},
+        {"ph": "M", "pid": pid, "tid": 1, "name": "thread_name", "args": {"name": "UI"}},
+        {"ph": "M", "pid": pid, "tid": 2, "name": "thread_name", "args": {"name": "render"}},
+        {"ph": "M", "pid": pid, "tid": 3, "name": "thread_name", "args": {"name": "GPU"}},
+    ]
+    for r in records:
+        t0 = r["t0_ns"] / 1000
+        ui = ui_total(r) + r["ui"]["forgiven"]
+        events.append({"ph": "X", "pid": pid, "tid": 1, "name": f"frame {r['frame']}", "ts": t0, "dur": ui / 1000,
+                       "args": {"page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
+                                "detectors": detectors_text(r["detectors"]),
+                                "jank": name_of(JANK, r["jank"]), "missed": r["missed_vblanks"]}})
+        by_box = defaultdict(list)
+        for e in r["entries"]:
+            res = resolve(session, e)
+            by_box[entry_box(res)].append((res, e))
+        cursor = t0
+        for label, field in BOXES:
+            dur = r["ui"][field] / 1000
+            if not dur:
+                continue
+            events.append({"ph": "X", "pid": pid, "tid": 1, "name": label, "ts": cursor, "dur": dur})
+            parts = by_box.get(field, [])
+            total = sum(e["self_ns"] for _, e in parts) / 1000
+            scale = min(1.0, dur / total) if total else 1.0
+            inner = cursor
+            for res, e in parts:  # first-touch order, durations from self time: synthetic placement
+                if not e["self_ns"]:
+                    continue
+                d = e["self_ns"] / 1000 * scale
+                events.append({"ph": "X", "pid": pid, "tid": 1, "name": f"{res['site'].split('>')[-1]}.{res['op']}",
+                               "ts": inner, "dur": d, "args": {
+                                   "site": res["site"], "why": res["why"], "op": res["op"], "count": e["count"],
+                                   "unchanged": e["unchanged"], "self_ns": e["self_ns"], "worst_ns": e["max_ns"],
+                                   "synthetic": True}})
+                inner += d
+            cursor += dur
+        render_start = t0 + ui / 1000
+        events.append({"ph": "X", "pid": pid, "tid": 2, "name": "render", "ts": render_start,
+                       "dur": r["render_ns"] / 1000, "args": {"commit": r["commit"]}})
+        inner = render_start
+        for res, e in by_box.get("render", []):
+            if e["self_ns"]:
+                events.append({"ph": "X", "pid": pid, "tid": 2, "name": f"{res['op']}", "ts": inner,
+                               "dur": e["self_ns"] / 1000, "args": {"site": res["site"], "synthetic": True}})
+                inner += e["self_ns"] / 1000
+        events.append({"ph": "X", "pid": pid, "tid": 3, "name": "gpu", "ts": render_start + r["render_ns"] / 1000,
+                       "dur": r["gpu_ns"] / 1000, "args": {"commit": r["commit"]}})
+        events.append({"ph": "i", "s": "t", "pid": pid, "tid": 2, "name": "shown", "ts": t0 + r["shown_ns"] / 1000,
+                       "args": {"frame": r["frame"], "missed": r["missed_vblanks"]}})
+    for a in actions:
+        events.append({"ph": "i", "s": "t", "pid": pid, "tid": 1,
+                       "name": f"input {action_kind(a)} #{dig(a, 'context.input_seq')}",
+                       "ts": int(dig(a, "context.mono_ns") or 0) / 1000,
+                       "args": {"target": dig(a, "action.target.name"), "latency_ms": dig(a, "context.latency_ms")}})
+    for log in incidents:
+        events.append({"ph": "i", "s": "p", "pid": pid, "tid": 1,
+                       "name": f"incident {dig(log, 'incident.kind')} {dig(log, 'incident.detector') or ''}".strip(),
+                       "ts": int(dig(log, "t0_ns") or 0) / 1000, "args": {"frame": dig(log, "frame")}})
+    return {"traceEvents": events, "displayTimeUnit": "ms",
+            "otherData": {"session": session.id, "service": session.service, "version": session.version,
+                          "note": "per-site boxes are placed in first-touch order with self time (synthetic)"}}
+
+
+# --------------------------------------------------------------------------------------------------------------
+# diff
+
+
+def scaled(samples, factor) -> list:
+    return [(n, {k: (v if k == "max" else v * factor) for k, v in vals.items()}, l) for n, vals, l in samples]
+
+
+def frames_in(sessions) -> int:
+    return sum(s.frames for s in sessions)
+
+
+def diff_samples(a_sessions, b_sessions, per_kframes=False):
+    a = merge_samples([(n, v, {}) for n, v, _ in samples_from_profiles(a_sessions)])
+    b = merge_samples([(n, v, {}) for n, v, _ in samples_from_profiles(b_sessions)])
+    if per_kframes:
+        a = scaled(a, 1000 / max(1, frames_in(a_sessions)))
+        b = scaled(b, 1000 / max(1, frames_in(b_sessions)))
+    return a, b
+
+
+def movers(a, b, limit=15) -> list:
+    keys = defaultdict(lambda: [dict.fromkeys(("ops", "self", "waste", "waste_time", "max"), 0) for _ in range(2)])
+    for side, samples in ((0, a), (1, b)):
+        for names, values, _ in samples:
+            for k, v in values.items():
+                side_values = keys[names][side]
+                side_values[k] = max(side_values[k], v) if k == "max" else side_values[k] + v
+    rows = []
+    for names, (va, vb) in keys.items():
+        rows.append({
+            "stack": names, "site": ">".join(names[2:-1]), "why": names[0], "phase": names[1][6:], "op": names[-1][3:],
+            "self_a": va["self"], "self_b": vb["self"], "d_self": vb["self"] - va["self"],
+            "ops_a": va["ops"], "ops_b": vb["ops"], "d_waste_time": vb["waste_time"] - va["waste_time"],
+            "worst_a": va["max"], "worst_b": vb["max"],
+        })
+    rows.sort(key=lambda r: (-abs(r["d_self"]), r["stack"]))
+    return rows[:limit]
+
+
+def to_pprof_diff(a, b, **kw) -> bytes:
+    """One profile: B's samples plus A's negated and labelled `pprof::base` (what `-diff_base` builds)."""
+    neg = [(n, {k: v if k == "max" else -v for k, v in vals.items()}, dict(l, **{"pprof::base": "true"}))
+           for n, vals, l in a]
+    return to_pprof(list(b) + neg, **kw)
+
+
+def movers_text(rows, a_label, b_label, unit="") -> str:
+    return f"top movers by self time{unit}: A = {a_label}, B = {b_label}\n" + table(
+        [(f"{r['d_self'] / 1e6:+.2f}", ms(r["self_a"]), ms(r["self_b"]), num(r["ops_a"]), num(r["ops_b"]),
+          f"{r['d_waste_time'] / 1e6:+.2f}", ms(r["worst_a"]), ms(r["worst_b"]), r["phase"], r["op"], r["why"],
+          r["site"]) for r in rows],
+        ("d self ms", "A ms", "B ms", "A ops", "B ops", "d waste ms", "A worst ms", "B worst ms", "phase", "op", "why",
+         "site"),
+    )
+
+
+def num(value) -> str:
+    return str(value) if isinstance(value, int) else f"{value:.1f}"
