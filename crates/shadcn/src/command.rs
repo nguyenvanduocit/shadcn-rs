@@ -21,7 +21,7 @@ use gui::list::{ListRow, virtual_each_in};
 use gui::prelude::*;
 use gui::{Bind, Callback, Div, Element, Icon, Model, Signal, Text, TextField, div, icon, provide, text, text_input};
 
-use primitives::command::{Command, CommandList as ListModel, Flat, Row, options_of};
+use primitives::command::{Command, CommandList as ListModel, Flat, FlatRows, Row};
 pub use primitives::command::{CommandItem, CommandSection};
 
 use crate::design::TextRole;
@@ -314,7 +314,10 @@ type RowFn = Rc<dyn Fn(&CommandItem, Div) -> Div>;
 /// by the search, `row` adding each item's icon, label and shortcut to its
 /// row (`|item, row| row.child(…)`). Icons take `text-muted-foreground` from
 /// the caller, as shadcn's `[&_svg]` rule gives them. Only the rows in view
-/// are built. Hold the sections in an `Rc` the caller keeps, so a list of a
+/// are built. Use [`CommandItem::key`] to give duplicate values distinct
+/// identities that follow their declarations across groups. The row callback
+/// gets a snapshot when the body mounts. The supplied row tracks availability.
+/// Hold the sections in an `Rc` the caller keeps, so a list of a
 /// million items is filtered again only when the search changes, and off
 /// the UI thread (`primitives::command::FILTER_AT_ONCE`).
 #[track_caller]
@@ -448,12 +451,11 @@ impl CommandList {
             cmd,
             list: model.clone(),
             on,
-            footer: false,
             row: draw,
             names,
         };
         let viewport_look = look.clone();
-        let view = move |row: ListRow| viewport_look.build_virtual(flat, row);
+        let view = move |row: ListRow| viewport_look.build(flat, PlacedRow::Window(row));
         let body = virtual_each_in(
             &state,
             model.clone(),
@@ -464,35 +466,15 @@ impl CommandList {
         .named(names.list)
         .width(pct(100.0));
         let body = cmd.list_node(body, &model);
-        // The footer's rows (a combobox's "Create …"): few, built again
-        // as the search or the highlight changes them.
-        let tail_look = Rows { footer: true, ..look };
-        let tail = gui::component::dynamic_view(
-            move || {
-                (
-                    flat.with(|f| f.rows().tail.clone()),
-                    props.with(|p| Arc::clone(&p.footer)),
-                )
-            },
-            move |(tail, _): &(Vec<Row>, Arc<Vec<CommandSection>>)| {
-                let footer = props.with_untracked(|p| Arc::clone(&p.footer));
-                let places = options_of(tail);
-                let rows: Vec<gui::Element> = tail
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| {
-                        tail_look
-                            .build(&footer, r, places.get(i).copied().flatten())
-                            .into_element()
-                    })
-                    .collect();
-                div()
-                    .display(Display::Flex)
-                    .flex_direction(FlexDirection::Column)
-                    .children(rows)
-                    .into_element()
-            },
+        let tail = gui::component::each(
+            move || flat.with(|f| f.rows().tail.clone()),
+            Row::key,
+            move |row| look.build(flat, PlacedRow::Footer(row)),
         );
+        let tail = div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .child(tail);
         div()
             .display(Display::Flex)
             .flex_direction(FlexDirection::Column)
@@ -508,170 +490,197 @@ struct Rows {
     cmd: Command,
     list: ListModel,
     on: gui::Computed<Option<String>>,
-    footer: bool,
     row: RowFn,
     names: Names,
 }
 
+/// The row callback gets a snapshot. Availability lives on the mounted row.
+#[derive(Clone, Debug, Eq)]
+struct ItemBody(CommandItem);
+
+impl PartialEq for ItemBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.value == other.0.value && self.0.null == other.0.null
+    }
+}
+
 impl Rows {
-    fn build_virtual(&self, flat: Signal<Flat>, row: ListRow) -> Element {
-        let index = move || usize::try_from(row.index()).unwrap_or(usize::MAX);
-        let data = flat.get_untracked();
-        let data = data.rows();
-        let Some(record) = usize::try_from(row.index_untracked())
-            .ok()
-            .and_then(|i| data.rows.get(i))
-        else {
+    fn build(&self, flat: Signal<Flat>, row: PlacedRow) -> Element {
+        let Some(record) = flat.with_untracked(|f| row.initial_record(f.rows())) else {
             return Element::Empty;
         };
-        match *record {
+        let names = self.names;
+        match record {
             Row::Item { .. } => {
                 let look = self.clone();
-                // Only a change to the item itself rebuilds its body. Its group,
-                // padding and set position can all change while the body is kept.
-                let item = gui::component::dynamic_view(
-                    move || {
-                        flat.with(|f| {
-                            let data = f.rows();
-                            data.item_position(index())
-                                .and_then(|rank| rank.checked_sub(1))
-                                .and_then(|i| data.item(i))
-                                .cloned()
-                        })
-                    },
-                    move |item| {
-                        let Some(item) = item else {
+                let disabled =
+                    gui::Computed::new(move || flat.with(|f| row.item(f.rows()).is_none_or(|item| item.disabled)));
+                let body = gui::component::dynamic_view(
+                    move || flat.with(|f| row.item(f.rows()).cloned().map(ItemBody)),
+                    move |body| {
+                        let Some(ItemBody(item)) = body else {
                             return Element::Empty;
                         };
-                        let set =
-                            move || flat.with(|f| f.rows().item_position(index()).map(|p| (p, f.rows().item_count())));
-                        (look.row)(item, look.item_row(item, None, row.key(), set)).into_element()
+                        let group = row.is_footer().then(|| {
+                            gui::Computed::new(move || {
+                                flat.with(|f| row.heading(f.rows()).unwrap_or_default().to_owned())
+                            })
+                        });
+                        let set = move || flat.with(|f| row.set(f.rows()));
+                        let d = look.item_look(item, disabled);
+                        let d = look.cmd.option(
+                            d,
+                            &look.list,
+                            (item, disabled),
+                            group,
+                            (row.is_footer(), row.key()),
+                            set,
+                        );
+                        (look.row)(item, d).into_element()
                     },
                 );
-                group_part(self.names, Placement::Window { flat, row })
-                    .child(item)
+                group_part(names, Placement::Item { flat, row })
+                    .child(body)
                     .into_element()
             }
-            Row::Empty { .. } => {
-                let name = self.names.empty;
-                gui::component::dynamic_view(
-                    move || {
-                        flat.with(|f| match f.rows().rows.get(index()) {
-                            Some(Row::Empty { section }) => match f.rows().sections().get(*section) {
-                                Some(CommandSection::Empty(message)) => message.clone(),
-                                _ => String::new(),
-                            },
-                            _ => String::new(),
-                        })
-                    },
-                    move |message| empty_row(name, message),
-                )
+            Row::Heading { section, .. } => flat.with_untracked(|f| {
+                let heading = row.sections(f.rows()).get(section).and_then(CommandSection::heading);
+                group_part(names, Placement::Heading)
+                    .child(names.group_heading(heading.unwrap_or_default()))
+                    .into_element()
+            }),
+            Row::Separator { .. } => {
+                let th = use_theme();
+                match names.kind {
+                    ListKind::Command => command_separator(),
+                    ListKind::Combobox => div()
+                        .background(th.bind_ink(Tone::role(ColorRole::Border)))
+                        .margin_x(-4.0)
+                        .height(1.0),
+                }
+                .named(names.separator)
+                .role(gui::Role::Splitter)
+                .aria_hidden(true)
                 .into_element()
             }
-            Row::Heading { .. } | Row::Separator { .. } => self.build(data.sections(), record, None).into_element(),
-        }
-    }
-
-    /// One row: a group's part (its padding spread over the rows), a
-    /// separator or the empty state.
-    fn build(&self, sections: &[CommandSection], r: &Row, set: Option<(usize, usize)>) -> Div {
-        let th = use_theme();
-        let names = self.names;
-        match *r {
-            Row::Heading { section, .. } => {
-                let heading = sections
-                    .get(section)
-                    .and_then(CommandSection::heading)
-                    .unwrap_or_default();
-                group_part(names, Placement::Fixed(true, true, false)).child(names.group_heading(heading))
-            }
-            Row::Item {
-                key,
-                section,
-                item,
-                first,
-                last,
-                ..
-            } => {
-                let Some(it) = sections.get(section).and_then(|s| s.items().get(item)) else {
-                    return div();
-                };
-                let grouped = matches!(sections.get(section), Some(CommandSection::Group { .. }));
-                let heading = sections.get(section).and_then(CommandSection::heading);
-                group_part(names, Placement::Fixed(grouped, first, last))
-                    .child((self.row)(it, self.item_row(it, heading, key, move || set)))
-            }
-            Row::Separator { .. } => match names.kind {
-                ListKind::Command => command_separator(),
-                ListKind::Combobox => div()
-                    .background(th.bind_ink(Tone::role(ColorRole::Border)))
-                    .margin_x(-4.0)
-                    .height(1.0),
-            }
-            .named(names.separator)
-            .role(gui::Role::Splitter)
-            .aria_hidden(true),
-            Row::Empty { section } => {
-                let message = match sections.get(section) {
-                    Some(CommandSection::Empty(m)) => m.as_str(),
-                    _ => "",
-                };
-                empty_row(names.empty, message)
-            }
+            Row::Empty { .. } => gui::component::dynamic_view(
+                move || {
+                    flat.with(|f| {
+                        let data = f.rows();
+                        match row.record(data).and_then(|r| row.sections(data).get(r.section())) {
+                            Some(CommandSection::Empty(message)) => message.clone(),
+                            _ => String::new(),
+                        }
+                    })
+                },
+                move |message| empty_row(names.empty, message),
+            )
+            .into_element(),
         }
     }
 
     /// An item's row: the accent while highlighted, dimmed while disabled.
-    fn item_row(
-        &self,
-        item: &CommandItem,
-        group: Option<&str>,
-        key: gui::ElementKey,
-        set: impl Fn() -> Option<(usize, usize)> + Clone + 'static,
-    ) -> Div {
-        let d = self.item_look(item);
-        self.cmd.option(d, &self.list, item, group, (self.footer, key), set)
-    }
-
-    fn item_look(&self, item: &CommandItem) -> Div {
+    fn item_look(&self, item: &CommandItem, disabled: gui::Computed<bool>) -> Div {
         let highlighted = self.on;
         let value = item.value.clone();
-        let lit = gui::Computed::new(move || highlighted.with(|on| on.as_ref() == Some(&value)));
+        let lit = gui::Computed::new(move || !disabled.get() && highlighted.with(|on| on.as_ref() == Some(&value)));
         let th = use_theme();
         command_item_row(self.names.kind)
             .named(self.names.item)
-            .when(item.disabled, |d| d.opacity(0.5))
-            .when(!item.disabled, |d| {
-                d.background(move || lit.get().then(|| th.color(ColorRole::Accent)))
-                    .text_color(move || lit.get().then(|| th.color(ColorRole::AccentForeground)))
-            })
+            .opacity(move || if disabled.get() { 0.5 } else { 1.0 })
+            .background(move || lit.get().then(|| th.color(ColorRole::Accent)))
+            .text_color(move || lit.get().then(|| th.color(ColorRole::AccentForeground)))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PlacedRow {
+    Window(ListRow),
+    Footer(gui::component::Row<Row, gui::ElementKey>),
+}
+
+impl PlacedRow {
+    fn is_footer(self) -> bool {
+        matches!(self, Self::Footer(_))
+    }
+
+    fn key(self) -> gui::ElementKey {
+        match self {
+            Self::Window(row) => row.key(),
+            Self::Footer(row) => row.key(),
+        }
+    }
+
+    fn record(self, data: &FlatRows) -> Option<Row> {
+        match self {
+            Self::Window(row) => data.rows.get(usize::try_from(row.index()).ok()?).copied(),
+            Self::Footer(row) => data.tail.get(row.index()).copied(),
+        }
+    }
+
+    fn initial_record(self, data: &FlatRows) -> Option<Row> {
+        match self {
+            Self::Window(row) => data.rows.get(usize::try_from(row.index_untracked()).ok()?).copied(),
+            Self::Footer(row) => Some(row.item_untracked()),
+        }
+    }
+
+    fn sections(self, data: &FlatRows) -> &[CommandSection] {
+        if self.is_footer() {
+            data.footer_sections()
+        } else {
+            data.sections()
+        }
+    }
+
+    fn item(self, data: &FlatRows) -> Option<&CommandItem> {
+        let Row::Item { section, item, .. } = self.record(data)? else {
+            return None;
+        };
+        self.sections(data).get(section)?.items().get(item)
+    }
+
+    fn heading(self, data: &FlatRows) -> Option<&str> {
+        self.sections(data).get(self.record(data)?.section())?.heading()
+    }
+
+    fn set(self, data: &FlatRows) -> Option<(usize, usize)> {
+        let Row::Item { position, .. } = self.record(data)? else {
+            return None;
+        };
+        let count = if self.is_footer() {
+            data.reach.len().saturating_sub(data.item_count())
+        } else {
+            data.item_count()
+        };
+        Some((position, count))
+    }
+
+    fn placement(self, data: &FlatRows) -> (bool, bool, bool) {
+        let Some(Row::Item {
+            section, first, last, ..
+        }) = self.record(data)
+        else {
+            return (false, false, false);
+        };
+        (
+            matches!(self.sections(data).get(section), Some(CommandSection::Group { .. })),
+            first,
+            last,
+        )
     }
 }
 
 enum Placement {
-    Fixed(bool, bool, bool),
-    Window { flat: Signal<Flat>, row: ListRow },
+    Heading,
+    Item { flat: Signal<Flat>, row: PlacedRow },
 }
 
 impl Placement {
     fn get(&self) -> (bool, bool, bool) {
         match *self {
-            Self::Fixed(grouped, first, last) => (grouped, first, last),
-            Self::Window { flat, row } => flat.with(|f| {
-                let data = f.rows();
-                let index = usize::try_from(row.index()).unwrap_or(usize::MAX);
-                let Some(Row::Item {
-                    section, first, last, ..
-                }) = data.rows.get(index)
-                else {
-                    return (false, false, false);
-                };
-                (
-                    matches!(data.sections().get(*section), Some(CommandSection::Group { .. })),
-                    *first,
-                    *last,
-                )
-            }),
+            Self::Heading => (true, true, false),
+            Self::Item { flat, row } => flat.with(|f| row.placement(f.rows())),
         }
     }
 }

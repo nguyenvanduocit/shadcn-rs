@@ -11270,6 +11270,7 @@ pub fn gui::component::once::UseModel<T>::with<R>(&self, impl core::ops::functio
 pub fn gui::component::once::component<E, F>(F) -> gui::component::ComponentElement where E: gui::element::IntoElement, F: core::ops::function::FnOnce() -> E + core::clone::Clone + 'static
 pub fn gui::component::once::use_model<T: core::clone::Clone + core::cmp::PartialEq + 'static>(gui::component::Bind<T>) -> gui::component::once::UseModel<T>
 pub fn gui::component::provide<T: 'static>(T)
+pub fn gui::component::report_ambiguous_key(&'static str, &'static core::panic::location::Location<'static>, alloc::string::String, u32)
 pub fn gui::component::run_post() -> bool
 pub fn gui::component::show<E: gui::element::IntoElement>(impl core::ops::function::Fn() -> bool + 'static, impl core::ops::function::Fn() -> E + 'static) -> gui::component::Show
 pub fn gui::component::stats() -> gui::component::Stats

@@ -2698,7 +2698,13 @@ fn command_scenario_of(
                                 cmd.option(
                                     div().named("item").height(30.0).child(text(it.value.clone())),
                                     &row_model,
-                                    it,
+                                    (
+                                        it,
+                                        gui::Computed::new({
+                                            let disabled = it.disabled;
+                                            move || disabled
+                                        }),
+                                    ),
                                     None,
                                     (false, row.key()),
                                     move || {

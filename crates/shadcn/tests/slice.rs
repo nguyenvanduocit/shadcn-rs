@@ -740,7 +740,7 @@ fn command_groups_move_a_combobox_option_without_remounting() {
 }
 
 #[test]
-fn command_groups_remount_an_unkeyed_duplicate_that_crosses_its_peer() {
+fn command_groups_keep_an_unkeyed_duplicate_that_crosses_its_disabled_peer() {
     combobox_group_move(true);
 }
 
@@ -779,13 +779,9 @@ fn combobox_group_move(duplicate: bool) {
                     },
                     move |item, row, _| {
                         let moving = !item.disabled && matches!(item.value.as_str(), "Moving" | "Same");
-                        row.aria_label(if moving {
-                            "Moving".to_owned()
-                        } else {
-                            item.value.clone()
-                        })
-                        .child(item.value.clone())
-                        .when(moving, |row| row.child(probes.probe("")))
+                        row.aria_label(item.value.clone())
+                            .child(item.value.clone())
+                            .when(moving, |row| row.child(probes.probe("")))
                     },
                 ),
             ),
@@ -797,22 +793,368 @@ fn combobox_group_move(duplicate: bool) {
     });
 
     let tree = command_groups_tree(&mut s);
-    let option = command_groups_option(&tree, "Moving");
+    let label = if duplicate { "Same" } else { "Moving" };
+    let option = command_group_options(&tree, label).remove(0);
     assert_eq!(command_groups_parent(option).label().as_deref(), Some("First"));
     assert_eq!(option.position_in_set(), Some(1));
     assert_eq!(probes.counts(), (1, 0));
+    if duplicate {
+        assert_command_ambiguity(&mut s, "unkeyed value \"Same\"");
+    }
 
     act(&mut s, "move the option to the second group", || moved.set(true));
     let tree = command_groups_tree(&mut s);
-    let moved_option = command_groups_option(&tree, "Moving");
+    let moved_option = command_group_options(&tree, label).remove(0);
     assert_eq!(command_groups_parent(moved_option).label().as_deref(), Some("Second"));
-    assert_eq!(moved_option.position_in_set(), Some(2));
+    assert_eq!(moved_option.position_in_set(), Some(if duplicate { 1 } else { 2 }));
+    assert_eq!(probes.counts(), (1, 0));
+    assert_eq!(moved_option.id(), option.id());
     if duplicate {
-        // Equal values have no author-supplied identity in CommandItem.
-        assert_eq!(probes.counts(), (2, 1));
-    } else {
-        assert_eq!(moved_option.id(), option.id());
-        assert_eq!(probes.counts(), (1, 0));
+        assert!(moved_option.is_disabled());
+        assert_command_ambiguity(&mut s, "unkeyed value \"Same\"");
+    }
+}
+
+fn assert_command_ambiguity(s: &mut Scenario, message: &str) {
+    let reports: Vec<_> = s.take_reports().into_iter().flat_map(|r| r.duplicate_keys).collect();
+    let duplicates: Vec<_> = reports
+        .iter()
+        .filter(|r| r.node == "command ambiguous identity")
+        .collect();
+    assert_eq!(duplicates.len(), 1, "{reports:?}");
+    let report = duplicates.first().expect("ambiguity report");
+    assert!(report.key.contains(message), "{report:?}");
+    assert_eq!(report.count, 2);
+}
+
+fn command_group_edit_scenario(
+    main: Signal<Arc<Vec<shadcn::CommandSection>>>,
+    footer: Signal<Arc<Vec<shadcn::CommandSection>>>,
+    probes: &Probes,
+) -> Scenario {
+    let open = Signal::new(true);
+    let probes = probes.clone();
+    command_groups_scenario(move || {
+        let probes = probes.clone();
+        shadcn::combobox(
+            div().child("Choose"),
+            shadcn::combobox_list(
+                "Search",
+                shadcn::combobox_items(
+                    move || main.get(),
+                    move |item, row, _| {
+                        row.aria_label(item.value.clone())
+                            .child(item.value.clone())
+                            .child(probes.probe(""))
+                    },
+                )
+                .footer(move || footer.get()),
+            ),
+        )
+        .default_value(None::<String>)
+        .open(open)
+        .width(300.0)
+        .into_element()
+    })
+}
+
+#[test]
+fn command_groups_keyed_move_with_disabled_flip_keeps_body() {
+    use shadcn::{CommandItem, CommandSection};
+    let sections = |moved| {
+        let moving = CommandItem::new("Same").key(9).disabled(moved);
+        let peer = CommandItem::new("Same");
+        let stay = CommandItem::new("Stay");
+        let (left, right) = if moved {
+            (vec![stay], vec![peer, moving])
+        } else {
+            (vec![stay, moving], vec![peer])
+        };
+        Arc::new(vec![
+            CommandSection::group(Some("First"), left),
+            CommandSection::group(Some("Second"), right),
+        ])
+    };
+    let main = Signal::new(sections(false));
+    let probes = Probes::default();
+    let mut s = command_group_edit_scenario(main, Signal::new(Arc::default()), &probes);
+    let tree = command_groups_tree(&mut s);
+    let moving = command_group_options(&tree, "Same").remove(0);
+    act(&mut s, "move and disable the keyed option", || main.set(sections(true)));
+    let tree = command_groups_tree(&mut s);
+    let moved = command_group_options(&tree, "Same").remove(1);
+    assert_eq!(probes.counts(), (3, 0));
+    assert_eq!(moved.id(), moving.id());
+    assert!(moved.is_disabled());
+    assert_eq!(command_groups_parent(moved).label().as_deref(), Some("Second"));
+}
+
+fn command_group_options<'a>(tree: &'a accesskit_consumer::Tree, label: &str) -> Vec<accesskit_consumer::NodeRef<'a>> {
+    command_all_options(tree)
+        .into_iter()
+        .filter(|node| node.label().as_deref() == Some(label))
+        .collect()
+}
+
+fn command_all_options(tree: &accesskit_consumer::Tree) -> Vec<accesskit_consumer::NodeRef<'_>> {
+    let mut stack = vec![tree.state().root()];
+    let mut options = Vec::new();
+    while let Some(node) = stack.pop() {
+        if node.role() == gui::Role::ListBoxOption {
+            options.push(node);
+        }
+        stack.extend(node.children().rev());
+    }
+    options
+}
+
+#[test]
+fn command_groups_unkeyed_disabled_flip_keeps_both_occurrences() {
+    use shadcn::{CommandItem, CommandSection};
+    let sections = |disabled| {
+        Arc::new(vec![
+            CommandSection::group(Some("First"), [CommandItem::new("Same").disabled(disabled)]),
+            CommandSection::group(Some("Second"), [CommandItem::new("Same")]),
+        ])
+    };
+    let main = Signal::new(sections(false));
+    let probes = Probes::default();
+    let mut s = command_group_edit_scenario(main, Signal::new(Arc::default()), &probes);
+    let before = command_groups_tree(&mut s);
+    act(&mut s, "disable the first unkeyed occurrence", || {
+        main.set(sections(true))
+    });
+    let after = command_groups_tree(&mut s);
+    let ids = |tree| {
+        command_group_options(tree, "Same")
+            .iter()
+            .map(|n| n.id())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&after), ids(&before));
+    assert_eq!(probes.counts(), (2, 0));
+    assert!(command_group_options(&after, "Same").remove(0).is_disabled());
+}
+
+#[test]
+fn command_groups_keyed_footer_move_keeps_body() {
+    use shadcn::{CommandItem, CommandSection};
+    let sections = |moved| {
+        let mut left = vec![CommandItem::new("Stay left")];
+        let mut right = vec![CommandItem::new("Stay right")];
+        let moving = CommandItem::new("Moving").key(9);
+        if moved {
+            right.push(moving);
+        } else {
+            left.push(moving);
+        }
+        Arc::new(vec![
+            CommandSection::group(Some("First"), left),
+            CommandSection::group(Some("Second"), right),
+        ])
+    };
+    let footer = Signal::new(sections(false));
+    let probes = Probes::default();
+    let mut s = command_group_edit_scenario(Signal::new(Arc::default()), footer, &probes);
+    let before = command_groups_tree(&mut s);
+    let moving = command_groups_option(&before, "Moving");
+    act(&mut s, "move the keyed footer option", || footer.set(sections(true)));
+    let after = command_groups_tree(&mut s);
+    let moved = command_groups_option(&after, "Moving");
+    assert_eq!(probes.counts(), (3, 0));
+    assert_eq!(moved.id(), moving.id());
+    assert_eq!(moved.description().as_deref(), Some("Second"));
+}
+
+#[test]
+fn command_groups_repeated_key_names_the_keyboard_target() {
+    use shadcn::{CommandItem, CommandSection};
+    let mut s = command_groups_scenario(|| {
+        shadcn::command()
+            .width(300.0)
+            .child(shadcn::command_input("Search"))
+            .child(shadcn::command_list(
+                Arc::new(vec![
+                    CommandSection::group(Some("First"), [CommandItem::new("Alpha").key(9)]),
+                    CommandSection::group(Some("Second"), [CommandItem::new("Beta").key(9)]),
+                ]),
+                |item, row| row.aria_label(item.value.clone()).child(item.value.clone()),
+            ))
+            .into_element()
+    });
+    assert_command_ambiguity(&mut s, "repeated author key 9");
+    for (k, label) in [(NamedKey::Home, "Alpha"), (NamedKey::End, "Beta")] {
+        key(&mut s, k);
+        let focus = s.read(gui::focus::focused);
+        let mut text = gui::text::TextSystem::new();
+        let update = gui::access::tree(s.last(), focus, 1.0, "w", &mut text);
+        let target = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(label))
+            .map(|(id, _)| *id);
+        assert!(target.is_some());
+        assert_eq!(update.nodes.iter().find_map(|(_, n)| n.active_descendant()), target);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CommandEditItem {
+    key: Option<u64>,
+    value: &'static str,
+    disabled: bool,
+    footer: bool,
+    group: usize,
+}
+
+impl CommandEditItem {
+    fn identity(self) -> (Option<u64>, &'static str) {
+        (self.key, if self.key.is_some() { "" } else { self.value })
+    }
+
+    fn declaration(self) -> shadcn::CommandItem {
+        let item = shadcn::CommandItem::new(self.value).disabled(self.disabled);
+        match self.key {
+            Some(key) => item.key(key),
+            None => item,
+        }
+    }
+}
+
+fn command_edit_sections(items: &[CommandEditItem], footer: bool) -> Arc<Vec<shadcn::CommandSection>> {
+    Arc::new(
+        ["First", "Second"]
+            .into_iter()
+            .enumerate()
+            .map(|(group, name)| {
+                let items = items.iter().filter(|n| n.footer == footer && n.group == group);
+                shadcn::CommandSection::group(Some(name), items.map(|n| n.declaration()))
+            })
+            .collect(),
+    )
+}
+
+type CommandOccurrence = (bool, (Option<u64>, &'static str), usize);
+
+fn command_edit_model(items: &[CommandEditItem], filtered: bool) -> Vec<(CommandOccurrence, CommandEditItem)> {
+    let mut visible = Vec::new();
+    for footer in [false, true] {
+        let mut seen = Vec::new();
+        for group in 0..2 {
+            for &item in items.iter().filter(|n| n.footer == footer && n.group == group) {
+                let identity = item.identity();
+                let occurrence = seen.iter().filter(|&&previous| previous == identity).count();
+                seen.push(identity);
+                if !filtered || item.value.starts_with("Keep") {
+                    visible.push(((footer, identity, occurrence), item));
+                }
+            }
+        }
+    }
+    visible
+}
+
+#[test]
+fn command_groups_seeded_occurrences_match_their_lifetimes() {
+    let mut items = [
+        (Some(9), "Other Alpha", false, false, 0),
+        (None, "Keep Same", false, false, 0),
+        (Some(1), "Keep Pick", false, false, 0),
+        (None, "Keep Same", false, false, 1),
+        (Some(9), "Keep Beta", false, false, 1),
+        (None, "Keep Footer", true, true, 1),
+    ]
+    .map(|(key, value, disabled, footer, group)| CommandEditItem {
+        key,
+        value,
+        disabled,
+        footer,
+        group,
+    });
+    let main = Signal::new(command_edit_sections(&items, false));
+    let footer = Signal::new(command_edit_sections(&items, true));
+    let probes = Probes::default();
+    let mut s = command_group_edit_scenario(main, footer, &probes);
+    key(&mut s, NamedKey::End);
+    let tree = command_groups_tree(&mut s);
+    let beta = command_groups_option(&tree, "Keep Beta");
+    let mut stack = vec![tree.state().root()];
+    let mut active = None;
+    while let Some(node) = stack.pop() {
+        active = active.or_else(|| node.active_descendant());
+        stack.extend(node.children());
+    }
+    assert_eq!(active.map(|node| node.id()), Some(beta.id()));
+
+    let mut rng = gui::testing::Rng::new(759);
+    let mut last = Vec::new();
+    let mut previous_counts = (0, 0);
+    let mut filtered = false;
+    for step in 0..=24 {
+        let expected = command_edit_model(&items, filtered);
+        let tree = command_groups_tree(&mut s);
+        let options = command_all_options(&tree);
+        assert_eq!(options.len(), expected.len(), "step {step}");
+        let mut observed = Vec::new();
+        let mut retained = 0;
+        for ((occurrence, item), option) in expected.into_iter().zip(options) {
+            assert_eq!(option.label().as_deref(), Some(item.value), "step {step}");
+            assert_eq!(option.is_disabled(), item.disabled, "step {step}");
+            let group = if item.group == 0 { "First" } else { "Second" };
+            let actual_group = if item.footer {
+                option.description()
+            } else {
+                command_groups_parent(option).label()
+            };
+            assert_eq!(actual_group.as_deref(), Some(group), "step {step}");
+            let id = option.id();
+            if let Some((_, _, previous_id)) = last
+                .iter()
+                .find(|&&(old, value, _)| old == occurrence && value == item.value)
+            {
+                retained += 1;
+                assert_eq!(id, *previous_id, "step {step}, {occurrence:?}");
+            }
+            observed.push((occurrence, item.value, id));
+        }
+        let (mounts, cleanups) = probes.counts();
+        assert_eq!(
+            (mounts - previous_counts.0, cleanups - previous_counts.1),
+            (
+                u32::try_from(observed.len() - retained).expect("mounts"),
+                u32::try_from(last.len() - retained).expect("cleanups")
+            ),
+            "step {step}"
+        );
+        last = observed;
+        previous_counts = (mounts, cleanups);
+        if step == 24 {
+            break;
+        }
+
+        s.take_reports();
+        if step % 4 == 2 {
+            if filtered {
+                key(&mut s, NamedKey::Backspace);
+            } else {
+                s.type_text("k");
+                s.settle().expect("filter settled");
+            }
+            filtered = !filtered;
+            assert!(s.take_reports().iter().all(|r| r.duplicate_keys.is_empty()));
+        } else {
+            let index = rng.index(items.len());
+            let item = items.get_mut(index).expect("generated item");
+            match step % 4 {
+                0 => item.disabled = !item.disabled,
+                1 => item.group = 1 - item.group,
+                _ => item.footer = !item.footer,
+            }
+            act(&mut s, "edit command declarations", || {
+                main.set(command_edit_sections(&items, false));
+                footer.set(command_edit_sections(&items, true));
+            });
+        }
     }
 }
 

@@ -53,10 +53,12 @@
 use gui::hash::Map;
 use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::panic::Location;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
+use gui::component::report_ambiguous_key;
 use gui::element::Node;
 use gui::events::{KeyEvent, NamedKey};
 use gui::list::ListState;
@@ -75,6 +77,8 @@ use crate::roving::Nav as RovingNav;
 pub struct CommandItem {
     /// What the search matches and what picking it hands over.
     pub value: String,
+    /// Optional declaration identity. See [`Self::key`].
+    pub key: Option<ElementKey>,
     /// Skipped by the keys, not picked.
     pub disabled: bool,
     /// Valued `null` (`<ComboboxItem :value="null">`, a "Create …" row): its
@@ -89,14 +93,26 @@ impl CommandItem {
 }
 
 impl CommandItem {
-    /// Creates a command identified by `value` with default item options.
+    /// Creates an unkeyed command with default item options.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
         Self {
             value: value.into(),
+            key: None,
             disabled: false,
             null: false,
         }
+    }
+
+    /// Sets the item's declaration key. Use a stable key unique across all
+    /// groups of the list (or separately across all groups of its footer).
+    /// It follows the item across groups while the row stays built.
+    /// Give duplicate values distinct keys to preserve declaration identity.
+    /// Unkeyed items use occurrence order among equal unkeyed values.
+    #[must_use]
+    pub const fn key(mut self, key: ElementKey) -> Self {
+        self.key = Some(key);
+        self
     }
 
     setters!(const disabled: bool, null: bool);
@@ -169,7 +185,7 @@ pub enum Row {
     },
     /// `first`/`last`: the first and last rows of its group.
     Item {
-        /// Identity derived from the value and its occurrence in the list.
+        /// Identity derived from the declaration key or the item's occurrence.
         key: ElementKey,
         /// Display index of the heading, if the section has one.
         heading: Option<usize>,
@@ -194,6 +210,29 @@ pub enum Row {
         /// Zero-based index of the source empty-result section.
         section: usize,
     },
+}
+
+impl Row {
+    /// The index of the source section for this row.
+    #[must_use]
+    pub fn section(&self) -> usize {
+        match *self {
+            Self::Heading { section, .. }
+            | Self::Item { section, .. }
+            | Self::Separator { section }
+            | Self::Empty { section } => section,
+        }
+    }
+
+    /// The row's reconciliation key within its list or footer.
+    #[must_use]
+    pub fn key(&self) -> ElementKey {
+        match *self {
+            Self::Heading { key, .. } | Self::Item { key, .. } => key,
+            Self::Separator { section } => key_of(&format!("s{section}")),
+            Self::Empty { section } => key_of(&format!("e{section}")),
+        }
+    }
 }
 
 /// An item the keys reach: where it is in the data (its section, its
@@ -246,6 +285,7 @@ pub struct FlatRows {
     main: usize,
     sections: Arc<Vec<CommandSection>>,
     footer: Arc<Vec<CommandSection>>,
+    ambiguous: Option<AmbiguousIdentity>,
 }
 
 impl FlatRows {
@@ -263,13 +303,30 @@ impl FlatRows {
     /// The key of the list's display row `row`.
     #[must_use]
     pub fn key(&self, row: usize) -> ElementKey {
-        self.rows.get(row).map_or(0, row_key)
+        self.rows.get(row).map_or(0, Row::key)
     }
 
     /// The main list's source sections for this filter result.
     #[must_use]
     pub fn sections(&self) -> &[CommandSection] {
         &self.sections
+    }
+
+    /// The footer's source sections for this filter result.
+    #[must_use]
+    pub fn footer_sections(&self) -> &[CommandSection] {
+        &self.footer
+    }
+
+    fn report_ambiguity(&self, site: &'static Location<'static>) {
+        if let Some(ambiguous) = &self.ambiguous {
+            report_ambiguous_key(
+                "command ambiguous identity",
+                site,
+                ambiguous.key.clone(),
+                ambiguous.count,
+            );
+        }
     }
 
     /// Number of options in the scrollable list, excluding headings, separators and footer actions.
@@ -354,6 +411,7 @@ fn unreachable_rows() -> FlatRows {
         main: 0,
         sections: Arc::new(Vec::new()),
         footer: Arc::new(Vec::new()),
+        ambiguous: None,
     }
 }
 
@@ -368,9 +426,9 @@ fn flatten_rows(
     let filter = Filter::default();
     let search = filter.search(search);
     let mut reach = Vec::new();
-    let rows = flatten_into(&sections, &search, &mut reach, false, cancelled)?;
+    let (rows, ambiguous) = flatten_into(&sections, &search, &mut reach, false, cancelled)?;
     let main = reach.len();
-    let tail = flatten_into(&footer, &search, &mut reach, true, cancelled)?;
+    let (tail, footer_ambiguous) = flatten_into(&footer, &search, &mut reach, true, cancelled)?;
     Some(FlatRows {
         rows,
         tail,
@@ -378,7 +436,19 @@ fn flatten_rows(
         main,
         sections,
         footer,
+        ambiguous: ambiguous.or(footer_ambiguous),
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ItemIdentity<'a> {
+    Key(ElementKey),
+    Value(&'a str),
+}
+
+struct AmbiguousIdentity {
+    key: String,
+    count: u32,
 }
 
 fn flatten_into(
@@ -387,10 +457,13 @@ fn flatten_into(
     reach: &mut Vec<Reach>,
     footer: bool,
     cancelled: &dyn Fn() -> bool,
-) -> Option<Vec<Row>> {
-    // Each section's items the search leaves, each item matched once.
+) -> Option<(Vec<Row>, Option<AmbiguousIdentity>)> {
+    // Count in source order so filtering out one repeated author key never
+    // renumbers the other. Only matches need a row key.
     let mut seen = 0_usize;
-    let mut shown: Vec<Vec<usize>> = Vec::with_capacity(sections.len());
+    let mut occurrences = Map::default();
+    let mut ambiguous = None;
+    let mut shown = Vec::with_capacity(sections.len());
     for s in sections {
         let mut kept = Vec::new();
         for (k, i) in s.items().iter().enumerate() {
@@ -398,16 +471,21 @@ fn flatten_into(
             if seen.is_multiple_of(4096) && cancelled() {
                 return None;
             }
-            if search.contains(&i.value) {
-                kept.push(k);
+            let identity = i.key.map_or(ItemIdentity::Value(&i.value), ItemIdentity::Key);
+            let occurrence = occurrences.entry(identity).or_insert(0_usize);
+            if *occurrence == 1 && ambiguous.is_none() {
+                ambiguous = Some(identity);
             }
+            if search.contains(&i.value) {
+                kept.push((k, hash_key(("item", identity, *occurrence))));
+            }
+            *occurrence = occurrence.saturating_add(1);
         }
         shown.push(kept);
     }
     let any = shown.iter().any(|k| !k.is_empty());
     let mut rows = Vec::new();
     let before = reach.len();
-    let mut item_occurrences = Map::default();
     let mut heading_occurrences = Map::default();
     for ((section, s), kept) in sections.iter().enumerate().zip(&shown) {
         match s {
@@ -433,12 +511,10 @@ fn flatten_into(
                     index
                 });
                 let last_k = kept.len().saturating_sub(1);
-                for (k, &item) in kept.iter().enumerate() {
+                for (k, &(item, key)) in kept.iter().enumerate() {
                     if reach.len().is_multiple_of(4096) && cancelled() {
                         return None;
                     }
-                    let value = s.items().get(item)?.value.as_str();
-                    let key = occurrence_key("item", value, &mut item_occurrences);
                     let at = u64::try_from(rows.len()).unwrap_or(u64::MAX);
                     reach.push(Reach {
                         key,
@@ -460,7 +536,17 @@ fn flatten_into(
             }
         }
     }
-    Some(rows)
+    let ambiguous = ambiguous.map(|identity| {
+        let key = match identity {
+            ItemIdentity::Key(key) => format!("repeated author key {key}. Give each option a distinct key."),
+            ItemIdentity::Value(value) => format!("unkeyed value {value:?}. Give equal-valued options distinct keys."),
+        };
+        AmbiguousIdentity {
+            key,
+            count: u32::try_from(occurrences.get(&identity).copied().unwrap_or_default()).unwrap_or(u32::MAX),
+        }
+    });
+    Some((rows, ambiguous))
 }
 
 /// Each row's place among the item rows, from 1, and how many there are
@@ -479,21 +565,18 @@ pub fn options_of(rows: &[Row]) -> Vec<Option<(usize, usize)>> {
         .collect()
 }
 
-/// Equal values match the same search, so filtering preserves their occurrence numbers.
+/// Equal declarations match the same search, so filtering preserves their occurrence numbers.
 fn occurrence_key<'a>(kind: &str, value: &'a str, occurrences: &mut Map<&'a str, usize>) -> ElementKey {
     let occurrence = occurrences.entry(value).or_default();
-    let mut hasher = DefaultHasher::new();
-    (kind, value, *occurrence).hash(&mut hasher);
+    let key = hash_key((kind, value, *occurrence));
     *occurrence = occurrence.saturating_add(1);
-    hasher.finish()
+    key
 }
 
-fn row_key(r: &Row) -> ElementKey {
-    match *r {
-        Row::Heading { key, .. } | Row::Item { key, .. } => key,
-        Row::Separator { section } => key_of(&format!("s{section}")),
-        Row::Empty { section } => key_of(&format!("e{section}")),
-    }
+fn hash_key(value: impl Hash) -> ElementKey {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// One list of a command, as its keys reach it: its rows under the search,
@@ -734,6 +817,7 @@ impl Command {
         row_height: f32,
         on_select: Option<Callback<CommandItem>>,
     ) -> CommandList {
+        let site = Location::caller();
         let state = ListState::new(row_height);
         let sections = Computed::new(move || {
             let (s, f) = sections();
@@ -781,12 +865,16 @@ impl Command {
         // The list's rows follow the data: other rows have other heights,
         // and the list starts at its top again.
         let first = flat.get_untracked();
+        first.0.report_ambiguity(site);
         state.splice(0, 0, u64::try_from(first.0.rows.len()).unwrap_or(u64::MAX));
         state.scroll_to_row(0);
         {
             watch(
                 move || flat.get(),
                 move |new, old| {
+                    if !Arc::ptr_eq(&new.0.sections, &old.0.sections) || !Arc::ptr_eq(&new.0.footer, &old.0.footer) {
+                        new.0.report_ambiguity(site);
+                    }
                     if new.0.rows != old.0.rows {
                         let old_len = u64::try_from(old.0.rows.len()).unwrap_or(u64::MAX);
                         state.splice(
@@ -849,13 +937,15 @@ impl Command {
     /// it and a click picks it. A disabled one does neither. Virtual rows
     /// receive their group and set position from the window. Footer rows use
     /// `group` as their description and `set` as their position and size.
+    /// The item snapshot drives selection. Its computed disabled state
+    /// controls semantics and is read again at each pointer event.
     #[must_use]
     pub fn option(
         self,
         d: Div,
         list: &CommandList,
-        item: &CommandItem,
-        group: Option<&str>,
+        (item, disabled): (&CommandItem, Computed<bool>),
+        group: Option<Computed<String>>,
         key: (bool, ElementKey),
         set: impl Fn() -> Option<(usize, usize)> + Clone + 'static,
     ) -> Div {
@@ -863,11 +953,12 @@ impl Command {
         let selected = item.clone();
         let d = d
             .role(gui::Role::ListBoxOption)
+            .disabled(move || disabled.get())
             .aria_selected(move || holds(&selected))
             .node_ref(list.nodes.hold(&key, NodeRef::new));
         let d = if key.0 {
             let d = match group {
-                Some(g) if !g.is_empty() => d.aria_description(g),
+                Some(g) => d.aria_description(move || g.get()),
                 _ => d,
             };
             let position = set.clone();
@@ -876,13 +967,11 @@ impl Command {
         } else {
             d
         };
-        if item.disabled {
-            return d.disabled(true);
-        }
-        let (list, picked, hovered) = (list.clone(), item.clone(), item.value.clone());
+        let (list, mut picked, hovered) = (list.clone(), item.clone(), item.value.clone());
+        picked.disabled = false;
         let flat = list.flat;
         d.on_hover(move |inside| {
-            if inside {
+            if inside && !disabled.get_untracked() {
                 let rows = flat.get_untracked();
                 // Found by its place, never by a walk of a million rows.
                 let at = rows
@@ -894,7 +983,11 @@ impl Command {
                 }
             }
         })
-        .on_click(move |_| self.pick(&list, &picked))
+        .on_click(move |_| {
+            if !disabled.get_untracked() {
+                self.pick(&list, &picked);
+            }
+        })
     }
 
     /// `d` as the search field: a combobox to assistive technology,

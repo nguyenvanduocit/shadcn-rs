@@ -380,6 +380,9 @@ pub struct ComboboxItems {
 }
 
 /// Draw one visible option with its selection indicator.
+/// Use [`CommandItem::key`] to give duplicate values distinct identities that
+/// follow their declarations across groups. The callback gets a snapshot when
+/// the body mounts. The supplied row tracks availability.
 pub fn combobox_items<M>(
     sections: impl IntoValue<Sections, M>,
     row: impl Fn(&CommandItem, Div, Element) -> Div + 'static,

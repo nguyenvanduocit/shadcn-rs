@@ -3157,6 +3157,7 @@ impl primitives::command::CommandItem
 impl primitives::command::CommandSection
 impl primitives::command::Flat
 impl primitives::command::FlatRows
+impl primitives::command::Row
 impl primitives::context_menu::ContextMenu
 impl primitives::date::CalendarDate
 impl primitives::date::CalendarDate
@@ -3828,6 +3829,7 @@ pub const fn primitives::combobox::ComboboxConfig::open_on_focus(self, bool) -> 
 pub const fn primitives::combobox::ComboboxConfig::reset_on_close(self, bool) -> Self
 pub const fn primitives::combobox::ComboboxConfig::reset_on_select(self, bool) -> Self
 pub const fn primitives::command::CommandItem::disabled(self, bool) -> Self
+pub const fn primitives::command::CommandItem::key(self, gui::element::ElementKey) -> Self
 pub const fn primitives::command::CommandItem::null(self, bool) -> Self
 pub const fn primitives::date::system::SystemDate::day(self) -> u8
 pub const fn primitives::date::system::SystemDate::day(self) -> u8
@@ -4710,7 +4712,7 @@ pub fn primitives::command::Command::list_ref(self) -> gui::access::NodeRef
 pub fn primitives::command::Command::list_setup(self, impl core::ops::function::Fn() -> (alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>) + 'static, f32, core::option::Option<gui::component::Callback<primitives::command::CommandItem>>) -> primitives::command::CommandList
 pub fn primitives::command::Command::listbox() -> primitives::listbox::ListCore<alloc::string::String>
 pub fn primitives::command::Command::new(gui::edit::TextField, impl core::ops::function::Fn() -> alloc::string::String + 'static, primitives::listbox::ListCore<alloc::string::String>, impl core::ops::function::Fn(&primitives::command::CommandItem) -> bool + 'static, impl core::convert::Into<gui::component::Callback<primitives::command::CommandItem>>) -> Self
-pub fn primitives::command::Command::option(self, gui::element::Div, &primitives::command::CommandList, &primitives::command::CommandItem, core::option::Option<&str>, (bool, gui::element::ElementKey), impl core::ops::function::Fn() -> core::option::Option<(usize, usize)> + core::clone::Clone + 'static) -> gui::element::Div
+pub fn primitives::command::Command::option(self, gui::element::Div, &primitives::command::CommandList, (&primitives::command::CommandItem, gui::reactive::computed::Computed<bool>), core::option::Option<gui::reactive::computed::Computed<alloc::string::String>>, (bool, gui::element::ElementKey), impl core::ops::function::Fn() -> core::option::Option<(usize, usize)> + core::clone::Clone + 'static) -> gui::element::Div
 pub fn primitives::command::Command::pick(self, &primitives::command::CommandList, &primitives::command::CommandItem)
 pub fn primitives::command::Command::query(self) -> alloc::string::String
 pub fn primitives::command::CommandItem::assert_fields_are_eq(&self)
@@ -4744,6 +4746,7 @@ pub fn primitives::command::FlatRows::focus(&self, usize) -> core::option::Optio
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
 pub fn primitives::command::FlatRows::focusable(&self, usize) -> bool
+pub fn primitives::command::FlatRows::footer_sections(&self) -> &[primitives::command::CommandSection]
 pub fn primitives::command::FlatRows::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::heading_of_row(&self, usize) -> core::option::Option<usize>
 pub fn primitives::command::FlatRows::is_empty(&self) -> bool
@@ -4778,6 +4781,8 @@ pub fn primitives::command::Row::assert_fields_are_eq(&self)
 pub fn primitives::command::Row::clone(&self) -> primitives::command::Row
 pub fn primitives::command::Row::eq(&self, &primitives::command::Row) -> bool
 pub fn primitives::command::Row::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn primitives::command::Row::key(&self) -> gui::element::ElementKey
+pub fn primitives::command::Row::section(&self) -> usize
 pub fn primitives::command::flatten(alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, alloc::sync::Arc<alloc::vec::Vec<primitives::command::CommandSection>>, &str) -> primitives::command::Flat
 pub fn primitives::command::options_of(&[primitives::command::Row]) -> alloc::vec::Vec<core::option::Option<(usize, usize)>>
 pub fn primitives::context::MissingRoot::assert_fields_are_eq(&self)
@@ -7017,6 +7022,7 @@ pub primitives::combobox::ComboboxConfig::open_on_focus: bool
 pub primitives::combobox::ComboboxConfig::reset_on_close: bool
 pub primitives::combobox::ComboboxConfig::reset_on_select: bool
 pub primitives::command::CommandItem::disabled: bool
+pub primitives::command::CommandItem::key: core::option::Option<gui::element::ElementKey>
 pub primitives::command::CommandItem::null: bool
 pub primitives::command::CommandItem::value: alloc::string::String
 pub primitives::command::CommandList::flat: gui::reactive::signal::Signal<primitives::command::Flat>

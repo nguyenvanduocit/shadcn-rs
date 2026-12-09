@@ -25,6 +25,12 @@ use children::Children;
 
 #[cfg(debug_assertions)]
 pub(crate) use control::report_duplicate;
+
+/// Reports an ambiguous key through the current engine's frame report and
+/// devtools. Call on the UI thread once for a new ambiguity.
+pub fn report_ambiguous_key(node: &'static str, site: &'static std::panic::Location<'static>, key: String, count: u32) {
+    control::report_duplicate(DuplicateKey { node, site, key, count });
+}
 pub use control::{
     DuplicateKey, Dynamic, Each, Row, Show, StructureStats, dynamic_view, each, show, structure_stats,
     take_duplicate_keys,

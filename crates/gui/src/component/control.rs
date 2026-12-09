@@ -2144,7 +2144,7 @@ pub(super) fn referee(root: Id) -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DuplicateKey {
-    /// `each`, `show` or `dynamic_view`.
+    /// The source of the report, such as `each` or a command list.
     pub node: &'static str,
     /// Where the node was made.
     pub site: &'static Location<'static>,
