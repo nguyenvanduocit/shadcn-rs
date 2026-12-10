@@ -995,20 +995,28 @@ fn claiming(f: impl FnOnce()) -> bool {
 /// A node's hover handler, told whether the pointer is over it.
 type HoverHandler = std::rc::Rc<dyn Fn(crate::events::HoverEvent)>;
 
-/// How far, in node `i`'s own space, one window pixel at `p` reaches: the
-/// longest and the shortest extent of a window circle's preimage per unit
-/// of its radius (the singular values of the inverse of the scales, flips
-/// and turns above it; both 1 for none). `None` under a scale of 0.
-fn reach_factors(shown: &Shown, i: usize, p: (f32, f32)) -> Option<(f32, f32)> {
+/// A pointer's reach of `radius` window pixels at `p`, for node `i`'s own
+/// space: the window's offset as the linear map of the node's offset (the
+/// inverse of the scales, flips and turns above it, read off one window
+/// pixel along each axis), and the longest extent of the radius's preimage
+/// (the larger singular value of that inverse) bounding the walk. `None`
+/// under a scale of 0.
+fn plot_reach(shown: &Shown, i: usize, p: (f32, f32), radius: f32) -> Option<crate::chunk::plot::Reach> {
     let o = shown.local(i, p)?;
     let x = shown.local(i, (p.0 + 1.0, p.1))?;
     let y = shown.local(i, (p.0, p.1 + 1.0))?;
+    // Columns of the local-per-window map.
     let (a, b) = ((x.0 - o.0, x.1 - o.1), (y.0 - o.0, y.1 - o.1));
-    let t = a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1;
     let det = a.0 * b.1 - a.1 * b.0;
+    let t = a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1;
     let gap = (t * t - 4.0 * det * det).max(0.0).sqrt();
-    let (hi, lo) = (((t + gap) / 2.0).sqrt(), ((t - gap) / 2.0).max(0.0).sqrt());
-    (hi.is_finite() && lo.is_finite()).then_some((hi, lo))
+    let widest = ((t + gap) / 2.0).sqrt();
+    let map = [b.1 / det, -b.0 / det, -a.1 / det, a.0 / det];
+    (widest.is_finite() && map.iter().all(|v| v.is_finite())).then_some(crate::chunk::plot::Reach {
+        window: radius,
+        local: radius * widest,
+        map,
+    })
 }
 
 struct HoveredDrawing {
@@ -1019,8 +1027,8 @@ struct HoveredDrawing {
     local: Option<crate::chunk::plot::Hover>,
     event: crate::events::DrawingHoverEvent,
     result: Option<crate::chunk::plot::Hover>,
-    /// The local reach it was judged with (bits of the two semi-axes).
-    reach: (u32, u32),
+    /// The bits of the reach it was judged with.
+    reach: [u32; 6],
     handler: HoverHandler,
 }
 
@@ -2151,19 +2159,17 @@ impl InputState {
         let at = (at.0 + entry.origin.0, at.1 + entry.origin.1);
         // The reach is window pixels, as the pointer is: its preimage in the
         // plot's space is an ellipse (a circle under a uniform scale or turn,
-        // squashed under a non-uniform one). `reach` is the ellipse's two
-        // semi-axes as factors of the reach.
+        // squashed under a non-uniform one). The plot walks the dots within
+        // its widest extent and keeps the nearest by window distance.
         let (plot, radius) = crate::chunk::plot::PlotPicture::interactive(picture)?;
-        let (outer, inner) = reach_factors(&shown, i, pointer)?;
-        let (outer, inner) = (radius * outer, radius * inner);
-        let reach = (outer.to_bits(), inner.to_bits());
+        let reach = plot_reach(&shown, i, pointer, radius)?;
         #[cfg(test)]
         let mut queries = self.drawing_hover.as_ref().map_or(0, |d| d.queries);
         let local = if let Some(last) = &self.drawing_hover
             && last.node.id == node.id
             && last.owner == owner
             && last.event.picture.same_picture(picture)
-            && last.reach == reach
+            && last.reach == reach.key()
             && (last.event.at, last.event.area, last.event.scale) == (at, area, scale)
         {
             last.local
@@ -2172,20 +2178,7 @@ impl InputState {
             {
                 queries = queries.saturating_add(1);
             }
-            // The widest local reach finds the nearest candidate; a dot of
-            // it beyond the window reach falls back to the narrowest, whose
-            // dots all lie within it (marks without a reach return the same).
-            let to_window = |h: &crate::chunk::plot::Hover| {
-                shown.local_to_screen(i, (h.at.0 - entry.origin.0, h.at.1 - entry.origin.1))
-            };
-            let far = |h: &crate::chunk::plot::Hover| {
-                to_window(h)
-                    .is_none_or(|w| f64::from(w.0 - pointer.0).hypot(f64::from(w.1 - pointer.1)) > f64::from(radius))
-            };
-            match plot.hit(at.0, at.1, area, scale, outer) {
-                Some(h) if far(&h) && inner < outer => plot.hit(at.0, at.1, area, scale, inner),
-                found => found,
-            }
+            plot.hit(at.0, at.1, area, scale, reach)
         };
         let result = local.and_then(|mut h| {
             h.at = shown.local_to_screen(i, (h.at.0 - entry.origin.0, h.at.1 - entry.origin.1))?;
@@ -2196,7 +2189,7 @@ impl InputState {
             owner,
             local,
             result,
-            reach,
+            reach: reach.key(),
             handler: handler.clone(),
             #[cfg(test)]
             queries,
@@ -4778,12 +4771,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 945, red: `PlotPicture::hit` returns only the local-nearest dot (chunk/plot.rs)"]
     fn a_dot_inside_the_window_reach_is_not_hidden_by_a_nearer_one_outside() {
         // Scale (2, 0.5), pointer 2 px right of the first dot's x: the dot at
         // x 54 is 15 local and 30 window px away (outside 24); the dot at
         // (50, -0.4) is 40 local and 20 window px away (inside).
-        let dots = [(54, 0.0), (50, -0.4)];
+        let dots = [(50, -0.4), (54, 0.0)];
         assert!(dots_hovered_under(2.0, 0.5, (2.0, 0.0), &dots));
     }
 
@@ -4805,6 +4797,39 @@ mod tests {
         assert_eq!(count(&scene), Some(1));
         assert_eq!(scene.frame("steady plot")?.paint.recorded, 0);
         assert_eq!(count(&scene), Some(1));
+        Ok(())
+    }
+
+    /// Review N2 (class 5): the judged reach is keyed by its bits, so a NaN
+    /// hover radius, which never equals itself, still reuses the judgement
+    /// when the pointer comes back to the same place.
+    #[test]
+    fn a_nan_hover_radius_reuses_the_judgement_of_a_steady_pointer() -> Result<(), crate::ScenarioError> {
+        use crate::chunk::plot::{line, plot, series};
+        let s = series();
+        s.push(1, 1.);
+        let mut scene = crate::Scenario::measuring(
+            move || {
+                plot()
+                    .mark(line(s))
+                    .hover_radius(f32::NAN)
+                    .on_hover(|_| {})
+                    .build()
+                    .size(100.)
+                    .into_element()
+            },
+            100,
+            100,
+            1.,
+        )?;
+        scene.settle()?;
+        scene.hover(60., 55.);
+        scene.settle()?;
+        let count = |scene: &crate::Scenario| scene.pipeline().input_state().drawing_hover.as_ref().map(|d| d.queries);
+        assert_eq!(count(&scene), Some(1));
+        scene.hover(60., 55.);
+        scene.settle()?;
+        assert_eq!(count(&scene), Some(1), "the same pointer, the same reach bits");
         Ok(())
     }
 

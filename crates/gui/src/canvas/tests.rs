@@ -1774,3 +1774,103 @@ fn a_curve_turning_right_back_is_painted_and_hit_past_its_tip() {
         "painted past the tip at every zoom: holes at {holes:?}"
     );
 }
+
+/// How an ancestor of a 200 px canvas shows it (issue 931).
+#[derive(Clone, Copy)]
+enum Above {
+    /// Scaled by 0.5 about its top left.
+    Half,
+    /// Turned a quarter clockwise about its centre.
+    Quarter,
+}
+
+/// A 200 px `canvas_editor` under `above`, its camera at the world's
+/// origin (the canvas's centre) at zoom 1, one movable 40 unit square
+/// around that origin.
+fn editor_under(
+    above: Above,
+) -> (
+    crate::Scenario,
+    super::World,
+    super::ObjectId,
+    crate::reactive::Signal<Camera>,
+) {
+    use crate::element::{IntoElement, div};
+    use crate::prelude::*;
+    let w = world();
+    let card = w.add(WorldPath::rect(-20.0, -20.0, 40.0, 40.0), black());
+    let camera = crate::reactive::Signal::new(Camera::default());
+    let mut sc = crate::Scenario::measuring(
+        move || {
+            let d = div().size(200.0);
+            let d = match above {
+                Above::Half => d.origin(crate::Origin::At([crate::Calc::px(0.0); 2])).scale(0.5),
+                Above::Quarter => d.origin(crate::Origin::At([crate::Calc::px(100.0); 2])).rotate(90.0),
+            };
+            d.child(super::canvas_editor(w, camera, move |id| id == card).size(200.0))
+                .into_element()
+        },
+        400,
+        400,
+        1.0,
+    )
+    .expect("mounts");
+    sc.settle().expect("settles");
+    (sc, w, card, camera)
+}
+
+/// Issue 931: a press on a canvas under a scaled ancestor lifts the object
+/// drawn under it, and a drag moves it by what the pointer moved in the
+/// canvas's own pixels (window pixels halved back), as the window shows it.
+#[test]
+fn a_drag_on_a_canvas_under_a_scaled_ancestor_moves_what_it_pressed() {
+    let (mut sc, w, card, camera) = editor_under(Above::Half);
+    // The square's centre, world (0, 0), is the canvas's local (100, 100),
+    // shown at window (50, 50); 10 window px right is 20 of its own.
+    sc.drag((50.0, 50.0), (60.0, 50.0));
+    sc.settle().expect("settles");
+    assert_eq!(
+        camera.get_untracked().center,
+        (0.0, 0.0),
+        "the press lifted, not panned"
+    );
+    assert_eq!(w.hit((30.0, 0.0), 0.0), Some(card), "moved 20 to the right");
+    assert_eq!(w.hit((-15.0, 0.0), 0.0), None, "its old left edge is left behind");
+}
+
+/// Issue 931: under an ancestor turned a quarter, a drag down the window is
+/// a drag along the canvas's own x.
+#[test]
+fn a_drag_on_a_canvas_under_a_turned_ancestor_moves_along_its_own_axes() {
+    let (mut sc, w, card, camera) = editor_under(Above::Quarter);
+    // Local (100, 100) is the centre the turn is about; local (120, 100)
+    // shows 20 px below it.
+    sc.drag((100.0, 100.0), (100.0, 120.0));
+    sc.settle().expect("settles");
+    assert_eq!(
+        camera.get_untracked().center,
+        (0.0, 0.0),
+        "the press lifted, not panned"
+    );
+    assert_eq!(w.hit((30.0, -10.0), 0.0), Some(card), "moved 20 along its own x");
+    assert_eq!(w.hit((-10.0, 30.0), 0.0), None, "not along the window's y");
+}
+
+/// Issue 931: the wheel zooms about the world point the pointer is over
+/// where the window shows it, under a scaled ancestor.
+#[test]
+fn a_wheel_on_a_canvas_under_a_scaled_ancestor_zooms_about_the_pointer() {
+    let (mut sc, _w, _card, camera) = editor_under(Above::Half);
+    // Window (60, 50) is the canvas's local (120, 100): world (20, 0).
+    sc.hover(60.0, 50.0);
+    sc.settle().expect("settles");
+    assert!(sc.wheel(-240.0), "the canvas takes the wheel");
+    sc.settle().expect("settles");
+    let c = camera.get_untracked();
+    assert!((c.zoom - 2.0).abs() < 1e-9, "zoomed twice: {}", c.zoom);
+    let w = c.to_world((120.0, 100.0), (200.0, 200.0));
+    assert!(
+        (w.0 - 20.0).abs() < 1e-6 && w.1.abs() < 1e-6,
+        "kept under the pointer: {w:?}"
+    );
+}

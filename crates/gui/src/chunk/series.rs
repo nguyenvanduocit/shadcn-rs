@@ -588,8 +588,29 @@ impl SeriesSnapshot {
     /// at the points near the pointer, not at every point in its columns.
     #[must_use]
     pub fn nearest_within(&self, lo: u32, hi: u32, at: (i64, f64), k: (f64, f64), radius: f64) -> Option<u32> {
-        let reach_y = if k.1 > 0.0 { radius / k.1 } else { f64::INFINITY };
-        let (ylo, yhi) = (at.1 - reach_y, at.1 + reach_y);
+        let probe = Probe {
+            x: at.0,
+            dx: 0.0,
+            y: at.1,
+            k,
+            map: [1.0, 0.0, 0.0, 1.0],
+            reach: radius,
+            radius,
+        };
+        self.nearest_seen(lo, hi, &probe).map(|(i, _)| i)
+    }
+
+    /// The valid point of `lo..hi` nearest the pointer `p` by window length
+    /// ([`seen_length`] of its offset, which [`Probe::offset`] measures from
+    /// the exact pointer), within `probe.reach`; ties keep the earlier.
+    /// Returns it and that length, the one number that ranks and accepts it.
+    /// `probe.radius` bounds the walk in the plot's own pixels, so it must
+    /// cover the preimage of `probe.reach`; the pyramid skips as before.
+    #[must_use]
+    pub(crate) fn nearest_seen(&self, lo: u32, hi: u32, probe: &Probe) -> Option<(u32, f64)> {
+        let ky = probe.k.1.abs();
+        let reach_y = if ky > 0.0 { probe.radius / ky } else { f64::INFINITY };
+        let (ylo, yhi) = (probe.y - reach_y, probe.y + reach_y);
         let mut best: Option<(f64, u32)> = None;
         for (p, n, start) in self.pages() {
             let end = start.saturating_add(u32::try_from(n).unwrap_or(NONE));
@@ -628,11 +649,9 @@ impl SeriesSnapshot {
                     let (Some(x), Some(y)) = (d.x.get(j), d.y.get(j)) else {
                         continue;
                     };
-                    let dx = i128_to_f64(i128::from(*x).saturating_sub(i128::from(at.0))) * k.0;
-                    let dy = (f64::from(*y) - at.1) * k.1;
-                    let dist = dx.hypot(dy);
+                    let dist = seen_length(probe.map, probe.offset(*x, f64::from(*y)));
                     let i = start.saturating_add(u32::try_from(j).unwrap_or(NONE));
-                    if dist <= radius && best.is_none_or(|(bd, bi)| dist < bd || (dist <= bd && i < bi)) {
+                    if dist <= probe.reach && best.is_none_or(|(bd, bi)| dist < bd || (dist <= bd && i < bi)) {
                         best = Some((dist, i));
                     }
                     continue;
@@ -643,7 +662,7 @@ impl SeriesSnapshot {
                 }
             }
         }
-        best.map(|(_, i)| i)
+        best.map(|(d, i)| (i, d))
     }
 
     /// The columns of a view of `width` device pixels showing x from `x0`
@@ -662,6 +681,49 @@ impl SeriesSnapshot {
             after: (hi < self.len()).then_some(hi),
         }
     }
+}
+
+/// A pointer as a hover walk measures from it. Snapping picks where the
+/// walk starts (`x`), never what it measures: a point's offset is from the
+/// exact pointer, `x + dx` (issue 945, failure class 44).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probe {
+    /// The data x the walk starts from.
+    pub(crate) x: i64,
+    /// The exact pointer's offset from `x`, in x units.
+    pub(crate) dx: f64,
+    /// The exact pointer's data y.
+    pub(crate) y: f64,
+    /// The plot's own pixels per data unit of x and of y, signed as the
+    /// plot draws them: its y grows down, so a plot whose data y grows up
+    /// has a negative `k.1`.
+    pub(crate) k: (f64, f64),
+    /// The window offset of an offset in the plot's own pixels (y down in
+    /// both), as [`seen_length`] applies it.
+    pub(crate) map: [f64; 4],
+    /// The reach, in window pixels.
+    pub(crate) reach: f64,
+    /// The walk's radius in the plot's own pixels: it covers the preimage
+    /// of `reach` under `map`.
+    pub(crate) radius: f64,
+}
+
+impl Probe {
+    /// The offset, in the plot's own pixels (y down), of the point at data
+    /// `(x, y)` from the exact pointer.
+    pub(crate) fn offset(&self, x: i64, y: f64) -> (f64, f64) {
+        let ux = i128_to_f64(i128::from(x).saturating_sub(i128::from(self.x))) - self.dx;
+        (ux * self.k.0, (y - self.y) * self.k.1)
+    }
+}
+
+/// The window length of an offset `d` in a plot's own pixels seen through
+/// `map` (`(m0 dx + m1 dy, m2 dx + m3 dy)`, y down on both sides): the one
+/// judgement of a hover's distance, by the walk and by the plot alike.
+pub(crate) fn seen_length(map: [f64; 4], d: (f64, f64)) -> f64 {
+    map[0]
+        .mul_add(d.0, map[1] * d.1)
+        .hypot(map[2].mul_add(d.0, map[3] * d.1))
 }
 
 /// Whole device column and fractional phase of a view’s left edge. Split the
@@ -1101,6 +1163,93 @@ mod tests {
                 .map(|(_, i)| i);
             assert_eq!(s.nearest_within(lo, hi, at, k, 20.0), scan);
         }
+    }
+
+    /// Issue 945: seen through a seeded scale, flip and turn (in either
+    /// order), from a pointer between samples, the walk finds the point
+    /// nearest by window length within the window reach, as a plain scan of
+    /// every point judges it from where the window shows each point and the
+    /// pointer. The local-nearest answer ([`SeriesSnapshot::nearest_within`]
+    /// over the same walk) differs from the scan on some of these, so the
+    /// scan catches that variant. The end-to-end referee is
+    /// `chunk::plot::tests::a_plots_hover_is_the_plain_scans_in_window_pixels`.
+    #[test]
+    fn the_nearest_point_seen_through_a_map_is_the_scans() {
+        let mut rng = crate::testing::Rng::new(945);
+        let ys: Vec<f64> = (0..20_000).map(|_| f64::from(rng.unit()) * 1000.0).collect();
+        let s = series(&ys).snapshot();
+        // Data y grows up, the plot's own y down.
+        let (reach, k) = (20.0, (0.5, -0.3));
+        let mut local_differs = 0;
+        for _ in 0..200 {
+            let (x, dx, y) = (
+                i64::try_from(rng.below(20_000)).unwrap(),
+                f64::from(rng.unit()) - 0.5,
+                f64::from(rng.unit()) * 1000.0,
+            );
+            let (sx, sy) = (
+                f64::from(rng.unit()).mul_add(3.75, 0.25),
+                f64::from(rng.unit()).mul_add(3.75, 0.25),
+            );
+            let flip = if rng.below(2) == 0 { 1.0 } else { -1.0 };
+            let (sn, c) = (f64::from(rng.unit()) * std::f64::consts::TAU).sin_cos();
+            let mul = |a: [f64; 4], b: [f64; 4]| {
+                [
+                    a[0] * b[0] + a[1] * b[2],
+                    a[0] * b[1] + a[1] * b[3],
+                    a[2] * b[0] + a[3] * b[2],
+                    a[2] * b[1] + a[3] * b[3],
+                ]
+            };
+            let (turn, stretch) = ([c, -sn, sn, c], [sx * flip, 0.0, 0.0, sy]);
+            let m = if rng.below(2) == 0 {
+                mul(turn, stretch)
+            } else {
+                mul(stretch, turn)
+            };
+            let t = m.iter().map(|v| v * v).sum::<f64>();
+            let det = m[0] * m[3] - m[1] * m[2];
+            let least = ((t - (t * t - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+            let radius = reach / least;
+            let span = (radius / k.0).ceil() as i64 + 1;
+            let (lo, hi) = (s.lower_bound(x - span), s.lower_bound(x + span + 1));
+            // Where the window shows a point of the plot's own pixels.
+            let window = |(u, v): (f64, f64)| (m[0] * u + m[1] * v, m[2] * u + m[3] * v);
+            let pointer = window(((x as f64 + dx) * k.0, y * k.1));
+            let seen = |i: u32| {
+                let (px, py) = s.get(i)?;
+                let w = window((px as f64 * k.0, py as f32 as f64 * k.1));
+                Some((w.0 - pointer.0).hypot(w.1 - pointer.1))
+            };
+            let scan = (0..s.len())
+                .filter_map(|i| seen(i).filter(|d| *d <= reach).map(|d| (d, i)))
+                .fold(None::<(f64, u32)>, |b, (d, i)| match b {
+                    Some((bd, _)) if bd <= d => b,
+                    _ => Some((d, i)),
+                });
+            let probe = Probe {
+                x,
+                dx,
+                y,
+                k,
+                map: m,
+                reach,
+                radius,
+            };
+            let live = s.nearest_seen(lo, hi, &probe);
+            // Equal, or apart only by rounding at a tie or at the reach.
+            let agree = match (live, scan) {
+                (Some((i, _)), Some((d, j))) => i == j || seen(i).is_some_and(|di| (di - d).abs() < 1e-9),
+                (None, Some((d, _))) => (d - reach).abs() < 1e-9,
+                (Some((i, _)), None) => seen(i).is_some_and(|di| (di - reach).abs() < 1e-9),
+                (None, None) => true,
+            };
+            assert!(agree, "at {x}+{dx}, {y} through {m:?}: {live:?} against {scan:?}");
+            if s.nearest_within(lo, hi, (x, y), k, radius) != scan.map(|(_, i)| i) {
+                local_differs += 1;
+            }
+        }
+        assert!(local_differs > 0, "the seeds never tell window length from local");
     }
 
     #[test]

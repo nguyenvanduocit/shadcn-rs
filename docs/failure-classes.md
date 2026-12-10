@@ -234,3 +234,12 @@ Each class names the question to ask and where it bit us.
     *REPLAY-TIMELINE: frame 5 at 2265843249 entered the presentation timeline after (4, 2265843374), 125 ns
     back, and a 60 to 120 Hz change entered a frame 5 ms before one drawn for the old grid; `RenderThread::aim`
     now floors at the timeline's last `present_at`.*
+44. **A query point quantised to the data grid before a distance test.** When a query snaps the pointer to a
+    sample, a cell or a row to find where to start, does it still measure every distance from the exact
+    pointer, with the same orientation as the drawing (y down when data y grows up)? Does it accept and rank by
+    that one number? Hover between two samples of a sparse plot, with no scale, and under a stretch and a turn
+    in both orders. A dot just outside the reach must not be hovered, and one just inside must be.
+    *PLOT-HOVER-SCALE r1 (I1, C2, C1): the pointer x was rounded to a whole data x, so a plot with 40 px per
+    unit saw a dot 21 px away as 40 and missed it, and one 18 px away as 0 and took it. The walk also measured
+    data y up against a screen y down, so a 45 degree turn inside a 2x stretch read 14.14 px as 28.28.
+    `series::Probe` keeps the exact offset and `seen_length` is the one judgement.*

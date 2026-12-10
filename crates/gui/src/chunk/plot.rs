@@ -878,9 +878,31 @@ impl Plot {
     }
 }
 
+/// How far a pointer reaches a dot: `window` pixels as the window shows
+/// them, through scales, flips and turns above the plot. `map` takes a
+/// pixel offset in the plot's own space to the window's, and `local` bounds
+/// the preimage of `window` in the plot's own pixels (the walk's radius).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reach {
+    pub(crate) window: f32,
+    pub(crate) local: f32,
+    pub(crate) map: [f32; 4],
+}
+
+impl Reach {
+    /// Its bits, which a cache compares: a NaN equals itself here.
+    pub(crate) fn key(&self) -> [u32; 6] {
+        let [a, b, c, d] = self.map.map(f32::to_bits);
+        [self.window.to_bits(), self.local.to_bits(), a, b, c, d]
+    }
+}
+
 impl PlotPicture {
     /// The point under window pixel `(px, py)` of a plot in `b`.
-    pub(crate) fn hit(&self, px: f32, py: f32, b: Bounds, scale: f32, radius: f32) -> Option<Hover> {
+    pub(crate) fn hit(&self, px: f32, py: f32, b: Bounds, scale: f32, reach: Reach) -> Option<Hover> {
+        let radius = reach.local;
+        let seen = reach.map.map(f64::from);
+        let window = f64::from(reach.window);
         if !b.contains(px, py) {
             return None;
         }
@@ -888,12 +910,20 @@ impl PlotPicture {
         let span = i128::from(v.x1).saturating_sub(i128::from(v.x0)).max(1);
         let kx = f64::from(b.width.max(1e-3)) / super::kinds::i128_f64(span);
         let ky = f64::from(b.height.max(1e-3)) / (v.y1 - v.y0).abs().max(f64::MIN_POSITIVE);
-        let to_x = |px: f32| -> i64 {
-            let d = (f64::from(px - b.x) / kx).round();
-            v.x0.saturating_add(f64_to_i64(d))
+        // The pointer stays exact: the sample nearest it is where a walk
+        // starts, and `dx` the pointer's offset from there (class 44).
+        let ux = f64::from(px - b.x) / kx;
+        let x = v.x0.saturating_add(f64_to_i64(ux.round()));
+        let probe = super::series::Probe {
+            x,
+            dx: ux - super::kinds::i128_f64(i128::from(x).saturating_sub(i128::from(v.x0))),
+            y: v.y1 - f64::from(py - b.y) / ky,
+            // The plot draws data y down from `y1`.
+            k: (kx, -ky),
+            map: seen,
+            reach: window,
+            radius: f64::from(radius),
         };
-        let x = to_x(px);
-        let y = v.y1 - f64::from(py - b.y) / ky;
         let screen = |xi: i64, yi: f64| {
             let dx = super::kinds::i128_f64(i128::from(xi).saturating_sub(i128::from(v.x0)));
             (
@@ -935,18 +965,26 @@ impl PlotPicture {
                 }
                 continue;
             }
+            // A dot within the reach, judged by its window length from the
+            // exact pointer (the walk accepts and ranks by that one number);
+            // a line's sample nearest in x, ranked by the same length.
             let found = if *kind == KindId::of::<Scatter>() {
-                let reach = f64_to_i64((r / kx).ceil()).max(0);
-                let lo = snap.lower_bound(x.saturating_sub(reach));
-                let hi = snap.lower_bound(x.saturating_add(reach).saturating_add(1));
-                snap.nearest_within(lo, hi, (x, y), (kx, ky), r)
+                let (back, ahead) = (
+                    f64_to_i64((probe.dx - r / kx).floor()),
+                    f64_to_i64((probe.dx + r / kx).ceil()),
+                );
+                let lo = snap.lower_bound(x.saturating_add(back));
+                let hi = snap.lower_bound(x.saturating_add(ahead).saturating_add(1));
+                snap.nearest_seen(lo, hi, &probe)
             } else {
-                snap.nearest(x)
+                snap.nearest(x).and_then(|i| {
+                    let (xi, yi) = snap.get(i)?;
+                    Some((i, super::series::seen_length(seen, probe.offset(xi, yi))))
+                })
             };
-            let Some(i) = found else { continue };
+            let Some((i, d)) = found else { continue };
             let Some((xi, yi)) = snap.get(i) else { continue };
             let at = screen(xi, yi);
-            let d = f64::from(at.0 - px).hypot(f64::from(at.1 - py));
             if best.as_ref().is_none_or(|(bd, _)| d < *bd) {
                 best = Some((
                     d,
@@ -1163,7 +1201,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "issue 920, red: the reach is mapped in `interact::plot_hover`, held by POINTER-SCOPE"]
     fn a_dots_hover_reach_under_a_scaled_ancestor() {
         // Unscaled: 18 px is within the 24 px reach, 30 px is not.
         assert!(hovered_under(1.0, 18.0) && !hovered_under(1.0, 30.0));
@@ -1171,5 +1208,297 @@ mod tests {
         assert!(hovered_under(0.5, 18.0), "under scale 0.5, 18 screen px from the dot");
         // Doubled: 30 window px is 15 of the plot's own.
         assert!(!hovered_under(2.0, 30.0), "under scale 2, 30 screen px from the dot");
+    }
+
+    /// Whether one dot at `dot` of a 200 px plot (x `0..span`, y `0..200`)
+    /// is hovered at window `pointer` with a reach of `radius`, the plot
+    /// turned by `turn` degrees about its centre inside an ancestor that
+    /// stretches x by 2 about the top left.
+    fn turned_in_a_stretch(turn: f32, span: i64, dot: (i64, f64), pointer: (f32, f32), radius: f32) -> bool {
+        use crate::app::Scenario;
+        use crate::element::{IntoElement, div};
+        use crate::prelude::*;
+        use crate::reactive::Signal;
+        let data = super::series();
+        data.push(dot.0, dot.1);
+        let hit = Signal::new(false);
+        let mut sc = Scenario::measuring(
+            move || {
+                div()
+                    .size(200.0)
+                    .origin(crate::Origin::At([crate::Calc::px(0.0); 2]))
+                    .scale_x(2.0)
+                    .child(
+                        div()
+                            .size(200.0)
+                            .origin(crate::Origin::At([crate::Calc::px(100.0); 2]))
+                            .rotate(turn)
+                            .child(
+                                super::plot()
+                                    .x(0, span)
+                                    .y(0.0, 200.0)
+                                    .mark(super::scatter(data).radius(2.0))
+                                    .hover_radius(radius)
+                                    .on_hover(move |h| hit.set(h.is_some()))
+                                    .build()
+                                    .size(200.0),
+                            ),
+                    )
+                    .into_element()
+            },
+            500,
+            300,
+            1.0,
+        )
+        .expect("mounts");
+        sc.settle().expect("settles");
+        sc.hover(pointer.0, pointer.1);
+        sc.settle().expect("settles");
+        hit.get_untracked()
+    }
+
+    /// Whether one dot at x `dot_x`, y 0 of a 400 by 200 plot (x `0..span`,
+    /// y `-1..1`) is hovered with a reach of 24 window px, the plot scaled
+    /// by `(sx, sy)` about its top left and the pointer `off` window px
+    /// from the dot.
+    fn stretched(span: i64, dot_x: i64, (sx, sy): (f32, f32), off: (f32, f32)) -> bool {
+        use crate::app::Scenario;
+        use crate::element::{IntoElement, div};
+        use crate::prelude::*;
+        use crate::reactive::Signal;
+        let dots = super::series();
+        dots.append(&[dot_x], &[0.0]);
+        let hit = Signal::new(false);
+        let mut sc = Scenario::measuring(
+            move || {
+                div()
+                    .size(400.0)
+                    .origin(crate::Origin::At([crate::Calc::px(0.0); 2]))
+                    .scale_x(sx)
+                    .scale_y(sy)
+                    .child(
+                        super::plot()
+                            .x(0, span)
+                            .y(-1.0, 1.0)
+                            .mark(super::scatter(dots).radius(2.0))
+                            .hover_radius(24.0)
+                            .on_hover(move |h| hit.set(h.is_some()))
+                            .build()
+                            .width(400.0)
+                            .height(200.0),
+                    )
+                    .into_element()
+            },
+            900,
+            500,
+            1.0,
+        )
+        .expect("mounts");
+        sc.settle().expect("settles");
+        let local_x = 400.0 * crate::convert::f64_to_f32(super::super::kinds::i128_f64(i128::from(dot_x)))
+            / crate::convert::f64_to_f32(super::super::kinds::i128_f64(i128::from(span)));
+        sc.hover(local_x * sx + off.0, 100.0 * sy + off.1);
+        sc.settle().expect("settles");
+        hit.get_untracked()
+    }
+
+    /// Review C1 (class 26): a 45 degree turn inside a 2x stretch puts the
+    /// dot 14.14 window px under the pointer; the walk must measure the
+    /// dot's offset with the screen y it is drawn at (y grows down), not
+    /// the data y (which grows up), or the stretch reads 28.28 px.
+    #[test]
+    fn a_dot_turned_inside_a_stretch_is_measured_along_the_y_it_is_drawn_at() {
+        assert!(
+            turned_in_a_stretch(45.0, 200, (110, 90.0), (200.0, 114.14), 20.0),
+            "the pointer over the dot"
+        );
+        assert!(
+            turned_in_a_stretch(45.0, 200, (110, 90.0), (200.0, 100.0), 20.0),
+            "the dot 14.14 window px away, reach 20"
+        );
+    }
+
+    /// Review C2 (class 44): with 40 px per x unit, a pointer 18 px right
+    /// of a dot rounds to the dot's x; the distance is from the pointer as
+    /// it is, so 18 px is beyond a 12 px reach.
+    #[test]
+    fn a_pointer_between_samples_is_measured_where_it_is_not_at_the_nearest_sample() {
+        assert!(
+            turned_in_a_stretch(0.0, 10, (5, 100.0), (200.0, 100.0), 12.0),
+            "over the dot"
+        );
+        assert!(
+            !turned_in_a_stretch(0.0, 10, (5, 100.0), (218.0, 100.0), 12.0),
+            "18 window px away, reach 12"
+        );
+    }
+
+    /// The D3 referee (issue 945; classes 26, 44): seeded scatter plots,
+    /// sparse (a few x units across hundreds of pixels) and dense, seen
+    /// through a stretch, flip and turn composed in either order, hovered at
+    /// fractional pointers near a dot. `PlotPicture::hit` must be the plain
+    /// scan's answer: each dot placed where the plot draws it (from the view
+    /// alone), it and the pointer carried to the window by the matrix, and
+    /// the nearest within the reach in window pixels taken, ties to the
+    /// earlier. The scan shares no code with the hit path.
+    #[test]
+    fn a_plots_hover_is_the_plain_scans_in_window_pixels() {
+        use crate::geometry::Bounds;
+        use crate::testing::Rng;
+        let mut rng = Rng::new(0x945_0044);
+        let mut judged = 0_u32;
+        for case in 0..400 {
+            let sparse = case % 2 == 0;
+            let x0 = i64::try_from(rng.below(2000)).unwrap() - 1000;
+            let span = if sparse {
+                1 + rng.below(12)
+            } else {
+                200 + rng.below(20_000)
+            };
+            let x1 = x0 + i64::try_from(span).unwrap();
+            let (y0, y1) = (-f64::from(rng.unit()) * 50.0, f64::from(rng.unit()).mul_add(50.0, 1.0));
+            let data = super::series();
+            let mut x = x0;
+            while x <= x1 {
+                data.push(x, f64::from(rng.unit()).mul_add(y1 - y0, y0));
+                x += if sparse {
+                    1
+                } else {
+                    1 + i64::try_from(rng.below(3)).unwrap()
+                };
+            }
+            let b = Bounds {
+                x: rng.unit() * 40.0,
+                y: rng.unit() * 40.0,
+                width: rng.unit().mul_add(360.0, 40.0),
+                height: rng.unit().mul_add(260.0, 40.0),
+            };
+            // The window offset of an offset in the plot's own pixels.
+            let (sx, sy) = (
+                f64::from(rng.unit()).mul_add(3.5, 0.25),
+                f64::from(rng.unit()).mul_add(3.5, 0.25),
+            );
+            let (fx, fy) = (
+                if rng.chance(0.3) { -1.0 } else { 1.0 },
+                if rng.chance(0.3) { -1.0 } else { 1.0 },
+            );
+            let (sn, c) = (f64::from(rng.unit()) * std::f64::consts::TAU).sin_cos();
+            let mul = |a: [f64; 4], b: [f64; 4]| {
+                [
+                    a[0] * b[0] + a[1] * b[2],
+                    a[0] * b[1] + a[1] * b[3],
+                    a[2] * b[0] + a[3] * b[2],
+                    a[2] * b[1] + a[3] * b[3],
+                ]
+            };
+            let (turn, stretch) = ([c, -sn, sn, c], [sx * fx, 0.0, 0.0, sy * fy]);
+            let m = if rng.chance(0.5) {
+                mul(turn, stretch)
+            } else {
+                mul(stretch, turn)
+            };
+            let det = m[0] * m[3] - m[1] * m[2];
+            let inverse = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
+            let reach = rng.unit().mul_add(36.0, 4.0);
+            // The widest extent of the reach's preimage.
+            let t = inverse.iter().map(|v| v * v).sum::<f64>();
+            let widest = ((t + (t * t - 4.0 / (det * det)).max(0.0).sqrt()) / 2.0).sqrt();
+            let window = |(u, v): (f64, f64)| (m[0] * u + m[1] * v, m[2] * u + m[3] * v);
+            // Where the plot draws data (x, y), from its view alone.
+            let (w, h) = (f64::from(b.width), f64::from(b.height));
+            let drawn = |x: i64, y: f64| {
+                let i = super::super::kinds::i128_f64;
+                let u = i(i128::from(x - x0)) / i(i128::from(span));
+                (f64::from(b.x) + u * w, f64::from(b.y) + (y1 - y) / (y1 - y0) * h)
+            };
+            let snap = data.snapshot();
+            // A pointer within 1.5 reaches (window) of a dot, fractional.
+            let Some((ax, ay)) = snap.get(u32::try_from(rng.below(u64::from(snap.len()))).unwrap()) else {
+                continue;
+            };
+            let a = drawn(ax, ay);
+            let (ox, oy) = (
+                f64::from(rng.unit() * 2.0 - 1.0) * 1.5 * f64::from(reach),
+                f64::from(rng.unit() * 2.0 - 1.0) * 1.5 * f64::from(reach),
+            );
+            let back = (inverse[0] * ox + inverse[1] * oy, inverse[2] * ox + inverse[3] * oy);
+            let (px, py) = (
+                crate::convert::f64_to_f32(a.0 + back.0),
+                crate::convert::f64_to_f32(a.1 + back.1),
+            );
+            if !b.contains(px, py) {
+                continue;
+            }
+            let p = window((f64::from(px), f64::from(py)));
+            let dist = |i: u32| {
+                let (x, y) = snap.get(i)?;
+                let q = window(drawn(x, y));
+                Some((q.0 - p.0).hypot(q.1 - p.1))
+            };
+            let scan = (0..snap.len())
+                .filter_map(|i| dist(i).filter(|d| *d <= f64::from(reach)).map(|d| (d, i)))
+                .fold(None::<(f64, u32)>, |best, (d, i)| match best {
+                    Some((bd, _)) if bd <= d => best,
+                    _ => Some((d, i)),
+                });
+            let p_view = super::MarkView {
+                x0,
+                x1,
+                y0,
+                y1,
+                base: None,
+            };
+            let mark = super::scatter(data).radius(2.0);
+            let picture = super::PlotPicture {
+                view: p_view,
+                marks: mark.resolve(p_view).into_iter().collect(),
+                hover_radius: None,
+            };
+            let f = crate::convert::f64_to_f32;
+            let live = picture.hit(
+                px,
+                py,
+                b,
+                1.0,
+                super::Reach {
+                    window: reach,
+                    local: reach * f(widest),
+                    map: m.map(f),
+                },
+            );
+            // Equal, or apart only by rounding at a tie or at the reach.
+            let tol = 1e-3;
+            let r = f64::from(reach);
+            let ok = match (live.map(|h| h.index), scan) {
+                (Some(i), Some((d, j))) => i == j || dist(i).is_some_and(|di| (di - d).abs() < tol),
+                (None, Some((d, _))) => (d - r).abs() < tol,
+                (Some(i), None) => dist(i).is_some_and(|di| (di - r).abs() < tol),
+                (None, None) => true,
+            };
+            assert!(
+                ok,
+                "case {case}: x {x0}..{x1}, y {y0}..{y1}, in {b:?} through {m:?}, reach {reach}, \
+                 pointer ({px}, {py}): hit {:?} (at {:?}), scan {scan:?}",
+                live.map(|h| h.index),
+                live.and_then(|h| dist(h.index)),
+            );
+            judged += 1;
+        }
+        assert!(judged > 200, "only {judged} pointers landed in their plots");
+    }
+
+    /// Review I1 (class 44): the reach is judged from the exact pointer on
+    /// a stretched plot and on a sparse one with no scale at all.
+    #[test]
+    fn a_dots_reach_is_judged_from_the_exact_pointer_on_a_stretched_or_sparse_plot() {
+        // Stretched (2, 0.5), 8 window px per x unit.
+        assert!(stretched(100, 50, (2.0, 0.5), (21.0, 6.0)), "21.84 px is inside 24");
+        assert!(!stretched(100, 50, (2.0, 0.5), (26.0, 0.0)), "26 px is outside 24");
+        // Sparse, no scale: 40 px per x unit.
+        assert!(stretched(10, 5, (1.0, 1.0), (21.0, 0.0)), "21 px is inside 24");
+        // Controls.
+        assert!(stretched(100, 50, (2.0, 0.5), (15.0, 6.0)));
+        assert!(stretched(100, 50, (2.0, 0.5), (15.0, 0.0)));
+        assert!(!stretched(100, 50, (2.0, 0.5), (40.0, 0.0)));
     }
 }
