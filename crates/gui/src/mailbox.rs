@@ -3,7 +3,7 @@
 //! the window wakes for it. A handler may write signals, as a click does; a
 //! network thread that receives what a screen shows sends it here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -21,10 +21,8 @@ pub(crate) enum Rung {
     /// takes it, in order with the input, and delivers it
     /// ([`deliver_one`]).
     Sent,
-    /// Its last sender went: nothing more can come. Not input (no value
-    /// is taken, and a replay's own last sender says the same): the window
-    /// hands it to the UI unlogged, which lets the mailbox go once every
-    /// value sent was delivered ([`let_go`]; Codex K4g r3 h3 1).
+    /// Its last sender went. The UI takes this in order with the values
+    /// sent to it and may release the handler and its captures ([`let_go`]).
     Ended,
 }
 
@@ -53,6 +51,9 @@ struct Bell {
     taken: AtomicU64,
     /// Set as its last sender goes ([`LastSender`]), after every send.
     ended: AtomicBool,
+    ordered_end: bool,
+    /// In a window, the consumer observes sender retirement at the end notice.
+    end_taken: AtomicBool,
     /// Set as the mailbox is retired ([`retire`]: its scope ended, its
     /// window closed), whoever holds its receiver then (a delivery under
     /// way takes them all out): from then on a send is refused at once.
@@ -99,8 +100,24 @@ impl Bell {
     /// Whether its last sender went and every value sent was taken:
     /// nothing can come again.
     fn done(&self) -> bool {
-        self.ended.load(Ordering::Acquire) && self.taken.load(Ordering::Acquire) >= self.sent.load(Ordering::Acquire)
+        self.end_observed() && self.all_taken()
     }
+
+    fn end_observed(&self) -> bool {
+        if self.ordered_end {
+            self.end_taken.load(Ordering::Relaxed)
+        } else {
+            self.ended.load(Ordering::Acquire)
+        }
+    }
+
+    fn all_taken(&self) -> bool {
+        self.taken.load(Ordering::Acquire) >= self.sent.load(Ordering::Acquire)
+    }
+}
+
+pub(crate) fn order_sender_ends() {
+    ORDERED_ENDS.with(|ordered| ordered.set(true));
 }
 
 /// Sends values to a mailbox's handler on the UI thread; clone it for each
@@ -314,6 +331,8 @@ crate::engine::engine_local! {
     [Fresh] static MADE_IN: RefCell<std::collections::BTreeMap<u64, crate::engine::Stored<()>>> = const { RefCell::new(std::collections::BTreeMap::new()) };
     /// The running window's wake, for the mailboxes made after it started.
     [Fork] static WAKE: RefCell<Option<Wake>> = const { RefCell::new(None) };
+    /// Live windows and recorded replays consume the end notice in queue order.
+    [Fork] static ORDERED_ENDS: Cell<bool> = const { Cell::new(false) };
     /// The mailboxes open, by id: one closes as its scope ends. A fork
     /// closes none (it runs no cleanup) and what it opens goes with it.
     [Fork(log)] static OPEN: RefCell<crate::engine::ForkMap<u64, ()>> = RefCell::default();
@@ -479,6 +498,8 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
             sent: AtomicU64::new(0),
             taken: AtomicU64::new(0),
             ended: AtomicBool::new(false),
+            ordered_end: false,
+            end_taken: AtomicBool::new(false),
             closed,
             gone: AtomicBool::new(true),
         });
@@ -523,6 +544,8 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
         sent: AtomicU64::new(0),
         taken: AtomicU64::new(0),
         ended: AtomicBool::new(false),
+        ordered_end: ORDERED_ENDS.with(Cell::get),
+        end_taken: AtomicBool::new(false),
         closed,
         gone: AtomicBool::new(false),
     });
@@ -565,7 +588,7 @@ pub(crate) fn closed_by<T: Send + 'static>(handler: impl FnMut(T) + 'static, clo
                 Err(true) => {
                     return Drained {
                         got,
-                        ended: waiting.get() == 0,
+                        ended: waiting.get() == 0 && (!counted.ordered_end || counted.end_observed()),
                     };
                 }
                 Err(false) => break,
@@ -670,21 +693,32 @@ impl Delivery {
     }
 }
 
-/// The last sender of the mailbox at `at` went ([`Rung::Ended`]): let it
-/// go now if every value sent was delivered; else the delivery of its last
-/// value does. Runs no handler and takes no value, so it is not input and
-/// no log has it: a replay derives it from its own senders (Codex K4g r3
-/// h3 1). Whether a frame must follow: never.
+fn id_at(at: Address) -> Option<u64> {
+    BOXES.with(|b| {
+        let b = b.borrow();
+        b.of_address.get(&at).and_then(|p| b.by_place.get(p)).map(|p| p.id)
+    })
+}
+
+pub(crate) fn end_can_release(at: Address) -> bool {
+    id_at(at).is_some_and(|id| BELLS.with(|b| b.borrow().get(&id).is_some_and(|bell| bell.all_taken())))
+}
+
+/// The UI observed the final sender go away. Release the drain once every
+/// sent value was delivered, including values held for an owner's revival.
+/// Dropping the drain can run the app's destructors.
 pub(crate) fn let_go(at: Address) -> bool {
     if crate::engine::forking() {
         return false;
     }
-    let id = BOXES.with(|b| {
-        let b = b.borrow();
-        b.of_address.get(&at).and_then(|p| b.by_place.get(p)).map(|p| p.id)
-    });
+    let id = id_at(at);
     if let Some(id) = id
-        && BELLS.with(|b| b.borrow().get(&id).is_some_and(|bell| bell.done()))
+        && BELLS.with(|b| {
+            b.borrow().get(&id).is_some_and(|bell| {
+                bell.end_taken.store(true, Ordering::Relaxed);
+                bell.done()
+            })
+        })
     {
         release(id);
     }
