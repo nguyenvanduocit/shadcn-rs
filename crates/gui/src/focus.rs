@@ -1511,7 +1511,8 @@ impl Default for FocusScope {
 /// The frame node holding focus `id`: one not shown ([`Frame::shown`])
 /// holds none, as one not laid out holds none.
 pub(crate) fn node_of(frame: &Frame, id: FocusId) -> Option<usize> {
-    let frame_version = (frame.epoch(), frame.slot_changes.end());
+    // The pair `publish` keys the table by: a scroll-only commit keeps it.
+    let frame_version = (frame.epoch(), frame.focus_revision);
     let cached = window_focus(|window| {
         let focusables = &window?.focusables;
         (focusables.of == Some(frame_version)).then(|| focusables.targets.get(&id).copied())

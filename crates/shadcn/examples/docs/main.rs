@@ -629,7 +629,7 @@ fn main() {
                 Ok(parsed) => parsed,
                 Err(e) => {
                     eprintln!(
-                        "{e}\nusage: docs --bench [page…] [--budget=MS --frames=N --json=PATH --baseline=PATH] [--dark]"
+                        "{e}\nusage: docs --bench [page…] [--budget=MS --frames=N --json=PATH --baseline=PATH --phases] [--dark]"
                     );
                     std::process::exit(2);
                 }

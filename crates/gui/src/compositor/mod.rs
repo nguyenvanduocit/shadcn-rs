@@ -2734,9 +2734,17 @@ impl Headless {
         use crate::field::replay::{WatchPhase, phase};
         let previous = phase(WatchPhase::Engine);
         let c = &mut self.compositor;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("tick");
         c.tick(at);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("compose");
         c.compose(at);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("gpu");
         self.gpu.draw_and_wait(&c.shown, &c.changed, &mut c.glyphs);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("present");
         c.drew();
         if let Some(o) = &c.overlay {
             self.gpu.overlay(o, &mut c.glyphs);
@@ -2806,6 +2814,8 @@ impl Compose for Headless {
             return;
         }
         let at = commit.at;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("apply");
         crate::layout::publication_step(|| self.compositor.apply(&mut commit));
         self.spare = Some(commit);
         self.compositor.set_overlay(overlay);

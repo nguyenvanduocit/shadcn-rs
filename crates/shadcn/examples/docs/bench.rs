@@ -4,9 +4,12 @@
 //! Each page runs in a measuring scenario at the shots' size and scale:
 //! - **script**: every frame its script draws, cold caches included;
 //! - **steady**: [`ROUNDS`] rounds of [`Options::frames`] more frames of the
-//!   page at rest (before, between and after the walks below), what a
-//!   frame costs while something on it moves (every frame builds, lays out
-//!   and paints the whole page);
+//!   page at rest (before, between and after the walks below), each one a
+//!   display refresh after the last: what a frame costs when nothing on the
+//!   page changes. At rest it builds nothing, lays out 0 nodes, records 0
+//!   chunks and encodes 0 (the instructions it still retires are the passes
+//!   that ask whether anything changed, the compositor's apply and compose,
+//!   hover, the report and the profile record). `--phases` says where they go;
 //! - **walk**: the pointer rests on each pointer target in view (up to
 //!   [`TARGETS`]) while motion plays, then leaves and the page comes to rest.
 //!   The first walk warms what loads once (a fallback font a tooltip's text
@@ -177,6 +180,10 @@ pub struct Options {
     pub json: Option<PathBuf>,
     /// An earlier run's JSON to compare with.
     pub baseline: Option<PathBuf>,
+    /// Print where a steady frame's instructions go, by phase, for each
+    /// page: one more round of steady frames, each phase counting itself
+    /// ([`gui::testing::phase`]). Not part of the page's own numbers.
+    pub phases: bool,
 }
 
 impl Options {
@@ -188,10 +195,13 @@ impl Options {
             frames: 30,
             json: None,
             baseline: None,
+            phases: false,
         };
         let mut rest = Vec::new();
         for a in args {
-            if let Some(v) = a.strip_prefix("--budget=") {
+            if a == "--phases" {
+                options.phases = true;
+            } else if let Some(v) = a.strip_prefix("--budget=") {
                 let budget: f64 = v
                     .parse()
                     .map_err(|_| format!("--budget takes milliseconds, not {v:?}"))?;
@@ -608,6 +618,9 @@ fn page(p: &'static Page, options: &Options) -> Result<Bench, ScenarioError> {
     let after = s.footprint();
     rounds.push(steady_round(&mut s, options.frames, &mut counter, &mut per_frame)?);
     debug_assert_eq!(rounds.len(), ROUNDS);
+    if options.phases {
+        phase_round(p.name, &mut s, options.frames)?;
+    }
     let best = rounds
         .iter()
         .map(|r| median(r, |f| f.timings.total()))
@@ -681,6 +694,41 @@ fn steady_round(
         per_frame.push(b.saturating_sub(a).checked_div(u64::from(frames)).unwrap_or(0));
     }
     Ok(s.take_reports())
+}
+
+/// One more round of `frames` steady frames, each phase of the frame counting
+/// its own instructions per frame ([`gui::testing::phase`]): a `PHASES` line
+/// of the page, `name`, with `phase instructions` pairs, each a frame's mean
+/// less the cost of the counter's own reads. The marked frames are not part
+/// of the page's numbers: their reads add instructions of their own.
+fn phase_round(name: &str, s: &mut Scenario, frames: u32) -> Result<(), ScenarioError> {
+    use gui::testing::phase;
+    for _ in 0..WARM_FRAMES {
+        s.wait(REFRESH);
+        s.settle()?;
+    }
+    if let Err(why) = phase::arm() {
+        println!("phases not counted: {why}");
+        return Ok(());
+    }
+    for _ in 0..frames {
+        s.wait(REFRESH);
+        s.settle()?;
+    }
+    let spent = phase::take();
+    let per_frame = |n: u64| n.checked_div(u64::from(frames)).unwrap_or(0);
+    let mut line = format!("PHASES {name}:");
+    for p in &spent.phases {
+        line.push_str(&format!(" {} {}", p.name, per_frame(p.instructions)));
+    }
+    line.push_str(&format!(
+        " total {} per_mark {}",
+        per_frame(spent.total()),
+        spent.per_mark
+    ));
+    println!("{line}");
+    s.take_reports();
+    Ok(())
 }
 
 /// Rest the pointer on each of `targets` while motion plays, then leave and

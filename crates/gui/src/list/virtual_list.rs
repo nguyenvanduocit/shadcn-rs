@@ -2782,6 +2782,8 @@ impl ListState {
     /// viewport is, and whether the window must move (another pass).
     /// `scroll` is its scroll container's handle (its own for life).
     fn laid_out(&self, scroll: ScrollHandle, l: &ScrollLayout, built: Option<&crate::scroll::Built>) -> bool {
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_take");
         if let Some(b) = built
             && self.take(b).is_none()
         {
@@ -2797,6 +2799,8 @@ impl ListState {
         // assignment, the reader's scroll after it adds to it).
         let target = crate::compositor::motion::px2(l.pos).1;
         let y = target + l.padding.top;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_measure");
         let measured = self.write(|s| {
             let (old_width, _) = s.viewport;
             s.viewport = (width, height);
@@ -2891,6 +2895,8 @@ impl ListState {
                 refocused,
             }) => (w, asked, rows, refocused),
         };
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_settle");
         let (_, reach) = scroll.reach();
         // One step for what the layout settles: run every layout pass of
         // every list, it reads the state once.
@@ -2974,6 +2980,8 @@ impl ListState {
         if cfg!(debug_assertions) && !refocused {
             self.check_pins(w);
         }
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_hook");
         let hook = self
             .write(|s| {
                 s.window = next;
@@ -3010,6 +3018,8 @@ impl ListState {
                 Some((f, top, pixels(s.extents.extent()), laid_out))
             })
             .flatten();
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_user");
         let owner = hook.is_some_and(|(f, top, extent, rows)| {
             f(&ListLayout {
                 width,
@@ -3020,6 +3030,8 @@ impl ListState {
                 wheeled: scroll.take_wheeled(),
             })
         });
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("scroll_handle");
         thumb_moved | fitted | owner | refocused
     }
 

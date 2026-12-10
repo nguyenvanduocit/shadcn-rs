@@ -31,6 +31,7 @@ cargo test -q --release --locked -p gui --lib sticky_measure -- --ignored --noca
 cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocapture --test-threads=1 --skip rows_
 cargo test -q --release --locked -p gui --test mono_cost rows_ -- --ignored --nocapture --test-threads=1
 SHADCN_RS_AGENT=RESIZE-SYNC cargo test -q --release --locked -p gui --test resize_measure resize_sync_measure -- --ignored --nocapture --test-threads=1
+SHADCN_RS_AGENT=STEADY-INSTR cargo test -q --release --locked -p gui --features testing --test steady_instr_measure -- --ignored --nocapture --test-threads=1
 SHADCN_RS_AGENT=FIELD-WIRE cargo test -q --release --locked -p gui --features testing --test field_obs_measure -- --ignored --nocapture --test-threads=1
 SHADCN_RS_AGENT=FIELD-ACCEPT cargo test -q --locked -p gui-telemetry --test investigator field_defects_fire_at_their_frames -- --nocapture
 SHADCN_RS_AGENT=FIELD-DELTA cargo test -q --release --locked -p gui-telemetry --lib a_busy_120_hz_minute_stays_within_the_cap -- --nocapture

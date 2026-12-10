@@ -591,6 +591,9 @@ pub fn resize_workload_with(row_count: u64, sample_count: i64) -> Box<dyn Fn() -
 mod motion_check;
 pub use motion_check::MotionCheck;
 
+#[cfg(feature = "testing")]
+pub mod phase;
+
 crate::engine_local! {
     [Shared("tests vary hash table construction across entire checks")] static HASH_SEED: std::cell::Cell<u64> =
         const { std::cell::Cell::new(crate::hash::SEED) };

@@ -855,9 +855,15 @@ impl Pipeline {
             return false;
         }
         self.checked = Some(key);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("rehover");
         let on = self.on_screen(shown);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("rehover_show");
         self.input_state.show(Some(on));
         let frame = self.tree.frame_for_callbacks();
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("rehover_run");
         let redraw = frame
             .with_current(|| self.input_state.rehover(frame, &mut self.text))
             .redraw;
@@ -1083,6 +1089,8 @@ impl Pipeline {
             // focused node moved in its render): its flags are of where
             // focus was, and one more pass, over where it is, settles them.
             // Asked before settling, which takes where it is in.
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("focus_settled");
             let moved = !self.tree.focus_settled(self.input_state.state());
             // Post-flush: scroll handles' hooks, `on_mounted`.
             // And the layers' focus rules, on the frame just laid out
@@ -1090,16 +1098,30 @@ impl Pipeline {
             // A leaving row the pass found offstage ends its exit (D046 §4):
             // torn down in the next pass, so in this frame.
             let frame = self.tree.frame_for_callbacks();
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("hook_scroll");
             let hooks = frame.with_current(|| {
-                after_layout(frame)
-                    | crate::component::run_post()
-                    | self.input_state.settle(&self.tree)
-                    | crate::component::end_hidden_exits()
+                let scrolled = after_layout(frame);
+                #[cfg(feature = "testing")]
+                crate::testing::phase::mark("hook_post");
+                let posted = crate::component::run_post();
+                #[cfg(feature = "testing")]
+                crate::testing::phase::mark("hook_settle");
+                let settled = self.input_state.settle(&self.tree);
+                #[cfg(feature = "testing")]
+                crate::testing::phase::mark("hook_exits");
+                scrolled | posted | settled | crate::component::end_hidden_exits()
             });
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("take_due");
             let busy = hooks | again | moved | crate::component::take_due();
             // The frame's last pass: focus left on a node it does not show
             // goes, and what shows focus is laid out once more.
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("drop_lost");
             let lost = !busy && crate::focus::drop_lost(self.tree.frame());
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("hooks");
             if !busy && !lost {
                 return timings;
             }
@@ -1195,6 +1217,8 @@ impl Pipeline {
                 // The layout's counts are per layout: the first's are kept
                 // before the repeat starts its own, and the frame reports
                 // both.
+                #[cfg(feature = "testing")]
+                crate::testing::phase::mark("built");
                 if !tree.rebuild_over && reactive::untracked(|| take_built(tree.frame())) {
                     let first = (tree.stats(), tree.visits());
                     tree.layout(&root, size.0, size.1, state, motion, text);
@@ -1215,8 +1239,12 @@ impl Pipeline {
         });
         // Scroll containers mounted and unmounted, as laid out: what the
         // compositor scrolled is taken in by the mount it moved alone.
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("mount");
         crate::layout::publication_step(|| self.painter.mount_scrollers(self.tree.frame()));
         self.last_layout_root = Some(self.tree.laid_out_root(&root).clone());
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("hooks");
         timings.build = timings.build.saturating_add(t1.duration_since(t0));
         timings.layout = timings.layout.saturating_add(t1.elapsed());
         again
@@ -1247,8 +1275,12 @@ impl Pipeline {
     ) {
         self.turn(|p| {
             p.draw_frame(target, begin, size, scale, report);
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("converge");
             p.converge(&target.presented());
         });
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark(crate::testing::phase::OUTSIDE);
     }
 
     /// [`Self::draw_with`], inside its turn.
@@ -1293,7 +1325,11 @@ impl Pipeline {
         self.input_state.sync_focus(&self.tree);
         self.input_state.set_scale(scale);
         self.stale = false;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("layout");
         let timings = self.lay_out();
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("record");
         // What the frame allocated before paint records it: the input
         // state taken in, the bindings run, the tree laid out.
         let built = heap::thread();
@@ -1327,6 +1363,8 @@ impl Pipeline {
                 });
             });
         });
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("tail");
         let shaped = self.text.take_shaped();
         #[cfg(all(debug_assertions, any(test, feature = "testing")))]
         {
@@ -1435,6 +1473,8 @@ impl Pipeline {
         let overlay = self.overlays(size, scale);
         let tc = profiling.then(Instant::now);
         let ((), committed) = heap::measure(|| target.commit(commit, overlay));
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("report");
         let t3 = Instant::now();
         let vsync = target.waited();
         let commit_took = tc.map_or(Duration::ZERO, |tc| t3.duration_since(tc).saturating_sub(vsync));
@@ -1442,6 +1482,8 @@ impl Pipeline {
         let drawn = target.drawn();
         self.held = target.held();
         report.number = self.frames;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("report_trace");
         report.reactive = reactive::take_trace();
         report.setups = crate::component::take_setups();
         report.bindings = crate::component::take_bindings();
@@ -1450,11 +1492,15 @@ impl Pipeline {
             paint: t3.duration_since(t2).saturating_sub(vsync).saturating_sub(checked),
             ..timings
         };
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("report_stats");
         report.layout = std::mem::take(&mut self.layout_stats);
         report.visits = std::mem::take(&mut self.visits);
         report.paint = self.painter.stats();
         report.painted.clear();
         report.painted.extend_from_slice(self.painter.painted());
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("report_late");
         report.late = reactive::take_late_writes();
         // Bounded where they are kept (64); none on stderr (ADR-0026).
         report.duplicate_keys = crate::component::take_duplicate_keys();
@@ -1467,7 +1513,11 @@ impl Pipeline {
         } else {
             report.record = crate::profile::Frame::default();
         }
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("footprint");
         let mut footprint = self.footprint();
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("report");
         footprint.built = built.zip(thread_before).map(|(after, before)| after.since(before));
         footprint.recorded = recorded;
         footprint.committed = committed;
@@ -2015,7 +2065,11 @@ fn after_layout(frame: &Frame) -> bool {
         if !ran.insert(*handle) {
             continue;
         }
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("scroll_handle");
         changed |= handle.after_layout(built);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("hook_scroll");
     }
     changed
 }
@@ -3056,6 +3110,8 @@ impl Scenario {
         // What other threads sent before this frame is in it, delivered in
         // one turn, as the platform's is; a replay delivers it where the
         // log took it instead.
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("mail");
         if !self.logged_mail {
             self.pipeline.turn(|_| {
                 let delivered = mailbox::deliver();
@@ -3069,11 +3125,15 @@ impl Scenario {
         if self.field.as_ref().is_some_and(|w| w.access) {
             while self.pipeline.next_speech_delta().is_some() {}
         }
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("begin");
         let begin = self.headless.begin(present_at);
         if self.field.is_some() {
             crate::field::begin_frame();
         }
         between(self);
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("pre");
         if let Some(field) = &self.field {
             let (headless, size, scale, report) = (&mut self.headless, self.size, self.scale, &mut self.report);
             let nodes = self
