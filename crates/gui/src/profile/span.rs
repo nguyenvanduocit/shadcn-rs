@@ -66,8 +66,9 @@ struct Stack {
 pub(crate) struct Profiler {
     tally: RefCell<Tally>,
     stack: RefCell<Stack>,
-    /// The clock spans read, in native ticks.
-    now: fn() -> u64,
+    /// The clock spans read, in native ticks (a test sets its own,
+    /// [`Self::set_clock`]).
+    now: Cell<fn() -> u64>,
     /// Charges that found the tally borrowed (kept outside the borrow).
     busy: Cell<u32>,
     /// This frame's tally touches (a key found or made, an entry charged)
@@ -178,13 +179,26 @@ impl Profiler {
                 faults: Faults::default(),
                 serial: 0,
             }),
-            now,
+            now: Cell::new(now),
             busy: Cell::new(0),
             touches: Cell::new(0),
             timed: Cell::new(0),
             shared: Cell::new(0),
             epochs: Cell::new(0),
         }
+    }
+
+    /// The clock spans read, now, in native ticks (what a window's UI time
+    /// is measured on, D334).
+    pub(crate) fn now(&self) -> u64 {
+        self.now.get()()
+    }
+
+    /// Read `now` from here on (a test's own clock, set on a thread's
+    /// profile: spans it times last as long as the test says).
+    #[cfg(test)]
+    pub(crate) fn set_clock(&self, now: fn() -> u64) {
+        self.now.set(now);
     }
 
     /// The next tally epoch ([`Self::epochs`]).
@@ -208,7 +222,7 @@ impl Profiler {
             return false;
         };
         if !stack.open.is_empty() || held.paused.is_some() {
-            let now = (self.now)();
+            let now = self.now.get()();
             if let Some(start) = held.paused {
                 let away = now.saturating_sub(start);
                 for span in &mut held.open {
@@ -261,7 +275,7 @@ impl Profiler {
             return Token::counted(key);
         }
         let shared = boundary.is_some();
-        self.enter(key, boundary.map_or_else(self.now, |b| b.0), shared)
+        self.enter(key, boundary.map_or_else(self.now.get(), |b| b.0), shared)
     }
 
     /// Count `n` ops of `key` that are not timed, `unchanged` of them waste.
@@ -397,7 +411,7 @@ impl Profiler {
             self.count(span.key, span.flags, 1, u32::from(span.unchanged));
             return None;
         }
-        let end = (self.now)();
+        let end = self.now.get()();
         let Some((open, own)) = self.pop(span, end) else {
             // Already discarded by an out-of-order exit below it: counted, untimed.
             self.count(span.key, span.flags, 1, u32::from(span.unchanged));

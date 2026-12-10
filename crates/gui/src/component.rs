@@ -985,9 +985,16 @@ fn count(f: impl FnOnce(&mut Stats)) {
 #[must_use]
 pub fn take_due() -> bool {
     let frame = FRAME_DUE.replace(false);
-    frame
-        || STRANDED.get()
-        || MARKED.with(|m| !m.borrow().is_empty())
+    frame || MARKED.with(|m| !m.borrow().is_empty()) || is_due_unmarked()
+}
+
+/// What makes a frame due that no mark tells the window of: a stranded
+/// structure, a hook waiting for layout. The profile's turn end gives it
+/// to the turn's window (D334 D1); a marked instance and a written read of
+/// the last frame name theirs as they are marked (`profile::wire::
+/// frame_requested_in`).
+pub(crate) fn is_due_unmarked() -> bool {
+    STRANDED.get()
         // A hook waiting for layout: the next input is routed after it ran.
         // One the gate holds (its owner leaves or is pending) waits for
         // its release, not for a layout.
@@ -1013,6 +1020,7 @@ fn post_held(len: usize) -> usize {
 /// Mark the frame due (a tracker of what layout and paint read).
 pub(crate) fn frame_due() {
     FRAME_DUE.set(true);
+    crate::profile::wire::frame_requested();
 }
 
 fn with_tree<R>(f: impl FnOnce(&mut Tree) -> R) -> R {
@@ -1767,9 +1775,12 @@ fn create(
     }
     // Its render node runs at its site.
     let _at = crate::profile::wire::enter(site, cause);
+    // A mark makes a frame due in the instance's window (D334 D1).
+    let window = crate::focus::window_id().get();
     let node = scope.run(|| {
         RenderNode::new(move || {
             MARKED.with(|m| m.borrow_mut().push(id));
+            crate::profile::wire::frame_requested_in(window);
         })
     });
     with_tree(|t| {

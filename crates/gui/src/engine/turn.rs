@@ -242,6 +242,8 @@ fn dispatch_erased(work: &mut dyn FnMut()) -> Option<ToldPanic> {
     }
     TELLING.with(|t| *t.borrow_mut() = Some(None));
     THIS_TURN.with(|t| t.set(Some(crate::engine::unique_id(&TURNS))));
+    // Each window's time in the turn goes to its ledger from here (D334).
+    crate::profile::wire::turn_start();
     if let Err(p) = catch_unwind(AssertUnwindSafe(work)) {
         raise(p);
     }
@@ -250,6 +252,9 @@ fn dispatch_erased(work: &mut dyn FnMut()) -> Option<ToldPanic> {
     if let Err(p) = catch_unwind(crate::reactive::flush_unbatched) {
         raise(p);
     }
+    // Settled: the timers and mail the turn ran are resolved against the
+    // frame it leaves due, or not (D334).
+    crate::profile::wire::turn_end();
     let mut first = TELLING.with(|t| t.borrow_mut().take()).flatten();
     THIS_TURN.with(|t| t.set(None));
     if let Some(field) = first.as_mut().and_then(|p| p.field.take()) {

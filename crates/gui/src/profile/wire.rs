@@ -34,6 +34,38 @@ use super::{Cause, CauseKind, InputKind, Key, Op, Phase};
 /// writes are counted under `<other>` (class 13).
 const WRITE_SLOTS: usize = 64;
 
+/// What a window's UI time is charged to (D334 D2): the outermost of its
+/// open inputs and deliveries, else the rest of its turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Cat {
+    /// Neither: the rest of the turn ([`resolve`] gives it a category).
+    #[default]
+    Other,
+    /// An input routed ([`input`]).
+    Input,
+    /// A timer run or a mail answer ([`timer`], [`mail`]).
+    Mail,
+}
+
+impl Cat {
+    fn index(self) -> usize {
+        match self {
+            Self::Other => 0,
+            Self::Input => 1,
+            Self::Mail => 2,
+        }
+    }
+
+    /// Its bit in [`Acc::turn_cats`].
+    fn bit(self) -> u8 {
+        match self {
+            Self::Other => 1,
+            Self::Input => 2,
+            Self::Mail => 4,
+        }
+    }
+}
+
 /// What a frame gathers besides its tally, reset at its end.
 #[derive(Debug)]
 struct Acc {
@@ -42,7 +74,29 @@ struct Acc {
     first_input_seq: u32,
     seqs: [u32; super::pool::HANDLED_MAX],
     cause_bits: u16,
+    /// Inputs routed, for the next record (self time: what they run is
+    /// theirs, a timer they drain included, D334 D2).
     input_ns: u64,
+    /// Timers run and mail answered, for the next record (D334).
+    timers_mail_ns: u64,
+    /// The window's live time in the turn under way, by [`Cat`]: each
+    /// nanosecond once, in the window whose code ran (D2), until the turn
+    /// ends ([`turn_end`]).
+    turn_ns: [u64; 3],
+    /// The categories opened in the turn under way (bit [`Cat::index`]):
+    /// what its handlers were, however short they ran.
+    turn_cats: u8,
+    /// What its time is charged to now.
+    cat: Cat,
+    /// A frame is due and not drawn yet (D1): set where what the window
+    /// shows changed ([`frame_requested_in`]), until a frame is drawn.
+    pending: bool,
+    /// A frame was drawn in the turn under way: the turn's rest is that
+    /// frame's, never the next record's.
+    drew: bool,
+    /// The number of the window's last record: the next is numbered after
+    /// it (D4). Kept across the reset.
+    last_frame: u64,
     /// When the first invalidation since the last frame was made.
     first_mark_ns: Option<u64>,
     /// Writes per signal name, in first-write order.
@@ -59,6 +113,13 @@ impl Default for Acc {
             seqs: [0; super::pool::HANDLED_MAX],
             cause_bits: 0,
             input_ns: 0,
+            timers_mail_ns: 0,
+            turn_ns: [0; 3],
+            turn_cats: 0,
+            cat: Cat::Other,
+            pending: false,
+            drew: false,
+            last_frame: 0,
             first_mark_ns: None,
             top: [(NameId::OTHER, 0); WRITE_SLOTS],
             top_len: 0,
@@ -94,6 +155,7 @@ impl Acc {
         self.inputs = self.inputs.saturating_add(other.inputs);
         self.cause_bits |= other.cause_bits;
         self.input_ns = self.input_ns.saturating_add(other.input_ns);
+        self.timers_mail_ns = self.timers_mail_ns.saturating_add(other.timers_mail_ns);
         self.first_mark_ns = match (self.first_mark_ns, other.first_mark_ns) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -102,7 +164,35 @@ impl Acc {
 
     /// Whether it gathered nothing.
     fn is_empty(&self) -> bool {
-        self.writes == 0 && self.inputs == 0 && self.cause_bits == 0 && self.first_mark_ns.is_none()
+        self.writes == 0
+            && self.inputs == 0
+            && self.cause_bits == 0
+            && self.first_mark_ns.is_none()
+            && self.input_ns == 0
+            && self.timers_mail_ns == 0
+    }
+
+    /// Empty it for the next record, which follows record `last_frame`.
+    /// A category open now stays open: its guard closes it.
+    fn restart(&mut self, last_frame: u64) {
+        let cat = self.cat;
+        *self = Self::default();
+        self.cat = cat;
+        self.last_frame = last_frame;
+    }
+
+    /// `ns` of the window's time passed in its category now: to the
+    /// record's input or timers and mail, and to the turn's ledger while a
+    /// turn runs (D2).
+    fn charge(&mut self, ns: u64, in_turn: bool) {
+        match self.cat {
+            Cat::Input => self.input_ns = self.input_ns.saturating_add(ns),
+            Cat::Mail => self.timers_mail_ns = self.timers_mail_ns.saturating_add(ns),
+            Cat::Other => {}
+        }
+        if in_turn && let Some(t) = self.turn_ns.get_mut(self.cat.index()) {
+            *t = t.saturating_add(ns);
+        }
     }
 
     /// Count `by` writes of `name` in the write table.
@@ -223,6 +313,10 @@ pub(crate) struct Field {
     pub(crate) recording: RefCell<crate::layout::engine::attr::Attr>,
     #[cfg(test)]
     drop_record_cause: Cell<bool>,
+    /// Keep the time of short turns that changed nothing (a broken variant
+    /// for the referee, tests).
+    #[cfg(test)]
+    keep_idle_mail: Cell<bool>,
     on: Cell<bool>,
     pub(super) profiler: Profiler,
     /// The window whose gathering is live.
@@ -239,6 +333,16 @@ pub(crate) struct Field {
     input: Cell<Option<Cause>>,
     /// A handler's op is open: what it reaches is part of it.
     handler: Cell<bool>,
+    /// An outermost turn runs ([`turn_start`] to [`turn_end`]): windows'
+    /// live time goes to their turn ledgers.
+    turn_on: Cell<bool>,
+    /// The span clock at the last charge ([`Field::charge`]).
+    mark: Cell<u64>,
+    /// Another window was entered in the turn under way: parked windows
+    /// may hold turn time to resolve.
+    crossed: Cell<bool>,
+    /// The buffer of the records of turns that make no frame (D334).
+    unframed: RefCell<super::Frame>,
     /// A binding counted whose tracked run has not started yet.
     binding: Cell<Option<(Site, Cause)>>,
     /// The cause the last body ran with: what its commit mounts by.
@@ -267,6 +371,8 @@ impl Field {
             recording: RefCell::new(crate::layout::engine::attr::Attr::new()),
             #[cfg(test)]
             drop_record_cause: Cell::new(false),
+            #[cfg(test)]
+            keep_idle_mail: Cell::new(false),
             on: Cell::new(true),
             profiler: Profiler::new(),
             window: Cell::new(0),
@@ -279,6 +385,10 @@ impl Field {
             cause: Cell::new(Cause::UNKNOWN),
             input: Cell::new(None),
             handler: Cell::new(false),
+            turn_on: Cell::new(false),
+            mark: Cell::new(0),
+            crossed: Cell::new(false),
+            unframed: RefCell::new(super::Frame::default()),
             binding: Cell::new(None),
             last_body: Cell::new(Cause::UNKNOWN),
             seq: Cell::new(0),
@@ -305,6 +415,52 @@ impl Field {
         }
     }
 
+    /// Charge the live window the span-clock time since the last charge,
+    /// to its category now ([`Acc::charge`]). One clock read.
+    fn charge(&self) {
+        let now = self.profiler.now();
+        let ticks = now.saturating_sub(self.mark.replace(now));
+        let ns = crate::clock::Timebase::native().nanos(ticks).unwrap_or(u64::MAX);
+        if let Ok(mut acc) = self.acc.try_borrow_mut() {
+            acc.charge(ns, self.turn_on.get());
+        }
+    }
+
+    /// Open category `cat` in the live window, charging what ran before
+    /// it: `true` when this opened it (no input or delivery of the window
+    /// was open: the outermost's time is its, D2).
+    fn open_cat(&self, cat: Cat) -> bool {
+        self.charge();
+        self.acc.try_borrow_mut().is_ok_and(|mut acc| {
+            let opens = acc.cat == Cat::Other;
+            if opens {
+                acc.cat = cat;
+                if self.turn_on.get() {
+                    acc.turn_cats |= cat.bit();
+                }
+            }
+            opens
+        })
+    }
+
+    /// Close what [`Self::open_cat`] opened in window `salt`, charging it
+    /// its time; its window may be parked by now, or gone.
+    fn close_cat(&self, salt: u64, opened: bool) {
+        self.charge();
+        if !opened {
+            return;
+        }
+        if self.window.get() == salt {
+            if let Ok(mut acc) = self.acc.try_borrow_mut() {
+                acc.cat = Cat::Other;
+            }
+        } else if let Ok(mut parked) = self.parked.try_borrow_mut()
+            && let Some(p) = parked.iter_mut().find(|p| p.salt == salt)
+        {
+            p.acc.cat = Cat::Other;
+        }
+    }
+
     /// Charge the binding counted and not yet run, as an op counted alone.
     fn flush_binding(&self) {
         if let Some((site, cause)) = self.binding.take() {
@@ -327,6 +483,12 @@ impl Field {
             // fork's profile is dropped with it: neither keeps windows apart.
             self.window.set(salt);
             return;
+        }
+        if self.turn_on.get() {
+            // Inside a turn: the window left is charged its time so far,
+            // the one entered starts now (D2).
+            self.charge();
+            self.crossed.set(true);
         }
         let (Ok(mut parked), Ok(mut acc), Ok(mut pages), Ok(mut recording), Ok(mut detectors)) = (
             self.parked.try_borrow_mut(),
@@ -445,7 +607,8 @@ impl Field {
         {
             self.profiler.absorb(&mut slot.held);
             acc.absorb(&slot.acc);
-            *slot.acc = Acc::default();
+            let last = slot.acc.last_frame;
+            slot.acc.restart(last);
         }
     }
 
@@ -455,15 +618,19 @@ impl Field {
             d.clear();
         }
         self.binding.set(None);
+        self.turn_on.set(false);
         self.profiler.reset();
+        // Record numbers go on from where they were (D4).
         if let Ok(mut acc) = self.acc.try_borrow_mut() {
-            **acc = Acc::default();
+            let last = acc.last_frame;
+            acc.restart(last);
         }
         if let Ok(mut parked) = self.parked.try_borrow_mut() {
             for p in parked.iter_mut() {
                 p.detectors.clear();
                 p.held.clear();
-                *p.acc = Acc::default();
+                let last = p.acc.last_frame;
+                p.acc.restart(last);
                 // A claim made before the switch would outlive its token,
                 // whose drop does nothing while off.
                 p.pages.reset();
@@ -958,29 +1125,28 @@ pub(crate) fn count(site: Site, phase: Phase, op: Op, n: u32) {
 /// under it is an op ([`handler`]).
 #[must_use = "the input is routed until the guard drops"]
 pub(crate) struct Routing {
-    /// The input routed before, and when this one started; `None` off.
-    prev: Option<(Option<Cause>, u64)>,
+    /// The input routed before, the window it is routed in and whether it
+    /// opened the window's input time ([`Field::open_cat`]); `None` off.
+    prev: Option<(Option<Cause>, u64, bool)>,
 }
 
 impl Drop for Routing {
     fn drop(&mut self) {
-        let Some((prev, start)) = self.prev else { return };
-        let took = real_ns().saturating_sub(start);
+        let Some((prev, salt, opened)) = self.prev else { return };
         FIELD
             .try_with_arena(|f| {
                 f.input.set(prev);
-                if let Ok(mut acc) = f.acc.try_borrow_mut() {
-                    acc.input_ns = acc.input_ns.saturating_add(took);
-                }
+                f.close_cat(salt, opened);
             })
             .ok();
     }
 }
 
-/// Route an input of `kind`: its sequence is the thread's next.
+/// Route an input of `kind`: its sequence is the thread's next. Its time
+/// (all it runs in its window, a timer it drains included) is the input's.
 pub(crate) fn input(kind: InputKind) -> Routing {
     let prev = on!(|f| {
-        let start = real_ns();
+        let opened = f.open_cat(Cat::Input);
         let (platform, _) = crate::observe::routed();
         let seq = if platform == 0 {
             f.seq.get().wrapping_add(1)
@@ -998,7 +1164,7 @@ pub(crate) fn input(kind: InputKind) -> Routing {
             }
             acc.inputs = acc.inputs.saturating_add(1);
         }
-        (f.input.replace(Some(Cause::input(kind, seq))), start)
+        (f.input.replace(Some(Cause::input(kind, seq))), f.window.get(), opened)
     });
     Routing { prev }
 }
@@ -1046,31 +1212,211 @@ pub(crate) fn handler(owner: Option<crate::reactive::OwnerId>) -> Option<Within>
 }
 
 /// Delivered work runs at `site` for `cause` (mail, a timer) until the
-/// guard drops: what it writes is caused by the delivery, and the frame's
-/// causes name it.
-fn deliver(f: &Field, site: Site, cause: Cause) -> Within {
+/// guard drops, as op `op` (timed, §3.4): what it writes is caused by the
+/// delivery, and the frame's causes name it. Its window's time while it
+/// runs is timers and mail, unless an input or delivery of the window is
+/// open around it, whose time it already is (D334 D2).
+fn deliver(f: &Field, site: Site, cause: Cause, op: Op) -> Delivery {
     if let Ok(mut acc) = f.acc.try_borrow_mut() {
         acc.cause_bits |= cause.kind().bit();
         if acc.first_mark_ns.is_none() {
             acc.first_mark_ns = Some(real_ns());
         }
     }
-    enter_with(f, site, cause, None)
+    let opened = f.open_cat(Cat::Mail);
+    Delivery {
+        within: enter_with(f, site, cause, Some((Phase::Input, op))),
+        salt: f.window.get(),
+        opened,
+    }
 }
 
 /// A value is delivered to the handler of the mailbox made at `site`.
-pub(crate) fn mail(site: Site) -> Within {
-    on!(|f| deliver(f, site, Cause::mail(site))).unwrap_or(Within::NONE)
+pub(crate) fn mail(site: Site) -> Delivery {
+    on!(|f| deliver(f, site, Cause::mail(site), Op::MailAnswer)).unwrap_or(Delivery::NONE)
 }
 
 /// A due timer owned by `owner` runs (`clock::run_timer`, inside its
 /// window): named by its owner's site.
-pub(crate) fn timer(owner: Option<crate::reactive::OwnerId>) -> Within {
+pub(crate) fn timer(owner: Option<crate::reactive::OwnerId>) -> Delivery {
     on!(|f| {
         let site = owner.map_or(Site::ROOT, crate::reactive::OwnerId::site);
-        deliver(f, site, Cause::timer(site))
+        deliver(f, site, Cause::timer(site), Op::TimerRun)
     })
-    .unwrap_or(Within::NONE)
+    .unwrap_or(Delivery::NONE)
+}
+
+/// A timer's run or a mail answer ([`timer`], [`mail`]), until it drops
+/// (also by a panic's unwind, class 1): its op is charged, and its
+/// window's time while it runs is timers and mail when it opened that
+/// category (D2). One inside another of its window (a timer that runs the
+/// timers due, class 2), or inside an input, is an op of its own, its time
+/// the outer one's; one of another window is that window's (its spans and
+/// its time start when its window is entered).
+#[must_use = "the delivery runs until the guard drops"]
+pub(crate) struct Delivery {
+    within: Within,
+    /// The window it runs in.
+    salt: u64,
+    opened: bool,
+}
+
+impl Delivery {
+    const NONE: Self = Self {
+        within: Within::NONE,
+        salt: 0,
+        opened: false,
+    };
+}
+
+impl Drop for Delivery {
+    fn drop(&mut self) {
+        if !self.within.entered {
+            return;
+        }
+        self.within.finish();
+        let (salt, opened) = (self.salt, self.opened);
+        FIELD.try_with_arena(|f| f.close_cat(salt, opened)).ok();
+    }
+}
+
+/// The outermost turn starts (`engine::turn`'s dispatch): the windows'
+/// live time goes to their turn ledgers from now. One clock read, only
+/// while the profile is on.
+pub(crate) fn turn_start() {
+    on!(|f| {
+        if crate::engine::forking() {
+            return;
+        }
+        f.mark.set(f.profiler.now());
+        f.crossed.set(false);
+        f.turn_on.set(true);
+    });
+}
+
+/// The outermost turn ends (`engine::turn`'s dispatch, its effects run):
+/// each window's time in it is resolved (D334, ADR-0051 §3.4; GPUI's
+/// `BlockingWork`, research gpui-hang-journal R2) by one rule
+/// ([`resolve`]). One clock read; a parked window is visited only when the
+/// turn entered another window.
+pub(crate) fn turn_end() {
+    on!(|f| {
+        if !f.turn_on.get() {
+            return;
+        }
+        f.charge();
+        f.turn_on.set(false);
+        let home = f.window.get();
+        resolve(f, crate::component::is_due_unmarked());
+        if !f.crossed.replace(false) {
+            return;
+        }
+        // Another window's work that ran in this turn (a timer runs in the
+        // window that set it, class 16) is resolved in its own.
+        let windows = f.parked.try_borrow().map_or(0, |p| p.len());
+        for _ in 0..windows {
+            let next = f.parked.try_borrow().ok().and_then(|parked| {
+                parked
+                    .iter()
+                    .find(|p| p.salt != home && (p.acc.turn_cats != 0 || p.acc.turn_ns.iter().any(|t| *t > 0)))
+                    .map(|p| p.salt)
+            });
+            let Some(salt) = next else { break };
+            f.switch(salt);
+            if f.window.get() != salt {
+                break;
+            }
+            resolve(f, false);
+        }
+        f.switch(home);
+    });
+}
+
+/// What changed on screen in window `salt` (an instance of it marked, a
+/// read of its last frame written): a frame is due there until one is
+/// drawn (D1, a level, whatever takes the engine's due mark meanwhile).
+pub(crate) fn frame_requested_in(salt: u64) {
+    on!(|f| {
+        if salt == 0 {
+            return;
+        }
+        if f.window.get() == salt {
+            if let Ok(mut acc) = f.acc.try_borrow_mut() {
+                acc.pending = true;
+            }
+        } else if let Ok(mut parked) = f.parked.try_borrow_mut()
+            && let Some(p) = parked.iter_mut().find(|p| p.salt == salt)
+        {
+            p.acc.pending = true;
+        }
+    });
+}
+
+/// [`frame_requested_in`] the window whose code runs now.
+pub(crate) fn frame_requested() {
+    on!(|f| f.window.get()).map(frame_requested_in);
+}
+
+/// Resolve the live window's turn ([`turn_end`]); `due`: the engine has a
+/// frame due that no mark named a window for (the turn's own window's).
+///
+/// - A frame drawn in the turn has the turn: its rest is dropped.
+/// - The thread's own turn (no window's): its inputs and deliveries go to
+///   the next record drawn on the thread (`absorb_thread`), its rest not.
+/// - A turn that routed no input and delivered nothing has no handler: its
+///   rest is no one's.
+/// - Otherwise the turn's rest goes to its input when it routed one and
+///   delivered nothing, else to its timers and mail, and then: with a frame
+///   pending, that frame's record carries it all; with none, a turn of
+///   [`LONG_FRAME_NS`] or more ends a record of its own, commit 0, which
+///   the worker finishes unshown; a shorter one's time is let go, its ops
+///   still counted, so idle work never adds up toward a later frame's
+///   budget (class 20, GPUI zed#65057).
+///
+/// [`LONG_FRAME_NS`]: super::detect::LONG_FRAME_NS
+fn resolve(f: &Field, due: bool) {
+    let salt = f.window.get();
+    let Ok(mut acc) = f.acc.try_borrow_mut() else { return };
+    let [rest, input, mail] = std::mem::take(&mut acc.turn_ns);
+    let cats = std::mem::take(&mut acc.turn_cats);
+    let drew = std::mem::take(&mut acc.drew);
+    acc.pending |= due;
+    // A turn that routed nothing and delivered nothing (a window made or
+    // closed, a refresh, a test's act) has no handler its rest is the time
+    // of; what it ran times itself (build, effects).
+    let (routed, delivered) = (cats & Cat::Input.bit() != 0, cats & Cat::Mail.bit() != 0);
+    if salt == 0 || drew || !(routed || delivered) {
+        return;
+    }
+    let total = rest.saturating_add(input).saturating_add(mail);
+    if !acc.pending && total < super::detect::LONG_FRAME_NS {
+        #[cfg(test)]
+        if f.keep_idle_mail.get() {
+            // The broken variant: short idle time kept for a later frame.
+            return;
+        }
+        acc.input_ns = acc.input_ns.saturating_sub(input);
+        acc.timers_mail_ns = acc.timers_mail_ns.saturating_sub(mail);
+        return;
+    }
+    if routed && !delivered {
+        acc.input_ns = acc.input_ns.saturating_add(rest);
+    } else {
+        acc.timers_mail_ns = acc.timers_mail_ns.saturating_add(rest);
+    }
+    if acc.pending {
+        return;
+    }
+    drop(acc);
+    let end = FrameEnd {
+        window: u16::try_from(salt).unwrap_or(u16::MAX),
+        commit: 0,
+        grant_ns: real_ns().saturating_sub(total),
+        ..FrameEnd::default()
+    };
+    if let Ok(mut frame) = f.unframed.try_borrow_mut() {
+        finish(f, &end, &mut frame, false);
+    }
 }
 
 /// What `app` knows of a frame as it ends, for its record.
@@ -1130,12 +1476,31 @@ impl FrameEnd {
 /// attached, and start the next frame's tally. Allocates nothing once
 /// `frame`'s buffer has grown to the frame's entries.
 pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
-    let done = on!(|f| {
+    let done = on!(|f| finish(f, end, frame, true));
+    if done.is_none() {
+        *frame = super::Frame::default();
+    }
+}
+
+/// [`end_frame`]'s work, on the thread's profile: for a frame (`drawn`),
+/// or for a turn that made none ([`turn_end`]), whose record runs no
+/// frame-end detector and leaves their per-frame state to the next frame.
+fn finish(f: &Field, end: &FrameEnd, frame: &mut super::Frame, drawn: bool) {
+    {
         f.flush_binding();
         f.absorb_thread();
+        // Every record its own number, one past the window's last (D4): a
+        // frame keeps the pipeline's while no turn's record took it, so
+        // (window, frame) is unique and a pool drop still shows as a gap.
+        let last = f.acc.try_borrow().map_or(0, |acc| acc.last_frame);
+        let number = if drawn {
+            end.frame.max(last.saturating_add(1))
+        } else {
+            last.saturating_add(1)
+        };
         let mut record = FrameRecord {
             window: end.window,
-            frame: end.frame,
+            frame: number,
             commit: end.commit,
             page: f.page.get(),
             ..FrameRecord::default()
@@ -1199,6 +1564,7 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
             record.set_top_writes(acc.top());
             record.t0_ns = acc.first_mark_ns.map_or(end.grant_ns, |m| m.max(end.grant_ns));
             record.set_time(UiTime::Input, acc.input_ns);
+            record.set_time(UiTime::TimersMail, acc.timers_mail_ns);
         }
         let times = [
             (UiTime::Effects, effects_ns),
@@ -1213,7 +1579,7 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
         for (t, ns) in times {
             record.set_time(t, ns);
         }
-        if let Ok(mut d) = f.detectors.try_borrow_mut() {
+        if drawn && let Ok(mut d) = f.detectors.try_borrow_mut() {
             d.finish(&mut record, &frame.entries);
         }
         frame.record = record;
@@ -1237,15 +1603,15 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
         }
         f.profiler.reset();
         if let Ok(mut acc) = f.acc.try_borrow_mut() {
-            **acc = Acc::default();
+            acc.restart(number);
+            // The rest of a turn that drew is that frame's (`resolve`).
+            acc.drew = drawn && f.turn_on.get();
         }
-    });
-    if done.is_none() {
-        *frame = super::Frame::default();
     }
 }
 
-/// Every UI time is set by [`end_frame`] but shape and timers-mail (FIELD-ATTR's, the gate's).
+/// Every UI time is set by [`end_frame`] (shape from its ops, timers and
+/// mail from the deliveries', D334).
 const _: () = assert!(UI_TIMES.len() == 10);
 
 #[cfg(test)]
@@ -1268,6 +1634,19 @@ pub(crate) fn depth() -> usize {
     on!(|f| f.profiler.depth()).unwrap_or_default()
 }
 
+/// The thread's spans read `now` from here on (a test's own clock).
+#[cfg(test)]
+pub(crate) fn set_span_clock(now: fn() -> u64) {
+    FIELD.try_with_arena(|f| f.profiler.set_clock(now)).ok();
+}
+
+/// Break the live path for the referee: short turns that changed nothing
+/// keep their time for a later frame (tests).
+#[cfg(test)]
+pub(crate) fn keep_idle_mail(keep: bool) {
+    FIELD.try_with_arena(|f| f.keep_idle_mail.set(keep)).ok();
+}
+
 /// Whether an input is being routed.
 #[cfg(test)]
 fn routing() -> bool {
@@ -1279,3 +1658,6 @@ mod tests;
 
 #[cfg(test)]
 mod pages_tests;
+
+#[cfg(test)]
+mod turn_tests;
