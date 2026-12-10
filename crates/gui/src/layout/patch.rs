@@ -8,6 +8,35 @@ use crate::geometry::{NodePath, PathSeg};
 use crate::style::{Cursor, Display, Length, ResolvedText, Style};
 use crate::text::Run;
 
+#[cfg(feature = "testing")]
+crate::engine::engine_local! {
+    /// The broken variant's switch: a cold frame sees a fresh `false`, so
+    /// the cold rebuild stays right.
+    [Fresh] static BREAK_LEAF_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A broken variant for tests (`testing` feature only): while the returned
+/// guard lives, a leaf whose content changed is patched as unchanged, on
+/// this thread. Dropping the guard, also by a panic, restores the previous
+/// state.
+#[cfg(feature = "testing")]
+#[must_use = "the variant lasts while the guard lives"]
+pub fn break_leaf_changed() -> BrokenLeafChanged {
+    BrokenLeafChanged(BREAK_LEAF_CHANGED.with(|c| c.replace(true)))
+}
+
+/// See [`break_leaf_changed`].
+#[cfg(feature = "testing")]
+#[derive(Debug)]
+pub struct BrokenLeafChanged(bool);
+
+#[cfg(feature = "testing")]
+impl Drop for BrokenLeafChanged {
+    fn drop(&mut self) {
+        BREAK_LEAF_CHANGED.with(|c| c.set(self.0));
+    }
+}
+
 use super::attrs::AttrBinding;
 use super::binding::{StyleBinding, Tracked};
 use super::identity::{Evidence, Ident, kind_of};
@@ -1702,6 +1731,8 @@ impl LayoutTree {
         }
         let mut leaf = leaf.map(Leaf::measuring);
         let leaf_changed = !Leaf::same_but_objects(node.leaf.as_ref(), leaf.as_ref());
+        #[cfg(feature = "testing")]
+        let leaf_changed = leaf_changed && !BREAK_LEAF_CHANGED.with(std::cell::Cell::get);
         if leaf_changed {
             if let (Some(Leaf::Text { objects: old, .. }), Some(Leaf::Text { objects, .. })) =
                 (&mut node.leaf, &mut leaf)

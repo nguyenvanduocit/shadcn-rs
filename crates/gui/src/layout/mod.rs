@@ -55,6 +55,8 @@ pub use leaf::ImageMeasure;
 #[cfg(not(any(test, feature = "testing")))]
 pub(crate) use leaf::ImageMeasure;
 pub use leaf::Leaf;
+#[cfg(feature = "testing")]
+pub use patch::{BrokenLeafChanged, break_leaf_changed};
 
 pub(crate) use attrs::{AttrBound, attr_def};
 pub(crate) use changes::SlotChange;
