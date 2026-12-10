@@ -38,6 +38,272 @@ impl Rng {
 
 const STATUSES: [u16; 5] = [202, 400, 413, 500, 304];
 
+fn offline_worker(name: &str) -> (Worker, Stub) {
+    let dir = testkit::folder(name);
+    let stub = Stub::start();
+    let mut config = Config::new(gui::field::App::new("field", "1"), &dir);
+    config.endpoint = stub.url.clone();
+    let transport = super::Transport::new(&config).unwrap();
+    let mut worker = Worker::new(config, transport, "abc".into(), Arc::default(), Arc::default(), 0);
+    for item in worker.spool.items() {
+        worker.spool.remove(&item.name);
+    }
+    (worker, stub)
+}
+
+fn drain(worker: &mut Worker) {
+    worker.send(false);
+    worker.finish_answers(std::time::Duration::from_secs(30));
+    assert!(worker.flight.is_empty());
+}
+
+#[test]
+fn field_send_c_full_drain() {
+    let (mut worker, stub) = offline_worker("batch-drain");
+    let line = format!(r#"{{"pad":"{}"}}"#, "x".repeat(998_000));
+    for i in 0..52 {
+        worker.spool.put(Kind::Other, std::slice::from_ref(&line), i);
+    }
+    let start = std::time::Instant::now();
+    drain(&mut worker);
+    let req = stub.requests.lock().unwrap();
+    println!("52 offline groups, {} POSTs, {:?}", req.len(), start.elapsed());
+    assert!(req.iter().all(|&(bytes, count)| bytes <= 5_000_000 && count <= 1000));
+    assert_eq!(req.len(), 11);
+    assert_eq!(req.iter().map(|r| r.1).sum::<usize>(), 52);
+}
+
+#[test]
+fn field_send_c_oversized_group_preserves_small_groups() {
+    let (mut worker, stub) = offline_worker("mixed-sizes");
+    let mut id = 0;
+    for count in [1999, 3, 3] {
+        let mut lines = Vec::new();
+        for _ in 0..count {
+            lines.push(serde_json::json!({"id":id}).to_string());
+            id += 1;
+        }
+        worker.spool.put(Kind::Other, &lines, 1);
+    }
+    drain(&mut worker);
+    let sizes: Vec<_> = stub.requests.lock().unwrap().iter().map(|r| r.1).collect();
+    assert_eq!(sizes, [1000, 999, 6]);
+    let ids: Vec<_> = stub.logs().iter().map(|v| v["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, (0..id).collect::<Vec<_>>());
+}
+
+#[test]
+fn field_send_c_replay_hard_stop() {
+    let (mut worker, stub) = offline_worker("oversized-replay");
+    let line = format!(r#"{{"kind":"event","pad":"{}"}}"#, "x".repeat(1_000_000));
+    worker.spool.put(Kind::Other, &[line], 1);
+    drain(&mut worker);
+    let logs = stub.logs();
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]["cut"].as_u64().unwrap_or(0) > 0);
+    assert!(serde_json::to_vec(&logs[0]).unwrap().len() < 1_000_000);
+}
+
+#[test]
+fn field_send_c_generated_retries() {
+    for seed in [1, 17, 71] {
+        let (mut worker, stub) = offline_worker(&format!("retry-{seed}"));
+        let mut rng = Rng(seed);
+        let mut ids = Vec::new();
+        for group in 0..8 {
+            let mut lines = Vec::new();
+            let extra = if group < 2 { 0 } else { rng.below(4) };
+            for _ in 0..=extra {
+                let id = u64::try_from(ids.len()).unwrap();
+                let pad = "x".repeat(usize::try_from(700_000 + rng.below(280_000)).unwrap());
+                lines.push(serde_json::json!({"id":id,"pad":pad}).to_string());
+                ids.push(id);
+            }
+            worker.spool.put(Kind::Other, &lines, group);
+        }
+        stub.answer(&[if rng.below(2) == 0 { 429 } else { 500 }]);
+        worker.send(false);
+        if rng.below(2) == 0 {
+            worker.finish_answers(std::time::Duration::from_secs(5));
+        }
+        worker.finish();
+        assert_eq!(worker.spool.items().len(), 8);
+        let config = worker.config.clone();
+        drop(worker);
+        let transport = super::Transport::new(&config).unwrap();
+        let mut worker = Worker::new(config, transport, "def".into(), Arc::default(), Arc::default(), 0);
+        drain(&mut worker);
+        let requests = stub.requests.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .all(|&(bytes, count)| bytes <= 5_000_000 && count <= 1000),
+            "seed {seed}"
+        );
+        assert!(requests[0].1 >= 2, "seed {seed}");
+        let got: Vec<_> = stub.logs().iter().filter_map(|l| l["id"].as_u64()).collect();
+        assert_eq!(got, ids);
+    }
+}
+
+#[test]
+fn field_send_c_rejected_group_isolated() {
+    let (mut worker, stub) = offline_worker("isolate");
+    for i in 0..3 {
+        worker
+            .spool
+            .put(Kind::Other, &[serde_json::json!({"id":i}).to_string()], i);
+    }
+    stub.answer(&[413, 202, 400, 202]);
+    drain(&mut worker);
+    let ids: Vec<_> = stub.logs().iter().map(|l| l["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, [0, 2]);
+    assert_eq!(stub.requests.lock().unwrap()[0].1, 3);
+    assert_eq!(worker.counters.take_count("rejected"), 1);
+}
+
+#[test]
+fn field_send_c_daily_rum() {
+    for room in [0, 2_000] {
+        let (mut worker, _) = offline_worker(&format!("daily-rum-{room}"));
+        worker.rum = Some(crate::rum::Rum::new("app".into(), "test", "1", "s".into(), 0));
+        let rum = worker.rum.as_mut().unwrap();
+        rum.frame(
+            crate::encode::Head::read(&testkit::block(1, 0, 0, 0, 1)).unwrap(),
+            || "page".into(),
+        );
+        rum.error(2, "test", Value::Null);
+        let volume = worker.config.directory.join("spool/volume");
+        let day = epoch_millis() / 86_400_000;
+        let before = DAY_BYTES - room;
+        std::fs::write(&volume, format!("{day} {before}\n")).unwrap();
+        worker.send(true);
+        let lines: Vec<_> = worker
+            .spool
+            .items()
+            .into_iter()
+            .flat_map(|i| worker.spool.claim(&i.name).unwrap().1)
+            .collect();
+        let bytes: usize = lines.iter().map(String::len).sum();
+        assert_eq!(
+            std::fs::read_to_string(volume).unwrap().trim(),
+            format!("{day} {}", before + u64::try_from(bytes).unwrap())
+        );
+        assert_eq!(lines.len(), if room == 0 { 0 } else { 2 });
+        assert_eq!(worker.counters.take_count("rum"), if room == 0 { 2 } else { 0 });
+    }
+}
+
+#[test]
+fn field_send_c_action_requires_view() {
+    let (mut worker, _) = offline_worker("action-needs-view");
+    let mut rum = crate::rum::Rum::new("app".into(), "test", "1", "s".into(), 0);
+    rum.frame(
+        crate::encode::Head::read(&testkit::block(1, 0, 0, 0, 1)).unwrap(),
+        || "page".into(),
+    );
+    let room = u64::try_from(rum.fixture_action()).unwrap();
+    worker.rum = Some(rum);
+    let volume = worker.config.directory.join("spool/volume");
+    let before = format!("{} {}\n", epoch_millis() / 86_400_000, DAY_BYTES - room);
+    std::fs::write(&volume, &before).unwrap();
+    worker.send(true);
+    assert!(worker.spool.items().is_empty());
+    assert_eq!(worker.counters.take_count("rum"), 2);
+    assert_eq!(std::fs::read_to_string(volume).unwrap(), before);
+}
+
+#[test]
+fn field_send_c_priority_frames_precede_events_ordinary_follow() {
+    let (mut worker, _) = offline_worker("frame-order");
+    let mut windows = Windows::new(0, Arc::clone(&worker.counters), 200);
+    windows.block(&testkit::block(1, 0, 2, 0, 1), 0);
+    for i in 2..60 {
+        windows.block(&testkit::block(i, 0, 0, 16, i), 0);
+    }
+    windows.close(None, 0);
+    worker.windows = windows.take().0;
+    let profile_bytes = crate::encode::json_len(&worker.decorate(worker.windows[0].logs[0].clone()));
+    let room = u64::try_from(profile_bytes).unwrap() + 2200;
+    let volume = worker.config.directory.join("spool/volume");
+    std::fs::write(
+        volume,
+        format!("{} {}\n", epoch_millis() / 86_400_000, DAY_BYTES - room),
+    )
+    .unwrap();
+    worker.events.push(super::base("event", "app event"));
+    worker.send(true);
+    let logs: Vec<Value> = worker
+        .spool
+        .items()
+        .into_iter()
+        .flat_map(|i| worker.spool.claim(&i.name).unwrap().1)
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect();
+    assert!(logs.iter().any(|l| l["kind"] == "frames" && l["frames"] == 1));
+    assert!(logs.iter().any(|l| l["kind"] == "event"));
+    assert_eq!(worker.counters.take_count("volume_frames"), 58);
+
+    // A refused window cannot consume the session's delta. The next day's frame
+    // uses the same page ID, which the reader must find among admitted logs.
+    let label = "long-page-name".repeat(15);
+    let label: &'static str = Box::leak(label.into_boxed_str());
+    for id in 20..320 {
+        windows.name(gui::profile::NameDelta::Page {
+            id,
+            name: gui::profile::PageLabel::Named(label),
+        });
+    }
+    windows.name(gui::profile::NameDelta::Page {
+        id: 19,
+        name: gui::profile::PageLabel::Named("nineteen"),
+    });
+    let volume = worker.config.directory.join("spool/volume");
+    std::fs::write(&volume, format!("{} {DAY_BYTES}\n", epoch_millis() / 86_400_000)).unwrap();
+    windows.block(&testkit::block(WINDOW_NS + 1, 19, 0, 0, 1), 0);
+    windows.close(None, 0);
+    worker.windows = windows.take().0;
+    assert!(worker.windows[0].profile_end > 1, "page 19 is defined in a spill");
+    worker.send(true);
+    std::fs::write(&volume, "0 0\n").unwrap();
+    windows.block(&testkit::block(2 * WINDOW_NS + 1, 19, 0, 0, 1), 0);
+    windows.close(None, 0);
+    worker.windows = windows.take().0;
+    worker.send(true);
+    let logs: Vec<Value> = worker
+        .spool
+        .items()
+        .into_iter()
+        .flat_map(|i| worker.spool.claim(&i.name).unwrap().1)
+        .map(|line| serde_json::from_str(&line).unwrap())
+        .collect();
+    assert!(logs.iter().any(|l| l["window_index"] == 2 && l["kind"] == "frames"));
+    let pages: HashSet<_> = logs
+        .iter()
+        .filter_map(|l| l.pointer("/names/pages")?.as_array())
+        .flatten()
+        .map(|entry| entry[0].as_u64().unwrap())
+        .collect();
+    for log in logs.iter().filter(|l| l["kind"] == "frames" && l["frames"] == 1) {
+        let raw =
+            miniz_oxide::inflate::decompress_to_vec_zlib(&testkit::unbase64(log["blob"].as_str().unwrap())).unwrap();
+        let mut at = 1;
+        assert_eq!(crate::encode::get_varint(&raw, &mut at), Some(1));
+        let page = u64::from(u16::from_le_bytes([raw[at + 4], raw[at + 5]]));
+        assert!(page == 0 || pages.contains(&page), "missing page {page}");
+    }
+    for _ in 0..2 {
+        windows.name(gui::profile::NameDelta::Page {
+            id: 320,
+            name: gui::profile::PageLabel::Named("twenty"),
+        });
+    }
+    worker.closed_names = windows.take_names();
+    worker.finish();
+    let carry = std::fs::read_to_string(worker.config.directory.join("spool/carry")).unwrap_or_default();
+    assert!(carry.lines().any(|line| line == "pending_names 1"), "{carry}");
+}
+
 /// A subprocess parks at exactly one persistence boundary; the referee kills it there.
 pub(crate) fn checkpoint(point: &str) {
     if std::env::var("FIELD_CLOSE_KILL_AT").as_deref() == Ok(point) {
@@ -86,14 +352,18 @@ fn interrupted_close_conserves_every_carried_count() {
                 id: start.id,
                 outcome: super::Outcome::Sent,
             });
+            let batch = posts.recv().unwrap();
+            worker.apply(super::Answer {
+                id: batch.id,
+                outcome: super::Outcome::Rejected,
+            });
             let window = posts.recv().unwrap();
+            assert_eq!(worker.flight.len(), 1);
             assert!(
                 worker
                     .flight
-                    .as_ref()
-                    .unwrap()
-                    .lines
                     .iter()
+                    .flat_map(|f| f.lines.iter())
                     .any(|line| super::is_window(line))
             );
             answers
@@ -266,7 +536,7 @@ fn run(seed: u64) -> Result<String, String> {
         // This referee counts accepted logs exactly once. The kill-point generator
         // exercises unanswered POSTs separately, under the at-least-once contract.
         worker.finish_answers(std::time::Duration::from_secs(20));
-        assert!(worker.flight.is_none(), "the scripted intake never answered");
+        assert!(worker.flight.is_empty(), "the scripted intake never answered");
         if clean {
             assert!(worker.spool.items().is_empty(), "clean run still has pending groups");
         }

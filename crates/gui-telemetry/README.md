@@ -102,11 +102,17 @@ Every number is in `src/volume.rs` (D310 for the caps, D304 for the intake's lim
   window and its records take at most a sixth of it, about 85 KB. The window log comes first (its profile within
   10 KB before deflate), followed by its names, perf incidents, and frame and present records in the remaining
   space. A window log goes out only if the worker has records or losses to report.
-- At most 125 MB of logs per install per day, every kind counted; past it they are dropped and counted
-  (`dropped.volume`, `dropped.volume_frames`). A window log refused takes its `frames` logs with it. The day's ledger
+- Logs and RUM share 125 MB per install per day. Among pending records the owner admits window profiles first,
+  then detector and jank frames, RUM actions/errors/long tasks, RUM views, app events, and ordinary frames.
+  An action and its first pending view snapshot share one admission. Subsequent actions pay only their own bytes.
+  Drops count in `dropped.volume`, `dropped.volume_frames` and `dropped.rum`. A refused window takes its frames with it. The day's ledger
   (`<folder>/spool/volume`) is read just before each log is admitted and written just after, so apps of one install
   share the cap. Admission uses a nonblocking OS lock and an atomic ledger replacement. Contention or a ledger
   I/O failure denies admission and counts the log under `dropped.volume`.
+  Name definitions advance on daily admission. A later window can supply names for earlier records in the
+  same session. At close, `dropped.pending_names` counts distinct definitions still awaiting admission.
+  This is an upper bound on the number of unresolved referenced IDs. Replay sends the stored definitions
+  with their group.
 - Measured (`cargo test -p gui-telemetry --lib measure -- --nocapture`, a minute at 120 Hz replaying 120 distinct
   frames the engine recorded, logs as sent; the frames' own times vary between runs): frames drawn with no change,
   about 293 KB, every frame sent; a 10,000-row list scrolling every frame, 500 KB, about 6,500 of 7,200 frames sent; a
@@ -127,7 +133,10 @@ acknowledgement, the next send can repeat it. The spool holds 50 MB including `.
 the oldest unclaimed windows first and counts what it evicts. The next start removes stale `.tmp` files and counts
 lost groups in `dropped.spool`.
 
-The owner drains the record pool, builds the windows and writes the spool. A second thread POSTs one claimed group at a time and returns its answer to the owner (D322). Frame collection continues during a slow POST. The engine wakes the owner at most four times per active second. App events, transport answers and stop can also wake it. Pending RUM and app events arm the interval deadline (5 s by default). Both threads sleep while idle. On the UI thread each frame uses the engine's lock-free pool write.
+The owner drains the record pool, builds the windows and writes the spool. A second thread batches consecutive
+claimed groups for the same intake into one POST and returns its answer to the owner (D322). A retryable failure
+leaves every group on the spool. After a multi-group 400 or 413 the owner retries the groups individually and counts
+only individual permanent refusals. Frame collection continues during a slow POST. The engine wakes the owner at most four times per active second. App events, transport answers and stop can also wake it. Pending RUM and app events arm the interval deadline (5 s by default). Both threads sleep while idle. On the UI thread each frame uses the engine's lock-free pool write.
 
 A compositor scroll action uses the first scroller it moves, or its latched scroller when the gesture stays at an edge. Its captured profile site resolves through the window's names delta even after unmount (D323). A live element path can also name the target. `dropped.scroll_targets` counts gestures with an unknown site and an empty path.
 

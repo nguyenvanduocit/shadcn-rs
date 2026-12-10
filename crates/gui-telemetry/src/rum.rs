@@ -73,6 +73,7 @@ pub(crate) struct Rum {
     early_errors: VecDeque<(u64, String, Value)>,
     events: VecDeque<Value>,
     view_events: VecDeque<Value>,
+    admitted_views: BTreeSet<String>,
     dropped: u64,
     unknown_targets: u64,
 }
@@ -95,6 +96,7 @@ impl Rum {
             early_errors: VecDeque::new(),
             events: VecDeque::new(),
             view_events: VecDeque::new(),
+            admitted_views: BTreeSet::new(),
             dropped: 0,
             unknown_targets: 0,
         }
@@ -240,6 +242,14 @@ impl Rum {
             }
             self.dropped = self.dropped.saturating_add(1);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_action(&mut self) -> usize {
+        let event = self.event("action", 2, 0);
+        let bytes = crate::encode::json_len(&event);
+        self.push(event);
+        bytes
     }
 
     pub(crate) fn take_dropped(&mut self) -> u64 {
@@ -400,12 +410,67 @@ impl Rum {
         }
     }
 
-    pub(crate) fn take_lines(&mut self) -> Vec<String> {
-        self.view_events
-            .drain(..)
-            .chain(self.events.drain(..))
-            .map(|event| event.to_string())
-            .collect()
+    pub(crate) fn admit_lines(&mut self, mut charge: impl FnMut(usize) -> bool) -> (Vec<String>, BTreeSet<String>) {
+        if self.view_events.is_empty() && self.events.is_empty() {
+            return Default::default();
+        }
+        let mut snapshots = Vec::new();
+        let mut first = BTreeMap::new();
+        for view in self.view_events.drain(..) {
+            let id = view
+                .pointer("/view/id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            first.entry(id.clone()).or_insert(snapshots.len());
+            snapshots.push((id, view.to_string(), false));
+        }
+        let mut actions = Vec::new();
+        let mut new_views = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        for event in self.events.drain(..) {
+            let line = event.to_string();
+            let id = event.pointer("/view/id").and_then(Value::as_str).unwrap_or_default();
+            let needs_view = event.get("type").is_some_and(|kind| kind == "action")
+                && !self.admitted_views.contains(id)
+                && !new_views.contains(id);
+            let admitted = if needs_view {
+                if let Some((_, snapshot, paid)) = first.get(id).and_then(|i| snapshots.get_mut(*i))
+                    && charge(snapshot.len().saturating_add(line.len()))
+                {
+                    *paid = true;
+                    new_views.insert(id.to_owned());
+                    true
+                } else {
+                    missing.insert(id.to_owned());
+                    false
+                }
+            } else {
+                charge(line.len())
+            };
+            if admitted {
+                actions.push(line);
+            } else {
+                self.dropped = self.dropped.saturating_add(1);
+            }
+        }
+        let mut lines = Vec::new();
+        for (id, line, paid) in snapshots {
+            if paid || ((!missing.contains(&id) || new_views.contains(&id)) && charge(line.len())) {
+                new_views.insert(id);
+                lines.push(line);
+            } else {
+                self.dropped = self.dropped.saturating_add(1);
+            }
+        }
+        lines.extend(actions);
+        (lines, new_views)
+    }
+
+    pub(crate) fn commit_views(&mut self, views: BTreeSet<String>) {
+        self.admitted_views.extend(views);
+        let active: BTreeSet<_> = self.views.iter().map(|v| v.id.as_str()).collect();
+        self.admitted_views.retain(|id| active.contains(id.as_str()));
     }
 
     fn snapshot(&mut self, index: usize, now: u64) {

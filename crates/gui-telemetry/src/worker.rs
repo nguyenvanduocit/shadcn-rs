@@ -63,10 +63,12 @@ pub(crate) struct Counters {
     lost_presents: AtomicU64,
     rum: AtomicU64,
     scroll_targets: AtomicU64,
+    /// Distinct definitions still unadmitted at close, an upper bound on unresolved referenced IDs.
+    pending_names: AtomicU64,
 }
 
 /// The `dropped.<key>` counts, in the order a window log carries them.
-const DROPPED: [&str; 11] = [
+const DROPPED: [&str; 12] = [
     "spool",
     "cut",
     "messages",
@@ -78,6 +80,7 @@ const DROPPED: [&str; 11] = [
     "lost_presents",
     "rum",
     "scroll_targets",
+    "pending_names",
 ];
 const FEED_LOSSES: [&str; 3] = ["frames_dropped", "presents_dropped", "gpu_times_lost"];
 
@@ -107,6 +110,7 @@ impl Counters {
             "lost_presents" => &self.lost_presents,
             "rum" => &self.rum,
             "scroll_targets" => &self.scroll_targets,
+            "pending_names" => &self.pending_names,
             _ => return None,
         })
     }
@@ -337,14 +341,15 @@ enum Outcome {
 struct Flight {
     id: String,
     claim: Option<Claim>,
-    lines: Vec<String>,
-    sent: usize,
+    lines: Arc<[String]>,
+    range: std::ops::Range<usize>,
     rum: bool,
 }
 
 struct Post {
     id: String,
-    request: Request,
+    groups: Vec<(Arc<[String]>, std::ops::Range<usize>)>,
+    rum: bool,
     notify: Option<Arc<crate::Running>>,
 }
 
@@ -374,7 +379,44 @@ impl Transport {
                     .timeout_global(Some(SEND_TIMEOUT))
                     .build()
                     .into();
-                for Post { id, request, notify } in posts {
+                for Post {
+                    id,
+                    groups,
+                    rum,
+                    notify,
+                } in posts
+                {
+                    let lines = groups
+                        .iter()
+                        .flat_map(|(lines, range)| lines.get(range.clone()).unwrap_or_default());
+                    let request = if rum {
+                        let mut body = Vec::new();
+                        for line in lines {
+                            body.extend_from_slice(line.as_bytes());
+                            body.push(b'\n');
+                        }
+                        Request {
+                            path: "rum",
+                            content_type: "text/plain;charset=UTF-8",
+                            encoding: None,
+                            body,
+                        }
+                    } else {
+                        let mut body = vec![b'['];
+                        for (index, line) in lines.enumerate() {
+                            if index > 0 {
+                                body.push(b',');
+                            }
+                            body.extend_from_slice(line.as_bytes());
+                        }
+                        body.push(b']');
+                        Request {
+                            path: "logs",
+                            content_type: "application/json",
+                            encoding: Some("deflate"),
+                            body: encode::zlib(&body),
+                        }
+                    };
                     let token = if request.path == "rum" { &rum_token } else { &logs_token };
                     let outcome = post(&agent, &endpoint, token, request);
                     if answers.send(Answer { id, outcome }).is_err() {
@@ -394,18 +436,22 @@ impl Transport {
     }
 }
 
-/// The largest prefix that fits a logs request, including brackets and separators.
-fn prefix(lines: &[String]) -> usize {
-    let mut bytes = 2usize;
-    let mut count = 0usize;
-    for line in lines.iter().take(BATCH_LOGS) {
-        bytes = bytes.saturating_add(line.len()).saturating_add(usize::from(count > 0));
-        if count > 0 && bytes > BATCH_BYTES {
+/// The cost of the next line, with a comma or newline and the JSON array framing.
+fn batch_size(bytes: usize, count: usize, line: &str, rum: bool) -> Option<usize> {
+    let next = bytes.saturating_add(line.len()).saturating_add(1);
+    (count < BATCH_LOGS && next.saturating_add(usize::from(!rum)) <= BATCH_BYTES).then_some(next)
+}
+
+fn fitting_prefix(lines: &[String], bytes: &mut usize, count: usize, rum: bool) -> usize {
+    let mut sent = 0usize;
+    for line in lines {
+        let Some(next) = batch_size(*bytes, count.saturating_add(sent), line, rum) else {
             break;
-        }
-        count = count.saturating_add(1);
+        };
+        *bytes = next;
+        sent = sent.saturating_add(1);
     }
-    count
+    sent
 }
 
 /// Whether `line` is a window log.
@@ -423,7 +469,9 @@ pub(crate) struct Worker {
     wakes: Arc<AtomicU64>,
     transport: Transport,
     notify: Option<Arc<crate::Running>>,
-    flight: Option<Flight>,
+    flight: Vec<Flight>,
+    /// Groups that shared a permanent refusal must be tried alone.
+    isolate: std::collections::BTreeSet<String>,
     closing: bool,
     queue: std::collections::VecDeque<crate::spool::Item>,
     spool: Spool,
@@ -474,7 +522,8 @@ impl Worker {
             wakes,
             transport,
             notify: None,
-            flight: None,
+            flight: Vec::new(),
+            isolate: Default::default(),
             closing: false,
             queue: Default::default(),
             spool,
@@ -624,6 +673,10 @@ impl Worker {
 
     /// Drain the pool and persist the closing window before waiting for the outstanding POST.
     fn finish(&mut self) {
+        // Stop has just been received. Local persistence consumes the same budget
+        // as the answer wait, with headroom for a late macOS scheduler wake.
+        let stop = Instant::now();
+        let deadline = stop.checked_add(Duration::from_millis(5)).unwrap_or(stop);
         self.closing = true;
         if let Some(mut collector) = self.collector.take() {
             collector.stop(self.rum.as_mut());
@@ -632,10 +685,11 @@ impl Worker {
         }
         self.collect_incidents();
         self.send(true);
+        self.counters.add("pending_names", self.closed_names.pending_count());
         self.spool.add_carry(&self.counters.carry());
         #[cfg(test)]
         conserve::checkpoint("staged");
-        self.finish_answers(Duration::from_millis(100));
+        self.finish_answers_until(deadline);
         #[cfg(test)]
         conserve::checkpoint("answered");
         // A permanent refusal during the wait may have returned more counts.
@@ -719,8 +773,19 @@ impl Worker {
     /// the cap keeps is the profile first, and a window's frames never arrive without their window log.
     fn spool_logs(&mut self, kind: Kind, logs: Vec<Map<String, Value>>) {
         let now = epoch_millis();
-        let mut lines = Vec::with_capacity(logs.len());
-        let mut window_lost: Option<(Loss, Vec<String>)> = None;
+        let mut lines = Vec::new();
+        self.admit_logs(kind, logs, now, &mut lines, &mut None);
+        self.put(kind, &lines, now);
+    }
+
+    fn admit_logs(
+        &mut self,
+        kind: Kind,
+        logs: impl IntoIterator<Item = Map<String, Value>>,
+        now: u64,
+        lines: &mut Vec<String>,
+        window_lost: &mut Option<Loss>,
+    ) {
         for mut log in logs {
             if kind == Kind::Window && log.get("kind").is_some_and(|kind| kind == "window") {
                 // RUM can finish actions after the collector built this window.
@@ -735,8 +800,8 @@ impl Worker {
             let Ok(line) = serde_json::to_string(&log) else {
                 continue;
             };
-            if let Some((_, rest)) = &mut window_lost {
-                rest.push(line);
+            if let Some(loss) = *window_lost {
+                self.counters.lose(&[line], loss);
                 continue;
             }
             let frames_log = log.get("kind").and_then(Value::as_str) == Some("frames");
@@ -754,21 +819,24 @@ impl Worker {
             };
             match loss {
                 None => lines.push(line),
-                Some(loss) if kind == Kind::Window => window_lost = Some((loss, vec![line])),
-                Some(loss) => self.counters.lose(&[line], loss),
+                Some(loss) => {
+                    self.counters.lose(&[line], loss);
+                    if kind == Kind::Window {
+                        *window_lost = Some(loss);
+                    }
+                }
             }
         }
-        if let Some((loss, rest)) = window_lost {
-            self.counters.lose(&rest, loss);
-        }
-        self.put(kind, &lines, now);
     }
 
-    fn put(&mut self, kind: Kind, lines: &[String], now: u64) {
-        let sending = self.flight.as_ref().map(|f| f.id.as_str());
-        for group in self.spool.put_while_sending(kind, lines, now, sending) {
+    fn put(&mut self, kind: Kind, lines: &[String], now: u64) -> bool {
+        let (admitted, dropped) = self
+            .spool
+            .put_while_sending(kind, lines, now, |name| self.flight.iter().any(|f| f.id == name));
+        for group in dropped {
             self.counters.lose(&group, Loss::Spool);
         }
+        admitted
     }
 
     fn decorate(&self, log: Map<String, Value>) -> Map<String, Value> {
@@ -785,33 +853,74 @@ impl Worker {
             self.counters.add("scroll_targets", rum.take_unknown_targets());
             self.counters.add("rum", rum.take_dropped());
         }
-        for closed in std::mem::take(&mut self.windows) {
-            self.spool_logs(Kind::Window, closed.logs);
-        }
-        #[cfg(test)]
-        if last {
-            conserve::checkpoint("windows staged");
-        }
-        if !self.events.is_empty() {
-            let events = std::mem::take(&mut self.events);
-            self.spool_logs(Kind::Other, events);
-        }
-        #[cfg(test)]
-        if last {
-            conserve::checkpoint("events staged");
+        let now = epoch_millis();
+        // Admit each tier across all ready windows. Keep the resulting lines of
+        // each window in one spool group for eviction and refusal accounting.
+        let mut windows: Vec<_> = std::mem::take(&mut self.windows)
+            .into_iter()
+            .map(|mut closed| {
+                let mut logs = std::mem::take(&mut closed.logs).into_iter();
+                let mut lines = Vec::new();
+                let mut lost = None;
+                self.admit_logs(
+                    Kind::Window,
+                    logs.by_ref().take(closed.profile_end),
+                    now,
+                    &mut lines,
+                    &mut lost,
+                );
+                (
+                    logs,
+                    closed.priority_end.saturating_sub(closed.profile_end),
+                    lines,
+                    lost,
+                    closed,
+                )
+            })
+            .collect();
+        for (logs, count, lines, lost, _) in &mut windows {
+            self.admit_logs(Kind::Window, logs.by_ref().take(*count), now, lines, lost);
         }
         if let Some(rum) = &mut self.rum {
-            let lines = rum.take_lines();
+            let (lines, views) = rum.admit_lines(|bytes| self.spool.take_day(now, bytes));
+            self.counters.add("rum", rum.take_dropped());
             let pending = rum.pending();
-            self.put(Kind::Rum, &lines, epoch_millis());
+            if self.put(Kind::Rum, &lines, now)
+                && let Some(rum) = &mut self.rum
+            {
+                rum.commit_views(views);
+            }
             if !last && pending {
                 self.deadline = deadline;
                 self.arm();
             }
         }
+        let events = std::mem::take(&mut self.events);
+        let mut event_lines = Vec::new();
+        self.admit_logs(Kind::Other, events, now, &mut event_lines, &mut None);
+        for (logs, _, mut lines, mut lost, closed) in windows {
+            self.admit_logs(Kind::Window, logs, now, &mut lines, &mut lost);
+            if self.put(Kind::Window, &lines, now) {
+                closed.admit_definitions(lines.len().min(closed.profile_end));
+            }
+        }
+        #[cfg(test)]
+        if last {
+            conserve::checkpoint("windows staged");
+        }
+        self.put(Kind::Other, &event_lines, now);
+        #[cfg(test)]
+        if last {
+            conserve::checkpoint("events staged");
+        }
         if !last {
             self.apply_ready();
-            self.queue = self.spool.items().into();
+            self.queue = self
+                .spool
+                .items()
+                .into_iter()
+                .filter(|item| !self.flight.iter().any(|f| f.id == item.name))
+                .collect();
             self.submit();
         }
     }
@@ -828,55 +937,108 @@ impl Worker {
 
     /// Start at most one POST, holding the file claim on the owner until acknowledgement.
     fn submit(&mut self) {
-        if self.closing || self.flight.is_some() {
+        if self.closing || !self.flight.is_empty() {
             return;
         }
+        let mut count = 0usize;
+        let mut bytes = 0usize;
         while let Some(item) = self.queue.pop_front() {
-            let Some((claim, lines)) = self.spool.claim(&item.name) else {
+            let rum = item.is_rum();
+            if self
+                .flight
+                .first()
+                .is_some_and(|f| f.rum != rum || self.isolate.contains(&item.name))
+            {
+                self.queue.push_front(item);
+                break;
+            }
+            let Some((claim, mut lines)) = self.spool.claim(&item.name) else {
+                if count > 0 {
+                    self.queue.push_front(item);
+                    break;
+                }
                 continue;
             };
+            if !rum && lines.iter().any(|line| line.len() >= crate::volume::HARD_STOP) {
+                self.repair_oversized(&item, &mut lines);
+            }
             if lines.is_empty() {
                 self.spool.remove(&item.name);
                 continue;
             }
-            let rum = item.is_rum();
-            let sent = if rum { lines.len() } else { prefix(&lines) };
-            let request = if rum {
-                if !self.accepts_rum(&lines) {
-                    continue;
+            if rum && !self.accepts_rum(&lines) {
+                continue;
+            }
+            let sent = fitting_prefix(&lines, &mut bytes, count, rum);
+            if count > 0 && sent < lines.len() {
+                self.queue.push_front(item);
+                break;
+            }
+            if sent == 0 {
+                if let Some((first, rest)) = lines.split_first()
+                    && self.spool.rewrite(&item.name, rest)
+                {
+                    self.counters.lose(std::slice::from_ref(first), Loss::Cut);
+                    self.queue.push_front(item);
                 }
-                Request {
-                    path: "rum",
-                    content_type: "text/plain;charset=UTF-8",
-                    encoding: None,
-                    body: format!("{}\n", lines.join("\n")).into_bytes(),
-                }
-            } else {
-                let data = lines.get(..sent).unwrap_or_default().join(",");
-                Request {
-                    path: "logs",
-                    content_type: "application/json",
-                    encoding: Some("deflate"),
-                    body: encode::zlib(format!("[{data}]").as_bytes()),
-                }
-            };
+                continue;
+            }
+            let stop = sent < lines.len() || self.isolate.contains(&item.name);
+            count = count.saturating_add(sent);
+            self.flight.push(Flight {
+                id: item.name,
+                claim,
+                lines: lines.into(),
+                range: 0..sent,
+                rum,
+            });
+            if stop {
+                break;
+            }
+        }
+        self.post_claims();
+    }
+
+    fn post_claims(&mut self) {
+        if let Some(first) = self.flight.first() {
             let post = Post {
-                id: item.name.clone(),
-                request,
+                id: first.id.clone(),
+                groups: self
+                    .flight
+                    .iter()
+                    .map(|f| (Arc::clone(&f.lines), f.range.clone()))
+                    .collect(),
+                rum: first.rum,
                 notify: self.notify.clone(),
             };
             if self.transport.requests.send(post).is_err() {
-                return;
+                self.flight.clear();
             }
-            self.flight = Some(Flight {
-                id: item.name,
-                claim,
-                lines,
-                sent,
-                rum,
-            });
-            return;
         }
+    }
+
+    fn repair_oversized(&mut self, item: &crate::spool::Item, lines: &mut Vec<String>) {
+        let mut lost_window = false;
+        lines.retain_mut(|line| {
+            if !lost_window && line.len() < crate::volume::HARD_STOP {
+                return true;
+            }
+            if !lost_window && let Ok(mut log) = serde_json::from_str::<Map<String, Value>>(line) {
+                lost_window = log.get("kind").is_some_and(|k| k == "window");
+                if !log.get("kind").is_some_and(|k| k == "frames")
+                    && hard_stop(&mut log).is_some()
+                    && let Ok(cut) = serde_json::to_string(&log)
+                {
+                    *line = cut;
+                    lost_window = false;
+                    self.counters.add("cut", 1);
+                    return true;
+                }
+            }
+            self.counters.lose(std::slice::from_ref(line), Loss::Cut);
+            false
+        });
+        self.spool.rewrite(&item.name, lines);
     }
 
     fn apply_ready(&mut self) {
@@ -886,51 +1048,82 @@ impl Worker {
     }
 
     fn apply(&mut self, answer: Answer) {
-        let Some(flight) = self.flight.take() else { return };
-        if answer.id != flight.id {
-            self.flight = Some(flight);
+        let Some(first) = self.flight.first() else { return };
+        if answer.id != first.id {
             return;
         }
-        match answer.outcome {
-            Outcome::Retry => self.queue.retain(|i| i.is_rum() != flight.rum),
-            Outcome::Rejected if flight.claim.is_some() && flight.lines.first().is_some_and(|line| is_window(line)) => {
-                self.spool.retire_window(&flight.id, &flight.lines, Loss::Rejected);
+        if answer.outcome == Outcome::Retry {
+            self.queue.retain(|i| i.is_rum() != first.rum);
+            self.flight.clear();
+        } else if answer.outcome == Outcome::Rejected && self.flight.len() > 1 {
+            for flight in self.flight.drain(..).rev() {
+                self.isolate.insert(flight.id.clone());
+                self.queue.push_front(crate::spool::Item {
+                    name: flight.id,
+                    size: 0,
+                });
             }
-            outcome => {
-                let (sent, rest) = flight.lines.split_at(flight.sent);
-                let lost_window = outcome == Outcome::Rejected && sent.iter().any(|line| is_window(line));
-                if outcome == Outcome::Rejected {
-                    self.counters
-                        .lose(if lost_window { &flight.lines } else { sent }, Loss::Rejected);
-                }
-                let remaining = if lost_window { &[] } else { rest };
-                self.spool.rewrite(&flight.id, remaining);
-                if !remaining.is_empty() {
-                    self.queue.push_front(crate::spool::Item {
-                        name: flight.id.clone(),
-                        size: 0,
-                    });
-                }
+        } else {
+            for flight in std::mem::take(&mut self.flight) {
+                self.apply_group(flight, answer.outcome);
             }
         }
-        drop(flight);
         self.submit();
     }
 
+    fn apply_group(&mut self, mut flight: Flight, outcome: Outcome) {
+        if outcome == Outcome::Rejected || flight.range.end == flight.lines.len() {
+            self.isolate.remove(&flight.id);
+        }
+        let pending = flight.lines.get(flight.range.start..).unwrap_or_default();
+        match outcome {
+            Outcome::Rejected if flight.claim.is_some() && pending.first().is_some_and(|line| is_window(line)) => {
+                self.spool.retire_window(&flight.id, pending, Loss::Rejected);
+            }
+            outcome => {
+                let (sent, rest) = pending.split_at(flight.range.len());
+                let lost_window = outcome == Outcome::Rejected && sent.iter().any(|line| is_window(line));
+                if outcome == Outcome::Rejected {
+                    self.counters
+                        .lose(if lost_window { pending } else { sent }, Loss::Rejected);
+                }
+                let remaining = if lost_window { &[] } else { rest };
+                let written = self.spool.rewrite(&flight.id, remaining);
+                if remaining.is_empty() {
+                    return;
+                }
+                if written {
+                    self.queue.push_front(crate::spool::Item {
+                        name: flight.id,
+                        size: 0,
+                    });
+                } else if !self.closing {
+                    // A split group owns this POST alone. Keep its claim and send the next
+                    // piece from the snapshot. On retry or exit the original replays.
+                    let count = fitting_prefix(remaining, &mut 0, 0, flight.rum);
+                    if count > 0 {
+                        flight.range = flight.range.end..flight.range.end.saturating_add(count);
+                        self.flight.push(flight);
+                        self.post_claims();
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn finish_answers(&mut self, budget: Duration) {
-        let start = Instant::now();
-        while self.flight.is_some() {
-            let remaining = budget.saturating_sub(start.elapsed());
+        let now = Instant::now();
+        self.finish_answers_until(now.checked_add(budget).unwrap_or(now));
+    }
+
+    fn finish_answers_until(&mut self, deadline: Instant) {
+        while !self.flight.is_empty() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
-            // macOS can coalesce a single 100 ms park to 250 ms. Check the
-            // absolute budget between short parks, only while closing.
-            match self
-                .transport
-                .answers
-                .recv_timeout(remaining.min(Duration::from_millis(5)))
-            {
+            match self.transport.answers.recv_timeout(remaining) {
                 Ok(answer) => self.apply(answer),
                 Err(RecvTimeoutError::Timeout) => {
                     #[cfg(test)]
@@ -1004,6 +1197,20 @@ mod tests {
     /// D304: a batch never passes 5 MB of JSON nor 1,000 logs; the first line always goes.
     #[test]
     fn a_batch_is_capped_by_bytes_and_by_logs() {
+        let prefix = |lines: &[String]| {
+            let mut bytes = 0;
+            lines
+                .iter()
+                .enumerate()
+                .take_while(|(count, line)| {
+                    let Some(next) = batch_size(bytes, *count, line, false) else {
+                        return false;
+                    };
+                    bytes = next;
+                    true
+                })
+                .count()
+        };
         assert_eq!(prefix(&vec!["x".repeat(1_000_000); 6]), 4);
         assert_eq!(prefix(&vec!["{}".to_owned(); BATCH_LOGS + 1]), BATCH_LOGS);
     }

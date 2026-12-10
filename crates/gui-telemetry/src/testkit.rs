@@ -11,11 +11,35 @@ use serde_json::Value;
 
 use crate::encode;
 
+pub(crate) fn unbase64(text: &str) -> Vec<u8> {
+    let digits: Vec<u32> = text
+        .bytes()
+        .filter(|c| *c != b'=')
+        .map(|c| match c {
+            b'A'..=b'Z' => u32::from(c.wrapping_sub(b'A')),
+            b'a'..=b'z' => u32::from(c.wrapping_sub(b'a')).wrapping_add(26),
+            b'0'..=b'9' => u32::from(c.wrapping_sub(b'0')).wrapping_add(52),
+            b'+' => 62,
+            _ => 63,
+        })
+        .collect();
+    let mut out = Vec::new();
+    for chunk in digits.chunks(4) {
+        let word = chunk
+            .iter()
+            .zip([18u32, 12, 6, 0])
+            .fold(0u32, |w, (d, s)| w | d.wrapping_shl(s));
+        out.extend(word.to_be_bytes().iter().skip(1).take(chunk.len().saturating_sub(1)));
+    }
+    out
+}
+
 /// A local logs intake: each logs post gets the next status of its script (202 once it runs out); the logs of a 2xx
 /// are kept. Anything else (RUM) gets a 202.
 pub(crate) struct Stub {
     pub(crate) url: String,
     got: Arc<Mutex<Vec<Value>>>,
+    pub(crate) requests: Arc<Mutex<Vec<(usize, usize)>>>,
     script: Arc<Mutex<VecDeque<u16>>>,
 }
 
@@ -26,6 +50,8 @@ impl Stub {
         let got = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(VecDeque::new()));
         let (store, statuses) = (Arc::clone(&got), Arc::clone(&script));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let sizes = Arc::clone(&requests);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
@@ -50,12 +76,11 @@ impl Stub {
                 }
                 let status = if line.starts_with("POST /logs?") {
                     let status = statuses.lock().unwrap().pop_front().unwrap_or(202);
+                    let json = miniz_oxide::inflate::decompress_to_vec_zlib(&body).unwrap();
+                    let logs: Vec<Value> = serde_json::from_slice(&json).unwrap();
+                    sizes.lock().unwrap().push((json.len(), logs.len()));
                     if (200..300).contains(&status) {
-                        let json = miniz_oxide::inflate::decompress_to_vec_zlib(&body).unwrap();
-                        store
-                            .lock()
-                            .unwrap()
-                            .extend(serde_json::from_slice::<Vec<Value>>(&json).unwrap());
+                        store.lock().unwrap().extend(logs);
                     }
                     status
                 } else {
@@ -67,7 +92,12 @@ impl Stub {
                 ));
             }
         });
-        Self { url, got, script }
+        Self {
+            url,
+            got,
+            script,
+            requests,
+        }
     }
 
     /// The statuses the next logs posts get, in turn.

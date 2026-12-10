@@ -160,6 +160,14 @@ pub(crate) struct Names {
     sites_new: Vec<(u32, u32, &'static str)>,
     names_new: Vec<u32>,
     pages_new: Vec<u16>,
+    admitted: std::rc::Rc<std::cell::Cell<NamePosition>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct NamePosition {
+    pages: usize,
+    sites: usize,
+    signals: usize,
 }
 
 impl Names {
@@ -181,8 +189,9 @@ impl Names {
     fn take(&mut self, delta: NameDelta) {
         match delta {
             NameDelta::Site { id, parent, name } => {
-                self.sites.insert(id, (parent, name));
-                self.sites_new.push((id, parent, name));
+                if self.sites.insert(id, (parent, name)).is_none() {
+                    self.sites_new.push((id, parent, name));
+                }
             }
             NameDelta::Signal { id, name } => {
                 let text = match name {
@@ -190,11 +199,11 @@ impl Names {
                     SignalName::At(at) => format!("{}:{}:{}", at.file(), at.line(), at.column()),
                     _ => format!("signal#{id}"),
                 };
-                self.signals.insert(id, text);
-                self.names_new.push(id);
+                if self.signals.insert(id, text).is_none() {
+                    self.names_new.push(id);
+                }
             }
-            NameDelta::Page { id, name } => {
-                self.pages.insert(id, name);
+            NameDelta::Page { id, name } if self.pages.insert(id, name).is_none() => {
                 self.pages_new.push(id);
             }
             _ => {}
@@ -237,14 +246,22 @@ impl Names {
         }
     }
 
-    fn pending(&self) -> bool {
-        !(self.sites_new.is_empty() && self.names_new.is_empty() && self.pages_new.is_empty())
+    fn remaining(&self, at: NamePosition) -> usize {
+        self.pages_new
+            .len()
+            .saturating_sub(at.pages)
+            .saturating_add(self.sites_new.len().saturating_sub(at.sites))
+            .saturating_add(self.names_new.len().saturating_sub(at.signals))
+    }
+
+    pub(crate) fn pending_count(&self) -> u64 {
+        u64::try_from(self.remaining(self.admitted.get())).unwrap_or(u64::MAX)
     }
 
     /// The delta not sent yet, within about `share` bytes (at least one entry when any wait), and how many of its
     /// names were cut to [`NAME_BYTES`]: pages first, then sites, then signal names. What does not fit stays for the
     /// next log.
-    fn delta(&mut self, share: usize) -> (Value, u64) {
+    fn delta(&self, at: &mut NamePosition, share: usize) -> (Value, u64) {
         let mut cut = 0u64;
         let mut used = 40usize;
         // Whether `entry` goes in this delta (the first always does); `was` is whether its name was cut.
@@ -261,44 +278,41 @@ impl Names {
         };
         let mut taken = 0usize;
         let mut pages = Vec::new();
-        let mut keep_pages = Vec::new();
-        for id in std::mem::take(&mut self.pages_new) {
+        for &id in self.pages_new.iter().skip(at.pages) {
             let (text, was) = clip(self.page_name(id));
             let entry = json!([id, text]);
-            if keep_pages.is_empty() && fits(&entry, taken > 0, was) {
+            if fits(&entry, taken > 0, was) {
                 pages.push(entry);
                 taken = taken.saturating_add(1);
             } else {
-                keep_pages.push(id);
+                break;
             }
         }
-        self.pages_new = keep_pages;
+        at.pages = at.pages.saturating_add(pages.len());
         let mut sites = Vec::new();
-        let mut keep_sites = Vec::new();
-        for (id, parent, name) in std::mem::take(&mut self.sites_new) {
+        for &(id, parent, name) in self.sites_new.iter().skip(at.sites) {
             let (text, was) = clip(name.to_owned());
             let entry = json!([id, parent, text]);
-            if keep_sites.is_empty() && fits(&entry, taken > 0, was) {
+            if fits(&entry, taken > 0, was) {
                 sites.push(entry);
                 taken = taken.saturating_add(1);
             } else {
-                keep_sites.push((id, parent, name));
+                break;
             }
         }
-        self.sites_new = keep_sites;
+        at.sites = at.sites.saturating_add(sites.len());
         let mut names = Vec::new();
-        let mut keep_names = Vec::new();
-        for id in std::mem::take(&mut self.names_new) {
+        for &id in self.names_new.iter().skip(at.signals) {
             let (sent, was) = clip(self.signal(id));
             let entry = json!([id, sent]);
-            if keep_names.is_empty() && fits(&entry, taken > 0, was) {
+            if fits(&entry, taken > 0, was) {
                 names.push(entry);
                 taken = taken.saturating_add(1);
             } else {
-                keep_names.push(id);
+                break;
             }
         }
-        self.names_new = keep_names;
+        at.signals = at.signals.saturating_add(names.len());
         (json!({ "sites": sites, "names": names, "pages": pages }), cut)
     }
 }
@@ -372,6 +386,25 @@ impl Open {
 pub(crate) struct Closed {
     /// The `window` log, then its `frames` logs.
     pub(crate) logs: Vec<Map<String, Value>>,
+    /// End of the profile and name spills, then end of detector/jank data.
+    pub(crate) profile_end: usize,
+    pub(crate) priority_end: usize,
+    admitted: std::rc::Rc<std::cell::Cell<NamePosition>>,
+    name_ends: Vec<NamePosition>,
+}
+
+impl Closed {
+    pub(crate) fn admit_definitions(&self, lines: usize) {
+        if let Some(end) = self.name_ends.get(..lines).and_then(|ends| ends.last()) {
+            // Several windows can be encoded before their admission decisions.
+            let previous = self.admitted.get();
+            self.admitted.set(NamePosition {
+                pages: previous.pages.max(end.pages),
+                sites: previous.sites.max(end.sites),
+                signals: previous.signals.max(end.signals),
+            });
+        }
+    }
 }
 
 /// The windows of one session's records.
@@ -428,6 +461,10 @@ impl Windows {
 
     pub(crate) fn name(&mut self, delta: NameDelta) {
         self.names.take(delta);
+    }
+
+    pub(crate) fn take_names(&mut self) -> Names {
+        std::mem::take(&mut self.names)
     }
 
     fn stage_present(&mut self, present: Arc<Present>) {
@@ -599,7 +636,11 @@ impl Windows {
             .saturating_add(self.decoration)
             .saturating_add(WINDOW_TAIL);
         let mut left = budget.saturating_sub(own);
-        let (names, cut) = self.names.delta(LOG_CEILING.saturating_sub(own).min(left));
+        let mut position = self.names.admitted.get();
+        let (names, cut) = self
+            .names
+            .delta(&mut position, LOG_CEILING.saturating_sub(own).min(left));
+        let mut name_ends = vec![position];
         left = left.saturating_sub(json_bytes(&names));
         window.insert("names".to_owned(), names);
         if cut > 0 {
@@ -611,7 +652,7 @@ impl Windows {
         let last = end_ns.is_some();
         let spill_keys =
             encode::json_len(&frames_log(open.index, &[], self.window, &[])).saturating_add(self.decoration);
-        while self.names.pending() {
+        while self.names.remaining(position) > 0 {
             let room = if last {
                 LOG_CEILING
             } else {
@@ -621,7 +662,8 @@ impl Windows {
                 break;
             }
             let mut spill = frames_log(open.index, &[], self.window, &[]);
-            let (names, cut) = self.names.delta(room);
+            let (names, cut) = self.names.delta(&mut position, room);
+            name_ends.push(position);
             spill.insert("names".to_owned(), names);
             if cut > 0 {
                 spill.insert("names_cut".to_owned(), Value::from(cut));
@@ -645,6 +687,7 @@ impl Windows {
                 }
             }
         }
+        let profile_end = logs.len();
         let mut incidents_unsent = 0u64;
         for incident in std::mem::take(&mut open.incidents) {
             let bytes = encode::json_len(&incident.log).saturating_add(self.decoration);
@@ -656,6 +699,7 @@ impl Windows {
             logs.push(incident.log);
         }
         let chosen = choose(&open, &presents, self.window, left, self.decoration);
+        let priority_end = logs.len().saturating_add(chosen.priority_logs);
         logs.extend(chosen.logs);
         let unsent = chosen.unsent.saturating_add(open.unsent);
         if let Some(window) = logs.first_mut() {
@@ -668,7 +712,13 @@ impl Windows {
                 window.insert(format!("dropped.{key}"), Value::from(counter));
             }
         }
-        self.ready.push(Closed { logs });
+        self.ready.push(Closed {
+            logs,
+            profile_end,
+            priority_end,
+            admitted: self.names.admitted.clone(),
+            name_ends,
+        });
     }
 
     /// What closed since the last call, and the long tasks seen.
@@ -698,6 +748,7 @@ fn frames_log(index: u64, blocks: &[&[u8]], window: u16, presents: &[&Present]) 
 /// A window's `frames` logs and what they left out.
 struct Chosen {
     logs: Vec<Map<String, Value>>,
+    priority_logs: usize,
     sent: u64,
     unsent: u64,
     presents_sent: u64,
@@ -737,6 +788,7 @@ fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, de
     order.sort_by_key(|(rank, at, _)| (*rank, *at));
     let mut chosen = Chosen {
         logs: Vec::new(),
+        priority_logs: 0,
         sent: 0,
         unsent: 0,
         presents_sent: 0,
@@ -786,7 +838,19 @@ fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, de
     };
     let mut scale = (1usize, 1usize);
     let mut scratch = Vec::new();
-    for (_, _, record) in order {
+    let mut priority = true;
+    for (rank, _, record) in order {
+        if priority && rank > Rank::Jank {
+            if !current.is_empty() {
+                let (bytes, actual, raws) = finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
+                spent = spent.saturating_add(bytes);
+                scale = (actual.max(1), raws.max(1));
+                estimate = 0;
+                raw = 0;
+            }
+            chosen.priority_logs = chosen.logs.len();
+            priority = false;
+        }
         let bytes = match record {
             Record::Frame(block) => block,
             Record::Present(present) => {
@@ -819,6 +883,9 @@ fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, de
     if !current.is_empty() {
         finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
     }
+    if priority {
+        chosen.priority_logs = chosen.logs.len();
+    }
     chosen.unsent = u64::try_from(open.kept.len())
         .unwrap_or(u64::MAX)
         .saturating_sub(chosen.sent);
@@ -845,7 +912,7 @@ impl Collector {
     }
 
     pub(crate) fn take_names(&mut self) -> Names {
-        std::mem::take(&mut self.windows.names)
+        self.windows.take_names()
     }
 
     pub(crate) fn new(feed: Feed, windows: Windows) -> Self {
@@ -1029,28 +1096,7 @@ mod tests {
         b
     }
 
-    fn unbase64(text: &str) -> Vec<u8> {
-        let digits: Vec<u32> = text
-            .bytes()
-            .filter(|c| *c != b'=')
-            .map(|c| match c {
-                b'A'..=b'Z' => u32::from(c.wrapping_sub(b'A')),
-                b'a'..=b'z' => u32::from(c.wrapping_sub(b'a')).wrapping_add(26),
-                b'0'..=b'9' => u32::from(c.wrapping_sub(b'0')).wrapping_add(52),
-                b'+' => 62,
-                _ => 63,
-            })
-            .collect();
-        let mut out = Vec::new();
-        for chunk in digits.chunks(4) {
-            let word = chunk
-                .iter()
-                .zip([18u32, 12, 6, 0])
-                .fold(0u32, |w, (d, s)| w | d.wrapping_shl(s));
-            out.extend(word.to_be_bytes().iter().skip(1).take(chunk.len().saturating_sub(1)));
-        }
-        out
-    }
+    use crate::testkit::unbase64;
 
     fn windows() -> Windows {
         Windows::new(1_000, Arc::new(Counters::default()), 200)

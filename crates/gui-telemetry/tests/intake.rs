@@ -50,6 +50,61 @@ fn kind(log: &Value) -> &str {
 }
 
 #[test]
+fn field_send_c_close_during_batch() {
+    let held = Intake::hanging();
+    let mut maximum = Duration::ZERO;
+    for round in 0..20 {
+        let dir = folder(&format!("close-batch-{round}"));
+        let spool = dir.join("spool");
+        std::fs::create_dir_all(&spool).unwrap();
+        for i in 0..3 {
+            std::fs::write(spool.join(format!("0000000000001-feed-{i:06}-o1.jsonl")), "{}\n").unwrap();
+        }
+        let telemetry = Telemetry::start(config(&held.url, &dir));
+        held.wait_for("held batch", |got| got.len() > round);
+        assert_eq!(held.requests()[round].logs().len(), 4);
+        let start = Instant::now();
+        drop(telemetry);
+        maximum = maximum.max(start.elapsed());
+        assert_eq!(spooled(&dir).len(), 4, "round {round}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    println!("20 held POST closes: max {maximum:?}");
+    assert!(maximum <= Duration::from_millis(100), "{maximum:?}");
+}
+
+#[test]
+fn field_send_c_suffix_survives_rewrite_failure_and_close() {
+    let intake = Intake::start(&[202, 500]);
+    let dir = folder("failed-suffix-rewrite");
+    let spool = dir.join("spool");
+    std::fs::create_dir_all(&spool).unwrap();
+    let name = "0000000000001-feed-000001-o1001.jsonl";
+    let body = "{}\n".repeat(1000) + "{\"id\":\"tail\"}\n";
+    std::fs::write(spool.join(name), &body).unwrap();
+    std::fs::create_dir(spool.join(format!("{name}.tmp"))).unwrap();
+    let cfg = config(&intake.url, &dir).interval(Duration::from_secs(3600));
+    let first = Telemetry::start(cfg.clone());
+    intake.wait_for("500 on the suffix", |got| {
+        got.iter()
+            .any(|g| g.status == 500 && g.logs().iter().any(|log| log["id"] == "tail"))
+    });
+    drop(first);
+    let original = std::fs::read_to_string(spool.join(name)).ok();
+    let next = Telemetry::start(cfg);
+    intake.wait_for("restart session", |got| {
+        got.iter()
+            .filter(|g| g.is_logs() && g.accepted())
+            .flat_map(Got::logs)
+            .any(|log| log["session_id"] == next.session())
+    });
+    drop(next);
+    assert_eq!(intake.logs().iter().filter(|v| v["id"] == "tail").count(), 1);
+    assert_eq!(original.as_ref(), Some(&body));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn carry_survives_interrupted_close() {
     const DIR: &str = "FIELD_CLOSE_CARRY_CHILD";
     if let Ok(dir) = std::env::var(DIR) {

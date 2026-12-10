@@ -257,6 +257,11 @@ share one of 64 recycled, preallocated 8 KB blocks. When the pool is full, the f
 dropped, and the drop is counted. The UI thread never blocks and never allocates. The exact layouts are in
 `profile/record.rs` and in the tables of the fixtures README.
 
+- Decided (D328, D329; FIELD-DELTA, `docs/research-2026-12-10-field-delta.md`): these layouts are unchanged in
+  memory and in the pool. Only the frames blob that carries them changes (§7, frames blob v3). That blob sends each
+  field of §4.1, the block header and every §4.2 entry value as a column of zigzag deltas against the previous frame
+  in the same blob. The decoder rebuilds these exact bytes.
+
 ### 4.1 `FrameRecord`: 384 bytes
 
 | offset | fields |
@@ -393,6 +398,23 @@ The next start sends whatever is left.
   Frames left out are counted. Measured: a quiet session sends every frame (about 225–300 KB a minute). A busy
   120 Hz session sends 68–97% of its frames at about 500 KB (`crates/gui-telemetry/src/measure.rs`). A frames blob
   delta-coded across frames is the open lever for sending every frame there.
+- Decided (D328, D329; FIELD-DELTA, not yet built): frames blob v3 sends every frame of the three `measure.rs`
+  cases at 120 Hz.
+  - **Per minute.** Measured on 7,200 distinct engine frames per case, `frames` logs take 22.8 / 225 / 424 KB
+    a minute (idle / 10k-row scroll / App Data). v2 takes 157 / 452 / 815 KB.
+  - **Self-contained blobs.** Each blob is one delta chain, so it decodes alone, and a lost or resent log (D322)
+    never breaks another.
+  - **Text encoding.** Every blob becomes zlib then base85 (RFC 1924). This waits on a live intake round-trip
+    probe; if the probe fails, blobs stay base64, at 24 / 241 / 452 KB.
+  - **Chooser.** It sizes each log exactly, so the 1/32 estimate margin goes. Each log's frames are encoded in
+    `t0` order.
+  - **Cost.** Encoding takes 0.7–2.4 µs per frame on the worker, against 2.3–8.3 µs for v2. The UI thread is
+    unchanged.
+  - **Measure harness.** `measure.rs` must replay at least 1,200 distinct frames. A 120-frame cycle repeats
+    inside each delta column, and deflate then makes App Data look like 9.7 B per frame instead of 59.
+  - **Out of scope.** Field-like App Data, with render times and one present per frame, still exceeds the share
+    (613 KB). The next lever is time precision in the records (−29% at 42 ns), filed separately. It is not a blob
+    change.
 
 **Windows.** A window is a fixed 10 s of session-monotonic time, aligned to the session start. Windows are sent while
 frames flow, never while idle. The README is fixed to say so.
@@ -435,7 +457,8 @@ actions, errors and long tasks. Discarded RUM events count in `dropped.rum`.
 | rule | detail |
 |---|---|
 | one attribute per blob | Each blob is zlib (HTTP `deflate`) then base64, in one string attribute. There is no chunking: the intake keeps a string attribute whole up to at least 1,040,000 characters. |
-| frames blob v2 | Version byte 2, ULEB128 frame count, then each 384-byte frame and its attribution block. The present section starts with the OS window (little-endian u16) and a ULEB128 present count. Each 64-byte present is followed by a ULEB128 member count and that many 12-byte entries (`input_seq` little-endian u32, `arrival_ns` little-endian u64). |
+| frames blob v3 (D328, D329; FIELD-DELTA, replaces v2) | Version byte 3, then ULEB128 n frames. Then 113 columns (the §4.1 fields and the block header, in offset order), each n ULEB128 zigzag deltas against the previous frame in the blob, with wrapping in the field's width. `frame` is stored as delta − 1 and `t0_ns` as delta of delta. Then one flag byte per entry (1 = the same key as the entry at the same index of the previous frame), the keys of unflagged entries as ULEB128, and four value columns of deltas against the matched entry, or against 0. Then the OS window (u16), ULEB128 m presents, 12 present columns (deltas against the previous present; `target`, `drawing`, `submitted` and `shown` are taken relative to the same present's `vblank_ns` first), a member-count column, then `input_seq` and `arrival_ns` columns. Each blob starts its delta base at zero. Counts are checked against the bytes left, and trailing bytes are an error. The README's table is canonical. |
+| frames blob v2 (superseded by v3 when FIELD-DELTA lands) | Version byte 2, ULEB128 frame count, then each 384-byte frame and its attribution block. The present section starts with the OS window (little-endian u16) and a ULEB128 present count. Each 64-byte present is followed by a ULEB128 member count and that many 12-byte entries (`input_seq` little-endian u32, `arrival_ns` little-endian u64). |
 | profile blob v1 | ULEB128 header `version, folded, stacks`, then ULEB128 fields `page, why, phase, site, op, count, unchanged, self_ns, max_ns` for each stack. |
 | deflated request bodies | Request bodies are sent `Content-Encoding: deflate` (zlib, `miniz_oxide`), which cuts blob-heavy logs to about 0.75 of their size. Budgets count the uncompressed JSON. |
 | hard stop per log | A log at or above about 1 MiB gets a **202 with its attributes silently dropped**, join keys included. The sender uses a 1,000,000-byte JSON hard stop. It records bytes removed in `cut`. An oversize `frames` log is dropped whole, counted in `dropped.cut`. |

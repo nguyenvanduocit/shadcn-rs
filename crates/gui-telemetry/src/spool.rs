@@ -343,7 +343,7 @@ impl Spool {
     /// each as the lines it still held, this group's own when it alone is over.
     #[cfg(test)]
     pub(crate) fn put(&mut self, kind: Kind, lines: &[String], now_ms: u64) -> Vec<Vec<String>> {
-        self.put_while_sending(kind, lines, now_ms, None)
+        self.put_while_sending(kind, lines, now_ms, |_| false).1
     }
 
     pub(crate) fn put_while_sending(
@@ -351,10 +351,10 @@ impl Spool {
         kind: Kind,
         lines: &[String],
         now_ms: u64,
-        sending: Option<&str>,
-    ) -> Vec<Vec<String>> {
+        sending: impl Fn(&str) -> bool,
+    ) -> (bool, Vec<Vec<String>>) {
         if lines.is_empty() {
-            return Vec::new();
+            return (false, Vec::new());
         }
         let name = self.next_name(kind, lines.len(), now_ms);
         let mut body = String::with_capacity(
@@ -368,12 +368,12 @@ impl Spool {
         }
         let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
         if size > self.cap {
-            return vec![lines.to_vec()];
+            return (false, vec![lines.to_vec()]);
         }
         let (room, mut dropped) = self.make_room(size, sending);
         let Some(room) = room else {
             dropped.push(lines.to_vec());
-            return dropped;
+            return (false, dropped);
         };
         let carry = if kind == Kind::Window { self.lock_carry() } else { None };
         let merged = carry.as_ref().filter(|c| !c.text.is_empty()).and_then(|c| {
@@ -390,7 +390,7 @@ impl Spool {
                 Some(claim) => Some(claim),
                 None => {
                     self.memory.insert(name, body.into_bytes());
-                    return dropped;
+                    return (true, dropped);
                 }
             },
             None => None,
@@ -407,11 +407,13 @@ impl Spool {
                 drop(fs::rename(carry.dir.join(CARRY_FILE), carry.dir.join(name)));
                 #[cfg(test)]
                 crate::worker::conserve::checkpoint("published");
-                return dropped;
+                return (true, dropped);
             }
         }
-        self.write(name, body);
-        dropped
+        if !self.write_group(&name, &body) {
+            self.memory.insert(name, body.into_bytes());
+        }
+        (true, dropped)
     }
 
     fn next_name(&mut self, kind: Kind, logs: usize, now_ms: u64) -> String {
@@ -424,30 +426,22 @@ impl Spool {
         )
     }
 
-    /// Write group `name` whole (a `.tmp`, then renamed over it), or keep it in memory when the folder fails.
-    fn write(&mut self, name: String, body: String) {
-        let written = match &self.dir {
-            Some(dir) => {
-                let tmp = dir.join(format!("{name}.tmp"));
-                fs::write(&tmp, body.as_bytes()).is_ok() && fs::rename(&tmp, dir.join(&name)).is_ok()
-            }
-            None => false,
-        };
-        if !written {
-            if let Some(dir) = &self.dir {
-                drop(fs::remove_file(dir.join(format!("{name}.tmp"))));
-                // A copy on disk would be sent besides the one in memory.
-                drop(fs::remove_file(dir.join(&name)));
-            }
-            self.memory.insert(name, body.into_bytes());
+    /// Publish a complete group. Only the rename changes the durable original.
+    fn write_group(&self, name: &str, body: &str) -> bool {
+        let Some(dir) = &self.dir else { return false };
+        let tmp = dir.join(format!("{name}.tmp"));
+        if fs::write(&tmp, body).is_ok() && fs::rename(&tmp, dir.join(name)).is_ok() {
+            return true;
         }
+        drop(fs::remove_file(tmp));
+        false
     }
 
     /// Group `name` now holds only `lines`, what of it the intake did not take (X2): none, and it is removed.
-    pub(crate) fn rewrite(&mut self, name: &str, lines: &[String]) {
+    pub(crate) fn rewrite(&mut self, name: &str, lines: &[String]) -> bool {
         if lines.is_empty() {
             self.remove(name);
-            return;
+            return true;
         }
         let mut body = String::new();
         for line in lines {
@@ -456,8 +450,9 @@ impl Spool {
         }
         if self.memory.contains_key(name) {
             self.memory.insert(name.to_owned(), body.into_bytes());
+            true
         } else {
-            self.write(name.to_owned(), body);
+            self.write_group(name, &body)
         }
     }
 
@@ -473,7 +468,7 @@ impl Spool {
     }
 
     /// Drop the oldest groups, windows first, until `incoming` more bytes fit: each dropped group's lines.
-    fn make_room(&mut self, incoming: u64, sending: Option<&str>) -> (Option<u64>, Vec<Vec<String>>) {
+    fn make_room(&mut self, incoming: u64, sending: impl Fn(&str) -> bool) -> (Option<u64>, Vec<Vec<String>>) {
         let mut items = self.items();
         let mut total = items.iter().fold(incoming.saturating_add(self.tmp_bytes()), |n, i| {
             n.saturating_add(i.size)
@@ -486,7 +481,7 @@ impl Spool {
             }
             // Memory fallback groups have no file lock. Their outstanding POST
             // must retain the same protection against eviction as a disk group.
-            if Some(item.name.as_str()) == sending {
+            if sending(&item.name) {
                 continue;
             }
             if let Some((claim, lines)) = self.claim(&item.name) {
