@@ -1889,7 +1889,7 @@ impl TextSystem {
             };
             let y = ks.rows.first().map_or(0.0, |r| r.parley_baseline);
             let cursor = ParleyCursor::from_point(&ks.layout, x - c.dx, y);
-            let i = cursor.index().saturating_sub(ks.key.lead);
+            let i = hit_edge(ks, cursor.index(), x - c.dx).saturating_sub(ks.key.lead);
             return k.start.saturating_add(i).min(k.end);
         }
         // The kept unit nearest `x`, and where in it (Parley's x).
@@ -1906,7 +1906,7 @@ impl TextSystem {
         };
         let y = s.rows.get(c.line).map_or(0.0, |r| r.parley_baseline);
         let i = ParleyCursor::from_point(&s.layout, px, y).index();
-        back(i.clamp(range.0, range.1))
+        back(hit_edge(s, i.clamp(range.0, range.1), px))
     }
 
     /// Where the caret for byte offset `at` sits, relative to the text box.
@@ -1993,6 +1993,17 @@ impl TextSystem {
             };
         };
         let (y, height) = s.rows.get(c.line).map_or((0.0, t.line_height), |r| (r.top, r.height));
+        // A byte inside a grapheme stands at its start ([`exposed_edge`]),
+        // whether the cut keeps it or not.
+        let lead = s.key.lead;
+        let at = if (piece.start..=piece.end).contains(&at) {
+            let local = at.saturating_sub(piece.start).saturating_add(lead);
+            piece
+                .start
+                .saturating_add(exposed_edge(s, local, false).saturating_sub(lead))
+        } else {
+            at
+        };
         let rtl = s.key.rtl;
         // By the ellipsis: where the kept text ends.
         let edge = if rtl { c.ellipsis_at + c.ellipsis } else { c.ellipsis_at };
@@ -2008,7 +2019,7 @@ impl TextSystem {
             let g = ParleyCursor::from_byte_index(&ks.layout, local, Affinity::Downstream).geometry(&ks.layout, 1.0);
             return caret(crate::convert::f64_to_f32(g.x0) + c.dx);
         }
-        let local = at.saturating_sub(piece.start).saturating_add(s.key.lead);
+        let local = at.saturating_sub(piece.start).saturating_add(lead);
         let g = ParleyCursor::from_byte_index(&s.layout, local, Affinity::Downstream).geometry(&s.layout, 1.0);
         let px = crate::convert::f64_to_f32(g.x0);
         // The kept unit the caret stands at an edge of, at Parley's x.
@@ -2083,6 +2094,26 @@ impl TextSystem {
             }
             let Some(s) = self.shaped.get(&piece.hash) else {
                 continue;
+            };
+            // A paragraph cut short selects whole graphemes ([`exposed_edge`]):
+            // its ends inside one go to its start, and to its end for a
+            // range's end; a caret's range stays one.
+            let (from, to) = if cut.is_some() {
+                let lead = s.key.lead;
+                let snap = |at: usize, forward: bool| {
+                    if (piece.start..=piece.end).contains(&at) {
+                        let local = at.saturating_sub(piece.start).saturating_add(lead);
+                        piece
+                            .start
+                            .saturating_add(exposed_edge(s, local, forward).saturating_sub(lead))
+                    } else {
+                        at
+                    }
+                };
+                let start = snap(from, false);
+                (start, if to == from { start } else { snap(to, true) })
+            } else {
+                (from, to)
             };
             let cut_line = cut.filter(|c| c.piece == pi).map(|c| c.line);
             let a = from
@@ -3615,15 +3646,55 @@ fn box_range(s: &Shaped, id: u64) -> (usize, usize) {
 /// (UAX #29, by the ICU data Parley's analysis uses), its lead aside: the
 /// piece's grapheme checkpoints, made the first time one is asked.
 fn grapheme_starts(s: &Shaped, at: usize) -> bool {
+    grapheme_edge(s, at, false) == at
+}
+
+/// Byte `at` of `s`'s layout text on a grapheme boundary of its text (its
+/// lead aside): `at` itself on one, else the boundary before it, or after
+/// it when `forward`.
+fn grapheme_edge(s: &Shaped, at: usize, forward: bool) -> usize {
     let lead = s.key.lead;
-    let Some(at) = at.checked_sub(lead).filter(|&at| at > 0) else {
-        return true;
+    let Some(i) = at.checked_sub(lead).filter(|&i| i > 0) else {
+        return at;
     };
     let text = s.content.get(lead..).unwrap_or_default();
-    s.graphemes
+    let snapped = s
+        .graphemes
         .get_or_init(|| Arc::new(ranges::GraphemeCheckpoints::new(text)))
-        .snap(text, at, false)
-        == at
+        .snap(text, i, forward);
+    lead.saturating_add(snapped)
+}
+
+/// The one boundary rule of a paragraph cut short (D1, TEXT-CUT-CLUSTER):
+/// every byte its hit, caret and selection give or take is a grapheme
+/// boundary, as its units are and as a screen reader's ranges snap
+/// ([`ranges::RangeGeometry`]). A byte inside a grapheme (one a style run
+/// split, which Parley's cursors stop inside) goes to the boundary before
+/// it, or after it when `forward`; a ligature's letters stay apart.
+fn exposed_edge(s: &Shaped, at: usize, forward: bool) -> usize {
+    #[cfg(test)]
+    if tests::UNSNAPPED.with(std::cell::Cell::get) {
+        return at;
+    }
+    grapheme_edge(s, at, forward)
+}
+
+/// [`exposed_edge`] for a hit at Parley's `px` on byte `i` of `s`'s
+/// layout: of the boundaries around it, the one whose caret is nearer.
+fn hit_edge(s: &Shaped, i: usize, px: f32) -> usize {
+    let (before, after) = (exposed_edge(s, i, false), exposed_edge(s, i, true));
+    if before == after {
+        return before;
+    }
+    let x = |j: usize| {
+        let caret = ParleyCursor::from_byte_index(&s.layout, j, Affinity::Downstream);
+        crate::convert::f64_to_f32(caret.geometry(&s.layout, 1.0).x0)
+    };
+    if (x(before) - px).abs() <= (x(after) - px).abs() {
+        before
+    } else {
+        after
+    }
 }
 
 /// The units of `line` a cut keeps or drops whole, in visual order, each

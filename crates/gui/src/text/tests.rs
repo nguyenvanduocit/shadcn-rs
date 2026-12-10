@@ -110,6 +110,9 @@ crate::engine::engine_local! {
     /// The broken variant a cluster referee must catch ([`units`] joining
     /// clusters only across ligatures, as before TEXT-CUT-CLUSTER).
     [Fork] pub(super) static UNGLUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The broken variant of D1: a cut line's hit, caret and selection
+    /// take a byte inside a grapheme as it comes ([`exposed_edge`]).
+    [Fork] pub(super) static UNSNAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn style(size: f32, line_height: f32, weight: u16) -> ResolvedText {

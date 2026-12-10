@@ -36,11 +36,13 @@ fn boundaries(text: &str) -> Vec<usize> {
 
 /// What the cut of `p` in `t` at `width` puts out, in the paragraph's bytes:
 /// every unit of its cut line (or of the prefix a clamp keeps, shaped as a
-/// line of its own), and the bytes it keeps of that line. None when nothing
+/// line of its own), the bytes it keeps of that line, and what it claims
+/// shows: the lines before it whole, and what it keeps. None when nothing
 /// is cut.
 struct CutOut {
     units: Vec<(usize, usize)>,
     kept: Vec<(usize, usize)>,
+    shown: Vec<(usize, usize)>,
 }
 
 /// Where the lines of `p` in `t` at `width` start and end, in the
@@ -81,8 +83,13 @@ fn cut_out(ts: &mut TextSystem, p: Paragraph<'_>, t: &ResolvedText, width: f32) 
     let mut out = CutOut {
         units: Vec::new(),
         kept: Vec::new(),
+        shown: Vec::new(),
     };
     let s = ts.shaped.get(&piece.hash)?;
+    let line_start = s.layout.get(c.line)?.text_range().start;
+    // The lines before the cut line show whole.
+    out.shown
+        .push((0, piece.start.saturating_add(line_start.saturating_sub(s.key.lead))));
     units_of(s, c.line, piece.start, &mut out.units);
     match c.keep {
         Keep::Visual { .. } => {
@@ -100,6 +107,7 @@ fn cut_out(ts: &mut TextSystem, p: Paragraph<'_>, t: &ResolvedText, width: f32) 
             }
         }
     }
+    out.shown.extend(out.kept.iter().copied());
     Some(out)
 }
 
@@ -121,25 +129,32 @@ fn tally(glyphs: &[(u32, u32)]) -> Map<(u32, u32), usize> {
 /// The referee's verdict on one cut: what it saw wrong, the visible first
 /// (glyphs, then the bytes kept, then the units). `edges` are the
 /// paragraph's grapheme boundaries; `cluster` the glyphs one cluster draws
-/// with its split (only those no other text draws), and `drawn` the glyphs
-/// drawn.
-fn judge(out: Option<&CutOut>, edges: &[usize], cluster: &Map<(u32, u32), usize>, drawn: &[(u32, u32)]) -> Vec<String> {
+/// with its split, drawn alone (only those no other text draws); `at` where
+/// the cluster occurs; `drawn` the glyphs drawn.
+/// What is drawn is judged by the glyphs, not by the cut's own records:
+/// each glyph of the cluster drawn exactly as many times as the clusters the
+/// cut claims to show (all of a cluster or none of it, and none missing or
+/// extra), so a draw that drops or splits a kept grapheme fails.
+fn judge(
+    out: Option<&CutOut>,
+    edges: &[usize],
+    cluster: &Map<(u32, u32), usize>,
+    at: &[(usize, usize)],
+    drawn: &[(u32, u32)],
+) -> Vec<String> {
     let mut wrong = Vec::new();
-    // Each of the cluster's glyphs drawn as many times over as the others:
-    // all of a cluster or none of it (its base with its marks).
+    let shown = at
+        .iter()
+        .filter(|o| out.is_none_or(|out| out.shown.iter().any(|s| s.0 <= o.0 && o.1 <= s.1)))
+        .count();
     let got = tally(drawn);
     let counts: Vec<(usize, usize)> = cluster
         .iter()
         .map(|(g, &n)| (got.get(g).copied().unwrap_or(0), n))
         .collect();
-    let whole = counts.first().is_none_or(|&(h0, n0)| {
-        counts
-            .iter()
-            .all(|&(h, n)| h.checked_rem(n) == Some(0) && h.saturating_mul(n0) == h0.saturating_mul(n))
-    });
-    if !whole {
+    if counts.iter().any(|&(h, n)| h != n.saturating_mul(shown)) {
         wrong.push(format!(
-            "glyphs: drawn, a cluster's (times drawn, per cluster) {counts:?}"
+            "glyphs: drawn (times, per cluster) {counts:?}, the cut shows {shown} clusters"
         ));
     }
     let edge = |at: usize| edges.binary_search(&at).is_ok();
@@ -149,6 +164,96 @@ fn judge(out: Option<&CutOut>, edges: &[usize], cluster: &Map<(u32, u32), usize>
         }
         if let Some(u) = out.units.iter().find(|u| !edge(u.0) || !edge(u.1)) {
             wrong.push(format!("units: one over bytes {u:?} ends inside a grapheme"));
+        }
+    }
+    wrong
+}
+
+/// Where `cluster` occurs in `text`, by bytes.
+fn occurrences(text: &str, cluster: &str) -> Vec<(usize, usize)> {
+    text.match_indices(cluster)
+        .map(|(at, c)| (at, at.saturating_add(c.len())))
+        .collect()
+}
+
+/// The answers a cut line gives besides its glyphs, judged against
+/// grapheme boundaries `edges` (ICU's) and against each other: a hit swept
+/// over the line lands on a boundary (or the text's end, past the
+/// ellipsis); a caret at a byte inside a grapheme stands where its
+/// grapheme's start does; and the selection of `a..end` and `0..a`, for
+/// each `a` of `picks`, covers what a screen reader's range of the same
+/// bytes does, line by line (by its left and right).
+fn agreement(
+    ts: &mut TextSystem,
+    p: Paragraph<'_>,
+    t: &ResolvedText,
+    w: f32,
+    edges: &[usize],
+    picks: &[usize],
+) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let len = p.content.len();
+    let edge = |at: usize| edges.binary_search(&at).is_ok();
+    let mut laid = Vec::new();
+    ts.lay_out_into(p, t, Some(w), &mut laid);
+    let Some(c) = ts.cut(p, &laid, t, Some(w)) else {
+        return wrong;
+    };
+    let mut x = -2.0;
+    while x < w + 2.0 {
+        let at = ts.hit_cut(&laid, c, x, len);
+        if at != len && !edge(at) {
+            wrong.push(format!("hit: x {x} lands on byte {at}, inside a grapheme"));
+            break;
+        }
+        x += 1.25;
+    }
+    for (at, _) in p.content.char_indices().filter(|&(at, _)| !edge(at)) {
+        let start = edges
+            .get(edges.partition_point(|&e| e <= at).saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let (inside, whole) = (ts.caret_cut(&laid, c, at, t), ts.caret_cut(&laid, c, start, t));
+        if (inside.x - whole.x).abs() > 0.01 {
+            wrong.push(format!(
+                "caret: byte {at} at x {}, its grapheme's start {start} at {}",
+                inside.x, whole.x
+            ));
+            break;
+        }
+    }
+    let geometry = ts.range_geometry(Arc::from(p.content), p, t, Some(w), (0.0, 0.0));
+    // Left and right by line top, of what each covers.
+    let extents = |boxes: &mut dyn Iterator<Item = Bounds>| {
+        let mut by: Vec<(i32, f32, f32)> = Vec::new();
+        for b in boxes {
+            let y = crate::convert::f32_to_i32((b.y * 2.0).round());
+            match by.iter_mut().find(|e| e.0 == y) {
+                Some(e) => {
+                    e.1 = e.1.min(b.x);
+                    e.2 = e.2.max(b.x + b.width);
+                }
+                None => by.push((y, b.x, b.x + b.width)),
+            }
+        }
+        by.sort_by_key(|e| e.0);
+        by
+    };
+    for &a in picks {
+        for range in [a..len, 0..a] {
+            if range.is_empty() {
+                continue;
+            }
+            let selected = extents(&mut ts.selection(p, t, Some(w), range.start, range.end).into_iter());
+            let read = extents(&mut geometry.rects(range.clone()).into_iter().map(|r| r.bounds));
+            let agree = selected.len() == read.len()
+                && selected
+                    .iter()
+                    .zip(&read)
+                    .all(|(s, r)| s.0 == r.0 && (s.1 - r.1).abs() <= 0.5 && (s.2 - r.2).abs() <= 0.5);
+            if !agree {
+                wrong.push(format!("selection: {range:?} covers {selected:?}, read as {read:?}"));
+            }
         }
     }
     wrong
@@ -318,6 +423,10 @@ fn generate(seed: u64) -> Report {
                     }
                     let full = ts.measure(&text, &free, None).0;
                     let edges = boundaries(&text);
+                    let at = occurrences(&text, cluster);
+                    // The bytes a selection may start or end at: every
+                    // character's, inside a grapheme too.
+                    let bytes: Vec<usize> = text.char_indices().map(|c| c.0).collect();
                     report.cases = report.cases.saturating_add(1);
                     let mut w = 1.0 + rng.unit();
                     while w < full + 8.0 {
@@ -340,7 +449,13 @@ fn generate(seed: u64) -> Report {
                         let out = cut_out(&mut ts, p, &t, w);
                         let drawn_now = faces(&drawn(&mut ts, p, &t, Some(w)));
                         report.cuts = report.cuts.saturating_add(usize::from(out.is_some()));
-                        for e in judge(out.as_ref(), &edges, &glyphs, &drawn_now) {
+                        for e in judge(out.as_ref(), &edges, &glyphs, &at, &drawn_now) {
+                            report.wrong.push(format!("{what} at {w}: {e}"));
+                        }
+                        let picks: Vec<usize> = (0..3)
+                            .filter_map(|_| bytes.get(rng.index(bytes.len())).copied())
+                            .collect();
+                        for e in agreement(&mut ts, p, &t, w, &edges, &picks) {
                             report.wrong.push(format!("{what} at {w}: {e}"));
                         }
                         w += 1.0 + 2.0 * rng.unit();
@@ -428,6 +543,112 @@ fn the_cluster_referee_catches_a_cut_that_joins_only_ligatures() {
 }
 
 #[test]
+fn the_cluster_referee_catches_a_hit_caret_or_selection_inside_a_kept_grapheme() {
+    // The broken variant of D1: hit, caret and selection on a cut line take
+    // a byte inside a grapheme as it comes. The agreement sweep finds it.
+    UNSNAPPED.with(|u| u.set(true));
+    let r = generate(SEEDS[0]);
+    UNSNAPPED.with(|u| u.set(false));
+    let found = |what: &str| r.wrong.iter().filter(|w| w.contains(what)).count();
+    let (hits, carets, selections) = (found("hit:"), found("caret:"), found("selection:"));
+    eprintln!("unsnapped: {hits} hits, {carets} carets, {selections} selections inside a grapheme");
+    assert!(
+        hits > 0 && carets > 0 && selections > 0,
+        "{:#?}",
+        r.wrong.iter().take(10).collect::<Vec<_>>()
+    );
+}
+
+/// Codex's case (TEXT-CUT-CLUSTER r1): 👍🏽 with its skin tone larger, then
+/// letters, truncated at 75px: the hand and its tone kept, as one unit.
+fn kept_split_emoji() -> (&'static str, [Run; 1], ResolvedText) {
+    (
+        "\u{1f44d}\u{1f3fd}abcdefghij",
+        [run(4..8, style(20.0, 24.0, 400))],
+        ResolvedText {
+            truncate: true,
+            ..style(16.0, 24.0, 400)
+        },
+    )
+}
+
+#[test]
+fn a_hit_on_a_cut_line_lands_inside_no_kept_grapheme() {
+    // r1 finding 1 (classes 32, 26): a hit over the hand gave byte 4,
+    // between it and its tone, where the caret stands past both.
+    let (text, runs, t) = kept_split_emoji();
+    let p = Paragraph::new(text, &runs);
+    let edges = boundaries(text);
+    let mut ts = TextSystem::new();
+    let mut laid = Vec::new();
+    ts.lay_out_into(p, &t, Some(75.0), &mut laid);
+    let c = ts.cut(p, &laid, &t, Some(75.0)).expect("cut short at 75px");
+    let inside: Vec<(u16, usize)> = (0..75_u16)
+        .map(|x| (x, ts.hit_cut(&laid, c, f32::from(x), text.len())))
+        .filter(|&(_, at)| at != text.len() && edges.binary_search(&at).is_err())
+        .collect();
+    assert!(inside.is_empty(), "hits inside a grapheme (x, byte): {inside:?}");
+    let caret = |at| ts.caret_cut(&laid, c, at, &t).x;
+    assert!(
+        (caret(4) - caret(0)).abs() <= 0.01,
+        "a caret at byte 4 stands at {}, its grapheme's start at {}",
+        caret(4),
+        caret(0)
+    );
+}
+
+#[test]
+fn a_selection_inside_a_kept_grapheme_covers_what_a_screen_reader_reads() {
+    // r1 finding 2 (classes 26, 32): the selection of 4..end started at the
+    // tone (x 16); a screen reader's range of the same bytes, snapped to
+    // the grapheme, starts at the hand (x 0).
+    let (text, runs, t) = kept_split_emoji();
+    let p = Paragraph::new(text, &runs);
+    let edges = boundaries(text);
+    let mut ts = TextSystem::new();
+    let wrong = agreement(&mut ts, p, &t, 75.0, &edges, &[4]);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_cluster_referee_catches_a_draw_that_drops_a_kept_grapheme() {
+    // r1 finding 3 (class 11): x́ kept, its glyphs taken out of what is
+    // drawn. The judge reads the draw against what the cut keeps, and finds
+    // it short; the draw as it is passes.
+    let base = ResolvedText {
+        truncate: true,
+        ..style(16.0, 24.0, 400)
+    };
+    let bigger = ResolvedText {
+        size: 20.0,
+        ..base.clone()
+    };
+    let text = "x\u{301}abcdefghijk";
+    let runs = [run(1..3, bigger.clone())];
+    let p = Paragraph::new(text, &runs);
+    let edges = boundaries(text);
+    let mut ts = TextSystem::new();
+    let one = [run(1..3, bigger)];
+    let mut cluster = tally(&faces(&drawn(&mut ts, Paragraph::new("x\u{301}", &one), &base, None)));
+    for g in faces(&drawn(&mut ts, Paragraph::from("abcdefghijk\u{2026}"), &base, None)) {
+        cluster.remove(&g);
+    }
+    assert_eq!(cluster.len(), 2, "a base and a mark of their own: {cluster:?}");
+    let out = cut_out(&mut ts, p, &base, 60.0).expect("cut short at 60px");
+    assert!(out.kept.contains(&(0, 3)), "x́ kept: {:?}", out.kept);
+    let painted = faces(&drawn(&mut ts, p, &base, Some(60.0)));
+    let at = occurrences(text, "x\u{301}");
+    let ok = judge(Some(&out), &edges, &cluster, &at, &painted);
+    assert!(ok.is_empty(), "the draw as it is: {ok:?}");
+    let short: Vec<(u32, u32)> = painted.iter().copied().filter(|g| !cluster.contains_key(g)).collect();
+    let wrong = judge(Some(&out), &edges, &cluster, &at, &short);
+    assert!(
+        wrong.iter().any(|w| w.starts_with("glyphs:")),
+        "a kept x́ not drawn: {wrong:?}"
+    );
+}
+
+#[test]
 #[ignore = "issue 933: an emergency break falls where Parley forced a cluster boundary at a style run"]
 fn an_emergency_break_falls_inside_no_grapheme_a_style_run_splits() {
     // 👍🏽 with tabular-nums on its modifier, two lines at 29.7px: the
@@ -473,7 +694,7 @@ fn a_grapheme_bidi_splits_is_kept_or_dropped_whole() {
     for width in 2..120 {
         let w = f32::from(u16::try_from(width).unwrap_or(0));
         let out = cut_out(&mut ts, p, &t, w);
-        for e in judge(out.as_ref(), &edges, &Map::default(), &[]) {
+        for e in judge(out.as_ref(), &edges, &Map::default(), &[], &[]) {
             wrong.push(format!("at {width}: {e}"));
         }
     }
@@ -505,13 +726,14 @@ fn a_style_run_inside_a_grapheme_makes_no_cut_inside_it() {
         None,
     )));
     assert_eq!(cluster.len(), 2, "a base and a mark: {cluster:?}");
+    let at = occurrences(&text, "x\u{301}");
     let mut ts = TextSystem::new();
     let mut failures = Vec::new();
     for width in 20..240 {
         let w = f32::from(u16::try_from(width).unwrap_or(0));
         let out = cut_out(&mut ts, p, &base, w);
         let glyphs = faces(&drawn(&mut ts, p, &base, Some(w)));
-        for e in judge(out.as_ref(), &edges, &cluster, &glyphs) {
+        for e in judge(out.as_ref(), &edges, &cluster, &at, &glyphs) {
             failures.push(format!("at {width}: {e}"));
         }
     }
