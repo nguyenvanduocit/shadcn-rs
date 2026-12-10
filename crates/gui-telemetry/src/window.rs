@@ -1238,6 +1238,7 @@ mod tests {
         gesture.first_input_seq = 41;
         gesture.latency_p95_us = 64_000;
         w.stage_present(Arc::new(Present {
+            drawn: None,
             header,
             members: Vec::new(),
             interval_ns: 16_000_000,

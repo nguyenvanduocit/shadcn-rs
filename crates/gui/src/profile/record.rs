@@ -153,9 +153,9 @@ pub(crate) enum Count {
     ChunksVisited,
     /// Encodes.
     Encoded,
-    /// Bytes uploaded.
+    /// Bytes uploaded to GPU buffers, excluding atlas texture writes.
     UploadedBytes,
-    /// Glyph-atlas bytes.
+    /// Bytes uploaded to glyph and icon atlas textures, excluding buffer writes.
     AtlasBytes,
     /// Damaged pixels.
     DamagePx,

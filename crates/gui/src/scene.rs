@@ -989,7 +989,9 @@ pub struct Drawn {
     /// Chunks whose instances were written again (new, recorded again, or
     /// moved to another state or atlas page).
     pub encoded: usize,
-    /// Bytes written to GPU buffers.
+    /// Bytes uploaded to glyph and icon atlas textures, excluding buffer writes.
+    pub atlas_bytes: u64,
+    /// Bytes written to GPU buffers, excluding atlas texture uploads.
     pub uploaded: u64,
     /// Physical pixels redrawn, and the rectangles they were merged into.
     pub damage: u64,

@@ -90,6 +90,7 @@ pub(crate) fn get_varint(bytes: &[u8], at: &mut usize) -> Option<u64> {
 
 /// A whole present copied off the feed on the worker.
 pub(crate) struct Present {
+    pub(crate) drawn: Option<gui::profile::DrawnCounts>,
     pub(crate) header: [u8; PRESENT_BYTES],
     pub(crate) members: Vec<PresentInput>,
     pub(crate) interval_ns: u64,
@@ -102,6 +103,7 @@ impl Present {
         if header_is_v2(&header) {
             Some(Self {
                 header,
+                drawn: shows.drawn,
                 members: shows.members.to_vec(),
                 interval_ns: shows.interval_ns,
                 gesture: shows.gesture,

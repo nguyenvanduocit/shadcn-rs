@@ -74,7 +74,8 @@ impl Frames {
             let mut joined = false;
             if head.commit != 0 {
                 while let Some(present) = self.presents.front() {
-                    let shows = Shows::new(&present.members, present.interval_ns, present.gesture);
+                    let mut shows = Shows::new(&present.members, present.interval_ns, present.gesture);
+                    shows.drawn = present.drawn;
                     let handled = Handled::new(&waiting.seqs, waiting.truncated);
                     if self
                         .joiner
@@ -124,6 +125,71 @@ mod tests {
     use crate::testkit;
 
     #[test]
+    fn field_detect_seeded_attempts_join_queued_frames_once() {
+        for seed in 1_u64..=64 {
+            let mut queue = Frames::default();
+            let mut commit = 0_u64;
+            let mut state = seed;
+            for _ in 0..64 {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let first = commit + 1;
+                commit += 2 + (state >> 32) % 3;
+                let first_attempt = 1 + (state >> 32) % 1000;
+                let retry = 1 + (state >> 24) % 128;
+                let encoded = first_attempt + retry;
+                let atlas = (state >> 16) % 512;
+                let push = |queue: &mut Frames| {
+                    let mut block = testkit::block(10, 0, 0, 0, 0);
+                    for ui in first..=commit {
+                        block[16..24].copy_from_slice(&ui.to_le_bytes());
+                        queue.push(Head::read(&block).unwrap(), &block, &Handled::default());
+                    }
+                };
+                let early = state & 1 == 0;
+                if early {
+                    push(&mut queue);
+                }
+                let attempts = [(0, 0_u64, None), (1, 300, Some(encoded)), (2, 310, None)];
+                for (index, (flags, shown, charge)) in attempts.into_iter().enumerate() {
+                    let mut header = [0; crate::encode::PRESENT_BYTES];
+                    header[0] = 2;
+                    header[1] = flags;
+                    let sequence = u32::try_from(commit * 3 + u64::try_from(index).unwrap()).unwrap();
+                    header[56..60].copy_from_slice(&sequence.to_le_bytes());
+                    header[8..16].copy_from_slice(&commit.to_le_bytes());
+                    header[48..56].copy_from_slice(&shown.to_le_bytes());
+                    let mut shows = Shows::new(&[], 16_000_000, None);
+                    shows.drawn = charge.map(|n| {
+                        let mut counts = gui::profile::DrawnCounts::default();
+                        counts.encoded = n;
+                        counts.atlas_bytes = atlas;
+                        counts
+                    });
+                    queue.present(Present::read(&header, &shows).unwrap(), &shows);
+                    if shown == 0 {
+                        assert!(queue.finish(300, false).is_empty());
+                    }
+                }
+                if !early {
+                    push(&mut queue);
+                }
+                let finished = queue.finish(320, false);
+                assert_eq!(finished.len(), usize::try_from(commit - first + 1).unwrap());
+                for (ui, block) in (first..=commit).zip(finished) {
+                    let actual = u32::from_le_bytes(block[204..208].try_into().unwrap());
+                    let actual_atlas = u32::from_le_bytes(block[212..216].try_into().unwrap());
+                    let expected = if ui == commit {
+                        (first_attempt + retry, atlas)
+                    } else {
+                        (0, 0)
+                    };
+                    assert_eq!((u64::from(actual), u64::from(actual_atlas)), expected, "seed {seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_present_without_a_ui_block_arms_expiry() {
         let mut queue = Frames::default();
         let shows = Shows::new(&[], 16_000_000, None);
@@ -141,7 +207,10 @@ mod tests {
     #[test]
     fn field_send_b_joins_a_present_drained_before_its_ui_record() {
         let mut queue = Frames::default();
-        let shows = Shows::new(&[], 16_000_000, None);
+        let mut shows = Shows::new(&[], 16_000_000, None);
+        let mut counts = gui::profile::DrawnCounts::default();
+        counts.encoded = 173;
+        shows.drawn = Some(counts);
         let mut header = [0; crate::encode::PRESENT_BYTES];
         header[0] = 2;
         header[8..16].copy_from_slice(&2_u64.to_le_bytes());
@@ -157,8 +226,13 @@ mod tests {
         let mut block = testkit::block(10, 0, 0, 0, 0);
         block[16..24].copy_from_slice(&1_u64.to_le_bytes());
         queue.push(Head::read(&block).unwrap(), &block, &Handled::new(&[], false));
+        block[16..24].copy_from_slice(&2_u64.to_le_bytes());
+        queue.push(Head::read(&block).unwrap(), &block, &Handled::default());
         let finished = queue.finish(400, false);
-        assert_eq!(finished.len(), 1);
+        assert_eq!(finished.len(), 2);
+        // The v2 encoded counter is at byte 204.
+        assert_eq!(&finished[0][204..208], &0_u32.to_le_bytes());
+        assert_eq!(&finished[1][204..208], &173_u32.to_le_bytes());
         let record = Head::read(&finished[0]).unwrap();
         assert_eq!((record.shown_ns, record.render_ns), (290, 100));
     }

@@ -65,6 +65,22 @@ impl Joiner {
         };
         r.set_joined(p.shown_ns.saturating_sub(r.t0_ns), gpu, render, latency_ns / 1_000);
         r.set_missed(u64::from(missed), jank);
+        if let Some(d) = shows.drawn.filter(|_| p.commit == r.commit) {
+            for (count, value) in [
+                (Count::Encoded, d.encoded),
+                (Count::UploadedBytes, d.uploaded_bytes),
+                (Count::AtlasBytes, d.atlas_bytes),
+                (Count::DamagePx, d.damage_px),
+                (Count::DamageRects, d.damage_rects),
+                (Count::Layers, d.layers),
+                (Count::LayersKept, d.layers_kept),
+            ] {
+                r.set_count(count, value);
+            }
+            if upload_waste(&r, d.window_px) {
+                r.detectors |= Detector::Waste.bit();
+            }
+        }
         let verdict = joined(&self.history, &r, late_input(eligible_ns, shows.interval_ns));
         r.detectors |= verdict.fired;
         self.history.push(&r, verdict.met);
@@ -132,11 +148,82 @@ mod join_tests {
     use crate::profile::Shows;
     use crate::profile::record::{FRAME_RECORD_BYTES, PRESENT_RECORD_BYTES, PresentRecord};
 
+    fn feedback_frame(
+        commit: u64,
+        shown_commit: u64,
+        flags: u8,
+        drawn: Option<crate::profile::DrawnCounts>,
+    ) -> FrameRecord {
+        let mut bytes = [0; FRAME_RECORD_BYTES];
+        FrameRecord {
+            commit,
+            ..Default::default()
+        }
+        .encode(&mut bytes);
+        let mut header = [0; PRESENT_RECORD_BYTES];
+        PresentRecord {
+            commit: shown_commit,
+            flags,
+            shown_ns: 1,
+            ..Default::default()
+        }
+        .encode(&mut header);
+        let mut shows = Shows::new(&[], 16_000_000, None);
+        shows.drawn = drawn;
+        Joiner::default()
+            .join(&mut bytes, &header, &shows, &Default::default())
+            .unwrap();
+        FrameRecord::decode(&bytes).unwrap()
+    }
+
+    #[test]
+    fn field_detect_feedback_charges_only_the_drawn_commit() {
+        let draw = Some(crate::profile::DrawnCounts {
+            encoded: 173,
+            uploaded_bytes: UPLOAD_WASTE_BYTES,
+            window_px: 1_000_000,
+            atlas_bytes: 82,
+            damage_px: 31,
+            damage_rects: 2,
+            layers: 4,
+            layers_kept: 3,
+        });
+        for (commit, presented, flags, counts, expected) in [
+            (1, 2, 0, draw, 0),
+            (2, 2, 0, draw, 173),
+            (3, 3, PresentRecord::RENEWED, None, 0),
+            (4, 4, 0, None, 0),
+            (5, 5, PresentRecord::WITHOUT_UI, draw, 173),
+            (6, 6, PresentRecord::WITHOUT_UI, None, 0),
+        ] {
+            let got = feedback_frame(commit, presented, flags, counts);
+            assert_eq!(got.count(Count::Encoded), expected);
+            let counters = [
+                Count::UploadedBytes,
+                Count::AtlasBytes,
+                Count::DamagePx,
+                Count::DamageRects,
+                Count::Layers,
+                Count::LayersKept,
+            ];
+            assert_eq!(
+                counters.map(|c| got.count(c)),
+                if expected == 0 {
+                    [0; 6]
+                } else {
+                    [262_144, 82, 31, 2, 4, 3]
+                }
+            );
+            assert_eq!(got.detectors, if expected == 0 { 0 } else { Detector::Waste.bit() });
+        }
+    }
+
     #[test]
     fn field_detect_join_classifies_misses_and_uses_window_history() {
         let mut joiner = Joiner::default();
         let shows = Shows {
             members: &[],
+            drawn: None,
             interval_ns: 16_000_000,
             gesture: None,
         };
@@ -210,6 +297,7 @@ mod join_tests {
         for (us, late) in [(40_000, false), (40_001, true)] {
             let shows = Shows {
                 members: &[],
+                drawn: None,
                 interval_ns: 16_000_000,
                 gesture: Some(crate::observe::ScrollGesture {
                     first_input_seq: 8,
@@ -270,6 +358,7 @@ mod join_tests {
         ];
         let shows = Shows {
             members: &members,
+            drawn: None,
             interval_ns: 10_000_000,
             gesture: None,
         };
@@ -459,11 +548,17 @@ pub(crate) struct Verdict {
 /// before it. The caller pushes the frame into the history afterwards.
 #[cfg(test)]
 pub(crate) fn evaluate(history: &History, record: &FrameRecord, entries: &[Entry], cx: &Context) -> Verdict {
-    let ui = frame_end(history, record, entries, cx.window_px);
+    let ui = frame_end(history, record, entries);
     let shown = joined(history, record, input_latency(record, cx.interval_ns));
     Verdict {
         met: ui.met | shown.met,
-        fired: ui.fired | shown.fired,
+        fired: ui.fired
+            | shown.fired
+            | if upload_waste(record, cx.window_px) {
+                Detector::Waste.bit()
+            } else {
+                0
+            },
     }
 }
 
@@ -481,7 +576,7 @@ fn joined(history: &History, record: &FrameRecord, late: bool) -> Verdict {
     }
 }
 
-pub(crate) fn frame_end(history: &History, record: &FrameRecord, entries: &[Entry], window_px: u64) -> Verdict {
+pub(crate) fn frame_end(history: &History, record: &FrameRecord, entries: &[Entry]) -> Verdict {
     let mut v = Verdict::default();
     let mut set = |d: Detector, met: bool, fired: bool| {
         if met {
@@ -498,19 +593,14 @@ pub(crate) fn frame_end(history: &History, record: &FrameRecord, entries: &[Entr
     let remounted = remount(record);
     set(Detector::Remount, remounted, remounted);
     let wasted = waste_met(record);
-    set(
-        Detector::Waste,
-        wasted,
-        waste(history, record, wasted) || upload_waste(record, window_px),
-    );
+    set(Detector::Waste, wasted, waste(history, record, wasted));
     v
 }
 
 /// `steady-redraw`: nothing caused the frame (`cause_bits == 0`), yet it
-/// laid out, recorded or encoded. Floor 1: any such work breaks an invariant.
+/// laid out or recorded chunks. Floor 1: any such work breaks an invariant.
 pub(crate) fn steady_redraw(r: &FrameRecord) -> bool {
-    r.cause_bits == 0
-        && (r.count(Count::LayoutRan) > 0 || r.count(Count::ChunksRecorded) > 0 || r.count(Count::Encoded) > 0)
+    r.cause_bits == 0 && (r.count(Count::LayoutRan) > 0 || r.count(Count::ChunksRecorded) > 0)
 }
 
 /// The scroll causes: a scroll, and the scrollbar's animation beside it.

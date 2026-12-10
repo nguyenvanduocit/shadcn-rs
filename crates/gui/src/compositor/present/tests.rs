@@ -81,6 +81,7 @@ fn presents_after_the_feed_is_gone_are_dropped_not_blocked() {
     let (mut sink, feed) = super::present_channel(std::sync::Arc::new(|_| {}));
     drop(feed);
     sink.send(&Delivery {
+        drawn: None,
         record: PresentRecord {
             present_seq: 1,
             ..Default::default()
@@ -113,6 +114,7 @@ fn only_the_attached_windows_render_thread_writes_presents() {
     replacement.attach();
     assert!(!feed.is_closed());
     presents.send(&Delivery {
+        drawn: None,
         record: PresentRecord {
             present_seq: 1,
             commit: 71,
@@ -143,7 +145,11 @@ fn steady_present_bookkeeping_allocates_nothing() {
         for k in 1..=512 {
             l.input(k, crate::observe::InputKind::Other);
             l.granted(k);
-            let frame = draw(k, Some(k), k * 16 * MS, Outcome::Presented, Some(k));
+            let mut frame = draw(k, Some(k), k * 16 * MS, Outcome::Presented, Some(k));
+            frame.drawn = Some(crate::profile::DrawnCounts {
+                encoded: k,
+                ..Default::default()
+            });
             l.drawn(frame, &mut |r| sink.send(r));
             l.shown(frame.target_ns, &mut |r| sink.send(r));
             l.gpu(k, MS, &mut |r| sink.send(r));
@@ -154,10 +160,45 @@ fn steady_present_bookkeeping_allocates_nothing() {
             let members = shows.members;
             let r = PresentRecord::decode(bytes).unwrap();
             assert_eq!(members, &[member(r.present_seq, r.commit)]);
+            assert_eq!(shows.drawn.unwrap().encoded, r.commit);
         }),
         512
     );
     assert_eq!(allocations, 0);
+}
+
+#[test]
+fn field_detect_same_shows_atlas_bytes_once() {
+    let mut ledger = Ledger::recording();
+    let mut counts = Vec::new();
+    for answers in [Some(1), None] {
+        let mut attempt = draw(1, answers, MS, Outcome::Same, None);
+        attempt.drawn = Some(crate::profile::DrawnCounts {
+            atlas_bytes: 64,
+            ..Default::default()
+        });
+        ledger.drawn(attempt, &mut |r| {
+            let mut header = [0; crate::profile::record::PRESENT_RECORD_BYTES];
+            r.record.encode(&mut header);
+            let mut frame = [0; crate::profile::record::FRAME_RECORD_BYTES];
+            crate::profile::record::FrameRecord {
+                commit: 1,
+                ..Default::default()
+            }
+            .encode(&mut frame);
+            let mut shows = crate::profile::Shows::new(&[], r.interval_ns, None);
+            shows.drawn = r.drawn;
+            crate::profile::Joiner::default()
+                .join(&mut frame, &header, &shows, &Default::default())
+                .unwrap();
+            let joined = crate::profile::record::FrameRecord::decode(&frame).unwrap();
+            counts.push((
+                r.drawn.is_some(),
+                joined.count(crate::profile::record::Count::AtlasBytes),
+            ));
+        });
+    }
+    assert_eq!(counts, [(true, 64), (false, 0)]);
 }
 
 #[test]
@@ -175,6 +216,7 @@ fn touching_then_moving_is_one_gesture_across_idle() {
 fn draw(commit: u64, answers: Option<u64>, target: u64, outcome: Outcome, gpu_tag: Option<u64>) -> Draw {
     Draw {
         composed: true,
+        drawn: None,
         commit,
         answers,
         without_ui: answers.is_none(),
@@ -603,11 +645,21 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
                     tag
                 });
                 let d = Draw {
+                    drawn: Some(crate::profile::DrawnCounts {
+                        encoded: now,
+                        uploaded_bytes: now % 1_024,
+                        atlas_bytes: now % 256,
+                        damage_px: now % 4_096,
+                        damage_rects: now % 16,
+                        layers: now % 8,
+                        layers_kept: now % 4,
+                        window_px: 4_096,
+                    }),
                     composed: answers.is_some() || !now.is_multiple_of(5),
                     commit,
                     answers,
                     without_ui: answers.is_none(),
-                    renewed: false,
+                    renewed: now.is_multiple_of(7),
                     vblank_ns: now,
                     target_ns: now + 16 * MS,
                     drawing_ns: now + MS,
@@ -685,10 +737,22 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
         .collect();
     let mut out = Vec::new();
     let mut groups = Vec::new();
+    let mut counts = Vec::new();
     feed.drain(&mut |bytes, shows| {
         let members = shows.members;
         out.push(PresentRecord::decode(bytes).unwrap());
         groups.push(pairs(members));
+        counts.push(shows.drawn.map(|d| {
+            [
+                d.encoded,
+                d.uploaded_bytes,
+                d.atlas_bytes,
+                d.damage_px,
+                d.damage_rects,
+                d.layers,
+                d.layers_kept,
+            ]
+        }));
     });
     let got: Vec<Want> = out
         .iter()
@@ -708,6 +772,34 @@ fn run(seed: u64, broken: bool, infer_first_count: bool) -> Result<(), String> {
     for (j, (g, w)) in got.iter().zip(&want).enumerate() {
         if g != w {
             return Err(format!("seed {seed}: draw {j}: got {g:?}, want {w:?}"));
+        }
+        let draw = drew[j].d;
+        // Work back to the commit's first attempt. Only its first showing
+        // present can consume the exact attempts in that interval.
+        let attempts = &drew[..=j];
+        let start = attempts.iter().rposition(|a| a.d.answers.is_some());
+        let expected_counts = start.and_then(|start| {
+            let batch = &attempts[start..];
+            (draw.outcome != Outcome::Failed && batch[..batch.len() - 1].iter().all(|a| a.d.outcome == Outcome::Failed))
+                .then(|| {
+                    let mut sum = [0; 7];
+                    for attempt in batch.iter().filter(|a| a.d.composed) {
+                        let n = attempt.d.vblank_ns;
+                        for (total, work) in
+                            sum.iter_mut()
+                                .zip([n, n % 1_024, n % 256, n % 4_096, n % 16, n % 8, n % 4])
+                        {
+                            *total += work;
+                        }
+                    }
+                    sum
+                })
+        });
+        if counts[j] != expected_counts {
+            return Err(format!(
+                "seed {seed}: draw {j}: counts {:?}, expected {expected_counts:?}",
+                counts[j]
+            ));
         }
         let mut members = groups[j].clone();
         members.sort_unstable();

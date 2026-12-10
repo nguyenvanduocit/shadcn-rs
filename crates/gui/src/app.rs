@@ -1463,7 +1463,7 @@ impl Pipeline {
             .zip(thread_before)
             .map(|(after, before)| after.since(before));
         if profiling {
-            self.end_profile(report, commit_took, checked, grant_ns, thread, size);
+            self.end_profile(report, commit_took, checked, grant_ns, thread);
         } else {
             report.record = crate::profile::Frame::default();
         }
@@ -1489,12 +1489,10 @@ impl Pipeline {
         forgiven: Duration,
         grant_ns: u64,
         thread: Option<heap::ThreadHeap>,
-        size: (u32, u32),
     ) {
         use crate::profile::record::Count;
         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
         let mut end = crate::profile::wire::FrameEnd {
-            window_px: u64::from(size.0).saturating_mul(u64::from(size.1)),
             window: u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX),
             frame: self.frames,
             commit: self.commits,
@@ -1506,7 +1504,7 @@ impl Pipeline {
             forgiven_ns: ns(forgiven),
             ..Default::default()
         };
-        let (l, v, p, d) = (&report.layout, &report.visits, &report.paint, &report.drawn);
+        let (l, v, p) = (&report.layout, &report.visits, &report.paint);
         for (c, n) in [
             (Count::LayoutAsks, l.calls),
             (Count::LayoutRan, l.misses),
@@ -1516,8 +1514,6 @@ impl Pipeline {
             (Count::VisitsWalked, v.walked),
             (Count::VisitsPlaced, v.placed),
             (Count::Shaped, report.shaped),
-            (Count::UploadedBytes, d.uploaded),
-            (Count::DamagePx, d.damage),
         ] {
             end.set(c, n);
         }
@@ -1528,10 +1524,6 @@ impl Pipeline {
             (Count::ChunksRepainted, p.repainted),
             (Count::ChunksMoved, p.moved),
             (Count::ChunksVisited, p.visited),
-            (Count::Encoded, d.encoded),
-            (Count::DamageRects, d.damage_rects),
-            (Count::Layers, d.layers),
-            (Count::LayersKept, d.layers_kept),
             (Count::Nodes, self.tree.frame().len()),
             (Count::DuplicateKeys, report.duplicate_keys.len()),
             (Count::LateWrites, report.late.len()),
@@ -3849,6 +3841,29 @@ mod input_events;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn field_detect_feedback_startup_frame_two_ignores_previous_draw() {
+        use crate::profile::record::Count;
+        let mut pipeline = super::Pipeline::new(crate::div, true);
+        pipeline
+            .turn(|pipeline| {
+                let mut report = super::FrameReport::default();
+                pipeline.frames = 2;
+                pipeline.commits = 2;
+                report.drawn.encoded = 173;
+                report.drawn.uploaded = 52_100;
+                pipeline.end_profile(&mut report, Default::default(), Default::default(), 0, None);
+                let record = report.record.record;
+                assert_eq!(record.frame, 2);
+                assert_eq!(
+                    (record.count(Count::Encoded), record.count(Count::UploadedBytes)),
+                    (0, 0)
+                );
+                assert_eq!(record.detectors, 0);
+            })
+            .unwrap();
+    }
+
     /// Issue 427: a cold build's panic that never passed the panic hook
     /// (the structural referee raises its words with `resume_unwind`, as
     /// this one does) fails the check through the hook, so a failing

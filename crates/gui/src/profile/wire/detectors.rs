@@ -50,9 +50,9 @@ impl WindowDetectors {
         self.finished = next;
     }
 
-    pub(super) fn finish(&mut self, r: &mut FrameRecord, entries: &[super::super::tally::Entry], area: u64) {
+    pub(super) fn finish(&mut self, r: &mut FrameRecord, entries: &[super::super::tally::Entry]) {
         r.set_count(Count::Remounts, self.remounts);
-        let v = crate::profile::detect::frame_end(&self.history, r, entries, area);
+        let v = crate::profile::detect::frame_end(&self.history, r, entries);
         r.detectors = v.fired;
         self.history.push(r, v.met);
         self.finished = self.finished.wrapping_add(1);

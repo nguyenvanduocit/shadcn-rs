@@ -43,6 +43,66 @@ fn field_detect_engine_text_edit_has_an_input_op() {
 }
 
 #[test]
+fn field_detect_seeded_draw_feedback_conserves_counts_by_commit() {
+    use crate::profile::record::{FRAME_RECORD_BYTES, PRESENT_RECORD_BYTES, PresentRecord};
+    use crate::profile::{DrawnCounts, Joiner, Shows};
+
+    for seed in 1..=16 {
+        let mut rng = Rng(seed);
+        let mut joiner = Joiner::default();
+        let mut first = 1;
+        let mut expected = vec![0];
+        let mut observed = vec![0];
+        let mut previous_draw = vec![0];
+        let mut last = 0;
+        for _ in 0..64 {
+            let commit = first + u64::try_from(rng.below(4)).unwrap();
+            let mode = rng.below(4);
+            let encoded = 1 + u64::try_from(rng.below(4096)).unwrap();
+            // The draw log is the oracle. Only this commit's UI draw contributes.
+            expected.resize(usize::try_from(commit).unwrap(), 0);
+            expected.push(if mode < 2 { encoded } else { 0 });
+            let mut shows = Shows::new(&[], 16_000_000, None);
+            shows.drawn = (mode < 2).then_some(DrawnCounts {
+                encoded,
+                ..Default::default()
+            });
+            let flags = match mode {
+                1 => PresentRecord::WITHOUT_UI,
+                2 => PresentRecord::RENEWED,
+                _ => 0,
+            };
+            let mut header = [0; PRESENT_RECORD_BYTES];
+            PresentRecord {
+                commit,
+                flags,
+                shown_ns: commit,
+                ..Default::default()
+            }
+            .encode(&mut header);
+            for ui in first..=commit {
+                let mut bytes = [0; FRAME_RECORD_BYTES];
+                FrameRecord {
+                    commit: ui,
+                    ..Default::default()
+                }
+                .encode(&mut bytes);
+                joiner.join(&mut bytes, &header, &shows, &Default::default()).unwrap();
+                observed.push(u64::from(FrameRecord::decode(&bytes).unwrap().count(Count::Encoded)));
+                previous_draw.push(last);
+            }
+            last = shows.drawn.map_or(0, |d| d.encoded);
+            first = commit + 1;
+            assert_eq!(observed, expected, "seed {seed}, commit {commit}");
+        }
+        assert_ne!(
+            previous_draw, expected,
+            "referee missed frame-end charging for seed {seed}"
+        );
+    }
+}
+
+#[test]
 fn field_detect_seeded_shown_rules_finish_real_input_frames() {
     use crate::observe::PresentInput;
     use crate::profile::record::{PRESENT_RECORD_BYTES, PresentRecord};

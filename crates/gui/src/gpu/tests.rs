@@ -1157,6 +1157,69 @@ fn canvas_is_whole(gpu: &mut GpuRenderer, scene: &Scene, text: &mut Glyphs) {
 }
 
 #[test]
+fn overlay_removal_samples_all_submitted_uploads() {
+    let mut gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+    let mut text = Glyphs::for_os();
+    let scene = Scene::new((64, 64), 1.0, Some(Color::BLACK));
+    let overlay = Scene::new((64, 64), 1.0, None);
+    assert!(gpu.acquire().is_some());
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.overlay_as_of(&overlay, 1, &mut text);
+    gpu.end_frame();
+    assert!(gpu.acquire().is_some());
+    gpu.render(&scene, &Changed::all(), &mut text);
+    // Make the final blit's table upload observable even with warmed buffers.
+    gpu.fr.stops.push(0.5);
+    let presents = gpu.presents();
+    let sampled = gpu.finish_draw(None);
+    assert_eq!(gpu.presents(), presents + 1);
+    let finished = gpu.drawn();
+    assert!(finished.uploaded > 0);
+    assert_eq!(sampled.uploaded, finished.uploaded);
+}
+
+#[test]
+fn glyph_atlas_bytes_belong_to_the_first_draw() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let (scene, _) = glyph_scene(&mut text, 16.0, None);
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert!(gpu.drawn().atlas_bytes > 0);
+    gpu.end_frame();
+    gpu.render(&scene, &Changed::all(), &mut text);
+    assert_eq!(gpu.drawn().atlas_bytes, 0);
+    gpu.end_frame();
+
+    // Preparing an offscreen glyph writes its atlas slot without damaging the canvas.
+    let mut outside = scene;
+    outside.push(vec![Item::Glyph {
+        key: text.test_glyph(24.0).unwrap(),
+        x: 512,
+        y: 512,
+        color: Color::BLACK,
+    }]);
+    gpu.render(&outside, &Changed::all(), &mut text);
+    let atlas_only = gpu.finish_draw(None);
+    assert!(!atlas_only.submitted);
+    assert!(atlas_only.atlas_bytes > 0);
+    assert_eq!(
+        crate::profile::DrawnCounts::attempt(&atlas_only, outside.size).map(|d| d.atlas_bytes),
+        Some(atlas_only.atlas_bytes)
+    );
+
+    outside.push(vec![Item::Rect {
+        bounds: rect(640.0, 640.0, 4.0, 4.0),
+        color: Color::BLACK,
+    }]);
+    gpu.render(&outside, &Changed::all(), &mut text);
+    let encoded_only = gpu.finish_draw(None);
+    assert!(!encoded_only.submitted);
+    assert_eq!(encoded_only.atlas_bytes, 0);
+    assert!(encoded_only.encoded > 0);
+    assert!(crate::profile::DrawnCounts::attempt(&encoded_only, outside.size).is_some());
+}
+
+#[test]
 fn an_unchanged_scene_submits_nothing() {
     let mut gpu = gpu();
     let mut text = Glyphs::for_os();

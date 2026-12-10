@@ -1076,7 +1076,6 @@ pub(crate) fn timer(owner: Option<crate::reactive::OwnerId>) -> Within {
 /// What `app` knows of a frame as it ends, for its record.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrameEnd {
-    pub(crate) window_px: u64,
     pub(crate) window: u16,
     pub(crate) frame: u64,
     pub(crate) commit: u64,
@@ -1097,7 +1096,6 @@ pub(crate) struct FrameEnd {
 impl Default for FrameEnd {
     fn default() -> Self {
         Self {
-            window_px: 0,
             window: 0,
             frame: 0,
             commit: 0,
@@ -1216,7 +1214,7 @@ pub(crate) fn end_frame(end: &FrameEnd, frame: &mut super::Frame) {
             record.set_time(t, ns);
         }
         if let Ok(mut d) = f.detectors.try_borrow_mut() {
-            d.finish(&mut record, &frame.entries, end.window_px);
+            d.finish(&mut record, &frame.entries);
         }
         frame.record = record;
         frame.timed = f.profiler.timed();

@@ -221,3 +221,7 @@ Each class names the question to ask and where it bit us.
 41. **A bounded side table that spills into the main record.** Fill a detector's identity
     table and inspect the independently encoded attribution block. Removing 40 named rows
     in one frame exhausts the remount table. Each unmount still belongs to its original site.
+42. **A retry that carries only part of a failed attempt's facts.** When an attempt fails, do all the
+    facts it produced (inputs, counts, timings) reach their owner on retry? A timed-out draw carried its
+    inputs forward but lost its render counts. Check both on the first showing present and check that a
+    later renewal cannot charge the same commit again.

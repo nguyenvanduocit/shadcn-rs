@@ -893,6 +893,15 @@ impl RenderThread {
         (scene.size, scene.scale)
     }
 
+    fn lost_draw(&mut self, exact: bool) {
+        if exact {
+            let counts = crate::profile::DrawnCounts::attempt(&self.gpu.drawn(), self.layout_viewport().0);
+            self.ledger
+                .attempt(self.compositor.presented().commit, self.applied.is_some(), counts);
+        }
+        self.decline_resize();
+    }
+
     fn layout_matches(&self) -> bool {
         !self.awaiting_full
             && self.viewport.map_or(self.surface_events.is_none(), |viewport| {
@@ -2265,11 +2274,11 @@ impl RenderThread {
             self.gpu.blit_resize_fallback();
         }
         if self.gpu.lost() {
-            self.decline_resize();
+            self.lost_draw(exact);
             return true;
         }
         let drew = exact.then(|| self.applied.take()).flatten();
-        let drawn = self.gpu.drawn();
+
         // Wayland: a frame callback answers a commit, so one is asked for
         // only when this frame presents.
         let presenting = self.gpu.presenting();
@@ -2280,11 +2289,7 @@ impl RenderThread {
         #[cfg(feature = "testing")]
         self.gpu.mark_resize_fallback(!exact);
         let request = self.resize.as_ref().and_then(|resize| resize.request).filter(|_| exact);
-        if let Some((request, sync)) = request.zip(self.resize_sync.as_deref()) {
-            self.gpu.finish_resize_frame(sync, request);
-        } else {
-            self.gpu.end_frame();
-        }
+        let drawn = self.gpu.finish_draw(request.zip(self.resize_sync.as_deref()));
         let presented_now = self.gpu.presents() != presents;
         self.note_surface_loss();
         if self.gpu.occluded() {
@@ -2351,6 +2356,11 @@ impl RenderThread {
             None
         };
         let draw = Draw {
+            drawn: if exact {
+                crate::profile::DrawnCounts::attempt(&drawn, self.layout_viewport().0)
+            } else {
+                None
+            },
             composed: exact,
             commit: presented.commit,
             answers,
@@ -3296,6 +3306,63 @@ mod tests {
             last.is_some_and(|l| l > failed),
             "retried at the next vblank, not at once for the same"
         );
+    }
+
+    #[test]
+    fn field_detect_recovered_draw_includes_lost_device_attempt() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, _, _tx) = on_surface(gpu, Duration::from_millis(4));
+        let (sink, mut feed) = super::super::present::present_channel(Arc::new(|_| {}));
+        thread.presents = Some(sink);
+        thread.ledger.attach();
+        let mut commit = Commit::default();
+        commit.between(
+            &Scene::default(),
+            &Scene::new((64, 64), 1.0, Some(crate::color::Color::WHITE)),
+        );
+        commit.sequence = 1;
+        commit.full = true;
+        assert!(thread.handle(ToRender::Commit(Box::new(commit), None)));
+        thread.compositor.draw(&mut thread.gpu, Instant::now());
+        let lost = thread.gpu.drawn().damage;
+        assert!(lost > 0);
+        thread.gpu.lose();
+        assert!(thread.gpu.lost());
+        thread.lost_draw(true);
+        let until = Instant::now() + Duration::from_secs(10);
+        while thread.gpu.lost() || thread.applied.is_some() {
+            assert!(Instant::now() < until);
+            assert!(thread.step());
+        }
+        let recovered = thread.gpu.drawn().damage;
+        thread.with_ledger(&mut |ledger, out| {
+            ledger.idle(&|submitted, target| submitted.max(target), out);
+            ledger.finish(out);
+        });
+        let mut charged = Vec::new();
+        feed.drain(&mut |_, shows| charged.extend(shows.drawn.map(|d| d.damage_px)));
+        assert_eq!(charged, [lost + recovered]);
+    }
+
+    #[test]
+    fn field_detect_older_answer_draws_while_new_grant_is_owed() {
+        let gpu = GpuRenderer::with_virtual_window((64, 64)).unwrap();
+        let (mut thread, log, tx) = on_surface(gpu, Duration::from_millis(4));
+        thread.owed = Some((2, Instant::now()));
+        let mut commit = Commit::default();
+        commit.between(
+            &Scene::default(),
+            &Scene::new((64, 64), 1.0, Some(crate::color::Color::BLACK)),
+        );
+        commit.sequence = 1;
+        commit.answers = 1;
+        commit.full = true;
+        tx.send(ToRender::Commit(Box::new(commit), None)).unwrap();
+        assert!(thread.step());
+        let frames = log.lock().unwrap();
+        let frame = frames.last().unwrap();
+        assert_eq!(frame.commit, Some(1));
+        assert!(frame.without_ui);
     }
 
     #[test]

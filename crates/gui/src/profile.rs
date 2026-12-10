@@ -77,10 +77,70 @@ impl<'a> Handled<'a> {
     }
 }
 
+/// GPU work performed by one draw, before the wire counters are narrowed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DrawnCounts {
+    /// Chunks encoded again.
+    pub encoded: u64,
+    /// Bytes uploaded to GPU buffers, excluding atlas texture writes.
+    pub uploaded_bytes: u64,
+    /// Bytes uploaded to glyph and icon atlas textures, excluding buffer writes.
+    pub atlas_bytes: u64,
+    /// Physical pixels damaged.
+    pub damage_px: u64,
+    /// Merged damage rectangles.
+    pub damage_rects: u64,
+    /// Layers drawn.
+    pub layers: u64,
+    /// Previously drawn layers composited.
+    pub layers_kept: u64,
+    /// Physical window area used for this draw's damage fraction.
+    pub(crate) window_px: u64,
+}
+
+impl DrawnCounts {
+    pub(crate) fn attempt(drawn: &crate::scene_types::Drawn, size: (u32, u32)) -> Option<Self> {
+        let work = Self::from_draw(drawn, size);
+        let empty = Self {
+            window_px: work.window_px,
+            ..Self::default()
+        };
+        (drawn.submitted || work != empty).then_some(work)
+    }
+
+    pub(crate) fn accumulate(&mut self, attempt: Self) {
+        self.encoded = self.encoded.saturating_add(attempt.encoded);
+        self.uploaded_bytes = self.uploaded_bytes.saturating_add(attempt.uploaded_bytes);
+        self.atlas_bytes = self.atlas_bytes.saturating_add(attempt.atlas_bytes);
+        self.damage_px = self.damage_px.saturating_add(attempt.damage_px);
+        self.damage_rects = self.damage_rects.saturating_add(attempt.damage_rects);
+        self.layers = self.layers.saturating_add(attempt.layers);
+        self.layers_kept = self.layers_kept.saturating_add(attempt.layers_kept);
+        self.window_px = attempt.window_px;
+    }
+
+    fn from_draw(drawn: &crate::scene_types::Drawn, (w, h): (u32, u32)) -> Self {
+        let count = |n| u64::try_from(n).unwrap_or(u64::MAX);
+        Self {
+            encoded: count(drawn.encoded),
+            uploaded_bytes: drawn.uploaded,
+            atlas_bytes: drawn.atlas_bytes,
+            damage_px: drawn.damage,
+            damage_rects: count(drawn.damage_rects),
+            layers: count(drawn.layers),
+            layers_kept: count(drawn.layers_kept),
+            window_px: u64::from(w).saturating_mul(u64::from(h)),
+        }
+    }
+}
+
 /// In-process facts delivered with one window's serialized present.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct Shows<'a> {
+    /// Accumulated draw counts on the first present that shows this UI commit.
+    pub drawn: Option<DrawnCounts>,
     /// Inputs first shown by this present.
     pub members: &'a [crate::observe::PresentInput],
     /// Display interval when the draw was made, in nanoseconds.
@@ -97,6 +157,7 @@ impl<'a> Shows<'a> {
         gesture: Option<crate::observe::ScrollGesture>,
     ) -> Self {
         Self {
+            drawn: None,
             members,
             interval_ns,
             gesture,

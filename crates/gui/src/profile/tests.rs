@@ -1049,6 +1049,8 @@ fn steady_redraw_fires_on_work_without_cause() {
     let mut r = FrameRecord::default();
     assert!(!detect::steady_redraw(&r), "an idle frame is silent");
     r.add_count(Count::Encoded, 1);
+    assert!(!detect::steady_redraw(&r), "startup draw feedback cannot cause UI work");
+    r.add_count(Count::LayoutRan, 1);
     assert!(detect::steady_redraw(&r));
     assert_eq!(
         detect::evaluate(&History::default(), &r, &[], &cx()).fired,
@@ -1223,6 +1225,11 @@ fn waste_fires_at_three_frames_within_a_second_or_on_a_wasted_upload() {
     let mut up = FrameRecord::default();
     up.add_count(Count::UploadedBytes, 256 * 1024);
     up.add_count(Count::DamagePx, 9_999);
+    assert_eq!(
+        detect::frame_end(&History::default(), &up, &[]).fired,
+        0,
+        "the upload verdict belongs to the present"
+    );
     assert!(detect::upload_waste(&up, 1_000_000));
     up.add_count(Count::DamagePx, 1);
     assert!(!detect::upload_waste(&up, 1_000_000), "1% damage is not waste");

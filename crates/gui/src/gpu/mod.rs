@@ -666,9 +666,22 @@ impl GpuRenderer {
         }
     }
 
+    /// Finish the attempt and return its draw counters for the present ledger.
+    pub(crate) fn finish_draw(
+        &mut self,
+        resize: Option<(crate::compositor::resize::Request, &crate::compositor::resize::Sync)>,
+    ) -> Drawn {
+        if let Some((request, sync)) = resize {
+            self.finish_resize_frame(sync, request);
+        } else {
+            self.end_frame();
+        }
+        self.drawn()
+    }
+
     /// Submit the surface present to the platform rendezvous if one is
     /// waiting for this frame, then recycle per-frame renderer resources.
-    pub(crate) fn finish_resize_frame(
+    fn finish_resize_frame(
         &mut self,
         sync: &crate::compositor::resize::Sync,
         request: crate::compositor::resize::Request,
@@ -1977,10 +1990,11 @@ impl GpuRenderer {
             self.glyphs.insert(slot, None);
             return None;
         };
-        match page {
+        let bytes = match page {
             Page::Mono => self.mono.upload(&self.queue, atlas_slot, w, h, &image.data),
             Page::Color => self.color.upload(&self.queue, atlas_slot, w, h, &image.data),
-        }
+        };
+        self.drawn.atlas_bytes = self.drawn.atlas_bytes.saturating_add(bytes);
         let placed = Placed {
             page,
             slot: atlas_slot,
@@ -2023,7 +2037,8 @@ impl GpuRenderer {
         self.rasters = self.rasters.saturating_add(1);
         // The slot starts empty; the parts' coverages add up in it.
         let n = usize::try_from(size.saturating_mul(size)).unwrap_or(0);
-        self.mono.upload(&self.queue, slot, size, size, &vec![0; n]);
+        let bytes = self.mono.upload(&self.queue, slot, size, size, &vec![0; n]);
+        self.drawn.atlas_bytes = self.drawn.atlas_bytes.saturating_add(bytes);
         let k = u32_to_f32(size) / drawing.view.max(1e-3);
         let m = [k, 0.0, 0.0, k, u32_to_f32(slot.x), u32_to_f32(slot.y)];
         let visible = [

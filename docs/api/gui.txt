@@ -138,6 +138,7 @@
 #[non_exhaustive] pub struct gui::prelude::TextStyle
 #[non_exhaustive] pub struct gui::priority::Applied
 #[non_exhaustive] pub struct gui::process::Usage
+#[non_exhaustive] pub struct gui::profile::DrawnCounts
 #[non_exhaustive] pub struct gui::profile::Handled<'a>
 #[non_exhaustive] pub struct gui::profile::Shows<'a>
 #[non_exhaustive] pub struct gui::reactive::Graph
@@ -812,6 +813,7 @@ impl core::clone::Clone for gui::priority::Applied
 impl core::clone::Clone for gui::priority::ThreadType
 impl core::clone::Clone for gui::process::CpuMeter
 impl core::clone::Clone for gui::process::Usage
+impl core::clone::Clone for gui::profile::DrawnCounts
 impl core::clone::Clone for gui::profile::FeedWaker
 impl core::clone::Clone for gui::profile::Frame
 impl core::clone::Clone for gui::profile::NameDelta
@@ -1212,6 +1214,7 @@ impl core::clone::TrivialClone for gui::placement::Placement
 impl core::clone::TrivialClone for gui::priority::ThreadType
 impl core::clone::TrivialClone for gui::process::CpuMeter
 impl core::clone::TrivialClone for gui::process::Usage
+impl core::clone::TrivialClone for gui::profile::DrawnCounts
 impl core::clone::TrivialClone for gui::profile::NameDelta
 impl core::clone::TrivialClone for gui::profile::PageLabel
 impl core::clone::TrivialClone for gui::profile::PageSite
@@ -1539,6 +1542,7 @@ impl core::cmp::Eq for gui::place::Place
 impl core::cmp::Eq for gui::priority::Applied
 impl core::cmp::Eq for gui::priority::ThreadType
 impl core::cmp::Eq for gui::process::Usage
+impl core::cmp::Eq for gui::profile::DrawnCounts
 impl core::cmp::Eq for gui::profile::NameDelta
 impl core::cmp::Eq for gui::profile::PageLabel
 impl core::cmp::Eq for gui::profile::PageSite
@@ -1936,6 +1940,7 @@ impl core::cmp::PartialEq for gui::placement::Placement
 impl core::cmp::PartialEq for gui::priority::Applied
 impl core::cmp::PartialEq for gui::priority::ThreadType
 impl core::cmp::PartialEq for gui::process::Usage
+impl core::cmp::PartialEq for gui::profile::DrawnCounts
 impl core::cmp::PartialEq for gui::profile::Frame
 impl core::cmp::PartialEq for gui::profile::NameDelta
 impl core::cmp::PartialEq for gui::profile::PageLabel
@@ -2279,6 +2284,7 @@ impl core::default::Default for gui::paint::Painter
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::port::Cancel
 impl core::default::Default for gui::process::CpuMeter
+impl core::default::Default for gui::profile::DrawnCounts
 impl core::default::Default for gui::profile::Frame
 impl core::default::Default for gui::profile::Joiner
 impl core::default::Default for gui::profile::WindowProfile
@@ -2724,6 +2730,7 @@ impl core::fmt::Debug for gui::priority::ThreadType
 impl core::fmt::Debug for gui::process::CpuMeter
 impl core::fmt::Debug for gui::process::Usage
 impl core::fmt::Debug for gui::profile::AutoPage
+impl core::fmt::Debug for gui::profile::DrawnCounts
 impl core::fmt::Debug for gui::profile::Feed
 impl core::fmt::Debug for gui::profile::FeedWaker
 impl core::fmt::Debug for gui::profile::Frame
@@ -3250,6 +3257,7 @@ impl core::marker::Copy for gui::placement::Placement
 impl core::marker::Copy for gui::priority::ThreadType
 impl core::marker::Copy for gui::process::CpuMeter
 impl core::marker::Copy for gui::process::Usage
+impl core::marker::Copy for gui::profile::DrawnCounts
 impl core::marker::Copy for gui::profile::NameDelta
 impl core::marker::Copy for gui::profile::PageLabel
 impl core::marker::Copy for gui::profile::PageSite
@@ -3770,6 +3778,7 @@ impl core::marker::Freeze for gui::priority::ThreadType
 impl core::marker::Freeze for gui::process::CpuMeter
 impl core::marker::Freeze for gui::process::Usage
 impl core::marker::Freeze for gui::profile::AutoPage
+impl core::marker::Freeze for gui::profile::DrawnCounts
 impl core::marker::Freeze for gui::profile::Feed
 impl core::marker::Freeze for gui::profile::FeedWaker
 impl core::marker::Freeze for gui::profile::Frame
@@ -4282,6 +4291,7 @@ impl core::marker::Send for gui::priority::Applied
 impl core::marker::Send for gui::priority::ThreadType
 impl core::marker::Send for gui::process::CpuMeter
 impl core::marker::Send for gui::process::Usage
+impl core::marker::Send for gui::profile::DrawnCounts
 impl core::marker::Send for gui::profile::Feed
 impl core::marker::Send for gui::profile::FeedWaker
 impl core::marker::Send for gui::profile::Frame
@@ -4741,6 +4751,7 @@ impl core::marker::StructuralPartialEq for gui::placement::Placement
 impl core::marker::StructuralPartialEq for gui::priority::Applied
 impl core::marker::StructuralPartialEq for gui::priority::ThreadType
 impl core::marker::StructuralPartialEq for gui::process::Usage
+impl core::marker::StructuralPartialEq for gui::profile::DrawnCounts
 impl core::marker::StructuralPartialEq for gui::profile::Frame
 impl core::marker::StructuralPartialEq for gui::profile::NameDelta
 impl core::marker::StructuralPartialEq for gui::profile::PageLabel
@@ -5238,6 +5249,7 @@ impl core::marker::Sync for gui::priority::Applied
 impl core::marker::Sync for gui::priority::ThreadType
 impl core::marker::Sync for gui::process::CpuMeter
 impl core::marker::Sync for gui::process::Usage
+impl core::marker::Sync for gui::profile::DrawnCounts
 impl core::marker::Sync for gui::profile::FeedWaker
 impl core::marker::Sync for gui::profile::Frame
 impl core::marker::Sync for gui::profile::Joiner
@@ -5810,6 +5822,7 @@ impl core::marker::Unpin for gui::priority::ThreadType
 impl core::marker::Unpin for gui::process::CpuMeter
 impl core::marker::Unpin for gui::process::Usage
 impl core::marker::Unpin for gui::profile::AutoPage
+impl core::marker::Unpin for gui::profile::DrawnCounts
 impl core::marker::Unpin for gui::profile::Feed
 impl core::marker::Unpin for gui::profile::FeedWaker
 impl core::marker::Unpin for gui::profile::Frame
@@ -6393,6 +6406,7 @@ impl core::marker::UnsafeUnpin for gui::priority::ThreadType
 impl core::marker::UnsafeUnpin for gui::process::CpuMeter
 impl core::marker::UnsafeUnpin for gui::process::Usage
 impl core::marker::UnsafeUnpin for gui::profile::AutoPage
+impl core::marker::UnsafeUnpin for gui::profile::DrawnCounts
 impl core::marker::UnsafeUnpin for gui::profile::Feed
 impl core::marker::UnsafeUnpin for gui::profile::FeedWaker
 impl core::marker::UnsafeUnpin for gui::profile::Frame
@@ -6930,6 +6944,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::RefUnwindSafe for gui::process::Usage
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::AutoPage
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::DrawnCounts
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Frame
@@ -7452,6 +7467,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::priority::ThreadType
 impl core::panic::unwind_safe::UnwindSafe for gui::process::CpuMeter
 impl core::panic::unwind_safe::UnwindSafe for gui::process::Usage
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::AutoPage
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::DrawnCounts
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Feed
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::FeedWaker
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Frame
@@ -15249,6 +15265,11 @@ pub fn gui::profile::AutoPage::drop(&mut self)
 pub fn gui::profile::AutoPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::profile::AutoPage::name(&self, &'static str)
 pub fn gui::profile::AutoPage::site(&self, gui::profile::PageSite)
+pub fn gui::profile::DrawnCounts::assert_fields_are_eq(&self)
+pub fn gui::profile::DrawnCounts::clone(&self) -> gui::profile::DrawnCounts
+pub fn gui::profile::DrawnCounts::default() -> gui::profile::DrawnCounts
+pub fn gui::profile::DrawnCounts::eq(&self, &gui::profile::DrawnCounts) -> bool
+pub fn gui::profile::DrawnCounts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::profile::Feed::drain(&mut self, impl core::ops::function::FnMut(&[u8], &gui::profile::Handled<'_>)) -> usize
 pub fn gui::profile::Feed::drop(&mut self)
 pub fn gui::profile::Feed::dropped(&self) -> u64
@@ -19241,6 +19262,13 @@ pub gui::priority::ThreadType::Render
 pub gui::priority::ThreadType::Ui
 pub gui::process::Usage::cpu: core::option::Option<core::time::Duration>
 pub gui::process::Usage::resident: core::option::Option<u64>
+pub gui::profile::DrawnCounts::atlas_bytes: u64
+pub gui::profile::DrawnCounts::damage_px: u64
+pub gui::profile::DrawnCounts::damage_rects: u64
+pub gui::profile::DrawnCounts::encoded: u64
+pub gui::profile::DrawnCounts::layers: u64
+pub gui::profile::DrawnCounts::layers_kept: u64
+pub gui::profile::DrawnCounts::uploaded_bytes: u64
 pub gui::profile::Handled::seqs: &'a [u32]
 pub gui::profile::Handled::truncated: bool
 pub gui::profile::NameDelta::Page
@@ -19255,6 +19283,7 @@ pub gui::profile::NameDelta::Site::name: &'static str
 pub gui::profile::NameDelta::Site::parent: u32
 pub gui::profile::PageLabel::Named(&'static str)
 pub gui::profile::PageLabel::Site(u32)
+pub gui::profile::Shows::drawn: core::option::Option<gui::profile::DrawnCounts>
 pub gui::profile::Shows::gesture: core::option::Option<gui::observe::ScrollGesture>
 pub gui::profile::Shows::interval_ns: u64
 pub gui::profile::Shows::members: &'a [gui::observe::PresentInput]
@@ -19299,6 +19328,7 @@ pub gui::reactive::SignalValue::label: &'static str
 pub gui::reactive::SignalValue::subscribers: usize
 pub gui::reactive::SignalValue::type_name: &'static str
 pub gui::reactive::SignalValue::value: alloc::string::String
+pub gui::scene::Drawn::atlas_bytes: u64
 pub gui::scene::Drawn::clip_chain: usize
 pub gui::scene::Drawn::clips_written: usize
 pub gui::scene::Drawn::damage: u64
@@ -20812,6 +20842,7 @@ shape struct gui::priority::Applied non_exhaustive
 shape struct gui::process::CpuMeter opaque private_fields
 shape struct gui::process::Usage non_exhaustive
 shape struct gui::profile::AutoPage opaque private_fields
+shape struct gui::profile::DrawnCounts non_exhaustive private_fields
 shape struct gui::profile::Feed opaque private_fields
 shape struct gui::profile::FeedWaker opaque private_fields
 shape struct gui::profile::Frame opaque private_fields

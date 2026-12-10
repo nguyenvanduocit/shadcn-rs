@@ -42,12 +42,13 @@ const BUCKETS: usize = 128;
 
 mod members;
 use crate::observe::{InputKind, PresentInput};
-use crate::profile::Shows;
+use crate::profile::{DrawnCounts, Shows};
 use members::{Chain, Members};
 
 /// A present and its exact member inputs. Missing membership means the whole
 /// present must be counted as dropped.
 pub(crate) struct Delivery<'a> {
+    pub(crate) drawn: Option<DrawnCounts>,
     pub(crate) record: PresentRecord,
     pub(crate) members: Option<&'a [PresentInput]>,
     pub(crate) interval_ns: u64,
@@ -127,6 +128,7 @@ pub(crate) enum Outcome {
 /// What a draw was, as the render thread drew it (session ns).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Draw {
+    pub(crate) drawn: Option<DrawnCounts>,
     /// Composed the current scroll state; a resize fallback copies the previous canvas.
     pub(crate) composed: bool,
     /// The last commit it shows.
@@ -200,6 +202,7 @@ enum UiWheel {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Pending {
+    pub(crate) drawn: Option<DrawnCounts>,
     rec: PresentRecord,
     shows: Span,
     /// Shown-by still to come.
@@ -245,6 +248,8 @@ pub(crate) struct Ledger {
     lost_grants: Option<(u64, u64)>,
     /// Inputs of a draw whose present failed.
     carried: Span,
+    // An applied commit owns its attempts up to its first showing present.
+    unshown_draw: Option<(u64, Option<DrawnCounts>)>,
     /// Wheels the compositor applied since the last draw.
     wheels: Span,
     pending: [Pending; PENDING],
@@ -279,6 +284,7 @@ impl Default for Ledger {
             grants: VecDeque::with_capacity(PENDING),
             lost_grants: None,
             carried: Span::default(),
+            unshown_draw: None,
             wheels: Span::default(),
             pending: [Pending::default(); PENDING],
             head: 0,
@@ -477,6 +483,30 @@ impl Ledger {
         span
     }
 
+    pub(crate) fn attempt(&mut self, commit: u64, applied: bool, work: Option<DrawnCounts>) {
+        if applied && self.unshown_draw.as_ref().is_none_or(|(owner, _)| *owner != commit) {
+            self.unshown_draw = Some((commit, None));
+        }
+        if let Some((owner, counts)) = &mut self.unshown_draw
+            && *owner == commit
+            && let Some(work) = work
+        {
+            counts.get_or_insert_with(DrawnCounts::default).accumulate(work);
+        }
+    }
+
+    fn showing_counts(&mut self, d: &Draw) -> Option<DrawnCounts> {
+        if d.composed {
+            self.attempt(d.commit, d.answers.is_some(), d.drawn);
+        }
+        // Both Presented and Same show this commit. Failed keeps its work
+        // for the retry. Subsequent draws have no owner until a new commit.
+        if d.outcome == Outcome::Failed || self.unshown_draw.as_ref()?.0 != d.commit {
+            return None;
+        }
+        self.unshown_draw.take()?.1
+    }
+
     /// A frame was drawn.
     pub(crate) fn drawn(&mut self, d: Draw, out: &mut dyn FnMut(&Delivery<'_>)) {
         let mut span = std::mem::take(&mut self.carried);
@@ -523,6 +553,7 @@ impl Ledger {
             rec.set_inputs(shows.count);
         }
         let mut p = Pending {
+            drawn: self.showing_counts(&d),
             shows,
             rec,
             wait_shown: d.outcome == Outcome::Presented,
@@ -559,6 +590,7 @@ impl Ledger {
                 // A failed draw could not displace the held gesture present. Its
                 // inputs are already carried forward. Count this omitted header.
                 out(&Delivery {
+                    drawn: None,
                     record: rec,
                     members: None,
                     interval_ns: d.interval_ns,
@@ -715,6 +747,7 @@ impl Ledger {
                 .take(p.shows.chain, p.shows.count)
                 .filter(|_| !p.shows.incomplete);
             out(&Delivery {
+                drawn: p.drawn,
                 record: p.rec,
                 members,
                 interval_ns: p.interval_ns,
@@ -780,7 +813,7 @@ pub(crate) const PRESENT_SLOTS: usize = 512;
 const PRESENT_WAKE: usize = PRESENT_SLOTS / 2;
 
 /// The consumer receives a header only after all its members are queued.
-type Header = (PresentRecord, usize, u64, Option<Gesture>);
+type Header = (PresentRecord, usize, u64, Option<Gesture>, Option<DrawnCounts>);
 
 /// What both sides of a present channel count.
 #[derive(Debug, Default)]
@@ -884,7 +917,13 @@ impl PresentSink {
         let pending = self.counts.pending.fetch_add(1, Ordering::AcqRel).saturating_add(1);
         if self
             .tx
-            .try_send((delivery.record, members.len(), delivery.interval_ns, delivery.gesture))
+            .try_send((
+                delivery.record,
+                members.len(),
+                delivery.interval_ns,
+                delivery.gesture,
+                delivery.drawn,
+            ))
             .is_err()
         {
             self.counts.pending.fetch_sub(1, Ordering::AcqRel);
@@ -925,7 +964,7 @@ impl PresentFeed {
     /// how many.
     pub(crate) fn drain(&mut self, f: &mut PresentVisitor<'_>) -> usize {
         let mut n = 0usize;
-        while let Ok((record, len, interval_ns, gesture)) = self.rx.try_recv() {
+        while let Ok((record, len, interval_ns, gesture, drawn)) = self.rx.try_recv() {
             self.scratch.clear();
             self.scratch.extend(self.members_rx.try_iter().take(len));
             self.counts.members.fetch_sub(len, Ordering::AcqRel);
@@ -935,6 +974,7 @@ impl PresentFeed {
             f(
                 &bytes,
                 &Shows {
+                    drawn,
                     members: &self.scratch,
                     interval_ns,
                     gesture,

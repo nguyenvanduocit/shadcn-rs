@@ -1305,8 +1305,12 @@ def interaction_text(rows) -> str:
 
 
 ROW_OPS = {"Setup", "Body", "Binding", "Effect", "LayoutRun", "Shape", "Record", "Remount", "Unmount"}
-# The work the steady-redraw rule names (the same work its detector counts): a layout run, a paint record, an encode.
-REDRAW_WORK = {("Layout", "LayoutRun"), ("Paint", "Record"), ("Encode", "Encode")}
+# UI work counted by the frame-end steady-redraw detector.
+REDRAW_WORK = {("Layout", "LayoutRun"), ("Paint", "Record")}
+
+
+def ui_redraw(record):
+    return record["counts"]["layout_ran"] or record["counts"]["chunks_recorded"]
 
 
 def findings(session: Session, window=None) -> list:
@@ -1333,8 +1337,7 @@ def findings(session: Session, window=None) -> list:
     records = [r for r in session.sorted_records() if window is None or r["t0_ns"] // 10**10 == window]
     steady_frames = defaultdict(set)
     for r in records:
-        work = r["counts"]["layout_ran"] + r["counts"]["chunks_recorded"] + r["counts"]["encoded"]
-        if r["cause_bits"] & STEADY_MASK or not work:
+        if r["cause_bits"] & STEADY_MASK or not ui_redraw(r):
             continue
         for e in r["entries"]:
             res = resolve(session, e)
@@ -1438,8 +1441,7 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
 
     out.append("\n== Did it change anything")
     records = [r for r in session.sorted_records() if window is None or r["t0_ns"] // 10**10 == window]
-    proven = [r for r in records if r["counts"]["damage_px"] == 0 and
-              (r["counts"]["layout_ran"] or r["counts"]["chunks_recorded"] or r["counts"]["encoded"])]
+    proven = [r for r in records if r["counts"]["damage_px"] == 0 and ui_redraw(r)]
     ops = sum(a.count for a in agg.values())
     unchanged = sum(a.unchanged for a in agg.values())
     out.append(f"{unchanged} of {ops} ops ({pct(unchanged, ops)}) gave the result they replaced; estimated waste "

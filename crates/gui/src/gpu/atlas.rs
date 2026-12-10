@@ -182,7 +182,7 @@ impl Atlas {
     }
 
     /// Write `data` (rows of `width` pixels) into `slot`.
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, slot: Slot, width: u32, height: u32, data: &[u8]) {
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, slot: Slot, width: u32, height: u32, data: &[u8]) -> u64 {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -206,6 +206,9 @@ impl Atlas {
                 depth_or_array_layers: 1,
             },
         );
+        u64::from(width)
+            .saturating_mul(u64::from(height))
+            .saturating_mul(u64::from(self.bytes_per_pixel))
     }
 
     /// A view of page `page` alone, to draw into.
