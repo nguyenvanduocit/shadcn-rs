@@ -103,6 +103,44 @@ impl Stub {
     }
 }
 
+/// A session's two clocks under a test's control: session-monotonic ns (`gui::clock`, which stops while the system
+/// sleeps on macOS) and the wall clock in epoch ms (which does not).
+pub(crate) struct FakeClock {
+    mono_ns: u64,
+    epoch_ms: u64,
+}
+
+impl FakeClock {
+    /// At session-monotonic 0, the wall clock reading `epoch_ms`.
+    pub(crate) fn new(epoch_ms: u64) -> Self {
+        Self { mono_ns: 0, epoch_ms }
+    }
+
+    /// Both clocks move on by `ns`.
+    pub(crate) fn run(&mut self, ns: u64) {
+        self.mono_ns = self.mono_ns.saturating_add(ns);
+        self.epoch_ms = self.epoch_ms.saturating_add(ns / 1_000_000);
+    }
+
+    /// The system sleeps `ms`: the wall clock moves on, the session's monotonic clock does not.
+    pub(crate) fn sleep_ms(&mut self, ms: u64) {
+        self.epoch_ms = self.epoch_ms.saturating_add(ms);
+    }
+
+    /// The wall clock is slewed ahead by `ms` (a time sync).
+    pub(crate) fn drift_ms(&mut self, ms: u64) {
+        self.epoch_ms = self.epoch_ms.saturating_add(ms);
+    }
+
+    /// Both clocks, read together.
+    pub(crate) fn now(&self) -> crate::wall::Sample {
+        crate::wall::Sample {
+            mono_ns: self.mono_ns,
+            epoch_ms: self.epoch_ms,
+        }
+    }
+}
+
 /// A fresh folder beside the test binary (never the system's temporary folder).
 pub(crate) fn folder(name: &str) -> PathBuf {
     let dir = std::env::current_exe()

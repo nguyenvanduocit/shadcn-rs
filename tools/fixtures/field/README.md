@@ -48,10 +48,12 @@ the top mover, and `explain` of b must not report it.
 Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, `commit`, `session_id`, `ddtags`,
 `date` (epoch ms), `message`, `status`, `kind`.
 
-- `session`: `mono0_epoch_ms` (session-monotonic 0 in epoch ms, the anchor of every `*_ns` time), `os`, `arch`,
+- `session`: `mono0_epoch_ms` (session-monotonic 0 in epoch ms, the anchor of every `*_ns` time until the first
+  system sleep: the session's clock stops while the system sleeps, so the sender re-anchors RUM dates after one and
+  readers map RUM events by `context.mono_ns`), `os`, `arch`,
   `cpus`, `displays` (the sender currently sends an empty list; fixtures set `id` and `refresh_ns`),
   `telemetry_version`, `gui`, `telemetry` (crate version) and `build` (`debug` or `release`).
-- `window`: `window_index` (10 s windows aligned to session start), `t0_ns`, `dur_ns`, `frames`, `frames_dropped`,
+- `window`: `rules_version` (below), `window_index` (10 s windows aligned to session start), `t0_ns`, `dur_ns`, `frames`, `frames_dropped`,
   `profile_folded`, `names` (the delta, below), `pages` (below), `profile` (blob). `window_index` is a JSON
   integer with no width limit: a u16 would wrap after 7.6 days of session (FIELD-SEND-A must not narrow it). It is
   not `FrameRecord.window`, which is the OS window id.
@@ -63,12 +65,18 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
   may have several `frames` logs. Names that exceed the window log's share continue in `frames` logs with
   zero frames and an empty v3 blob. Window and spill logs can carry `names_cut`, a count of names shortened
   to at most 256 bytes including the final ellipsis.
-- `incident` with `incident.kind: "perf"`: `incident.detector`, `incident.signature` (16 hex), `page` (name),
+- `incident` with `incident.kind: "perf"`: `incident.detector`, `rules_version`, `incident.signature` (16 hex), `page` (name),
   `frame`, `window`, `t0_ns` (of the frame that fired), `top` (up to 10 `{site, why, phase, op, count, unchanged,
   self_ns}` with names resolved), `jank`, `latency_ms`, and `blob`: a frames blob of the offending frames plus the
   2 before, at most 8. A gesture incident has `window`, its first `input_seq`, `latency_ms` (p95), and
   `present_seq` if a present carried its end. ADR-0040 incidents keep their own fields.
 - `event`: app fields under `app.<key>`.
+
+`rules_version` is gui-telemetry's `incidents::RULES_VERSION` (2 in the fixtures): the version of the rules that
+judged the frames (the `detectors` bits of `gui::profile::detect`, the jank classes, long tasks and the perf
+incident rules). It is bumped whenever one of them changes, so a series never mixes two definitions. A log without
+it was judged before rules were versioned; the tool reads it as 0, `sessions` lists each session's versions, and
+says so when the sessions it shows differ. `selftest-obs` checks the fixtures' version against the Rust constant.
 
 A trimmed log carries `cut`, the bytes removed to fit the 1,000,000-byte hard stop. An oversize frames log
 is dropped whole. Window logs carry the sender's loss counters.
@@ -95,6 +103,9 @@ decoding, so their order does not matter.
 
 ## RUM
 
+- Every event carries its session time in `context.mono_ns` (a view: when the visit began). `date` is the wall
+  time of that moment, re-anchored after a system sleep, so readers join and order on `context.mono_ns` and map a
+  date through `mono0_epoch_ms` only for events without it.
 - `view`: one `view.id` per page visit, with `_dd.document_version` for snapshot revisions.
   `view.name` = page, `view.url` = `app://<service>/<page>`, `view.time_spent` in ns.
 - `action`: `action.type` (`click`, `scroll`, or `custom` for keys); `action.target.name` = component path;
@@ -102,8 +113,9 @@ decoding, so their order does not matter.
   A scroll action is one per
   gesture. It adds `frames`, `missed` and `distance_px`; its `input_seq` is the gesture's first and its
   `latency_ms` the gesture's p95. Its present identity refers to the first input's present.
-- `long_task`: a frame whose UI plus render time is at least 50 ms, with `context.window` and `context.frame`.
-- `error`: one per `perf` incident with context `{window, frame, detector, signature}` and optional
+- `long_task`: a frame whose UI plus render time is at least 50 ms, with `context.window`, `context.frame` and
+  `context.mono_ns` (its `t0_ns`).
+- `error`: one per `perf` incident with context `{window, frame, detector, signature, mono_ns}` and optional
   `present_seq` and `input_seq`. A gesture's frame is null and its present, if supplied, carried the end.
 
 RUM `session.id` equals the logs' `session_id`. Under pressure the sender drops the oldest view snapshot

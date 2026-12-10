@@ -38,6 +38,7 @@ UI_BOX = {"Input": "input", "Effects": "effects", "Build": "build", "Layout": "l
           "Commit": "commit"}
 INTERVAL = 16_666_667
 END_NS = 60_000_000_000
+RULES_VERSION = 2  # gui-telemetry's incidents::RULES_VERSION: window logs and perf incidents name it (R4)
 WINDOW = 7
 WINDOW_TELEMETRY = {
     "frames_dropped": 2, "presents_dropped": 3, "gpu_times_lost": 4, "incidents_unsent": 5,
@@ -502,6 +503,7 @@ class Sim:
                     logs.append(log("incident", f"perf {inc['detector']} on {inc['top'][0]['site']}", inc["t0_ns"],
                                     status="warn", **{"incident.kind": "perf", "incident.detector": inc["detector"],
                                                       "incident.signature": inc["signature"]},
+                                    rules_version=RULES_VERSION,
                                     page=PAGES[inc["page"] - 1], frame=inc["frame"], window=WINDOW,
                                     t0_ns=inc["t0_ns"], top=inc["top"], jank=inc["jank"],
                                     latency_ms=inc["latency_ms"],
@@ -510,7 +512,7 @@ class Sim:
                 logs.append(log("incident", "input-latency", gesture_incident["t0_ns"], status="warn",
                                 **{"incident.kind": "perf", "incident.detector": "input-latency",
                                    "incident.signature": self.gesture_signature()},
-                                page=PAGES[1], window=WINDOW, top=[], latency_ms=self.gesture_metrics()["latency_ms"],
+                                rules_version=RULES_VERSION, page=PAGES[1], window=WINDOW, top=[], latency_ms=self.gesture_metrics()["latency_ms"],
                                 blob=fp.blob_out(fp.encode_frames([], [gesture_present] if gesture_present else [], WINDOW)),
                                 **gesture_incident))
             sent_frames = [f for f in frames if f["detectors"] or f["missed_vblanks"] or
@@ -538,7 +540,7 @@ class Sim:
                 logs.append(log("frames", "frame records", hi, window_index=index, frames=0,
                                 blob=fp.blob_out(fp.encode_frames([], window=WINDOW)), names_cut=2,
                                 names={"sites": [], "names": [[99, "x" * 253 + "…"], [100, "y" * 253 + "…"]], "pages": []}))
-            logs.append(log("window", "window profile", hi, window_index=index, t0_ns=lo,
+            logs.append(log("window", "window profile", hi, window_index=index, rules_version=RULES_VERSION, t0_ns=lo,
                             dur_ns=min(hi, END_NS) - lo, frames=len(frames), frames_sent=len(sent_frames),
                             frames_unsent=len(frames) - len(sent_frames), presents_sent=len(presents), presents_unsent=0,
                             profile_folded=0, names=delta, pages=self.summaries(frames),
@@ -684,6 +686,7 @@ class Sim:
             visit = {"id": v["id"], "url": f"app://{spec['service']}/{v['name']}", "name": v["name"]}
             for version, spent, active in ((1, 0, True), (2, v["spent"], False)):
                 out.append(event("view", v["t"], view=dict(visit, time_spent=spent, is_active=active),
+                                 context={"mono_ns": v["t"]},
                                  _dd={"format_version": 2, "document_version": version}))
         gesture = [f for f in self.frames if any(k == "wheel" for _, k, _ in f["_inputs"])]
         for f in self.frames:
@@ -719,19 +722,19 @@ class Sim:
             if busy >= 50_000_000:
                 out.append(event("long_task", f["t0_ns"], long_task={"id": uuid_of(f"{self.session}-lt-{f['frame']}"),
                                                                     "duration": busy},
-                                 context={"window": WINDOW, "frame": f["frame"]}))
+                                 context={"window": WINDOW, "frame": f["frame"], "mono_ns": f["t0_ns"]}))
         for inc in self.incidents():
             out.append(event("error", inc["t0_ns"], error={"id": uuid_of(f"{self.session}-err-{inc['signature']}"),
                                                           "message": f"perf {inc['detector']}", "source": "custom"},
                              context={"window": WINDOW, "frame": inc["frame"], "detector": inc["detector"],
-                                      "signature": inc["signature"]}))
+                                      "signature": inc["signature"], "mono_ns": inc["t0_ns"]}))
         gesture_incident, _ = self.gesture_incident()
         at = gesture_incident.pop("t0_ns")
         signature = self.gesture_signature()
         out.append(event("error", at, error={"id": uuid_of(f"{self.session}-err-gesture"), "message": "input-latency",
                                              "source": "source"},
                          context={"window": WINDOW, "frame": None, "signature": signature,
-                                  "detector": "input-latency", **gesture_incident}))
+                                  "detector": "input-latency", "mono_ns": at, **gesture_incident}))
         out.sort(key=lambda e: (e["date"], e["type"]))
         return out
 

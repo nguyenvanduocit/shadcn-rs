@@ -57,6 +57,15 @@ const CAUSES: [&str; 11] = [
     "Theme",
     "Engine",
 ];
+/// The version of the rules that judge frames (R4 of `docs/research-2026-12-10-gpui-hang-journal.md`): sent as
+/// `rules_version` in every window log and `perf` incident, so a series in a dashboard never mixes two definitions
+/// of a detector (GPUI's `MEASUREMENT_VERSION`, hwui's legacy jank kept apart). Bump it when any of them changes: a
+/// detector's rule or floor in `gui::profile::detect` (the record's `detectors` bits), the `jank` classes, or this
+/// crate's own [`crate::volume::LONG_TASK`], [`crate::volume::LATENCY_BUDGET_US`] and the perf incident rules here
+/// (signature, one per signature a minute, the gesture rule). Logs without it were judged before versioning.
+///
+/// History: 1, the rules as first versioned; 2, TIMER-SPAN (issue 926) changed a detector rule.
+pub(crate) const RULES_VERSION: u64 = 2;
 const HISTORY: usize = 8;
 const INCIDENT_BYTES: usize = 32 * 1024;
 const MINUTE_NS: u64 = 60_000_000_000;
@@ -129,6 +138,7 @@ impl Perf {
             ("incident.detector".to_owned(), detector.into()),
             ("incident.signature".to_owned(), signature.clone().into()),
             ("status".to_owned(), "warn".into()),
+            ("rules_version".to_owned(), RULES_VERSION.into()),
             ("page".to_owned(), page.into()),
             ("window".to_owned(), window.into()),
             ("t0_ns".to_owned(), at.into()),
@@ -225,6 +235,7 @@ impl Perf {
             ("incident.detector".to_owned(), detector.into()),
             ("incident.signature".to_owned(), signature.clone().into()),
             ("status".to_owned(), "warn".into()),
+            ("rules_version".to_owned(), RULES_VERSION.into()),
             ("page".to_owned(), names.page(head.page).into()),
             ("frame".to_owned(), head.frame.into()),
             ("window".to_owned(), head.window.into()),

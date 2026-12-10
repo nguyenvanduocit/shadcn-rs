@@ -35,11 +35,13 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
 `status` and `kind`. The logs are:
 
 - `session`, once per run: `mono0_epoch_ms` (the epoch ms of the session's monotonic 0, which every `*_ns` time counts
-  from), `os`, `arch`, `cpus`, `displays` (empty until FIELD-PRESENT reports them), `telemetry_version` (the wire
+  from, as the clocks stood at the start: a system sleep moves it, see RUM below), `os`, `arch`, `cpus`, `displays` (empty until FIELD-PRESENT reports them), `telemetry_version` (the wire
   version, 2), `gui` (`<version> <commit>`, the commit `-` when the build names none), `telemetry` (this crate's
   version) and `build` (`debug` or `release`).
 - `window`, one per 10 s window of session time in which frames ran (windows are aligned to the session start and sent
   while frames flow, never while idle):
+  - `rules_version`: the version of the rules that judged its frames (detectors, jank classes, long tasks, perf
+    incidents), bumped whenever one changes so a series never mixes two definitions; perf incidents carry it too;
   - `window_index` (session time over 10 s, a plain integer), `t0_ns`, `dur_ns`, `frames` (every frame drawn),
     `frames_dropped` (frames the engine's record pool had no room for), `frames_sent` (frames in the window's
     `frames` logs) and `frames_unsent` (frames left out by the volume share). `presents_sent` and `presents_unsent` count
@@ -79,7 +81,7 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   can travel in a subsequent window's log.
 - `incident`: what the field recorder wrote (panic, abort, hang, fault, slow input, duplicate key): kind, signature,
   phase, component names, source file and line of the toolkit or app, the last frame's numbers, and a hash of the
-  installed fonts. Perf incidents carry the detector, signature, page, frame or present identity, resolved
+  installed fonts. Perf incidents carry the detector, `rules_version`, signature, page, frame or present identity, resolved
   attribution, and a blob up to 32 KB with up to eight frames. The worker sends one per signature per session
   minute. A slow scroll gesture points to the present that ended it and the gesture's first input sequence.
   A gesture that ends without a present carries its window and first input sequence.
@@ -87,7 +89,13 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   `shadcn::run` or `shadcn::run_with`. An app that owns its telemetry obtains it from `Telemetry::events()`.
 - RUM (a separate Datadog product, billed apart): one session per run, one view per page visit, frames whose UI
   and render time reach 50 ms as long tasks, incidents as errors, and input (below). The view uses the page name
-  and URL `app://<service>/<page>`. The RUM session ID equals the log session ID.
+  and URL `app://<service>/<page>`. The RUM session ID equals the log session ID. Every RUM event carries its
+  session time in `context.mono_ns`, and its `date` is the wall time of that moment: the session's clock stops while
+  the system sleeps (macOS), so the UI thread takes a new anchor at the first frame after a jump of more than a
+  second, holding from just past the frame before it, and sends it with the record pool's names
+  (`gui::profile::NameDelta::Wall`) ahead of the blocks it dates. An event's date is fixed when the event is made, and
+  a view's when the visit begins. With no window profiled, the worker samples both clocks at each wake instead. Join
+  and order on `mono_ns`; `mono0_epoch_ms` dates the session's first stretch only.
 
 Blobs (`profile`, `blob`) are zlib level 6 then unpadded RFC 1924 base85, one string each. Telemetry version 3
 encodes each frames blob as an independent chain of column deltas. The worker chooses frames in interest order

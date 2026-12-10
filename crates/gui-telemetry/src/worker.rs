@@ -27,6 +27,7 @@ use crate::incidents::Incidents;
 use crate::rum::{Request, Rum, SOURCE, uuid};
 use crate::spool::{Claim, Kind, Spool};
 use crate::volume::{BATCH_BYTES, BATCH_LOGS};
+use crate::wall::{Sample, Wall};
 use crate::window::{Closed, Collector, Windows};
 use crate::{Config, epoch_millis};
 
@@ -485,8 +486,6 @@ pub(crate) struct Worker {
     collector: Option<Collector>,
     /// A completed feed can still have input observations waiting for RUM.
     closed_names: crate::window::Names,
-    /// The epoch ms at session-monotonic 0, for the windows' long tasks.
-    mono0_epoch_ms: u64,
     /// When what waits (RUM, events) goes out, if nothing else sends first.
     deadline: Option<Instant>,
 }
@@ -498,17 +497,13 @@ impl Worker {
         session: String,
         counters: Arc<Counters>,
         wakes: Arc<AtomicU64>,
-        mono0_epoch_ms: u64,
+        wall: Wall,
     ) -> Self {
-        let rum = config.rum_application.clone().map(|application| {
-            Rum::new(
-                application,
-                config.app.name,
-                config.app.version,
-                session.clone(),
-                mono0_epoch_ms,
-            )
-        });
+        let mono0_epoch_ms = wall.anchor_at(0);
+        let rum = config
+            .rum_application
+            .clone()
+            .map(|application| Rum::new(application, config.app.name, config.app.version, session.clone(), wall));
         let tag = session.chars().filter(char::is_ascii_hexdigit).take(8).collect();
         let mut spool = Spool::in_folder(&config.directory, tag);
         // What an earlier run could not send on, and what a crash left half written, the next window carries.
@@ -532,7 +527,6 @@ impl Worker {
             incidents: None,
             collector: None,
             closed_names: Default::default(),
-            mono0_epoch_ms,
             deadline: None,
         };
         for item in worker.spool.items().into_iter().filter(crate::spool::Item::is_rum) {
@@ -596,7 +590,7 @@ impl Worker {
         collector.wait(self.deadline);
         // Every return from the feed's wait, whichever side woke it or the deadline: an app event while idle stays
         // visible.
-        self.wakes.fetch_add(1, Ordering::Relaxed);
+        self.woke(Sample::now());
         let gone = collector.drain(self.rum.as_mut());
         let mut now = self.deliver(&mut collector);
         if !gone {
@@ -634,7 +628,7 @@ impl Worker {
             },
             None => Some(rx.recv().unwrap_or(Message::Stop)),
         };
-        self.wakes.fetch_add(1, Ordering::Relaxed);
+        self.woke(Sample::now());
         match message {
             None => self.send(false),
             Some(Message::Stop) => return true,
@@ -647,13 +641,22 @@ impl Worker {
         false
     }
 
+    /// A wake: counted (D300), and the clocks sampled before anything it drains is dated (R3: a sleep moves the wall
+    /// clock and not the session's).
+    fn woke(&mut self, at: Sample) {
+        self.wakes.fetch_add(1, Ordering::Relaxed);
+        if let Some(rum) = &mut self.rum {
+            rum.take_clocks(at);
+        }
+    }
+
     /// Stage closed windows and hand their long tasks to RUM. Whether to send now.
     fn deliver(&mut self, collector: &mut Collector) -> bool {
         let (ready, long_tasks) = collector.take();
         let errors = collector.take_perf();
         if let Some(rum) = &mut self.rum {
-            for (head, at, took) in long_tasks {
-                rum.long_task(head, at, took);
+            for (head, took) in long_tasks {
+                rum.long_task(head, took);
             }
             for (at, detector, context) in errors {
                 rum.error(at, detector, context);
@@ -678,6 +681,9 @@ impl Worker {
         let stop = Instant::now();
         let deadline = stop.checked_add(Duration::from_millis(5)).unwrap_or(stop);
         self.closing = true;
+        if let Some(rum) = &mut self.rum {
+            rum.take_clocks(Sample::now());
+        }
         if let Some(mut collector) = self.collector.take() {
             collector.stop(self.rum.as_mut());
             self.deliver(&mut collector);
@@ -724,7 +730,7 @@ impl Worker {
             }
             Message::Feed(feed) => {
                 let decoration = encode::json_len(&self.decorate(Map::new()));
-                let windows = Windows::new(self.mono0_epoch_ms, Arc::clone(&self.counters), decoration);
+                let windows = Windows::new(Arc::clone(&self.counters), decoration);
                 self.collector = Some(Collector::new(feed, windows));
                 false
             }
@@ -1184,7 +1190,7 @@ mod tests {
                 "new".into(),
                 Arc::clone(&counters),
                 Arc::default(),
-                0,
+                Wall::fixed(0),
             );
             assert!(!worker.spool.items().iter().any(crate::spool::Item::is_rum));
             assert_eq!(
@@ -1237,7 +1243,7 @@ mod tests {
             "c1".to_owned(),
             Arc::clone(&counters),
             Arc::default(),
-            0,
+            Wall::fixed(0),
         );
         // The session log is refused for good.
         worker.send(false);
@@ -1245,7 +1251,7 @@ mod tests {
         assert_eq!(counters.rejected.load(Ordering::Relaxed), 1);
         let used = usize::try_from(crate::volume::DAY_BYTES.saturating_sub(10_000)).unwrap();
         assert!(worker.spool.take_day(epoch_millis(), used));
-        let mut windows = Windows::new(0, Arc::clone(&counters), 200);
+        let mut windows = Windows::new(Arc::clone(&counters), 200);
         for id in 1..=40u16 {
             let name: &'static str = Box::leak(format!("page {id}").into_boxed_str());
             windows.name(NameDelta::Page {
@@ -1305,7 +1311,7 @@ mod tests {
             "day-cap".to_owned(),
             Arc::clone(&counters),
             Arc::default(),
-            0,
+            Wall::fixed(0),
         );
         let before = worker.spool.items().len();
         // What is left of the day: 2,000 bytes.

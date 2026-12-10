@@ -19285,6 +19285,9 @@ pub gui::profile::NameDelta::Site
 pub gui::profile::NameDelta::Site::id: u32
 pub gui::profile::NameDelta::Site::name: &'static str
 pub gui::profile::NameDelta::Site::parent: u32
+pub gui::profile::NameDelta::Wall
+pub gui::profile::NameDelta::Wall::epoch_ms: u64
+pub gui::profile::NameDelta::Wall::from_ns: u64
 pub gui::profile::PageLabel::Named(&'static str)
 pub gui::profile::PageLabel::Site(u32)
 pub gui::profile::Shows::drawn: core::option::Option<gui::profile::DrawnCounts>
@@ -21322,6 +21325,7 @@ shape variant gui::priority::ThreadType::Ui exhaustive plain
 shape variant gui::profile::NameDelta::Page exhaustive struct id:public name:public
 shape variant gui::profile::NameDelta::Signal exhaustive struct id:public name:public
 shape variant gui::profile::NameDelta::Site exhaustive struct id:public parent:public name:public
+shape variant gui::profile::NameDelta::Wall exhaustive struct from_ns:public epoch_ms:public
 shape variant gui::profile::PageLabel::Named exhaustive tuple 0:public
 shape variant gui::profile::PageLabel::Site exhaustive tuple 0:public
 shape variant gui::profile::SignalName::At exhaustive tuple 0:public

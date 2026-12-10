@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::encode::{Head, Present};
 use crate::random_id;
+use crate::wall::{Sample, Wall};
 
 /// Datadog takes only its SDKs' names, and the application is registered as this one.
 pub(crate) const SOURCE: &str = "flutter";
@@ -40,6 +41,8 @@ struct View {
     id: String,
     name: String,
     started_ns: u64,
+    /// The visit's date, fixed when it began: every snapshot repeats it (D2), whatever anchors come later.
+    started_date: u64,
     ended_ns: Option<u64>,
     version: u64,
     actions: u64,
@@ -60,7 +63,10 @@ pub(crate) struct Rum {
     service: String,
     version: String,
     session: String,
-    mono0_epoch_ms: u64,
+    /// Session-monotonic ns to dates, re-anchored after a sleep (R3).
+    wall: Wall,
+    /// The record feed sends the UI thread's anchors: the worker's samples are no longer taken (D1).
+    fed: bool,
     /// One Feed belongs to one profiled OS window. A later attach has no feed.
     window: Option<u16>,
     views: VecDeque<View>,
@@ -69,8 +75,11 @@ pub(crate) struct Rum {
     commits: BTreeMap<u64, u64>,
     /// At most one observation per input. Compositor-only gestures arrive after their first present.
     shown: BTreeMap<u32, Shown>,
-    pending: VecDeque<(u64, bool, InputSeen)>,
-    early_errors: VecDeque<(u64, String, Value)>,
+    /// Inputs waiting for their present: when received, the anchor in effect then (their date is fixed by it, D2),
+    /// whether profiled, the input.
+    pending: VecDeque<(u64, u64, bool, InputSeen)>,
+    /// Errors waiting for the first view: when, their date (fixed when received, D2), message, context.
+    early_errors: VecDeque<(u64, u64, String, Value)>,
     events: VecDeque<Value>,
     view_events: VecDeque<Value>,
     admitted_views: BTreeSet<String>,
@@ -79,13 +88,14 @@ pub(crate) struct Rum {
 }
 
 impl Rum {
-    pub(crate) fn new(application: String, service: &str, version: &str, session: String, mono0_epoch_ms: u64) -> Self {
+    pub(crate) fn new(application: String, service: &str, version: &str, session: String, wall: Wall) -> Self {
         Self {
             application,
             service: service.to_owned(),
             version: version.to_owned(),
             session,
-            mono0_epoch_ms,
+            wall,
+            fed: false,
             window: None,
             views: VecDeque::new(),
             first_view: 0,
@@ -102,8 +112,23 @@ impl Rum {
         }
     }
 
+    /// The epoch ms of session-monotonic `at_ns`, on the anchor of its stretch of the session.
     fn date(&self, at_ns: u64) -> u64 {
-        self.mono0_epoch_ms.saturating_add(at_ns.saturating_div(1_000_000))
+        self.wall.date(at_ns)
+    }
+
+    /// The worker woke: sample both clocks before what it drains is dated. Only while no record feed sends the UI
+    /// thread's anchors (a session with no window profiled).
+    pub(crate) fn take_clocks(&mut self, at: Sample) {
+        if !self.fed {
+            self.wall.take(at);
+        }
+    }
+
+    /// The UI thread's wall anchor, from the record feed (D1): from now on it alone dates the session.
+    pub(crate) fn anchor(&mut self, from_ns: u64, epoch_ms: u64) {
+        self.fed = true;
+        self.wall.anchor(from_ns, epoch_ms);
     }
 
     pub(crate) fn frame(&mut self, head: Head, page_name: impl FnOnce() -> String) {
@@ -131,6 +156,7 @@ impl Rum {
             id: uuid(),
             name,
             started_ns: at_ns,
+            started_date: self.wall.date(at_ns),
             ended_ns: None,
             version: 0,
             actions: 0,
@@ -138,8 +164,8 @@ impl Rum {
             long_tasks: 0,
         });
         self.dirty.insert(index);
-        while let Some((at, message, context)) = self.early_errors.pop_front() {
-            self.error(at, &message, context);
+        while let Some((at, date, message, context)) = self.early_errors.pop_front() {
+            self.error_dated(at, date, &message, context);
         }
         if self.views.len() > KEEP_VISITS {
             if self.dirty.remove(&self.first_view) {
@@ -188,11 +214,12 @@ impl Rum {
 
     pub(crate) fn input(&mut self, received: u64, profiled: bool, input: InputSeen, names: &crate::window::Names) {
         if self.pending.len() == KEEP_EVENTS
-            && let Some((received, profiled, input)) = self.pending.pop_front()
+            && let Some((received, anchor, profiled, input)) = self.pending.pop_front()
         {
-            self.emit_input(received, profiled, &input, names);
+            self.emit_input(received, anchor, profiled, &input, names);
         }
-        self.pending.push_back((received, profiled, input));
+        let anchor = self.wall.anchor_at(received);
+        self.pending.push_back((received, anchor, profiled, input));
     }
 
     pub(crate) fn pending(&self) -> bool {
@@ -261,23 +288,32 @@ impl Rum {
     }
 
     pub(crate) fn error(&mut self, at_ns: u64, message: &str, context: Value) {
+        let date = self.date(at_ns);
+        self.error_dated(at_ns, date, message, context);
+    }
+
+    fn error_dated(&mut self, at_ns: u64, date: u64, message: &str, mut context: Value) {
         if self.views.is_empty() {
             if self.early_errors.len() == KEEP_EVENTS {
                 self.early_errors.pop_front();
                 self.dropped = self.dropped.saturating_add(1);
             }
-            self.early_errors.push_back((at_ns, message.to_owned(), context));
+            self.early_errors.push_back((at_ns, date, message.to_owned(), context));
             return;
         }
         let Some(index) = self.view_at(at_ns) else {
             self.dropped = self.dropped.saturating_add(1);
             return;
         };
-        let mut event = self.event("error", self.date(at_ns), index);
+        let mut event = self.event("error", date, index);
         event.insert(
             "error".to_owned(),
             json!({ "id": uuid(), "message": message, "source": "source" }),
         );
+        // The session's own time beside the date: readers join on it, and a sleep moves only the date (R3).
+        if let Some(context) = context.as_object_mut() {
+            context.insert("mono_ns".to_owned(), at_ns.into());
+        }
         event.insert("context".to_owned(), context);
         if let Some(view) = self.view_mut(index) {
             view.errors = view.errors.saturating_add(1);
@@ -286,17 +322,17 @@ impl Rum {
         self.push(event);
     }
 
-    pub(crate) fn long_task(&mut self, head: Head, date: u64, took: Duration) {
+    pub(crate) fn long_task(&mut self, head: Head, took: Duration) {
         let Some(index) = self.view_at(head.t0_ns) else {
             self.dropped = self.dropped.saturating_add(1);
             return;
         };
-        let mut event = self.event("long_task", date, index);
+        let mut event = self.event("long_task", self.date(head.t0_ns), index);
         let nanos = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
         event.insert("long_task".to_owned(), json!({ "id": uuid(), "duration": nanos }));
         event.insert(
             "context".to_owned(),
-            json!({ "window": head.window, "frame": head.frame }),
+            json!({ "window": head.window, "frame": head.frame, "mono_ns": head.t0_ns }),
         );
         if let Some(view) = self.view_mut(index) {
             view.long_tasks = view.long_tasks.saturating_add(1);
@@ -305,7 +341,15 @@ impl Rum {
         self.push(event);
     }
 
-    fn emit_input(&mut self, received: u64, profiled: bool, input: &InputSeen, names: &crate::window::Names) {
+    /// `anchor`: the epoch ms at session-monotonic 0 when the input was received, which dates it (D2).
+    fn emit_input(
+        &mut self,
+        received: u64,
+        anchor: u64,
+        profiled: bool,
+        input: &InputSeen,
+        names: &crate::window::Names,
+    ) {
         let (kind, input_kind) = match input.kind {
             InputKind::Click => ("click", "click"),
             InputKind::SecondaryClick => ("click", "secondary_click"),
@@ -365,7 +409,8 @@ impl Rum {
             context.insert("missed".to_owned(), gesture.missed.into());
             context.insert("distance_px".to_owned(), gesture.distance.into());
         }
-        let mut event = self.event("action", self.date(at_ns), index);
+        let date = anchor.saturating_add(at_ns.checked_div(1_000_000).unwrap_or(0));
+        let mut event = self.event("action", date, index);
         event.insert(
             "action".to_owned(),
             json!({
@@ -389,13 +434,13 @@ impl Rum {
             self.early_errors.clear();
         }
         let mut waiting = VecDeque::new();
-        while let Some((at, profiled, input)) = self.pending.pop_front() {
+        while let Some((at, anchor, profiled, input)) = self.pending.pop_front() {
             if (last || !self.views.is_empty())
                 && (last || flush_inputs || !profiled || input.seq == 0 || self.shown.contains_key(&input.seq))
             {
-                self.emit_input(at, profiled, &input, names);
+                self.emit_input(at, anchor, profiled, &input, names);
             } else {
-                waiting.push_back((at, profiled, input));
+                waiting.push_back((at, anchor, profiled, input));
             }
         }
         self.pending = waiting;
@@ -480,7 +525,7 @@ impl Rum {
         else {
             return;
         };
-        let mut event = self.event("view", self.date(view.started_ns), index);
+        let mut event = self.event("view", view.started_date, index);
         if let Some(view_json) = event.get_mut("view").and_then(Value::as_object_mut) {
             view_json.extend(Map::from_iter([
                 (
@@ -494,6 +539,7 @@ impl Rum {
                 ("resource".to_owned(), json!({ "count": 0 })),
             ]));
         }
+        event.insert("context".to_owned(), json!({ "mono_ns": view.started_ns }));
         let version = view.version.saturating_add(1);
         event.insert(
             "_dd".to_owned(),
@@ -519,7 +565,191 @@ mod tests {
     use super::*;
 
     fn rum() -> Rum {
-        Rum::new("local".to_owned(), "test", "1", "session".to_owned(), 0)
+        Rum::new("local".to_owned(), "test", "1", "session".to_owned(), Wall::fixed(0))
+    }
+
+    /// R3: the session's clock (`Instant`, `mach_absolute_time` on macOS) stops while the system sleeps, the wall
+    /// clock does not. Every date RUM sends after a sleep of an hour is still the wall time of the moment it names,
+    /// within a second: views, long tasks, errors and a view that began before the sleep alike.
+    #[test]
+    fn dates_after_a_sleep_are_the_wall_time() {
+        const SLEPT_MS: u64 = 3_600_000;
+        let mut clock = crate::testkit::FakeClock::new(1_796_000_000_000);
+        let mut rum = Rum::new(
+            "local".to_owned(),
+            "test",
+            "1",
+            "session".to_owned(),
+            Wall::new(clock.now()),
+        );
+        let mut truth = Vec::new();
+        clock.run(1_000_000_000);
+        rum.take_clocks(clock.now());
+        let home = Head {
+            page: 1,
+            t0_ns: 1_000_000_000,
+            ..Head::default()
+        };
+        rum.frame(home, || "Home".to_owned());
+        truth.push(("view Home", clock.now().epoch_ms));
+        clock.run(1_000_000_000);
+        // The worker's last wake before the lid closes.
+        rum.take_clocks(clock.now());
+        clock.sleep_ms(SLEPT_MS);
+        clock.run(500_000_000);
+        // The first wake after it: what it drains is dated from here.
+        rum.take_clocks(clock.now());
+        let settings = Head {
+            page: 2,
+            frame: 9,
+            t0_ns: 2_400_000_000,
+            ..Head::default()
+        };
+        rum.frame(settings, || "Settings".to_owned());
+        let at_settings = clock.now().epoch_ms.saturating_sub(100);
+        truth.push(("view Settings", at_settings));
+        rum.long_task(settings, Duration::from_millis(80));
+        truth.push(("long_task", at_settings));
+        rum.error(2_450_000_000, "slow", json!({}));
+        truth.push(("error", clock.now().epoch_ms.saturating_sub(50)));
+        rum.prepare(true, true, &crate::window::Names::default());
+        let events: Vec<&Value> = rum.view_events.iter().chain(rum.events.iter()).collect();
+        for (what, wall) in truth {
+            let (kind, view) = what.split_once(' ').unwrap_or((what, ""));
+            let event = events
+                .iter()
+                .find(|e| e["type"] == kind && (view.is_empty() || e["view"]["name"] == view))
+                .unwrap_or_else(|| panic!("no {what} event"));
+            let date = event["date"].as_u64().unwrap();
+            assert!(
+                date.abs_diff(wall) <= 1_000,
+                "{what} dated {date}, wall time {wall}: off by {} ms",
+                i128::from(date) - i128::from(wall)
+            );
+        }
+        // Every event keeps the session's own time for joins, whatever its date.
+        assert!(events.iter().all(|e| e["context"]["mono_ns"].is_u64()));
+    }
+
+    /// Review r1 (Codex 1b, D2): a view's date is fixed when the visit begins. Later snapshots of the retained
+    /// view repeat it, however many sleeps come after and whatever anchors they evict.
+    #[test]
+    fn a_retained_view_keeps_its_first_date() {
+        let mut clock = crate::testkit::FakeClock::new(1_796_000_000_000);
+        let mut rum = Rum::new(
+            "local".to_owned(),
+            "test",
+            "1",
+            "session".to_owned(),
+            Wall::new(clock.now()),
+        );
+        clock.run(200_000_000);
+        clock.sleep_ms(3_600_000);
+        rum.take_clocks(clock.now());
+        let home = Head {
+            page: 1,
+            t0_ns: 200_000_000,
+            ..Head::default()
+        };
+        rum.frame(home, || "Home".to_owned());
+        rum.prepare(false, true, &crate::window::Names::default());
+        let first = rum.view_events.back().unwrap()["date"].as_u64().unwrap();
+        for _ in 0..70 {
+            clock.run(1_000_000_000);
+            clock.sleep_ms(3_600_000);
+            rum.take_clocks(clock.now());
+        }
+        // An error in the same visit makes a new snapshot of it.
+        rum.error(clock.now().mono_ns, "slow", json!({}));
+        rum.prepare(false, true, &crate::window::Names::default());
+        let later = rum.view_events.back().unwrap();
+        assert_eq!(later["_dd"]["document_version"], 2);
+        assert_eq!(later["date"].as_u64().unwrap(), first, "the visit's date moved");
+    }
+
+    /// Review r1 Codex 1a, D1 (consumer side): a frame recorded before the sleep and drained after it, by a worker
+    /// that woke only after the sleep, keeps the date before the sleep. The UI thread's anchors (the feed's
+    /// `NameDelta::Wall`, sent before the blocks they date) decide, not the worker's samples.
+    #[test]
+    fn a_frame_drained_after_a_sleep_keeps_the_date_before_it() {
+        const EPOCH: u64 = 1_796_000_000_000;
+        const SLEPT_MS: u64 = 3_600_000;
+        let mut clock = crate::testkit::FakeClock::new(EPOCH);
+        let mut rum = Rum::new(
+            "local".to_owned(),
+            "test",
+            "1",
+            "session".to_owned(),
+            Wall::new(clock.now()),
+        );
+        // The worker's last wake before the sleep, then the UI thread's first anchor and a frame it did not wake for.
+        clock.run(500_000_000);
+        rum.take_clocks(clock.now());
+        rum.anchor(0, EPOCH);
+        let home = Head {
+            page: 1,
+            t0_ns: 1_000_000_000,
+            ..Head::default()
+        };
+        let home_wall = EPOCH + 1_000;
+        // The lid closes after that frame ended (1.1 s); the next frame re-anchors from just past it.
+        clock.run(700_000_000);
+        clock.sleep_ms(SLEPT_MS);
+        rum.take_clocks(clock.now());
+        rum.anchor(1_100_000_001, EPOCH + SLEPT_MS);
+        let settings = Head {
+            page: 2,
+            t0_ns: 1_150_000_000,
+            ..Head::default()
+        };
+        // Drained together after the sleep.
+        rum.frame(home, || "Home".to_owned());
+        rum.frame(settings, || "Settings".to_owned());
+        rum.prepare(true, true, &crate::window::Names::default());
+        let date = |name: &str| {
+            rum.view_events
+                .iter()
+                .find(|e| e["view"]["name"] == name)
+                .and_then(|e| e["date"].as_u64())
+                .unwrap()
+        };
+        assert_eq!(
+            date("Home"),
+            home_wall,
+            "the queued frame took the date after the sleep"
+        );
+        assert_eq!(date("Settings"), EPOCH + SLEPT_MS + 1_150);
+    }
+
+    /// D2: an error that waits for the first view is dated when it is received, not when the view comes, so the
+    /// anchors taken meanwhile cannot move it.
+    #[test]
+    fn an_early_error_keeps_the_date_it_was_received_at() {
+        let mut clock = crate::testkit::FakeClock::new(1_796_000_000_000);
+        let mut rum = Rum::new(
+            "local".to_owned(),
+            "test",
+            "1",
+            "session".to_owned(),
+            Wall::new(clock.now()),
+        );
+        clock.run(100_000_000);
+        rum.take_clocks(clock.now());
+        rum.error(clock.now().mono_ns, "early", json!({}));
+        let wall = clock.now().epoch_ms;
+        for _ in 0..70 {
+            clock.run(1_000_000_000);
+            clock.sleep_ms(3_600_000);
+            rum.take_clocks(clock.now());
+        }
+        let home = Head {
+            page: 1,
+            t0_ns: 1,
+            ..Head::default()
+        };
+        rum.frame(home, || "Home".to_owned());
+        let error = rum.events.iter().find(|e| e["type"] == "error").unwrap();
+        assert_eq!(error["date"].as_u64().unwrap(), wall);
     }
 
     #[test]

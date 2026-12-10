@@ -41,6 +41,7 @@ mod spool;
 #[cfg(test)]
 mod testkit;
 mod volume;
+mod wall;
 mod window;
 mod worker;
 
@@ -313,7 +314,7 @@ impl Telemetry {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let counters = Arc::new(Counters::default());
         let wakes = Arc::new(AtomicU64::new(0));
-        let mono0_epoch_ms = mono0_epoch_ms();
+        let wall = wall::Wall::new(wall::Sample::now());
         let running = Arc::new(Running {
             tx,
             counters,
@@ -335,7 +336,7 @@ impl Telemetry {
                     session,
                     Arc::clone(&owner.counters),
                     Arc::clone(&owner.wakes),
-                    mono0_epoch_ms,
+                    wall,
                 );
                 worker.run(&rx, owner);
             }) {
@@ -467,12 +468,6 @@ fn tag(text: &'static str) -> &'static str {
         .nth(volume::TAG_CHARS)
         .and_then(|(end, _)| text.get(..end))
         .unwrap_or(text)
-}
-
-/// The epoch ms at session-monotonic 0: when `gui::clock` started, which every record's `*_ns` counts from.
-fn mono0_epoch_ms() -> u64 {
-    let mono_ms = gui::clock::nanos(Instant::now()).checked_div(1_000_000).unwrap_or(0);
-    epoch_millis().saturating_sub(mono_ms)
 }
 
 /// Where an app's reports live when it names no folder (see [`Config::for_app`]).

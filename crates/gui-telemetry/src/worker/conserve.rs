@@ -17,6 +17,7 @@ use super::{AppEvent, Counters, Kind, Message, Worker};
 use crate::spool::Spool;
 use crate::testkit::{self, Stub};
 use crate::volume::{DAY_BYTES, WINDOW_NS};
+use crate::wall::Wall;
 use crate::window::Windows;
 use crate::{Config, epoch_millis};
 
@@ -44,7 +45,14 @@ fn offline_worker(name: &str) -> (Worker, Stub) {
     let mut config = Config::new(gui::field::App::new("field", "1"), &dir);
     config.endpoint = stub.url.clone();
     let transport = super::Transport::new(&config).unwrap();
-    let mut worker = Worker::new(config, transport, "abc".into(), Arc::default(), Arc::default(), 0);
+    let mut worker = Worker::new(
+        config,
+        transport,
+        "abc".into(),
+        Arc::default(),
+        Arc::default(),
+        Wall::fixed(0),
+    );
     for item in worker.spool.items() {
         worker.spool.remove(&item.name);
     }
@@ -131,7 +139,14 @@ fn field_send_c_generated_retries() {
         let config = worker.config.clone();
         drop(worker);
         let transport = super::Transport::new(&config).unwrap();
-        let mut worker = Worker::new(config, transport, "def".into(), Arc::default(), Arc::default(), 0);
+        let mut worker = Worker::new(
+            config,
+            transport,
+            "def".into(),
+            Arc::default(),
+            Arc::default(),
+            Wall::fixed(0),
+        );
         drain(&mut worker);
         let requests = stub.requests.lock().unwrap();
         assert!(
@@ -166,7 +181,13 @@ fn field_send_c_rejected_group_isolated() {
 fn field_send_c_daily_rum() {
     for room in [0, 2_000] {
         let (mut worker, _) = offline_worker(&format!("daily-rum-{room}"));
-        worker.rum = Some(crate::rum::Rum::new("app".into(), "test", "1", "s".into(), 0));
+        worker.rum = Some(crate::rum::Rum::new(
+            "app".into(),
+            "test",
+            "1",
+            "s".into(),
+            Wall::fixed(0),
+        ));
         let rum = worker.rum.as_mut().unwrap();
         rum.frame(
             crate::encode::Head::read(&testkit::block(1, 0, 0, 0, 1)).unwrap(),
@@ -197,7 +218,7 @@ fn field_send_c_daily_rum() {
 #[test]
 fn field_send_c_action_requires_view() {
     let (mut worker, _) = offline_worker("action-needs-view");
-    let mut rum = crate::rum::Rum::new("app".into(), "test", "1", "s".into(), 0);
+    let mut rum = crate::rum::Rum::new("app".into(), "test", "1", "s".into(), Wall::fixed(0));
     rum.frame(
         crate::encode::Head::read(&testkit::block(1, 0, 0, 0, 1)).unwrap(),
         || "page".into(),
@@ -216,7 +237,7 @@ fn field_send_c_action_requires_view() {
 #[test]
 fn field_send_c_priority_frames_precede_events_ordinary_follow() {
     let (mut worker, _) = offline_worker("frame-order");
-    let mut windows = Windows::new(0, Arc::clone(&worker.counters), 200);
+    let mut windows = Windows::new(Arc::clone(&worker.counters), 200);
     windows.block(&testkit::block(1, 0, 2, 0, 1), 0);
     for i in 2..60 {
         windows.block(&testkit::block(i, 0, 0, 16, i), 0);
@@ -335,12 +356,12 @@ fn interrupted_close_conserves_every_carried_count() {
             "1234".into(),
             Arc::clone(&counters),
             Arc::default(),
-            0,
+            Wall::fixed(0),
         );
         worker.send(false);
         let start = posts.recv().unwrap();
         checkpoint("startup");
-        let mut w = Windows::new(0, counters, 200);
+        let mut w = Windows::new(counters, 200);
         w.block(&testkit::block(1, 0, 0, 0, 1), 0);
         w.close(None, 0);
         worker.windows = w.take().0;
@@ -480,7 +501,14 @@ fn run(seed: u64) -> Result<String, String> {
         stub.answer(&statuses(&mut rng, clean));
         let session = format!("s{seed}-{r}");
         let transport = super::Transport::new(&config).map_err(|e| e.to_string())?;
-        let mut worker = Worker::new(config, transport, session, Arc::clone(&counters), Arc::default(), 0);
+        let mut worker = Worker::new(
+            config,
+            transport,
+            session,
+            Arc::clone(&counters),
+            Arc::default(),
+            Wall::fixed(0),
+        );
         made.logs = made.logs.saturating_add(1);
         if !clean && rng.below(3) == 0 {
             let cap = rng.below(200_000).saturating_add(20_000);
@@ -488,7 +516,7 @@ fn run(seed: u64) -> Result<String, String> {
             steps.push(format!("run {r}: spool cap {cap}"));
         }
         let decoration = crate::encode::json_len(&worker.decorate(Map::new()));
-        let mut windows = Windows::new(0, Arc::clone(&counters), decoration);
+        let mut windows = Windows::new(Arc::clone(&counters), decoration);
         let count = if clean { 1 } else { rng.below(4).saturating_add(1) };
         for w in 0..count {
             let frames = if clean { 1 } else { rng.below(500) };

@@ -240,7 +240,7 @@ fn a_busy_120_hz_minute_stays_within_the_cap() {
     let mut unsent = Vec::new();
     for case in [Case::Idle, Case::Scrolling, Case::AppData] {
         let decoration = encode::json_len(&decorate(&APP, SESSION, serde_json::Map::new()));
-        let mut windows = Windows::new(0, Arc::new(Counters::default()), decoration);
+        let mut windows = Windows::new(Arc::new(Counters::default()), decoration);
         let blocks = capture(case, &mut windows);
         assert!(
             blocks.len() >= usize::try_from(CAPTURED).unwrap(),
@@ -290,7 +290,7 @@ fn a_busy_120_hz_minute_stays_within_the_cap() {
 
 #[test]
 fn field_delta_pool_blobs_decode_alone() {
-    let mut windows = Windows::new(0, Arc::new(Counters::default()), 300);
+    let mut windows = Windows::new(Arc::new(Counters::default()), 300);
     let blocks = capture(Case::Scrolling, &mut windows);
     let mut expected = std::collections::BTreeMap::new();
     for (i, mut block) in blocks.into_iter().take(24).enumerate() {

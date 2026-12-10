@@ -293,6 +293,12 @@ crate::engine::engine_local! {
     [Fork] static ELAPSED: Cell<Elapsed> = const { Cell::new(Elapsed { scripted: None, sampled: None }) };
     /// The wall time at the clock's zero, once taken.
     [Fork] static WALL_EPOCH: Cell<Option<SystemTime>> = const { Cell::new(None) };
+    /// The clock's time (ns) from which [`WALL_EPOCH`] holds: one past the
+    /// last frame before it was taken again (SLEEP-EPOCH D1). Field data
+    /// dates by it; nothing the app sees reads it.
+    [Fork] static WALL_FROM: Cell<u64> = const { Cell::new(0) };
+    /// The clock's time (ns) where the last live frame began, then ended.
+    [Fork] static LAST_FRAME: Cell<Option<u64>> = const { Cell::new(None) };
     /// The wall time of the frame being built, sampled as it began.
     [Fork] static FRAME_WALL: Cell<Option<SystemTime>> = const { Cell::new(None) };
     [Fork] static WANTS_FRAME: Cell<bool> = const { Cell::new(false) };
@@ -458,12 +464,18 @@ pub fn begin_frame(at: impl Moment) {
     if !scripted() {
         // The system's clock jumped (a sleep, a time sync): reckon from it.
         let now = current();
-        let real = SystemTime::now();
+        let real = system_now();
         let reckoned = wall_at(now);
         let off = real.duration_since(reckoned).unwrap_or_else(|e| e.duration());
+        let now_ns = u64::try_from(now.as_nanos()).unwrap_or(u64::MAX);
         if off > WALL_JUMP {
             WALL_EPOCH.with(|w| w.set(Some(real.checked_sub(now).unwrap_or(real))));
+            // The UI thread ran last at the previous frame: the jump (a
+            // sleep) came after it, so the new epoch holds from just past it.
+            let from = LAST_FRAME.with(Cell::get).map_or(0, |at| at.saturating_add(1));
+            WALL_FROM.with(|f| f.set(from));
         }
+        LAST_FRAME.with(|l| l.set(Some(now_ns)));
     }
     FRAME_WALL.with(|w| w.set(Some(wall_at(current()))));
 }
@@ -472,6 +484,12 @@ pub fn begin_frame(at: impl Moment) {
 /// when asked again.
 pub fn end_frame() {
     FRAME_WALL.with(|w| w.set(None));
+    if !scripted() {
+        // Where the UI thread last ran: a jump seen at the next frame
+        // happened after this (SLEEP-EPOCH D1).
+        let now = u64::try_from(current().as_nanos()).unwrap_or(u64::MAX);
+        LAST_FRAME.with(|l| l.set(Some(now)));
+    }
 }
 
 /// The wall time when the clock reads `at`: the epoch, taken from the
@@ -502,6 +520,42 @@ pub(crate) fn real_epoch() -> SystemTime {
 
 pub(crate) fn set_wall_epoch(epoch: SystemTime) {
     WALL_EPOCH.with(|w| w.set(Some(epoch)));
+    WALL_FROM.with(|f| f.set(0));
+}
+
+/// The wall anchor field data dates the session's times by: the clock's
+/// time (ns) from which it holds, and the wall epoch (ms since the Unix
+/// epoch) at the clock's zero. It changes only when the wall epoch is taken
+/// again (a sleep or a time sync seen at a frame boundary, or a test or
+/// script setting the time). Read for the record pool's side channel, never
+/// for what a frame builds.
+pub(crate) fn wall_anchor() -> (u64, u64) {
+    let epoch = wall_epoch()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    (WALL_FROM.with(Cell::get), epoch)
+}
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    /// Tests: how long this thread's system has slept ([`sleep_for_tests`]).
+    [Fork] static SLEPT: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Tests: the system slept `slept`: the wall clock moves on by it and the
+/// session's clock does not, so the next live frame takes the jump up.
+#[cfg(test)]
+pub(crate) fn sleep_for_tests(slept: Duration) {
+    SLEPT.with(|s| s.set(s.get().saturating_add(slept)));
+}
+
+/// The system's wall clock, as a frame boundary reads it (in tests, moved
+/// on by the sleeps a test made).
+fn system_now() -> SystemTime {
+    let now = SystemTime::now();
+    #[cfg(test)]
+    let now = now.checked_add(SLEPT.with(Cell::get)).unwrap_or(now);
+    now
 }
 
 fn wall_at(at: Duration) -> SystemTime {
@@ -523,7 +577,9 @@ pub fn wall_time() -> SystemTime {
 /// clock runs on, and a frame boundary takes the system's time again if
 /// the two have parted).
 pub fn set_wall_time(at: SystemTime) {
-    WALL_EPOCH.with(|w| w.set(Some(at.checked_sub(current()).unwrap_or(at))));
+    let now = current();
+    WALL_EPOCH.with(|w| w.set(Some(at.checked_sub(now).unwrap_or(at))));
+    WALL_FROM.with(|f| f.set(u64::try_from(now.as_nanos()).unwrap_or(u64::MAX)));
     // A frame being built reads the new time too.
     FRAME_WALL.with(|w| {
         if w.get().is_some() {
@@ -558,6 +614,7 @@ pub fn script_fresh(at: Duration) {
 fn start_script(at: Duration, wall: SystemTime) {
     let was = current();
     WALL_EPOCH.with(|w| w.set(Some(wall.checked_sub(at).unwrap_or(wall))));
+    WALL_FROM.with(|f| f.set(0));
     FRAME_WALL.with(|w| w.set(None));
     TIMERS.with(|t| {
         for timer in t.borrow_mut().timers.iter_mut() {
@@ -1393,5 +1450,31 @@ mod tests {
         begin_frame(0.0);
         let off = SystemTime::now().duration_since(wall_time()).unwrap_or_default();
         assert!(off < Duration::from_secs(2), "re-synced to the system's: {off:?} off");
+    }
+
+    /// SLEEP-EPOCH D1: a jump taken up at a frame boundary holds from one
+    /// past the frame before it, where the UI thread last ran: what came
+    /// before keeps the old anchor, whatever ran after (an input, a timer)
+    /// the new one. A frame without a jump changes nothing.
+    #[test]
+    fn a_jump_anchors_the_wall_from_one_past_the_frame_before_it() {
+        begin_frame(0.0);
+        end_frame();
+        let steady = wall_anchor();
+        begin_frame(0.0);
+        end_frame();
+        assert_eq!(wall_anchor(), steady, "a steady frame moves no anchor");
+        let previous = LAST_FRAME.with(Cell::get).expect("a live frame was begun");
+        // The system slept an hour: the wall clock moved on, the session's did not.
+        sleep_for_tests(Duration::from_secs(3600));
+        begin_frame(0.0);
+        end_frame();
+        let (from, epoch_ms) = wall_anchor();
+        assert_eq!(from, previous.saturating_add(1));
+        let moved = epoch_ms.saturating_sub(steady.1);
+        assert!(
+            moved.abs_diff(3_600_000) < 1_000,
+            "re-anchored by the hour slept: {moved} ms"
+        );
     }
 }

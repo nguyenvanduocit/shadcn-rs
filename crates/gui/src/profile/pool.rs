@@ -160,6 +160,8 @@ pub(crate) struct Sent {
     sites: usize,
     names: usize,
     pages: usize,
+    /// The wall anchor last sent ([`NameDelta::Wall`]).
+    wall: Option<(u64, u64)>,
 }
 
 /// The UI thread's side of a pool, attached by [`Sink::attach`].
@@ -204,6 +206,8 @@ impl Out {
         handled: &Handled<'_>,
         at: u64,
     ) -> bool {
+        // Before the block: the consumer dates it by the anchor in effect.
+        self.send_wall();
         let mut buf = match self.free.try_recv() {
             Ok(buf) => buf,
             Err(TryRecvError::Empty) => {
@@ -272,8 +276,23 @@ impl Out {
         }
     }
 
-    /// Send what the interners added since the last call (§4.4).
+    /// Send the wall anchor when it changed since the last call
+    /// ([`NameDelta::Wall`]): a steady frame compares two numbers and sends
+    /// nothing, and the send wakes no one.
+    pub(crate) fn send_wall(&mut self) {
+        let anchor = crate::clock::wall_anchor();
+        if self.sent.wall != Some(anchor) {
+            self.sent.wall = Some(anchor);
+            let (from_ns, epoch_ms) = anchor;
+            // A consumer gone takes no anchor: nothing to keep.
+            self.names.send(NameDelta::Wall { from_ns, epoch_ms }).ok();
+        }
+    }
+
+    /// Send what the interners added since the last call (§4.4), the wall
+    /// anchor first.
     pub(crate) fn send_names(&mut self, sites: &Sites, names: &Names, pages: &Pages) {
+        self.send_wall();
         if sites.len() > self.sent.sites {
             for (id, parent, name) in sites.since(self.sent.sites) {
                 // A consumer gone takes no names: nothing to keep.
@@ -677,6 +696,19 @@ pub enum NameDelta {
         /// What names it.
         name: PageLabel,
     },
+    /// Not a name: the wall clock's anchor, which dates the session's times
+    /// (`*_ns`). Sent first and again only when the UI thread takes the wall
+    /// epoch again (a system sleep or a time sync, seen at a frame
+    /// boundary): a time at or past `from_ns` is `epoch_ms + ns / 1e6` ms
+    /// since the Unix epoch. Like the names, it comes before the blocks
+    /// that need it.
+    Wall {
+        /// The session time (ns) from which it holds: one past the last
+        /// frame before the jump.
+        from_ns: u64,
+        /// The wall time at the session clock's zero, ms since the Unix epoch.
+        epoch_ms: u64,
+    },
 }
 
 /// What a signal goes by: its label, else its creation site.
@@ -970,5 +1002,89 @@ mod tests {
             Ok(true),
             "the UI's wake did not reach a consumer behind a poisoned lock"
         );
+    }
+
+    /// SLEEP-EPOCH D1: the wall anchor goes to the consumer with the names,
+    /// once when first sent and once per jump: nothing in a steady frame,
+    /// and no wake of its own (the block it precedes wakes the consumer).
+    #[test]
+    fn the_wall_anchor_is_sent_once_per_change() {
+        let (sink, mut feed) = pool();
+        let mut out = sink.0.lock().unwrap().take().unwrap();
+        let mut scratch = BlockScratch::new();
+        let walls = |feed: &mut Feed| {
+            feed.drain(|_, _| {});
+            let mut got = Vec::new();
+            feed.names(|delta| {
+                if let NameDelta::Wall { from_ns, epoch_ms } = delta {
+                    got.push((from_ns, epoch_ms));
+                }
+            });
+            got
+        };
+        // Idle frames (no cause, no op): what a steady frame writes.
+        write_frame(&mut out, &mut scratch);
+        write_frame(&mut out, &mut scratch);
+        assert_eq!(walls(&mut feed), vec![crate::clock::wall_anchor()]);
+        write_frame(&mut out, &mut scratch);
+        assert_eq!(walls(&mut feed), vec![], "a steady frame sends nothing");
+        crate::clock::sleep_for_tests(std::time::Duration::from_secs(3600));
+        write_frame(&mut out, &mut scratch);
+        write_frame(&mut out, &mut scratch);
+        let after = walls(&mut feed);
+        assert_eq!(after, vec![crate::clock::wall_anchor()], "one delta per jump");
+        assert_eq!(feed.wakes(), 0, "the anchor wakes no one");
+    }
+
+    /// A live frame on this thread's clock, its idle record written to the
+    /// pool through [`Out::write`]; its `t0_ns`.
+    fn write_frame(out: &mut Out, scratch: &mut BlockScratch) -> u64 {
+        crate::clock::begin_frame(0.0);
+        let t0_ns = crate::clock::current_nanos();
+        crate::clock::end_frame();
+        let record = FrameRecord {
+            t0_ns,
+            ..FrameRecord::default()
+        };
+        let handled = Handled {
+            seqs: &[],
+            truncated: false,
+        };
+        out.write(&record, &[], scratch, &handled, t0_ns);
+        t0_ns
+    }
+
+    /// SLEEP-EPOCH D1, review r1 Codex 1a (producer side): a frame written
+    /// before a sleep and one written after it, both still in the pool when
+    /// the consumer drains, come with the anchors that date them: the jump's
+    /// delta is sent before the later block, and holds from past the
+    /// earlier frame, so the earlier one keeps the anchor before the sleep.
+    #[test]
+    fn a_frame_queued_before_a_sleep_keeps_the_anchor_before_it() {
+        let (sink, mut feed) = pool();
+        let mut out = sink.0.lock().unwrap().take().unwrap();
+        let mut scratch = BlockScratch::new();
+        let before = write_frame(&mut out, &mut scratch);
+        crate::clock::sleep_for_tests(std::time::Duration::from_secs(3600));
+        let after = write_frame(&mut out, &mut scratch);
+        // Drained once, after the sleep, as the worker does: blocks, then names.
+        let mut t0s = Vec::new();
+        feed.drain(|block, _| t0s.push(u64::from_le_bytes(block[24..32].try_into().unwrap())));
+        let mut walls = Vec::new();
+        feed.names(|delta| {
+            if let NameDelta::Wall { from_ns, epoch_ms } = delta {
+                walls.push((from_ns, epoch_ms));
+            }
+        });
+        assert_eq!(t0s, vec![before, after]);
+        assert_eq!(walls.len(), 2, "the first anchor, and the sleep's: {walls:?}");
+        let anchor_at = |at: u64| walls.iter().rev().find(|(from, _)| *from <= at).map(|(_, e)| *e);
+        assert_eq!(
+            anchor_at(before),
+            Some(walls[0].1),
+            "the queued frame keeps the anchor before the sleep"
+        );
+        assert_eq!(anchor_at(after), Some(walls[1].1));
+        assert!(walls[1].1.abs_diff(walls[0].1) >= 3_599_000, "{walls:?}");
     }
 }

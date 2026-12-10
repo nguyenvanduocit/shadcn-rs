@@ -1024,6 +1024,58 @@ def round2_repros(check):
           [(r["rum_only"], r["rum_errors"]) for r in incidents] ==
           [(False, ["first"]), (False, ["second"]), (False, ["later"]), (True, ["other window"])], incidents)
 
+    # R3: after a system sleep the sender re-anchors its dates (the session's clock stopped, the wall clock did
+    # not), so a date no longer maps back through the session anchor; every event's context.mono_ns does.
+    hour = 3_600_000
+    s = fp.Session("slept")
+    s.meta["mono0_epoch_ms"] = 1000
+    s.incidents = [{"incident.kind": "perf", "incident.signature": "sig", "incident.detector": "remount",
+                    "window": 7, "frame": 3, "t0_ns": 20_000_000, "rules_version": 1}]
+    s.errors = [{"date": 1000 + 20 + hour, "error": {"id": "after sleep"}, "context": {
+        "signature": "sig", "detector": "remount", "window": 7, "frame": 3, "mono_ns": 20_000_000}}]
+    s.views = [{"date": 1000 + 5, "view": {"id": "v1", "name": "Home"}, "context": {"mono_ns": 5_000_000}},
+               {"date": 1000 + 15 + hour, "view": {"id": "v2", "name": "Settings"}, "context": {"mono_ns": 15_000_000}}]
+    s.long_tasks = [{"date": 1000 + 20 + hour, "context": {"window": 7, "frame": 3, "mono_ns": 20_000_000},
+                     "long_task": {"duration": 60_000_000}}]
+    joined = fp.incident_rows(s)
+    rows = {r["kind"]: r["t_ns"] for r in fp.timeline_rows(s) if r["kind"] in ("long_task",)}
+    views = [r["t_ns"] for r in fp.timeline_rows(s) if r["kind"] == "view"]
+    check("after a sleep RUM events join and order on context.mono_ns, not on a re-anchored date",
+          [(r["rum_only"], r["rum_errors"]) for r in joined] == [(False, ["after sleep"])] and
+          views == [5_000_000, 15_000_000] and rows == {"long_task": 20_000_000} and
+          s.duration_ns == 20_000_000, (joined, views, rows, s.duration_ns))
+    # Review r1 (Codex 2, D3): a backward wall-clock step must not reverse pages or inputs; the order is the
+    # session's own time (context.mono_ns), the date only for events sent without it.
+    store = fp.Store()
+    epoch = 1_796_000_000_000
+    for kind in ("view", "action"):
+        for i, date in ((1, epoch + 1000), (2, epoch - 8000)):
+            store.add({"type": kind, "session": {"id": "stepped"}, "date": date,
+                       kind: {"id": f"{kind}-{i}", "name": f"page-{i}", "type": "click"},
+                       "context": {"mono_ns": i * 1_000_000_000, "input_seq": i}})
+    stepped = store.find("stepped")
+    stepped.finish()
+    got = (stepped.page_names(), [r["input_seq"] for r in fp.interaction_rows([stepped])])
+    check("views and actions keep session order across a backward wall-clock step", got == (["page-1", "page-2"], [1, 2]),
+          got)
+    # Claude NIT (D3): a log with no t0_ns maps its date through the session's first anchor, so after a sleep its
+    # time is approximate, and the row says so.
+    row = [r for r in fp.incident_rows(_dated_only_incident()) if r["incident"] == "hang"]
+    check("an incident placed by its date alone is marked approximate",
+          len(row) == 1 and row[0].get("approximate") is True and
+          "~3600.000s" in fp.timeline_text(_dated_only_incident(), row) and
+          all(r.get("approximate") is not True for r in fp.incident_rows(s)), row)
+    check("rules_version is read from window logs and perf incidents (R4); unversioned logs read as 0",
+          s.rules_versions == [1] and fp.Session("old").rules_versions == [] and
+          (lambda o: (o.windows.append({"t0_ns": 0}), o.rules_versions)[1])(fp.Session("old")) == [0])
+
+
+def _dated_only_incident():
+    s = fp.Session("dated")
+    s.meta["mono0_epoch_ms"] = 1000
+    s.incidents = [{"incident.kind": "hang", "incident.signature": "h", "date": 1000 + 3_600_000}]
+    return s
+
 
 def frames_resend_referee():
     store = fp.Store()
@@ -1055,6 +1107,16 @@ def selftest_obs():
     check("no decode problems", not a.problems and not b.problems, a.problems + b.problems)
     check("frames joined across logs", len(a.records) > 100 and len(b.records) > 50, (len(a.records), len(b.records)))
     check("session meta from the session log", a.anchor_ms and b.os == "windows" and a.interval_ns == 16_666_667)
+    rules = fixture_maker().RULES_VERSION
+    check("window logs and perf incidents name one rules version (R4), in both shapes",
+          a.rules_versions == [rules] and b.rules_versions == [rules] and
+          all(r["rules_versions"] == [rules] for r in fp.sessions_rows(store)), (a.rules_versions, b.rules_versions))
+    lines = fp.sessions_text(store).splitlines()
+    check("sessions text always shows each session's rules version (Codex NIT)",
+          "rules" in lines[0].split() and all(line.split()[-1] == str(rules) for line in lines[2:4]), lines[:4])
+    rust_rules = re.search(r"RULES_VERSION: u64 = (\d+);", (ROOT / "crates/gui-telemetry/src/incidents.rs").read_text())
+    check("the fixtures' rules version is gui-telemetry's",
+          rust_rules and int(rust_rules[1]) == fixture_maker().RULES_VERSION == a.rules_versions[-1], rust_rules)
 
     # Byte round trips of the wire formats.
     ok = True

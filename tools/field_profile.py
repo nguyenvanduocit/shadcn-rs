@@ -746,6 +746,20 @@ class Session:
     def mono_of_date(self, date) -> int:
         return int((float(date) - self.anchor_ms) * 1_000_000) if date is not None else 0
 
+    def mono_of(self, event) -> int:
+        """A RUM event's session-monotonic ns: its `context.mono_ns`, which gui-telemetry sends on every event. A
+        date is re-anchored after a sleep (the session's clock stops, the wall clock does not), so it maps back
+        through the session anchor only for events sent before that field."""
+        mono = dig(event, "context.mono_ns")
+        return int(mono) if mono is not None else self.mono_of_date(dig(event, "date"))
+
+    @property
+    def rules_versions(self) -> list:
+        """The detector rules versions the session's window logs and perf incidents name; 0 for logs without one
+        (judged before rules were versioned)."""
+        logs = [*self.windows, *(i for i in self.incidents if dig(i, "incident.kind") == "perf")]
+        return sorted({int(dig(log, "rules_version") or 0) for log in logs})
+
     def sorted_records(self):
         return [self.records[k] for k in sorted(self.records, key=lambda k: (self.records[k]["t0_ns"], k))]
 
@@ -758,8 +772,8 @@ class Session:
     def duration_ns(self) -> int:
         ends = [int(dig(w, "t0_ns", 0)) + int(dig(w, "dur_ns", 0)) for w in self.windows]
         ends += [r["t0_ns"] + r["shown_ns"] for r in self.records.values()]
-        ends += [self.mono_of_date(dig(e, "date")) for e in [*self.actions, *self.views, *self.long_tasks]
-                 if dig(e, "date") is not None]
+        ends += [self.mono_of(e) for e in [*self.actions, *self.views, *self.long_tasks]
+                 if dig(e, "date") is not None or dig(e, "context.mono_ns") is not None]
         ends += [p["shown_ns"] for p in self.presents]
         return max(ends, default=0)
 
@@ -801,8 +815,9 @@ class Session:
                 covering = self.covering_presents[p["window"]]
                 if not covering or p["commit"] > covering[-1]["commit"]:
                     covering.append(p)
-        self.views.sort(key=lambda v: dig(v, "date", 0))
-        self.actions.sort(key=lambda a: dig(a, "date", 0))
+        # Session order is the session's own time: a date steps back with the wall clock and moves after a sleep.
+        self.views.sort(key=lambda v: (self.mono_of(v), dig(v, "date", 0)))
+        self.actions.sort(key=lambda a: (self.mono_of(a), dig(a, "date", 0)))
 
     def _take_frames(self, log, label) -> list:
         try:
@@ -1067,7 +1082,7 @@ def sessions_rows(store: Store) -> list:
             "session": s.id, "service": s.service, "version": s.version, "os": s.os, "start": stamp(s),
             "duration_s": round(s.duration_ns / 1e9, 1), "frames": s.frames, "pages": s.page_names(),
             "windows": len(s.windows), "records": len(s.records), "actions": len(s.actions),
-            "incidents": dict(sorted(kinds.items())), "problems": s.problems,
+            "incidents": dict(sorted(kinds.items())), "rules_versions": s.rules_versions, "problems": s.problems,
         })
     return rows
 
@@ -1076,11 +1091,18 @@ def sessions_text(store: Store) -> str:
     rows = sessions_rows(store)
     body = table(
         [(r["session"][:8], r["service"], r["version"], r["os"], r["start"], r["duration_s"], r["frames"],
-          len(r["pages"]), r["actions"], ", ".join(f"{k}x{v}" for k, v in r["incidents"].items()) or "-")
+          len(r["pages"]), r["actions"], ", ".join(f"{k}x{v}" for k, v in r["incidents"].items()) or "-",
+          ",".join(map(str, r["rules_versions"])) or "-")
          for r in rows],
-        ("session", "service", "version", "os", "start (UTC)", "dur s", "frames", "pages", "actions", "incidents"),
+        ("session", "service", "version", "os", "start (UTC)", "dur s", "frames", "pages", "actions", "incidents",
+         "rules"),
     )
     extra = [f"{r['session'][:8]} pages: {' | '.join(r['pages'])}" for r in rows]
+    # Detectors judged by different rules are not one series (R4): say so where a reader compares sessions.
+    versions = sorted({v for r in rows for v in r["rules_versions"]})
+    if len(versions) > 1:
+        each = ", ".join("%s %s" % (r["session"][:8], r["rules_versions"]) for r in rows)
+        extra += [f"rules versions differ: {each}"]
     extra += [f"{r['session'][:8]} problem: {p}" for r in rows for p in r["problems"]]
     return "\n".join([body, *extra])
 
@@ -1139,18 +1161,27 @@ def incident_identity(event, rum=False):
 
 def incident_rows(session):
     errors = defaultdict(deque)
+    # Joined on the session's own ms, not on the date: a date moves when the sender re-anchors after a sleep.
     for error in session.errors:
         if dig(error, "context.signature") and dig(error, "context.detector"):
-            date = dig(error, "date") if session.anchor_ms else None
-            errors[incident_identity(error, rum=True), date].append(error)
+            mono, date = dig(error, "context.mono_ns"), dig(error, "date")
+            if mono is not None:
+                when = int(mono) // 1_000_000
+            else:
+                when = int(date) - session.anchor_ms if session.anchor_ms and date is not None else None
+            errors[incident_identity(error, rum=True), when].append(error)
     rows = []
     for log in session.incidents:
         t0 = dig(log, "t0_ns")
-        date = session.anchor_ms + t0 // 1_000_000 if session.anchor_ms and t0 is not None else None
-        matches = errors.get((incident_identity(log), date))
+        when = int(t0) // 1_000_000 if t0 is not None else None
+        identity = incident_identity(log)
+        matches = errors.get((identity, when)) or errors.get((identity, None))
         error = matches.popleft() if matches else None
+        # A log without t0_ns (the field recorder's) is placed by its date through the session's first anchor:
+        # after a sleep that is off by the time slept, so the row is marked approximate.
+        approximate = {} if t0 is not None else {"approximate": True}
         rows.append({
-            "t_ns": dig(log, "t0_ns", session.mono_of_date(dig(log, "date"))),
+            "t_ns": t0 if t0 is not None else session.mono_of_date(dig(log, "date")), **approximate,
             "kind": "incident", "incident": dig(log, "incident.kind"),
             "signature": dig(log, "incident.signature"), "detector": dig(log, "incident.detector"),
             **{key: dig(log, key) for key in INCIDENT_KEYS},
@@ -1161,7 +1192,7 @@ def incident_rows(session):
     for matches in errors.values():
         for e in matches:
             rows.append({
-                "t_ns": session.mono_of_date(dig(e, "date")), "kind": "incident", "incident": "perf",
+                "t_ns": session.mono_of(e), "kind": "incident", "incident": "perf",
                 "signature": dig(e, "context.signature"), "detector": dig(e, "context.detector"),
                 **{key: dig(e, f"context.{key}") for key in INCIDENT_KEYS},
                 "page": dig(e, "view.name"), "jank": None, "latency_ms": None, "top": [], "attached_frames": 0,
@@ -1217,7 +1248,7 @@ def window_telemetry(session):
 def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
     rows = []
     for v in session.views:
-        rows.append({"t_ns": session.mono_of_date(dig(v, "date")), "kind": "view",
+        rows.append({"t_ns": session.mono_of(v), "kind": "view",
                      "page": dig(v, "view.name"), "view": dig(v, "view.id"),
                      "time_spent_ms": round((dig(v, "view.time_spent") or 0) / 1e6, 1)})
     for w, telemetry in window_telemetry(session):
@@ -1290,7 +1321,7 @@ def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
     rows.extend(dict(r, kind="action") for r in interaction_rows([session]))
     rows.extend(incidents)
     for t in session.long_tasks:
-        rows.append({"t_ns": session.mono_of_date(dig(t, "date")), "kind": "long_task",
+        rows.append({"t_ns": session.mono_of(t), "kind": "long_task",
                      "window": dig(t, "context.window"),
                      "frame": dig(t, "context.frame"), "duration_ms": round((dig(t, "long_task.duration") or 0) / 1e6, 1)})
     order = {"view": 0, "window": 1, "action": 2, "frame": 3, "present": 4, "incident": 5, "long_task": 6}
@@ -1305,7 +1336,7 @@ def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
 def timeline_text(session: Session, rows) -> str:
     out = [f"session {session.id} {session.service} {session.version} {session.os} start {stamp(session)} UTC"]
     for r in rows:
-        t = f"{r['t_ns'] / 1e9:9.3f}s"
+        t = f"{r['t_ns'] / 1e9:9.3f}s" if not r.get("approximate") else f"~{r['t_ns'] / 1e9:8.3f}s"
         k = r["kind"]
         if k == "view":
             out.append(f"{t} VIEW    {r['page']} ({r['view']}, {r['time_spent_ms']} ms)")
@@ -1410,7 +1441,7 @@ def interaction_rows(sessions) -> list:
             gpu_ns, gpu_status = gpu_timing(p, r)
             row = {
                 "session": session.id, "input": kind, "input_seq": dig(a, "context.input_seq"),
-                "t_ns": start if start is not None else session.mono_of_date(dig(a, "date")),
+                "t_ns": start if start is not None else session.mono_of(a),
                 "window": dig(a, "context.window"), "view": dig(a, "view.id"), "page": dig(a, "view.name"),
                 "target": dig(a, "action.target.name"), "latency_ms": reported_ms if gesture or exact_ms is None else exact_ms,
                 "frame": dig(a, "context.frame"), "present_seq": present_seq,

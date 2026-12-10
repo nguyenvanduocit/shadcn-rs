@@ -426,19 +426,18 @@ pub(crate) struct Windows {
     perf: Perf,
     rum_errors: Vec<(u64, &'static str, Value)>,
     shown_pages: BTreeMap<(u64, u64), u16>,
-    mono0_epoch_ms: u64,
     counters: Arc<Counters>,
     /// The bytes the worker's decoration adds to every log, charged to the window's share.
     decoration: usize,
     /// What closed and waits to be handed on.
     ready: Vec<Closed>,
-    /// RUM long tasks seen: when (epoch ms) and how long.
-    long_tasks: Vec<(Head, u64, Duration)>,
+    /// RUM long tasks seen: the frame (its `t0_ns` is when) and how long. RUM dates them.
+    long_tasks: Vec<(Head, Duration)>,
 }
 
 impl Windows {
     /// `decoration`: the bytes the worker adds to every log (its app and session keys).
-    pub(crate) fn new(mono0_epoch_ms: u64, counters: Arc<Counters>, decoration: usize) -> Self {
+    pub(crate) fn new(counters: Arc<Counters>, decoration: usize) -> Self {
         Self {
             profile: WindowProfile::new(),
             encoder: FrameEncoder::default(),
@@ -454,7 +453,6 @@ impl Windows {
             perf: Perf::default(),
             rum_errors: Vec::new(),
             shown_pages: BTreeMap::new(),
-            mono0_epoch_ms,
             counters,
             decoration,
             ready: Vec::new(),
@@ -560,10 +558,7 @@ impl Windows {
         open.hold(rank, head.t0_ns, block);
         let took = Duration::from_nanos(head.ui_ns().saturating_add(u64::from(head.render_ns)));
         if took >= LONG_TASK {
-            let at = self
-                .mono0_epoch_ms
-                .saturating_add(head.t0_ns.checked_div(1_000_000).unwrap_or(0));
-            self.long_tasks.push((head, at, took));
+            self.long_tasks.push((head, took));
         }
     }
 
@@ -608,6 +603,7 @@ impl Windows {
         self.dropped_seen = dropped;
         let mut window = base("window", "window profile");
         window.insert("window_index".to_owned(), Value::from(open.index));
+        window.insert("rules_version".to_owned(), Value::from(crate::incidents::RULES_VERSION));
         window.insert("t0_ns".to_owned(), Value::from(t0));
         window.insert("dur_ns".to_owned(), Value::from(dur));
         window.insert("frames".to_owned(), Value::from(open.frames));
@@ -732,7 +728,7 @@ impl Windows {
     }
 
     /// What closed since the last call, and the long tasks seen.
-    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, u64, Duration)>) {
+    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, Duration)>) {
         (std::mem::take(&mut self.ready), std::mem::take(&mut self.long_tasks))
     }
 }
@@ -951,9 +947,17 @@ impl Collector {
                 windows.counters.unreadable();
             }
         });
-        // After the blocks: every name a drained block holds was sent before it.
-        self.feed.names(|delta| windows.name(delta));
+        // After the blocks: every name a drained block holds was sent before it, and so was the wall anchor that
+        // dates it (D1). RUM takes the anchors before it dates the frames.
+        let mut walls = Vec::new();
+        self.feed.names(|delta| match delta {
+            NameDelta::Wall { from_ns, epoch_ms } => walls.push((from_ns, epoch_ms)),
+            delta => windows.name(delta),
+        });
         if let Some(rum) = rum.as_deref_mut() {
+            for (from_ns, epoch_ms) in walls {
+                rum.anchor(from_ns, epoch_ms);
+            }
             for head in observed {
                 rum.frame(head, || windows.names.page(head.page));
             }
@@ -1027,7 +1031,7 @@ impl Collector {
     }
 
     /// What closed since the last call, and the long tasks seen.
-    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, u64, Duration)>) {
+    pub(crate) fn take(&mut self) -> (Vec<Closed>, Vec<(Head, Duration)>) {
         self.windows.take()
     }
 
@@ -1086,7 +1090,7 @@ mod tests {
     use crate::testkit::{decode_blobs, read_hex};
 
     fn windows() -> Windows {
-        Windows::new(1_000, Arc::new(Counters::default()), 200)
+        Windows::new(Arc::new(Counters::default()), 200)
     }
 
     fn closed(w: &mut Windows) -> Vec<Vec<Map<String, Value>>> {
@@ -1241,6 +1245,24 @@ mod tests {
         assert!(text.len() <= 32 * 1024);
     }
 
+    /// R4: the window log and every perf incident name the version of the rules that judged their frames, so a
+    /// series never mixes two definitions of a detector.
+    #[test]
+    fn window_logs_and_perf_incidents_name_their_rules_version() {
+        let mut w = windows();
+        let mut bytes = block(1, 7, 0, 1);
+        bytes[8..16].copy_from_slice(&1_u64.to_le_bytes());
+        bytes[256..260].copy_from_slice(&4_u32.to_le_bytes());
+        w.block(&bytes, 0);
+        w.close(Some(10), 0);
+        let logs = &closed(&mut w)[0];
+        let version = Value::from(crate::incidents::RULES_VERSION);
+        assert_eq!(logs[0]["kind"], "window");
+        assert_eq!(logs[0].get("rules_version"), Some(&version));
+        let incident = logs.iter().find(|l| l["kind"] == "incident").unwrap();
+        assert_eq!(incident.get("rules_version"), Some(&version));
+    }
+
     #[test]
     fn field_send_b_scroll_incident_points_to_present() {
         let mut w = windows();
@@ -1283,6 +1305,7 @@ mod tests {
         assert_eq!(logs[0]["presents_sent"], 1);
         let incident = logs.iter().find(|l| l["kind"] == "incident").unwrap();
         assert_eq!(incident["incident.detector"], "input-latency");
+        assert_eq!(incident["rules_version"], crate::incidents::RULES_VERSION);
         assert_eq!(incident["present_seq"], 9);
         assert_eq!(incident["input_seq"], 41);
         assert_eq!(incident["page"], "Shown");
