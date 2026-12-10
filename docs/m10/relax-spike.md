@@ -2,6 +2,8 @@
 
 Goal: can a shadcn-rs demo run under makepad/relax on macOS, and does a UI edit patch live with state kept.
 
+Superseded by D339 (owner, 2026-12-11): relax is dropped; the checkout and cache are removed. Kept as a record.
+
 Status: done (2026-12-11). Verdict: **not usable on our stack yet**; the docs demo stops before its first
 frame on a relax compiler bug. Re-try when relax moves past it (one command, below).
 

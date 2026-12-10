@@ -12,9 +12,7 @@ other toolkits as open engineering problems we aim to solve first.
 Build toward the full long-term design. Choose the simplest mechanism that can
 deliver its guarantees at the target scale. Extra complexity must buy a specific
 guarantee or meet a workload budget. Pursue original approaches where existing
-ones fail those goals. Hot reload as a feature of apps built on the toolkit is out
-of scope. In the development loop, makepad/relax may be used to run, edit and see
-UI behaviour with state kept; evidence still comes from rustc builds (D338).
+ones fail those goals. Hot reload is out of scope.
 
 ## Principles (D116; each line names what enforces it)
 
