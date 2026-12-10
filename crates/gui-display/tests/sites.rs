@@ -9,8 +9,10 @@
 /// declarations (extern blocks, impls, functions) it may hold. Each of them
 /// is lifted by one `#[expect(unsafe_code, …)]` on its own function or
 /// extern block, so the count of those is the sum.
-const SITES: [(&str, &str, usize, usize); 7] = [
+const SITES: [(&str, &str, usize, usize); 8] = [
     ("lib.rs", include_str!("../src/lib.rs"), 0, 0),
+    // Site 21: the thread_selfcounts declaration.
+    ("counts.rs", include_str!("../src/counts.rs"), 0, 1),
     ("ticks.rs", include_str!("../src/ticks.rs"), 0, 0),
     ("gamut.rs", include_str!("../src/gamut.rs"), 0, 0),
     ("edid.rs", include_str!("../src/edid.rs"), 0, 0),

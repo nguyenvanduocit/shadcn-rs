@@ -25,6 +25,8 @@
 //! later notification gives a later difference. [`Output`]s are plain data
 //! and [`Ticks`] may go to any thread.
 
+#[cfg(target_os = "macos")]
+mod counts;
 pub mod edid;
 pub mod gamut;
 #[cfg(target_os = "macos")]
@@ -36,6 +38,8 @@ mod x11;
 
 pub use scroll::{Scroll, ScrollModifiers, ScrollPhase, ScrollTap, tap_scrolls};
 
+#[cfg(target_os = "macos")]
+pub use counts::thread_instructions;
 #[cfg(all(target_os = "macos", feature = "testing"))]
 pub use macos::{
     LayerGeometry, ResizePointer, ResizeWindow, layer_geometry, poll_mouse_resize_check, set_frame,

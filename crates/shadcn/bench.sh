@@ -9,8 +9,11 @@
 # its own directory, target/shadcn-bench[-dark]/<pages>/: bench.txt and bench.json.
 # The committed crates/shadcn/bench.baseline.json (B0, docs/baseline-2026-11-24.md)
 # belongs to the machine it was measured on, a Mac with Apple silicon, light scheme
-# (instructions are counted per process on macOS, per thread on Linux: not
-# comparable). Only on Darwin is it the default baseline; elsewhere the default is
+# (instructions are counted per thread on Apple silicon (INSTR-THREAD, thread_selfcounts)
+# and on Linux, per process on Intel Macs and macOS VMs; bench.txt's first
+# "instructions counted:" line names the scope in use. B0's instruction numbers
+# were whole-process: they include the render and telemetry threads, so they are
+# not comparable with thread-scoped ones and need a re-baseline). Only on Darwin is it the default baseline; elsewhere the default is
 # the previous run of this directory (as `--prev`), so CI runs the script twice and
 # passes `--prev` the second time. A SLOWER page (best round's instructions, else
 # time, past bench.rs's noise; more allocations; a page missing either side)
