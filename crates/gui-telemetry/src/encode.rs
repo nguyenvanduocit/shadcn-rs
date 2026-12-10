@@ -1,4 +1,4 @@
-//! The wire's byte-level pieces (ADR-0051 §4, §7; `tools/fixtures/field/README.md` is canonical): zlib and base64,
+//! The wire's byte-level pieces (ADR-0051 §4, §7; `tools/fixtures/field/README.md` is canonical): zlib and base85,
 //! the `frames` blob's framing, the fields of a `FrameRecord` and its attribution entries the window summary reads,
 //! and the hard stop per log.
 
@@ -36,9 +36,9 @@ pub(crate) const JANK: [&str; 6] = ["none", "ui-cpu", "render-cpu", "gpu", "comp
 /// Shape, Record, Encode, Upload): the waste summary counts these.
 const TIMED_OPS: [u8; 12] = [0, 1, 4, 5, 6, 7, 8, 10, 13, 14, 16, 17];
 
-/// `raw` as a blob travels (§7): zlib (HTTP `deflate`), then base64, in one string.
+/// `raw` as a blob travels (§7): zlib (HTTP `deflate`), then unpadded RFC 1924 base85.
 pub(crate) fn blob(raw: &[u8]) -> String {
-    base64(&zlib(raw))
+    base85(&zlib(raw))
 }
 
 /// zlib, as `Content-Encoding: deflate` means (RFC 9110 §8.4.1.2).
@@ -46,21 +46,23 @@ pub(crate) fn zlib(raw: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(raw, 6)
 }
 
-/// Standard base64 with padding.
-pub(crate) fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let digit = |word: u32, shift: u32| {
-        let index = usize::try_from(word.checked_shr(shift).unwrap_or(0) & 0x3F).unwrap_or(0);
-        char::from(ALPHABET.get(index).copied().unwrap_or(b'A'))
-    };
-    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
-    for chunk in bytes.chunks(3) {
-        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let word = byte(0).checked_shl(16).unwrap_or(0) | byte(1).checked_shl(8).unwrap_or(0) | byte(2);
-        out.push(digit(word, 18));
-        out.push(digit(word, 12));
-        out.push(if chunk.len() > 1 { digit(word, 6) } else { '=' });
-        out.push(if chunk.len() > 2 { digit(word, 0) } else { '=' });
+fn base85(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 85] =
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
+    let mut out = String::with_capacity(bytes.len().div_ceil(4).saturating_mul(5));
+    for chunk in bytes.chunks(4) {
+        let mut padded = [0; 4];
+        if let Some(prefix) = padded.get_mut(..chunk.len()) {
+            prefix.copy_from_slice(chunk);
+        }
+        let mut word = u32::from_be_bytes(padded);
+        let mut digits = [b'0'; 5];
+        for digit in digits.iter_mut().rev() {
+            let index = usize::try_from(word % 85).unwrap_or_default();
+            *digit = ALPHABET.get(index).copied().unwrap_or(b'0');
+            word /= 85;
+        }
+        out.extend(digits.into_iter().take(chunk.len().saturating_add(1)).map(char::from));
     }
     out
 }
@@ -145,39 +147,311 @@ impl Present {
             .saturating_add(10)
             .saturating_add(self.members.len().saturating_mul(12))
     }
-
-    pub(crate) fn write(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.header);
-        put_varint(out, u64::try_from(self.members.len()).unwrap_or(u64::MAX));
-        for input in &self.members {
-            out.extend_from_slice(&input.input_seq.to_le_bytes());
-            out.extend_from_slice(&input.arrival_ns.to_le_bytes());
-        }
-    }
 }
 
 fn header_is_v2(header: &[u8; PRESENT_BYTES]) -> bool {
     header.first() == Some(&2) && u32_at(header, 56).is_some_and(|seq| seq != 0)
 }
 
-/// Frames blob v2 (D316). The OS window scopes the entire present section.
-pub(crate) fn frames_blob(blocks: &[&[u8]], window: u16, presents: &[&Present]) -> Vec<u8> {
-    let size = blocks.iter().fold(16usize, |n, b| n.saturating_add(b.len()));
-    let size = presents
-        .iter()
-        .fold(size, |n, present| n.saturating_add(present.wire_len()));
-    let mut out = Vec::with_capacity(size);
-    out.push(2);
-    put_varint(&mut out, u64::try_from(blocks.len()).unwrap_or(u64::MAX));
-    for block in blocks {
-        out.extend_from_slice(block);
+/// D329's fields in little-endian offset order, including all reserved bytes.
+const FRAME_SCHEMA: [(&str, u32); 113] = [
+    ("version", 1),
+    ("flags", 1),
+    ("window", 2),
+    ("page", 2),
+    ("cause_bits", 2),
+    ("frame", 8),
+    ("commit", 8),
+    ("t0_ns", 8),
+    ("first_input_seq", 4),
+    ("inputs", 4),
+    ("ui.input", 4),
+    ("ui.timers_mail", 4),
+    ("ui.effects", 4),
+    ("ui.build", 4),
+    ("ui.bindings", 4),
+    ("ui.layout", 4),
+    ("ui.shape", 4),
+    ("ui.paint", 4),
+    ("ui.commit", 4),
+    ("ui.forgiven", 4),
+    ("shown_ns", 4),
+    ("gpu_ns", 4),
+    ("render_ns", 4),
+    ("input_to_shown_us", 4),
+    ("missed_vblanks", 2),
+    ("jank", 1),
+    ("reserved.0", 1),
+    ("reserved.1", 1),
+    ("reserved.2", 1),
+    ("reserved.3", 1),
+    ("reserved.4", 1),
+    ("counts.writes", 4),
+    ("counts.effects", 4),
+    ("counts.setups", 4),
+    ("counts.unmounts", 4),
+    ("counts.remounts", 4),
+    ("counts.bindings_ran", 4),
+    ("counts.bindings_unchanged", 4),
+    ("counts.layout_asks", 4),
+    ("counts.layout_ran", 4),
+    ("counts.layout_unchanged", 4),
+    ("counts.placements", 4),
+    ("counts.measures", 4),
+    ("counts.visits_resolved", 4),
+    ("counts.visits_walked", 4),
+    ("counts.visits_placed", 4),
+    ("counts.shaped", 4),
+    ("counts.shaped_unchanged", 4),
+    ("counts.glyphs", 4),
+    ("counts.chunks", 4),
+    ("counts.chunks_recorded", 4),
+    ("counts.chunks_relaid", 4),
+    ("counts.chunks_repainted", 4),
+    ("counts.chunks_unchanged", 4),
+    ("counts.chunks_moved", 4),
+    ("counts.chunks_visited", 4),
+    ("counts.encoded", 4),
+    ("counts.uploaded_bytes", 4),
+    ("counts.atlas_bytes", 4),
+    ("counts.damage_px", 4),
+    ("counts.damage_rects", 4),
+    ("counts.layers", 4),
+    ("counts.layers_kept", 4),
+    ("counts.nodes", 4),
+    ("counts.access_sent", 4),
+    ("counts.allocations", 4),
+    ("counts.allocated_bytes", 4),
+    ("counts.duplicate_keys", 4),
+    ("counts.late_writes", 4),
+    ("detectors", 4),
+    ("reserved", 4),
+    ("top_writes.0.name", 4),
+    ("top_writes.0.writes", 2),
+    ("top_writes.0.pad", 2),
+    ("top_writes.1.name", 4),
+    ("top_writes.1.writes", 2),
+    ("top_writes.1.pad", 2),
+    ("top_writes.2.name", 4),
+    ("top_writes.2.writes", 2),
+    ("top_writes.2.pad", 2),
+    ("top_writes.3.name", 4),
+    ("top_writes.3.writes", 2),
+    ("top_writes.3.pad", 2),
+    ("top_writes.4.name", 4),
+    ("top_writes.4.writes", 2),
+    ("top_writes.4.pad", 2),
+    ("top_writes.5.name", 4),
+    ("top_writes.5.writes", 2),
+    ("top_writes.5.pad", 2),
+    ("top_writes.6.name", 4),
+    ("top_writes.6.writes", 2),
+    ("top_writes.6.pad", 2),
+    ("top_writes.7.name", 4),
+    ("top_writes.7.writes", 2),
+    ("top_writes.7.pad", 2),
+    ("pad.0", 4),
+    ("pad.1", 4),
+    ("pad.2", 4),
+    ("pad.3", 4),
+    ("pad.4", 4),
+    ("pad.5", 4),
+    ("pad.6", 4),
+    ("pad.7", 4),
+    ("pad.8", 4),
+    ("pad.9", 4),
+    ("pad.10", 4),
+    ("pad.11", 4),
+    ("pad.12", 4),
+    ("pad.13", 4),
+    ("block.version", 1),
+    ("block.flags", 1),
+    ("block.entries", 2),
+    ("block.folded_ops", 4),
+];
+const PRESENT_SCHEMA: [(&str, u32); 12] = [
+    ("version", 1),
+    ("flags", 1),
+    ("inputs", 2),
+    ("gpu_ns", 4),
+    ("commit", 8),
+    ("vblank_ns", 8),
+    ("target_ns", 8),
+    ("drawing_ns", 8),
+    ("submitted_ns", 8),
+    ("shown_ns", 8),
+    ("present_seq", 4),
+    ("input_to_shown_us", 4),
+];
+const FRAME_HEADER_BYTES: usize = RECORD_BYTES.saturating_add(BLOCK_HEADER_BYTES);
+const ENTRY_KEY_BYTES: usize = 12;
+
+/// A pool block's count describes exactly its trailing entries.
+pub(crate) fn block_size_matches(block: &[u8]) -> bool {
+    u16_at(block, RECORD_BYTES.saturating_add(2)).is_some_and(|count| {
+        count <= 256 && block.len() == FRAME_HEADER_BYTES.saturating_add(usize::from(count).saturating_mul(ENTRY_BYTES))
+    })
+}
+
+#[inline]
+fn field(row: &[u8], at: usize, width: u32) -> u64 {
+    match width {
+        1 => row.get(at).copied().map(u64::from),
+        2 => u16_at(row, at).map(u64::from),
+        4 => u32_at(row, at).map(u64::from),
+        _ => u64_at(row, at),
     }
-    out.extend_from_slice(&window.to_le_bytes());
-    put_varint(&mut out, u64::try_from(presents.len()).unwrap_or(u64::MAX));
-    for present in presents {
-        present.write(&mut out);
+    .unwrap_or_default()
+}
+
+#[inline]
+fn put_delta(out: &mut Vec<u8>, delta: u64, width: u32) {
+    let shift = 8u32.saturating_sub(width).saturating_mul(8);
+    let signed = delta.wrapping_shl(shift).cast_signed().wrapping_shr(shift);
+    put_varint(
+        out,
+        signed.cast_unsigned().wrapping_shl(1) ^ signed.wrapping_shr(63).cast_unsigned(),
+    );
+}
+
+fn record_columns<'a>(
+    out: &mut Vec<u8>,
+    rows: impl Iterator<Item = &'a [u8]> + Clone,
+    schema: &[(&str, u32)],
+    initial: &[u8],
+    presents: bool,
+) {
+    let mut offset = 0usize;
+    for &(name, width) in schema {
+        let next = offset.saturating_add(usize::try_from(width).unwrap_or_default());
+        let mut base = field(initial, offset, width);
+        let mut step = 0u64;
+        let frame = !presents && name == "frame";
+        let t0 = !presents && name == "t0_ns";
+        let relative = presents && (24..=48).contains(&offset);
+        for row in rows.clone() {
+            let mut value = field(row, offset, width);
+            if relative {
+                value = value.wrapping_sub(field(row, 16, 8));
+            }
+            let delta = value.wrapping_sub(base);
+            let wire = if t0 {
+                let change = delta.wrapping_sub(step);
+                step = delta;
+                change
+            } else {
+                delta.wrapping_sub(u64::from(frame))
+            };
+            put_delta(out, wire, width);
+            base = value;
+        }
+        offset = next;
     }
-    out
+}
+
+/// Reusable worker scratch. The output receives frame, flag and present columns in wire order.
+/// Keys and cost columns are collected on the same pass through attribution entries.
+#[derive(Default)]
+pub(crate) struct FrameEncoder {
+    out: Vec<u8>,
+    keys: Vec<u8>,
+    values: [Vec<u8>; 4],
+    #[cfg(test)]
+    previous: Vec<u8>,
+    #[cfg(test)]
+    keep_base: bool,
+    #[cfg(test)]
+    match_position: bool,
+}
+
+impl FrameEncoder {
+    pub(crate) fn frames_blob(&mut self, blocks: &[&[u8]], window: u16, presents: &[&Present]) -> String {
+        self.pack(blocks, window, presents);
+        blob(&self.out)
+    }
+
+    fn pack(&mut self, blocks: &[&[u8]], window: u16, presents: &[&Present]) {
+        self.out.clear();
+        self.keys.clear();
+        for values in &mut self.values {
+            values.clear();
+        }
+        self.out.push(3);
+        put_varint(&mut self.out, u64::try_from(blocks.len()).unwrap_or(u64::MAX));
+        let initial: &[u8] = &[];
+        #[cfg(not(test))]
+        let match_position = false;
+        #[cfg(test)]
+        let (initial, match_position) = (
+            if self.keep_base {
+                self.previous.as_slice()
+            } else {
+                initial
+            },
+            self.match_position,
+        );
+        record_columns(&mut self.out, blocks.iter().copied(), &FRAME_SCHEMA, initial, false);
+
+        let mut previous = initial;
+        for block in blocks {
+            let (entries, _) = block
+                .get(FRAME_HEADER_BYTES..)
+                .unwrap_or_default()
+                .as_chunks::<ENTRY_BYTES>();
+            for (index, entry) in entries.iter().enumerate() {
+                let start = FRAME_HEADER_BYTES.saturating_add(index.saturating_mul(ENTRY_BYTES));
+                let before = previous.get(start..start.saturating_add(ENTRY_BYTES));
+                let same =
+                    before.filter(|b| match_position || b.get(..ENTRY_KEY_BYTES) == entry.get(..ENTRY_KEY_BYTES));
+                self.out.push(u8::from(same.is_some()));
+                if same.is_none() {
+                    for (at, width) in [(0, 4), (4, 4), (8, 1), (9, 1), (10, 2)] {
+                        put_varint(&mut self.keys, field(entry, at, width));
+                    }
+                }
+                for (values, at) in self.values.iter_mut().zip([12, 16, 20, 24]) {
+                    let value = field(entry, at, 4);
+                    let base = same.map_or(0, |b| field(b, at, 4));
+                    put_delta(values, value.wrapping_sub(base), 4);
+                }
+            }
+            previous = block;
+        }
+        #[cfg(test)]
+        if self.keep_base {
+            let mut next = Vec::new();
+            next.extend_from_slice(previous);
+            self.previous = next;
+        }
+        self.out.extend_from_slice(&self.keys);
+        for values in &self.values {
+            self.out.extend_from_slice(values);
+        }
+        self.out.extend_from_slice(&window.to_le_bytes());
+        put_varint(&mut self.out, u64::try_from(presents.len()).unwrap_or(u64::MAX));
+        record_columns(
+            &mut self.out,
+            presents.iter().map(|p| p.header.as_slice()),
+            &PRESENT_SCHEMA,
+            &[],
+            true,
+        );
+        for present in presents {
+            put_varint(&mut self.out, u64::try_from(present.members.len()).unwrap_or(u64::MAX));
+        }
+        for width in [4, 8] {
+            let mut base = 0u64;
+            for member in presents.iter().flat_map(|p| &p.members) {
+                let value = if width == 4 {
+                    u64::from(member.input_seq)
+                } else {
+                    member.arrival_ns
+                };
+                put_delta(&mut self.out, value.wrapping_sub(base), width);
+                base = value;
+            }
+        }
+    }
 }
 
 fn bytes_at<const N: usize>(b: &[u8], at: usize) -> Option<[u8; N]> {
@@ -377,15 +651,108 @@ pub(crate) fn hard_stop(log: &mut Map<String, Value>) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{decode_blobs, hex};
+
+    fn frame(number: u64, entry: Option<(u32, u32)>) -> Vec<u8> {
+        let mut block = crate::testkit::block(number, 1, 0, u16::from(entry.is_some()), 1);
+        block[8..16].copy_from_slice(&number.to_le_bytes());
+        if let Some((site, count)) = entry {
+            block[392..396].copy_from_slice(&site.to_le_bytes());
+            block[404..408].copy_from_slice(&count.to_le_bytes());
+        }
+        block
+    }
+
+    fn assert_frames(text: &str, rows: &[&[u8]]) {
+        let result = decode_blobs(&[text]).unwrap();
+        assert_eq!(
+            result[0][0],
+            serde_json::json!(rows.iter().map(|r| hex(r)).collect::<Vec<_>>())
+        );
+    }
 
     #[test]
-    fn base64_matches_the_standard() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64(&[0xFF, 0xFE, 0xFD]), "//79");
+    fn field_delta_clears_reused_entries_class_41() {
+        let rows = [frame(1, Some((5, 7))), frame(2, None), frame(3, Some((5, 2)))];
+        let rows: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+        assert_frames(&FrameEncoder::default().frames_blob(&rows, 0, &[]), &rows);
+    }
+
+    #[test]
+    fn field_delta_checks_entry_keys_class_9() {
+        let rows = [frame(1, Some((5, 7))), frame(2, Some((7, 2))), frame(3, Some((7, 3)))];
+        let rows: Vec<_> = rows.iter().map(Vec::as_slice).collect();
+        assert_frames(&FrameEncoder::default().frames_blob(&rows, 0, &[]), &rows);
+        let mut broken = FrameEncoder {
+            match_position: true,
+            ..FrameEncoder::default()
+        };
+        let text = broken.frames_blob(&rows, 0, &[]);
+        let decoded = decode_blobs(&[&text]).unwrap();
+        assert_ne!(decoded[0][0][1], hex(rows[1]), "referee accepted a position-only match");
+    }
+
+    #[test]
+    fn field_delta_reuses_buffers_class_13() {
+        let row = frame(1, Some((5, 7)));
+        let other = frame(2, Some((7, 2)));
+        let blocks: Vec<_> = [row.as_slice(), other.as_slice()]
+            .into_iter()
+            .cycle()
+            .take(1200)
+            .collect();
+        let mut encoder = FrameEncoder::default();
+        encoder.frames_blob(&blocks, 0, &[]);
+        let storage = |e: &FrameEncoder| {
+            [&e.out, &e.keys, &e.values[0], &e.values[1], &e.values[2], &e.values[3]]
+                .map(|b| (b.as_ptr(), b.capacity()))
+        };
+        let initial = storage(&encoder);
+        assert!(initial.iter().all(|(_, n)| *n > 0));
+        for _ in 0..100 {
+            encoder.frames_blob(&blocks, 0, &[]);
+            assert_eq!(encoder.out.first(), Some(&3));
+            assert_eq!(storage(&encoder), initial, "encoding must reuse its working buffers");
+        }
+    }
+
+    #[test]
+    fn field_delta_same_frames_same_blob_class_42() {
+        let mut row = frame(1, Some((5, 7)));
+        row[99..104].fill(0xa3);
+        row[260..264].fill(0x56);
+        row[270..272].fill(0x29);
+        row[328..384].fill(0xff);
+        let mut encoder = FrameEncoder::default();
+        let first = encoder.frames_blob(&[&row], 0, &[]);
+        encoder.frames_blob(&[&frame(15, Some((19, 8)))], 7, &[]);
+        assert_eq!(first, encoder.frames_blob(&[&row], 0, &[]));
+        assert_frames(&first, &[&row]);
+    }
+
+    #[test]
+    fn field_delta_referee_catches_a_base_carried_between_blobs_class_11() {
+        let mut broken = FrameEncoder {
+            keep_base: true,
+            ..FrameEncoder::default()
+        };
+        let first = frame(11, None);
+        let second = frame(19, None);
+        let text = broken.frames_blob(&[&first], 0, &[]);
+        assert_frames(&text, &[&first]);
+        let text = broken.frames_blob(&[&second], 0, &[]);
+        let error = decode_blobs(&[&text]).unwrap_err();
+        assert!(error.contains("unsupported record version"), "{error}");
+    }
+
+    #[test]
+    fn field_delta_base85_matches_python() {
+        assert_eq!(base85(b""), "");
+        assert_eq!(base85(b"f"), "W&");
+        assert_eq!(base85(b"fo"), "W^V");
+        assert_eq!(base85(b"foo"), "W^Zo");
+        assert_eq!(base85(b"foobar"), "W^Zp|VR8");
+        assert_eq!(base85(&[0xFF; 3]), "|Ns9");
     }
 
     #[test]
@@ -393,7 +760,7 @@ mod tests {
         let raw: Vec<u8> = (0..5000u32).map(|i| u8::try_from(i % 7).unwrap()).collect();
         let text = blob(&raw);
         let zipped = zlib(&raw);
-        assert_eq!(text, base64(&zipped));
+        assert_eq!(text, base85(&zipped));
         assert_eq!(miniz_oxide::inflate::decompress_to_vec_zlib(&zipped).unwrap(), raw);
     }
 

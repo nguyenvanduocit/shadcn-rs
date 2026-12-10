@@ -94,10 +94,9 @@ BLOCK_ENTRIES = 256
 BLOCK_FOLDED, BLOCK_SATURATED = 1, 2  # header flags: some entry holds folded ops; the folded count was clipped
 ENTRY = struct.Struct("<IIBBHIIII")
 # PresentRecord, 64 bytes.
-FRAMES_VERSION = PRESENT_VERSION = 2
+FRAMES_VERSION, PRESENT_VERSION = 3, 2
 PRESENT = struct.Struct("<BBHIQQQQQQII")
 OS_WINDOW = struct.Struct("<H")
-PRESENT_MEMBER = struct.Struct("<IQ")
 PROFILE_FIELDS = ("page", "why", "phase", "site", "op", "count", "unchanged", "self_ns", "max_ns")
 assert len(COUNT_FIELDS) == 38 and RECORD.size == 384 and ENTRY.size == 28 and PRESENT.size == 64
 assert BLOCK.size == 8
@@ -153,35 +152,35 @@ def get_varint(buf, pos: int) -> tuple[int, int]:
 
 
 def blob_out(raw: bytes) -> str:
-    """A blob as sent: zlib (HTTP `deflate`, what miniz_oxide writes), then base64."""
-    return base64.b64encode(zlib.compress(raw, 9)).decode()
+    """A blob as sent: zlib level 6, then unpadded RFC 1924 base85."""
+    return base64.b85encode(zlib.compress(raw, 6), pad=False).decode("ascii")
 
 
 BLOB_CAP = 64 << 20  # inflated bytes one blob may hold; a blob sent under 48 KB never comes near it
 
 
-def inflate(data: bytes, wbits: int, cap: int) -> bytes:
-    stream = zlib.decompressobj(wbits)
-    out = stream.decompress(data, cap + 1)
-    if len(out) > cap:
-        raise FormatError(f"blob inflates past {cap} bytes")
-    return out + stream.flush()
-
-
 def blob_in(value, cap: int = BLOB_CAP) -> bytes:
-    """Undo `blob_out`. Accepts a list of string chunks, zlib, gzip or raw deflate; inflates at most `cap` bytes."""
-    if isinstance(value, list):
-        value = "".join(value)
+    """Undo `blob_out`, inflating at most `cap` bytes."""
     if not isinstance(value, str) or not value:
         raise FormatError("missing blob")
-    data = base64.b64decode(value)
+    if len(value) % 5 == 1:
+        raise FormatError("invalid base85 length")
     try:
-        return inflate(data, 47, cap)
-    except zlib.error:
-        try:
-            return inflate(data, -15, cap)
-        except zlib.error as error:
-            raise FormatError(f"blob does not inflate: {error}") from None
+        data = base64.b85decode(value)
+    except ValueError as error:
+        raise FormatError(f"invalid base85 blob: {error}") from None
+    stream = zlib.decompressobj()
+    try:
+        out = stream.decompress(data, cap + 1)
+    except zlib.error as error:
+        raise FormatError(f"blob does not inflate: {error}") from None
+    if len(out) > cap:
+        raise FormatError(f"blob inflates past {cap} bytes")
+    if not stream.eof:
+        raise FormatError("truncated zlib blob")
+    if stream.unused_data:
+        raise FormatError("trailing bytes after zlib blob")
+    return out
 
 
 def u32(value) -> int:
@@ -223,6 +222,34 @@ PRESENT_KEYS = (
     "version", "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns",
     "shown_ns", "present_seq", "input_to_shown_us",
 )
+ENTRY_KEY_WIDTHS = (4, 4, 1, 1, 2)
+MEMBER_WIDTHS = (4, 8)
+
+
+def column_offsets(fields):
+    offset = 0
+    for name, width in fields:
+        yield name, offset, width
+        offset += width
+
+
+# D329, in little-endian byte order. Widths include all reserved and pad bytes.
+FRAME_COLUMNS = tuple(column_offsets((
+    *zip(RECORD_KEYS, (1, 1, 2, 2, 2, 8, 8, 8, 4, 4)),
+    *((f"ui.{name}", 4) for name in UI_FIELDS),
+    *zip(JOINED_KEYS, (4, 4, 4, 4, 2, 1)),
+    *((f"reserved.{i}", 1) for i in range(5)),
+    *((f"counts.{name}", 4) for name in COUNT_FIELDS),
+    ("detectors", 4), ("reserved", 4),
+    *((f"top_writes.{i}.{name}", width) for i in range(8) for name, width in (("name", 4), ("writes", 2), ("pad", 2))),
+    *((f"pad.{i}", 4) for i in range(14)),
+    ("block.version", 1), ("block.flags", 1), ("block.entries", 2), ("block.folded_ops", 4),
+)))
+PRESENT_COLUMNS = tuple(column_offsets(zip(PRESENT_KEYS, (1, 1, 2, 4, 8, 8, 8, 8, 8, 8, 4, 4))))
+PRESENT_RELATIVE = {"target_ns", "drawing_ns", "submitted_ns", "shown_ns"}
+FRAME_HEADER_SIZE = RECORD.size + BLOCK.size
+assert len(FRAME_COLUMNS) == 113 and sum(width for _, _, width in FRAME_COLUMNS) == FRAME_HEADER_SIZE
+assert len(PRESENT_COLUMNS) == 12 and sum(width for _, _, width in PRESENT_COLUMNS) == PRESENT.size
 
 
 def encode_block(entries) -> bytes:
@@ -260,60 +287,231 @@ def decode_block(raw, pos: int) -> tuple[list, dict, int]:
     return entries, head, pos + n * ENTRY.size
 
 
-def encode_frames(records, presents=(), window=0) -> bytes:
-    """A v2 frames blob with exact membership in the OS window's present section."""
+def width_mask(width):
+    return (1 << (8 * width)) - 1
+
+
+def write_delta(out, value, width):
+    bits = 8 * width
+    signed = ((value + (1 << (bits - 1))) & width_mask(width)) - (1 << (bits - 1))
+    put_varint(out, (signed << 1) ^ (signed >> (bits - 1)))
+
+
+class FrameReader:
+    def __init__(self, raw):
+        self.raw = raw
+        self.pos = 0
+
+    def take(self, size):
+        end = self.pos + size
+        if end > len(self.raw):
+            raise FormatError("truncated frames blob")
+        value = self.raw[self.pos:end]
+        self.pos = end
+        return value
+
+    def varint(self, width=8):
+        value, self.pos = get_varint(self.raw, self.pos)
+        if value > width_mask(width):
+            raise FormatError(f"varint exceeds u{width * 8}")
+        return value
+
+    def delta(self, width):
+        value = self.varint(width)
+        return (value >> 1) ^ -(value & 1)
+
+    def bound(self, minimum, section):
+        if minimum > len(self.raw) - self.pos:
+            raise FormatError(f"{section} count exceeds bytes left")
+
+
+def write_columns(out, rows, columns, relative=()):
+    for name, offset, width in columns:
+        base = last_delta = 0
+        mask = width_mask(width)
+        for row in rows:
+            value = int.from_bytes(row[offset:offset + width], "little")
+            if name in relative:
+                value = (value - int.from_bytes(row[16:24], "little")) & mask
+            delta = (value - base) & mask
+            if name == "frame":
+                write_delta(out, delta - 1, width)
+            elif name == "t0_ns":
+                write_delta(out, delta - last_delta, width)
+                last_delta = delta
+            else:
+                write_delta(out, delta, width)
+            base = value
+
+
+def read_columns(reader, count, size, columns, relative=()):
+    rows = [bytearray(size) for _ in range(count)]
+    for name, offset, width in columns:
+        base = last_delta = 0
+        mask = width_mask(width)
+        for row in rows:
+            delta = reader.delta(width)
+            if name == "frame":
+                delta += 1
+            elif name == "t0_ns":
+                delta = last_delta = (last_delta + delta) & mask
+            base = (base + delta) & mask
+            value = base
+            if name in relative:
+                value = (base + int.from_bytes(row[16:24], "little")) & mask
+            row[offset:offset + width] = value.to_bytes(width, "little")
+    return rows
+
+
+def write_entries(out, records):
+    previous = []
+    keys, costs = [], []
+    for record in records:
+        entries = list(ENTRY.iter_unpack(record[FRAME_HEADER_SIZE:]))
+        for index, entry in enumerate(entries):
+            before = previous[index] if index < len(previous) else None
+            same = before is not None and entry[:5] == before[:5]
+            out.append(int(same))
+            if not same:
+                keys.append(entry[:5])
+            costs.append((entry[5:], before[5:] if same else (0, 0, 0, 0)))
+        previous = entries
+    for key in keys:
+        for value in key:
+            put_varint(out, value)
+    for column in range(4):
+        for values, bases in costs:
+            write_delta(out, values[column] - bases[column], 4)
+
+
+def read_entries(reader, records):
+    counts = [BLOCK.unpack_from(record, RECORD.size)[2] for record in records]
+    if any(count > BLOCK_ENTRIES for count in counts):
+        raise FormatError(f"attribution block over {BLOCK_ENTRIES} entries")
+    total = sum(counts)
+    reader.bound(total * 5 + 3, "entry")
+    flags = reader.take(total)
+    if any(flag > 1 for flag in flags):
+        raise FormatError("invalid same-key flag")
+    reader.bound(flags.count(0) * 5 + total * 4 + 3, "entry key")
+    previous = []
+    entries = []
+    start = 0
+    zero = (0, 0, 0, 0)
+    for count in counts:
+        current = []
+        for index, same in enumerate(flags[start:start + count]):
+            if same:
+                if index >= len(previous):
+                    raise FormatError("same-key flag without a slot in the preceding frame")
+                key, bases, _ = previous[index]
+            else:
+                key = tuple(reader.varint(width) for width in ENTRY_KEY_WIDTHS)
+                bases = zero
+            current.append((key, [0] * 4, bases))
+        entries.extend(current)
+        start += count
+        previous = current
+
+    for column in range(4):
+        for _, values, bases in entries:
+            values[column] = (bases[column] + reader.delta(4)) & width_mask(4)
+    start = 0
+    for record, count in zip(records, counts):
+        for key, values, _ in entries[start:start + count]:
+            record += ENTRY.pack(*key, *values)
+        start += count
+
+
+def encode_frame_bytes(records, presents=(), window=0) -> bytes:
+    """Encode packed frame-plus-block bytes and (packed present, members) pairs."""
+    for record in records:
+        if len(record) < FRAME_HEADER_SIZE:
+            raise FormatError("truncated frame and block header")
+        count = BLOCK.unpack_from(record, RECORD.size)[2]
+        if count > BLOCK_ENTRIES or len(record) != FRAME_HEADER_SIZE + count * ENTRY.size:
+            raise FormatError("invalid packed attribution block size")
+    if any(len(header) != PRESENT.size for header, _ in presents):
+        raise FormatError("invalid packed present size")
     out = bytearray([FRAMES_VERSION])
     put_varint(out, len(records))
-    for r in records:
-        out += pack_record(r)
-        out += encode_block(r.get("entries", ()))
+    write_columns(out, records, FRAME_COLUMNS)
+    write_entries(out, records)
     out += OS_WINDOW.pack(window)
     put_varint(out, len(presents))
-    for p in presents:
-        out += PRESENT.pack(PRESENT_VERSION, *(p.get(k, 0) for k in PRESENT_KEYS[1:]))
-        members = p.get("members", ())
+    write_columns(out, [header for header, _ in presents], PRESENT_COLUMNS, PRESENT_RELATIVE)
+    for _, members in presents:
         put_varint(out, len(members))
-        for member in members:
-            out += PRESENT_MEMBER.pack(*member)
+    for column, width in enumerate(MEMBER_WIDTHS):
+        base = 0
+        for _, members in presents:
+            for member in members:
+                value = member[column]
+                if not 0 <= value <= width_mask(width):
+                    raise FormatError(f"present member value exceeds u{width * 8}")
+                write_delta(out, value - base, width)
+                base = value
     return bytes(out)
 
 
+def decode_frame_bytes(raw: bytes) -> tuple[list, list, int]:
+    """Rebuild the packed bytes exactly. The investigator validates their record codes separately."""
+    reader = FrameReader(raw)
+    if reader.take(1)[0] != FRAMES_VERSION:
+        raise FormatError(f"frames blob version {raw[0]}")
+    count = reader.varint()
+    reader.bound(count * len(FRAME_COLUMNS) + OS_WINDOW.size + 1, "frame")
+    records = read_columns(reader, count, FRAME_HEADER_SIZE, FRAME_COLUMNS)
+    read_entries(reader, records)
+
+    window, = OS_WINDOW.unpack(reader.take(OS_WINDOW.size))
+    count = reader.varint()
+    reader.bound(count * (len(PRESENT_COLUMNS) + 1), "present")
+    headers = read_columns(reader, count, PRESENT.size, PRESENT_COLUMNS, PRESENT_RELATIVE)
+    counts = [reader.varint() for _ in headers]
+    total = sum(counts)
+    reader.bound(total * len(MEMBER_WIDTHS), "present member")
+    columns = []
+    for width in MEMBER_WIDTHS:
+        values = []
+        base = 0
+        for _ in range(total):
+            base = (base + reader.delta(width)) & width_mask(width)
+            values.append(base)
+        columns.append(values)
+    members = zip(*columns)
+    presents = [(bytes(header), tuple(next(members) for _ in range(n))) for header, n in zip(headers, counts)]
+    if reader.pos != len(raw):
+        raise FormatError(f"{len(raw) - reader.pos} trailing bytes in frames blob")
+    return [bytes(record) for record in records], presents, window
+
+
+def encode_frames(records, presents=(), window=0) -> bytes:
+    packed = [pack_record(r) + encode_block(r.get("entries", ())) for r in records]
+    shown = [(PRESENT.pack(PRESENT_VERSION, *(p.get(k, 0) for k in PRESENT_KEYS[1:])), p.get("members", ()))
+             for p in presents]
+    return encode_frame_bytes(packed, shown, window)
+
+
 def decode_frames(raw: bytes) -> tuple[list, list, int]:
-    if not raw or raw[0] != FRAMES_VERSION:
-        raise FormatError(f"frames blob version {raw[:1].hex()}")
-    count, pos = get_varint(raw, 1)
+    packed, shown, window = decode_frame_bytes(raw)
     records = []
-    for _ in range(count):
-        if pos + RECORD.size > len(raw):
-            raise FormatError("truncated frame record")
-        r = unpack_record(raw, pos)
-        r["entries"], head, pos = decode_block(raw, pos + RECORD.size)
+    for block in packed:
+        r = unpack_record(block)
+        r["entries"], head, _ = decode_block(block, RECORD.size)
         r.update(head)
         records.append(r)
-    if pos + OS_WINDOW.size > len(raw):
-        raise FormatError("truncated present section window")
-    window, = OS_WINDOW.unpack_from(raw, pos)
-    count, pos = get_varint(raw, pos + OS_WINDOW.size)
     presents = []
-    for _ in range(count):
-        if pos + PRESENT.size > len(raw):
-            raise FormatError("truncated present record")
-        present = dict(zip(PRESENT_KEYS, PRESENT.unpack_from(raw, pos)))
+    for header, members in shown:
+        present = dict(zip(PRESENT_KEYS, PRESENT.unpack(header)))
         if present["version"] != PRESENT_VERSION:
             raise FormatError(f"present record version {present['version']}")
         if not present["present_seq"]:
             raise FormatError("zero present sequence")
-        members, pos = get_varint(raw, pos + PRESENT.size)
-        end = pos + members * PRESENT_MEMBER.size
-        if end > len(raw):
-            raise FormatError("truncated present membership")
-        present.update(window=window, members=tuple(PRESENT_MEMBER.iter_unpack(memoryview(raw)[pos:end])))
-        if members and (not present["shown_ns"] or any(not seq for seq, _ in present["members"])):
+        if members and (not present["shown_ns"] or any(not seq for seq, _ in members)):
             raise FormatError("present membership requires a shown time and nonzero input sequences")
+        present.update(window=window, members=members)
         presents.append(present)
-        pos = end
-    if pos != len(raw):
-        raise FormatError(f"{len(raw) - pos} trailing bytes in frames blob")
     return records, presents, window
 
 
@@ -339,6 +537,8 @@ def decode_profile(raw: bytes) -> list:
         raise FormatError(f"profile blob version {version}")
     _folded, pos = get_varint(raw, pos)
     count, pos = get_varint(raw, pos)
+    if count * len(PROFILE_FIELDS) > len(raw) - pos:
+        raise FormatError("profile stack count exceeds bytes left")
     stacks = []
     for _ in range(count):
         s = {}

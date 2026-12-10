@@ -285,11 +285,10 @@ fn field_send_c_priority_frames_precede_events_ordinary_follow() {
         .map(|entry| entry[0].as_u64().unwrap())
         .collect();
     for log in logs.iter().filter(|l| l["kind"] == "frames" && l["frames"] == 1) {
-        let raw =
-            miniz_oxide::inflate::decompress_to_vec_zlib(&testkit::unbase64(log["blob"].as_str().unwrap())).unwrap();
-        let mut at = 1;
-        assert_eq!(crate::encode::get_varint(&raw, &mut at), Some(1));
-        let page = u64::from(u16::from_le_bytes([raw[at + 4], raw[at + 5]]));
+        let records = testkit::decode_blobs(&[log["blob"].as_str().unwrap()]).unwrap();
+        let frames = records[0][0].as_array().unwrap();
+        assert_eq!(frames.len(), 1);
+        let page = u64::from(u16::from_le_bytes(testkit::read_hex(frames[0].as_str().unwrap(), 4)));
         assert!(page == 0 || pages.contains(&page), "missing page {page}");
     }
     for _ in 0..2 {

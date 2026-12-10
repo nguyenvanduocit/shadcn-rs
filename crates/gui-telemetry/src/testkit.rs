@@ -11,25 +11,15 @@ use serde_json::Value;
 
 use crate::encode;
 
-pub(crate) fn unbase64(text: &str) -> Vec<u8> {
-    let digits: Vec<u32> = text
-        .bytes()
-        .filter(|c| *c != b'=')
-        .map(|c| match c {
-            b'A'..=b'Z' => u32::from(c.wrapping_sub(b'A')),
-            b'a'..=b'z' => u32::from(c.wrapping_sub(b'a')).wrapping_add(26),
-            b'0'..=b'9' => u32::from(c.wrapping_sub(b'0')).wrapping_add(52),
-            b'+' => 62,
-            _ => 63,
-        })
-        .collect();
-    let mut out = Vec::new();
-    for chunk in digits.chunks(4) {
-        let word = chunk
-            .iter()
-            .zip([18u32, 12, 6, 0])
-            .fold(0u32, |w, (d, s)| w | d.wrapping_shl(s));
-        out.extend(word.to_be_bytes().iter().skip(1).take(chunk.len().saturating_sub(1)));
+#[path = "../tests/support/frames.rs"]
+mod frames;
+pub(crate) use frames::{decode_blobs, read_hex};
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        write!(out, "{byte:02x}").unwrap();
     }
     out
 }

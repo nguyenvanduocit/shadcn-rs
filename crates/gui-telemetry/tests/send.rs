@@ -2,6 +2,8 @@
 
 #![expect(clippy::unwrap_used, reason = "a failed step is a failed test")]
 
+#[path = "support/frames.rs"]
+mod frame_wire;
 mod support;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -455,7 +457,7 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
     ] {
         assert!(all.contains(needle), "missing {needle}");
     }
-    // Inspect textual telemetry fields. A deflated frame encoded in base64 can
+    // Inspect textual telemetry fields. A deflated frame encoded in base85 can
     // contain the two letters ZQ regardless of what the user typed.
     for mut body in all
         .lines()
@@ -554,12 +556,14 @@ fn field_send_b_revisit_and_exact_input_membership() {
         .collect();
     let mut members = std::collections::BTreeMap::new();
     let mut frames = std::collections::BTreeMap::new();
-    for log in logged {
-        if log["kind"] == "frames"
-            && let Some(blob) = log["blob"].as_str()
-        {
-            read_present_members(blob, &mut members, &mut frames);
-        }
+    let blobs: Vec<_> = logged
+        .iter()
+        .filter(|log| log["kind"] == "frames")
+        .filter_map(|log| log["blob"].as_str())
+        .collect();
+    let decoded = frame_wire::decode_blobs(&blobs).unwrap();
+    for blob in decoded.as_array().unwrap() {
+        read_present_members(blob, &mut members, &mut frames);
     }
     let mut visits: Vec<_> = visits.into_iter().collect();
     visits.sort_by_key(|(id, _)| starts.get(id).copied());
@@ -618,76 +622,33 @@ fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
     assert_eq!(dropped, 1);
 }
 
-/// Independent D316 reader for the wire integration test.
+/// Join the v3 referee's independently decoded fields to RUM.
 type PresentMembers = std::collections::BTreeMap<(u16, u32), (u32, u64, u64)>;
 type JoinedFrames = std::collections::BTreeMap<(u16, u64), (u64, u32)>;
 
-fn read_present_members(blob: &str, members: &mut PresentMembers, frames: &mut JoinedFrames) {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let (mut bits, mut count) = (0u32, 0u32);
-    let mut compressed = Vec::new();
-    for ch in blob.bytes().take_while(|ch| *ch != b'=') {
-        let value = ALPHABET.iter().position(|b| *b == ch).unwrap();
-        bits = (bits << 6) | u32::try_from(value).unwrap();
-        count = count.saturating_add(6);
-        if count >= 8 {
-            count = count.saturating_sub(8);
-            compressed.push(u8::try_from((bits >> count) & 255).unwrap());
-        }
-    }
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).unwrap();
-    let mut input = raw.as_slice();
-    assert_eq!(take_wire::<1>(&mut input), [2]);
-    for _ in 0..varint(&mut input) {
-        let frame = take_wire::<384>(&mut input);
-        let mut fields = frame.as_slice();
-        let _version_flags = take_wire::<2>(&mut fields);
-        let window = u16::from_le_bytes(take_wire(&mut fields));
-        let _page_cause = take_wire::<4>(&mut fields);
-        let sequence = u64::from_le_bytes(take_wire(&mut fields));
-        let _commit = take_wire::<8>(&mut fields);
-        let t0 = u64::from_le_bytes(take_wire(&mut fields));
-        let _work = take_wire::<48>(&mut fields);
-        let shown_delta = u32::from_le_bytes(take_wire(&mut fields));
+fn read_present_members(blob: &serde_json::Value, members: &mut PresentMembers, frames: &mut JoinedFrames) {
+    use frame_wire::read_hex;
+
+    for record in blob[0].as_array().unwrap() {
+        let frame = record.as_str().unwrap();
+        let window = u16::from_le_bytes(read_hex(frame, 2));
+        let sequence = u64::from_le_bytes(read_hex(frame, 8));
+        let t0 = u64::from_le_bytes(read_hex(frame, 24));
+        let shown_delta = u32::from_le_bytes(read_hex(frame, 80));
         frames.insert((window, sequence), (t0, shown_delta));
-        let _version_flags = take_wire::<2>(&mut input);
-        let entries = u16::from_le_bytes(take_wire(&mut input));
-        let _folded = take_wire::<4>(&mut input);
-        for _ in 0..entries {
-            let _entry = take_wire::<28>(&mut input);
-        }
     }
-    let window = u16::from_le_bytes(take_wire(&mut input));
-    for _ in 0..varint(&mut input) {
-        let record = take_wire::<64>(&mut input);
-        assert_eq!(record.first(), Some(&2));
-        let shown = u64::from_le_bytes(record.get(48..56).unwrap().try_into().unwrap());
-        let present = u32::from_le_bytes(record.get(56..60).unwrap().try_into().unwrap());
-        for _ in 0..varint(&mut input) {
-            let seq = u32::from_le_bytes(take_wire(&mut input));
-            let at = u64::from_le_bytes(take_wire(&mut input));
+    let window = u16::try_from(blob[2].as_u64().unwrap()).unwrap();
+    for row in blob[1].as_array().unwrap() {
+        let record = row[0].as_str().unwrap();
+        assert_eq!(read_hex::<1>(record, 0), [2]);
+        let shown = u64::from_le_bytes(read_hex(record, 48));
+        let present = u32::from_le_bytes(read_hex(record, 56));
+        for member in row[1].as_array().unwrap() {
+            let seq = u32::try_from(member[0].as_u64().unwrap()).unwrap();
+            let at = member[1].as_u64().unwrap();
             assert!(members.insert((window, seq), (present, at, shown)).is_none());
         }
     }
-    assert!(input.is_empty());
-}
-
-fn take_wire<const N: usize>(input: &mut &[u8]) -> [u8; N] {
-    let (head, tail) = input.split_at(N);
-    *input = tail;
-    head.try_into().unwrap()
-}
-
-fn varint(input: &mut &[u8]) -> u64 {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let [byte] = take_wire(input);
-        value |= u64::from(byte & 127) << shift;
-        if byte & 128 == 0 {
-            return value;
-        }
-    }
-    unreachable!("invalid ULEB128")
 }
 
 #[test]

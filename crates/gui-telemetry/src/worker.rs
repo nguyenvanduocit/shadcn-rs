@@ -32,7 +32,7 @@ use crate::{Config, epoch_millis};
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The wire version the session log names (ADR-0051's shapes; 1 was the summed `frames` log).
-const WIRE_VERSION: u64 = 2;
+const WIRE_VERSION: u64 = 3;
 
 /// What was dropped or cut on the way out, counted until a window log reports it (`dropped.<key>`).
 ///

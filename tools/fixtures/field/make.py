@@ -481,7 +481,7 @@ class Sim:
                     "date": anchor + mono_ns // 1_000_000, **fields, **base}
 
         logs = [log("session", "session start", 0, mono0_epoch_ms=anchor, os=spec["os"], arch=spec["arch"],
-                    cpus=8, displays=[{"id": 0, "refresh_ns": INTERVAL}], telemetry_version=2,
+                    cpus=8, displays=[{"id": 0, "refresh_ns": INTERVAL}], telemetry_version=3,
                     gui=f"0.1.0 {spec['commit']}", telemetry="0.1.0", build="release")]
         rum = []
         sent = {"sites": set(), "names": set(), "pages": set()}

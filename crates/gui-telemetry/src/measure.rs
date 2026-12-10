@@ -3,7 +3,7 @@
 //! Each case draws its interaction in a scenario on this thread with a profile pool attached, and keeps the blocks
 //! the engine wrote. A minute at 120 Hz is then replayed through the collector's [`Windows`] (7,200 frames, the
 //! captured blocks in turn, their `t0_ns` rewritten to the 120 Hz grid), every log decorated as the worker sends it.
-//! Per case it prints `FIELD-SEND-VOLUME` with the bytes of logs per active minute, the frames the minute held, sent
+//! Per case it prints `FIELD-DELTA-MEASURE` with the bytes of logs per active minute, the frames the minute held, sent
 //! and left unsent, and asserts the minute within [`ACTIVE_MINUTE_BYTES`].
 
 use std::sync::Arc;
@@ -17,9 +17,8 @@ use crate::volume::{ACTIVE_MINUTE_BYTES, WINDOW_NS};
 use crate::window::Windows;
 use crate::worker::{Counters, decorate};
 
-/// Frames drawn per case before the replay: their blocks in turn span more than deflate's 32 KB window, so the
-/// replay does not compress better than a minute of distinct frames would.
-const CAPTURED: u32 = 120;
+/// Preserve a full 120 Hz window of distinct blocks before repeating.
+const CAPTURED: u32 = 1_200;
 /// A minute at 120 Hz.
 const FRAMES: u64 = 7_200;
 const FRAME_NS: u64 = 8_333_333;
@@ -238,31 +237,101 @@ fn replay(windows: &mut Windows, blocks: &[Vec<u8>]) -> Minute {
 
 #[test]
 fn a_busy_120_hz_minute_stays_within_the_cap() {
+    let mut unsent = Vec::new();
     for case in [Case::Idle, Case::Scrolling, Case::AppData] {
         let decoration = encode::json_len(&decorate(&APP, SESSION, serde_json::Map::new()));
         let mut windows = Windows::new(0, Arc::new(Counters::default()), decoration);
         let blocks = capture(case, &mut windows);
-        let line = if blocks.is_empty() {
-            // Frames with no cause write no record: an idle session sends no window at all.
-            format!("FIELD-SEND-VOLUME case={case:?} bytes_per_min=0 logs=0 frames=0 sent=0 unsent=0 raw_block=0")
-        } else {
-            let m = replay(&mut windows, &blocks);
-            assert!(
-                m.bytes <= ACTIVE_MINUTE_BYTES,
-                "{case:?}: {} bytes in a minute",
-                m.bytes
+        assert!(
+            blocks.len() >= usize::try_from(CAPTURED).unwrap(),
+            "{case:?}: distinct capture"
+        );
+        if std::env::var_os("FIELD_DELTA_TIMING").is_some() {
+            let chunks: Vec<Vec<&[u8]>> = blocks
+                .chunks(600)
+                .map(|b| b.iter().map(Vec::as_slice).collect())
+                .collect();
+            let mut encoder = encode::FrameEncoder::default();
+            let mut best = u128::MAX;
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                for chunk in &chunks {
+                    std::hint::black_box(encoder.frames_blob(chunk, 0, &[]));
+                }
+                best = best.min(start.elapsed().as_nanos());
+            }
+            println!(
+                "FIELD-DELTA-ENCODE case={case:?} ns_per_frame={}",
+                best.checked_div(u128::try_from(blocks.len()).unwrap()).unwrap()
             );
-            assert_eq!(m.frames, FRAMES, "{case:?}");
-            assert_eq!(
-                m.sent.saturating_add(m.unsent),
-                FRAMES,
-                "{case:?}: every frame sent or counted"
-            );
-            format!(
-                "FIELD-SEND-VOLUME case={case:?} bytes_per_min={} logs={} frames={} sent={} unsent={} raw_block={}",
-                m.bytes, m.logs, m.frames, m.sent, m.unsent, m.raw_block
-            )
-        };
-        println!("{line}");
+        }
+        let m = replay(&mut windows, &blocks);
+        println!(
+            "FIELD-DELTA-MEASURE {case:?}: bytes_per_min {} logs {} frames {} sent {} unsent {} raw_block {}",
+            m.bytes, m.logs, m.frames, m.sent, m.unsent, m.raw_block
+        );
+        assert!(
+            m.bytes <= ACTIVE_MINUTE_BYTES,
+            "{case:?}: {} bytes in a minute",
+            m.bytes
+        );
+        assert_eq!(m.frames, FRAMES, "{case:?}");
+        assert_eq!(
+            m.sent.saturating_add(m.unsent),
+            FRAMES,
+            "{case:?}: every frame sent or counted"
+        );
+        if m.sent != FRAMES {
+            unsent.push((case, m.sent, m.unsent));
+        }
+    }
+    assert!(unsent.is_empty(), "every frame must be sent: {unsent:?}");
+}
+
+#[test]
+fn field_delta_pool_blobs_decode_alone() {
+    let mut windows = Windows::new(0, Arc::new(Counters::default()), 300);
+    let blocks = capture(Case::Scrolling, &mut windows);
+    let mut expected = std::collections::BTreeMap::new();
+    for (i, mut block) in blocks.into_iter().take(24).enumerate() {
+        let id = u64::try_from(i + 1).unwrap();
+        let at = u64::try_from(i / 8).unwrap() * WINDOW_NS + id * FRAME_NS;
+        block[8..16].copy_from_slice(&id.to_le_bytes());
+        block[24..32].copy_from_slice(&at.to_le_bytes());
+        expected.insert(id, crate::testkit::hex(&block));
+        windows.block(&block, 0);
+    }
+    windows.close(None, 0);
+    let (closed, _) = windows.take();
+    let mut logs: Vec<_> = closed
+        .iter()
+        .flat_map(|c| &c.logs)
+        .filter(|log| log["kind"] == "frames" && log["frames"].as_u64().unwrap() > 0)
+        .collect();
+    assert!(logs.len() >= 3);
+    // Permute whole logs and skip one in the second pass. The referee has no access to earlier blobs.
+    logs.reverse();
+    logs.rotate_left(1);
+    for skipped in [None, Some(1usize)] {
+        let input: Vec<_> = logs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != skipped)
+            .map(|(_, log)| log["blob"].as_str().unwrap())
+            .collect();
+        let decoded = crate::testkit::decode_blobs(&input).unwrap();
+        let mut observed = std::collections::BTreeSet::new();
+        for row in decoded.as_array().unwrap() {
+            let mut previous = 0u64;
+            for block in row[0].as_array().unwrap() {
+                let hex = block.as_str().unwrap();
+                let id = u64::from_le_bytes(crate::testkit::read_hex(hex, 8));
+                assert!(id > previous && observed.insert(id));
+                assert_eq!(expected.get(&id).map(String::as_str), Some(hex), "pool block {id}");
+                previous = id;
+            }
+        }
+        let missing = skipped.map_or(0, |i| usize::try_from(logs[i]["frames"].as_u64().unwrap()).unwrap());
+        assert_eq!(observed.len(), expected.len() - missing);
     }
 }

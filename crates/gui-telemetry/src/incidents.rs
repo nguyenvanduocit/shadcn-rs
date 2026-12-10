@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use crate::encode::{self, Head, JANK, Present};
+use crate::encode::{self, FrameEncoder, Head, JANK, Present};
 use crate::window::Names;
 use crate::worker::base;
 
@@ -64,6 +64,7 @@ const MINUTE_NS: u64 = 60_000_000_000;
 #[derive(Default)]
 pub(crate) struct Perf {
     frames: VecDeque<(Head, Vec<u8>)>,
+    encoder: FrameEncoder,
     signatures: HashSet<(u64, u64)>,
     minute: u64,
 }
@@ -119,9 +120,9 @@ impl Perf {
         // Keep the join keys when the present's whole membership exceeds the incident share.
         let blob = present
             .filter(|present| present.wire_len() <= INCIDENT_BYTES)
-            .map(|present| encode::blob(&encode::frames_blob(&[], window, &[present])))
+            .map(|present| self.encoder.frames_blob(&[], window, &[present]))
             .filter(|blob| blob.len() <= INCIDENT_BYTES)
-            .unwrap_or_else(|| encode::blob(&encode::frames_blob(&[], window, &[])));
+            .unwrap_or_else(|| self.encoder.frames_blob(&[], window, &[]));
         let mut log = base("incident", detector);
         log.extend(Map::from_iter([
             ("incident.kind".to_owned(), "perf".into()),
@@ -209,13 +210,14 @@ impl Perf {
             .map(|(_, bytes)| bytes.as_slice())
             .chain([block])
             .collect();
-        let mut blob = encode::blob(&encode::frames_blob(&blocks, head.window, &[]));
-        while blocks.len() > 1
-            && (blob.len() > INCIDENT_BYTES
-                || blocks.iter().fold(16usize, |n, block| n.saturating_add(block.len())) > INCIDENT_BYTES)
+        while blocks.len() > 1 && blocks.iter().fold(16usize, |n, block| n.saturating_add(block.len())) > INCIDENT_BYTES
         {
             blocks.remove(0);
-            blob = encode::blob(&encode::frames_blob(&blocks, head.window, &[]));
+        }
+        let mut blob = self.encoder.frames_blob(&blocks, head.window, &[]);
+        while blocks.len() > 1 && blob.len() > INCIDENT_BYTES {
+            blocks.remove(0);
+            blob = self.encoder.frames_blob(&blocks, head.window, &[]);
         }
         let mut log = base("incident", detector);
         log.extend(Map::from_iter([

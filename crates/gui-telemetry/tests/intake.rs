@@ -16,6 +16,8 @@ use gui_telemetry::{Config, State, Telemetry};
 use serde_json::Value;
 mod support;
 use support::spooled;
+#[path = "support/frames.rs"]
+mod frame_wire;
 
 const APP: gui::field::App = gui::field::App::new("send-a-check", "1.0.0");
 /// The intake's hard stop per log (D304): past about 1 MiB it drops attributes behind a 202.
@@ -47,6 +49,52 @@ fn config(url: &str, directory: &Path) -> Config {
 
 fn kind(log: &Value) -> &str {
     log.get("kind").and_then(Value::as_str).unwrap_or_default()
+}
+
+#[test]
+fn field_delta_final_name_spills_fit_the_log_ceiling() {
+    const LOG_CEILING: usize = 49_152;
+    let dir = folder("final-name-spill");
+    let server = Intake::start(&[]);
+    let config = || {
+        Config::new(gui::field::App::new("review", "1"), &dir)
+            .client_token("local-test")
+            .rum_application("")
+            .endpoint(&server.url)
+    };
+    let telemetry = Telemetry::start(config());
+    let options = telemetry.attach(gui::RunOptions::default());
+    let mut scene = Scenario::measuring(|| text("hello"), 100, 100, 1.).unwrap();
+    scene.act("pages", || {
+        options.profile.unwrap().attach();
+        for id in 0..600 {
+            gui::profile::page(Box::leak(format!("page-{id}-{}", "x".repeat(1000)).into_boxed_str()));
+        }
+    });
+    scene.settle().unwrap();
+    drop(telemetry);
+    support::replay(config());
+    let logs = server.logs();
+    let largest = logs
+        .iter()
+        .filter(|log| kind(log) == "frames" && log.get("names").is_some())
+        .map(|log| serde_json::to_vec(log).unwrap().len())
+        .max()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    println!("largest decorated names spill = {largest}, ceiling = {LOG_CEILING}");
+    assert!(
+        largest <= LOG_CEILING,
+        "largest decorated names spill = {largest}, ceiling = {LOG_CEILING}"
+    );
+    let pages = logs
+        .iter()
+        .filter_map(|log| log.pointer("/names/pages")?.as_array())
+        .flatten()
+        .filter_map(|page| page.get(1)?.as_str())
+        .filter(|name| name.starts_with("page-"))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(pages.len(), 600, "the final spill logs carry every page name");
 }
 
 #[test]
@@ -193,32 +241,23 @@ fn a_slow_intake_accepts_the_closing_group_once_after_restart() {
 }
 
 fn inflate_blob(text: &str) -> Vec<u8> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(&base64_decode(text)).unwrap()
-}
-
-fn base64_decode(text: &str) -> Vec<u8> {
-    let digit = |c: u8| -> u32 {
-        match c {
-            b'A'..=b'Z' => u32::from(c.saturating_sub(b'A')),
-            b'a'..=b'z' => u32::from(c.saturating_sub(b'a')).saturating_add(26),
-            b'0'..=b'9' => u32::from(c.saturating_sub(b'0')).saturating_add(52),
-            b'+' => 62,
-            _ => 63,
-        }
-    };
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~";
     let mut out = Vec::new();
-    let clean: Vec<u8> = text.bytes().filter(|c| *c != b'=').collect();
-    for chunk in clean.chunks(4) {
-        let mut word = 0u32;
-        for (i, c) in chunk.iter().enumerate() {
-            word |= digit(*c)
-                .checked_shl(18u32.saturating_sub(u32::try_from(i).unwrap().saturating_mul(6)))
-                .unwrap();
-        }
-        let bytes = word.to_be_bytes();
-        out.extend(bytes.iter().skip(1).take(chunk.len().saturating_sub(1)));
+    for chunk in text.as_bytes().chunks(5) {
+        let word = (0..5).fold(0u64, |word, at| {
+            let ch = chunk.get(at).copied().unwrap_or(b'~');
+            let digit = ALPHABET.iter().position(|&c| c == ch).unwrap();
+            word.saturating_mul(85).saturating_add(u64::try_from(digit).unwrap())
+        });
+        out.extend(
+            u32::try_from(word)
+                .unwrap()
+                .to_be_bytes()
+                .into_iter()
+                .take(chunk.len().saturating_sub(1)),
+        );
     }
-    out
+    miniz_oxide::inflate::decompress_to_vec_zlib(&out).unwrap()
 }
 
 fn varint(bytes: &[u8], at: &mut usize) -> u64 {
@@ -357,6 +396,7 @@ fn the_investigator_reads_what_the_sender_sent() {
     let sessions: Vec<&Value> = logs.iter().filter(|l| kind(l) == "session").collect();
     assert_eq!(sessions.len(), 1, "{logs:#?}");
     let start = sessions[0];
+    assert_eq!(start["telemetry_version"].as_u64(), Some(3));
     for key in [
         "mono0_epoch_ms",
         "os",
@@ -427,29 +467,23 @@ fn the_investigator_reads_what_the_sender_sent() {
     let frames_logs: Vec<&Value> = logs.iter().filter(|l| kind(l) == "frames").collect();
     assert!(!frames_logs.is_empty(), "no frames log: {logs:#?}");
     let mut records = 0u64;
-    for f in &frames_logs {
-        let blob = inflate_blob(f["blob"].as_str().unwrap());
-        assert_eq!(blob[0], 2, "frames blob version");
-        let mut at = 1;
-        let n = varint(&blob, &mut at);
+    let texts: Vec<_> = frames_logs.iter().map(|log| log["blob"].as_str().unwrap()).collect();
+    let decoded = frame_wire::decode_blobs(&texts).unwrap();
+    for (f, blob) in frames_logs.iter().zip(decoded.as_array().unwrap()) {
+        let frames = blob[0].as_array().unwrap();
+        let n = u64::try_from(frames.len()).unwrap();
         assert_eq!(Some(n), f["frames"].as_u64());
-        for _ in 0..n {
-            assert_eq!(blob[at], 1, "frame record version");
-            let entries = usize::from(u16::from_le_bytes([blob[at + 386], blob[at + 387]]));
-            at = at
-                .saturating_add(384)
-                .saturating_add(8)
-                .saturating_add(entries.saturating_mul(28));
+        for row in frames {
+            assert_eq!(frame_wire::read_hex::<1>(row.as_str().unwrap(), 0), [1]);
         }
-        at += 2; // present window id
-        let presents = varint(&blob, &mut at);
-        for _ in 0..presents {
-            assert_eq!(blob[at], 2, "present record version");
-            at += 64;
-            let members = usize::try_from(varint(&blob, &mut at)).unwrap();
-            at += members * 12;
+        let presents = blob[1].as_array().unwrap();
+        assert_eq!(
+            u64::try_from(presents.len()).unwrap(),
+            f["presents"].as_u64().unwrap_or(0)
+        );
+        for row in presents {
+            assert_eq!(frame_wire::read_hex::<1>(row[0].as_str().unwrap(), 0), [2]);
         }
-        assert_eq!(at, blob.len(), "the frames blob is read to its end");
         records = records.saturating_add(n);
         eprintln!(
             "frames log: {n} records, {} bytes",

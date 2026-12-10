@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gui::profile::{Feed, NameDelta, PageLabel, SignalName, WindowProfile};
 use serde_json::{Map, Value, json};
 
-use crate::encode::{self, Head, JANK, Present, UI_FIELDS};
+use crate::encode::{self, FrameEncoder, Head, JANK, Present, UI_FIELDS};
 use crate::incidents::{Perf, PerfIncident};
 use crate::rum::Rum;
 use crate::volume::{
@@ -35,8 +35,9 @@ const PAGE_NONE: u16 = 0;
 const PAGE_OTHER: u16 = 0xFFFF;
 /// Site 0 is the root (§4.4).
 const ROOT_SITE: u32 = 0;
-/// What a window log takes after its names: `frames_sent`, `frames_unsent` and the `dropped.*` counts.
-const WINDOW_TAIL: usize = 500;
+/// JSON for `,"names":` and `,"names_cut":` plus a 20-digit cut count.
+const NAME_KEYS_BYTES: usize = 42;
+const TRIAL_RECORDS: usize = 1200;
 /// Below this much of the share left, names wait for the next window's rather than open a log for a few.
 const MIN_NAMES_ROOM: usize = 1_024;
 
@@ -410,6 +411,7 @@ impl Closed {
 /// The windows of one session's records.
 pub(crate) struct Windows {
     profile: WindowProfile,
+    encoder: FrameEncoder,
     names: Names,
     open: Option<Open>,
     /// The second whose baseline frame was taken.
@@ -439,6 +441,7 @@ impl Windows {
     pub(crate) fn new(mono0_epoch_ms: u64, counters: Arc<Counters>, decoration: usize) -> Self {
         Self {
             profile: WindowProfile::new(),
+            encoder: FrameEncoder::default(),
             names: Names::default(),
             open: None,
             second: None,
@@ -511,7 +514,7 @@ impl Windows {
     /// Fold one frame's block in; a frame of a later window closes the open one first. `dropped` is the pool's
     /// drop count so far.
     pub(crate) fn block(&mut self, block: &[u8], dropped: u64) {
-        let Some(head) = Head::read(block) else {
+        let Some(head) = Head::read(block).filter(|_| encode::block_size_matches(block)) else {
             self.counters.unreadable();
             return;
         };
@@ -627,14 +630,23 @@ impl Windows {
                 .map(|d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
                 .into(),
         );
-        // The window's share of the active minute (D310), every log charged with the worker's decoration; a frame's
-        // size is an estimate until its log is deflated, so a 1/32 margin keeps the window within it. Names come
-        // before frames (X6): they are needed to decode, so frames give way to them.
-        let share = window_bytes();
-        let budget = share.saturating_sub(share.checked_div(32).unwrap_or(0));
-        let own = encode::json_len(&window)
-            .saturating_add(self.decoration)
-            .saturating_add(WINDOW_TAIL);
+        for (key, counter) in self.counters.taken() {
+            window.insert(format!("dropped.{key}"), Value::from(counter));
+        }
+        // These counts depend on the chooser. Reserve their full decimal width
+        // so the final summary cannot grow past the space charged here.
+        for key in [
+            "frames_sent",
+            "frames_unsent",
+            "presents_sent",
+            "presents_unsent",
+            "incidents_unsent",
+        ] {
+            window.insert(key.to_owned(), u64::MAX.into());
+        }
+        // Names come before frames (X6). Charge each log against the active minute share (D310).
+        let budget = window_bytes();
+        let own = decorated_len(&window, self.decoration).saturating_add(NAME_KEYS_BYTES);
         let mut left = budget.saturating_sub(own);
         let mut position = self.names.admitted.get();
         let (names, cut) = self
@@ -650,25 +662,26 @@ impl Windows {
         // Names past the window log go on in `frames` logs with no record, which the investigator merges like any
         // delta, as far as the share goes; the rest wait for the next window's share. The last window sends them all.
         let last = end_ns.is_some();
-        let spill_keys =
-            encode::json_len(&frames_log(open.index, &[], self.window, &[])).saturating_add(self.decoration);
+        let empty = frames_log(open.index, &[], &[], self.encoder.frames_blob(&[], self.window, &[]));
+        let spill_overhead = decorated_len(&empty, self.decoration).saturating_add(NAME_KEYS_BYTES);
         while self.names.remaining(position) > 0 {
-            let room = if last {
-                LOG_CEILING
-            } else {
-                left.saturating_sub(spill_keys).min(LOG_CEILING)
-            };
+            let limit = if last { LOG_CEILING } else { left.min(LOG_CEILING) };
+            let room = limit.saturating_sub(spill_overhead);
             if !last && room < MIN_NAMES_ROOM {
                 break;
             }
-            let mut spill = frames_log(open.index, &[], self.window, &[]);
+            let mut spill = empty.clone();
             let (names, cut) = self.names.delta(&mut position, room);
-            name_ends.push(position);
             spill.insert("names".to_owned(), names);
             if cut > 0 {
                 spill.insert("names_cut".to_owned(), Value::from(cut));
             }
-            left = left.saturating_sub(encode::json_len(&spill).saturating_add(self.decoration));
+            let bytes = decorated_len(&spill, self.decoration);
+            if bytes > LOG_CEILING {
+                break;
+            }
+            name_ends.push(position);
+            left = left.saturating_sub(bytes);
             logs.push(spill);
         }
         let mut presents = Vec::new();
@@ -690,7 +703,7 @@ impl Windows {
         let profile_end = logs.len();
         let mut incidents_unsent = 0u64;
         for incident in std::mem::take(&mut open.incidents) {
-            let bytes = encode::json_len(&incident.log).saturating_add(self.decoration);
+            let bytes = decorated_len(&incident.log, self.decoration);
             if bytes > left {
                 incidents_unsent = incidents_unsent.saturating_add(1);
                 continue;
@@ -698,7 +711,7 @@ impl Windows {
             left = left.saturating_sub(bytes);
             logs.push(incident.log);
         }
-        let chosen = choose(&open, &presents, self.window, left, self.decoration);
+        let chosen = choose(&mut self.encoder, &open, &presents, self.window, left, self.decoration);
         let priority_end = logs.len().saturating_add(chosen.priority_logs);
         logs.extend(chosen.logs);
         let unsent = chosen.unsent.saturating_add(open.unsent);
@@ -708,9 +721,6 @@ impl Windows {
             window.insert("presents_sent".to_owned(), chosen.presents_sent.into());
             window.insert("presents_unsent".to_owned(), chosen.presents_unsent.into());
             window.insert("incidents_unsent".to_owned(), incidents_unsent.into());
-            for (key, counter) in self.counters.taken() {
-                window.insert(format!("dropped.{key}"), Value::from(counter));
-            }
         }
         self.ready.push(Closed {
             logs,
@@ -728,7 +738,7 @@ impl Windows {
 }
 
 /// A `frames` log of window `index` holding `blocks`.
-fn frames_log(index: u64, blocks: &[&[u8]], window: u16, presents: &[&Present]) -> Map<String, Value> {
+fn frames_log(index: u64, blocks: &[&[u8]], presents: &[&Present], blob: String) -> Map<String, Value> {
     let mut log = base("frames", "frame records");
     log.insert("window_index".to_owned(), Value::from(index));
     log.insert(
@@ -738,10 +748,7 @@ fn frames_log(index: u64, blocks: &[&[u8]], window: u16, presents: &[&Present]) 
     if !presents.is_empty() {
         log.insert("presents".to_owned(), presents.len().into());
     }
-    log.insert(
-        "blob".to_owned(),
-        Value::from(encode::blob(&encode::frames_blob(blocks, window, presents))),
-    );
+    log.insert("blob".to_owned(), Value::from(blob));
     log
 }
 
@@ -755,23 +762,26 @@ struct Chosen {
     presents_unsent: u64,
 }
 
-/// The base64 length of `n` bytes.
-fn base64_len(n: usize) -> usize {
-    n.div_ceil(3).saturating_mul(4)
+fn decorated_len(log: &Map<String, Value>, decoration: usize) -> usize {
+    // Joining the two nonempty JSON objects removes two braces and inserts one comma.
+    encode::json_len(log).saturating_add(decoration.saturating_sub(1))
 }
 
-/// The `frames` logs of a window's held frames, most interesting first, within `budget` bytes, each log near
-/// [`FRAMES_LOG_TARGET`] and charged `per_log` bytes besides its blob (its keys and the decoration).
-///
-/// A frame's size is estimated as its block deflated alone, scaled by what the logs finished so far actually took
-/// against their estimate (deflate over a log's many alike records does better than over one): each block is
-/// deflated once, and each log once.
-fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, decoration: usize) -> Chosen {
-    #[derive(Clone, Copy)]
-    enum Record<'a> {
-        Frame(&'a [u8]),
-        Present(&'a Present),
-    }
+enum Record<'a> {
+    Frame(&'a [u8]),
+    Present(&'a Present),
+}
+
+/// Each candidate is charged at its exact JSON size. The measured size only
+/// guides the next candidate count. No trial becomes a log until it fits.
+fn choose(
+    encoder: &mut FrameEncoder,
+    open: &Open,
+    presents: &[Arc<Present>],
+    window: u16,
+    budget: usize,
+    decoration: usize,
+) -> Chosen {
     let mut order: Vec<_> = open
         .kept
         .iter()
@@ -794,97 +804,74 @@ fn choose(open: &Open, presents: &[Arc<Present>], window: u16, budget: usize, de
         presents_sent: 0,
         presents_unsent: 0,
     };
-    let mut current = Vec::new();
-    let per_log = encode::json_len(&frames_log(open.index, &[], window, &[])).saturating_add(decoration);
-    // The current log's estimate (scaled), and its raw estimate.
-    let (mut estimate, mut raw) = (0usize, 0usize);
-    // Actual and raw estimates of the finished logs: the scale.
-    let (mut actual_all, mut raw_all) = (0usize, 0usize);
-    let mut spent = 0usize;
-    let mut finish = |current: &mut Vec<Record<'_>>, raw: usize, left: usize, chosen: &mut Chosen| {
-        let mut frames = Vec::new();
-        let mut presents = Vec::new();
-        let mut bytes = 0;
-        while !current.is_empty() {
-            frames.clear();
-            presents.clear();
-            for record in current.iter() {
-                match record {
-                    Record::Frame(block) => frames.push(*block),
-                    Record::Present(present) => presents.push(*present),
+    let (priority, rest) = order.split_at(order.partition_point(|(rank, _, _)| *rank <= Rank::Jank));
+    let mut left = budget;
+    let mut frames = Vec::new();
+    let mut shown = Vec::new();
+    let mut blocks = Vec::new();
+    for (is_priority, group) in [(true, priority), (false, rest)] {
+        let mut remaining = group;
+        while !remaining.is_empty() && left > decoration {
+            let limit = left.min(FRAMES_LOG_TARGET);
+            // Start with at most one 120 Hz window of records, including its presents.
+            let mut count = remaining.len().min(TRIAL_RECORDS);
+            let mut accepted = None;
+            for attempt in 0..3 {
+                let Some(prefix) = remaining.get(..count) else { break };
+                frames.clear();
+                shown.clear();
+                for (_, at, record) in prefix {
+                    match record {
+                        Record::Frame(block) => frames.push((*at, *block)),
+                        Record::Present(present) => shown.push(*present),
+                    }
                 }
+                frames.sort_by_key(|(at, _)| *at);
+                shown.sort_by_key(|present| present.sequence());
+                blocks.clear();
+                blocks.extend(frames.iter().map(|(_, block)| *block));
+                let blob = encoder.frames_blob(&blocks, window, &shown);
+                let log = frames_log(open.index, &blocks, &shown, blob);
+                let size = decorated_len(&log, decoration);
+                if size <= limit {
+                    accepted = Some((log, size, count, blocks.len(), shown.len()));
+                    break;
+                }
+                if count == 1 {
+                    break;
+                }
+                // If the first proportional trim still overshoots, use a slightly smaller
+                // final candidate. The budget always uses the measured size.
+                let target = if attempt == 0 {
+                    limit
+                } else {
+                    limit.saturating_sub(limit / 25)
+                };
+                count = count
+                    .saturating_mul(target)
+                    .checked_div(size)
+                    .unwrap_or(1)
+                    .clamp(1, count.saturating_sub(1));
             }
-            presents.sort_by_key(|present| present.sequence());
-            let log = frames_log(open.index, &frames, window, &presents);
-            let size = encode::json_len(&log).saturating_add(decoration);
-            if size <= left.min(LOG_CEILING) {
-                bytes = size;
-                chosen.sent = chosen
-                    .sent
-                    .saturating_add(u64::try_from(frames.len()).unwrap_or(u64::MAX));
-                chosen.presents_sent = chosen
-                    .presents_sent
-                    .saturating_add(u64::try_from(presents.len()).unwrap_or(u64::MAX));
-                chosen.logs.push(log);
+            let Some((log, size, count, frames_count, presents_count)) = accepted else {
+                break;
+            };
+            left = left.saturating_sub(size);
+            chosen.sent = chosen
+                .sent
+                .saturating_add(u64::try_from(frames_count).unwrap_or(u64::MAX));
+            chosen.presents_sent = chosen
+                .presents_sent
+                .saturating_add(u64::try_from(presents_count).unwrap_or(u64::MAX));
+            chosen.logs.push(log);
+            remaining = remaining.get(count..).unwrap_or_default();
+        }
+        if is_priority {
+            chosen.priority_logs = chosen.logs.len();
+            if !remaining.is_empty() {
                 break;
             }
-            // The scaled estimate can be optimistic. Remove whole records from the end.
-            current.truncate(current.len().saturating_sub(1));
         }
-        actual_all = actual_all.saturating_add(bytes);
-        raw_all = raw_all.saturating_add(raw).saturating_add(per_log);
-        current.clear();
-        (bytes, actual_all, raw_all)
-    };
-    let mut scale = (1usize, 1usize);
-    let mut scratch = Vec::new();
-    let mut priority = true;
-    for (rank, _, record) in order {
-        if priority && rank > Rank::Jank {
-            if !current.is_empty() {
-                let (bytes, actual, raws) = finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
-                spent = spent.saturating_add(bytes);
-                scale = (actual.max(1), raws.max(1));
-                estimate = 0;
-                raw = 0;
-            }
-            chosen.priority_logs = chosen.logs.len();
-            priority = false;
-        }
-        let bytes = match record {
-            Record::Frame(block) => block,
-            Record::Present(present) => {
-                scratch.clear();
-                present.write(&mut scratch);
-                &scratch
-            }
-        };
-        let alone = base64_len(encode::zlib(bytes).len());
-        let scaled = alone.saturating_mul(scale.0).checked_div(scale.1).unwrap_or(alone);
-        if !current.is_empty() && estimate.saturating_add(scaled).saturating_add(per_log) > FRAMES_LOG_TARGET {
-            let (bytes, actual, raws) = finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
-            spent = spent.saturating_add(bytes);
-            scale = (actual.max(1), raws.max(1));
-            estimate = 0;
-            raw = 0;
-        }
-        let after = spent
-            .saturating_add(estimate)
-            .saturating_add(scaled)
-            .saturating_add(per_log);
-        // No frame past the share, the first included (X6): the names before it may have taken it all.
-        if after > budget {
-            continue;
-        }
-        current.push(record);
-        estimate = estimate.saturating_add(scaled);
-        raw = raw.saturating_add(alone);
-    }
-    if !current.is_empty() {
-        finish(&mut current, raw, budget.saturating_sub(spent), &mut chosen);
-    }
-    if priority {
-        chosen.priority_logs = chosen.logs.len();
     }
     chosen.unsent = u64::try_from(open.kept.len())
         .unwrap_or(u64::MAX)
@@ -1096,7 +1083,7 @@ mod tests {
         b
     }
 
-    use crate::testkit::unbase64;
+    use crate::testkit::{decode_blobs, read_hex};
 
     fn windows() -> Windows {
         Windows::new(1_000, Arc::new(Counters::default()), 200)
@@ -1166,14 +1153,11 @@ mod tests {
         assert_eq!(sent + unsent, 1200, "every frame is sent or counted (D310)");
         // The jank frames go first: as many of them as the share holds, before any other.
         let mut missed_sent = 0u64;
-        for f in &frames {
-            let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(f["blob"].as_str().unwrap())).unwrap();
-            let mut at = 1;
-            let n = encode::get_varint(&raw, &mut at).unwrap();
-            for _ in 0..n {
-                missed_sent += u64::from(u16::from_le_bytes([raw[at + 96], raw[at + 97]]));
-                let entries = usize::from(u16::from_le_bytes([raw[at + 386], raw[at + 387]]));
-                at += encode::RECORD_BYTES + 8 + entries * 28;
+        let blobs: Vec<_> = frames.iter().map(|f| f["blob"].as_str().unwrap()).collect();
+        let records = decode_blobs(&blobs).unwrap();
+        for decoded in records.as_array().unwrap() {
+            for row in decoded[0].as_array().unwrap() {
+                missed_sent += u64::from(u16::from_le_bytes(read_hex(row.as_str().unwrap(), 96)));
             }
         }
         assert_eq!(
@@ -1251,10 +1235,10 @@ mod tests {
         assert_eq!(incidents[0]["incident.detector"], "remount");
         assert_eq!(incidents[0]["incident.signature"], incidents[1]["incident.signature"]);
         assert_eq!(incidents[0]["page"], "Settings");
-        let raw =
-            miniz_oxide::inflate::decompress_to_vec_zlib(&unbase64(incidents[0]["blob"].as_str().unwrap())).unwrap();
-        assert_eq!(encode::get_varint(&raw, &mut 1usize), Some(3));
-        assert!(raw.len() <= 32 * 1024);
+        let text = incidents[0]["blob"].as_str().unwrap();
+        let records = decode_blobs(&[text]).unwrap();
+        assert_eq!(records[0][0].as_array().unwrap().len(), 3);
+        assert!(text.len() <= 32 * 1024);
     }
 
     #[test]

@@ -61,7 +61,7 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
   Process usage travels in `resident_bytes` and `cpu_us`.
 - `frames`: `window_index`, `frames` (records in the blob), optional `presents` count, and `blob`. A window
   may have several `frames` logs. Names that exceed the window log's share continue in `frames` logs with
-  zero frames and an empty v2 blob. Window and spill logs can carry `names_cut`, a count of names shortened
+  zero frames and an empty v3 blob. Window and spill logs can carry `names_cut`, a count of names shortened
   to at most 256 bytes including the final ellipsis.
 - `incident` with `incident.kind: "perf"`: `incident.detector`, `incident.signature` (16 hex), `page` (name),
   `frame`, `window`, `t0_ns` (of the frame that fired), `top` (up to 10 `{site, why, phase, op, count, unchanged,
@@ -111,21 +111,32 @@ before dropping actions, errors or long tasks.
 
 ## Blobs
 
-A blob is zlib (HTTP `deflate`, RFC 9110 §8.4.1.2, what `miniz_oxide` writes), then base64, in one JSON string.
-The reader also accepts raw deflate, gzip and a list of strings joined in order.
+A frames, profile or incident blob is zlib level 6 (HTTP `deflate`, RFC 9110 §8.4.1.2), then base85
+in the RFC 1924 alphabet (Python `base64.b85encode(data, pad=False)`), in one JSON string.
+The session's `telemetry_version` is 3.
 
 **`profile` blob** (§6, `gui::profile::fold`): unsigned LEB128 varints `version, folded, stacks`, then per stack,
 in key order, `page, why, phase, site, op, count, unchanged, self_ns, max_ns`. A folded stack has site `<other>`,
 why Unknown and op Other. `folded` counts the stacks folded to fit the byte share plus the additions folded on
 arrival (the profile holds at most 5,131 stacks between clears).
 
-**`frames` blob v2** (§4): version byte 2, ULEB128 frame count, then each 384-byte `FrameRecord` and its
-attribution block. Next comes the present section's little-endian u16 OS window and ULEB128 present count.
-Each 64-byte `PresentRecord` is immediately followed by a ULEB128 member count and that many 12-byte
-members (little-endian u32 input sequence and u64 arrival in session-monotonic ns). The exact join key is
-`(session, OS window, input_seq)`. The member's latency is its present's `shown_ns` minus its own `arrival_ns`.
+### Frames blob v3
 
-`FrameRecord`, little-endian, 384 bytes (`record.rs`, `mod at`):
+The decompressed bytes start with version byte 3 and a ULEB128 frame count `n`. The frame and attribution
+header columns come first, followed by attribution entries and the present section. Columns are written
+in field order, with all values in a column written before the next column. Every delta chain starts
+at zero within this blob.
+
+For a field of width `w` bits, subtraction and addition wrap modulo `2**w`. Interpret the wrapped
+difference as a signed two's-complement integer `d` and write `2*d` if nonnegative or `-2*d-1` otherwise,
+as unsigned LEB128. The reader inverts zigzag, then adds with the same wrapping.
+
+The 109 `FrameRecord` columns below and the four block header columns that follow each contain `n`
+values. The base is the value in the previous frame. For `frame`, subtract 1 from the wrapped delta before
+zigzag. For `t0_ns`, subtract the previous wrapped delta from the current delta before zigzag. The first
+frame has previous value and previous delta zero.
+
+`FrameRecord` columns in offset order (rebuilt as 384 little-endian bytes, `record.rs`):
 
 | offset | fields |
 |---|---|
@@ -133,20 +144,48 @@ members (little-endian u32 input sequence and u64 arrival in session-monotonic n
 | 8 | `frame` u64, `commit` u64, `t0_ns` u64, `first_input_seq` u32, `inputs` u32 |
 | 40 | 10 × u32 ns: `input`, `timers_mail`, `effects`, `build`, `bindings`, `layout`, `shape`, `paint`, `commit`, `forgiven` |
 | 80 | `shown_ns` u32 (from `t0`), `gpu_ns` u32, `render_ns` u32, `input_to_shown_us` u32, `missed_vblanks` u16, `jank` u8 |
+| 99 | 5 × u8 reserved |
 | 104 | 38 × u32: writes, effects, setups, unmounts, remounts, bindings_ran, bindings_unchanged, layout_asks, layout_ran, layout_unchanged, placements, measures, visits_resolved, visits_walked, visits_placed, shaped, shaped_unchanged, glyphs, chunks, chunks_recorded, chunks_relaid, chunks_repainted, chunks_unchanged, chunks_moved, chunks_visited, encoded, uploaded_bytes, atlas_bytes, damage_px, damage_rects, layers, layers_kept, nodes, access_sent, allocations, allocated_bytes, duplicate_keys, late_writes |
-| 256 | `detectors` u32 |
+| 256 | `detectors` u32, reserved u32 |
 | 264 | 8 × (`name` u32, `writes` u16, pad u16) |
-| 328 | pad to 384 |
+| 328 | 14 × u32 pad |
 
-Attribution block: header `version` u8, `flags` u8 (bit 0: some entry holds folded ops; bit 1: the folded count
-was clipped), `entries` u16 (more than 256 is an error), `folded_ops` u32 (exactly the sum of the counts of the
-entries flagged folded, clipped at u32::MAX); then at most 256 entries of 28 bytes: `site` u32, `why` u32, `phase` u8, `op` u8, `flags` u16 (1 resident, 2 entering, 4
-saturated, 8 folded), `count` u32, `unchanged` u32, `self_ns` u32, `max_ns` u32.
+Block header columns, in order (8 little-endian bytes at offset 384): `version` u8, `flags` u8
+(bit 0: some entry holds folded ops, bit 1: the folded count was clipped), `entries` u16 (at most 256),
+`folded_ops` u32 (sum of the counts of the folded entries, clipped at u32::MAX).
 
-`PresentRecord`, 64 bytes: `version` u8 (2), `flags` u8, `inputs` u16 (clipped summary),
-`gpu_ns` u32, `commit` u64, `vblank_ns` u64, `target_ns` u64, `drawing_ns` u64, `submitted_ns` u64, `shown_ns`
-u64 (absolute session-monotonic time), `present_seq` u32, `input_to_shown_us` u32. Flags are 1 without UI,
-2 renewed, 4 saturated, 8 estimated shown-by, 16 GPU timed, 32 GPU timing lost and 64 gesture input-latency.
+Attribution entries are traversed in frame order, then in entry order within the frame. First write one
+flag byte per entry. A 1 means its key matches the entry at the same index of the immediately preceding
+frame. Otherwise write 0. Then write the key of each 0 entry as five ULEB128 values in order:
+`site` u32, `why` u32, `phase` u8, `op` u8, `flags` u16 (1 resident, 2 entering, 4 saturated, 8 folded).
+Finally write four u32 delta columns in order: `count`, `unchanged`, `self_ns`, `max_ns`. The base is the
+corresponding field of the matched entry if the flag was 1, or zero if the flag was 0. A missing slot
+in the preceding frame cannot be matched. A rebuilt entry has 28 little-endian bytes.
+
+The present section starts with the little-endian u16 OS window and a ULEB128 present count `m`. It has
+12 columns of `m` deltas based on the previous present. For `target_ns`, `drawing_ns`, `submitted_ns`
+and `shown_ns`, subtract the same present's `vblank_ns` before delta coding, even when `shown_ns` is zero.
+Add it back after decoding.
+
+| PresentRecord offset | Fields in column order |
+|---|---|
+| 0 | `version` u8 (2), `flags` u8, `inputs` u16 (clipped summary), `gpu_ns` u32 |
+| 8 | `commit`, `vblank_ns`, `target_ns`, `drawing_ns`, `submitted_ns`, `shown_ns` (u64 each) |
+| 56 | `present_seq` u32, `input_to_shown_us` u32 |
+
+Present flags are 1 without UI, 2 renewed, 4 saturated, 8 estimated shown-by, 16 GPU timed,
+32 GPU timing lost and 64 gesture input-latency.
+
+Write one ULEB128 member count per present, then the `input_seq` u32 delta column, then the
+`arrival_ns` u64 delta column. Members are flattened in present order, then member order within
+each present. In each column the first base is zero and each subsequent base is the preceding
+member's value, including across adjacent presents. The exact join key is
+`(session, OS window, input_seq)`. The member's latency is its present's `shown_ns` minus its own `arrival_ns`.
+
+Reject truncated blobs, counts that require more bytes than remain, ULEB128 values wider than
+their field (including varints over 10 bytes), impossible same-key references, flags other than
+0 and 1 in the same-key stream, and trailing bytes. Apply the record version, enum code and
+present membership checks to the rebuilt data.
 
 ## Enumerations (wire code = index)
 

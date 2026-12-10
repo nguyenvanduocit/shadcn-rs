@@ -74,7 +74,7 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   then the rest, earliest first within each; the rest are counted in `frames_unsent`. Per frame its 384-byte record (ids, page, causes, input sequence, the 10 UI phase times, shown, GPU and render time,
   input-to-shown, missed vblanks, jank, 38 work counts, detectors and the 8 most written signals' ids) and its
   attribution (up to 256 entries: component, cause, phase, op, counts and times). The worker waits up to 64 frames
-  or 1 s to join the UI measurements (D318 and D319). Each v2 blob scopes its present section to one OS window.
+  or 1 s to join the UI measurements (D318 and D319). Each v3 blob scopes its present section to one OS window.
   Each present includes its 64-byte header and the exact input sequence and arrival pairs (D316). Late presents
   can travel in a subsequent window's log.
 - `incident`: what the field recorder wrote (panic, abort, hang, fault, slow input, duplicate key): kind, signature,
@@ -89,7 +89,9 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   and render time reach 50 ms as long tasks, incidents as errors, and input (below). The view uses the page name
   and URL `app://<service>/<page>`. The RUM session ID equals the log session ID.
 
-Blobs (`profile`, `blob`) are zlib then base64, one string each. Nothing here holds typed text, window titles,
+Blobs (`profile`, `blob`) are zlib level 6 then unpadded RFC 1924 base85, one string each. Telemetry version 3
+encodes each frames blob as an independent chain of column deltas. The worker chooses frames in interest order
+and fits the exact JSON size with at most three encodes per frames log. Nothing here holds typed text, window titles,
 clipboard text or panic messages; component, signal and page names are static names from the code. Input, typed text
 included, goes out with RUM unless the app switches it off (below). The screen is never sent. Datadog sees the
 sender's IP address, as any server does.

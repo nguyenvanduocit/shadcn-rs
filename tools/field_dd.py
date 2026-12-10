@@ -440,6 +440,34 @@ def _wait_for(client: Client, query: str, sent: dict[str, float], timeout: float
 
 SPIKE_LENGTHS = (1024, 4096, 16384, 32768, 49152, 65536, 131072, 262144, 524288, 1_000_000)
 ENCODINGS = ("deflate", "deflate-raw", "gzip")
+BASE85_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
+
+
+def spike_base85(client: Client, timeout: float) -> dict:
+    """Send and read back one synthetic D328 probe."""
+    run = uuid.uuid4().hex
+    service, label = "field-obs-check", "base85"
+    size = 1_000_000
+    value = (BASE85_ALPHABET * (size // len(BASE85_ALPHABET) + 1))[:size]
+    expected = hashlib.sha256(value.encode("ascii")).hexdigest()
+    log = _probe(run, label, service=service, blob=value, blob_sha=expected)
+    status, _ = _intake_post([log], "deflate")
+    report = {"run": run, "intake_status": status, "sent_chars": size, "sent_sha256": expected,
+              "stored_chars": None, "stored_sha256": None, "round_trip": False}
+    if status // 100 != 2:
+        return report
+    found, _ = _wait_for(client, f"service:{service} @spike_run:{run} @spike:{label}",
+                         {label: time.time()}, timeout)
+    for event in found:
+        custom = (event.get("attributes") or {}).get("attributes") or {}
+        if custom.get("spike_run") != run or custom.get("spike") != label:
+            continue
+        stored = custom.get("blob")
+        if isinstance(stored, str):
+            actual = hashlib.sha256(stored.encode()).hexdigest()
+            report.update(stored_chars=len(stored), stored_sha256=actual, round_trip=actual == expected)
+        break
+    return report
 
 
 def spike(client: Client, lengths: tuple[int, ...] = SPIKE_LENGTHS, message: int = 65536,
@@ -722,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
         if kind == "rum":
             p.add_argument("--application", default=None, help=f"must equal {RUM_APPLICATION_KEY}; no other application is read")
     s = sub.add_parser("spike", help="FIELD-SPIKE: send test logs through the browser intake and pull them back")
+    s.add_argument("--base85", action="store_true", help="run only the synthetic D328 base85 round trip")
     s.add_argument("--lengths", default=",".join(map(str, SPIKE_LENGTHS)), help="attribute lengths to probe, comma list")
     s.add_argument("--message", type=int, default=65536, help="length of the message probe; 0 skips it")
     s.add_argument("--encodings", default=",".join(ENCODINGS), help="request encodings to probe; empty skips them")
@@ -741,6 +770,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("rate limits:", json.dumps(client.rates.seen))
             return 0
         if args.command == "spike":
+            if args.base85:
+                report = spike_base85(client, args.timeout)
+                print(json.dumps(report, indent=1))
+                return 0 if report["round_trip"] else 1
             lengths = tuple(int(n) for n in args.lengths.split(",") if n.strip())
             encodings = tuple(e for e in args.encodings.split(",") if e.strip())
             if any(e not in ENCODINGS for e in encodings):

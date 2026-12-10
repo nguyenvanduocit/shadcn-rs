@@ -8,6 +8,7 @@ payload formats are in tools/fixtures/field/README.md.
 """
 
 import argparse
+import base64
 import contextlib
 import csv
 from collections import Counter, defaultdict
@@ -18,12 +19,14 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import random
 import re
 import shlex
 import shutil
 import struct
 import subprocess
 import sys
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import field_profile as fp  # noqa: E402
@@ -603,6 +606,111 @@ def leb128(values):
     return bytes(out)
 
 
+def delta_test_blob(entry_counts, flags, keys=(), values=()):
+    """Small v3 wire specimen with zero-filled frame columns and no presents."""
+    n = len(entry_counts)
+    counts = [count - last for count, last in zip(entry_counts, (0, *entry_counts))]
+    columns = (b"\x02" + bytes(n - 1) + bytes(4 * n) + b"\x01" * n + bytes(103 * n)
+               + b"\x02" + bytes(n - 1) + bytes(n)
+               + leb128(2 * d if d >= 0 else -2 * d - 1 for d in counts) + bytes(n))
+    return b"\x03" + leb128([n]) + columns + bytes(flags) + leb128(keys) + leb128(values) + bytes(3)
+
+
+def frame_delta_checks(check):
+    """Seeded byte referee and independent v3 wire specimens."""
+    rng = random.Random(329)
+    mask = (1 << 64) - 1
+    inputs = []
+    presents = []
+    t0 = mask - 17
+    for n in range(257):
+        t0 = (t0 + (9 if n == 0 else 30 if n == 1 else rng.randrange(1, 40))) & mask
+        r = bytearray(rng.randbytes(384))
+        r[0], r[98] = 1, rng.randrange(6)
+        struct.pack_into("<Q", r, 8, (mask + n) & mask)
+        struct.pack_into("<Q", r, 24, t0)
+        r += struct.pack("<BBHI", 1, rng.getrandbits(8), n, rng.getrandbits(32))
+        for i in range(n):
+            # Stable slots exercise matched deltas, with occasional key changes.
+            site = i if rng.randrange(4) else rng.getrandbits(32)
+            r += struct.pack("<IIBBHIIII", site, 0, 3, 13, 0, *(rng.getrandbits(32) for _ in range(4)))
+        inputs.append(bytes(r))
+        zero_shown = n % 3 == 0
+        header = struct.pack("<BBHIQQQQQQII", 2, rng.getrandbits(8), n, rng.getrandbits(32),
+                             rng.getrandbits(64), t0, (t0 + 9) & mask, (t0 - 7) & mask,
+                             rng.getrandbits(64), 0 if zero_shown else (t0 or 1), n + 1, rng.getrandbits(32))
+        members = () if zero_shown else ((2**32 - 1, t0), (1, (t0 - 3) & mask))
+        presents.append((header, members))
+    try:
+        for start in range(0, len(inputs), 47):
+            records, shown = inputs[start:start + 47], presents[start:start + 47]
+            raw = fp.encode_frame_bytes(records, shown, 7)
+            assert fp.decode_frame_bytes(raw) == (records, shown, 7), f"first entry count {start}"
+            parsed_frames, parsed_presents, _ = fp.decode_frames(raw)
+            assert [p["shown_ns"] for p in parsed_presents] == [
+                struct.unpack_from("<Q", header, 48)[0] for header, _ in shown]
+            assert [len(r["entries"]) for r in parsed_frames] == list(range(start, start + len(records)))
+    except (AttributeError, AssertionError, fp.FormatError) as error:
+        check("v3 seeded byte round trip", False, error)
+    else:
+        check("v3 seeded byte round trip", True)
+
+    # Slot 0 changes site, then repeats the new key. Its count goes 5, 2, 3.
+    changed = delta_test_blob([1, 1, 1], [0, 0, 1], [7, 0, 3, 13, 0, 9, 0, 3, 13, 0],
+                              [10, 4, 2] + [0] * 9)
+    # Slot 0 disappears, then returns with the same key but a fresh value base.
+    reset = delta_test_blob([1, 0, 1], [0, 0], [7, 0, 3, 13, 0] * 2, [10, 4] + [0] * 6)
+    for name, wire, expected in (
+            ("v3 class 41 clears reused positions", reset, [[(7, 5)], [], [(7, 2)]]),
+            ("v3 class 9 changes key at the same position", changed, [[(7, 5)], [(9, 2)], [(9, 3)]])):
+        try:
+            rows, _, window = fp.decode_frames(wire)
+            actual = [[(e["site"], e["count"]) for e in row["entries"]] for row in rows]
+            check(name, actual == expected and fp.encode_frames(rows, window=window) == wire, actual)
+        except fp.FormatError as error:
+            check(name, False, error)
+
+    def rejection(raw, reason):
+        try:
+            fp.decode_frames(raw)
+        except fp.FormatError as error:
+            return reason in str(error)
+        return False
+
+    check("v3 rejects a truncated blob", rejection(changed[:-1] + b"\x80", "truncated"))
+    check("v3 rejects counts beyond bytes left", all(rejection(raw, "count exceeds bytes left") for raw in (
+        b"\x03\x02" + bytes(113 + 3), b"\x03\x00\x00\x00\x02" + bytes(13),
+        delta_test_blob([2], [], [], []), b"\x03\x00\x00\x00\x01" + bytes(12) + b"\x02" + bytes(2))))
+    check("v3 rejects varints over ten bytes", rejection(b"\x03" + b"\x80" * 10 + b"\x00", "varint exceeds u64"))
+    check("v3 rejects trailing bytes", rejection(changed + b"\x00", "trailing bytes"))
+    check("v3 rejects a same-key flag without a preceding slot",
+          rejection(delta_test_blob([1, 0, 1], [0, 1], [7, 0, 3, 13, 0], [0] * 8), "same-key"))
+    check("v3 rejects an undefined same-key flag",
+          rejection(delta_test_blob([1], [2], [], [0] * 4), "same-key"))
+
+    r = dict(frame=0, t0_ns=0, ui={}, counts={})
+    # Independent one-frame wire vector with a frame delta of zero, stored as -1.
+    expected_wire = delta_test_blob([0], [])
+    expected = base64.b85encode(zlib.compress(expected_wire, 6), pad=False).decode("ascii")
+    first = fp.blob_out(fp.encode_frames([r]))
+    fp.encode_frames([dict(r, frame=82, t0_ns=15)])
+    second = fp.blob_out(fp.encode_frames([dict(reversed(list(r.items())))]))
+    check("v3 class 42 gives the same frames the same blob text", first == second == expected, (first, second, expected))
+
+
+def single_present_blob(values, members, window=7):
+    """Independent wire specimen for exactly one present and no frames."""
+    present = list(values)
+    for i in range(6, 10):
+        present[i] -= present[5]
+    deltas = []
+    for column in zip(*members):
+        deltas.extend(value - last for value, last in zip(column, (0, *column)))
+    zigzag = lambda value: 2 * value if value >= 0 else -2 * value - 1
+    return (b"\x03\x00" + struct.pack("<H", window) + b"\x01" + leb128(map(zigzag, present))
+            + leb128([len(members)]) + leb128(map(zigzag, deltas)))
+
+
 def review_r2(check, store, seed, a, b, samples, decoded):
     """Cases from FIELD-TOOL review r1, each failing without its fix."""
     single = fp.Store.load([fp.FIXTURES / "a-logs.json"]).find(a.id)
@@ -651,9 +759,9 @@ def review_r2(check, store, seed, a, b, samples, decoded):
                                  (24, 8, 20), (32, 8, 30), (40, 8, 40), (48, 8, 50000), (56, 4, 4242), (60, 4, 49)):
         present[offset:offset + width] = value.to_bytes(width, "little")
     members = tuple((2 * i + 1, 1000 + i) for i in range(128))
-    present_section = b"\x07\x00\x01" + bytes(present) + b"\x80\x01" + b"".join(
-        struct.pack("<IQ", *member) for member in members)
-    _, presents, window = fp.decode_frames(b"\x02\x00" + present_section)
+    present_values = struct.unpack("<BBHIQQQQQQII", present)
+    present_wire = single_present_blob(present_values, members)
+    _, presents, window = fp.decode_frames(present_wire)
     check("hand-packed PresentRecord decodes field by field", presents and {k: presents[0][k] for k in (
         "flags", "inputs", "gpu_ns", "commit", "vblank_ns", "target_ns", "drawing_ns", "submitted_ns", "shown_ns",
         "present_seq", "input_to_shown_us", "members", "window")} ==
@@ -681,22 +789,27 @@ def review_r2(check, store, seed, a, b, samples, decoded):
           all(d[1].get("max") == s[1]["max"] for d, s in zip(decoded["samples"], samples)), decoded["types"])
 
     bad = []
-    no_presents = b"\x07\x00\x00"
-    for label, raw in (
-            ("FrameRecord", b"\x02\x01\x02" + bytes(rec[1:]) + struct.pack("<BBHI", 1, 0, 0, 0) + no_presents),
-            ("PresentRecord", b"\x02\x00\x07\x00\x01\x01" + present_section[4:]),
-            ("attribution block", b"\x02\x01" + bytes(rec) + struct.pack("<BBHI", 2, 0, 0, 0) + no_presents),
-            ("attribution code", b"\x02\x01" + bytes(rec) + struct.pack("<BBHI", 1, 0, 1, 0) +
-             entry_bytes(10, why, 3, 99, 0, 1, 0, 0, 0) + no_presents),
-            ("frames blob", b"\x01\x00\x00"),
-            ("present window", b"\x02\x00\x07"),
-            ("present member count overflow", b"\x02\x00\x07\x00\x01" + bytes(present) + b"\x80" * 9 + b"\x02"),
-            ("present membership", b"\x02\x00" + present_section[:-1])):
+    empty_block = struct.pack("<BBHI", 1, 0, 0, 0)
+    invalid_op = struct.pack("<BBHI", 1, 0, 1, 0) + entry_bytes(10, why, 3, 99, 0, 1, 0, 0, 0)
+    present_no_members = single_present_blob(present_values, ())
+    for label, raw, reason in (
+            ("FrameRecord", fp.encode_frame_bytes([b"\x02" + bytes(rec[1:]) + empty_block]), "frame record version"),
+            ("PresentRecord", single_present_blob((1, *present_values[1:]), ()), "present record version"),
+            ("attribution block", fp.encode_frame_bytes([rec + b"\x02" + bytes(7)]), "attribution block version"),
+            ("attribution code", fp.encode_frame_bytes([rec + invalid_op]), "undefined code"),
+            ("frames blob v2", b"\x02\x00\x00\x00\x00", "frames blob version"),
+            ("present window", b"\x03\x00\x07", "count exceeds bytes left"),
+            ("present member count overflow", present_no_members[:-1] + b"\x80" * 9 + b"\x02", "varint exceeds u64"),
+            ("present membership", single_present_blob((*present_values[:9], 0, *present_values[10:]), members),
+             "present membership requires"),
+            ("zero present sequence", single_present_blob((*present_values[:10], 0, 49), ()), "zero present sequence"),
+            ("truncated present membership", present_wire[:-1], "truncated")):
         try:
             fp.decode_frames(raw)
             bad.append(label)
-        except fp.FormatError:
-            pass
+        except fp.FormatError as error:
+            if reason not in str(error):
+                bad.append((label, str(error)))
     try:
         fp.decode_profile(leb128([2, 0, 0]))
         bad.append("profile")
@@ -830,8 +943,7 @@ def present_referee(run_command, data, session, expected):
 
 def present_rejections(check):
     def capture(window, present, seq, arrival):
-        header = struct.pack("<BBHIQQQQQQII", 2, 0, 1, 1, 9, 10, 20, 30, 40, 50, present, 0)
-        return b"\x02\x00" + struct.pack("<HB", window, 1) + header + b"\x01" + struct.pack("<IQ", seq, arrival)
+        return single_present_blob((2, 0, 1, 1, 9, 10, 20, 30, 40, 50, present, 0), ((seq, arrival),), window)
 
     store = fp.Store()
     for i, raw in enumerate((capture(7, 3, 5, 12), capture(7, 3, 5, 12), capture(8, 3, 5, 13),
@@ -855,8 +967,8 @@ def present_rejections(check):
 
 def round2_repros(check):
     def present(seq, commit, flags, shown, gpu):
-        return (struct.pack("<BBHIQQQQQQII", 2, flags, 1 if shown else 0, gpu, commit, 1, 2, 3, 4, shown, seq, 0)
-                + (b"\x01" + struct.pack("<IQ", seq, 1) if shown else b"\x00"))
+        header = struct.pack("<BBHIQQQQQQII", 2, flags, int(bool(shown)), gpu, commit, 1, 2, 3, 4, shown, seq, 0)
+        return header, ((seq, 1),) if shown else ()
 
     for label, shown, duration, keyed in (("tie", 500, 499, None), ("clipped", 5_000_000_001, 0xFFFFFFFF, None),
                                          ("keyed", 5_000_000_001, 0xFFFFFFFF, 4)):
@@ -865,9 +977,9 @@ def round2_repros(check):
         struct.pack_into("<BBHHHQQQII", record, 0, 1, 1, 7, 0, 0, 10, 4, 1, 1, 1)
         struct.pack_into("<I", record, 80, duration)
         # Captures can arrive out of order. The failed present cannot show the frame.
-        raw = (b"\x02\x01" + record + b"\x01" + bytes(7) + b"\x07\x00\x04"
-               + present(4, 6, 16, shown, 12_000_000) + present(2, 4, 16, 0, 0)
-               + present(3, 5, 32, shown, 0) + present(1, 3, 16, shown, 0))
+        raw = fp.encode_frame_bytes([record + b"\x01" + bytes(7)], [
+            present(4, 6, 16, shown, 12_000_000), present(2, 4, 16, 0, 0),
+            present(3, 5, 32, shown, 0), present(1, 3, 16, shown, 0)], 7)
         store.add(dict(kind="frames", session_id="s", window_index=0, blob=fp.blob_out(raw)))
         for seq in (3, 1, 4):
             store.add(dict(type="action", session={"id": "s"}, action={"id": str(seq), "type": "click"},
@@ -929,6 +1041,7 @@ def selftest_obs():
     def check(name, ok, detail=""):
         checks.append((name, bool(ok), detail))
 
+    frame_delta_checks(check)
     files = fixture_maker().build()
     stale = [name for name, text in files.items()
              if not (fp.FIXTURES / name).exists() or (fp.FIXTURES / name).read_text() != text]
@@ -954,8 +1067,14 @@ def selftest_obs():
                 raw = fp.blob_in(fp.dig(log, key))
                 ok &= encode(decode(raw)) == raw
     check("frames and profile blobs re-encode byte for byte", ok)
-    check("raw deflate blobs also decode", fp.blob_in(
-        __import__("base64").b64encode(fp.zlib.compress(b"\x01\x00", 9)[2:-4]).decode()) == b"\x01\x00")
+    for name, wire in (("truncated", zlib.compress(b"\x01\x00")[:-1]),
+                       ("trailing", zlib.compress(b"\x01\x00") + b"\x00")):
+        try:
+            fp.blob_in(base64.b85encode(wire, pad=False).decode("ascii"))
+            rejected = False
+        except fp.FormatError as error:
+            rejected = name in str(error)
+        check(f"blob rejects {name} zlib bytes", rejected)
 
     text, _ = run(["sessions", *data])
     check("sessions lists both", a.id[:8] in text and b.id[:8] in text and "perf:scroll-row-work" in text, text)
