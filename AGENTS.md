@@ -68,9 +68,12 @@ Process
   written to the same design, but it is assumed to work: no cross-target checks, no live checks on other OSes,
   and no fixes for them until an issue is reported from that OS (D302). [review checklist]
 - Test only what you just wrote (D106, D238). Never run a full suite on your own initiative; full suites run only
-  at RELEASE, launched by the owner. Before a commit, run `tools/check.sh`. Local runs decide; CI does not (D102). [`tools/check.sh`]
+  at RELEASE, launched by the owner. The merger runs `tools/check.sh` before each commit. Local runs decide; CI does not (D102). [`tools/check.sh`]
 - One checkout on `master`. Edit with Edit/Write only. No stash, restore, reset, clean, branch, worktree, hand-set
-  target dir or `/tmp`. Commit per task once its review passes. [guard hook; review skill]
+  target dir or `/tmp`. Only the merger agent writes git history (D336): once a task's review passes and its own
+  tests are green, ask it with `python3 .claude/guard/guard.py merge <TASK> --msg "<message>" <paths>` and keep
+  those paths still until it answers with the sha or the failure. Never `git add`, `commit`, `push` yourself
+  (Codex agents too). [guard hook; review skill]
 - Build with plain `cargo`: the pinned `shadcn-forge` toolchain's cargo (`tools/bin/cargo`) runs Forge and gives
   each agent its own target dir (D236, D237). New machine: `tools/setup-toolchain.sh`. [`rust-toolchain.toml`]
 

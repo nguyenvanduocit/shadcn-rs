@@ -39,8 +39,8 @@ remind() {
  * Tests: run only the tests you just wrote or changed, filtered by name, plus your repro and your scenarios
    (also GUI_COLD_CHECK=1). Never cargo test --workspace, an unfiltered cargo test -p <crate>, stress,
    all-page bench or full verdict: those run only at RELEASE.
- * Commit: stage only your own paths (git add <paths>, never -A or .), then commit. A FAIL in a file you did
-   not touch belongs to another task: note it with guard.py issue, do not fix it and do not wait on it.
+ * Commit (D336): only the merger agent commits. Others request `guard.py merge <TASK> --msg MSG <paths>`.
+   A FAIL in a file the request did not touch belongs to another task: tell its owner, do not fix it.
 -------------------------------------------------------------------------------------------------------------
 EOF
 }
