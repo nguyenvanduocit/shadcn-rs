@@ -1,7 +1,11 @@
 //! A dynamic AABB tree (Box2D's `b2DynamicTree`, `f64` boxes): leaves hold
 //! fattened boxes so a small move updates nothing, inserts descend by the
-//! area they would add, and AVL rotations keep it balanced. Culling, hit
-//! testing and marquee query it in `O(log n + k)` (ADR-0017).
+//! area they would add, and AVL rotations keep it balanced. Culling and
+//! marquee query it in `O(log n + k)` (ADR-0017). A hit asks for the
+//! topmost item instead: with each node's greatest rank
+//! (`AabbTree::tops`, the max-key pruning of GPUI's `BoundsTree` and of
+//! our UI hit index) it opens nodes best first and stops at the first item
+//! taken, about one path of the tree however many are stacked there.
 
 /// A box: `[x0, y0, x1, y1]`.
 pub type Aabb = [f64; 4];
@@ -177,6 +181,93 @@ impl AabbTree {
             }
         }
         n
+    }
+
+    /// Each node's key, the greatest of its items' under it: `key(item)`,
+    /// an item's rank plus one, 0 for one a search passes over (removed,
+    /// or kept apart): what [`Self::descending`] orders and prunes by. Made
+    /// in one pass, `O(nodes)`, when the tree or the ranks change; an item
+    /// dropped meanwhile is [`Self::kill`]ed, `O(log n)`.
+    #[must_use]
+    pub(crate) fn tops(&self, key: &dyn Fn(u32) -> u32) -> Tops {
+        let mut tops = Tops::sized(self.nodes.len());
+        // Post-order: a node is done once both its children are.
+        let mut stack = vec![(self.root, false)];
+        while let Some((i, children_done)) = stack.pop() {
+            let Some(n) = self.node(i) else { continue };
+            let top = if n.leaf() {
+                key(n.item)
+            } else if children_done {
+                tops.get(n.left).unwrap_or(0).max(tops.get(n.right).unwrap_or(0))
+            } else {
+                stack.extend([(i, true), (n.left, false), (n.right, false)]);
+                continue;
+            };
+            tops.set(i, top);
+        }
+        tops
+    }
+
+    /// Leaf `leaf`, when it holds `item`, keys nothing now: it and the
+    /// nodes above it whose greatest it was are keyed again, up its path
+    /// (`O(log n)`, a page of `tops` copied where a snapshot shares it).
+    pub(crate) fn kill(&self, tops: &mut Tops, leaf: u32, item: u32) {
+        let Some(n) = self.node(leaf) else { return };
+        if !n.leaf() || n.item != item || tops.get(leaf).is_none_or(|t| t == 0) {
+            return;
+        }
+        tops.set(leaf, 0);
+        let mut i = n.parent;
+        while let Some(p) = self.node(i) {
+            let top = tops.get(p.left).unwrap_or(0).max(tops.get(p.right).unwrap_or(0));
+            if tops.get(i) == Some(top) {
+                break;
+            }
+            tops.set(i, top);
+            i = p.parent;
+        }
+    }
+
+    /// The items whose fattened boxes meet `area`, greatest rank first,
+    /// each with its rank, found lazily best first: a node is opened only
+    /// when its key (`tops`, from [`Self::tops`]) is the greatest left, so
+    /// a search that stops at the first item it takes opens about one path
+    /// of the tree. A node keyed 0 holds nothing to find and is never
+    /// opened; one `tops` does not cover counts as the greatest (opened,
+    /// never skipped).
+    #[must_use]
+    pub(crate) fn descending<'a>(&'a self, tops: &'a Tops, area: Aabb) -> Descending<'a> {
+        let mut out = Descending {
+            tree: self,
+            tops,
+            area,
+            queue: std::collections::BinaryHeap::new(),
+        };
+        out.push(self.root);
+        out
+    }
+
+    /// Whether `tops` holds for a search: each node keyed exactly the
+    /// greatest `key` of the items under it. A referee for [`Self::tops`]
+    /// and [`Self::kill`], by a recursive walk of its own.
+    #[cfg(test)]
+    pub(crate) fn tops_hold(&self, tops: &Tops, key: &dyn Fn(u32) -> u32) -> Result<(), String> {
+        fn greatest(t: &AabbTree, i: u32, tops: &Tops, key: &dyn Fn(u32) -> u32) -> Result<u32, String> {
+            let n = t.get(i);
+            let under = if n.leaf() {
+                key(n.item)
+            } else {
+                greatest(t, n.left, tops, key)?.max(greatest(t, n.right, tops, key)?)
+            };
+            match tops.get(i) {
+                Some(got) if got == under => Ok(under),
+                got => Err(format!("node {i}: keyed {got:?}, greatest key under it {under}")),
+            }
+        }
+        if self.root == NULL {
+            return Ok(());
+        }
+        greatest(self, self.root, tops, key).map(|_| ())
     }
 
     /// The height of the tree (a leaf alone: 0).
@@ -364,6 +455,89 @@ impl AabbTree {
             n.height = 1_i32.saturating_add(a_h.max(nk.height));
         }
         up
+    }
+}
+
+/// Nodes keyed per page of [`Tops`].
+const TOPS_PAGE: usize = 1024;
+
+/// A key per node of a tree ([`AabbTree::tops`]): the greatest rank plus
+/// one of the items under it, 0 when none is to be found. In pages shared
+/// between snapshots until one is written, so a [`AabbTree::kill`] copies
+/// at most a page per node on its path, never the whole.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tops {
+    pages: Vec<std::sync::Arc<Vec<u32>>>,
+}
+
+impl Tops {
+    /// Keys for `nodes` nodes, all 0.
+    fn sized(nodes: usize) -> Self {
+        let pages = nodes.div_ceil(TOPS_PAGE);
+        Self {
+            pages: (0..pages).map(|_| std::sync::Arc::new(vec![0; TOPS_PAGE])).collect(),
+        }
+    }
+
+    /// Node `i`'s key; `None` past the nodes it holds.
+    #[must_use]
+    pub(crate) fn get(&self, i: u32) -> Option<u32> {
+        let i = usize::try_from(i).ok()?;
+        self.pages.get(i / TOPS_PAGE)?.get(i % TOPS_PAGE).copied()
+    }
+
+    fn set(&mut self, i: u32, key: u32) {
+        let Ok(i) = usize::try_from(i) else { return };
+        if let Some(page) = self.pages.get_mut(i / TOPS_PAGE)
+            && let Some(slot) = std::sync::Arc::make_mut(page).get_mut(i % TOPS_PAGE)
+        {
+            *slot = key;
+        }
+    }
+}
+
+/// A tree's items meeting an area, greatest rank first
+/// ([`AabbTree::descending`]): `(item, rank)`.
+#[derive(Debug)]
+pub(crate) struct Descending<'a> {
+    tree: &'a AabbTree,
+    tops: &'a Tops,
+    area: Aabb,
+    /// Nodes meeting the area not yet opened, by their key.
+    queue: std::collections::BinaryHeap<(u32, u32)>,
+}
+
+impl Descending<'_> {
+    /// Queue node `i` when its box meets the area and something under it
+    /// is keyed.
+    fn push(&mut self, i: u32) {
+        let Some(n) = self.tree.node(i) else { return };
+        super::candidate();
+        let top = self.tops.get(i).unwrap_or(u32::MAX);
+        if top > 0 && overlaps(&n.aabb, &self.area) {
+            self.queue.push((top, i));
+        }
+    }
+
+    /// The next item whose rank is above `floor` (any, when `None`),
+    /// opening no node whose greatest rank is not above it: `None` once
+    /// every item left is at or below it, which stay for a later call.
+    pub(crate) fn next_over(&mut self, floor: Option<u32>) -> Option<(u32, u32)> {
+        let floor = floor.map(|r| r.saturating_add(1));
+        while let Some(&(top, i)) = self.queue.peek() {
+            if Some(top) <= floor {
+                return None;
+            }
+            self.queue.pop();
+            let Some(n) = self.tree.node(i) else { continue };
+            if n.leaf() {
+                return Some((n.item, top.saturating_sub(1)));
+            }
+            let (l, r) = (n.left, n.right);
+            self.push(l);
+            self.push(r);
+        }
+        None
     }
 }
 

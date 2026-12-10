@@ -1,0 +1,868 @@
+//! HIT-INDEX-GEN (D334; docs/research-2026-12-10-gpui-bounds-tree.md, T1
+//! and finding 2): a seeded generator of raw hit tables and a referee for
+//! [`super::HitIndex`].
+//!
+//! GPUI's `BoundsTree` got a brute-force oracle first (zed#67443), and it
+//! found two float bugs (NaN comparisons, sub-pixel overlaps past 24 bits)
+//! before any optimisation. The same rule here: the index may only pass over
+//! boxes that cannot take the point, so for every point it finds exactly
+//! what a walk of the table, topmost first, finds by `takes`, the one hit
+//! rule. The referee is that walk: no tree, no pruning, no space placement.
+//! Beside it, the trees' own invariants: each node's `top` is the greatest
+//! entry under it, each node's bounds cover its children and its entries,
+//! the spans of a level cover the level below once, and each box is in the
+//! tree of its space or in its loose list, never both.
+//!
+//! Tables are raw (not laid out): rectangles with negative, zero, NaN,
+//! infinite, `-0` and 1e7-scale coordinates; transforms with scale 0, flips,
+//! turns and nested chains; clip chains; slop; every shape. Points fall in
+//! and about the window, exactly on edges mapped out through the box's
+//! transform, one ulp either side, and at edge values. A second frame moves
+//! the spaces (the compositor's scroll: the same table, placed anew).
+
+use super::{HitIndex, HitView, RNode, Rtree};
+use crate::compositor::{Hit, Presented};
+use crate::geometry::Bounds;
+use crate::random::Rng;
+use crate::scene::{Clip, ClipNode, GroupTransform, TransformNode};
+use crate::shape::Shape;
+use crate::style::{Corners, Edges};
+use std::sync::Arc;
+
+/// Seeds the acceptance asks for (zed's `test_random_iterations` runs
+/// 1..=1000 as well).
+const SEEDS: u64 = 1_000;
+/// Points per seed in the frame first placed.
+const POINTS: usize = 500;
+/// Points per seed in the frame after the spaces moved.
+const MOVED: usize = 100;
+
+/// A frame of one box, as the compositor presents it: what a raw table is
+/// put in (its target, its frame numbers and the fields hit testing does
+/// not read).
+fn base() -> Presented {
+    use crate::element::{IntoElement, div};
+    use crate::styled::Styled;
+    let mut s = crate::app::Scenario::measuring(
+        || div().width(40.0).height(40.0).on_click(|_| {}).into_element(),
+        64,
+        64,
+        1.0,
+    )
+    .expect("a scenario");
+    s.frame("one box").expect("a frame");
+    (*s.presented()).clone()
+}
+
+fn f(n: u64) -> f32 {
+    crate::convert::u32_to_f32(u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// A value of 1e7 scale, either sign: where an f32 holds whole pixels only.
+fn big(rng: &mut Rng) -> f32 {
+    let v = 1.0e7 + f(rng.below(64)) + rng.unit();
+    if rng.chance(0.5) { v } else { -v }
+}
+
+/// A coordinate: mostly in and about a 400 px window, else an edge value.
+fn coord(rng: &mut Rng) -> f32 {
+    match rng.below(100) {
+        0..=54 => rng.unit() * 500.0 - 50.0,
+        // The half-pixel grid: edges that coincide.
+        55..=64 => f(rng.below(900)) * 0.5 - 25.0,
+        65..=68 => 0.0,
+        69..=72 => -0.0,
+        73..=78 => big(rng),
+        79..=81 => -(rng.unit() * 1.0e4),
+        // Sub-pixel overlaps of a grid edge.
+        82..=86 => f(rng.below(40)) * 10.0 + [3.0e-5, -3.0e-5, 1.0e-6, -1.0e-6][rng.index(4)],
+        87..=89 => f32::NAN,
+        90..=91 => f32::INFINITY,
+        92..=93 => f32::NEG_INFINITY,
+        _ => rng.unit() * 100.0,
+    }
+}
+
+/// A width or height: mostly a control's, else zero, negative, sub-pixel,
+/// huge or not finite.
+fn size(rng: &mut Rng) -> f32 {
+    match rng.below(100) {
+        0..=69 => rng.unit() * 160.0,
+        70..=77 => 0.0,
+        78..=83 => -(rng.unit() * 40.0),
+        84..=86 => f32::NAN,
+        87..=88 => f32::INFINITY,
+        89..=93 => [3.0e-5, 0.5, 1.0][rng.index(3)],
+        _ => rng.unit() * 1.0e4,
+    }
+}
+
+fn rect(rng: &mut Rng) -> Bounds {
+    Bounds {
+        x: coord(rng),
+        y: coord(rng),
+        width: size(rng),
+        height: size(rng),
+    }
+}
+
+fn corners(rng: &mut Rng) -> Corners {
+    let mut r = || match rng.below(6) {
+        0 | 1 => 0.0,
+        2 => Corners::FULL,
+        _ => rng.unit() * 30.0,
+    };
+    Corners {
+        top_left: r(),
+        top_right: r(),
+        bottom_right: r(),
+        bottom_left: r(),
+    }
+}
+
+fn shape(rng: &mut Rng) -> Shape {
+    match rng.below(10) {
+        0..=4 => Shape::Rect,
+        5 | 6 => Shape::Rounded(corners(rng)),
+        7 => Shape::Stadium,
+        _ => Shape::Superellipse {
+            radii: corners(rng),
+            k: [2.0, 0.5, 4.0][rng.index(3)],
+        },
+    }
+}
+
+fn slop(rng: &mut Rng) -> Edges<f32> {
+    match rng.below(20) {
+        0..=13 => Edges::all(0.0),
+        14..=17 => {
+            let mut e = || rng.unit() * 12.0 - 2.0;
+            Edges {
+                top: e(),
+                right: e(),
+                bottom: e(),
+                left: e(),
+            }
+        }
+        18 => Edges::all(8.0),
+        _ => Edges {
+            left: f32::NAN,
+            ..Edges::all(4.0)
+        },
+    }
+}
+
+/// A transform's offset (resolved: the space's own, to the window).
+fn offset(rng: &mut Rng) -> (f32, f32) {
+    match rng.below(100) {
+        0..=39 => (0.0, 0.0),
+        40..=84 => (rng.unit() * 300.0 - 100.0, rng.unit() * 300.0 - 100.0),
+        85..=91 => (big(rng), rng.unit() * 300.0 - 100.0),
+        92..=95 => (coord(rng), coord(rng)),
+        96 => (f32::MAX, 0.0),
+        97 => (rng.unit() * 0.75, big(rng)),
+        _ => ([f32::NAN, f32::INFINITY][rng.index(2)], 0.0),
+    }
+}
+
+/// A scale and turn: none, scale 0 (on one axis or both), flips, tiny and
+/// huge, a NaN scale, and turns square and not.
+fn matrix(rng: &mut Rng) -> Option<GroupTransform> {
+    if rng.chance(0.4) {
+        return None;
+    }
+    let scale = match rng.below(12) {
+        0 => (0.0, 0.0),
+        1 => (0.0, 1.0),
+        2 => (-1.0, 1.0),
+        3 => (1.0, -1.0),
+        4 => (-1.0, -1.0),
+        5 => (1.0e-3, 1.0e-3),
+        6 => (1.0e3, 1.0e3),
+        7 => (f32::NAN, 1.0),
+        8 => {
+            let s = 0.25 + rng.unit() * 2.0;
+            (s, s)
+        }
+        9 => (0.5, 2.0),
+        10 => (1.0, 1.0),
+        _ => (rng.unit() * 3.0, rng.unit() * 3.0),
+    };
+    let rotate = match rng.below(6) {
+        0 => 0.0,
+        1 => 90.0,
+        2 => 180.0,
+        3 => 45.0,
+        4 => -15.0,
+        _ => rng.unit() * 360.0,
+    };
+    Some(GroupTransform {
+        origin: (rng.unit() * 200.0, rng.unit() * 200.0),
+        scale,
+        rotate,
+    })
+}
+
+fn id(i: usize) -> u32 {
+    u32::try_from(i).unwrap_or(u32::MAX)
+}
+
+/// One raw hit table and the property trees it is hit through.
+fn case(rng: &mut Rng, base: &Presented) -> Presented {
+    let mut p = base.clone();
+    let target = base.hits.first().expect("the box").target;
+    p.scale = [1.0, 2.0, 1.5, 0.75, 3.0][rng.index(5)];
+    p.viewport = [(0.0, 0.0), (800.0, 600.0), (400.0, 100.0)][rng.index(3)];
+    p.stages = Vec::new().into();
+    p.texts = Vec::new().into();
+    let transforms = 1_usize.saturating_add(rng.index(12));
+    p.properties.transforms = vec![TransformNode::default()];
+    for t in 1..transforms {
+        p.properties.transforms.push(TransformNode {
+            parent: id(rng.index(t)),
+            offset: offset(rng),
+            scroll: (0.0, 0.0),
+            matrix: matrix(rng),
+        });
+    }
+    let clips = 1_usize.saturating_add(rng.index(6));
+    p.properties.clips = vec![ClipNode::default()];
+    for c in 1..clips {
+        let b = if rng.chance(0.8) {
+            Bounds {
+                x: rng.unit() * 400.0 - 50.0,
+                y: rng.unit() * 400.0 - 50.0,
+                width: rng.unit() * 300.0,
+                height: rng.unit() * 300.0,
+            }
+        } else {
+            rect(rng)
+        };
+        p.properties.clips.push(ClipNode {
+            clip: Clip {
+                bounds: b,
+                radius: if rng.chance(0.5) {
+                    Corners::all(0.0)
+                } else {
+                    corners(rng)
+                },
+                curve: if rng.chance(0.3) { 2.0 } else { crate::shape::ROUND },
+            },
+            transform: id(rng.index(transforms)),
+            parent: id(rng.index(c)),
+        });
+    }
+    let n = match rng.below(20) {
+        0 => 0,
+        1 => 1,
+        2..=17 => 2_usize.saturating_add(rng.index(60)),
+        // Trees of two and three levels.
+        _ => 200_usize.saturating_add(rng.index(200)),
+    };
+    let mut hits: Vec<Hit> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let rect = match hits.last() {
+            // Coincident with the box below, or a sub-pixel off it.
+            Some(below) if rng.chance(0.1) => {
+                let e = [0.0, 3.0e-5, -3.0e-5][rng.index(3)];
+                below.rect.translated(e, e)
+            }
+            _ => rect(rng),
+        };
+        // Most boxes in a few spaces, so their trees have levels; the
+        // spaces' paint orders interleave.
+        let transform = if rng.chance(0.6) {
+            rng.index(transforms.min(3))
+        } else {
+            rng.index(transforms)
+        };
+        hits.push(Hit {
+            rect,
+            shape: shape(rng),
+            slop: slop(rng),
+            transform: id(transform),
+            clip: if rng.chance(0.6) { 0 } else { id(rng.index(clips)) },
+            effect: 0,
+            scroller: None,
+            wheel: false,
+            target,
+            cursor: None,
+            drawing: false,
+            below_modal: false,
+        });
+    }
+    p.hits = hits.into();
+    p
+}
+
+/// Where a box's local point `(x, y)` (its space, before its offset) lies on
+/// the canvas, logical: its offset, then every scale and turn above it.
+fn on_canvas(p: &Presented, h: &Hit, (x, y): (f32, f32)) -> (f32, f32) {
+    let s = p.scale;
+    let off = p.properties.transform(h.transform).offset;
+    let q = [(x + off.0) * s, (y + off.1) * s];
+    let q = super::compose(&p.properties, h.transform, 0).map_or(q, |m| super::apply(m, q));
+    (q[0] / s, q[1] / s)
+}
+
+/// A value at, one ulp either side of, or a hair off `v`.
+fn nudge(rng: &mut Rng, v: f32) -> f32 {
+    match rng.below(8) {
+        0 | 1 => v,
+        2 => v.next_up(),
+        3 => v.next_down(),
+        4 => v + 1.0e-5,
+        5 => v - 1.0e-5,
+        6 => v + 3.0e-5,
+        _ => v + (rng.unit() - 0.5) * 0.02,
+    }
+}
+
+/// A point: about the window, on a box's edge or corner mapped out through
+/// its transform, on the pixel grid, at 1e7 scale, or an edge value.
+fn point(rng: &mut Rng, p: &Presented) -> (f32, f32) {
+    let roll = rng.below(100);
+    if (40..=74).contains(&roll)
+        && let Some(h) = rng.pick(&p.hits)
+    {
+        let r = h.rect;
+        let xs = [
+            r.x,
+            r.right(),
+            r.x - h.slop.left,
+            r.right() + h.slop.right,
+            r.x + r.width * rng.unit(),
+        ];
+        let ys = [
+            r.y,
+            r.bottom(),
+            r.y - h.slop.top,
+            r.bottom() + h.slop.bottom,
+            r.y + r.height * rng.unit(),
+        ];
+        let x = *rng.pick(&xs).unwrap_or(&0.0);
+        let y = *rng.pick(&ys).unwrap_or(&0.0);
+        let local = (nudge(rng, x), nudge(rng, y));
+        let (cx, cy) = on_canvas(p, h, local);
+        return (nudge(rng, cx), nudge(rng, cy));
+    }
+    match roll {
+        0..=49 => (rng.unit() * 560.0 - 60.0, rng.unit() * 560.0 - 60.0),
+        75..=84 => (f(rng.below(1000)) * 0.5 - 50.0, f(rng.below(1000)) * 0.5 - 50.0),
+        85..=89 => (big(rng), big(rng)),
+        90..=94 => (coord(rng), coord(rng)),
+        _ => *rng
+            .pick(&[
+                (f32::NAN, 0.0),
+                (0.0, f32::INFINITY),
+                (-0.0, -0.0),
+                (0.0, 0.0),
+                (f32::MAX, f32::MIN),
+            ])
+            .unwrap_or(&(0.0, 0.0)),
+    }
+}
+
+/// A view of `p` hit through `index` (the live path's own, or a broken one).
+fn view(p: &Presented, index: Arc<HitIndex>) -> HitView<'_> {
+    HitView {
+        hits: &p.hits,
+        texts: &p.texts,
+        index,
+        props: &p.properties,
+        stages: &p.stages,
+        scale: p.scale,
+        walks: None,
+        frame: super::FrameKey::of(p),
+        viewport: p.viewport,
+    }
+}
+
+/// The referee: the topmost box of the table that `accept` takes and that
+/// takes the point by the one rule, found by a walk of the whole table from
+/// the top. No tree, no space placement, no pruning.
+fn walked(v: &HitView<'_>, at: (f32, f32), accept: &dyn Fn(&Hit) -> bool) -> Option<u32> {
+    v.hits.iter().enumerate().rev().find_map(|(i, h)| {
+        let i = u32::try_from(i).ok()?;
+        (accept(h) && v.takes(i, h, at)).then_some(i)
+    })
+}
+
+fn covers(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
+}
+
+fn finite(b: &[f32; 4]) -> bool {
+    b.iter().all(|v| v.is_finite())
+}
+
+fn span(n: &RNode) -> std::ops::Range<usize> {
+    let first = usize::try_from(n.first).unwrap_or(usize::MAX);
+    first..first.saturating_add(usize::try_from(n.count).unwrap_or(0))
+}
+
+/// The entries under node `n` of level `l`, by descending the spans.
+fn entries(t: &Rtree, levels: &[Vec<RNode>], l: usize, n: &RNode, out: &mut Vec<u32>) {
+    if l == 0 {
+        out.extend(t.items.get(span(n)).unwrap_or(&[]).iter().copied());
+        return;
+    }
+    let below = levels.get(l.saturating_sub(1)).map_or(&[][..], Vec::as_slice);
+    for c in below.get(span(n)).unwrap_or(&[]) {
+        entries(t, levels, l.saturating_sub(1), c, out);
+    }
+}
+
+/// The invariants of tree `t` through `levels` (its own, or refit) over
+/// entries `expect` whose bounds are `bounds`: the root alone at the top,
+/// each level's spans cover the level below once, each node's `top` is the
+/// greatest entry under it, its bounds cover its children and its entries,
+/// and its leaves hold exactly `expect`.
+fn tree(
+    t: &Rtree,
+    levels: &[Vec<RNode>],
+    bounds: &dyn Fn(u32) -> Option<[f32; 4]>,
+    expect: &[u32],
+    what: &str,
+    out: &mut Vec<String>,
+) {
+    if levels.len() != t.levels.len() {
+        out.push(format!("{what}: {} levels refit of {}", levels.len(), t.levels.len()));
+        return;
+    }
+    let Some(roots) = levels.last() else {
+        out.push(format!("{what}: no levels"));
+        return;
+    };
+    if expect.is_empty() {
+        if !roots.is_empty() || !t.items.is_empty() {
+            out.push(format!("{what}: entries in a tree of none"));
+        }
+        return;
+    }
+    if roots.len() != 1 {
+        out.push(format!("{what}: {} roots", roots.len()));
+    }
+    for (l, level) in levels.iter().enumerate() {
+        let below = if l == 0 {
+            t.items.len()
+        } else {
+            levels.get(l.saturating_sub(1)).map_or(0, Vec::len)
+        };
+        let mut seen = vec![0_u8; below];
+        for n in level {
+            for j in span(n) {
+                match seen.get_mut(j) {
+                    Some(c) => *c = c.saturating_add(1),
+                    None => out.push(format!("{what}: level {l} spans past {below}")),
+                }
+            }
+        }
+        if let Some(j) = seen.iter().position(|&c| c != 1) {
+            out.push(format!("{what}: level {l} covers {j} below {} times", seen[j]));
+        }
+        for n in level {
+            let mut under = Vec::new();
+            entries(t, levels, l, n, &mut under);
+            let max = under.iter().copied().max();
+            if max != Some(n.top) {
+                out.push(format!(
+                    "{what}: level {l} node top {} but the greatest under it is {max:?}",
+                    n.top
+                ));
+            }
+            for &e in &under {
+                if !bounds(e).is_some_and(|b| covers(n.bounds, b)) {
+                    out.push(format!(
+                        "{what}: level {l} node {:?} does not cover entry {e}",
+                        n.bounds
+                    ));
+                }
+            }
+            if l > 0 {
+                let below = levels.get(l.saturating_sub(1)).map_or(&[][..], Vec::as_slice);
+                for c in below.get(span(n)).unwrap_or(&[]) {
+                    if !covers(n.bounds, c.bounds) {
+                        out.push(format!(
+                            "{what}: level {l} node {:?} does not cover {:?}",
+                            n.bounds, c.bounds
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let mut items = t.items.clone();
+    items.sort_unstable();
+    if items != expect {
+        out.push(format!("{what}: holds {items:?}, not {expect:?}"));
+    }
+}
+
+/// The index's invariants for `hits`, and for the frame placed last.
+fn faults(index: &HitIndex, hits: &[Hit]) -> Vec<String> {
+    let mut out = Vec::new();
+    if index.bounds.len() != hits.len() {
+        out.push(format!("{} bounds for {} boxes", index.bounds.len(), hits.len()));
+    }
+    // Each box's bounds hold its rectangle grown by its slop.
+    for (i, (h, b)) in hits.iter().zip(&index.bounds).enumerate() {
+        let r = h.rect;
+        let grown = [
+            r.x - h.slop.left.max(0.0),
+            r.y - h.slop.top.max(0.0),
+            r.right().max(r.x) + h.slop.right.max(0.0),
+            r.bottom().max(r.y) + h.slop.bottom.max(0.0),
+        ];
+        if finite(b) && finite(&grown) && !covers(*b, grown) {
+            out.push(format!("box {i}: bounds {b:?} do not hold {grown:?}"));
+        }
+    }
+    let mut transforms: Vec<u32> = index.spaces.iter().map(|s| s.transform).collect();
+    transforms.sort_unstable();
+    let mut wanted: Vec<u32> = hits.iter().map(|h| h.transform).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    if transforms != wanted {
+        out.push(format!("spaces {transforms:?}, boxes in {wanted:?}"));
+    }
+    let bounds_of = |i: u32| index.bounds_of(i);
+    for (k, sp) in index.spaces.iter().enumerate() {
+        let members: Vec<u32> = (0_u32..)
+            .zip(hits)
+            .filter(|(_, h)| h.transform == sp.transform)
+            .map(|(i, _)| i)
+            .collect();
+        let (boxed, loose): (Vec<u32>, Vec<u32>) = members
+            .iter()
+            .partition(|&&i| index.bounds_of(i).is_some_and(|b| finite(&b)));
+        let mut have = sp.loose.clone();
+        have.sort_unstable();
+        if have != loose {
+            out.push(format!("space {k}: loose {have:?}, not {loose:?}"));
+        }
+        if members.iter().copied().max() != Some(sp.top) {
+            out.push(format!("space {k}: top {}, members {members:?}", sp.top));
+        }
+        match sp.extent {
+            None if !boxed.is_empty() => out.push(format!("space {k}: no extent over {boxed:?}")),
+            Some(e) => {
+                for &i in &boxed {
+                    if !bounds_of(i).is_some_and(|b| covers(e, b)) {
+                        out.push(format!("space {k}: extent {e:?} does not cover box {i}"));
+                    }
+                }
+            }
+            None => {}
+        }
+        tree(
+            &sp.boxes,
+            &sp.boxes.levels,
+            &bounds_of,
+            &boxed,
+            &format!("space {k}"),
+            &mut out,
+        );
+    }
+    let placed = index.placed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(frame) = placed.frames.front() {
+        if frame.bounds.len() != index.spaces.len() {
+            out.push(format!(
+                "{} placed of {} spaces",
+                frame.bounds.len(),
+                index.spaces.len()
+            ));
+        }
+        let on: Vec<u32> = (0_u32..)
+            .zip(&frame.bounds)
+            .filter(|(_, b)| finite(b))
+            .map(|(k, _)| k)
+            .collect();
+        tree(
+            &frame.shape.tree,
+            &frame.levels,
+            &|k| frame.bounds_of(k),
+            &on,
+            "the space tree",
+            &mut out,
+        );
+        for (k, sp) in (0_u32..).zip(&index.spaces) {
+            let off = frame.bounds_of(k).is_none_or(|b| !finite(&b));
+            if (!sp.loose.is_empty() || (sp.extent.is_some() && off)) && !frame.always.contains(&k) {
+                out.push(format!("space {k}: off the space tree and not mapped for every point"));
+            }
+        }
+    }
+    out
+}
+
+/// `index` with each node's `top` its first entry, not its greatest: the
+/// deliberately broken variant the referee must catch.
+fn first_as_top(mut index: HitIndex) -> HitIndex {
+    for sp in &mut index.spaces {
+        let Rtree { items, levels } = &mut sp.boxes;
+        for l in 0..levels.len() {
+            let (done, rest) = levels.split_at_mut(l);
+            let Some(level) = rest.first_mut() else { continue };
+            for n in level {
+                let first = usize::try_from(n.first).unwrap_or(usize::MAX);
+                n.top = match done.last() {
+                    None => items.get(first).copied(),
+                    Some(below) => below.get(first).map(|c| c.top),
+                }
+                .unwrap_or(0);
+            }
+        }
+    }
+    index
+}
+
+/// What a run of the generator saw.
+#[derive(Default)]
+struct Outcome {
+    /// Points judged, and how many of them hit a box.
+    compared: usize,
+    hit: usize,
+    /// Points where the index judged (the broken one, in a broken run) and
+    /// the walk disagreed, where the live index agreed with the walk; points
+    /// that panicked; and invariants broken; each named by its seed.
+    mismatches: Vec<String>,
+    panics: Vec<String>,
+    faults: Vec<String>,
+}
+
+/// The table of `seed`, judged at [`POINTS`] points, then at [`MOVED`]
+/// after the compositor moved its spaces; through the live index, or one
+/// whose tops are each node's first entry (`broken`).
+fn judge(base: &Presented, seed: u64, broken: bool, out: &mut Outcome) {
+    let mut rng = Rng::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x4849_5447);
+    let p = case(&mut rng, base);
+    // Some cases pass over boxes by what `accept` takes (a modal floor).
+    let filter = rng.below(3);
+    let accept = move |h: &Hit| filter == 0 || !h.rect.x.to_bits().is_multiple_of(3);
+    let live = HitIndex::of(&p.hits);
+    let index = if broken {
+        Arc::new(first_as_top(HitIndex::build(&p.hits)))
+    } else {
+        Arc::clone(&live)
+    };
+    let mut moved = p.clone();
+    moved.frame = moved.frame.saturating_add(1);
+    for t in moved.properties.transforms.iter_mut().skip(1) {
+        if rng.chance(0.5) {
+            t.offset.1 += [37.0, -12.5, 0.25, 1.0e6][rng.index(4)];
+        }
+    }
+    for (frame, p, points) in [(0, &p, POINTS), (1, &moved, MOVED)] {
+        let v = view(p, Arc::clone(&index));
+        let lv = view(p, Arc::clone(&live));
+        for _ in 0..points {
+            let at = point(&mut rng, p);
+            // A panic is a finding of its own, named by its seed.
+            let judged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let want = walked(&v, at, &accept);
+                let found = v.hit_place(at, accept).map(|(i, _)| i);
+                // In a broken run, only what the break alone changed.
+                let live_agrees = !broken || lv.hit_place(at, accept).map(|(i, _)| i) == want;
+                (want, found, live_agrees)
+            }));
+            let Ok((want, found, live_agrees)) = judged else {
+                out.panics.push(format!(
+                    "seed {seed} frame {frame} at ({:e}, {:e}) bits ({:#x}, {:#x}): panicked",
+                    at.0,
+                    at.1,
+                    at.0.to_bits(),
+                    at.1.to_bits()
+                ));
+                continue;
+            };
+            out.compared = out.compared.saturating_add(1);
+            out.hit = out.hit.saturating_add(usize::from(want.is_some()));
+            if found != want && live_agrees {
+                let named = |i: Option<u32>| {
+                    let h = p.hits.get(usize::try_from(i?).ok()?)?;
+                    Some((h.rect, p.properties.transform(h.transform).offset))
+                };
+                out.mismatches.push(format!(
+                    "seed {seed} frame {frame} at ({:e}, {:e}) bits ({:#x}, {:#x}): index {found:?} {:?}, walk {want:?} {:?}",
+                    at.0,
+                    at.1,
+                    at.0.to_bits(),
+                    at.1.to_bits(),
+                    named(found),
+                    named(want)
+                ));
+            }
+        }
+        out.faults.extend(
+            faults(&index, &p.hits)
+                .into_iter()
+                .map(|f| format!("seed {seed} frame {frame}: {f}")),
+        );
+    }
+}
+
+fn run(seeds: std::ops::Range<u64>, broken: bool) -> Outcome {
+    let base = base();
+    let mut out = Outcome::default();
+    for seed in seeds {
+        judge(&base, seed, broken, &mut out);
+    }
+    out
+}
+
+fn shown(lines: &[String]) -> String {
+    let mut s = lines.iter().take(12).cloned().collect::<Vec<_>>().join("\n");
+    if lines.len() > 12 {
+        s.push_str(&format!("\n... {} in all", lines.len()));
+    }
+    s
+}
+
+/// 1,000 seeded raw tables, each hit at 500 points and at 100 more after
+/// its spaces moved: the index finds what a walk of the table finds, and
+/// its trees keep their invariants.
+#[test]
+fn a_hit_index_of_generated_tables_finds_what_a_walk_of_the_table_finds() {
+    let out = run(0..SEEDS, false);
+    println!("HIT-INDEX-GEN live: {} points, {} hit a box", out.compared, out.hit);
+    assert!(out.panics.is_empty(), "{}", shown(&out.panics));
+    assert!(out.mismatches.is_empty(), "{}", shown(&out.mismatches));
+    assert!(out.faults.is_empty(), "{}", shown(&out.faults));
+    let points = usize::try_from(SEEDS)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(POINTS.saturating_add(MOVED));
+    assert_eq!(out.compared, points);
+    assert!(
+        out.hit > points / 10,
+        "{} of {} points hit a box",
+        out.hit,
+        out.compared
+    );
+}
+
+/// One box in a space of its own (transform 1: `offset`, then `matrix`)
+/// under clip `clip` (none when `None`), in a frame at scale 1.
+fn one(
+    base: &Presented,
+    rect: Bounds,
+    offset: (f32, f32),
+    matrix: Option<GroupTransform>,
+    clip: Option<Bounds>,
+) -> Presented {
+    let mut p = base.clone();
+    let mut h = *p.hits.first().expect("the box");
+    p.scale = 1.0;
+    p.stages = Vec::new().into();
+    p.texts = Vec::new().into();
+    p.properties.transforms = vec![
+        TransformNode::default(),
+        TransformNode {
+            parent: 0,
+            offset,
+            scroll: (0.0, 0.0),
+            matrix,
+        },
+    ];
+    p.properties.clips = vec![ClipNode::default()];
+    if let Some(bounds) = clip {
+        p.properties.clips.push(ClipNode {
+            clip: Clip {
+                bounds,
+                ..Clip::default()
+            },
+            transform: 0,
+            parent: 0,
+        });
+    }
+    h.rect = rect;
+    h.shape = Shape::Rect;
+    h.slop = Edges::all(0.0);
+    h.transform = 1;
+    h.clip = u32::from(clip.is_some());
+    h.effect = 0;
+    p.hits = vec![h].into();
+    p
+}
+
+/// Generator seed 28 and 464 more (HIT-INDEX-GEN): a clip whose left
+/// edge is not finite (NaN, or -inf, whose snapped width is NaN) passes
+/// `coverage`'s empty-box guard, and its area rule clamps between NaN
+/// bounds: `f32::clamp` panics in a hit.
+#[test]
+fn a_hit_through_a_clip_whose_edge_is_not_finite_does_not_panic() {
+    let base = base();
+    let r = Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 40.0,
+        height: 40.0,
+    };
+    for x in [f32::NAN, f32::NEG_INFINITY] {
+        let clip = Bounds { x, ..r };
+        let p = one(&base, r, (0.0, 0.0), None, Some(clip));
+        let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::hit_in(&p, (5.0, 5.0), |_| true).is_some()
+        }));
+        assert!(hit.is_ok(), "a hit through a clip at x = {x} panicked");
+    }
+}
+
+/// Generator seeds 494, 687 and 821 (HIT-INDEX-GEN): a box 0.296 px into a
+/// space offset 300,000 px and zoomed out a hundred times. The rule adds
+/// the offset to the box (`takes`: the edge rounds to 300,000.28125, a
+/// hundredth of a pixel and more inside it), the index takes it from the
+/// point (`q = p - off`, exact) and tests the box less [`super::SLACK`]:
+/// past 2^17 px the two roundings differ by more than the slack, and the
+/// index passes over a box the rule takes there.
+#[test]
+fn a_box_far_into_a_zoomed_out_space_is_found_where_the_rule_takes_it() {
+    let base = base();
+    let rect = Bounds {
+        x: 0.296,
+        y: 0.0,
+        width: 40.0,
+        height: 40.0,
+    };
+    let zoom = GroupTransform {
+        origin: (0.0, 0.0),
+        scale: (0.01, 0.01),
+        rotate: 0.0,
+    };
+    for matrix in [Some(zoom), None] {
+        let p = one(&base, rect, (300_000.0, 0.0), matrix, None);
+        let h = *p.hits.first().expect("the box");
+        // The box's left edge as the rule places it, on the canvas.
+        let edge = rect.x + 300_000.0;
+        let at = on_canvas(&p, &h, (edge - 300_000.0, 10.0));
+        let v = view(&p, HitIndex::of(&p.hits));
+        let want = walked(&v, at, &|_| true);
+        assert_eq!(want, Some(0), "{matrix:?}: the rule takes the box at {at:?}");
+        assert_eq!(v.hit_place(at, |_| true).map(|(i, _)| i), want, "{matrix:?}: at {at:?}");
+    }
+}
+
+/// The broken variant: each node's `top` its first entry. The referee
+/// finds points where the broken index misses the topmost box and the live
+/// one does not (counted alone: no panic and no point the live index also
+/// misses stands in for it), and the invariants name the nodes.
+#[test]
+fn the_referee_catches_a_tree_whose_top_is_its_first_entry() {
+    let out = run(0..200, true);
+    println!(
+        "HIT-INDEX-GEN broken: {} of {} points missed by the break alone",
+        out.mismatches.len(),
+        out.compared
+    );
+    assert!(
+        out.mismatches.len() >= 10,
+        "the walk saw {} differences the break alone made over {} points",
+        out.mismatches.len(),
+        out.compared
+    );
+    assert!(
+        out.faults.iter().any(|f| f.contains("node top")),
+        "the invariants did not see it: {}",
+        shown(&out.faults)
+    );
+}

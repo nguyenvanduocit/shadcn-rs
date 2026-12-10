@@ -255,11 +255,15 @@ impl Run {
     }
 }
 
-/// How far a stroke reaches past its points (world units).
+/// How far a stroke reaches past its points (world units): half its width
+/// times the renderer's factor for its joins and ends
+/// ([`crate::gpu::path::reach_factor`]).
 #[must_use]
 pub fn stroke_reach(style: &PathStyle) -> f64 {
     match &style.draw {
-        crate::figure::Draw::Stroke(s) => f64::from(s.width) * 0.5 * f64::from(s.miter_limit.max(1.0)),
+        crate::figure::Draw::Stroke(s) => {
+            f64::from(s.width.max(0.0)) * 0.5 * f64::from(crate::gpu::path::reach_factor(s.cap, s.join, s.miter_limit))
+        }
         crate::figure::Draw::Fill => 0.0,
     }
 }

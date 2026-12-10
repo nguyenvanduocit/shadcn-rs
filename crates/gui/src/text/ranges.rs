@@ -899,7 +899,7 @@ impl GraphemeCheckpoints {
         Self(checkpoints)
     }
 
-    fn snap(&self, text: &str, at: usize, forward: bool) -> usize {
+    pub(super) fn snap(&self, text: &str, at: usize, forward: bool) -> usize {
         if ascii_boundary(text, at) {
             return at.min(text.len());
         }

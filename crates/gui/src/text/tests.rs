@@ -96,6 +96,8 @@ fn fx_stroke_span_uses_its_own_decoration_color_and_style() {
 }
 use crate::inspect::OUTSIDE;
 
+mod cluster;
+
 crate::engine::engine_local! {
     /// Inline boxes looked up by id on this thread ([`box_range`]).
     [Fork] pub(super) static BOX_LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -105,6 +107,9 @@ crate::engine::engine_local! {
     /// Word boundaries looked at as a clamp tells which of its prefixes
     /// end a word ([`TextSystem::kept_fit`]).
     [Fork] pub(super) static BOUND_LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The broken variant a cluster referee must catch ([`units`] joining
+    /// clusters only across ligatures, as before TEXT-CUT-CLUSTER).
+    [Fork] pub(super) static UNGLUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn style(size: f32, line_height: f32, weight: u16) -> ResolvedText {

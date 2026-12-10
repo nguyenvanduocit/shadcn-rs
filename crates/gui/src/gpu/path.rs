@@ -15,6 +15,7 @@
 //!
 //! [`reference`] is the same algorithm in plain Rust, pass for pass.
 
+pub(crate) mod outline;
 #[cfg(test)]
 pub(crate) mod reference;
 
@@ -265,12 +266,19 @@ impl StrokeParams {
 
     /// How far outside the path's points the stroke may reach, device pixels.
     pub(crate) fn reach(&self, s: f32) -> f32 {
-        let k = match (self.join, self.cap) {
-            (Join::Miter, _) => self.miter_limit.max(std::f32::consts::SQRT_2),
-            (_, Cap::Square) => std::f32::consts::SQRT_2,
-            _ => 1.0,
-        };
-        self.half * s * k
+        self.half * s * reach_factor(self.cap, self.join, self.miter_limit)
+    }
+}
+
+/// How many half widths past a path's points its stroke may reach: a
+/// miter's tip up to the miter limit, a square end's corner √2 (on a turned
+/// end, along an axis), else one.
+#[must_use]
+pub(crate) fn reach_factor(cap: Cap, join: Join, miter_limit: f32) -> f32 {
+    match (join, cap) {
+        (Join::Miter, _) => miter_limit.max(1.0).max(std::f32::consts::SQRT_2),
+        (_, Cap::Square) => std::f32::consts::SQRT_2,
+        _ => 1.0,
     }
 }
 

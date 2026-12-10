@@ -10,7 +10,9 @@
 //! - An object whose size on screen passes [`REANCHOR`] pixels is drawn
 //!   from its source anchored at the camera's centre, so its `f32` path
 //!   never holds more than the screen's few thousand pixels of detail.
-//! - Culling and hit testing query a dynamic AABB tree ([`aabb`]); the draw
+//! - Culling and hit testing query a dynamic AABB tree ([`aabb`]), a hit
+//!   topmost first by each subtree's greatest rank and by the painted
+//!   shape ([`World::hit`]); the draw
 //!   order is fractional z keys ([`zkey`]), so a raise or an insert never
 //!   renumbers the rest.
 //! - Level of detail by size on screen: under [`LOD_BOX`] pixels an object
@@ -303,11 +305,18 @@ impl WorldPath {
     /// leave it (give `area` room for the stroke's width).
     #[must_use]
     pub fn near(&self, anchor: (f64, f64), area: Aabb, tolerance: f64, stroke: bool) -> Path {
+        self.near_scaled(anchor, area, tolerance, stroke, 1.0)
+    }
+
+    /// [`WorldPath::near`] scaled by `k` about `anchor` in `f64`, before
+    /// any `f32` holds it (a hit at the top of `f64` draws at scales `f32`
+    /// cannot hold).
+    fn near_scaled(&self, anchor: (f64, f64), area: Aabb, tolerance: f64, stroke: bool, k: f64) -> Path {
         let mut b: PathBuilder = Path::builder();
         let f = |p: [f64; 2]| {
             (
-                crate::convert::f64_to_f32(p[0] - anchor.0),
-                crate::convert::f64_to_f32(p[1] - anchor.1),
+                crate::convert::f64_to_f32((p[0] - anchor.0) * k),
+                crate::convert::f64_to_f32((p[1] - anchor.1) * k),
             )
         };
         for (points, closed) in self.flattened(area, tolerance) {
@@ -615,43 +624,38 @@ fn flatten_cubic(c: [[f64; 2]; 4], area: &Aabb, tol: f64, depth: u32, out: &mut 
     flatten_cubic([m, bde, de, e], area, tol, depth.saturating_add(1), out);
 }
 
-/// Segment `a`–`z` inside `area` (Liang–Barsky): its ends, and whether it
-/// was cut before `z`.
+/// Segment `a`–`z` inside `area`: its ends, and whether it was cut before
+/// `z`. Each side is cut in turn (as [`clip_polygon`] cuts), the crossing
+/// put exactly on the side: a parameter along the whole segment would
+/// lose a short cut of a very long one to rounding (from -1e200 to 1e200,
+/// a cut 16 wide is t = 0.5 at both ends).
 fn clip_segment(a: [f64; 2], z: [f64; 2], area: &Aabb) -> Option<([f64; 2], [f64; 2], bool)> {
-    let (dx, dy) = (z[0] - a[0], z[1] - a[1]);
-    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
-    for (p, q) in [
-        (-dx, a[0] - area[0]),
-        (dx, area[2] - a[0]),
-        (-dy, a[1] - area[1]),
-        (dy, area[3] - a[1]),
+    let (mut p, mut q) = (a, z);
+    for (i, bound, above) in [
+        (0, area[0], true),
+        (0, area[2], false),
+        (1, area[1], true),
+        (1, area[3], false),
     ] {
-        if p == 0.0 {
-            if q < 0.0 {
-                return None;
+        let v = |r: &[f64; 2]| r.get(i).copied().unwrap_or(0.0);
+        let inside = |r: &[f64; 2]| if above { v(r) >= bound } else { v(r) <= bound };
+        let cross = |p: [f64; 2], q: [f64; 2]| {
+            let (pv, qv) = (v(&p), v(&q));
+            let t = if qv == pv { 0.0 } else { (bound - pv) / (qv - pv) };
+            let mut r = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+            if let Some(c) = r.get_mut(i) {
+                *c = bound;
             }
-        } else {
-            let r = q / p;
-            if p < 0.0 {
-                t0 = t0.max(r);
-            } else {
-                t1 = t1.min(r);
-            }
+            r
+        };
+        match (inside(&p), inside(&q)) {
+            (true, true) => {}
+            (false, false) => return None,
+            (false, true) => p = cross(p, q),
+            (true, false) => q = cross(p, q),
         }
     }
-    if t0 > t1 {
-        return None;
-    }
-    let at = |t: f64| {
-        if t <= 0.0 {
-            a
-        } else if t >= 1.0 {
-            z
-        } else {
-            [a[0] + dx * t, a[1] + dy * t]
-        }
-    };
-    Some((at(t0), at(t1), t1 < 1.0))
+    Some((p, q, q != z))
 }
 
 /// Closed polygon `points` cut to `area` (Sutherland–Hodgman).
@@ -771,6 +775,69 @@ impl PathBody {
         }
     }
 
+    /// Whether world point `at` is within `slop` world units of what it
+    /// paints. The point is tested against the outline the renderer paints
+    /// it by ([`crate::gpu::path::outline::lines`]: its flattening, joins,
+    /// ends, dots and dashes, one function for both), drawn about the
+    /// point at [`HIT_REACH_PX`] hit pixels to the reach (half the width
+    /// plus `slop`): inside by its winding (a fill's rule, a stroke's
+    /// nonzero), or within `slop` of an outline line. An object reaching
+    /// far past the point is first cut about it in `f64`
+    /// ([`WorldPath::near`]), as the renderer cuts one far larger than the
+    /// screen, so no `f32` holds a far coordinate.
+    #[must_use]
+    pub fn takes(&self, at: (f64, f64), slop: f64) -> bool {
+        let stroke = matches!(self.style.draw, crate::figure::Draw::Stroke(_));
+        let half = match &self.style.draw {
+            crate::figure::Draw::Stroke(s) => f64::from(s.width.max(0.0)) / 2.0,
+            crate::figure::Draw::Fill => 0.0,
+        };
+        let reach = half + slop;
+        if reach.is_infinite() && reach.is_nan() {
+            // Everything is within an endless slop of the point.
+            return true;
+        }
+        let b = self.source.bounds();
+        // The reach sets the scale, never the path's length; a fill hit
+        // with no slop (no reach) is judged as finely as `f64` holds the
+        // point, so a huge one is cut about it as the renderer cuts it.
+        let fine = at.0.abs().max(at.1.abs()) * HIT_FINE;
+        let r = reach.max(fine).max(f64::MIN_POSITIVE);
+        // Hit pixels a world unit (within `f32`'s range).
+        let s = (HIT_REACH_PX / r).min(1e30);
+        let far = [b[0] - at.0, b[1] - at.1, b[2] - at.0, b[3] - at.1]
+            .iter()
+            .fold(0.0_f64, |m, v| m.max(v.abs()));
+        // Drawn in hit pixels about the point, scaled in `f64` (the scale
+        // can lie past `f32`'s range at the top of `f64`), its width and
+        // dashes with it.
+        let path = if far.is_finite() && far * s <= HIT_CUT_PX {
+            self.source.about(at, s)
+        } else {
+            // Cut well past the tiles tested and past the reach of a join
+            // or end outside the cut, so the cut's ends stay out.
+            let cut = (4.0 * HIT_CENTRE_PX / s).max(2.0 * plan::stroke_reach(&self.style) + r);
+            let area = [at.0 - cut, at.1 - cut, at.0 + cut, at.1 + cut];
+            self.source
+                .near_scaled(at, area, f64::from(crate::gpu::path::TOLERANCE) / s, stroke, s)
+        };
+        let style = scaled_style(&self.style, s);
+        let c = crate::convert::f64_to_f32(HIT_CENTRE_PX);
+        let tiles = crate::gpu::path::TileRect {
+            x0: 0,
+            y0: 0,
+            w: 4,
+            h: 4,
+        };
+        let lines = crate::gpu::path::outline::lines(&path, &style, [1.0, 0.0, 0.0, 1.0, c, c], tiles);
+        let rule = if stroke {
+            crate::figure::FillRule::NonZero
+        } else {
+            self.path.fill_rule()
+        };
+        outline_takes(&lines, [HIT_CENTRE_PX, HIT_CENTRE_PX], slop * s, rule)
+    }
+
     /// The path to draw at `k` device pixels a world unit: below the
     /// level where nothing would be lost, its runs of lines simplified
     /// (Douglas–Peucker) within [`SIMPLIFY_PX`] of a device pixel at the
@@ -798,6 +865,66 @@ impl PathBody {
         }
         levels.push((level, made.clone()));
         made.unwrap_or_else(|| self.path.clone())
+    }
+}
+
+/// Hit pixels the reach (half the width plus the slop) spans in
+/// [`PathBody::takes`]: the renderer's flattening there is within
+/// `TOLERANCE / HIT_REACH_PX` of the reach.
+const HIT_REACH_PX: f64 = 16.0;
+/// Where the point lies in the hit tiles (4 × 4 tiles of 16 pixels).
+const HIT_CENTRE_PX: f64 = 32.0;
+/// The least reach, as a share of the point's coordinates: well above the
+/// `f64` step there, so the cut about the point is a real box.
+const HIT_FINE: f64 = 1.0 / 4_294_967_296.0;
+/// Hit pixels from the point past which an object is cut about it first.
+const HIT_CUT_PX: f64 = 262_144.0;
+
+/// `style` with its stroke's width and dashes scaled by `s` (a fill as it is).
+fn scaled_style(style: &PathStyle, s: f64) -> PathStyle {
+    let mut style = style.clone();
+    if let crate::figure::Draw::Stroke(st) = &mut style.draw {
+        let by = |v: f32| crate::convert::f64_to_f32(f64::from(v) * s);
+        st.width = by(st.width);
+        if let Some(d) = &mut st.dash {
+            for v in &mut d.array {
+                *v = by(*v);
+            }
+            d.offset = by(d.offset);
+        }
+    }
+    style
+}
+
+/// How far `p` is from segment `a`–`b`.
+fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - (a[0] + dx * t)).hypot(p[1] - (a[1] + dy * t))
+}
+
+/// Whether outline `lines` (hit pixels; those left of the tiles on their
+/// left edge) take `p`: its winding by `rule`, counted along a ray to the
+/// left, or within `slop` of a line.
+fn outline_takes(lines: &[[f32; 4]], p: [f64; 2], slop: f64, rule: crate::figure::FillRule) -> bool {
+    let mut winding = 0_i32;
+    for l in lines {
+        let [ax, ay, bx, by] = l.map(f64::from);
+        if slop > 0.0 && segment_distance(p, [ax, ay], [bx, by]) <= slop {
+            return true;
+        }
+        if (ay <= p[1]) != (by <= p[1]) && ax + (p[1] - ay) / (by - ay) * (bx - ax) < p[0] {
+            winding = winding.saturating_add(if by > ay { 1 } else { -1 });
+        }
+    }
+    match rule {
+        crate::figure::FillRule::NonZero => winding != 0,
+        crate::figure::FillRule::EvenOdd => winding % 2 != 0,
     }
 }
 
@@ -980,8 +1107,10 @@ impl Placed {
         }
     }
 
-    /// Everything it can ink: its box, and for a stroke the reach of its
-    /// miters past it.
+    /// Everything it can ink: its box, and for a stroke how far its joins
+    /// and ends reach past it as the renderer bounds them (a miter's tip,
+    /// a turned square end's corner): what the tree holds and a hit
+    /// searches.
     #[must_use]
     pub fn ink(&self) -> Aabb {
         let extra = match &self.body {
@@ -993,6 +1122,21 @@ impl Placed {
         };
         let b = self.bbox;
         [b[0] - extra, b[1] - extra, b[2] + extra, b[3] + extra]
+    }
+
+    /// Whether world point `at` lies where it is painted, or within `slop`
+    /// world units of that (class 26: a hit takes the painted shape): in
+    /// what it can ink ([`Placed::ink`]) grown by `slop` first, then a
+    /// path by its shape ([`PathBody::takes`]); text by its box.
+    #[must_use]
+    pub fn takes(&self, at: (f64, f64), slop: f64) -> bool {
+        let (b, s) = (self.ink(), slop);
+        let in_box = at.0 >= b[0] - s && at.0 <= b[2] + s && at.1 >= b[1] - s && at.1 <= b[3] + s;
+        in_box
+            && match &self.body {
+                Body::Path(p) => p.takes(at, slop),
+                Body::Text(_) => true,
+            }
     }
 
     /// The same object moved by `d` world units.
@@ -1029,6 +1173,26 @@ impl ObjectId {
     }
 }
 
+#[cfg(test)]
+crate::engine::engine_local! {
+    /// What canvas hits examined on this thread: every tree node taken
+    /// from the queue and every object whose shape was tested (a cost test
+    /// reads it).
+    [Fork] static CANDIDATES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// What canvas hits examined on this thread so far ([`CANDIDATES`]).
+#[cfg(test)]
+pub(crate) fn candidates() -> u64 {
+    CANDIDATES.with(std::cell::Cell::get)
+}
+
+/// One more node or object examined by a hit.
+pub(crate) fn candidate() {
+    #[cfg(test)]
+    CANDIDATES.with(|n| n.set(n.get().saturating_add(1)));
+}
+
 /// Objects a page of a base holds.
 const PAGE: usize = 1024;
 /// Objects added or moved since the base's tree was copied past which it
@@ -1050,6 +1214,10 @@ pub(crate) struct Base {
     /// Each object's place in the draw order (rising with it, not dense).
     rank: Arc<Vec<u32>>,
     tree: Arc<AabbTree>,
+    /// Each node of `tree`'s greatest rank plus one under it, of the
+    /// objects it holds as they are ([`AabbTree::tops`]): what a hit
+    /// searches the tree by.
+    tops: aabb::Tops,
     /// Objects added or moved since `tree` was copied (sorted): its boxes
     /// for them are stale or missing.
     fresh: Arc<[u32]>,
@@ -1071,6 +1239,21 @@ impl Base {
             .get(usize::try_from(i).unwrap_or(usize::MAX))
             .copied()
             .unwrap_or(0)
+    }
+
+    /// Whether the tree's keys are each the greatest under them, an object
+    /// keyed by its rank plus one while the tree holds it as it is, else 0
+    /// ([`AabbTree::tops_hold`]).
+    #[cfg(test)]
+    pub(crate) fn tops_hold(&self) -> Result<(), String> {
+        let key = |i: u32| {
+            if self.is_fresh(i) || self.object(i).is_none() {
+                0
+            } else {
+                self.rank(i).saturating_add(1)
+            }
+        };
+        self.tree.tops_hold(&self.tops, &key)
     }
 
     fn is_fresh(&self, i: u32) -> bool {
@@ -1230,16 +1413,58 @@ impl WorldSnapshot {
             .map(|(_, b)| b)
     }
 
-    /// The topmost object under world point `at` (within `slop` world
-    /// units of its box) that `pick` takes: lifted ones where they are now.
+    /// The topmost object whose painted shape is within `slop` world units
+    /// of world point `at` ([`Placed::takes`]) and that `pick` takes:
+    /// lifted ones where they are now. Three runs, each greatest rank
+    /// first, are merged: the tree copy searched best first by its
+    /// subtrees' greatest ranks, the objects added or moved since it was
+    /// copied, and the lifted ones; it stops at the first object taken.
     #[must_use]
-    pub fn hit_where(&self, at: (f64, f64), slop: f64, pick: impl Fn(ObjectId) -> bool) -> Option<ObjectId> {
+    pub fn topmost(&self, at: (f64, f64), slop: f64, pick: &dyn Fn(ObjectId) -> bool) -> Option<ObjectId> {
+        let slop = if slop > 0.0 { slop } else { 0.0 };
         let area = [at.0 - slop, at.1 - slop, at.0 + slop, at.1 + slop];
-        self.drawn(&area)
+        let base = &self.base;
+        let mut tree = base.tree.descending(&base.tops, area);
+        // Ascending by rank: the greatest is popped first.
+        let mut fresh: Vec<(u32, u32)> = base
+            .fresh
             .iter()
-            .rev()
-            .map(|(i, _)| ObjectId(*i))
-            .find(|id| pick(*id))
+            .filter(|i| !self.lifted(**i) && base.object(**i).is_some_and(|o| aabb::overlaps(&o.ink(), &area)))
+            .map(|i| (base.rank(*i), *i))
+            .collect();
+        fresh.sort_unstable();
+        let mut live: Vec<(u32, u32)> = self
+            .live
+            .iter()
+            .filter(|(_, o)| aabb::overlaps(&o.ink(), &area))
+            .map(|(i, _)| (base.rank(*i), *i))
+            .collect();
+        live.sort_unstable();
+        loop {
+            let (f, l) = (fresh.last().copied(), live.last().copied());
+            // The tree is opened only past the best of the other two.
+            let floor = f.max(l).map(|(r, _)| r);
+            let (i, o) = if let Some((i, _)) = tree.next_over(floor) {
+                if base.is_fresh(i) || self.lifted(i) {
+                    continue;
+                }
+                (i, base.object(i))
+            } else if l.is_some() && l >= f {
+                live.pop();
+                let (_, i) = l?;
+                let at = self.live.binary_search_by_key(&i, |(j, _)| *j).ok();
+                (i, at.and_then(|at| self.live.get(at)).map(|(_, o)| o))
+            } else {
+                fresh.pop();
+                let (_, i) = f?;
+                (i, base.object(i))
+            };
+            let Some(o) = o else { continue };
+            candidate();
+            if o.takes(at, slop) && pick(ObjectId(i)) {
+                return Some(ObjectId(i));
+            }
+        }
     }
 }
 
@@ -1261,6 +1486,10 @@ pub struct WorldState {
     next_rank: u32,
     reranked: bool,
     tree_copy: Arc<AabbTree>,
+    /// `tree_copy`'s nodes' keys ([`Base`]'s `tops`): made again when it
+    /// or the ranks change, and an object's leaf killed when it is
+    /// removed or goes fresh.
+    tops: aabb::Tops,
     fresh: std::collections::BTreeSet<u32>,
     extent: Aabb,
     /// Lifted objects as they are now (their slots in `objects` hold them
@@ -1302,6 +1531,7 @@ pub fn world() -> World {
         next_rank: 0,
         reranked: false,
         tree_copy: Arc::new(AabbTree::new(0.05)),
+        tops: aabb::Tops::default(),
         fresh: std::collections::BTreeSet::new(),
         extent: NOTHING,
         lifted: std::collections::BTreeMap::new(),
@@ -1565,18 +1795,22 @@ impl World {
         });
     }
 
-    /// The topmost object under world point `at`, within `slop` world units
-    /// of its box (exact `f64` boxes; a path's own shape is not tested).
+    /// The topmost object under world point `at` where it is painted, or
+    /// within `slop` world units of that: a fill by its winding, a stroke
+    /// within half its width of its line (round joins, its caps; a dash's
+    /// gaps count as stroke), text by its box. In `f64`, in about
+    /// `O(log n)` however many objects are stacked under the point.
     #[must_use]
     pub fn hit(&self, at: (f64, f64), slop: f64) -> Option<ObjectId> {
-        self.hit_where(at, slop, |_| true)
+        self.snapshot_untracked().topmost(at, slop, &|_| true)
     }
 
-    /// The topmost object under `at` that `pick` takes (a design tool's
-    /// unlocked objects): lifted ones where they are now.
+    /// The topmost object under `at`, as [`Self::hit`], that `pick` takes
+    /// (a design tool's unlocked objects): lifted ones where they are now.
     #[must_use]
     pub fn hit_where(&self, at: (f64, f64), slop: f64, pick: impl Fn(ObjectId) -> bool) -> Option<ObjectId> {
-        self.snapshot_untracked().hit_where(at, slop, pick)
+        let pick: Box<dyn Fn(ObjectId) -> bool> = Box::new(pick);
+        self.snapshot_untracked().topmost(at, slop, &*pick)
     }
 
     /// Objects it holds.
@@ -1622,7 +1856,7 @@ impl WorldState {
             .free
             .pop()
             .unwrap_or_else(|| u32::try_from(self.objects.len()).unwrap_or(u32::MAX));
-        let proxy = self.tree.insert(p.bbox, i);
+        let proxy = self.tree.insert(p.ink(), i);
         let top = self.order.keys().next_back().is_none_or(|last| p.z > *last);
         self.order.insert(p.z.clone(), i);
         if top {
@@ -1649,6 +1883,11 @@ impl WorldState {
         let at = usize::try_from(i).unwrap_or(usize::MAX);
         if at >= self.objects.len() {
             self.objects.resize_with(at.saturating_add(1), || None);
+        }
+        // The tree copy holds `i` as it was: removed or fresh now, it is
+        // found there no more (its leaf killed, up its path, `O(log n)`).
+        if let Some(Some((_, proxy))) = self.objects.get(at) {
+            self.tree_copy.kill(&mut self.tops, *proxy, i);
         }
         let shown = v.as_ref().map(|(p, _)| Arc::clone(p));
         if let Some(p) = &shown {
@@ -1696,7 +1935,7 @@ impl WorldState {
             return;
         };
         let proxy = *proxy;
-        self.tree.update(proxy, p.bbox);
+        self.tree.update(proxy, p.ink());
         self.set_slot(i, Some((Arc::new(p), proxy)));
         self.restructured();
         self.changed(ink);
@@ -1709,7 +1948,7 @@ impl WorldState {
             return;
         };
         if !Arc::ptr_eq(&was, &now) {
-            self.tree.update(proxy, now.bbox);
+            self.tree.update(proxy, now.ink());
             self.set_slot(i, Some((Arc::clone(&now), proxy)));
             self.restructured();
         }
@@ -1735,6 +1974,10 @@ impl WorldState {
     /// again (the ranks too when the order changed other than on top, the
     /// tree copy when enough changed since it was made).
     fn restructured(&mut self) {
+        // The tree copy's greatest ranks go stale when the ranks or the
+        // copy change: each costs `O(objects)` already (a rerank walks the
+        // order, a copy clones the tree), and so does making them again.
+        let retop = self.reranked || self.fresh.len() > FOLD;
         if self.reranked {
             let mut rank = vec![0_u32; self.objects.len()];
             for (r, (_, i)) in self.order.iter().enumerate() {
@@ -1755,6 +1998,20 @@ impl WorldState {
                 .flatten()
                 .fold(NOTHING, |b, (p, _)| union(b, p.bbox));
         }
+        if retop {
+            // An object is found through the tree copy while it holds the
+            // object as it is: not when removed, nor while fresh.
+            let (objects, rank, fresh) = (&self.objects, &self.rank, &self.fresh);
+            let key = |i: u32| {
+                let at = usize::try_from(i).unwrap_or(usize::MAX);
+                if fresh.contains(&i) || objects.get(at).is_none_or(Option::is_none) {
+                    0
+                } else {
+                    rank.get(at).copied().unwrap_or(0).saturating_add(1)
+                }
+            };
+            self.tops = self.tree_copy.tops(&key);
+        }
         *self.base.get_mut() = None;
         *self.snapshot.get_mut() = None;
     }
@@ -1770,6 +2027,7 @@ impl WorldState {
             pages: self.pages.clone(),
             rank: Arc::clone(&self.rank),
             tree: Arc::clone(&self.tree_copy),
+            tops: self.tops.clone(),
             fresh: self.fresh.iter().copied().collect(),
             extent: self.extent,
         })

@@ -1119,4 +1119,57 @@ mod tests {
         assert_eq!(*log.borrow(), ["first", "second"]);
         assert!((p.hover_radius - 8.0).abs() < f32::EPSILON);
     }
+
+    /// Issue 920: is a dot's hover reach screen pixels under a scaled
+    /// ancestor? The ancestor scales the plot about its top left by `k`;
+    /// the dot at (50, 0) sits at window `(200 k, 100 k)`; the pointer is
+    /// `screen` window pixels right of it. Whether the dot is hovered.
+    fn hovered_under(k: f32, screen: f32) -> bool {
+        use crate::app::Scenario;
+        use crate::element::{IntoElement, div};
+        use crate::prelude::*;
+        use crate::reactive::Signal;
+        let dots = super::series();
+        dots.append(&[50], &[0.0]);
+        let hovered: Signal<Option<super::Hover>> = Signal::new(None);
+        let mut sc = Scenario::measuring(
+            move || {
+                div()
+                    .size(400.0)
+                    .origin(crate::Origin::At([crate::Calc::px(0.0); 2]))
+                    .scale(k)
+                    .child(
+                        super::plot()
+                            .x(0, 100)
+                            .y(-1.0, 1.0)
+                            .mark(super::scatter(dots).radius(2.0))
+                            .hover_radius(24.0)
+                            .on_hover(move |h| hovered.set(h))
+                            .build()
+                            .width(400.0)
+                            .height(200.0),
+                    )
+                    .into_element()
+            },
+            900,
+            500,
+            1.0,
+        )
+        .expect("mounts");
+        sc.settle().expect("settles");
+        sc.hover(200.0 * k + screen, 100.0 * k);
+        sc.settle().expect("settles");
+        hovered.get_untracked().is_some()
+    }
+
+    #[test]
+    #[ignore = "issue 920, red: the reach is mapped in `interact::plot_hover`, held by POINTER-SCOPE"]
+    fn a_dots_hover_reach_under_a_scaled_ancestor() {
+        // Unscaled: 18 px is within the 24 px reach, 30 px is not.
+        assert!(hovered_under(1.0, 18.0) && !hovered_under(1.0, 30.0));
+        // Halved: 18 window px is 36 of the plot's own.
+        assert!(hovered_under(0.5, 18.0), "under scale 0.5, 18 screen px from the dot");
+        // Doubled: 30 window px is 15 of the plot's own.
+        assert!(!hovered_under(2.0, 30.0), "under scale 2, 30 screen px from the dot");
+    }
 }

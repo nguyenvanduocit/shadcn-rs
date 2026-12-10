@@ -596,7 +596,7 @@ architect before changing timing policy.
 | alternative | why rejected |
 |---|---|
 | Send `FrameReport` as JSON per frame | About 900 MB an hour, it has no attribution, and it allocates. |
-| A threshold journal (Zed, LoAF) | Blind to many small costs. |
+| A threshold journal (GPUI profiler journal, LoAF) | GPUI keeps the exact count and total of work under its floor (`references/gpui/crates/gpui/src/profiler/journal.rs:36-40`), but it judges whole intervals against the refresh interval (measurement version 3, zed#65351) and names no site, phase or cause for a frame's cost. LoAF attributes only scripts of 5 ms or more. Taken from GPUI: work between frames is covered too (timer and mail spans, long turns that make no frame; D334, `docs/research-2026-12-10-gpui-hang-journal.md`). |
 | Per-node timing (Flutter debug) | Costs more than the work it measures. |
 | A sampler over our own spans | No gain in resolution, and it adds wakeups (D293). |
 | Native stack sampling | Needs unsafe code outside gui-display. |

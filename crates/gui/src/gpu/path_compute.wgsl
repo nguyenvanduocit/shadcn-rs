@@ -270,7 +270,10 @@ fn connect(out: ptr<function, Out>, p: vec2<f32>, n0: vec2<f32>, n1: vec2<f32>, 
     // The side the turn bends away from is outer; a turn right back is
     // outer on the plus side.
     let back = abs(cross) < 1e-6 && dot(n0, n1) < 0.0;
-    let outer = cross * side < 0.0 || (back && side > 0.0);
+    // Only the plus side of a turn right back, whatever sign its rounded
+    // cross has: both sides outer would sweep a second half disc back
+    // through the stroke and cancel the winding past the tip.
+    let outer = select((cross * side) < 0.0, (side > 0.0), back);
     if (!outer) {
         let c = apply(job, p);
         emit(out, a_from, c);
@@ -302,11 +305,18 @@ fn connect(out: ptr<function, Out>, p: vec2<f32>, n0: vec2<f32>, n1: vec2<f32>, 
         return;
     }
     if (back) {
-        // Round through the direction it came in.
+        // Round through the direction it came in (plus side: `from` at a).
         half_turn(out, p, a, vec2<f32>(a.y, -a.x), a_from, a_to);
         return;
     }
-    arc(out, p, a, b, a_from, a_to);
+    // The minus side runs from n1 to n0: `from` lies at b. Swept from a
+    // it ran backwards (from, near to, …, near from, to), and at a cusp
+    // that winding cancelled the other side's and left a hole.
+    if (side > 0.0) {
+        arc(out, p, a, b, a_from, a_to);
+    } else {
+        arc(out, p, b, a, a_from, a_to);
+    }
 }
 
 // Round from device `from` (at p + h·a) to device `to` (at p + h·b), the short way.

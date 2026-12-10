@@ -38,6 +38,7 @@ globs = [
   "dioxus/packages/generational-box/*", "dioxus/packages/stores/*", "floem/reactive/*",
   "androidx/compose/runtime/*", "xilem/xilem_core/*", "xilem/xilem/*", "flutter/*/widgets/framework.dart",
   "flutter/*/foundation/change_notifier.dart", "zed/crates/gpui/src/app*", "zed/crates/gpui/src/subscription.rs",
+  "gpui/crates/gpui/src/app*", "gpui/crates/gpui/src/subscription.rs",
   "freya/*hooks*", "freya/*state*", "makepad/*live*",
 ]
 
@@ -49,6 +50,8 @@ globs = [
   "zed/crates/gpui/src/taffy.rs", "blitz/*layout*", "xilem/masonry*/*", "slint/*layout*", "iced/*layout*",
   "freya/*layout*", "qtdeclarative/*layout*", "microsoft-ui-xaml/*layout*", "gtk/gtk/gtk*layout*",
   "mygo/ui/layout*", "mygo/docs/ui/layout.md",
+  "clay/*", "gooey/*layout*", "gogpu-ui/*layout*", "fission/*layout*", "gpui-ce/crates/gpui/src/taffy.rs",
+  "gpui/crates/gpui/src/taffy.rs",
 ]
 
 [areas.list]
@@ -56,6 +59,7 @@ about = "Large lists and virtualisation: windowed rows, slivers, lazy lists, sum
 globs = [
   "*virtual*", "*sliver*", "*lazy*", "*/list*", "*_list*", "*listview*", "*recycler*",
   "zed/crates/sum_tree/*", "zed/crates/gpui/src/elements/*list*", "flutter/*/widgets/scroll*",
+  "gpui/crates/sum_tree/*", "gpui/crates/gpui/src/elements/*list*",
   "chromium/cc/trees/*", "gtk/gtk/gtklistview*", "gtk/gtk/gtklistbase*", "gtk/gtk/gtklistitemmanager*",
   "opencode-rune/crates/session-view/src/timeline/*", "opencode-rune/crates/session-view/src/follow.rs",
   "opencode-rune/crates/opencode-ui/src/scroller.rs",
@@ -70,6 +74,11 @@ globs = [
   "zed/crates/gpui_*", "zed/crates/gpui/src/scene.rs", "zed/crates/gpui/src/path*", "flutter/*/painting/*",
   "makepad/*draw*", "makepad/*platform*", "vulkan-docs/*", "burin/*", "tessera/*", "blinc/*", "nsh/*",
   "mygo/internal/gpu/*", "mygo/internal/raster/*", "mygo/internal/scene/*", "mygo/internal/gamut/*", "mygo/ui/repaint*", "mygo/ui/paint*",
+  "bui/*", "qtcanvaspainter/*", "gooey/*", "gogpu-gg/*", "gogpu-wgpu/*", "gogpu-naga/*", "gogpu/*",
+  "progpu/*", "viva/*", "nanoui/*", "dvui/*", "gpui-ce/crates/gpui/src/scene.rs", "gpui-ce/crates/gpui_*",
+  "wgpui/*", "kael/*", "fission/*", "martensite/*",
+  "gpui/crates/gpui_renderer_*", "gpui/crates/gpui_platform*", "gpui/crates/gpui/src/scene.rs",
+  "gpui/crates/gpui/src/path*", "gpui/crates/gpui/src/bounds_tree.rs",
 ]
 
 [areas.input]
@@ -79,6 +88,9 @@ globs = [
   "chromium/ui/events/*", "chromium/cc/input/*", "chromium/cc/scheduler/*", "flutter/*/gestures/*",
   "flutter/*/scheduler/*", "zed/crates/gpui/src/input.rs", "zed/crates/gpui/src/key_dispatch.rs",
   "zed/crates/gpui/src/platform*", "zed/crates/gpui/src/executor.rs", "zed/crates/gpui/src/window*",
+  "gpui/crates/gpui/src/input.rs", "gpui/crates/gpui/src/key_dispatch.rs", "gpui/crates/gpui/src/platform*",
+  "gpui/crates/gpui/src/executor.rs", "gpui/crates/gpui/src/window*", "gpui/crates/gpui/src/gestures.rs",
+  "gpui/crates/gpui_scheduler/*",
   "*scroll*", "*vsync*", "*choreographer*", "*frame_timing*", "fuchsia/*",
   "opencode-rune/crates/opencode-ui/src/keymap/*", "opencode-rune/crates/terminal/src/input.rs",
   "mygo/internal/pacing/*", "mygo/internal/inputlatency/*", "mygo/internal/darwin/*", "mygo/internal/windows/*", "mygo/ui/frame*", "mygo/docs/ui/rendering.md",
@@ -88,10 +100,11 @@ globs = [
 about = "Text shaping, layout, rasterisation, editing, IME"
 globs = [
   "parley/*", "cosmic-text/*", "harfbuzz/*", "freetype/*", "zed/crates/gpui/src/text_system*",
+  "gpui/crates/gpui/src/text_system*",
   "chromium/third_party/blink/renderer/core/layout/inline/*", "*text*", "*glyph*", "*font*", "*ime*",
   "opencode-rune/crates/opencode-code-view/*", "opencode-rune/crates/terminal/*",
   "opencode-rune/crates/session-view/src/composer/*",
-  "mygo/internal/rope/*",
+  "mygo/internal/rope/*", "pretext/*",
 ]
 
 [areas.a11y]
@@ -107,6 +120,7 @@ about = "Primitives: behaviour and focus without styling, layer stack, focus sco
 globs = [
   "reka-ui/*", "dioxus-components/*", "gpui-component/*", "*focus*", "*overlay*", "*popover*", "*popup*",
   "*dialog*", "*menu*", "*tooltip*", "*dismiss*", "*roving*", "zed/crates/gpui/src/tab_stop.rs",
+  "gpui/crates/gpui/src/tab_stop.rs",
   "bevy/crates/bevy_input_focus/*", "flutter/*/widgets/focus*", "flutter/*/widgets/overlay*",
   "opencode-rune/crates/opencode-ui/*",
 ]
@@ -116,6 +130,7 @@ about = "Typed styles and themes, shadcn styled components"
 globs = [
   "shadcn-ui/*", "reka-ui/*", "stylo/*", "flutter/*/material/*", "flutter/*/cupertino/*",
   "androidx/compose/material3/*", "zed/crates/theme/*", "zed/crates/ui/*", "zed/crates/gpui/src/style*",
+  "gpui/crates/gpui/src/style*",
   "gtk/gtk/css/*", "*theme*",
   "opencode-rune/crates/opencode-ui/src/style.rs", "opencode-rune/crates/session-view/src/style.rs",
 ]
@@ -124,7 +139,8 @@ globs = [
 about = "Frame replay, determinism, fork and cold check, seeded and randomized tests"
 globs = [
   "*replay*", "*record*", "*determinis*", "*randomized*", "*fuzz*", "*seed*", "*snapshot*",
-  "zed/crates/gpui/src/test.rs", "rerun/*", "dioxus/packages/oracle/*",
+  "zed/crates/gpui/src/test.rs", "gpui/crates/gpui/src/test.rs", "gpui/crates/gpui/src/seeds.rs",
+  "rerun/*", "dioxus/packages/oracle/*",
   "mygo/internal/wait/*", "mygo/ui/tester*",
 ]
 

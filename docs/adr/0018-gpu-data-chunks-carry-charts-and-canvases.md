@@ -79,7 +79,7 @@ Option 3.
   instance counts are known to the CPU (two per column, or the points in view) and draw directly. wgpu's indirect
   validation stays on. `multi_draw_indirect_count` is not used.
 - **Hover and picking on the CPU, immediately.** The CPU keeps the immutable source (`Arc`) that also feeds tooltips and
-  AccessKit: binary search on x plus the CPU pyramid for series, a uniform spatial grid for scatter. No GPU id buffer is
+  AccessKit: binary search on x plus the CPU pyramid, for series and scatter alike (no uniform grid, see below). No GPU id buffer is
   read back for charts; that would lag one or two frames. User chunks may read back asynchronously through a readback
   belt, delivered to the UI thread through `mailbox` as a status signal.
 - **Custom chunks.**

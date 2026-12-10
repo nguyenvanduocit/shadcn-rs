@@ -2249,7 +2249,11 @@ impl TextSystem {
                     }
                     continue;
                 }
-                let mut packer = Packer::new(cut_line, &self.trims);
+                let mut kept_units = Vec::new();
+                if cut_line.is_some() {
+                    cut_units(s, &line, &mut kept_units);
+                }
+                let mut packer = Packer::new(cut_line, &self.trims, &kept_units);
                 let mut clusters = None;
                 for item in line.items() {
                     match item {
@@ -2558,6 +2562,11 @@ impl TextSystem {
                     Some((ks, kl, k)) => (ks, kl, k, None),
                     None => (s, line, *piece, cut_line),
                 };
+                // A truncated line's units: its clusters go as they do.
+                let cut_line_units = sc.units.reuse();
+                if pack.is_some() {
+                    cut_units(s, &line, cut_line_units);
+                }
                 let m = line.metrics();
                 let line_top = top + row.top;
                 // A long text in a scroll container: only the lines in view
@@ -2599,7 +2608,7 @@ impl TextSystem {
                     // decorates no line through.
                     let mut joins = true;
                     let mut clusters = None;
-                    let mut packer = Packer::new(pack, &trims);
+                    let mut packer = Packer::new(pack, &trims, &sc.units.buf);
                     for item in line.items() {
                         match item {
                             PositionedLayoutItem::GlyphRun(run) => {
@@ -2845,7 +2854,7 @@ impl TextSystem {
                     lines.under.record(target);
                 }
                 let mut clusters = None;
-                let mut packer = Packer::new(pack, &trims);
+                let mut packer = Packer::new(pack, &trims, &sc.units.buf);
                 for item in line.items() {
                     let run = match item {
                         PositionedLayoutItem::GlyphRun(run) => run,
@@ -3383,7 +3392,8 @@ impl Cut {
 /// and its x in Parley's layout, advance, and bytes.
 fn placed_units(s: &Shaped, c: Cut, trims: &[(usize, f32)], mut f: impl FnMut(f32, f32, f32, f32, (usize, usize))) {
     let Some(l) = s.layout.get(c.line) else { return };
-    let mut packer = Packer::new(Some(c), trims);
+    // Placed a unit at a time: each its own unit.
+    let mut packer = Packer::new(Some(c), trims, &[]);
     units(s, &l, |x, advance, _, range| {
         if let Some(at) = packer.place(x, advance, range) {
             f(at + c.dx, advance - trim_of(trims, range.1), x, advance, range);
@@ -3398,27 +3408,56 @@ struct Packer<'t> {
     cut: Option<Cut>,
     /// The cut's padding taken out ([`trim_of`]).
     trims: &'t [(usize, f32)],
+    /// The line's units ([`cut_units`]), in visual order, when it is placed
+    /// a cluster at a time: each cluster is kept or dropped as its unit is.
+    units: &'t [CutUnit],
+    /// The unit the last cluster placed was in.
+    at: usize,
     /// The advance of the units dropped so far.
     removed: f32,
 }
 
+/// One unit of a cut line ([`units`]): its x, advance and bytes.
+type CutUnit = (f32, f32, (usize, usize));
+
+/// The units of line `line` of `s` into `out`, in visual order, for a
+/// [`Packer`] that places its clusters.
+fn cut_units(s: &Shaped, line: &parley::Line<'_, u32>, out: &mut Vec<CutUnit>) {
+    units(s, line, |x, advance, _, range| out.push((x, advance, range)));
+}
+
 impl<'t> Packer<'t> {
-    fn new(cut: Option<Cut>, trims: &'t [(usize, f32)]) -> Self {
+    fn new(cut: Option<Cut>, trims: &'t [(usize, f32)], units: &'t [CutUnit]) -> Self {
         Self {
             cut,
             trims,
+            units,
+            at: 0,
             removed: 0.0,
         }
     }
 
+    /// The unit holding the cluster over bytes `range`: the last one's or
+    /// the next (clusters come in the units' order, a unit's together).
+    /// None when placed a unit at a time.
+    fn unit_of(&mut self, range: (usize, usize)) -> Option<CutUnit> {
+        let holds = |u: &CutUnit| u.2.0 <= range.0 && range.1 <= u.2.1;
+        let k = (self.at..self.at.saturating_add(2)).find(|&k| self.units.get(k).is_some_and(holds))?;
+        self.at = k;
+        self.units.get(k).copied()
+    }
+
     /// Where the unit at `x`, `advance` wide, over bytes `range`, is drawn
     /// (in Parley's x), or none when the cut drops it. Called for each
-    /// cluster and box of the line, in visual order.
+    /// cluster and box of the line, in visual order: a cluster is kept as
+    /// its unit is, judged whole (a mark a style run shaped apart, no
+    /// advance, at the cut's edge, goes with its base).
     /// The padding of a dropped run a kept unit holds closes up too: the
     /// units after it move by it.
     fn place(&mut self, x: f32, advance: f32, range: (usize, usize)) -> Option<f32> {
+        let (ux, uadvance, urange) = self.unit_of(range).unwrap_or((x, advance, range));
         match self.cut {
-            Some(c) if !c.keeps(x, advance, range) => {
+            Some(c) if !c.keeps(ux, uadvance, urange) => {
                 self.removed += advance;
                 None
             }
@@ -3572,53 +3611,88 @@ fn box_range(s: &Shaped, id: u64) -> (usize, usize) {
         .map_or((0, 0), |&i| (i, i.saturating_add(OBJECT.len_utf8())))
 }
 
+/// Whether byte `at` of `s`'s layout text starts a grapheme of its text
+/// (UAX #29, by the ICU data Parley's analysis uses), its lead aside: the
+/// piece's grapheme checkpoints, made the first time one is asked.
+fn grapheme_starts(s: &Shaped, at: usize) -> bool {
+    let lead = s.key.lead;
+    let Some(at) = at.checked_sub(lead).filter(|&at| at > 0) else {
+        return true;
+    };
+    let text = s.content.get(lead..).unwrap_or_default();
+    s.graphemes
+        .get_or_init(|| Arc::new(ranges::GraphemeCheckpoints::new(text)))
+        .snap(text, at, false)
+        == at
+}
+
 /// The units of `line` a cut keeps or drops whole, in visual order, each
 /// as `f(x, advance, whether it is whitespace, its bytes)`: its grapheme
 /// clusters, a ligature's clusters (one shaped cluster over several)
-/// together, and its inline boxes, each at its own width.
+/// together, a grapheme's clusters together where a style run splits it,
+/// and its inline boxes, each at its own width.
 fn units(s: &Shaped, line: &parley::Line<'_, u32>, mut f: impl FnMut(f32, f32, bool, (usize, usize))) {
     // The unit being gathered: its x, advance, whether all whitespace, its
-    // bytes, and whether its last cluster (visually) continues a ligature.
-    type Open = (f32, f32, bool, (usize, usize), bool);
+    // bytes, whether its last cluster (visually) continues a ligature, and
+    // whether its first (in the text) continues a grapheme.
+    type Open = (f32, f32, bool, (usize, usize), bool, bool);
     let mut open: Option<Open> = None;
     let mut clusters = None;
     for item in line.items() {
         match item {
             PositionedLayoutItem::GlyphRun(run) => {
                 let mut x = run.offset();
+                let first = run.run().text_range().start;
                 for c in run_clusters(&mut clusters, &run, || run.run().visual_clusters()) {
                     let continues = c.is_ligature_continuation();
                     let r = c.text_range();
+                    // A style that changes shaping (size, features,
+                    // spacing) splits Parley's items, and its clusters
+                    // with them, at any character, inside a grapheme too
+                    // (parley `shape/mod.rs`, `Item`): a run's first
+                    // cluster that starts inside one is glued to the
+                    // cluster before it in the text, drawn after it or
+                    // (right to left) before it.
+                    let glued = r.start == first && !grapheme_starts(s, r.start);
+                    #[cfg(test)]
+                    let glued = glued && !tests::UNGLUED.with(std::cell::Cell::get);
                     // A ligature's continuations follow its start in LTR
                     // and come before it in RTL (visually); a ligature is
                     // one atom, in one glyph run.
-                    let joins = open.is_some_and(|u| if c.is_rtl() { u.4 } else { continues });
+                    let joins = open.is_some_and(|u| {
+                        (if c.is_rtl() { u.4 } else { continues })
+                            || (glued && u.3.1 == r.start)
+                            || (u.5 && r.end == u.3.0)
+                    });
                     match open.as_mut() {
                         Some(u) if joins => {
                             u.1 += c.advance();
                             u.2 &= c.is_space_or_nbsp();
+                            if r.start < u.3.0 {
+                                u.5 = glued;
+                            }
                             u.3 = (u.3.0.min(r.start), u.3.1.max(r.end));
                             u.4 = continues;
                         }
                         _ => {
-                            if let Some((ux, advance, space, range, _)) = open.take() {
+                            if let Some((ux, advance, space, range, ..)) = open.take() {
                                 f(ux, advance, space, range);
                             }
-                            open = Some((x, c.advance(), c.is_space_or_nbsp(), (r.start, r.end), continues));
+                            open = Some((x, c.advance(), c.is_space_or_nbsp(), (r.start, r.end), continues, glued));
                         }
                     }
                     x += c.advance();
                 }
             }
             PositionedLayoutItem::InlineBox(b) => {
-                if let Some((ux, advance, space, range, _)) = open.take() {
+                if let Some((ux, advance, space, range, ..)) = open.take() {
                     f(ux, advance, space, range);
                 }
                 f(b.x, b.width, false, box_range(s, b.id));
             }
         }
     }
-    if let Some((ux, advance, space, range, _)) = open {
+    if let Some((ux, advance, space, range, ..)) = open {
         f(ux, advance, space, range);
     }
 }
@@ -3797,6 +3871,8 @@ struct DrawScratch {
     ascents: Scratch<Option<f32>>,
     cuts: Scratch<(f32, f32)>,
     segments: Scratch<(f32, f32)>,
+    /// A truncated line's units ([`cut_units`]).
+    units: Scratch<CutUnit>,
     under: DecorationMarks,
     through: DecorationMarks,
     backgrounds: Scratch<(Bounds, f32, Color)>,
@@ -3812,6 +3888,7 @@ impl DrawScratch {
         self.ascents.trim();
         self.cuts.trim();
         self.segments.trim();
+        self.units.trim();
         self.under.trim();
         self.through.trim();
         self.backgrounds.trim();

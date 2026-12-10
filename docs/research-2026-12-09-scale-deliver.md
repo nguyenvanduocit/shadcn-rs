@@ -1,0 +1,9 @@
+# Presented geometry for pointer-transparent recipients
+
+A press on a child should reach an ancestor's handler in that ancestor's own coordinates. The presentation that picked the child also owns the geometry used to deliver the event. On a long list, sampling a transform must keep the layout-space hit index and the recipient table. The seeded dispatch case checks table identity across matrix edits and tests delivery from a retained snapshot after a newer layout.
+
+Flutter's `BoxHitTestResult.addWithPaintTransform` inverts the paint transform, rejects singular matrices, and records the transform on the path it builds. Its dispatcher applies the transform held by each entry when invoking the corresponding target. Our ancestor handler runs even when its box took no hit, so the hit index alone cannot provide the equivalent per-recipient geometry. See `references/flutter/packages/flutter/lib/src/rendering/box.dart:804–816,872–887` and `references/flutter/packages/flutter/lib/src/gestures/binding.dart:506–508`.
+
+Ladybird's pointer-events regression probes within a fixed, pointer-transparent box and checks that neither the box nor its parent is picked solely on that account. The SCALE-DELIVER probe pairs that miss with a child hit that must still reach the transparent ancestor's handler. See `references/ladybird/Tests/LibWeb/Text/input/hit_testing/pointer-events-no-parent-extension.html:5–14`.
+
+SCALE-HIT covers Chromium's hit testing and Flutter's transform bugs in more detail. SCALE-DELIVER follows the same presented property trees and publishes a sparse companion table so the hit and wheel indices keep their existing selection semantics. Revisit the publisher if a geometry-only edit rebuilds the hit index or a matrix-only edit replaces either table. [SCALE-HIT research](research-2026-12-09-scale-hit.md)

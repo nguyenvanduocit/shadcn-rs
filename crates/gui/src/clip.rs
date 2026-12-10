@@ -18,10 +18,12 @@ use crate::style::Corners;
 
 /// How much of the pixel centred on `p` the box `rect` (x, y, width,
 /// height) with used radii `radii` (top left, top right, bottom right,
-/// bottom left) and corners `superellipse(k)` covers (`shape_cov`).
+/// bottom left) and corners `superellipse(k)` covers (`shape_cov`). A box
+/// with an edge not finite (a NaN or infinite side, or a snapped width
+/// that is NaN) covers nothing.
 #[must_use]
 pub(crate) fn coverage(rect: [f32; 4], radii: [f32; 4], k: f32, p: [f32; 2]) -> f32 {
-    if rect[2] <= 0.0 || rect[3] <= 0.0 {
+    if !kept_box(rect) {
         return 0.0;
     }
     if k == 1.0 {
@@ -35,6 +37,14 @@ pub(crate) fn coverage(rect: [f32; 4], radii: [f32; 4], k: f32, p: [f32; 2]) -> 
         return (0.5 - rrect_sdf(p, rect, radii)).clamp(0.0, 1.0);
     }
     (0.5 - shape_sdf(p, rect, radii, k)).clamp(0.0, 1.0)
+}
+
+/// Whether box `rect` (x, y, width, height) can keep anything: every edge
+/// finite and a width and height above 0. HIT-INDEX-GEN: a clip at x NaN
+/// or -inf (snapped, its width NaN) passed a test of its size alone, and
+/// the area rule clamped between NaN bounds, which panics.
+fn kept_box(rect: [f32; 4]) -> bool {
+    rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0
 }
 
 fn pick_corner(c: [f32; 2], radii: [f32; 4]) -> f32 {
@@ -115,10 +125,11 @@ fn curved_sdf(p: [f32; 2], rect: [f32; 4], radii: [f32; 4], k: f32) -> f32 {
 /// scale from the clip's space into the target's pixels, `aligned` whether
 /// that map keeps axes: where both are one to one, by the pixel's area;
 /// else by distance, measured in the target's pixels (one pixel wide).
-/// A clip of no width or height keeps nothing, by area or by distance.
+/// A clip of no width or height, or with an edge not finite, keeps
+/// nothing, by area or by distance.
 #[must_use]
 pub(crate) fn coverage_at(rect: [f32; 4], radii: [f32; 4], k: f32, q: [f32; 2], scale: f32, aligned: bool) -> f32 {
-    if rect[2] <= 0.0 || rect[3] <= 0.0 {
+    if !kept_box(rect) {
         return 0.0;
     }
     if scale == 1.0 && aligned {
@@ -409,8 +420,13 @@ impl<'a> HitView<'a> {
             };
             let off = self.props.transform(space.transform).offset;
             let q = (p.0 - off.0, p.1 - off.1);
+            // The point's and the offset's share of what rounding may
+            // move an edge by between this and `takes` ([`ROUNDING`]).
+            let near = ROUNDING * (p.0.abs() + p.1.abs() + off.0.abs() + off.1.abs());
             boxes.clear();
-            space.boxes.query(q, best, |i| index.bounds_of(i), &mut boxes);
+            space
+                .boxes
+                .query(Probe { at: q, near }, best, |i| index.bounds_of(i), &mut boxes);
             for &i in &space.loose {
                 candidate();
                 if best.is_none_or(|b| i > b) {
@@ -679,6 +695,21 @@ const FANOUT: usize = 16;
 /// How far past its rectangle a box is still a candidate (logical px):
 /// what rounding between `takes` and the index might move a point by.
 const SLACK: f32 = 0.01;
+/// What f32 rounding may move an edge by, per unit of the magnitudes it is
+/// computed from. The rule (`takes`) and the index place one edge by
+/// different sums: the rule adds the offset to the box (`rect + off`, then
+/// its slop, its width), the index takes it from the point (`p - off`) and
+/// tests the box less its slop and [`SLACK`]. Between them they round at
+/// most nine times, each by at most half an ulp, `EPSILON / 2` of a value
+/// no larger than `|p| + |off|` plus the box's own magnitudes: `4.5 ·
+/// EPSILON` in all, so `8 · EPSILON` covers it with room for the rounding
+/// of the tolerance itself. Its share from the box is added to the box's
+/// bounds when the index is made ([`HitIndex::build`]), its share from the
+/// point and the offset to the query ([`HitView::hit_place`]): the index
+/// only takes in more candidates, never fewer. Under 2^17 px [`SLACK`]
+/// alone covers it; past that (a box far into a zoomed-out space) the two
+/// roundings differ by more (HIT-INDEX-GEN).
+const ROUNDING: f32 = 8.0 * f32::EPSILON;
 /// How far past its bounds on the canvas a space is still mapped into
 /// (logical px), and per unit of the farthest coordinate: what rounding
 /// between mapping its corners out and the point in might move it by.
@@ -734,13 +765,22 @@ impl HitIndex {
         let mut by_space: crate::hash::Map<u32, usize> = crate::hash::Map::default();
         let mut members: Vec<(u32, Vec<u32>)> = Vec::new();
         for (i, h) in hits.iter().enumerate() {
-            let sl = |v: f32| v.max(0.0) + SLACK;
             let r = h.rect;
+            let s = h.slop;
+            // The box's share of what rounding may move its edges by
+            // ([`ROUNDING`]).
+            let near = ROUNDING
+                * [r.x, r.y, r.width, r.height, s.top, s.right, s.bottom, s.left]
+                    .iter()
+                    .map(|v| v.abs())
+                    .filter(|v| v.is_finite())
+                    .sum::<f32>();
+            let sl = |v: f32| v.max(0.0) + SLACK + near;
             bounds.push([
-                r.x - sl(h.slop.left),
-                r.y - sl(h.slop.top),
-                r.x + r.width.max(0.0) + sl(h.slop.right),
-                r.y + r.height.max(0.0) + sl(h.slop.bottom),
+                r.x - sl(s.left),
+                r.y - sl(s.top),
+                r.x + r.width.max(0.0) + sl(s.right),
+                r.y + r.height.max(0.0) + sl(s.bottom),
             ]);
             let k = *by_space.entry(h.transform).or_insert_with(|| {
                 members.push((h.transform, Vec::new()));
@@ -801,10 +841,13 @@ impl HitIndex {
         }
         let Some(frame) = placed.frames.front() else { return };
         out.extend(frame.always.iter().copied());
-        frame
-            .shape
-            .tree
-            .query_levels(&frame.levels, at, None, |k| frame.bounds_of(k), out);
+        frame.shape.tree.query_levels(
+            &frame.levels,
+            Probe { at, near: 0.0 },
+            None,
+            |k| frame.bounds_of(k),
+            out,
+        );
     }
 
     /// Place the spaces on the canvas for frame `key`: each space's extent
@@ -1068,9 +1111,10 @@ impl Rtree {
         }
     }
 
-    /// The entries whose bounds hold `q` and that lie above `floor`, into
-    /// `out`, by the tree's own bounds.
-    fn query(&self, q: (f32, f32), floor: Option<u32>, bounds: impl Fn(u32) -> Option<[f32; 4]>, out: &mut Vec<u32>) {
+    /// The entries whose bounds, grown by `q.near` on every side, hold
+    /// `q.at` and that lie above `floor`, into `out`, by the tree's own
+    /// bounds.
+    fn query(&self, q: Probe, floor: Option<u32>, bounds: impl Fn(u32) -> Option<[f32; 4]>, out: &mut Vec<u32>) {
         self.query_levels(&self.levels, q, floor, bounds, out);
     }
 
@@ -1078,7 +1122,7 @@ impl Rtree {
     fn query_levels(
         &self,
         levels: &[Vec<RNode>],
-        q: (f32, f32),
+        q: Probe,
         floor: Option<u32>,
         bounds: impl Fn(u32) -> Option<[f32; 4]>,
         out: &mut Vec<u32>,
@@ -1100,7 +1144,7 @@ impl Rtree {
         levels: &[Vec<RNode>],
         l: usize,
         node: &RNode,
-        q: (f32, f32),
+        q: Probe,
         floor: Option<u32>,
         bounds: &impl Fn(u32) -> Option<[f32; 4]>,
         out: &mut Vec<u32>,
@@ -1153,9 +1197,22 @@ fn union(bounds: impl Iterator<Item = [f32; 4]>) -> [f32; 4] {
     )
 }
 
-/// Whether `b` holds `q`.
-fn within(b: [f32; 4], q: (f32, f32)) -> bool {
-    q.0 >= b[0] && q.0 <= b[2] && q.1 >= b[1] && q.1 <= b[3]
+/// A point an [`Rtree`] is asked for, and how far past an entry's bounds
+/// it still holds the point ([`ROUNDING`]; 0 for the space tree, whose
+/// bounds carry [`MARGIN`]).
+#[derive(Clone, Copy)]
+struct Probe {
+    at: (f32, f32),
+    near: f32,
+}
+
+/// Whether `b`, grown by `q.near` on every side, holds `q.at`. A NaN
+/// `near` (a point or offset not a number) holds nothing; so does a NaN
+/// point, as `takes` takes it nowhere.
+fn within(b: [f32; 4], q: Probe) -> bool {
+    let (x, y) = q.at;
+    let n = q.near;
+    x >= b[0] - n && x <= b[2] + n && y >= b[1] - n && y <= b[3] + n
 }
 
 impl HitSpace {
@@ -1363,6 +1420,9 @@ fn resampled(g: (f32, f32), mut kept: impl FnMut((f32, f32)) -> Option<f32>) -> 
     }
     Some(sum)
 }
+
+#[cfg(test)]
+mod index_gen;
 
 #[cfg(test)]
 mod tests {

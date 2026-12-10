@@ -258,6 +258,358 @@ fn culling_and_order_follow_edits() {
     assert_eq!(w.len(), 1);
 }
 
+/// Class 26: a click hits the shape the canvas paints, not its box. Empty
+/// space inside a diagonal stroke's box, a triangle's or a ring's hole
+/// falls through to what is below.
+#[test]
+fn a_hit_takes_the_painted_shape_not_its_box() {
+    use crate::figure::Stroke;
+    let ink = Gradient::Solid(Color::BLACK);
+    let w = world();
+    let under = w.add(WorldPath::rect(0.0, 0.0, 100.0, 100.0), black());
+    let line = w.add(
+        WorldPath::new().move_to(0.0, 0.0).line_to(100.0, 100.0),
+        PathStyle::stroke(ink.clone(), Stroke::new(4.0)),
+    );
+    assert_eq!(w.hit((80.0, 20.0), 1.0), Some(under), "beside the stroke, in its box");
+    assert_eq!(w.hit((50.0, 50.0), 0.0), Some(line));
+    // 1.41 from the line: within half its width.
+    assert_eq!(w.hit((52.0, 50.0), 0.0), Some(line));
+    // 2.83 from it: past half its width, within it and the slop.
+    assert_eq!(w.hit((54.0, 50.0), 0.0), Some(under));
+    assert_eq!(w.hit((54.0, 50.0), 1.0), Some(line));
+    // A butt end stops at its point; a round one reaches half the width past it.
+    assert_eq!(w.hit((-1.0, -1.0), 0.0), None, "past a butt end");
+    let round = w.add(
+        WorldPath::new().move_to(150.0, 0.0).line_to(150.0, 100.0),
+        PathStyle::stroke(ink, Stroke::round(4.0)),
+    );
+    assert_eq!(w.hit((150.0, -1.5), 0.0), Some(round), "inside a round end");
+
+    let tri = w.add(
+        WorldPath::new()
+            .move_to(200.0, 0.0)
+            .line_to(300.0, 0.0)
+            .line_to(200.0, 100.0)
+            .close(),
+        black(),
+    );
+    assert_eq!(w.hit((290.0, 90.0), 0.0), None, "the triangle's empty half");
+    assert_eq!(w.hit((210.0, 10.0), 0.0), Some(tri));
+    // 0.71 past its long side: only within the slop.
+    assert_eq!(w.hit((250.5, 50.5), 0.0), None);
+    assert_eq!(w.hit((250.5, 50.5), 1.0), Some(tri));
+
+    let dot = w.add(WorldPath::rect(440.0, 40.0, 20.0, 20.0), black());
+    let ring = w.add(
+        WorldPath::rect(400.0, 0.0, 100.0, 100.0)
+            .move_to(425.0, 25.0)
+            .line_to(425.0, 75.0)
+            .line_to(475.0, 75.0)
+            .line_to(475.0, 25.0)
+            .close(),
+        black(),
+    );
+    assert_eq!(w.hit((450.0, 50.0), 0.0), Some(dot), "through the ring's hole");
+    assert_eq!(w.hit((410.0, 10.0), 0.0), Some(ring));
+}
+
+/// A hit in a million objects stacked under the point examines about
+/// `log n` tree nodes and objects, not the stack: the tree keeps each
+/// subtree's greatest rank and the search stops at the first object taken.
+#[test]
+fn a_hit_in_a_million_stacked_objects_examines_about_log_n() {
+    let n: u32 = 1_000_000;
+    let w = world();
+    let mut rng = crate::testing::Rng::new(9);
+    let ids = w.extend((0..n).map(|_| {
+        let (x, y) = (f64::from(rng.unit()) * 5.0, f64::from(rng.unit()) * 5.0);
+        (WorldPath::rect(x, y, 10.0, 10.0), black())
+    }));
+    let log_n = u64::from(n.ilog2());
+    let spent = |f: &dyn Fn() -> Option<super::ObjectId>| {
+        let before = super::candidates();
+        let hit = f();
+        (hit, super::candidates() - before)
+    };
+    let (hit, cost) = spent(&|| w.hit((7.0, 7.0), 0.0));
+    assert_eq!(hit, ids.last().copied());
+    assert!(cost <= 4 * log_n, "the topmost of {n}: {cost} examined");
+    // The ten on top refused: a path for each of the eleven objects taken
+    // from the tree (the ranks are scattered across it by place).
+    let top = n - 10;
+    let (hit, cost) = spent(&|| w.hit_where((7.0, 7.0), 0.0, |id| id.get() < top));
+    assert_eq!(hit, Some(super::ObjectId::new(top - 1)));
+    assert!(cost <= 11 * 4 * log_n, "past ten refused: {cost} examined");
+    // Raised from the bottom to the top.
+    w.raise_above(ids[0], ids.last().copied());
+    let (hit, cost) = spent(&|| w.hit((7.0, 7.0), 0.0));
+    assert_eq!(hit, Some(ids[0]));
+    assert!(cost <= 4 * log_n, "after a raise: {cost} examined");
+    // Raised, then folded into the tree copy by objects added elsewhere:
+    // the raised object is found by the tree.
+    w.raise_above(ids[1], Some(ids[0]));
+    let elsewhere: Vec<(WorldPath, PathStyle)> = (0..=super::FOLD)
+        .map(|_| (WorldPath::rect(100.0, 100.0, 1.0, 1.0), black()))
+        .collect();
+    w.extend(elsewhere);
+    let (hit, cost) = spent(&|| w.hit((7.0, 7.0), 0.0));
+    assert_eq!(hit, Some(ids[1]));
+    assert!(cost <= 4 * log_n, "after a raise and a fold: {cost} examined");
+}
+
+/// Review r1 (Codex 1, Claude C1), class 13: removals keep the search to
+/// about one path. Removed objects' leaves in the tree copy carry no rank,
+/// so a hit never opens them, and a removal costs a path, not the tree.
+#[test]
+fn a_hit_after_removals_examines_about_log_n() {
+    let w = world();
+    let ids = w.extend((0..8192).map(|_| (WorldPath::rect(0.0, 0.0, 10.0, 10.0), black())));
+    let cost = || {
+        let b = super::candidates();
+        let h = w.hit((5.0, 5.0), 0.0);
+        (h, super::candidates() - b)
+    };
+    let (_, initial) = cost();
+    for id in &ids[4096..] {
+        w.remove(*id);
+    }
+    let (hit, after) = cost();
+    assert_eq!(hit, Some(ids[4095]));
+    assert!(after <= initial + 24, "after 4096 removals: {after} examined (before {initial})");
+    // Moved away from the point: their leaves left behind carry no rank either.
+    for id in &ids[2048..4096] {
+        w.translate(*id, (1000.0, 0.0));
+    }
+    let (hit, moved) = cost();
+    assert_eq!(hit, Some(ids[2047]));
+    assert!(moved <= initial + 24, "after 2048 moves: {moved} examined (before {initial})");
+}
+
+/// Review r1 (Codex 2), class 26: a quadratic whose control point lies past
+/// its end on the same line paints out to the turn; the hit takes it there.
+#[test]
+fn a_curve_that_doubles_back_is_hit_where_it_is_painted() {
+    use crate::figure::Stroke;
+    let w = world();
+    let id = w.add(
+        WorldPath::new().move_to(0.0, 0.0).quad_to(100.0, 0.0, 10.0, 0.0),
+        PathStyle::stroke(Gradient::Solid(Color::BLACK), Stroke::round(2.0)),
+    );
+    let view = WorldView {
+        key: 1,
+        bounds: Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        },
+        world: w.snapshot(),
+        camera: Camera::default().center((52.0, -0.5)),
+        tiled: false,
+    };
+    let shot = shoot(&mut gpu(), view, (100, 100));
+    assert_eq!(shot.pixel(50, 50).map(|c| c[0]), Some(0), "the GPU inks (52.5, 0)");
+    assert_eq!(w.hit((52.5, 0.0), 0.0), Some(id));
+}
+
+/// Review r1 (Codex 3), class 26: a diagonal square end reaches half the
+/// width times √2 past the path's box on an axis; the hit finds it there.
+#[test]
+fn a_diagonal_square_end_is_hit_at_its_painted_corner() {
+    use crate::figure::{Cap, Stroke};
+    let w = world();
+    let id = w.add(
+        WorldPath::new().move_to(0.0, 0.0).line_to(100.0, 100.0),
+        PathStyle::stroke(Gradient::Solid(Color::BLACK), Stroke::new(20.0).cap(Cap::Square)),
+    );
+    // The cap's corner is at (-14.1, 0): (-12, 0) is inside it.
+    assert_eq!(w.hit((-12.0, 0.0), 0.0), Some(id));
+}
+
+/// Review r1 (Codex 4), class 26: a square end on a path of no length
+/// paints a square, as the renderer draws it, not a disc.
+#[test]
+fn a_zero_length_square_end_is_hit_as_a_square() {
+    use crate::figure::{Cap, Stroke};
+    let w = world();
+    let id = w.add(
+        WorldPath::new().move_to(50.0, 50.0).line_to(50.0, 50.0),
+        PathStyle::stroke(Gradient::Solid(Color::BLACK), Stroke::new(20.0).cap(Cap::Square)),
+    );
+    assert_eq!(w.hit((58.0, 58.0), 0.0), Some(id), "in the square's corner");
+    assert_eq!(w.hit((61.0, 50.0), 0.0), None, "past its side");
+}
+
+/// Review r1 (Claude), class 5: strokes at coordinates near the top of
+/// `f64` are hit where they are, no product overflowing on the way.
+#[test]
+fn strokes_at_huge_coordinates_are_hit() {
+    use crate::figure::Stroke;
+    let ink = Gradient::Solid(Color::BLACK);
+    let w = world();
+    let under = w.add(WorldPath::rect(-10.0, -10.0, 20.0, 20.0), black());
+    let wide = w.add(
+        WorldPath::new().move_to(-1e200, 0.0).line_to(1e200, 0.0),
+        PathStyle::stroke(ink.clone(), Stroke::new(2.0)),
+    );
+    assert_eq!(w.hit((0.0, 0.5), 0.0), Some(wide), "on a line from -1e200 to 1e200");
+    assert_eq!(w.hit((0.0, 5.0), 0.0), Some(under), "beside it");
+    let far = w.add(
+        WorldPath::new().move_to(0.0, 0.0).line_to(2e160, 2e160),
+        PathStyle::stroke(ink, Stroke::new(4.0)),
+    );
+    assert_eq!(w.hit((1e160, 1e160), 0.0), Some(far), "on a diagonal 2e160 long");
+}
+
+/// The hit's referee by pixels (class 26, review r1 D3): seeded worlds of
+/// fills and strokes (curves that double back, sharp miters, every cap and
+/// join, dots, dashes), each object its own opaque colour, shot by the GPU.
+/// At a pixel whose neighbourhood (one pixel plus the slop) is all one
+/// colour, the topmost object within the slop is the one of that colour
+/// (none on the background): what `hit` picks must be that one. It shares
+/// nothing with the hit but the world.
+#[test]
+fn hits_agree_with_the_pixels_the_gpu_paints() {
+    use crate::figure::{Cap, Dash, Join, Stroke};
+    let mut gpu = gpu();
+    let side = 96_u32;
+    let mut checked = 0_usize;
+    for seed in 0..200_u64 {
+        let w = world();
+        let mut rng = crate::testing::Rng::new(7000 + seed);
+        let mut unit = |lo: f64, hi: f64| lo + f64::from(rng.unit()) * (hi - lo);
+        let mut palette: Vec<(super::ObjectId, [u8; 3])> = Vec::new();
+        for k in 0..12_u8 {
+            let rgb = [16 * k, 255 - 16 * k, (k % 4) * 60];
+            let paint = Gradient::Solid(Color::hex(
+                (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]),
+            ));
+            let p = |u: &mut dyn FnMut(f64, f64) -> f64| (u(8.0, 88.0), u(8.0, 88.0));
+            let kind = (unit(0.0, 8.0) as u32).min(7);
+            let (a, b, c) = (p(&mut unit), p(&mut unit), p(&mut unit));
+            let width = unit(2.0, 30.0) as f32;
+            let cap = [Cap::Butt, Cap::Round, Cap::Square][(unit(0.0, 3.0) as usize).min(2)];
+            let join = [Join::Miter, Join::Round, Join::Bevel][(unit(0.0, 3.0) as usize).min(2)];
+            let stroke = Stroke::new(width).cap(cap).join(join).miter_limit(unit(1.0, 8.0) as f32);
+            let (path, style) = match kind {
+                0 => (
+                    WorldPath::rect(a.0, a.1, unit(4.0, 30.0), unit(4.0, 30.0)),
+                    PathStyle::fill(paint),
+                ),
+                1 => (
+                    WorldPath::new()
+                        .move_to(a.0, a.1)
+                        .quad_to(b.0, b.1, c.0, c.1)
+                        .line_to(b.0, a.1)
+                        .close(),
+                    PathStyle::fill(paint),
+                ),
+                2 => (
+                    WorldPath::new().move_to(a.0, a.1).line_to(b.0, b.1).line_to(c.0, c.1),
+                    PathStyle::stroke(paint, stroke),
+                ),
+                3 => {
+                    // A quadratic doubling back along one line (Codex 2).
+                    let t = unit(1.5, 4.0);
+                    let ctrl = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                    (
+                        WorldPath::new().move_to(a.0, a.1).quad_to(ctrl.0, ctrl.1, b.0, b.1),
+                        PathStyle::stroke(paint, stroke),
+                    )
+                }
+                4 => (
+                    // A path of no length: a dot by its cap (Codex 4).
+                    WorldPath::new().move_to(a.0, a.1).line_to(a.0, a.1),
+                    PathStyle::stroke(paint, stroke.width(unit(6.0, 20.0) as f32)),
+                ),
+                7 => (
+                    WorldPath::new().move_to(a.0, a.1).line_to(b.0, b.1),
+                    PathStyle::stroke(paint, stroke.cap(Cap::Square).join(Join::Round)),
+                ),
+                5 => (
+                    WorldPath::new().move_to(a.0, a.1).cubic_to(b.0, b.1, c.0, c.1, b.0, a.1),
+                    PathStyle::stroke(paint, stroke),
+                ),
+                _ => (
+                    WorldPath::new().move_to(a.0, a.1).line_to(b.0, b.1),
+                    PathStyle::stroke(
+                        paint,
+                        stroke.dash(Some(Dash::default().array(vec![unit(3.0, 9.0) as f32, unit(3.0, 9.0) as f32]))),
+                    ),
+                ),
+            };
+            palette.push((w.add(path, style), rgb));
+        }
+        let view = WorldView {
+            key: seed,
+            bounds: Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: side as f32,
+                height: side as f32,
+            },
+            world: w.snapshot(),
+            camera: Camera::default().center((f64::from(side) / 2.0, f64::from(side) / 2.0)),
+            tiled: false,
+        };
+        let shot = shoot(&mut gpu, view, (side, side));
+        let colour = |x: i64, y: i64| {
+            let (x, y) = (u32::try_from(x).ok()?, u32::try_from(y).ok()?);
+            shot.pixel(x, y).map(|c| [c[0], c[1], c[2]])
+        };
+        let same = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(p, q)| p.abs_diff(q) <= 2);
+        for _ in 0..400 {
+            let (x, y) = (unit(0.0, f64::from(side)) as i64, unit(0.0, f64::from(side)) as i64);
+            let slop = if unit(0.0, 1.0) < 0.5 { 0.0 } else { unit(0.0, 2.0) };
+            let r = 1 + slop.ceil() as i64;
+            let Some(here) = colour(x, y) else { continue };
+            let uniform = (-r..=r).all(|dy| (-r..=r).all(|dx| colour(x + dx, y + dy).is_some_and(|c| same(c, here))));
+            if !uniform {
+                continue;
+            }
+            let expected = if same(here, [255, 255, 255]) {
+                None
+            } else {
+                match palette.iter().find(|(_, c)| same(*c, here)) {
+                    Some((id, _)) => Some(*id),
+                    None => continue,
+                }
+            };
+            let at = (x as f64 + 0.5, y as f64 + 0.5);
+            assert_eq!(
+                w.hit(at, slop),
+                expected,
+                "seed {seed}: at {at:?} within {slop}, the pixels show {here:?}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 40_000, "pixels judged: {checked}");
+}
+
+/// Classes 2 and 5: a `pick` that edits the world mid-search (raises,
+/// removes, adds) leaves the search on the snapshot it started from, and
+/// a point or slop that is NaN or infinite answers without a panic.
+#[test]
+fn a_hit_survives_a_pick_that_edits_the_world_and_odd_numbers() {
+    let w = world();
+    let ids = w.extend((0..2000).map(|i| (WorldPath::rect(f64::from(i % 7), 0.0, 10.0, 10.0), black())));
+    let seen = std::cell::Cell::new(0_u32);
+    let hit = w.hit_where((8.0, 5.0), 0.0, |id| {
+        seen.set(seen.get() + 1);
+        w.raise_above(id, None);
+        w.remove(ids[0]);
+        w.add(WorldPath::rect(0.0, 0.0, 20.0, 20.0), black());
+        seen.get() == 3
+    });
+    assert_eq!(hit, Some(ids[1997]), "the third from the top as the search began");
+    assert_eq!(w.hit((f64::NAN, 5.0), 0.0), None);
+    assert!(w.hit((8.0, 5.0), f64::NAN).is_some(), "a NaN slop is no slop");
+    assert!(w.hit((8.0, 5.0), f64::INFINITY).is_some());
+    assert_eq!(w.hit((f64::INFINITY, 5.0), 1.0), None);
+}
+
 #[test]
 fn a_huge_fill_cut_to_the_view_keeps_its_winding() {
     // A ring (outer square, inner square the other way round) far larger
@@ -1055,18 +1407,42 @@ fn text_in_a_canvas_wraps_to_its_width() {
 
 #[test]
 fn snapshots_find_what_a_scan_finds_through_edits() {
-    // Adds, moves, raises, removals and lifts, past the point where the
-    // tree is copied again: what a snapshot finds in an area, in order, is
-    // what a scan of every object finds.
+    // Adds (boxes, diagonal strokes, triangles), moves, raises, removals
+    // and lifts, past the point where the tree is copied again: what a
+    // snapshot finds in an area, in order, is what a scan of every object
+    // finds; and the object a hit picks (topmost, by the painted shape,
+    // past `pick`) is the one a scan of every object by its order key
+    // picks with the same shape test, independent of the tree and ranks.
+    use crate::figure::{Cap, Stroke};
     let w = world();
     let mut rng = crate::testing::Rng::new(41);
     let mut ids: Vec<super::ObjectId> = Vec::new();
     let mut unit = || f64::from(rng.unit());
+    let mut hits = 0_usize;
     for step in 0..3000 {
         let r = unit();
         if ids.len() < 50 || r < 0.35 {
             let (x, y) = (unit() * 1000.0, unit() * 1000.0);
-            ids.push(w.add(WorldPath::rect(x, y, 5.0, 5.0), black()));
+            let (dx, dy) = (unit() * 60.0 - 30.0, unit() * 60.0 - 30.0);
+            let kind = unit();
+            ids.push(if kind < 0.4 {
+                w.add(WorldPath::rect(x, y, 5.0 + dx.abs(), 5.0 + dy.abs()), black())
+            } else if kind < 0.7 {
+                let cap = [Cap::Butt, Cap::Round, Cap::Square][((kind - 0.4) * 10.0) as usize % 3];
+                w.add(
+                    WorldPath::new().move_to(x, y).line_to(x + dx, y + dy),
+                    PathStyle::stroke(Gradient::Solid(Color::BLACK), Stroke::new(3.0).cap(cap)),
+                )
+            } else {
+                w.add(
+                    WorldPath::new()
+                        .move_to(x, y)
+                        .line_to(x + dx, y)
+                        .quad_to(x + dx, y + dy, x, y + dy)
+                        .close(),
+                    black(),
+                )
+            });
         } else {
             let at = ((unit() * ids.len() as f64) as usize).min(ids.len() - 1);
             let id = ids[at];
@@ -1101,7 +1477,89 @@ fn snapshots_find_what_a_scan_finds_through_edits() {
             let scan: Vec<u32> = scan.into_iter().map(|(_, i)| i).collect();
             assert_eq!(found, scan, "step {step}");
         }
+        // The tree copy's tops, each the greatest rank under it (GPUI's
+        // structural check on its bounds tree, here every step).
+        if let Err(e) = w.snapshot().base.tops_hold() {
+            panic!("step {step}: {e}");
+        }
+        // Hits at every step, at points near objects (on, beside, inside),
+        // some refusing every third id.
+        for q in 0..4 {
+            let near = ids[((unit() * ids.len() as f64) as usize).min(ids.len() - 1)];
+            let s = w.snapshot();
+            let Some(o) = s.live_object(near.0).or_else(|| s.object(near.0)) else {
+                continue;
+            };
+            let b = o.bbox;
+            let at = (
+                b[0] + (b[2] - b[0]) * unit() * 1.2 - (b[2] - b[0]) * 0.1,
+                b[1] + (b[3] - b[1]) * unit() * 1.2 - (b[3] - b[1]) * 0.1,
+            );
+            let slop = if q % 2 == 0 { 0.0 } else { unit() * 3.0 };
+            let pick = |id: super::ObjectId| q < 2 || !id.get().is_multiple_of(3);
+            let found = w.hit_where(at, slop, pick);
+            let mut scan: Vec<(super::zkey::ZKey, u32)> = ids
+                .iter()
+                .filter_map(|id| {
+                    let o = s.live_object(id.0).or_else(|| s.object(id.0))?;
+                    (o.takes(at, slop) && pick(*id)).then(|| (o.z.clone(), id.0))
+                })
+                .collect();
+            scan.sort();
+            let expected = scan.last().map(|(_, i)| super::ObjectId::new(*i));
+            assert_eq!(found, expected, "step {step}: hit at {at:?} within {slop}");
+            hits += usize::from(expected.is_some());
+        }
     }
+    assert!(hits > 2000, "most hits find an object: {hits}");
+}
+
+/// The shape test the hit and its referee share, against points worked out
+/// by hand: a fill's winding by its rule, a stroke's ends by their caps.
+#[test]
+fn the_shape_test_follows_winding_and_caps() {
+    use crate::figure::{Cap, Stroke};
+    let ink = Gradient::Solid(Color::BLACK);
+    let w = world();
+    // A bow tie: two triangles meeting at (50, 50), one wound each way.
+    let tie = w.add(
+        WorldPath::new()
+            .move_to(0.0, 0.0)
+            .line_to(100.0, 100.0)
+            .line_to(100.0, 0.0)
+            .line_to(0.0, 100.0)
+            .close(),
+        black(),
+    );
+    // An open fill closes itself: an L of two lines fills a triangle.
+    let open = w.add(
+        WorldPath::new()
+            .move_to(200.0, 0.0)
+            .line_to(300.0, 0.0)
+            .line_to(300.0, 100.0),
+        black(),
+    );
+    let square = w.add(
+        WorldPath::new().move_to(400.0, 50.0).line_to(500.0, 50.0),
+        PathStyle::stroke(ink.clone(), Stroke::new(10.0).cap(Cap::Square)),
+    );
+    let butt = w.add(
+        WorldPath::new().move_to(600.0, 50.0).line_to(700.0, 50.0),
+        PathStyle::stroke(ink, Stroke::new(10.0)),
+    );
+    let s = w.snapshot();
+    let o = |id: super::ObjectId| s.object(id.0).unwrap();
+    assert!(o(tie).takes((90.0, 50.0), 0.0) && o(tie).takes((10.0, 50.0), 0.0));
+    assert!(!o(tie).takes((50.0, 10.0), 0.0) && !o(tie).takes((50.0, 90.0), 0.0));
+    assert!(o(open).takes((290.0, 10.0), 0.0) && !o(open).takes((210.0, 90.0), 0.0));
+    // Past the square end by 4 (within its 5), and past it by 6.
+    assert!(o(square).takes((504.0, 54.0), 0.0) && !o(square).takes((506.0, 50.0), 0.0));
+    assert!(o(square).takes((506.0, 50.0), 1.5));
+    // Past the butt end by 0.9: only with a slop of 1 (exactly 1 past is
+    // the slop's edge, judged either way within rounding).
+    assert!(!o(butt).takes((700.9, 50.0), 0.0) && o(butt).takes((700.9, 50.0), 1.0));
+    // Beside the butt line: 4 from it (within 5), 6 from it.
+    assert!(o(butt).takes((650.0, 54.0), 0.0) && !o(butt).takes((650.0, 56.0), 0.0));
 }
 
 /// Text a cold frame's paint shapes is its own: the live paint after it
@@ -1220,4 +1678,51 @@ fn a_cold_snapshot_leaves_the_worlds_caches_empty() {
         assert!(s.base.with(Option::is_none), "no base cached");
         assert_eq!(s.unshaped.with(Vec::len), 1, "the text still waits for the live paint");
     });
+}
+
+/// Pixel referee seed 5 (class 26): a quadratic turning right back, a
+/// round join inside it. The renderer's minus-side round join swept its
+/// arc from the wrong end (from, near to, …, near from, to); at a cusp
+/// that winding cancelled the other side's and left a hole past the tip,
+/// at some scales only. Painted and hit at a sweep of zooms about a point
+/// 1.9 past the tip, both take it.
+#[test]
+fn a_curve_turning_right_back_is_painted_and_hit_past_its_tip() {
+    use crate::figure::{Cap, Join, Stroke};
+    let src = WorldPath::new()
+        .move_to(47.539127349853516, 35.353267669677734)
+        .quad_to(23.34858253029668, 105.43818806595627, 36.632683753967285, 66.95144939422607);
+    let st = PathStyle::stroke(
+        Gradient::Solid(Color::BLACK),
+        Stroke::new(26.449123).cap(Cap::Square).join(Join::Round),
+    );
+    let at = (34.5, 83.5);
+    let w = world();
+    let id = w.add(src, st);
+    assert_eq!(w.hit(at, 0.0), Some(id), "the hit at its own scale");
+    let mut gpu = gpu();
+    let side = 64_u32;
+    let mut holes = Vec::new();
+    for i in 0..48_u32 {
+        let zoom = 0.5 + f64::from(i) * 0.0625;
+        let view = WorldView {
+            key: u64::from(i),
+            bounds: Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: side as f32,
+                height: side as f32,
+            },
+            world: w.snapshot(),
+            camera: Camera::default().center(at).zoom(zoom),
+            tiled: false,
+        };
+        let shot = shoot(&mut gpu, view, (side, side));
+        // The pixel holding the point: dark where the stroke paints it.
+        let c = shot.pixel(side / 2, side / 2).unwrap();
+        if c[0] > 128 {
+            holes.push((zoom, c));
+        }
+    }
+    assert!(holes.is_empty(), "painted past the tip at every zoom: holes at {holes:?}");
 }
