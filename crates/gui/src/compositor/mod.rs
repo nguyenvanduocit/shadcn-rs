@@ -87,6 +87,7 @@ impl NodeKey {
 /// A scroll container as the compositor scrolls it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollNode {
+    pub(crate) site: u32,
     /// Published identity of the node in the committed tree.
     pub key: NodeKey,
     pub(crate) slot: Option<crate::layout::Slot>,
@@ -2157,6 +2158,9 @@ impl Compositor {
                     return (
                         Wheeled::Scrolled,
                         latch::Boundary {
+                            moved: false,
+                            scroller: node.slot,
+                            site: node.site,
                             began: w.time,
                             open: true,
                         },
@@ -2166,7 +2170,10 @@ impl Compositor {
             return (
                 Wheeled::Nothing,
                 latch::Boundary {
+                    scroller: None,
+                    moved: false,
                     began: w.time,
+                    site: 0,
                     open: true,
                 },
             );
@@ -2179,12 +2186,18 @@ impl Compositor {
             return (
                 Wheeled::Nothing,
                 latch::Boundary {
+                    scroller: None,
+                    moved: false,
                     began: w.time,
+                    site: 0,
                     open: false,
                 },
             );
         };
-        let boundary = latch::Boundary {
+        let mut boundary = latch::Boundary {
+            moved: false,
+            site: 0,
+            scroller: None,
             began: went.began,
             open: self.latch.holds().is_some(),
         };
@@ -2204,10 +2217,13 @@ impl Compositor {
                 };
                 return (Wheeled::Ui(target, step), boundary);
             }
-            Latched::Scroll(instance) => compositing
-                .scroller(instance)
-                .and_then(|(i, _)| u32::try_from(i).ok())
-                .map(|i| WheelTarget(i, self.scroll_stamp(instance, w.seen))),
+            Latched::Scroll(instance) => compositing.scroller(instance).and_then(|(i, node)| {
+                let stamp = self.scroll_stamp(instance, w.seen);
+                boundary.scroller = node.slot;
+                boundary.site = node.site;
+                boundary.moved = self.wheel_moves(node, w.delta, stamp);
+                Some(WheelTarget(u32::try_from(i).ok()?, stamp))
+            }),
         };
         // In units, exactly: the router handed the delta on as a whole
         // number of them ([`motion::Carry`]).
@@ -2367,15 +2383,19 @@ impl Compositor {
     /// a step of routing costs the hit path's, not the page's.
     fn can_scroll(&self, node: &ScrollNode, delta: (f32, f32), shown: &Presented) -> bool {
         let now = self.scene.compositing.scroller(node.instance).map_or(node, |(_, s)| s);
-        let along = if now.rtl { -delta.0 } else { delta.0 };
         let stamp = if self.scrolls.holds_glide(now.instance) {
             shown.scroll_pos(now.instance).map(|pos| (shown.present_at, pos))
         } else {
             None
         };
+        self.wheel_moves(now, delta, stamp)
+    }
+
+    fn wheel_moves(&self, node: &ScrollNode, delta: (f32, f32), stamp: Option<scroll::ScrollStamp>) -> bool {
+        let along = if node.rtl { -delta.0 } else { delta.0 };
         scroll::wheel_moves(
-            self.scrolls.wheel_origin(now, stamp),
-            now.range(),
+            self.scrolls.wheel_origin(node, stamp),
+            node.range(),
             motion::units2((along, delta.1)),
         )
     }

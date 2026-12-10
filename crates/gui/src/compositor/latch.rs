@@ -193,6 +193,10 @@ struct Latch<T, U> {
 /// Platform gesture this event belongs to, and whether the latch remains open after it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Boundary {
+    /// The routed delta can move content, as opposed to stopping a glide or showing an edge scrollbar.
+    pub(crate) moved: bool,
+    pub(crate) site: u32,
+    pub(crate) scroller: Option<crate::layout::Slot>,
     pub(crate) began: u64,
     pub(crate) open: bool,
 }

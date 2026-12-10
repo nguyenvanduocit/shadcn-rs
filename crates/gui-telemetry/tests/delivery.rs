@@ -16,6 +16,8 @@ use gui::window::Input;
 use gui_telemetry::{Config, State, Telemetry};
 use serde_json::Value;
 
+mod support;
+
 fn folder(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cdx-{name}-{}", std::process::id()));
     drop(fs::remove_dir_all(&dir));
@@ -156,8 +158,22 @@ fn a_batch_prefix_is_not_accepted_twice() {
         offline.event("retry", &[("id", &id.to_string()), ("payload", &payload)]);
     }
     drop(offline);
-    let (url, got) = intake(&[202, 500]);
-    drop(Telemetry::start(config(&url, &dir, "review")));
+    // The session is a separate group. Accept it and the events' first prefix,
+    // refuse the suffix once, then let the next run retry what remains.
+    let (url, got) = intake(&[202, 202, 500]);
+    let first = Telemetry::start(config(&url, &dir, "review"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !got.lock().unwrap().iter().any(|log| log["kind"] == "event") {
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(first);
+    let next = Telemetry::start(config(&url, &dir, "review"));
+    while got.lock().unwrap().iter().filter(|log| log["kind"] == "event").count() < 10 {
+        assert!(std::time::Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(next);
     let mut counts = [0u32; 10];
     for log in got.lock().unwrap().iter().filter(|l| l["kind"] == "event") {
         let id: usize = log["app.id"].as_str().unwrap().parse().unwrap();
@@ -184,10 +200,20 @@ fn protected_fields_still_obey_the_log_limit() {
 fn a_non_2xx_does_not_acknowledge_a_log() {
     let dir = folder("status");
     let (url, got) = intake(&[304]);
-    drop(Telemetry::start(config(&url, &dir, "review")));
-    let accepted = got.lock().unwrap().len();
+    let cfg = config(&url, &dir, "review");
+    let worker = Telemetry::start(cfg.clone());
+    let session = worker.session().to_owned();
+    drop(worker);
+    assert!(!support::spooled(&dir).is_empty());
+    support::replay(cfg);
+    let accepted = got
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|log| log["session_id"] == session)
+        .count();
     fs::remove_dir_all(dir).unwrap();
-    assert_eq!(accepted, 1, "session should retry on stop and reach the 202 response");
+    assert_eq!(accepted, 1, "the 304 left the session for the next run");
 }
 
 /// X4: files a crash left half written count towards the spool's disk cap, and do not outlive the next start.
@@ -301,6 +327,7 @@ fn names_fit_the_window_and_survive_ingestion() {
 /// investigator keeps every one. (The last window sends all its names, so no byte bound here.)
 #[test]
 fn spilled_names_survive_ingestion() {
+    assert!(include_str!("../README.md").contains("(session_id, kind, window_index, digest(blob), digest(names))"));
     let (_, read) = send_pages("spills", 600);
     assert_eq!(read, 600, "the investigator decoded {read}/600 page names");
 }
@@ -312,16 +339,27 @@ fn send_pages(name: &str, count: usize) -> (usize, usize) {
     let (url, got) = intake(&[]);
     let telemetry = Telemetry::start(config(&url, &dir, "review"));
     let options = telemetry.attach(gui::RunOptions::default());
-    options.profile.unwrap().attach();
-    for id in 0..count {
-        let page = Box::leak(format!("page-{id}-{}", "x".repeat(1000)).into_boxed_str());
-        gui::profile::page(page);
-    }
-    frame();
+    let session = telemetry.session().to_owned();
+    let mut scene = gui::Scenario::measuring(|| gui::text("hello"), 100, 100, 1.).unwrap();
+    scene.act("name pages", || {
+        options.profile.unwrap().attach();
+        for id in 0..count {
+            let page = Box::leak(format!("page-{id}-{}", "x".repeat(1000)).into_boxed_str());
+            gui::profile::page(page);
+        }
+    });
+    scene.settle().unwrap();
     drop(telemetry);
+    support::replay(config(&url, &dir, "review"));
     gui::profile::pool().0.attach();
     gui::profile::page_clear();
-    let got = got.lock().unwrap();
+    let got: Vec<_> = got
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l["session_id"] == session)
+        .cloned()
+        .collect();
     let windows: Vec<_> = got
         .iter()
         .filter(|l| l["kind"] == "window" || l["kind"] == "frames")

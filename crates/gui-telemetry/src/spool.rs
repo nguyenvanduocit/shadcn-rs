@@ -21,6 +21,7 @@ use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 
 use crate::volume::{DAY_BYTES, SPOOL_BYTES};
+use crate::worker::{Counters, Loss, is_window};
 
 /// What a spooled group holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub(crate) enum Kind {
     Window,
     /// Incidents and app events.
     Other,
+    /// RUM intake events, one JSON object per line.
+    Rum,
 }
 
 impl Kind {
@@ -39,6 +42,7 @@ impl Kind {
             Self::Session => 's',
             Self::Window => 'w',
             Self::Other => 'o',
+            Self::Rum => 'r',
         }
     }
 }
@@ -51,6 +55,10 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    pub(crate) fn is_rum(&self) -> bool {
+        self.parts().is_some_and(|(kind, _)| kind == 'r')
+    }
+
     fn is_window(&self) -> bool {
         self.parts().is_some_and(|(kind, _)| kind == 'w')
     }
@@ -81,6 +89,7 @@ pub(crate) struct Spool {
     day: (u64, u64),
     /// Logs of the `.tmp` files a crash left, removed at the start: dropped, to be counted.
     stale: u64,
+    stale_rum: u64,
 }
 
 const DAY_FILE: &str = "volume";
@@ -88,6 +97,21 @@ const DAY_LOCK: &str = "volume.lock";
 const DAY_PENDING: &str = "volume.tmp";
 const CARRY_FILE: &str = "carry";
 const TMP: &str = ".jsonl.tmp";
+
+/// The stable sidecar serializes carry replacement across processes. The carry path
+/// holds either count lines or an entire committed window awaiting its final rename.
+struct Carry {
+    _lock: File,
+    dir: PathBuf,
+    text: String,
+}
+
+impl Carry {
+    fn replace(&self, text: &str) -> bool {
+        let tmp = self.dir.join("carry.tmp");
+        fs::write(&tmp, text).is_ok() && fs::rename(tmp, self.dir.join(CARRY_FILE)).is_ok()
+    }
+}
 
 /// An OS lock on a sidecar keeps the claim valid across atomic group rewrites.
 /// The OS releases it on process exit, including an abrupt exit.
@@ -136,6 +160,7 @@ impl Spool {
     pub(crate) fn new(dir: PathBuf, tag: String, cap: u64) -> Self {
         let dir = fs::create_dir_all(&dir).is_ok().then_some(dir);
         let mut stale = 0u64;
+        let mut stale_rum = 0u64;
         if let Some(entries) = dir.as_ref().and_then(|d| fs::read_dir(d).ok()) {
             for entry in entries.flatten() {
                 let Ok(name) = entry.file_name().into_string() else {
@@ -158,11 +183,12 @@ impl Spool {
                         name: stem.to_owned(),
                         size: 0,
                     };
-                    stale = stale.saturating_add(item.logs().max(1));
+                    let count = if item.is_rum() { &mut stale_rum } else { &mut stale };
+                    *count = count.saturating_add(item.logs().max(1));
                 }
             }
         }
-        Self {
+        let mut spool = Self {
             dir,
             memory: BTreeMap::new(),
             tag,
@@ -170,12 +196,25 @@ impl Spool {
             cap,
             day: (0, 0),
             stale,
+            stale_rum,
+        };
+        // Finish a window whose owner died after replacing carry but before publication.
+        if let Some(carry) = spool.lock_carry() {
+            // Either temp can precede its commit point when the previous owner dies.
+            for name in ["carry.next", "carry.tmp"] {
+                drop(fs::remove_file(carry.dir.join(name)));
+            }
         }
+        spool
     }
 
     /// The logs of the half-written files removed at the start (once).
     pub(crate) fn take_stale(&mut self) -> u64 {
         std::mem::take(&mut self.stale)
+    }
+
+    pub(crate) fn take_stale_rum(&mut self) -> u64 {
+        std::mem::take(&mut self.stale_rum)
     }
 
     /// The day's ledger: the folder's, which every worker of the install shares, else this spool's own.
@@ -200,27 +239,76 @@ impl Spool {
         true
     }
 
-    /// The drop counts an earlier worker could not send on (`key count` lines), taken: the file is removed.
-    pub(crate) fn take_carry(&mut self) -> String {
-        let Some(dir) = &self.dir else {
-            return String::new();
-        };
+    fn lock_carry(&mut self) -> Option<Carry> {
+        let dir = self.dir.clone()?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("carry.lock"))
+            .ok()?;
+        lock.lock().ok()?;
         let path = dir.join(CARRY_FILE);
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        drop(fs::remove_file(path));
-        text
+        let retired = dir.join("carry.retired");
+        if retired.try_exists().ok()? {
+            let next = dir.join("carry.next");
+            if next.try_exists().ok()? {
+                fs::rename(next, &path).ok()?;
+            }
+            fs::remove_file(retired).ok()?;
+        }
+        let mut text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => return None,
+        };
+        if text.starts_with('{') {
+            let name = self.next_name(Kind::Window, text.lines().count(), crate::epoch_millis());
+            let _claim = Claim::acquire(&dir, &name)?;
+            fs::rename(path, dir.join(name)).ok()?;
+            text.clear();
+        }
+        Some(Carry { _lock: lock, dir, text })
+    }
+
+    pub(crate) fn retire_window(&mut self, name: &str, lines: &[String], reason: Loss) -> bool {
+        let counts = Counters::default();
+        counts.lose(lines, reason);
+        self.retire(name, &counts.carry())
+    }
+
+    /// The caller holds this group's claim. Renaming it out of the send queue
+    /// commits the new count ledger. Recovery completes that rename exactly once.
+    pub(crate) fn retire(&mut self, name: &str, counts: &str) -> bool {
+        let Some(mut carry) = self.lock_carry() else {
+            return false;
+        };
+        carry.text.push_str(counts);
+        let next = carry.dir.join("carry.next");
+        let retired = carry.dir.join("carry.retired");
+        if fs::write(&next, carry.text).is_err() || fs::rename(carry.dir.join(name), &retired).is_err() {
+            return false;
+        }
+        #[cfg(test)]
+        crate::worker::conserve::checkpoint("refusal committed");
+        if fs::rename(next, carry.dir.join(CARRY_FILE)).is_ok() {
+            #[cfg(test)]
+            crate::worker::conserve::checkpoint("refusal applied");
+            drop(fs::remove_file(retired));
+        }
+        true
     }
 
     /// Keep `text` (`key count` lines) for the next worker, after what is kept already.
     pub(crate) fn add_carry(&mut self, text: &str) {
-        let Some(dir) = &self.dir else { return };
         if text.is_empty() {
             return;
         }
-        let path = dir.join(CARRY_FILE);
-        let mut all = fs::read_to_string(&path).unwrap_or_default();
-        all.push_str(text);
-        drop(fs::write(path, all));
+        if let Some(mut carry) = self.lock_carry() {
+            carry.text.push_str(text);
+            carry.replace(&carry.text);
+        }
     }
 
     /// The spool of telemetry's folder: `<dir>/spool`, at most [`SPOOL_BYTES`].
@@ -253,18 +341,22 @@ impl Spool {
 
     /// Write `lines` (one log each) as a group of `kind`, at `now_ms`: the groups dropped to keep within the cap,
     /// each as the lines it still held, this group's own when it alone is over.
+    #[cfg(test)]
     pub(crate) fn put(&mut self, kind: Kind, lines: &[String], now_ms: u64) -> Vec<Vec<String>> {
+        self.put_while_sending(kind, lines, now_ms, None)
+    }
+
+    pub(crate) fn put_while_sending(
+        &mut self,
+        kind: Kind,
+        lines: &[String],
+        now_ms: u64,
+        sending: Option<&str>,
+    ) -> Vec<Vec<String>> {
         if lines.is_empty() {
             return Vec::new();
         }
-        self.seq = self.seq.saturating_add(1);
-        let name = format!(
-            "{now_ms:013}-{}-{:06}-{}{}.jsonl",
-            self.tag,
-            self.seq,
-            kind.letter(),
-            lines.len()
-        );
+        let name = self.next_name(kind, lines.len(), now_ms);
         let mut body = String::with_capacity(
             lines
                 .iter()
@@ -275,28 +367,61 @@ impl Spool {
             body.push('\n');
         }
         let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
-        let item = Item { name, size };
-        // A group bigger than the whole spool is dropped itself, and nothing older for it.
         if size > self.cap {
             return vec![lines.to_vec()];
         }
-        let (fits, mut dropped) = self.make_room(size);
-        if !fits {
+        let (room, mut dropped) = self.make_room(size, sending);
+        let Some(room) = room else {
             dropped.push(lines.to_vec());
             return dropped;
-        }
+        };
+        let carry = if kind == Kind::Window { self.lock_carry() } else { None };
+        let merged = carry.as_ref().filter(|c| !c.text.is_empty()).and_then(|c| {
+            let first = lines.first()?;
+            let window = crate::worker::with_carry(first, &c.text)?;
+            let extra = window.len().saturating_sub(first.len());
+            if u64::try_from(extra).ok()? > room || (extra > 0 && !self.take_day(now_ms, extra)) {
+                return None;
+            }
+            Some(window + body.get(first.len()..)?)
+        });
         let _claim = match &self.dir {
-            Some(dir) => match Claim::acquire(dir, &item.name) {
+            Some(dir) => match Claim::acquire(dir, &name) {
                 Some(claim) => Some(claim),
                 None => {
-                    self.memory.insert(item.name, body.into_bytes());
+                    self.memory.insert(name, body.into_bytes());
                     return dropped;
                 }
             },
             None => None,
         };
-        self.write(item.name, body);
+        if let (Some(carry), Some(window)) = (carry, merged) {
+            let tmp = carry.dir.join(format!("{name}.tmp"));
+            let prepared = fs::write(&tmp, window).is_ok();
+            #[cfg(test)]
+            crate::worker::conserve::checkpoint("prepared");
+            if prepared && fs::rename(tmp, carry.dir.join(CARRY_FILE)).is_ok() {
+                #[cfg(test)]
+                crate::worker::conserve::checkpoint("committed");
+                // On failure the complete window remains the durable owner at carry.
+                drop(fs::rename(carry.dir.join(CARRY_FILE), carry.dir.join(name)));
+                #[cfg(test)]
+                crate::worker::conserve::checkpoint("published");
+                return dropped;
+            }
+        }
+        self.write(name, body);
         dropped
+    }
+
+    fn next_name(&mut self, kind: Kind, logs: usize, now_ms: u64) -> String {
+        self.seq = self.seq.saturating_add(1);
+        format!(
+            "{now_ms:013}-{}-{:06}-{}{logs}.jsonl",
+            self.tag,
+            self.seq,
+            kind.letter()
+        )
     }
 
     /// Write group `name` whole (a `.tmp`, then renamed over it), or keep it in memory when the folder fails.
@@ -348,7 +473,7 @@ impl Spool {
     }
 
     /// Drop the oldest groups, windows first, until `incoming` more bytes fit: each dropped group's lines.
-    fn make_room(&mut self, incoming: u64) -> (bool, Vec<Vec<String>>) {
+    fn make_room(&mut self, incoming: u64, sending: Option<&str>) -> (Option<u64>, Vec<Vec<String>>) {
         let mut items = self.items();
         let mut total = items.iter().fold(incoming.saturating_add(self.tmp_bytes()), |n, i| {
             n.saturating_add(i.size)
@@ -359,13 +484,24 @@ impl Spool {
             if total <= self.cap {
                 break;
             }
-            if let Some((_claim, lines)) = self.claim(&item.name) {
+            // Memory fallback groups have no file lock. Their outstanding POST
+            // must retain the same protection against eviction as a disk group.
+            if Some(item.name.as_str()) == sending {
+                continue;
+            }
+            if let Some((claim, lines)) = self.claim(&item.name) {
+                if claim.is_some() && item.is_window() && lines.first().is_some_and(|s| is_window(s)) {
+                    if !self.retire_window(&item.name, &lines, Loss::Spool) {
+                        continue;
+                    }
+                } else {
+                    dropped.push(lines);
+                    self.remove(&item.name);
+                }
                 total = total.saturating_sub(item.size);
-                dropped.push(lines);
-                self.remove(&item.name);
             }
         }
-        (total <= self.cap, dropped)
+        (self.cap.checked_sub(total), dropped)
     }
 
     /// Every group waiting, oldest first.

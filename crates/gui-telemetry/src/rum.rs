@@ -1,5 +1,4 @@
 //! Datadog RUM events for one telemetry session.
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -75,6 +74,7 @@ pub(crate) struct Rum {
     events: VecDeque<Value>,
     view_events: VecDeque<Value>,
     dropped: u64,
+    unknown_targets: u64,
 }
 
 impl Rum {
@@ -96,6 +96,7 @@ impl Rum {
             events: VecDeque::new(),
             view_events: VecDeque::new(),
             dropped: 0,
+            unknown_targets: 0,
         }
     }
 
@@ -183,11 +184,11 @@ impl Rum {
         }
     }
 
-    pub(crate) fn input(&mut self, received: u64, profiled: bool, input: InputSeen) {
+    pub(crate) fn input(&mut self, received: u64, profiled: bool, input: InputSeen, names: &crate::window::Names) {
         if self.pending.len() == KEEP_EVENTS
             && let Some((received, profiled, input)) = self.pending.pop_front()
         {
-            self.emit_input(received, profiled, &input);
+            self.emit_input(received, profiled, &input, names);
         }
         self.pending.push_back((received, profiled, input));
     }
@@ -245,11 +246,8 @@ impl Rum {
         std::mem::take(&mut self.dropped)
     }
 
-    pub(crate) fn discard_events(&mut self) {
-        let count = self.events.len().saturating_add(self.view_events.len());
-        self.dropped = self.dropped.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
-        self.view_events.clear();
-        self.events.clear();
+    pub(crate) fn take_unknown_targets(&mut self) -> u64 {
+        std::mem::take(&mut self.unknown_targets)
     }
 
     pub(crate) fn error(&mut self, at_ns: u64, message: &str, context: Value) {
@@ -297,7 +295,7 @@ impl Rum {
         self.push(event);
     }
 
-    fn emit_input(&mut self, received: u64, profiled: bool, input: &InputSeen) {
+    fn emit_input(&mut self, received: u64, profiled: bool, input: &InputSeen, names: &crate::window::Names) {
         let (kind, input_kind) = match input.kind {
             InputKind::Click => ("click", "click"),
             InputKind::SecondaryClick => ("click", "secondary_click"),
@@ -332,11 +330,19 @@ impl Rum {
         } else {
             input.key.as_deref()
         };
+        let site_path = input
+            .gesture
+            .filter(|_| profiled)
+            .and_then(|g| names.components(g.scroller_site));
+        let components = site_path.as_deref().unwrap_or(&input.path);
+        if input.gesture.is_some_and(|gesture| gesture.scroller_site == 0) && components.is_empty() {
+            self.unknown_targets = self.unknown_targets.saturating_add(1);
+        }
         let mut context = json!({
             "window": if profiled { self.window } else { None },
             "frame": frame, "input_seq": input.seq, "mono_ns": at_ns,
             "present_seq": shown.map(|shown| shown.present_seq), "shown_ns": shown.map(|shown| shown.shown_ns),
-            "latency_ms": latency_ms, "components": input.path, "input_kind": input_kind,
+            "latency_ms": latency_ms, "components": components, "input_kind": input_kind,
             "label": input.label, "x": input.at.map(|(x, _)| x), "y": input.at.map(|(_, y)| y), "key": key,
             "to_label": input.to_label, "to_components": input.to_path,
             "to_x": input.to.map(|(x, _)| x), "to_y": input.to.map(|(_, y)| y),
@@ -353,7 +359,7 @@ impl Rum {
         event.insert(
             "action".to_owned(),
             json!({
-                "id": uuid(), "type": kind, "target": { "name": input.path.join(" > ") },
+                "id": uuid(), "type": kind, "target": { "name": components.join(" > ") },
             }),
         );
         event.insert("context".to_owned(), context);
@@ -365,7 +371,7 @@ impl Rum {
     }
 
     /// Materialize events and count evictions before the worker spools the next window.
-    pub(crate) fn prepare(&mut self, last: bool, flush_inputs: bool) {
+    pub(crate) fn prepare(&mut self, last: bool, flush_inputs: bool, names: &crate::window::Names) {
         if last {
             self.dropped = self
                 .dropped
@@ -377,7 +383,7 @@ impl Rum {
             if (last || !self.views.is_empty())
                 && (last || flush_inputs || !profiled || input.seq == 0 || self.shown.contains_key(&input.seq))
             {
-                self.emit_input(at, profiled, &input);
+                self.emit_input(at, profiled, &input, names);
             } else {
                 waiting.push_back((at, profiled, input));
             }
@@ -394,24 +400,12 @@ impl Rum {
         }
     }
 
-    pub(crate) fn send(&mut self, mut post: impl FnMut(Request) -> bool) {
-        if !self.events.is_empty() || !self.view_events.is_empty() {
-            let body: String = self
-                .view_events
-                .iter()
-                .chain(&self.events)
-                .map(|event| format!("{event}\n"))
-                .collect();
-            if post(Request {
-                path: "rum",
-                content_type: "text/plain;charset=UTF-8",
-                encoding: None,
-                body: body.into_bytes(),
-            }) {
-                self.events.clear();
-                self.view_events.clear();
-            }
-        }
+    pub(crate) fn take_lines(&mut self) -> Vec<String> {
+        self.view_events
+            .drain(..)
+            .chain(self.events.drain(..))
+            .map(|event| event.to_string())
+            .collect()
     }
 
     fn snapshot(&mut self, index: usize, now: u64) {

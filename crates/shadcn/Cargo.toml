@@ -46,6 +46,7 @@ name = "docs"
 test = true
 
 [dev-dependencies]
+serde_json = "1"
 syn = { version = "2", features = ["full", "visit"] }
 shadcn = { path = ".", features = ["testing"] }
 gui = { path = "../gui", features = ["testing"] }
@@ -56,6 +57,9 @@ accesskit = "0.25"
 accesskit_consumer = "0.39"
 # The gallery's Markdown, as shadcn-vue's docs render agent replies (comark).
 pulldown-cmark = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gui-display = { path = "../gui-display", features = ["testing"] }
 
 # The examples' allocator on musl, whose own serialises every thread on one lock (D235).
 [target.'cfg(target_env = "musl")'.dev-dependencies]

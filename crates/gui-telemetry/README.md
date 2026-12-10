@@ -6,14 +6,16 @@ Telemetry for gui apps, on by default (D281). An app that runs through `shadcn::
 shadcn::run(gui::field::app!(), "My app", setup, gui::RunOptions::default());
 ```
 
-An app that runs `gui::run` itself starts it in two lines:
+An app that manages telemetry itself keeps it until the window closes. Direct callers of `gui::run` must use its returning variant so telemetry can finish:
 
 ```rust
 use gui_telemetry::{Config, Telemetry};
 
 let telemetry = Telemetry::start(Config::for_app(gui::field::app!()));
 let options = telemetry.attach(gui::RunOptions::default());
-gui::run("My app", setup, options);
+let result = gui::run_until_closed("My app", setup, options);
+drop(telemetry);
+result?;
 ```
 
 `Config::for_app` keeps the field reports and the spool in the app's per-user data folder; `Config::new` takes another
@@ -124,13 +126,9 @@ acknowledgement, the next send can repeat it. The spool holds 50 MB including `.
 the oldest unclaimed windows first and counts what it evicts. The next start removes stale `.tmp` files and counts
 lost groups in `dropped.spool`.
 
-Telemetry runs one thread, which wakes only for work (D311): while the window's record pool is open, when the engine
-wakes it (at most 4 times an active second, D300) or an app event or the stop does; otherwise for an event, an input
-or the field recorder's folder. An input does not wake it on its own: the frame it causes does. RUM events and app
-events wait at most `Config::interval` (5 s): while it holds them its wait ends at that deadline (D313). A failed send
-waits for the next wake; no timer runs while nothing is held, so an idle app wakes nothing. The stop ends any wait,
-drains the pool once more and sends the open window. The UI thread does nothing for telemetry on a frame but the engine's
-lock-free write into the pool.
+The owner drains the record pool, builds the windows and writes the spool. A second thread POSTs one claimed group at a time and returns its answer to the owner (D322). Frame collection continues during a slow POST. The engine wakes the owner at most four times per active second. App events, transport answers and stop can also wake it. Pending RUM and app events arm the interval deadline (5 s by default). Both threads sleep while idle. On the UI thread each frame uses the engine's lock-free pool write.
+
+A compositor scroll action uses the first scroller it moves, or its latched scroller when the gesture stays at an edge. Its captured profile site resolves through the window's names delta even after unmount (D323). A live element path can also name the target. `dropped.scroll_targets` counts gestures with an unknown site and an empty path.
 
 ## Recording input
 
@@ -149,8 +147,9 @@ Telemetry turns on the [field recorder](../../docs/field.md), so reports are als
 
 ## Limits
 
-- `gui::run` ends the process when the window closes: the window still open then (at most its last 10 s) is lost, and
-  so are RUM events and app events not yet sent. What was spooled goes out on the next run, incidents included.
+- A group whose ACK was lost at exit may arrive twice. For frames logs, consumers deduplicate by `(session_id, kind, window_index, digest(blob), digest(names))` so distinct frame batches and name spills survive replay.
+- Closing drains the final window and writes pending RUM and app events to the spool. The owner waits up to 100 ms total for a POST already in flight. Newly staged and unacknowledged groups remain for the next start. The spool can contain the input content described above.
+- Restart recovery requires a writable spool folder. If a group can only be kept in the in-memory fallback, it lasts until the process exits.
 - An app that gives its own `RunOptions::profile` keeps its pool: telemetry then sends no window or frames log.
   Telemetry serves one pool: the first `attach` gets it, a later one runs without records.
 - A panic on a thread of the app's own is not recorded.

@@ -19034,6 +19034,7 @@ pub gui::observe::ScrollGesture::frames: u32
 pub gui::observe::ScrollGesture::inputs: u32
 pub gui::observe::ScrollGesture::latency_p95_us: u64
 pub gui::observe::ScrollGesture::missed: u32
+pub gui::observe::ScrollGesture::scroller_site: u32
 pub gui::placement::Placement::align: gui::element::SideAlign
 pub gui::placement::Placement::anchor: gui::geometry::Bounds
 pub gui::placement::Placement::available: (f32, f32)

@@ -2321,7 +2321,7 @@ impl WindowHandler for Live {
     }
 
     fn scroll_gesture(&mut self, gesture: crate::observe::ScrollGesture) {
-        self.watch.scrolled(gesture);
+        self.watch.scrolled(self.pipeline.frame(), gesture);
     }
 
     // Each entry from the platform's loop is a turn of the window

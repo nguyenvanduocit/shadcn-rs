@@ -59,6 +59,7 @@ fn place(n: &mut ScrollNode, offset: f32, max: f32) {
 fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
     ScrollNode {
         key: NodeKey(key),
+        site: 0,
         slot: None,
         owner: None,
         instance: key,
@@ -3959,6 +3960,95 @@ fn nested_lists() -> crate::element::Element {
         )
         .child(div().height(340.0))
         .into_element()
+}
+
+#[test]
+fn touching_an_inner_glide_then_moving_horizontally_names_the_outer_scroller() {
+    use super::present::{Ledger, WheelTo};
+    let inner = crate::scroll::ScrollHandle::new();
+    let mut s = Scenario::measuring(
+        move || {
+            crate::once::component(move || {
+                div().size(100.).overflow_x(Overflow::Scroll).child(
+                    crate::once::component(move || {
+                        div()
+                            .width(300.)
+                            .height(100.)
+                            .overflow_y(Overflow::Scroll)
+                            .track_scroll(&inner)
+                            .child(div().height(900.))
+                    })
+                    .named("Inner"),
+                )
+            })
+            .named("Outer")
+        },
+        100,
+        100,
+        1.,
+    )
+    .unwrap();
+    s.settle().unwrap();
+    s.act("inner glide", || inner.glide_to((0., 500.)));
+    s.settle().unwrap();
+    let at = Duration::from_millis(40);
+    s.at(at);
+    s.compositor_frame(clock::Moment::nanos(at));
+    let c = s.compositor();
+    let seen = c.present_last();
+    let mut ledger = Ledger::default();
+    ledger.attach();
+    let mut wheel = |phase, delta, time| {
+        let (result, boundary) = c.wheel_with_boundary(WheelInput {
+            point: (20., 20.),
+            delta,
+            time,
+            precise: true,
+            phase,
+            seen,
+        });
+        assert!(matches!(result, Wheeled::Scrolled), "{phase:?} {result:?}");
+        ledger.wheel_observed(time, boundary, delta, WheelTo::Compositor);
+        boundary
+    };
+    let touch = wheel(WheelPhase::Touched, (0., 0.), 41_000_000);
+    let began = wheel(WheelPhase::Began, (30., 0.), 42_000_000);
+    assert_eq!(touch.began, began.began);
+    assert_ne!(touch.site, began.site);
+    ledger.finish(&mut |_| {});
+    assert_eq!(ledger.take_gesture().unwrap().scroller_site, began.site);
+}
+
+#[test]
+fn a_stationary_gesture_at_the_edge_names_its_latched_scroller() {
+    use super::present::{Ledger, WheelTo};
+    let mut scene = Scenario::measuring(nested_lists, 300, 300, 1.).unwrap();
+    scene.settle().unwrap();
+    let c = scene.compositor();
+    let seen = c.present_last();
+    let mut w = WheelInput {
+        point: (20., 20.),
+        delta: (0., -10.),
+        time: 1,
+        precise: true,
+        phase: WheelPhase::Began,
+        seen,
+    };
+    // The first push already showed the scrollbar. A fresh gesture at the same edge
+    // gets no redraw, but still latches to the inner scroller.
+    c.wheel_input(w);
+    w.time = 2;
+    let (result, boundary) = c.wheel_with_boundary(w);
+    assert!(matches!(result, Wheeled::Nothing));
+    assert!(!boundary.moved);
+    assert!(boundary.scroller.is_some());
+    let mut ledger = Ledger::default();
+    ledger.attach();
+    ledger.wheel_observed(w.time, boundary, w.delta, WheelTo::Nowhere);
+    ledger.finish(&mut |_| {});
+    let gesture = ledger.take_gesture().unwrap();
+    assert_eq!(gesture.scroller, boundary.scroller);
+    assert_eq!(gesture.scroller_site, boundary.site);
 }
 
 #[test]

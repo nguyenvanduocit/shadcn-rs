@@ -2294,6 +2294,7 @@ impl Painter {
                         .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
                 scrollers.push(ScrollNode {
                     key,
+                    site: node.charged.site.raw(),
                     slot: frame.address(i),
                     owner,
                     instance: mount.instance,

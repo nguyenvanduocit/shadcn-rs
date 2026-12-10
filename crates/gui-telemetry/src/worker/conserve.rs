@@ -38,6 +38,135 @@ impl Rng {
 
 const STATUSES: [u16; 5] = [202, 400, 413, 500, 304];
 
+/// A subprocess parks at exactly one persistence boundary; the referee kills it there.
+pub(crate) fn checkpoint(point: &str) {
+    if std::env::var("FIELD_CLOSE_KILL_AT").as_deref() == Ok(point) {
+        println!("parked {point}");
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+#[test]
+fn interrupted_close_conserves_every_carried_count() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let name = "worker::conserve::interrupted_close_conserves_every_carried_count";
+    if let Ok(dir) = std::env::var("FIELD_CLOSE_CUT_DIR") {
+        let mut config = Config::new(gui::field::App::new("cut", "1"), &dir);
+        config.endpoint = "http://127.0.0.1:1".into();
+        config.rum_application = None;
+        let counters = Arc::new(Counters::default());
+        let (requests, posts) = std::sync::mpsc::channel();
+        let (answers, received) = std::sync::mpsc::channel();
+        let transport = super::Transport {
+            requests,
+            answers: received,
+        };
+        let mut worker = Worker::new(
+            config,
+            transport,
+            "1234".into(),
+            Arc::clone(&counters),
+            Arc::default(),
+            0,
+        );
+        worker.send(false);
+        let start = posts.recv().unwrap();
+        checkpoint("startup");
+        let mut w = Windows::new(0, counters, 200);
+        w.block(&testkit::block(1, 0, 0, 0, 1), 0);
+        w.close(None, 0);
+        worker.windows = w.take().0;
+        worker.take(Message::Event(base("event", "last")));
+        if std::env::var("FIELD_CLOSE_KILL_AT").unwrap().starts_with("refusal") {
+            worker.send(false);
+            worker.apply(super::Answer {
+                id: start.id,
+                outcome: super::Outcome::Sent,
+            });
+            let window = posts.recv().unwrap();
+            assert!(
+                worker
+                    .flight
+                    .as_ref()
+                    .unwrap()
+                    .lines
+                    .iter()
+                    .any(|line| super::is_window(line))
+            );
+            answers
+                .send(super::Answer {
+                    id: window.id,
+                    outcome: super::Outcome::Rejected,
+                })
+                .unwrap();
+        }
+        worker.finish();
+        checkpoint("exit");
+        return;
+    }
+    for point in [
+        "startup",
+        "prepared",
+        "committed",
+        "published",
+        "windows staged",
+        "events staged",
+        "staged",
+        "waiting",
+        "answered",
+        "exit",
+        "refusal committed",
+        "refusal applied",
+    ] {
+        let dir = testkit::folder(point);
+        let path = dir.join("spool");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("carry"), "scroll_targets 7\n").unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("FIELD_CLOSE_CUT_DIR", &dir)
+            .env("FIELD_CLOSE_KILL_AT", point)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(
+            BufReader::new(child.stdout.take().unwrap())
+                .lines()
+                .map_while(Result::ok)
+                .any(|line| line.contains(&format!("parked {point}"))),
+            "{point}"
+        );
+        child.kill().unwrap();
+        assert!(!child.wait().unwrap().success());
+        let spool = Spool::in_folder(&dir, "restart".into());
+        let on_disk: u64 = spool
+            .items()
+            .iter()
+            .flat_map(|item| spool.claim(&item.name).unwrap().1)
+            .map(|line| {
+                serde_json::from_str::<Value>(&line).unwrap()["dropped.scroll_targets"]
+                    .as_u64()
+                    .unwrap_or(0)
+            })
+            .sum();
+        let carried: u64 = std::fs::read_to_string(path.join("carry"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|s| s.strip_prefix("scroll_targets "))
+            .map(|s| s.parse::<u64>().unwrap())
+            .sum();
+        assert_eq!(on_disk + carried, 7, "{point}");
+        if point.starts_with("refusal") {
+            assert_eq!(carried, 7, "{point}");
+        } else if matches!(point, "committed" | "published" | "staged" | "answered" | "exit") {
+            assert_eq!(on_disk, 7, "{point}");
+        }
+    }
+}
+
 /// What the generator made, for the referee.
 #[derive(Default)]
 struct Made {
@@ -81,7 +210,8 @@ fn run(seed: u64) -> Result<String, String> {
         config.endpoint = stub.url.clone();
         stub.answer(&statuses(&mut rng, clean));
         let session = format!("s{seed}-{r}");
-        let mut worker = Worker::new(config, session, Arc::clone(&counters), Arc::default(), 0);
+        let transport = super::Transport::new(&config).map_err(|e| e.to_string())?;
+        let mut worker = Worker::new(config, transport, session, Arc::clone(&counters), Arc::default(), 0);
         made.logs = made.logs.saturating_add(1);
         if !clean && rng.below(3) == 0 {
             let cap = rng.below(200_000).saturating_add(20_000);
@@ -117,6 +247,10 @@ fn run(seed: u64) -> Result<String, String> {
                 steps.push(format!("run {r} window {w} ({frames} frames): send {answers:?}"));
                 stub.answer(&answers);
                 worker.send(false);
+                // Sometimes allow the transport to finish before the next generated edit.
+                if rng.below(2) == 0 {
+                    worker.finish_answers(std::time::Duration::from_secs(2));
+                }
             } else {
                 steps.push(format!("run {r} window {w} ({frames} frames)"));
             }
@@ -124,6 +258,16 @@ fn run(seed: u64) -> Result<String, String> {
         let answers = statuses(&mut rng, clean);
         steps.push(format!("run {r}: stop {answers:?}"));
         stub.answer(&answers);
+        if clean {
+            worker.send(false);
+        }
+        // This referee counts accepted logs exactly once. The kill-point generator
+        // exercises unanswered POSTs separately, under the at-least-once contract.
+        worker.finish_answers(std::time::Duration::from_secs(20));
+        assert!(worker.flight.is_none(), "the scripted intake never answered");
+        if clean {
+            assert!(worker.spool.items().is_empty(), "clean run still has pending groups");
+        }
         worker.finish();
     }
     let verdict = referee(&stub.logs(), &made);

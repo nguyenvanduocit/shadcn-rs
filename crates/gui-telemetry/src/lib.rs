@@ -1,7 +1,7 @@
 //! Telemetry for gui apps, sent to the toolkit's shared Datadog ([`SHARED_CLIENT_TOKEN`]) unless it is given another.
 //!
 //! It is on by default (D281): an app that runs through `shadcn::run` sends without a line of its own, and one that
-//! runs `gui::run` itself needs two; the README lists everything that is sent.
+//! manages its own window keeps telemetry until `gui::run_until_closed` returns; the README lists everything sent.
 //!
 //! ```no_run
 //! # fn setup() -> impl FnOnce() -> gui::Element + Clone + 'static { || gui::IntoElement::into_element(gui::div()) }
@@ -9,7 +9,10 @@
 //!
 //! let telemetry = Telemetry::start(Config::for_app(gui::field::app!()));
 //! let options = telemetry.attach(gui::RunOptions::default());
-//! gui::run("My app", setup, options);
+//! let result = gui::run_until_closed("My app", setup, options);
+//! drop(telemetry);
+//! result?;
+//! # Ok::<(), String>(())
 //! ```
 //!
 //! An app opts out with [`Config::enabled`]`(false)`; `GUI_TELEMETRY=off` switches it off whatever the app asks, and a
@@ -260,7 +263,7 @@ impl Running {
     }
 }
 
-/// A handle on the telemetry worker. Dropping it sends what is left and ends the worker.
+/// A handle on the telemetry owner. Dropping it persists the final data and joins the owner after its bounded ACK wait.
 ///
 /// `gui::run` ends the process when the window closes, so nothing is dropped then: what was spooled goes out on the
 /// next run, incidents included, while the last window, still open, is lost (at most its 10 s).
@@ -314,24 +317,33 @@ impl Telemetry {
         let counters = Arc::new(Counters::default());
         let wakes = Arc::new(AtomicU64::new(0));
         let mono0_epoch_ms = mono0_epoch_ms();
-        let worker = Worker::new(
-            config,
-            this.session.clone(),
-            Arc::clone(&counters),
-            Arc::clone(&wakes),
-            mono0_epoch_ms,
-        );
+        let running = Arc::new(Running {
+            tx,
+            counters,
+            wakes,
+            waker: OnceLock::new(),
+        });
+        let owner = Arc::clone(&running);
+        let session = this.session.clone();
+        let Ok(transport) = worker::Transport::new(&config) else {
+            this.state = State::Failed;
+            return this;
+        };
         match std::thread::Builder::new()
             .name("gui telemetry".to_owned())
-            .spawn(move || worker.run(&rx))
-        {
+            .spawn(move || {
+                let worker = Worker::new(
+                    config,
+                    transport,
+                    session,
+                    Arc::clone(&owner.counters),
+                    Arc::clone(&owner.wakes),
+                    mono0_epoch_ms,
+                );
+                worker.run(&rx, owner);
+            }) {
             Ok(handle) => {
-                this.running = Some(Arc::new(Running {
-                    tx,
-                    counters,
-                    wakes,
-                    waker: OnceLock::new(),
-                }));
+                this.running = Some(running);
                 this.worker = Some(handle);
             }
             Err(_) => this.state = State::Failed,

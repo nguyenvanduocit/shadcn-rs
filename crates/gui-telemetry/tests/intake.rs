@@ -17,6 +17,8 @@ use gui::prelude::*;
 use gui::{Element, Scenario, Signal, div, once, text};
 use gui_telemetry::{Config, State, Telemetry};
 use serde_json::Value;
+mod support;
+use support::spooled;
 
 const APP: gui::field::App = gui::field::App::new("send-a-check", "1.0.0");
 /// The intake's hard stop per log (D304): past about 1 MiB it drops attributes behind a 202.
@@ -59,15 +61,15 @@ struct Intake {
 
 impl Intake {
     fn start(statuses: &[u16]) -> Self {
-        Self::serve(statuses, false)
+        Self::serve(statuses, false, Duration::ZERO)
     }
 
     /// Takes each request and never answers it.
     fn hanging() -> Self {
-        Self::serve(&[], true)
+        Self::serve(&[], true, Duration::ZERO)
     }
 
-    fn serve(statuses: &[u16], hang: bool) -> Self {
+    fn serve(statuses: &[u16], hang: bool, delay: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/api/v2", listener.local_addr().unwrap());
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -77,7 +79,7 @@ impl Intake {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let (sink, script) = (Arc::clone(&sink), Arc::clone(&script));
-                std::thread::spawn(move || answer(stream, &sink, &script, hang));
+                std::thread::spawn(move || answer(stream, &sink, &script, hang, delay));
             }
         });
         Self { url, got }
@@ -105,7 +107,7 @@ impl Intake {
     }
 }
 
-fn answer(stream: TcpStream, sink: &Mutex<Vec<Got>>, script: &Mutex<VecDeque<u16>>, hang: bool) {
+fn answer(stream: TcpStream, sink: &Mutex<Vec<Got>>, script: &Mutex<VecDeque<u16>>, hang: bool, delay: Duration) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -157,6 +159,7 @@ fn answer(stream: TcpStream, sink: &Mutex<Vec<Got>>, script: &Mutex<VecDeque<u16
         std::thread::sleep(Duration::from_secs(120));
         return;
     }
+    std::thread::sleep(delay);
     let reply = format!("HTTP/1.1 {status} Answer\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
     reader.get_mut().write_all(reply.as_bytes()).ok();
 }
@@ -182,16 +185,92 @@ fn kind(log: &Value) -> &str {
     log.get("kind").and_then(Value::as_str).unwrap_or_default()
 }
 
-fn spooled(directory: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(directory.join("spool"))
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-                .collect()
-        })
+#[test]
+fn carry_survives_interrupted_close() {
+    const DIR: &str = "FIELD_CLOSE_CARRY_CHILD";
+    if let Ok(dir) = std::env::var(DIR) {
+        let telemetry = Telemetry::start(
+            config(&std::env::var("FIELD_CLOSE_LOCAL").unwrap(), Path::new(&dir)).interval(Duration::from_secs(3600)),
+        );
+        std::io::stdin().read_exact(&mut [0]).unwrap();
+        telemetry.event("closing marker", &[]);
+        drop(telemetry);
+        return;
+    }
+    let dir = folder("interrupted-close");
+    std::fs::create_dir_all(dir.join("spool")).unwrap();
+    let carry = dir.join("spool/carry");
+    std::fs::write(&carry, "scroll_targets 7\n").unwrap();
+    let held = Intake::hanging();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "carry_survives_interrupted_close"])
+        .env(DIR, &dir)
+        .env("FIELD_CLOSE_LOCAL", &held.url)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    held.wait_for("in-flight POST", |requests| !requests.is_empty());
+    child.stdin.take().unwrap().write_all(b"x").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !spooled(&dir).iter().any(|p| {
+        std::fs::read_to_string(p)
+            .unwrap_or_default()
+            .contains("closing marker")
+    }) {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let carried: u64 = std::fs::read_to_string(carry)
         .unwrap_or_default()
+        .lines()
+        .filter_map(|s| s.strip_prefix("scroll_targets "))
+        .map(|s| s.parse::<u64>().unwrap())
+        .sum();
+    let staged: u64 = spooled(&dir)
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .flat_map(|s| {
+            s.lines()
+                .map(|l| {
+                    serde_json::from_str::<Value>(l).unwrap()["dropped.scroll_targets"]
+                        .as_u64()
+                        .unwrap_or(0)
+                })
+                .collect::<Vec<_>>()
+        })
+        .sum();
+    assert_eq!(carried + staged, 7);
+}
+
+#[test]
+fn a_slow_intake_accepts_the_closing_group_once_after_restart() {
+    let dir = folder("slow-close");
+    let intake = Intake::serve(&[], false, Duration::from_millis(150));
+    let cfg = config(&intake.url, &dir).interval(Duration::from_secs(3600));
+    let first = Telemetry::start(cfg.clone());
+    let session = first.session().to_owned();
+    intake.wait_for("startup ACK applied", |got| !got.is_empty() && spooled(&dir).is_empty());
+    first.event("final group", &[]);
+    drop(first);
+    let next = Telemetry::start(cfg);
+    let restart = next.session().to_owned();
+    intake.wait_for("both sessions drained", |got| {
+        got.len() >= 3 && spooled(&dir).is_empty()
+    });
+    drop(next);
+    let logs = intake.logs();
+    for (id, kind_) in [(&session, "session"), (&session, "event"), (&restart, "session")] {
+        assert_eq!(
+            logs.iter()
+                .filter(|l| l["session_id"] == id.as_str() && kind(l) == kind_)
+                .count(),
+            1,
+            "{kind_}"
+        );
+    }
+    assert_eq!(logs.len(), 3);
 }
 
 fn inflate_blob(text: &str) -> Vec<u8> {
@@ -298,13 +377,13 @@ fn the_investigator_reads_what_the_sender_sent() {
     let sink = options.profile.clone().expect("attach hands the window a profile sink");
     // The scenario draws on this thread: its frames go to telemetry's pool.
     sink.attach();
-    gui::profile::page("Home");
     let mut s = Scenario::measuring(app, 400, 400, 1.0).unwrap();
+    s.act("Home", || gui::profile::page("Home"));
     s.settle().unwrap();
     let (x, y) = s.locate("refresh").unwrap();
     for i in 0..30 {
         if i == 15 {
-            gui::profile::page("Data");
+            s.act("Data", || gui::profile::page("Data"));
         }
         s.click(x, y);
         s.frame("refresh").unwrap();
@@ -318,6 +397,13 @@ fn the_investigator_reads_what_the_sender_sent() {
     drop(s);
     drop(options);
     let session = telemetry.session().to_owned();
+    intake.wait_for("closing frames acknowledged", |got| {
+        got.iter()
+            .filter(|g| g.is_logs())
+            .flat_map(Got::logs)
+            .any(|l| kind(&l) == "frames")
+            && spooled(&dir).is_empty()
+    });
     drop(telemetry);
 
     let requests = intake.requests();
@@ -424,7 +510,7 @@ fn the_investigator_reads_what_the_sender_sent() {
     let mut records = 0u64;
     for f in &frames_logs {
         let blob = inflate_blob(f["blob"].as_str().unwrap());
-        assert_eq!(blob[0], 1, "frames blob version");
+        assert_eq!(blob[0], 2, "frames blob version");
         let mut at = 1;
         let n = varint(&blob, &mut at);
         assert_eq!(Some(n), f["frames"].as_u64());
@@ -436,8 +522,14 @@ fn the_investigator_reads_what_the_sender_sent() {
                 .saturating_add(8)
                 .saturating_add(entries.saturating_mul(28));
         }
+        at += 2; // present window id
         let presents = varint(&blob, &mut at);
-        at = at.saturating_add(usize::try_from(presents).unwrap().saturating_mul(64));
+        for _ in 0..presents {
+            assert_eq!(blob[at], 2, "present record version");
+            at += 64;
+            let members = usize::try_from(varint(&blob, &mut at)).unwrap();
+            at += members * 12;
+        }
         assert_eq!(at, blob.len(), "the frames blob is read to its end");
         records = records.saturating_add(n);
         eprintln!(
@@ -450,7 +542,7 @@ fn the_investigator_reads_what_the_sender_sent() {
 
     // What arrived, as the logs intake body the investigator reads (fixtures README: `a-logs.json`'s shape).
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cache = root.join("field-cache").join("gui-telemetry-send-a");
+    let cache = dir.join("field-cache");
     std::fs::create_dir_all(&cache).unwrap();
     for old in std::fs::read_dir(&cache).unwrap().flatten() {
         std::fs::remove_file(old.path()).ok();
@@ -528,6 +620,7 @@ fn a_stop_while_the_window_draws_sends_its_open_window() {
     );
     // The scenario still holds the pool's UI side: only the stop closes the window.
     drop(telemetry);
+    support::replay(config(&intake.url, &dir));
     let logs = intake.logs();
     let window = logs
         .iter()
@@ -553,6 +646,74 @@ fn idle_window(telemetry: &Telemetry) -> (Scenario, gui::RunOptions) {
     }
     std::thread::sleep(Duration::from_millis(500));
     (s, options)
+}
+
+#[test]
+fn close_does_not_wait_for_a_network_ack() {
+    let held = Intake::hanging();
+    let dir = folder("held-close");
+    let telemetry = Telemetry::start(config(&held.url, &dir).rum_application("close-test"));
+    let session = telemetry.session().to_owned();
+    held.wait_for("first POST", |got| !got.is_empty());
+    let (scenario, options) = idle_window(&telemetry);
+    telemetry.event("last app event", &[]);
+    let start = Instant::now();
+    drop(telemetry);
+    assert!(
+        start.elapsed() < Duration::from_millis(200),
+        "close took {:?}",
+        start.elapsed()
+    );
+    assert!(held.requests().iter().all(|g| !g.accepted()));
+    drop((scenario, options));
+    let online = Intake::start(&[]);
+    support::replay(config(&online.url, &dir).rum_application("close-test"));
+    let logs = online.logs();
+    for expected in ["session", "window", "event"] {
+        assert_eq!(
+            logs.iter()
+                .filter(|l| kind(l) == expected && l["session_id"] == session)
+                .count(),
+            1,
+            "{expected}"
+        );
+    }
+    let views: Vec<Value> = online
+        .requests()
+        .iter()
+        .filter(|g| !g.is_logs() && g.accepted())
+        .flat_map(|g| {
+            serde_json::Deserializer::from_slice(&g.body)
+                .into_iter::<Value>()
+                .map(Result::unwrap)
+        })
+        .filter(|e| e["session"]["id"] == session && e["type"] == "view" && e["view"]["is_active"] == false)
+        .collect();
+    assert_eq!(views.len(), 1);
+}
+
+#[test]
+fn a_held_post_leaves_the_frame_pool_draining() {
+    let held = Intake::hanging();
+    let dir = folder("held-frames");
+    let telemetry = Telemetry::start(config(&held.url, &dir));
+    held.wait_for("first POST", |got| !got.is_empty());
+    let (mut scenario, options) = idle_window(&telemetry);
+    let (x, y) = scenario.locate("refresh").unwrap();
+    for _ in 0..96 {
+        scenario.click(x, y);
+        scenario.frame("refresh").unwrap();
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    assert!(telemetry.wakes() > 0, "the owner never drained during the held POST");
+    drop(telemetry);
+    drop((scenario, options));
+    let online = Intake::start(&[]);
+    support::replay(config(&online.url, &dir));
+    let logs = online.logs();
+    let windows: Vec<_> = logs.iter().filter(|l| kind(l) == "window").collect();
+    assert!(windows.iter().map(|l| l["frames"].as_u64().unwrap()).sum::<u64>() >= 96);
+    assert!(windows.iter().all(|l| l["frames_dropped"] == 0));
 }
 
 /// D313: an app event while the window idles goes out within the interval, though no frame wakes the worker: it
@@ -597,6 +758,7 @@ fn a_stop_ends_a_pending_timed_wait_at_once() {
     let stopping = Instant::now();
     drop(telemetry);
     let took = stopping.elapsed();
+    support::replay(config(&intake.url, &dir));
     assert!(
         took < Duration::from_secs(10),
         "the stop waited out the interval: {took:?}"
@@ -651,6 +813,7 @@ fn a_log_never_passes_the_hard_stop() {
     let huge = "x".repeat(2_000_000);
     telemetry.event("huge", &[("payload", &huge), ("small", "kept")]);
     drop(telemetry);
+    support::replay(config(&intake.url, &dir));
     let logs = intake.logs();
     let event = logs
         .iter()
@@ -728,6 +891,13 @@ fn the_spool_survives_a_restart() {
     let intake = Intake::start(&[]);
     let second = Telemetry::start(config(&intake.url, &dir));
     let second_session = second.session().to_owned();
+    intake.wait_for("restart session and old groups acknowledged", |got| {
+        got.iter()
+            .filter(|g| g.is_logs())
+            .flat_map(Got::logs)
+            .any(|l| l["session_id"] == second_session)
+            && spooled(&dir).is_empty()
+    });
     drop(second);
     let logs = intake.logs();
     let of = |session: &str, kind_: &str| {
@@ -755,6 +925,13 @@ fn a_server_error_is_retried_until_the_intake_takes_it() {
     let session = telemetry.session().to_owned();
     intake.wait_for("the refused first send", |got| got.iter().any(|g| g.is_logs()));
     telemetry.event("after the error", &[]);
+    intake.wait_for("retry and event acknowledged", |got| {
+        got.iter()
+            .filter(|g| g.is_logs() && g.accepted())
+            .flat_map(Got::logs)
+            .any(|l| kind(&l) == "event")
+            && spooled(&dir).is_empty()
+    });
     drop(telemetry);
     let requests = intake.requests();
     assert!(requests.iter().any(|g| g.is_logs() && g.status == 500), "{requests:#?}");
@@ -821,6 +998,13 @@ fn an_app_that_exits_mid_send_sends_its_logs_next_run() {
     );
     let intake = Intake::start(&[]);
     let next = Telemetry::start(config(&intake.url, &dir));
+    intake.wait_for("replay acknowledged", |got| {
+        got.iter()
+            .filter(|g| g.is_logs())
+            .flat_map(Got::logs)
+            .any(|l| l["session_id"] == next.session())
+            && spooled(&dir).is_empty()
+    });
     drop(next);
     let logs = intake.logs();
     let starts = logs

@@ -38,6 +38,9 @@ impl Ledger {
         self.wheel_observed(
             at,
             Boundary {
+                scroller: None,
+                moved: false,
+                site: 0,
                 began,
                 open: self.test_latch.holds().is_some(),
             },
@@ -831,6 +834,54 @@ fn seeded_recovery_members_belong_to_the_handling_turn() {
 #[test]
 fn seeded_momentum_after_idle_stays_in_the_open_gesture() {
     crate::testing::run_seeded(256, &[], generated_momentum);
+}
+
+#[test]
+fn seeded_gesture_keeps_the_first_moved_scroller_until_close() {
+    use crate::IntoElement;
+    let mut scene = crate::Scenario::measuring(|| crate::div().child(crate::div()).into_element(), 40, 40, 1.).unwrap();
+    scene.settle().unwrap();
+    let slots = [scene.last().address(0).unwrap(), scene.last().address(1).unwrap()];
+    crate::testing::run_seeded(64, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let mut ledger = Ledger::recording();
+        let mut expected = None;
+        let mut fallback = None;
+        for at in 1..=8 {
+            let slot = slots.get(rng.index(3)).copied();
+            let route = if rng.index(3) == 0 {
+                WheelTo::Nowhere
+            } else {
+                WheelTo::Compositor
+            };
+            let delta = if rng.index(2) == 0 { (0., 0.) } else { (0., 1.) };
+            fallback = slot.or(fallback);
+            let moved = delta != (0., 0.) && rng.index(2) == 0;
+            if route == WheelTo::Compositor && moved {
+                expected.get_or_insert(slot);
+            }
+            ledger.wheel_observed(
+                at,
+                super::Boundary {
+                    moved,
+                    began: 1,
+                    open: true,
+                    scroller: slot,
+                    site: slot.map_or(0, |slot| u32::try_from(slot.index()).unwrap() + 2),
+                },
+                delta,
+                route,
+            );
+        }
+        ledger.finish(&mut |_| {});
+        let gesture = ledger.take_gesture().unwrap();
+        let expected = expected.unwrap_or(fallback);
+        assert_eq!(gesture.scroller, expected);
+        assert_eq!(
+            gesture.scroller_site,
+            expected.map_or(0, |slot| u32::try_from(slot.index()).unwrap() + 2)
+        );
+    });
 }
 
 /// The dispatch area's present generator (ADR-0051 §4.3): every input is

@@ -152,6 +152,10 @@ pub(crate) struct Draw {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Gesture {
+    /// Interned site of the first scroller the gesture moved, falling back to its latched scroller at an edge.
+    /// Zero when the site is unknown.
+    pub scroller_site: u32,
+    pub(crate) scroller: Option<crate::layout::Slot>,
     /// Its first input's sequence (the render thread's numbering).
     pub first_input_seq: u32,
     /// The wheel events it was made of.
@@ -176,6 +180,7 @@ pub struct Gesture {
 #[derive(Clone, Copy, Debug)]
 struct OpenGesture {
     g: Gesture,
+    moved_scroller: bool,
     /// No more wheels: it ends once its last frame is shown.
     closing: bool,
     /// Its frames' input-to-shown, by millisecond.
@@ -355,6 +360,7 @@ impl Ledger {
                     ..Gesture::default()
                 },
                 closing: false,
+                moved_scroller: false,
                 hist: [0; BUCKETS],
                 worst_us: 0,
                 id: self.gestures_made,
@@ -362,6 +368,12 @@ impl Ledger {
             });
         }
         if let Some(g) = &mut self.gesture {
+            let moved = to == WheelTo::Compositor && boundary.moved;
+            if !g.moved_scroller && (moved || boundary.scroller.is_some() || boundary.site != 0) {
+                g.g.scroller = boundary.scroller;
+                g.g.scroller_site = boundary.site;
+                g.moved_scroller = moved;
+            }
             if to == WheelTo::Ui {
                 g.ui_wait = Some(UiWheel::Ungranted);
             }

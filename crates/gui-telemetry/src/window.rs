@@ -163,6 +163,21 @@ pub(crate) struct Names {
 }
 
 impl Names {
+    /// The immutable component names in a gesture's captured site, outermost first.
+    pub(crate) fn components(&self, mut site: u32) -> Option<Vec<&'static str>> {
+        let mut path = Vec::new();
+        while site != ROOT_SITE {
+            let &(parent, name) = self.sites.get(&site)?;
+            if path.len() >= self.sites.len() {
+                return None;
+            }
+            path.push(name);
+            site = parent;
+        }
+        path.reverse();
+        (!path.is_empty()).then_some(path)
+    }
+
     fn take(&mut self, delta: NameDelta) {
         match delta {
             NameDelta::Site { id, parent, name } => {
@@ -825,6 +840,14 @@ pub(crate) struct Collector {
 }
 
 impl Collector {
+    pub(crate) fn names(&self) -> &Names {
+        &self.windows.names
+    }
+
+    pub(crate) fn take_names(&mut self) -> Names {
+        std::mem::take(&mut self.windows.names)
+    }
+
     pub(crate) fn new(feed: Feed, windows: Windows) -> Self {
         Self {
             feed,

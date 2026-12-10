@@ -228,10 +228,15 @@ impl Watch {
     }
 
     /// The compositor scrolled.
-    pub(crate) fn scrolled(&mut self, gesture: ScrollGesture) {
+    pub(crate) fn scrolled(&mut self, frame: &Frame, gesture: ScrollGesture) {
         if self.on() {
             self.tell(InputSeen {
                 seq: gesture.first_input_seq,
+                path: gesture
+                    .scroller
+                    .and_then(|slot| frame.at_address(slot))
+                    .map(|i| path(frame, i))
+                    .unwrap_or_default(),
                 at_ns: gesture.began_ns,
                 gesture: Some(gesture),
                 ..InputSeen::new(InputKind::Scroll)
@@ -472,11 +477,12 @@ mod tests {
     fn scrolls_and_drags_are_timed_by_the_engine_clock() {
         let (mut w, told) = watching();
         crate::clock::script_fresh(Duration::ZERO);
-        w.scrolled(Default::default());
+        let frame = Frame::default();
+        w.scrolled(&frame, Default::default());
         crate::clock::script(Duration::from_millis(400));
-        w.scrolled(Default::default());
+        w.scrolled(&frame, Default::default());
         crate::clock::script(Duration::from_millis(900));
-        w.scrolled(Default::default());
+        w.scrolled(&frame, Default::default());
         let scrolls = told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -484,7 +490,6 @@ mod tests {
             .filter(|s| s.kind == InputKind::Scroll)
             .count();
         assert_eq!(scrolls, 3, "one scroll per completed gesture");
-        let frame = Frame::default();
         let seen = w.read(&frame, &Input::MouseDown { x: 0.0, y: 0.0 });
         assert!(seen.is_empty());
         crate::clock::script(Duration::from_millis(1200));

@@ -2,6 +2,8 @@
 
 #![expect(clippy::unwrap_used, reason = "a failed step is a failed test")]
 
+mod support;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -222,9 +224,10 @@ fn the_shared_rum_application_goes_with_the_shared_token() {
         .endpoint(&url)
         .interval(Duration::from_millis(50))
         .enabled(true);
-    let telemetry = Telemetry::start(config);
+    let telemetry = Telemetry::start(config.clone());
     use_a_window(telemetry.attach(gui::RunOptions::default()));
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let rum = all
         .lines()
@@ -254,12 +257,13 @@ fn without_a_rum_application_only_logs_are_sent() {
         .interval(Duration::from_millis(50))
         .enabled(true)
         .record_input(true);
-    let telemetry = Telemetry::start(config);
+    let telemetry = Telemetry::start(config.clone());
     assert_eq!(telemetry.state(), State::Active);
     let options = telemetry.attach(gui::RunOptions::default());
     assert!(options.on_input.is_none(), "input has nowhere to go");
     use_a_window(options);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(
         all.contains("POST /api/v2/logs") && all.contains("\"kind\":\"window\""),
@@ -279,7 +283,7 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
         "gui 0.2.1 -\n0.000000 incident abort 00ff frame 9 site session phase - location -\n",
     )
     .unwrap();
-    let telemetry = Telemetry::start(config);
+    let telemetry = Telemetry::start(config.clone());
     assert_eq!(telemetry.state(), State::Active);
     let options = telemetry.attach(gui::RunOptions::default());
     assert!(options.field.is_some() && options.profile.is_some());
@@ -310,6 +314,7 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
     }
     drop(window);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     // The window's frames went out as it closed: its profile and its records.
     assert!(
@@ -325,7 +330,8 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
 fn recorded_input_sends_clicks_and_typing_but_no_password() {
     use gui::window::Input;
     let (url, got) = intake();
-    let telemetry = Telemetry::start(config(&url, "record").enabled(true).record_input(true));
+    let config = config(&url, "record").enabled(true).record_input(true);
+    let telemetry = Telemetry::start(config.clone());
     let options = telemetry.attach(gui::RunOptions::default());
     let session = telemetry.session().to_owned();
     assert!(options.on_input.is_some());
@@ -398,6 +404,7 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
     std::thread::sleep(Duration::from_millis(800));
     drop(window);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let rum: Vec<serde_json::Value> = all.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
     let view = rum
@@ -424,8 +431,24 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
     ] {
         assert!(all.contains(needle), "missing {needle}");
     }
-    for secret in ["\"Z\"", "\"Q\"", "ZQ", "type \\\"Z"] {
-        assert!(!all.contains(secret), "the password left");
+    // Inspect textual telemetry fields. A deflated frame encoded in base64 can
+    // contain the two letters ZQ regardless of what the user typed.
+    for mut body in all
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    {
+        if let Some(logs) = body.as_array_mut() {
+            for log in logs.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+                log.remove("blob");
+                log.remove("profile");
+            }
+        }
+        for secret in ["\"Z\"", "\"Q\"", "ZQ", "type \\\"Z"] {
+            assert!(
+                !body.to_string().contains(secret),
+                "a plaintext telemetry field contained the password"
+            );
+        }
     }
 }
 
@@ -433,7 +456,8 @@ fn recorded_input_sends_clicks_and_typing_but_no_password() {
 fn field_send_b_revisit_and_exact_input_membership() {
     use gui::window::Input;
     let (url, got) = intake();
-    let telemetry = Telemetry::start(config(&url, "visits").enabled(true).interval(Duration::from_secs(2)));
+    let config = config(&url, "visits").enabled(true).interval(Duration::from_secs(2));
+    let telemetry = Telemetry::start(config.clone());
     let options = telemetry.attach(gui::RunOptions::default());
     let mut window = gui::offscreen(
         || {
@@ -475,6 +499,7 @@ fn field_send_b_revisit_and_exact_input_membership() {
     }
     drop(window);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner);
     let events: Vec<serde_json::Value> = all.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
     let mut visits = std::collections::BTreeMap::new();
@@ -533,11 +558,10 @@ fn field_send_b_revisit_and_exact_input_membership() {
 #[test]
 fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
     let (url, got) = intake();
-    let telemetry = Telemetry::start(
-        config(&url, "view-pressure")
-            .enabled(true)
-            .interval(Duration::from_secs(3600)),
-    );
+    let config = config(&url, "view-pressure")
+        .enabled(true)
+        .interval(Duration::from_secs(3600));
+    let telemetry = Telemetry::start(config.clone());
     let options = telemetry.attach(gui::RunOptions::default());
     let mut scene = gui::Scenario::measuring(|| gui::text("page"), 100, 100, 1.).unwrap();
     scene.act("attach", || options.profile.unwrap().attach());
@@ -552,6 +576,7 @@ fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
     }
     drop(scene);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner);
     let mut visits = 0;
     let mut dropped = 0u64;
@@ -644,7 +669,8 @@ fn varint(input: &mut &[u8]) -> u64 {
 #[test]
 fn field_send_b_scrolls_are_one_action_per_gesture() {
     let (url, got) = intake();
-    let telemetry = Telemetry::start(config(&url, "scroll").enabled(true));
+    let config = config(&url, "scroll").enabled(true);
+    let telemetry = Telemetry::start(config.clone());
     let (sent, observer) = std::sync::mpsc::channel();
     let options = telemetry.attach(
         gui::RunOptions::default().on_input(Some(gui::observe::InputObserver::new(move |event| {
@@ -656,12 +682,15 @@ fn field_send_b_scrolls_are_one_action_per_gesture() {
     let mut window = gui::offscreen(
         || {
             || {
-                gui::div()
-                    .width(100.)
-                    .height(100.)
-                    .overflow_y(gui::Overflow::Scroll)
-                    .child(gui::div().height(2000.).child(gui::text("Scroll")))
-                    .into_element()
+                gui::once::component(|| {
+                    gui::div()
+                        .width(100.)
+                        .height(100.)
+                        .overflow_y(gui::Overflow::Scroll)
+                        .child(gui::div().height(2000.).child(gui::text("Scroll")))
+                })
+                .named("Results")
+                .into_element()
             }
         },
         options,
@@ -685,6 +714,7 @@ fn field_send_b_scrolls_are_one_action_per_gesture() {
     }
     drop(window);
     drop(telemetry);
+    support::replay(config);
     let all = got.lock().unwrap_or_else(PoisonError::into_inner);
     let scrolls: Vec<_> = all
         .lines()
@@ -693,6 +723,11 @@ fn field_send_b_scrolls_are_one_action_per_gesture() {
         .collect();
     assert_eq!(scrolls.len(), 2);
     for (event, gesture) in scrolls.iter().zip(gestures) {
+        assert_eq!(
+            event["context"]["components"].as_array().unwrap().last().unwrap(),
+            "Results"
+        );
+        assert!(event["action"]["target"]["name"].as_str().unwrap().ends_with("Results"));
         let ctx = &event["context"];
         assert_eq!(ctx["input_seq"], gesture.first_input_seq);
         assert_eq!(ctx["frames"], gesture.frames);
@@ -701,4 +736,111 @@ fn field_send_b_scrolls_are_one_action_per_gesture() {
         let expected = Duration::from_micros(gesture.latency_p95_us).as_secs_f64() * 1_000.0;
         assert!((ctx["latency_ms"].as_f64().unwrap() - expected).abs() < 0.000_001);
     }
+}
+
+#[test]
+fn retired_scroller_keeps_its_gesture_target() {
+    let (url, got) = intake();
+    let config = config(&url, "retired-scroller").enabled(true);
+    let carry = config.directory().join("spool/carry");
+    let telemetry = Telemetry::start(config.clone());
+    let (control, receiver) = std::sync::mpsc::channel();
+    let (completed, seen) = std::sync::mpsc::channel();
+    let options = telemetry.attach(
+        gui::RunOptions::default().on_input(Some(gui::observe::InputObserver::new(move |input| {
+            if input.gesture.is_some() {
+                completed.send(input).unwrap();
+            }
+        }))),
+    );
+    let observer = options.on_input.clone().unwrap();
+    let mut window = gui::offscreen(
+        move || {
+            move || {
+                gui::once::component(move || {
+                    let visible = gui::Signal::new(true);
+                    control.send(gui::mailbox(move |()| visible.set(false))).unwrap();
+                    gui::div().size(100.).child(gui::component::show(
+                        move || visible.get(),
+                        || {
+                            gui::once::component(|| {
+                                gui::div()
+                                    .width(100.)
+                                    .height(100.)
+                                    .overflow_y(gui::Overflow::Scroll)
+                                    .child(gui::div().height(2000.).child(gui::text("rows")))
+                            })
+                            .named("ResultsList")
+                        },
+                    ))
+                })
+                .into_element()
+            }
+        },
+        options,
+        (100, 100),
+        1.,
+        Duration::from_millis(16),
+    )
+    .unwrap();
+    let remove = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while window.presented().scrollers.is_empty() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    window.input(gui::window::Input::PointerMoved { x: 20., y: 20. });
+    let before = window.presented().frame;
+    window.wheel((0., 15.), true);
+    while window.presented().frame == before {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    remove.send(()).unwrap();
+    while !window.presented().scrollers.is_empty() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut unknown = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(unknown.path.is_empty(), "slot was still live");
+    // A known site whose name table is unavailable is distinct from an unknown target.
+    let mut unnamed = unknown.clone();
+    unnamed.gesture.as_mut().unwrap().scroller_site = u32::MAX;
+    assert!(observer.tell(unnamed));
+    let gesture = unknown.gesture.as_mut().unwrap();
+    assert_ne!(gesture.scroller_site, 0);
+    gesture.scroller_site = 0;
+    assert!(observer.tell(unknown));
+    drop(window);
+    drop(telemetry);
+    support::replay(config);
+    let all = got.lock().unwrap_or_else(PoisonError::into_inner);
+    let actions: Vec<_> = all
+        .lines()
+        .filter_map(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        .filter(|e| e["action"]["type"] == "scroll")
+        .collect();
+    assert_eq!(actions.len(), 3);
+    let action = &actions[0];
+    assert!(
+        action["action"]["target"]["name"]
+            .as_str()
+            .unwrap()
+            .ends_with("ResultsList")
+    );
+    assert_eq!(actions[1]["action"]["target"]["name"], "");
+    assert_eq!(actions[2]["action"]["target"]["name"], "");
+    let reported: u64 = all
+        .lines()
+        .filter_map(|s| serde_json::from_str::<Vec<serde_json::Value>>(s).ok())
+        .flatten()
+        .filter_map(|log| log["dropped.scroll_targets"].as_u64())
+        .sum();
+    let carried = std::fs::read_to_string(carry).unwrap_or_default();
+    let pending: u64 = carried
+        .lines()
+        .filter_map(|line| line.strip_prefix("scroll_targets "))
+        .map(|n| n.parse::<u64>().unwrap())
+        .sum();
+    assert_eq!(reported + pending, 1);
 }
