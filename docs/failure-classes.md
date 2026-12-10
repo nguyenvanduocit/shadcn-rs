@@ -225,3 +225,12 @@ Each class names the question to ask and where it bit us.
     facts it produced (inputs, counts, timings) reach their owner on retry? A timed-out draw carried its
     inputs forward but lost its render counts. Check both on the first showing present and check that a
     later renewal cannot charge the same commit again.
+43. **A time re-aimed on a refined or fresh estimate that undercuts one already recorded.** When the estimate a time
+    is aimed from changes between two reads of the same event (a vsync phase refined by a tick or fit, a timing made
+    afresh by a mode change), does every consumer that already recorded the first read floor the second to the
+    one record that outlives the estimate? Refine the phase by a few nanoseconds, and change the mode, with a frame
+    already in the timeline; the next frame must not enter before it. Floor at the record, not at local state
+    the change resets.
+    *REPLAY-TIMELINE: frame 5 at 2265843249 entered the presentation timeline after (4, 2265843374), 125 ns
+    back, and a 60 to 120 Hz change entered a frame 5 ms before one drawn for the old grid; `RenderThread::aim`
+    now floors at the timeline's last `present_at`.*

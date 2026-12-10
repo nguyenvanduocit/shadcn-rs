@@ -1996,8 +1996,23 @@ impl RenderThread {
     /// then blocks until it shows) is shown at the vblank after. The UI's
     /// main frame is granted for what this gives too, so it samples its
     /// motion for the vblank its commit is drawn for.
+    ///
+    /// Nor one before the vblank the last frame in the presentation
+    /// timeline was drawn for: the timeline never goes back, and it is the
+    /// one record that outlives the timing. The phase refines between aims
+    /// (a tick, a fit), so the same vblank is aimed some nanoseconds earlier
+    /// the second time (a main frame granted on input while a resize runs,
+    /// or a frame of the resize itself, skips the wait for news that takes
+    /// the vblank of a frame drawn to no effect again, [`Self::frame`]); and
+    /// a mode change makes the timing afresh ([`Timing::reset`]) on a grid
+    /// whose first vblank may be before one the timeline holds. The same
+    /// vblank is allowed: a frame drawn to no effect is drawn for again.
     fn aim(&self, at: Instant) -> Instant {
         let present = self.timing.vsync.present_time(at, PRESENT_MARGIN);
+        let present = self
+            .compositor
+            .on_screen()
+            .map_or(present, |p| present.max(clock::instant_of(p.present_at)));
         match self.timing.reserved {
             Some(r) if present <= r => self.timing.vsync.next_after(r),
             _ => present,
@@ -2978,6 +2993,51 @@ mod tests {
         }
     }
 
+    /// A mode change makes the timing afresh, but the presentation timeline
+    /// keeps the frames it holds, one drawn for a 60 Hz vblank ahead: the
+    /// next frame, aimed on the 120 Hz grid, is not before it.
+    #[test]
+    fn a_remode_keeps_the_published_timeline_monotonic() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let hz60 = Duration::from_nanos(16_666_667);
+        let hz120 = Duration::from_nanos(8_333_333);
+        let (mut thread, _, _tx) = on_surface(gpu, hz60);
+        to_a_blank_frame(&mut thread);
+        let mut commit = Commit::default();
+        commit.between(
+            &Scene::default(),
+            &Scene::new((64, 64), 1.0, Some(crate::color::Color::WHITE)),
+        );
+        commit.sequence = 1;
+        commit.full = true;
+        assert!(thread.handle(ToRender::Commit(Box::new(commit), None)));
+        thread.timing.vsync.acquired(Instant::now(), Duration::from_millis(2));
+        assert!(thread.frame());
+        // A frame drawn for a 60 Hz vblank six intervals ahead, published:
+        // the 120 Hz frame after the change is aimed well before it, however
+        // soon it starts (not a timing the machine decides).
+        let ahead = Instant::now().checked_add(hz60 * 6).unwrap();
+        thread.compositor.draw(&mut thread.gpu, ahead);
+        thread.compositor.did_present();
+        let old = thread.compositor.on_screen().expect("a frame shown");
+        assert_eq!(old.present_at, clock::nanos(ahead));
+
+        assert!(thread.handle(ToRender::Interval(hz120)));
+        assert!(thread.frame());
+        let now = thread.compositor.on_screen().expect("a frame shown");
+        assert!(
+            now.present_at >= old.present_at,
+            "frame {} for {} after frame {} for {}",
+            now.frame,
+            now.present_at,
+            old.frame,
+            old.present_at
+        );
+    }
+
     #[test]
     fn after_a_mode_change_a_tick_of_the_old_mode_is_not_the_phase() {
         let Ok(gpu) = GpuRenderer::headless() else {
@@ -3256,6 +3316,61 @@ mod tests {
         let last = frames.last().map(|f| f.present_at);
         assert!(last <= blank, "drawn for the vblank left free: {last:?}, {blank:?}");
         assert_eq!(thread.gpu.presents(), 2);
+    }
+
+    /// A phase that moved by 125 ns between two aims (the display's tick
+    /// refines it; the field saw frame 5 at 2265843249 after frame 4 at
+    /// 2265843374): the vblank a frame in the timeline was drawn for is the
+    /// same vblank on the new grid, so the next aim is not before it.
+    #[test]
+    fn an_aim_on_a_refined_phase_is_not_before_the_vblank_a_published_frame_was_drawn_for() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let interval = Duration::from_secs(1);
+        let (mut thread, _, _tx) = on_surface(gpu, interval);
+        thread.timing.vsync.acquired(Instant::now(), Duration::from_millis(2));
+        to_a_blank_frame(&mut thread);
+        let shown = clock::instant_of(thread.compositor.on_screen().expect("a frame shown").present_at);
+        thread.timing.vsync = Vsync::new(interval);
+        thread.timing.vsync.acquired(
+            shown.checked_sub(Duration::from_nanos(125)).unwrap(),
+            Duration::from_millis(2),
+        );
+        // Begun half an interval before it: the vblank aimed is that one.
+        let aimed = thread.aim(shown.checked_sub(interval / 2).unwrap());
+        assert!(aimed >= shown, "aimed {aimed:?} before the published vblank {shown:?}");
+    }
+
+    /// The same, through the frame: the main frame granted on input while
+    /// a resize runs (`grant_now`) is drawn for the vblank aimed then, and
+    /// the compositor's timeline of frames shown never goes back
+    /// ([`OnScreen::enter`] asserts it).
+    #[test]
+    fn a_frame_granted_on_a_refined_phase_enters_the_timeline_after_the_blank_frame_before_it() {
+        let Ok(gpu) = GpuRenderer::with_virtual_window((64, 64)) else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let interval = Duration::from_secs(1);
+        let (mut thread, log, _tx) = on_surface(gpu, interval);
+        thread.timing.vsync.acquired(Instant::now(), Duration::from_millis(2));
+        to_a_blank_frame(&mut thread);
+        let blank = thread.timing.blank.expect("the last frame presented nothing");
+        thread.timing.vsync = Vsync::new(interval);
+        thread.timing.vsync.acquired(
+            blank.checked_sub(Duration::from_nanos(125)).unwrap(),
+            Duration::from_millis(2),
+        );
+        // What `grant_now` does, for the instant half an interval before the
+        // blank vblank: it is the vblank granted.
+        let granted = thread.aim(blank.checked_sub(interval / 2).unwrap());
+        thread.timing.grant_for(thread.timing.epoch, granted);
+        assert!(thread.frame());
+        let frames = log.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let last = frames.last().map(|f| f.present_at).expect("a frame");
+        assert!(last >= blank, "drawn for {last:?}, before the blank vblank {blank:?}");
     }
 
     #[test]
