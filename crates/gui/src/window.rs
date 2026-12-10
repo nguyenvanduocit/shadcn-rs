@@ -24,6 +24,7 @@
 pub mod decoration;
 
 pub use decoration::{Chrome, Edge, WindowAction};
+pub use winit::raw_window_handle::RawWindowHandle;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -37,6 +38,7 @@ use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{NativeKeyCode, PhysicalKey};
+use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clock;
@@ -1759,8 +1761,27 @@ impl NativeKeyPairs {
     }
 }
 
+/// Ways into the native window for an app that needs more than the window
+/// itself gives, such as one that must never take focus from another app.
+/// The handle lets the app change the window natively (this crate forbids
+/// `unsafe`, so that code lives in the app). Each runs on the platform
+/// thread, the one that called [`run_until_closed_with`].
+#[derive(Default)]
+pub struct WindowHooks {
+    /// Show the window without activating it, so opening it leaves the
+    /// foreground window where it is.
+    pub open_inactive: bool,
+    /// Called once with the native handle (`HWND` on Windows), before the
+    /// window first shows.
+    pub on_open: Option<Box<dyn FnOnce(RawWindowHandle)>>,
+    /// Called outside any window message whenever the frame on screen
+    /// changes whether an input that takes typed keys has focus.
+    pub on_typing: Option<Box<dyn FnMut(bool)>>,
+}
+
 struct Platform {
     title: String,
+    hooks: WindowHooks,
     start: Option<UiStart>,
     state: Option<WindowState>,
     /// The pointer and the modifiers, which input is routed with.
@@ -1832,6 +1853,24 @@ pub fn run_until_closed(
     )
 }
 
+/// [`run_until_closed`] with `hooks` into the native window.
+///
+/// # Errors
+///
+/// As [`run_until_closed`].
+pub fn run_until_closed_with(
+    title: &str,
+    start: impl FnOnce() -> Box<dyn WindowHandler> + Send + 'static,
+    hooks: WindowHooks,
+) -> Result<(), String> {
+    run_field_until_closed_with(
+        title,
+        UiStart::Custom(Box::new(start)),
+        crate::field::FieldConfig::configured(None),
+        hooks,
+    )
+}
+
 pub(crate) fn run_field(title: &str, start: UiStart, field: Option<crate::field::FieldConfig>) -> ! {
     match run_field_until_closed(title, start, field) {
         Ok(()) => std::process::exit(0),
@@ -1847,11 +1886,21 @@ pub(crate) fn run_field_until_closed(
     start: UiStart,
     field: Option<crate::field::FieldConfig>,
 ) -> Result<(), String> {
+    run_field_until_closed_with(title, start, field, WindowHooks::default())
+}
+
+pub(crate) fn run_field_until_closed_with(
+    title: &str,
+    start: UiStart,
+    field: Option<crate::field::FieldConfig>,
+    hooks: WindowHooks,
+) -> Result<(), String> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|e| format!("failed to create event loop: {e}"))?;
     let mut platform = Platform {
         title: title.to_owned(),
+        hooks,
         start: Some(start),
         state: None,
         router: Router::default(),
@@ -2485,6 +2534,11 @@ impl Platform {
         if target == self.ime {
             return;
         }
+        if target.is_some() != self.ime.is_some()
+            && let Some(on_typing) = self.hooks.on_typing.as_mut()
+        {
+            on_typing(target.is_some());
+        }
         let moved = target.map(|t| t.field) != self.ime.map(|t| t.field);
         if moved && self.ime.is_some() {
             state.window.set_ime_allowed(false);
@@ -2510,7 +2564,8 @@ impl ApplicationHandler<UserEvent> for Platform {
         let attrs = WindowAttributes::default()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(1280.0, 820.0))
-            .with_visible(false);
+            .with_visible(false)
+            .with_active(!self.hooks.open_inactive);
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -2593,6 +2648,12 @@ impl ApplicationHandler<UserEvent> for Platform {
                 return;
             }
         };
+        if let Some(on_open) = self.hooks.on_open.take() {
+            match window.window_handle() {
+                Ok(handle) => on_open(handle.as_raw()),
+                Err(e) => eprintln!("window handle: {e}"),
+            }
+        }
         window.set_visible(true);
         if !self.recording
             && let Some(r) = record_input(&window)
@@ -3044,6 +3105,14 @@ impl Offscreen {
         let shown = self.threads.presented.seen_at(clock::nanos(now));
         track_pointer(&self.threads.presented, &input);
         self.threads.input(input, now, shown, None);
+    }
+
+    /// Draw `size` physical pixels at `scale` from now on, as a window
+    /// resized or moved to another display is.
+    pub fn resize(&mut self, size: (u32, u32), scale: f32) {
+        let now = Instant::now();
+        let shown = self.threads.presented.seen_at(clock::nanos(now));
+        self.threads.told(Said::Resized { size, scale }, now, shown, self.recording);
     }
 
     /// Turn the wheel at the pointer by `delta` (a trackpad's when `precise`).

@@ -152,7 +152,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub use access::NodeRef;
 pub use app::{
-    DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed, snapshot,
+    DebugTools, FrameObserver, RunOptions, Scenario, ScenarioError, offscreen, run, run_until_closed, run_until_closed_with, snapshot,
 };
 pub use color::Color;
 pub use component::{
