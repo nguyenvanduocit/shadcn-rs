@@ -340,7 +340,9 @@ pub(crate) fn composed() -> u64 {
     COMPOSED.with(std::cell::Cell::get)
 }
 
-#[cfg(test)]
+// Counted in test builds only (cost tests and `HIT-MEASURE`); a build
+// without them adds nothing to a hit.
+#[cfg(any(test, feature = "testing"))]
 crate::engine::engine_local! {
     /// Candidates a hit examined on this thread: every node of an index
     /// and every entry whose bounds it tested (a cost test reads it).
@@ -348,23 +350,32 @@ crate::engine::engine_local! {
     /// Spaces placed on the canvas for a frame on this thread (a cost
     /// test reads it: once a frame, not once a hit).
     [Fork] static PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Hit indexes made on this thread ([`HitIndex::build`]): once a hit
+    /// table, at its first hit, never once a frame that keeps the table.
+    [Fork] static BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Candidates hits examined on this thread so far ([`CANDIDATES`]).
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn candidates() -> u64 {
     CANDIDATES.with(std::cell::Cell::get)
 }
 
 /// Spaces placed for frames on this thread so far ([`PLACED`]).
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn placed() -> u64 {
     PLACED.with(std::cell::Cell::get)
 }
 
+/// Hit indexes made on this thread so far ([`BUILDS`]).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn index_builds() -> u64 {
+    BUILDS.with(std::cell::Cell::get)
+}
+
 /// One more candidate examined.
 fn candidate() {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     CANDIDATES.with(|n| n.set(n.get().saturating_add(1)));
 }
 
@@ -803,6 +814,8 @@ impl HitIndex {
 
     /// The index of `hits`, made now.
     pub(crate) fn build(hits: &[crate::compositor::Hit]) -> Self {
+        #[cfg(any(test, feature = "testing"))]
+        BUILDS.with(|n| n.set(n.get().saturating_add(1)));
         let mut bounds = Vec::with_capacity(hits.len());
         let mut by_space: crate::hash::Map<u32, usize> = crate::hash::Map::default();
         let mut members: Vec<(u32, Vec<u32>)> = Vec::new();
@@ -915,7 +928,7 @@ impl HitIndex {
         bounds.clear();
         always.clear();
         for (k, space) in (0_u32..).zip(&self.spaces) {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             PLACED.with(|n| n.set(n.get().saturating_add(1)));
             let b = space.extent.and_then(|e| {
                 let off = props.transform(space.transform).offset;
@@ -937,12 +950,14 @@ impl HitIndex {
                 let b = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
                 b.iter().all(|v| v.is_finite()).then_some(b)
             });
-            if (space.extent.is_some() && b.is_none()) || !space.loose.is_empty() {
+            let everywhere = (space.extent.is_some() && b.is_none()) || !space.loose.is_empty();
+            if everywhere {
                 always.push(k);
             }
-            // A space with no box of finite extent is found only through
-            // `always`; it stands in the tree as nothing.
-            bounds.push(b.unwrap_or([f32::NAN; 4]));
+            // A space found through `always` (no box of finite extent, or
+            // one without a finite rectangle) stands in the tree as
+            // nothing, so a point lists it once (issue 936).
+            bounds.push(b.filter(|_| !everywhere).unwrap_or([f32::NAN; 4]));
         }
         let at = |k: u32| usize::try_from(k).ok().and_then(|k| bounds.get(k)).copied();
         let kept = placed.shape.as_ref().filter(|shape| {
@@ -2500,6 +2515,51 @@ mod tests {
         }));
         n.clipper = None;
         assert_eq!(crate::interact::hit(&f, 50.0, 50.0), Some(field));
+    }
+
+    /// Issue 936 (HIT-INDEX-GEN seed 494): a space that has a box without
+    /// a finite rectangle is mapped into for every point, and is not found
+    /// again in the space tree by its finite boxes. A hit lists it once, so
+    /// its tree and its loose boxes are weighed once.
+    #[test]
+    fn a_space_mapped_for_every_point_is_listed_once() {
+        use crate::geometry::Bounds;
+        let props = crate::scene::Properties::default();
+        let hit = |x: f32| crate::compositor::Hit {
+            rect: Bounds {
+                x,
+                y: 0.0,
+                width: 40.0,
+                height: 40.0,
+            },
+            shape: crate::shape::Shape::default(),
+            slop: crate::style::Edges::all(0.0),
+            transform: 0,
+            clip: 0,
+            effect: 0,
+            scroller: None,
+            wheel: false,
+            target: crate::compositor::HitTarget {
+                key: crate::compositor::NodeKey::new(1),
+                slot: None,
+                owner: None,
+            },
+            cursor: None,
+            drawing: false,
+            below_modal: false,
+        };
+        let hits = [hit(0.0), hit(f32::NAN)];
+        let index = super::HitIndex::build(&hits);
+        let mut spaces = Vec::new();
+        index.spaces_at(
+            super::FrameKey::props(&props, 1.0),
+            &props,
+            1.0,
+            (100.0, 100.0),
+            (10.0, 10.0),
+            &mut spaces,
+        );
+        assert_eq!(spaces, vec![0], "space 0 listed once");
     }
 
     /// A box the caller does not take is not measured: what the caller

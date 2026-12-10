@@ -916,6 +916,23 @@ impl Placed {
     }
 }
 
+// Counted in test builds only (`HIT-MEASURE`); a build without them adds
+// nothing to a record.
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    /// Walks of the whole frame for the compositor's tables on this
+    /// thread ([`Painter::tables`]): the frame report's
+    /// `PaintStats::table_walks`, summed over every frame and every painter
+    /// made for a hit before a frame is shown.
+    [Fork] static TABLE_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Table walks on this thread so far ([`TABLE_WALKS`]).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn table_walks() -> u64 {
+    TABLE_WALKS.with(std::cell::Cell::get)
+}
+
 /// A focused input: its caret blinks.
 fn is_blinker(node: &FrameNode) -> bool {
     matches!(node.content, Content::Input { focused: true, .. })
@@ -2161,6 +2178,8 @@ impl Painter {
         {
             self.stats.table_walks = self.stats.table_walks.saturating_add(1);
         }
+        #[cfg(any(test, feature = "testing"))]
+        TABLE_WALKS.with(|n| n.set(n.get().saturating_add(1)));
         // Last record's buffers, emptied: nothing of its tables is read.
         let mut work = std::mem::take(&mut self.tables_work);
         let TablesWork {

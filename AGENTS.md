@@ -74,6 +74,10 @@ Process
   tests are green, ask it with `python3 .claude/guard/guard.py merge <TASK> --msg "<message>" <paths>` and keep
   those paths still until it answers with the sha or the failure. Never `git add`, `commit`, `push` yourself
   (Codex agents too). [guard hook; review skill]
+- One writer at a time (the user, 2026-12-11, D340). Only one engineer edits source at a time; never run engineers
+  in parallel. Reviewers are read-only and may run alongside it, with repro tests only in their own
+  `crates/<crate>/tests/poc_*.rs` files. When a task goes to review, the next task's engineer may start. Keep the
+  tree compiling after every edit. [orchestrator; review checklist]
 - Build with plain `cargo`: the pinned `shadcn-forge` toolchain's cargo (`tools/bin/cargo`) runs Forge and gives
   each agent its own target dir (D236, D237). New machine: `tools/setup-toolchain.sh`. [`rust-toolchain.toml`]
 
@@ -167,7 +171,8 @@ Measurement
   are hard. A consequential finding that is still open at the cap goes to the
   architect for a different design, or is closed as a filed issue; it does not
   get extra rounds. File deferred ordinary findings with `guard.py issue`.
-- **Shared working tree.** Several agents edit this checkout at once:
+- **Shared working tree.** Several agents share this checkout (one engineer writing, reviewers reading, the merger
+  committing; D340):
   - Edit source only with file edit tools. Never use `sed -i`, redirections, `git stash`, `restore`,
     `checkout --`, `reset --hard` or `clean`. The guard hook enforces this for Claude agents only; Codex
     agents must follow it themselves.

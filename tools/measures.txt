@@ -36,3 +36,4 @@ SHADCN_RS_AGENT=FIELD-WIRE cargo test -q --release --locked -p gui --features te
 SHADCN_RS_AGENT=FIELD-ACCEPT cargo test -q --locked -p gui-telemetry --test investigator field_defects_fire_at_their_frames -- --nocapture
 SHADCN_RS_AGENT=FIELD-DELTA cargo test -q --release --locked -p gui-telemetry --lib a_busy_120_hz_minute_stays_within_the_cap -- --nocapture
 SHADCN_RS_AGENT=DRAW-BATCH-COUNT GUI_DRAW_BOUND=1 cargo test -q --release --locked -p shadcn --test draw_batch_measure -- --ignored --nocapture --test-threads=1
+SHADCN_RS_AGENT=HIT-TABLE-MEASURE cargo test -q --release --locked -p shadcn --test hit_table_measure -- --ignored --nocapture --test-threads=1

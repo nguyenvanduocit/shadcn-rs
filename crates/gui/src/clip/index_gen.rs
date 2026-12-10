@@ -591,6 +591,11 @@ fn faults(index: &HitIndex, hits: &[Hit]) -> Vec<String> {
             if (!sp.loose.is_empty() || (sp.extent.is_some() && off)) && !frame.always.contains(&k) {
                 out.push(format!("space {k}: off the space tree and not mapped for every point"));
             }
+            // Issue 936: a space mapped for every point and also in the
+            // space tree is listed twice for a point its bounds hold.
+            if !off && frame.always.contains(&k) {
+                out.push(format!("space {k}: mapped for every point and in the space tree"));
+            }
         }
     }
     out
@@ -620,15 +625,26 @@ fn first_as_top(mut index: HitIndex) -> HitIndex {
 /// What a run of the generator saw.
 #[derive(Default)]
 struct Outcome {
-    /// Points judged, and how many of them hit a box.
+    /// Points judged, how many of them hit a box, and at how many
+    /// `spaces_at` listed a space.
     compared: usize,
     hit: usize,
+    spaced: usize,
     /// Points where the index judged (the broken one, in a broken run) and
     /// the walk disagreed, where the live index agreed with the walk; points
     /// that panicked; and invariants broken; each named by its seed.
     mismatches: Vec<String>,
     panics: Vec<String>,
     faults: Vec<String>,
+}
+
+/// The spaces `v`'s index lists at `at`, as a hit asks for them (issue
+/// 936: each at most once, or its boxes are weighed twice).
+fn listed(v: &HitView<'_>, at: (f32, f32)) -> Vec<u32> {
+    let s = if v.scale > 0.0 { v.scale } else { 1.0 };
+    let mut spaces = Vec::new();
+    v.index.spaces_at(v.frame, v.props, s, v.viewport, at, &mut spaces);
+    spaces
 }
 
 /// The table of `seed`, judged at [`POINTS`] points, then at [`MOVED`]
@@ -664,9 +680,9 @@ fn judge(base: &Presented, seed: u64, broken: bool, out: &mut Outcome) {
                 let found = v.hit_place(at, accept).map(|(i, _)| i);
                 // In a broken run, only what the break alone changed.
                 let live_agrees = !broken || lv.hit_place(at, accept).map(|(i, _)| i) == want;
-                (want, found, live_agrees)
+                (want, found, live_agrees, listed(&v, at))
             }));
-            let Ok((want, found, live_agrees)) = judged else {
+            let Ok((want, found, live_agrees, spaces)) = judged else {
                 out.panics.push(format!(
                     "seed {seed} frame {frame} at ({:e}, {:e}) bits ({:#x}, {:#x}): panicked",
                     at.0,
@@ -678,6 +694,16 @@ fn judge(base: &Presented, seed: u64, broken: bool, out: &mut Outcome) {
             };
             out.compared = out.compared.saturating_add(1);
             out.hit = out.hit.saturating_add(usize::from(want.is_some()));
+            out.spaced = out.spaced.saturating_add(usize::from(!spaces.is_empty()));
+            let mut once = spaces.clone();
+            once.sort_unstable();
+            once.dedup();
+            if once.len() != spaces.len() {
+                out.faults.push(format!(
+                    "seed {seed} frame {frame} at ({:e}, {:e}): spaces_at lists a space twice: {spaces:?}",
+                    at.0, at.1
+                ));
+            }
             if found != want && live_agrees {
                 let named = |i: Option<u32>| {
                     let h = p.hits.get(usize::try_from(i?).ok()?)?;
@@ -725,7 +751,10 @@ fn shown(lines: &[String]) -> String {
 #[test]
 fn a_hit_index_of_generated_tables_finds_what_a_walk_of_the_table_finds() {
     let out = run(0..SEEDS, false);
-    println!("HIT-INDEX-GEN live: {} points, {} hit a box", out.compared, out.hit);
+    println!(
+        "HIT-INDEX-GEN live: {} points, {} hit a box, {} listed a space",
+        out.compared, out.hit, out.spaced
+    );
     assert!(out.panics.is_empty(), "{}", shown(&out.panics));
     assert!(out.mismatches.is_empty(), "{}", shown(&out.mismatches));
     assert!(out.faults.is_empty(), "{}", shown(&out.faults));
@@ -737,6 +766,12 @@ fn a_hit_index_of_generated_tables_finds_what_a_walk_of_the_table_finds() {
         out.hit > points / 10,
         "{} of {} points hit a box",
         out.hit,
+        out.compared
+    );
+    assert!(
+        out.spaced > points / 10,
+        "{} of {} points listed a space",
+        out.spaced,
         out.compared
     );
 }

@@ -3785,6 +3785,42 @@ impl Scenario {
     /// without the UI, which takes the scroll in with its next frame.
     /// Whether anything scrolled.
     pub fn wheel(&mut self, dy: f32) -> bool {
+        match self.wheel_on_render_thread(dy) {
+            crate::compositor::Dispatched::Ui(input) => {
+                // Handed on as input is (ADR-0033).
+                self.send(input).redraw
+            }
+            crate::compositor::Dispatched::Scrolled => {
+                // Presented: hover converges on it, as the window's UI
+                // does when idle.
+                self.converge_on_screen();
+                true
+            }
+            crate::compositor::Dispatched::Nothing => false,
+        }
+    }
+
+    /// The render thread's half of [`Self::wheel`]: the wheel dispatched
+    /// at the pointer in the frame shown and, when the compositor scrolled,
+    /// its frame drawn and presented, the UI not asked. A wheel it hands to
+    /// the UI is returned unsent. For measures that count the two halves
+    /// apart (HIT-MEASURE).
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn wheel_composited(&mut self, dy: f32) -> crate::compositor::Dispatched {
+        self.wheel_on_render_thread(dy)
+    }
+
+    /// The UI's half of [`Self::wheel`] after a compositor scroll: hover
+    /// converges on the frame on screen, as the window's UI does when idle.
+    /// Whether a frame must follow.
+    #[cfg(feature = "testing")]
+    #[doc(hidden)]
+    pub fn converge(&mut self) -> bool {
+        self.converge_on_screen()
+    }
+
+    fn wheel_on_render_thread(&mut self, dy: f32) -> crate::compositor::Dispatched {
         let at = self.pipeline.input_state.pointer().unwrap_or_default();
         let now = clock::current_nanos();
         // As the render thread takes it, in the frame shown: over a wheel
@@ -3798,20 +3834,15 @@ impl Scenario {
             phase: crate::compositor::WheelPhase::None,
             seen,
         };
-        match self.headless.compositor.dispatch_wheel(w) {
-            crate::compositor::Dispatched::Ui(input) => {
-                // Handed on as input is (ADR-0033).
-                self.send(input).redraw
-            }
-            crate::compositor::Dispatched::Scrolled => {
-                self.headless.draw(now);
-                // Presented: hover converges on it, as the window's UI
-                // does when idle.
-                self.pipeline.converge(&self.headless.shown());
-                true
-            }
-            crate::compositor::Dispatched::Nothing => false,
+        let dispatched = self.headless.compositor.dispatch_wheel(w);
+        if dispatched == crate::compositor::Dispatched::Scrolled {
+            self.headless.draw(now);
         }
+        dispatched
+    }
+
+    fn converge_on_screen(&mut self) -> bool {
+        self.pipeline.converge(&self.headless.shown())
     }
 
     /// Turn the wheel while the given modifiers are held.

@@ -921,6 +921,50 @@ pub struct PaintStats {
     pub(crate) table_walks: usize,
 }
 
+/// The hit table's work on this thread so far (`HIT-MEASURE`, D334 T2):
+/// take one before an interaction and [`HitWork::since`] it after.
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HitWork {
+    /// Walks of the whole frame for the compositor's tables.
+    pub table_walks: u64,
+    /// Hit indexes made (one per new hit table, at its first hit).
+    pub index_builds: u64,
+    /// Index nodes and entries hits examined.
+    pub candidates: u64,
+    /// Spaces placed on the canvas (each space, once a frame a hit first
+    /// hits through).
+    pub placed: u64,
+}
+
+#[cfg(feature = "testing")]
+impl HitWork {
+    /// The work done since `before`.
+    #[must_use]
+    pub const fn since(self, before: Self) -> Self {
+        Self {
+            table_walks: self.table_walks.saturating_sub(before.table_walks),
+            index_builds: self.index_builds.saturating_sub(before.index_builds),
+            candidates: self.candidates.saturating_sub(before.candidates),
+            placed: self.placed.saturating_sub(before.placed),
+        }
+    }
+}
+
+/// The hit table's work on this thread so far ([`HitWork`]).
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+#[must_use]
+pub fn hit_work() -> HitWork {
+    HitWork {
+        table_walks: crate::paint::table_walks(),
+        index_builds: crate::clip::index_builds(),
+        candidates: crate::clip::candidates(),
+        placed: crate::clip::placed(),
+    }
+}
+
 /// One region a frame's paint touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
