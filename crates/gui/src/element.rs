@@ -2362,9 +2362,16 @@ impl<K> Node<K> {
         self
     }
 
-    /// Let a pointer press enter this subtree's keyboard scope. Tab and
-    /// programmatic focus can move within it or leave it. Its window
-    /// shortcuts are eligible while it holds focus.
+    /// Make this subtree a keyboard boundary that only the user can open
+    /// (an embedded preview). The user's latest act of pointing at or
+    /// selecting a node (a press, a screen reader's focus action) and the
+    /// node focus last moved to say which scopes the user is in: that node's
+    /// scope and every scope around it, never one nested inside. An app's
+    /// request to focus a node here is refused unless its scope is one the
+    /// user is in (or focus already is in it); a blur is no act of leaving.
+    /// Tab stops and [`Self::on_window_key`] listeners of a scope work while
+    /// the user is in it, and so do those of every scope around it. Tab and
+    /// programmatic focus can leave it, and a press outside it leaves it.
     #[must_use]
     pub fn pointer_focus_scope(mut self) -> Self {
         self.common.pointer_focus_scope = true;
@@ -2851,7 +2858,9 @@ impl<K> Node<K> {
     /// and its ancestors did not take, wherever focus is (a document's
     /// `keydown` listener): a shortcut to a region (the toasts' F8). Return
     /// `true` when handled. A node below a modal layer is not told.
-    /// Inside a [`Self::pointer_focus_scope`], focus must be in that scope.
+    /// Inside a [`Self::pointer_focus_scope`], the user must be in that
+    /// scope: focus in it or in a scope nested in it, or, with nothing
+    /// focused, the latest press there.
     #[must_use]
     pub fn on_window_key(mut self, f: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
         let f = self.answered(

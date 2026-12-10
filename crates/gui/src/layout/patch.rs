@@ -1716,9 +1716,9 @@ impl LayoutTree {
         };
         let inert = inherit.inert || own_inert;
         let keyboard_scope = if common.pointer_focus_scope {
-            Some(ex.id)
+            super::ScopeChain::entered(&inherit.keyboard_scope, ex.id, &ex.behaviour.keyboard_scope)
         } else {
-            inherit.keyboard_scope
+            inherit.keyboard_scope.clone()
         };
         let passes = inherit.passes || own_passes;
         let pass_through = common.pass_through || inert || passes;
@@ -1748,7 +1748,7 @@ impl LayoutTree {
                     ..common.handlers.clone()
                 },
                 focus,
-                keyboard_scope,
+                keyboard_scope: keyboard_scope.clone(),
                 disabled,
                 pass_through,
                 cursor: style.cursor,

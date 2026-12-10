@@ -893,13 +893,66 @@ pub(crate) struct FrameSpan {
     pub(crate) fragments: std::sync::Arc<[Bounds]>,
 }
 
+/// The [`crate::Div::pointer_focus_scope`] nodes at or above a node, nearest
+/// first, to the root (D332): empty outside every scope. Closed under
+/// ancestry, so a scope is among the ones a node is inside exactly when it
+/// is in this list. Shared, not copied: a node takes its parent's list as
+/// it is, and only a scope node makes a new one. No depth is capped, since
+/// a cap would change a value without saying so.
+#[derive(Clone, Default)]
+pub(crate) struct ScopeChain(Option<Rc<[NodeId]>>);
+
+impl ScopeChain {
+    fn ids(&self) -> &[NodeId] {
+        self.0.as_deref().unwrap_or_default()
+    }
+
+    /// The nearest scope, none outside every scope.
+    pub(crate) fn nearest(&self) -> Option<NodeId> {
+        self.ids().first().copied()
+    }
+
+    /// Whether `scope` is one of them.
+    pub(crate) fn contains(&self, scope: NodeId) -> bool {
+        self.ids().contains(&scope)
+    }
+
+    /// Whether a node with this chain is open to a user whose own chain is
+    /// `user`: it is outside every scope, or its nearest scope is one the
+    /// user is inside (never one nested below the user's).
+    pub(crate) fn open_to(&self, user: &Self) -> bool {
+        self.nearest().is_none_or(|scope| user.contains(scope))
+    }
+
+    /// The chain of scope node `id` inside `outer`. `old`, this node's
+    /// last chain, is taken again when it is this one, so a patch that
+    /// changes nothing allocates nothing.
+    pub(crate) fn entered(outer: &Self, id: NodeId, old: &Self) -> Self {
+        if old.ids().split_first() == Some((&id, outer.ids())) {
+            return old.clone();
+        }
+        Self(Some(std::iter::once(id).chain(outer.ids().iter().copied()).collect()))
+    }
+}
+
+impl PartialEq for ScopeChain {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
 /// What a node does, kept beside [`FrameNode`] because closures cannot be compared.
 #[derive(Clone, Default)]
 pub struct Behaviour {
     pub(crate) handlers: Handlers,
     pub(crate) focus: Option<FocusHandle>,
-    /// The nearest keyboard scope that requires a pointer press to enter.
-    pub(crate) keyboard_scope: Option<NodeId>,
+    /// The keyboard scopes the node is inside: what a pointer press must
+    /// enter, and Tab and requests may leave.
+    pub(crate) keyboard_scope: ScopeChain,
     /// It or an ancestor (or the anchor of its deferred subtree) is
     /// disabled ([`crate::Div::disabled`]), as `inert` is inherited and as
     /// a disabled `<fieldset>` disables what it holds: no focus, keys or

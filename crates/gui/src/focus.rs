@@ -14,7 +14,7 @@ use crate::edit::TextEdit;
 use crate::engine::{Commit, Owned, OwnedSelector};
 use crate::geometry::{NodeId, NodePath, PathSeg};
 use crate::layer::{Entry, Layer, Stack};
-use crate::layout::Frame;
+use crate::layout::{Frame, ScopeChain};
 
 /// The focus handles made, numbered.
 static NEXT: crate::engine::IdKind = crate::engine::IdKind::new("focus handle");
@@ -551,6 +551,25 @@ pub(crate) fn window_signals_to_write() -> Option<WindowSignals> {
     window_to_write().map(|w| w.window)
 }
 
+/// What a focus on a node requested before layout published it carries until
+/// it is judged (D335, rule 5). It is a state of the current focus and has no
+/// target of its own: the target is the focused node. It is set and ended
+/// only where focus is written ([`write_focus`]).
+#[derive(Clone)]
+struct Unjudged {
+    /// The last judged focus (a node accepted at its write, a restore, a
+    /// press, Tab, or none) and its scopes. Rule 6 reads this as the node the
+    /// request was made from, never the unjudged target, and a refusal goes
+    /// back to it. A run of such requests keeps the first one's.
+    base: Option<FocusId>,
+    base_scopes: ScopeChain,
+    /// `here` at the latest request of the run.
+    here: ScopeChain,
+    /// A locating act came after the latest request: it, not the request,
+    /// says where the user is, so `here` is not set when it is judged.
+    located: bool,
+}
+
 /// A window's focus to hand on once laid out ([`hand_on`]) and its
 /// focusable nodes as its last layout left them ([`publish`]).
 #[derive(Clone, Default)]
@@ -560,8 +579,17 @@ struct WindowFocus {
     hand_on: Option<HandOn>,
     /// Focus can move and blur within a single callback, before another settle.
     start: Option<NavigationStart>,
-    /// Keyboard scope authorized by the last pointer press.
-    keyboard_entry: Option<NodeId>,
+    /// The pointer focus scopes of the user's latest act of pointing at or
+    /// selecting a node (D332): a press, an assistive-technology focus, or
+    /// the node focus last moved to. It says where the user is while no
+    /// node holds focus, and which scopes a request may enter. Shared
+    /// (O(1) to copy), never a timer.
+    here: ScopeChain,
+    /// Set while focus rests on a node requested before layout published it
+    /// (rule 5, D335): the settle judges it once the node is laid out
+    /// ([`guard_unjudged_focus`]). Any write to none, to a laid out node or
+    /// a restore ends it.
+    unjudged: Option<Unjudged>,
     /// Published whole by each layout ([`publish`]), and large: shared, so
     /// a check's copy of the entry shares the live set (ADR-0034, S7). A
     /// check's layout publishes a set of its own beside it, never copying
@@ -579,12 +607,14 @@ impl crate::engine::Parts for WindowFocus {
         let Self {
             hand_on,
             start,
-            keyboard_entry,
+            here,
+            unjudged,
             focusables,
         } = self;
         crate::engine::whole(hand_on, out);
         crate::engine::whole(start, out);
-        crate::engine::whole(keyboard_entry, out);
+        crate::engine::whole(here, out);
+        crate::engine::whole(unjudged, out);
         crate::engine::Parts::parts(focusables, out);
     }
 }
@@ -595,7 +625,8 @@ impl crate::engine::ForkClone for WindowFocus {
         Self {
             hand_on: self.hand_on,
             start: self.start,
-            keyboard_entry: self.keyboard_entry,
+            here: self.here.clone(),
+            unjudged: self.unjudged.clone(),
             focusables: Rc::clone(&self.focusables),
         }
     }
@@ -894,7 +925,7 @@ fn take_hand_on(frame: &Frame, stack: &Stack) -> bool {
         .ref_index(h.into)
         .and_then(|owner| {
             frame.subtree(owner).find_map(|(i, _)| {
-                (!stack.blocked(frame, i) && is_tab_stop(frame, i, tab_focus, || stack.untabbable(frame, i)))
+                (!stack.blocked(frame, i) && is_tab_stop(frame, i, &tab_focus, || stack.untabbable(frame, i)))
                     .then_some(i)
             })
         })
@@ -1048,17 +1079,11 @@ fn write_focus(id: Option<FocusId>, by_keyboard: bool, movement: FocusMove) {
     // `focus()` on an element that is not rendered does nothing in a
     // browser: what holds focus keeps it.
     let from = root.focused.get_untracked();
+    // What a request is made from is the last judged focus, never one still
+    // waiting to be (rule 5).
+    let base = judged_focus(from);
     if let Some(id) = id
-        && window_focus(|w| {
-            w.is_some_and(|w| {
-                w.focusables.hidden.contains(&id)
-                    || matches!(movement, FocusMove::Ordinary)
-                        && w.focusables.keyboard_scope(id).is_some_and(|scope| {
-                            w.keyboard_entry != Some(scope)
-                                && from.and_then(|from| w.focusables.keyboard_scope(from)) != Some(scope)
-                        })
-            })
-        })
+        && !may_focus(id, &base.1, movement)
     {
         return;
     }
@@ -1071,20 +1096,35 @@ fn write_focus(id: Option<FocusId>, by_keyboard: bool, movement: FocusMove) {
                 set_modality(Modality::Keyboard, c);
             }
             let visible = id.is_some() && MODALITY.with(|m| m.get_untracked()) == Modality::Keyboard;
-            if id.is_some() || from.is_some() {
+            if let Some(id) = id {
                 window_focus_mut(|w| {
-                    if let Some(scope) = w.keyboard_entry
-                        && from.and_then(|id| w.focusables.keyboard_scope(id)) == Some(scope)
-                        && id.and_then(|id| w.focusables.keyboard_scope(id)) != Some(scope)
+                    // Rule 2: focus moved to a node, whoever moved it and
+                    // wherever from: the user is where it is now. A node
+                    // not yet published leaves `here` for the settle, and
+                    // focus on it is unjudged until then (rule 5): an
+                    // ordinary request starts or goes on with a run, keeping
+                    // the base; anything else, and a laid out node, ends it.
+                    let chain = w.focusables.scope_chain(id);
+                    w.unjudged = match (&chain, movement) {
+                        (None, FocusMove::Ordinary) => Some(Unjudged {
+                            base: base.0,
+                            base_scopes: base.1.clone(),
+                            here: w.here.clone(),
+                            located: false,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(chain) = chain
+                        && w.here != chain
                     {
-                        w.keyboard_entry = None;
+                        w.here = chain;
                     }
-                    if let Some(id) = id
-                        && let Some(&(_, node, ..)) = w.focusables.paths.iter().find(|p| p.0 == id)
-                    {
+                    if let Some(&(_, node, ..)) = w.focusables.paths.iter().find(|p| p.0 == id) {
                         w.start = Some(NavigationStart::Node(node));
                     }
                 });
+            } else if window_focus(|w| w.is_some_and(|w| w.unjudged.is_some())) {
+                window_focus_mut(|w| w.unjudged = None);
             }
             root.focused.put(id, c);
             root.visible.put(visible, c);
@@ -1092,9 +1132,66 @@ fn write_focus(id: Option<FocusId>, by_keyboard: bool, movement: FocusMove) {
     });
 }
 
-pub(crate) fn pointer_entry(scope: Option<NodeId>) {
-    if scope.is_some() || window_focus(|w| w.is_some_and(|w| w.keyboard_entry.is_some())) {
-        window_focus_mut(|w| w.keyboard_entry = scope);
+/// Whether focus may move to `id` now: it is shown, and (rule 6) an app
+/// request into a pointer focus scope comes from a user who is inside it.
+/// The request is open when the nearest scope of `id` is none, is above
+/// the node holding focus, or is among the scopes of the user's latest act
+/// (`here`). Entry goes up to the scopes above a press and never down into
+/// a preview nested in them. A node not yet published is checked at the
+/// settle ([`guard_unjudged_focus`]). `from`: the scopes of the node it is
+/// made from ([`judged_focus`]).
+fn may_focus(id: FocusId, from: &ScopeChain, movement: FocusMove) -> bool {
+    window_focus(|w| {
+        let Some(w) = w else { return true };
+        let f = &w.focusables;
+        if f.hidden.contains(&id) {
+            return false;
+        }
+        if !matches!(movement, FocusMove::Ordinary) {
+            return true;
+        }
+        let Some(near) = f.scope_chain(id).and_then(|c| c.nearest()) else {
+            return true;
+        };
+        w.here.contains(near) || from.contains(near)
+    })
+}
+
+/// The focus a request made now is made from, with its scopes: the node
+/// holding focus, or, while that is still unjudged, the last judged one.
+fn judged_focus(held: Option<FocusId>) -> (Option<FocusId>, ScopeChain) {
+    window_focus(|w| {
+        w.map(|w| match &w.unjudged {
+            Some(u) => (u.base, u.base_scopes.clone()),
+            None => (
+                held,
+                held.and_then(|id| w.focusables.scope_chain(id)).unwrap_or_default(),
+            ),
+        })
+    })
+    .unwrap_or((held, ScopeChain::default()))
+}
+
+/// The user located a node whose scopes are `chain` (rule 1): a pointer
+/// press, or assistive technology's focus action. It is the user's act, so
+/// it sets where the user is, and nothing else decides that but the next
+/// act or the node focus moves to.
+///
+/// `at`: the node a press hit that takes no focus. Tab goes on from there,
+/// as it does from the node a press focused (rule 7).
+pub(crate) fn pointer_entry(chain: ScopeChain, at: Option<NodeId>) {
+    if window_focus(|w| w.is_some_and(|w| w.here != chain || w.unjudged.is_some() || at.is_some())) {
+        window_focus_mut(|w| {
+            if let Some(unjudged) = &mut w.unjudged {
+                unjudged.located = true;
+            }
+            if w.here != chain {
+                w.here = chain;
+            }
+            if let Some(node) = at {
+                w.start = Some(NavigationStart::Node(node));
+            }
+        });
     }
 }
 
@@ -1132,8 +1229,9 @@ struct Focusables {
     paths: Vec<(FocusId, NodeId, usize, usize)>,
     /// The first shown target for each handle in the published frame.
     targets: crate::hash::Map<FocusId, usize>,
-    /// The pointer-only keyboard boundary of each scoped focus target.
-    keyboard_scopes: crate::hash::Map<FocusId, NodeId>,
+    /// The pointer focus scopes of each focus target inside one (none for
+    /// one outside every scope).
+    keyboard_scopes: crate::hash::Map<FocusId, ScopeChain>,
     /// The nodes from each shown one up, through layers, with their last
     /// steps: one buffer, no allocation per node.
     chains: Vec<(NodeId, PathSeg)>,
@@ -1191,8 +1289,12 @@ impl NavigationStart {
 }
 
 impl Focusables {
-    fn keyboard_scope(&self, id: FocusId) -> Option<NodeId> {
-        self.keyboard_scopes.get(&id).copied()
+    /// The pointer focus scopes of the node focused by `id`, empty outside
+    /// every scope; `None` while it is not published (shown) here.
+    fn scope_chain(&self, id: FocusId) -> Option<ScopeChain> {
+        self.targets
+            .contains_key(&id)
+            .then(|| self.keyboard_scopes.get(&id).cloned().unwrap_or_default())
     }
 
     fn scope_of(&self, id: FocusId) -> Option<NodeId> {
@@ -1268,10 +1370,8 @@ pub(crate) fn publish(frame: &Frame) {
                 return;
             };
             if frame.shown(i) {
-                if *f.targets.entry(id).or_insert(i) == i
-                    && let Some(scope) = b.keyboard_scope
-                {
-                    f.keyboard_scopes.insert(id, scope);
+                if *f.targets.entry(id).or_insert(i) == i && b.keyboard_scope.nearest().is_some() {
+                    f.keyboard_scopes.insert(id, b.keyboard_scope.clone());
                 }
                 if held == Some(id) {
                     w.start = Some(NavigationStart::Node(node.id));
@@ -1428,18 +1528,37 @@ fn focus_at(frame: &Frame, i: usize) -> Option<FocusId> {
     frame.behaviour(i).and_then(|b| b.focus).map(FocusHandle::id)
 }
 
-fn keyboard_scope(frame: &Frame, id: FocusId) -> Option<NodeId> {
+/// The pointer focus scopes of the node focused by `id` in `frame`, empty
+/// outside every scope; `None` for a node `frame` does not show, which is
+/// not the same as one outside every scope.
+fn scope_chain_in(frame: &Frame, id: FocusId) -> Option<ScopeChain> {
     let cached = window_focus(|window| {
         let focusables = &window?.focusables;
-        (focusables.of == Some((frame.epoch(), frame.focus_revision))).then(|| focusables.keyboard_scope(id))
+        (focusables.of == Some((frame.epoch(), frame.focus_revision))).then(|| focusables.scope_chain(id))
     });
-    cached.unwrap_or_else(|| frame.behaviour(node_of(frame, id)?).and_then(|b| b.keyboard_scope))
+    cached.unwrap_or_else(|| {
+        let b = frame.behaviour(node_of(frame, id)?)?;
+        Some(b.keyboard_scope.clone())
+    })
 }
 
-/// Read the active keyboard scope once for the entire Tab walk.
-fn tab_focus() -> (Option<FocusId>, Option<NodeId>) {
+/// Read the active chain once for the entire Tab walk: the scopes of the
+/// focused node, or where the user is (`here`) while none holds focus.
+fn tab_focus() -> (Option<FocusId>, ScopeChain) {
     let id = focused_now();
-    (id, id.and_then(|id| window_focus(|w| w?.focusables.keyboard_scope(id))))
+    let chain = window_focus(|w| {
+        w.map_or_default(|w| match id {
+            Some(id) => w.focusables.scope_chain(id).unwrap_or_default(),
+            None => w.here.clone(),
+        })
+    });
+    (id, chain)
+}
+
+/// The scopes the user is inside now (rules 7 and 8): those of the focused
+/// node, or where the latest act put the user while none holds focus.
+pub(crate) fn active_scopes() -> ScopeChain {
+    tab_focus().1
 }
 
 /// Whether node `i` is a Tab stop: focusable, shown, not below a modal
@@ -1450,13 +1569,14 @@ fn tab_focus() -> (Option<FocusId>, Option<NodeId>) {
 fn is_tab_stop(
     frame: &Frame,
     i: usize,
-    (focused, active_scope): (Option<FocusId>, Option<NodeId>),
+    (focused, active): &(Option<FocusId>, ScopeChain),
     untabbable: impl FnOnce() -> bool,
 ) -> bool {
     let Some(b) = frame.behaviour(i) else {
         return false;
     };
-    b.keyboard_scope.is_none_or(|scope| Some(scope) == active_scope)
+    let focused = *focused;
+    b.keyboard_scope.open_to(active)
         && b.focus.is_some_and(|f| Some(f.id()) == focused || b.tab_stop.get())
         && frame.shown(i)
         && !b.handlers.layer.as_ref().is_some_and(|l| l.scope.is_some())
@@ -1704,7 +1824,7 @@ fn tab_order_from(
         crate::interact::visited();
         let Some(node) = links.get(i) else { break };
         let in_live_layer = frame.node(i).is_some_and(|n| live.contains(&frame.layer_number(n)));
-        if i == missing || in_live_layer && is_tab_stop(frame, i, tab_focus, || node.untabbable) {
+        if i == missing || in_live_layer && is_tab_stop(frame, i, &tab_focus, || node.untabbable) {
             out.push(i);
         } else if in_live_layer && Some(i) == marker {
             out.push(missing);
@@ -1828,22 +1948,39 @@ pub(crate) struct FocusManager {
     settled: Option<((u64, usize), Option<FocusId>)>,
 }
 
-impl FocusManager {
-    /// A request made before its focus target was published can only be
-    /// checked once layout supplies that target's scope.
-    fn guard_keyboard_entry(&self, frame: &Frame, stack: &Stack) {
-        let scope = |id| keyboard_scope(frame, id);
-        if let Some(requested) = focused_now().and_then(scope)
-            && !window_focus(|w| w.is_some_and(|w| w.keyboard_entry == Some(requested)))
-            && self.last.and_then(scope) != Some(requested)
-        {
-            let previous = self
-                .last
-                .filter(|id| node_of(frame, *id).is_some_and(|i| !stack.blocked(frame, i)));
-            write_focus(previous, false, FocusMove::Restore);
+/// Judge focus that was requested before its node was laid out (rule 5,
+/// D335), once layout supplies the node's scopes. The focused node is the
+/// target, and it is judged once, as rule 6 judges a request, against the
+/// last judged focus before the run of requests (its base) and the entry as
+/// of the latest of them. Accepted: the user is where it is (rule 2), unless
+/// a press came after. Refused: focus goes back to the base if that is still
+/// shown and not below a modal layer, else to none. While the node is not in
+/// the frame nothing happens: the frame's `drop_lost` blurs it, which ends
+/// the state in [`write_focus`].
+fn guard_unjudged_focus(frame: &Frame, stack: &Stack) {
+    let Some(unjudged) = window_focus(|w| w.and_then(|w| w.unjudged.clone())) else {
+        return;
+    };
+    let Some(chain) = focused_now().and_then(|id| scope_chain_in(frame, id)) else {
+        return;
+    };
+    window_focus_mut(|w| w.unjudged = None);
+    let open = chain
+        .nearest()
+        .is_none_or(|near| unjudged.here.contains(near) || unjudged.base_scopes.contains(near));
+    if open {
+        if !unjudged.located {
+            pointer_entry(chain, None);
         }
+    } else {
+        let base = unjudged
+            .base
+            .filter(|id| node_of(frame, *id).is_some_and(|i| !stack.blocked(frame, i)));
+        write_focus(base, false, FocusMove::Restore);
     }
+}
 
+impl FocusManager {
     /// Apply the rules to `frame`, whose layers are `stack`. A frame and a
     /// focus already settled cost nothing; otherwise, while no scope opens
     /// or closes, nothing is allocated.
@@ -1857,7 +1994,7 @@ impl FocusManager {
         // Validate a request made before publication before applying the
         // layer rules. A closing layer can restore a live target inside a
         // pointer focus scope even when the dialog held focus in between.
-        self.guard_keyboard_entry(frame, stack);
+        guard_unjudged_focus(frame, stack);
         let path = |i: usize| frame.node(i).map(|n| n.id);
         let now = || {
             stack

@@ -477,7 +477,7 @@ impl LayoutTree {
                         invisible: e.invisible,
                         dormant: e.dormant,
                         inert: false,
-                        keyboard_scope: None,
+                        keyboard_scope: super::ScopeChain::default(),
                         passes: false,
                         disabled: false,
                         block: e.style.display == Display::Block,
@@ -603,7 +603,9 @@ impl LayoutTree {
                 let (hidden, dormant, inert) = self.shown_at(frame, t.declarer);
                 let inherit = Inherit {
                     inert: t.inert || inert,
-                    keyboard_scope: owner.and_then(|i| frame.behaviour(i)?.keyboard_scope),
+                    keyboard_scope: owner
+                        .and_then(|i| frame.behaviour(i).map(|b| b.keyboard_scope.clone()))
+                        .unwrap_or_default(),
                     disabled: t.disabled,
                     invisible: hidden,
                     dormant,

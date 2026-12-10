@@ -2370,12 +2370,26 @@ impl InputState {
     }
 
     fn apply_press_focus(&self, frame: &Frame, chain: &[usize]) {
-        focus::pointer_entry(chain.first().and_then(|&i| frame.behaviour(i)?.keyboard_scope));
+        // The press locates the node it hits (D332, rule 1): the user is
+        // there before the press's own focus write, which the scopes above
+        // the hit admit, and after it, which the write must not override
+        // (a press in a preview that focuses a control around it).
+        let scopes = chain
+            .first()
+            .and_then(|&i| frame.behaviour(i))
+            .map_or_default(|b| b.keyboard_scope.clone());
+        focus::pointer_entry(scopes.clone(), None);
+        // A press that focuses nothing is where Tab goes on from (rule 7).
+        let mut tab_from = None;
         if !chain.first().is_some_and(|&i| disabled(frame, i))
             && let Ok(to) = self.focus_on_press(frame, chain)
         {
             focus::set_focus(to, false);
+            if to.is_none() {
+                tab_from = chain.first().and_then(|&i| frame.node(i)).map(|n| n.id);
+            }
         }
+        focus::pointer_entry(scopes, tab_from);
     }
 
     /// The node focus goes to on a press of chain `chain` (innermost
@@ -2777,7 +2791,11 @@ impl InputState {
     /// Run the nearest `on_secondary_click` of node `h`'s chain, a press at
     /// `(x, y)` on screen.
     fn secondary_at(&self, frame: &Frame, h: Option<usize>, x: f32, y: f32) -> Outcome {
-        focus::pointer_entry(h.and_then(|i| frame.behaviour(i)?.keyboard_scope));
+        focus::pointer_entry(
+            h.and_then(|i| frame.behaviour(i))
+                .map_or_default(|b| b.keyboard_scope.clone()),
+            None,
+        );
         let mut out = Outcome::redraw();
         let Some(h) = h else { return out };
         let target = Reach::Gesture.target(frame, h, |b| b.handlers.secondary_click.is_some());
@@ -4059,7 +4077,7 @@ impl InputState {
             return out;
         }
         // A key no one on the way took goes to the window's listeners.
-        let keyboard_scope = focused.and_then(|i| frame.behaviour(i)?.keyboard_scope);
+        let user = focus::active_scopes();
         for &slot in &frame.window_keys {
             let Some(i) = frame.at_address(slot) else { continue };
             #[cfg(test)]
@@ -4071,7 +4089,7 @@ impl InputState {
                 && frame.shown(i)
                 && !b.disabled
                 && !self.layers.blocked(frame, i)
-                && b.keyboard_scope.is_none_or(|scope| Some(scope) == keyboard_scope)
+                && b.keyboard_scope.open_to(&user)
                 && f(ev)
             {
                 return Outcome::by(format!("window key {:?} -> {}", ev.key, label(frame, i)));
@@ -4192,6 +4210,8 @@ impl InputState {
                 self.press(frame, i, Modifiers::default())
             }
             (Action::Focus, _) => b.focus.is_some_and(|h| {
+                // The user located this node (D332, rule 1), as a press does.
+                focus::pointer_entry(b.keyboard_scope.clone(), None);
                 focus::set_focus(Some(h.id()), true);
                 self.state.focused = Some(h.id());
                 true

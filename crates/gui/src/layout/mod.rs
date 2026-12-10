@@ -60,6 +60,7 @@ pub(crate) use attrs::{AttrBound, attr_def};
 pub(crate) use changes::SlotChange;
 pub(crate) use changes::{Changed, ReadAt, Since};
 pub(crate) use field::{FieldSettled, caret_reveal, field_reach, input_text};
+pub(crate) use frame::ScopeChain;
 pub(crate) use frame::SpanTarget;
 pub(crate) use frame::check_without_walk_count;
 #[cfg(test)]
@@ -626,7 +627,7 @@ struct Inherit {
     /// It or an ancestor is dormant ([`crate::Div::dormant`]).
     dormant: bool,
     inert: bool,
-    keyboard_scope: Option<NodeId>,
+    keyboard_scope: ScopeChain,
     /// It or an ancestor lets the pointer through ([`crate::Div::pass_through_all`]).
     passes: bool,
     /// It or an ancestor is disabled.
@@ -643,7 +644,7 @@ impl Inherit {
             invisible: false,
             dormant: false,
             inert: false,
-            keyboard_scope: None,
+            keyboard_scope: ScopeChain::default(),
             passes: false,
             disabled: false,
             block: true,
