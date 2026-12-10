@@ -356,6 +356,33 @@ fn a_hit_in_a_million_stacked_objects_examines_about_log_n() {
     let (hit, cost) = spent(&|| w.hit((7.0, 7.0), 0.0));
     assert_eq!(hit, Some(ids[1]));
     assert!(cost <= 4 * log_n, "after a raise and a fold: {cost} examined");
+    // Removals while a snapshot holds the keys (review r1 D1): one costs a
+    // path of keys and at most a page copied per key on it, never the
+    // whole vector; a bulk delete keeps the search to about one path.
+    let held = w.snapshot();
+    let tops = || w.0.with_untracked(|s| s.tops.clone());
+    let before = tops();
+    w.remove(ids[n as usize - 1]);
+    let (keys, pages) = tops().apart(&before);
+    eprintln!("CANVAS-REMOVE 1M one: {keys} keys, {pages} pages copied");
+    assert!(
+        keys >= 1 && keys as u64 <= 2 * log_n && pages <= keys,
+        "one removal: {keys} keys, {pages} pages"
+    );
+    let before = tops();
+    let bulk = &ids[n as usize - 10_001..n as usize - 1];
+    for id in bulk {
+        w.remove(*id);
+    }
+    let (keys, pages) = tops().apart(&before);
+    let (hit, cost) = spent(&|| w.hit((7.0, 7.0), 0.0));
+    eprintln!("CANVAS-REMOVE 1M bulk 10000: {keys} keys, {pages} pages copied, a hit examines {cost}");
+    assert!(keys <= bulk.len() * 2 * log_n as usize, "bulk: {keys} keys");
+    assert!(
+        hit.is_some() && cost <= 4 * log_n,
+        "after 10000 removals: {cost} examined"
+    );
+    drop(held);
 }
 
 /// Review r1 (Codex 1, Claude C1), class 13: removals keep the search to
@@ -376,14 +403,20 @@ fn a_hit_after_removals_examines_about_log_n() {
     }
     let (hit, after) = cost();
     assert_eq!(hit, Some(ids[4095]));
-    assert!(after <= initial + 24, "after 4096 removals: {after} examined (before {initial})");
+    assert!(
+        after <= initial + 24,
+        "after 4096 removals: {after} examined (before {initial})"
+    );
     // Moved away from the point: their leaves left behind carry no rank either.
     for id in &ids[2048..4096] {
         w.translate(*id, (1000.0, 0.0));
     }
     let (hit, moved) = cost();
     assert_eq!(hit, Some(ids[2047]));
-    assert!(moved <= initial + 24, "after 2048 moves: {moved} examined (before {initial})");
+    assert!(
+        moved <= initial + 24,
+        "after 2048 moves: {moved} examined (before {initial})"
+    );
 }
 
 /// Review r1 (Codex 2), class 26: a quadratic whose control point lies past
@@ -491,7 +524,10 @@ fn hits_agree_with_the_pixels_the_gpu_paints() {
             let width = unit(2.0, 30.0) as f32;
             let cap = [Cap::Butt, Cap::Round, Cap::Square][(unit(0.0, 3.0) as usize).min(2)];
             let join = [Join::Miter, Join::Round, Join::Bevel][(unit(0.0, 3.0) as usize).min(2)];
-            let stroke = Stroke::new(width).cap(cap).join(join).miter_limit(unit(1.0, 8.0) as f32);
+            let stroke = Stroke::new(width)
+                .cap(cap)
+                .join(join)
+                .miter_limit(unit(1.0, 8.0) as f32);
             let (path, style) = match kind {
                 0 => (
                     WorldPath::rect(a.0, a.1, unit(4.0, 30.0), unit(4.0, 30.0)),
@@ -528,14 +564,18 @@ fn hits_agree_with_the_pixels_the_gpu_paints() {
                     PathStyle::stroke(paint, stroke.cap(Cap::Square).join(Join::Round)),
                 ),
                 5 => (
-                    WorldPath::new().move_to(a.0, a.1).cubic_to(b.0, b.1, c.0, c.1, b.0, a.1),
+                    WorldPath::new()
+                        .move_to(a.0, a.1)
+                        .cubic_to(b.0, b.1, c.0, c.1, b.0, a.1),
                     PathStyle::stroke(paint, stroke),
                 ),
                 _ => (
                     WorldPath::new().move_to(a.0, a.1).line_to(b.0, b.1),
                     PathStyle::stroke(
                         paint,
-                        stroke.dash(Some(Dash::default().array(vec![unit(3.0, 9.0) as f32, unit(3.0, 9.0) as f32]))),
+                        stroke.dash(Some(
+                            Dash::default().array(vec![unit(3.0, 9.0) as f32, unit(3.0, 9.0) as f32]),
+                        )),
                     ),
                 ),
             };
@@ -1691,7 +1731,12 @@ fn a_curve_turning_right_back_is_painted_and_hit_past_its_tip() {
     use crate::figure::{Cap, Join, Stroke};
     let src = WorldPath::new()
         .move_to(47.539127349853516, 35.353267669677734)
-        .quad_to(23.34858253029668, 105.43818806595627, 36.632683753967285, 66.95144939422607);
+        .quad_to(
+            23.34858253029668,
+            105.43818806595627,
+            36.632683753967285,
+            66.95144939422607,
+        );
     let st = PathStyle::stroke(
         Gradient::Solid(Color::BLACK),
         Stroke::new(26.449123).cap(Cap::Square).join(Join::Round),
@@ -1724,5 +1769,8 @@ fn a_curve_turning_right_back_is_painted_and_hit_past_its_tip() {
             holes.push((zoom, c));
         }
     }
-    assert!(holes.is_empty(), "painted past the tip at every zoom: holes at {holes:?}");
+    assert!(
+        holes.is_empty(),
+        "painted past the tip at every zoom: holes at {holes:?}"
+    );
 }

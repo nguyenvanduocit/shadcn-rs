@@ -62,8 +62,7 @@ impl Job {
 
     /// Its stroke, or the shaders' default when it fills.
     fn stroke(&self) -> StrokeParams {
-        self.stroke
-            .unwrap_or_else(|| StrokeParams::new(&Stroke::new(1.0), 1.0))
+        self.stroke.unwrap_or_else(|| StrokeParams::new(&Stroke::new(1.0), 1.0))
     }
 }
 
@@ -93,7 +92,11 @@ fn pieces(out: &mut Out<'_>, a: V, b: V) {
     let n = f32_to_u32((d[0].abs().max(d[1].abs()) / PIECE).ceil().max(1.0));
     let mut prev = snap(a);
     for i in 1..=n {
-        let next = if i == n { snap(b) } else { snap(add(a, mul(d, ratio(i, n)))) };
+        let next = if i == n {
+            snap(b)
+        } else {
+            snap(add(a, mul(d, ratio(i, n))))
+        };
         put(out, prev, next);
         prev = next;
     }
@@ -321,7 +324,11 @@ fn flatten(job: &Job, rec: &Record, info: &CurveInfo, s: f32, lines: &mut Vec<[f
         let mut v = u;
         if i < n {
             let next = i.saturating_add(1);
-            c = if next == n { lend } else { eval(&l, order, ratio(next, n)) };
+            c = if next == n {
+                lend
+            } else {
+                eval(&l, order, ratio(next, n))
+            };
             let w = sub(c, b);
             if len(w) > 0.0 {
                 v = norm(w);

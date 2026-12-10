@@ -793,7 +793,7 @@ impl PathBody {
             crate::figure::Draw::Fill => 0.0,
         };
         let reach = half + slop;
-        if reach.is_infinite() && reach.is_nan() {
+        if reach.is_infinite() {
             // Everything is within an endless slop of the point.
             return true;
         }

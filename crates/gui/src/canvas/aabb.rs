@@ -486,6 +486,19 @@ impl Tops {
         self.pages.get(i / TOPS_PAGE)?.get(i % TOPS_PAGE).copied()
     }
 
+    /// How many keys differ from `other`'s, and how many pages are not
+    /// shared with it (copied since one was cloned from the other).
+    #[cfg(test)]
+    pub(crate) fn apart(&self, other: &Self) -> (usize, usize) {
+        let pages = self.pages.iter().zip(&other.pages);
+        let keys = pages
+            .clone()
+            .map(|(a, b)| a.iter().zip(b.iter()).filter(|(x, y)| x != y).count())
+            .sum();
+        let copied = pages.filter(|(a, b)| !std::sync::Arc::ptr_eq(a, b)).count();
+        (keys, copied)
+    }
+
     fn set(&mut self, i: u32, key: u32) {
         let Ok(i) = usize::try_from(i) else { return };
         if let Some(page) = self.pages.get_mut(i / TOPS_PAGE)
