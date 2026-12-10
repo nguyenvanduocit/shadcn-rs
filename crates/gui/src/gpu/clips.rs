@@ -726,7 +726,9 @@ impl ClipTree {
             .matrices
             .entry(c.transform)
             .or_insert_with(|| compose(props, c.transform, 0));
-        let rect = super::phys(c.clip.bounds.snapped(s), s);
+        // Written as hit testing reads it: no edge that is not finite
+        // reaches the shaders (`crate::clip::clip_rect`).
+        let rect = crate::clip::clip_rect(super::phys(c.clip.bounds.snapped(s), s));
         let radii = super::radii(c.clip.radius, c.clip.bounds, s);
         let local = [rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]];
         let g = fwd.unwrap_or(IDENTITY);
@@ -1043,6 +1045,41 @@ mod tests {
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds {
         Bounds { x, y, width, height }
+    }
+
+    /// HIT-INDEX-GEN r2 (D1): the shaders never read an edge that is not
+    /// finite. A rounded clip infinite on its right is written as one far
+    /// past every pixel and paints as a large finite one does, at every
+    /// pixel of the window, by area and by distance; a clip whose edge is
+    /// not a number is written empty and keeps nothing.
+    #[test]
+    fn a_clip_with_an_edge_not_finite_is_written_as_paint_keeps_it() {
+        for scale in [1.0, 2.0] {
+            let mut props = Properties::default();
+            props.clips.push(node(rect(4.0, 4.0, f32::INFINITY, 40.0), 6.0, 0, 0));
+            props.clips.push(node(rect(4.0, 4.0, 100_000.0, 40.0), 6.0, 0, 0));
+            props.clips.push(node(rect(f32::NAN, 4.0, 40.0, 40.0), 0.0, 0, 0));
+            props.clips.push(node(rect(4.0, 4.0, 40.0, f32::NAN), 6.0, 0, 0));
+            let mut tree = ClipTree::default();
+            tree.update(&props, scale, true, &[], &[]);
+            let far = tree.entry(1);
+            assert!(far.iter().all(|v| v.is_finite()), "{scale}: {far:?}");
+            let cov = |e: [f32; ENTRY], p: [f32; 2]| {
+                crate::clip::coverage([e[0], e[1], e[2], e[3]], [e[4], e[5], e[6], e[7]], e[15], p)
+            };
+            let large = tree.entry(2);
+            for y in 0..56_u16 {
+                for x in 0..128_u16 {
+                    let p = [f32::from(x) + 0.5, f32::from(y) + 0.5];
+                    let (a, b) = (cov(far, p), cov(large, p));
+                    assert!((a - b).abs() < 1.0e-2, "{scale}: at {p:?} {a} against {b}");
+                }
+            }
+            for id in [3, 4] {
+                let e = tree.entry(id);
+                assert_eq!([e[2], e[3]], [0.0, 0.0], "{scale}: clip {id} is written empty");
+            }
+        }
     }
 
     /// A clip node of `bounds` rounded `radius` under `parent`, in

@@ -18,12 +18,12 @@ use crate::style::Corners;
 
 /// How much of the pixel centred on `p` the box `rect` (x, y, width,
 /// height) with used radii `radii` (top left, top right, bottom right,
-/// bottom left) and corners `superellipse(k)` covers (`shape_cov`). A box
-/// with an edge not finite (a NaN or infinite side, or a snapped width
-/// that is NaN) covers nothing.
+/// bottom left) and corners `superellipse(k)` covers (`shape_cov`), the
+/// box as paint writes it ([`clip_rect`]).
 #[must_use]
 pub(crate) fn coverage(rect: [f32; 4], radii: [f32; 4], k: f32, p: [f32; 2]) -> f32 {
-    if !kept_box(rect) {
+    let rect = clip_rect(rect);
+    if rect[2] <= 0.0 || rect[3] <= 0.0 {
         return 0.0;
     }
     if k == 1.0 {
@@ -39,12 +39,44 @@ pub(crate) fn coverage(rect: [f32; 4], radii: [f32; 4], k: f32, p: [f32; 2]) -> 
     (0.5 - shape_sdf(p, rect, radii, k)).clamp(0.0, 1.0)
 }
 
-/// Whether box `rect` (x, y, width, height) can keep anything: every edge
-/// finite and a width and height above 0. HIT-INDEX-GEN: a clip at x NaN
-/// or -inf (snapped, its width NaN) passed a test of its size alone, and
-/// the area rule clamped between NaN bounds, which panics.
-fn kept_box(rect: [f32; 4]) -> bool {
-    rect.iter().all(|v| v.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0
+/// How far past its edge a clip unbounded on one side is written (physical
+/// px): beyond every pixel of a target whose edge lies within this of it
+/// (a 16,384 px texture at a scale down to 1/16), and short enough that
+/// the shaders' centre-and-half form keeps a pixel's distance to the
+/// finite edge to `2^-7` px (`ulp(2^17) / 2`). Revisit if a real clip
+/// (not a made-up one: clips are laid-out boxes) is ever unbounded.
+const FAR: f32 = 262_144.0;
+
+/// Clip box `rect` (x, y, width, height, physical) as paint and hit
+/// testing both read it, the one rule for a box with an edge that is not
+/// finite (HIT-INDEX-GEN r2, D1), so the renderer's entry
+/// (`gpu/clips.rs`), its elision ([`holds`]) and a hit's coverage
+/// ([`coverage`], [`coverage_at`]) never see one:
+///
+/// - A side whose start is not finite (a box from `-inf` snaps to a NaN
+///   width) or whose length is NaN or not above 0 keeps nothing: the box
+///   is written empty, `[0, 0, 0, 0]`. The shaders' rule for such a box was
+///   undefined (WGSL leaves `clamp` and `min` of a NaN to the
+///   implementation, and a NaN width passes their `<= 0` test), and a
+///   hit's clamp between NaN bounds panicked.
+/// - A side whose end is infinite (an infinite width, or one that
+///   overflows) is unbounded there, as the shaders' area rule had it: it
+///   is written [`FAR`] long, so their distance rule (`a - inf + inf` is
+///   NaN) keeps it as the area rule does.
+///
+/// A finite box is returned as it is, bit for bit.
+#[must_use]
+pub(crate) fn clip_rect(rect: [f32; 4]) -> [f32; 4] {
+    let side = |at: f32, len: f32| {
+        if !at.is_finite() || len.is_nan() || len <= 0.0 {
+            return None;
+        }
+        Some(if (at + len).is_finite() { len } else { FAR })
+    };
+    match (side(rect[0], rect[2]), side(rect[1], rect[3])) {
+        (Some(w), Some(h)) => [rect[0], rect[1], w, h],
+        _ => [0.0; 4],
+    }
 }
 
 fn pick_corner(c: [f32; 2], radii: [f32; 4]) -> f32 {
@@ -125,11 +157,12 @@ fn curved_sdf(p: [f32; 2], rect: [f32; 4], radii: [f32; 4], k: f32) -> f32 {
 /// scale from the clip's space into the target's pixels, `aligned` whether
 /// that map keeps axes: where both are one to one, by the pixel's area;
 /// else by distance, measured in the target's pixels (one pixel wide).
-/// A clip of no width or height, or with an edge not finite, keeps
-/// nothing, by area or by distance.
+/// A clip of no width or height keeps nothing, by area or by distance;
+/// one with an edge not finite is read as paint writes it ([`clip_rect`]).
 #[must_use]
 pub(crate) fn coverage_at(rect: [f32; 4], radii: [f32; 4], k: f32, q: [f32; 2], scale: f32, aligned: bool) -> f32 {
-    if !kept_box(rect) {
+    let rect = clip_rect(rect);
+    if rect[2] <= 0.0 || rect[3] <= 0.0 {
         return 0.0;
     }
     if scale == 1.0 && aligned {
@@ -184,8 +217,10 @@ pub(crate) fn reach(local: [f32; 4], fwd: [f32; 6], scale: f32) -> [[f32; 2]; 4]
 /// of every pixel a clip covers is left out of its chain, and the chain
 /// keeps what it would keep with it (its coverage there is 1). So whatever
 /// is left out, hit testing walking every clip keeps what paint keeps.
+/// The box is read as paint writes it ([`clip_rect`]).
 #[must_use]
 pub(crate) fn holds(rect: [f32; 4], radii: [f32; 4], map: [f32; 6], scale: f32, points: &[[f32; 2]; 4]) -> bool {
+    let rect = clip_rect(rect);
     let s = scale.max(1e-6);
     let corner = radii.iter().copied().fold(0.0_f32, f32::max);
     let m = corner.max(0.5 / s);
@@ -422,7 +457,10 @@ impl<'a> HitView<'a> {
             let q = (p.0 - off.0, p.1 - off.1);
             // The point's and the offset's share of what rounding may
             // move an edge by between this and `takes` ([`ROUNDING`]).
-            let near = ROUNDING * (p.0.abs() + p.1.abs() + off.0.abs() + off.1.abs());
+            let near = (
+                ROUNDING * (p.0.abs() + off.0.abs()),
+                ROUNDING * (p.1.abs() + off.1.abs()),
+            );
             boxes.clear();
             space
                 .boxes
@@ -703,12 +741,16 @@ const SLACK: f32 = 0.01;
 /// most nine times, each by at most half an ulp, `EPSILON / 2` of a value
 /// no larger than `|p| + |off|` plus the box's own magnitudes: `4.5 ·
 /// EPSILON` in all, so `8 · EPSILON` covers it with room for the rounding
-/// of the tolerance itself. Its share from the box is added to the box's
-/// bounds when the index is made ([`HitIndex::build`]), its share from the
-/// point and the offset to the query ([`HitView::hit_place`]): the index
-/// only takes in more candidates, never fewer. Under 2^17 px [`SLACK`]
-/// alone covers it; past that (a box far into a zoomed-out space) the two
-/// roundings differ by more (HIT-INDEX-GEN).
+/// of the tolerance itself. Each axis is summed apart, from that axis's
+/// magnitudes alone (the point mapped into the space is the same `p` for
+/// both, so only the sums along one axis differ): a space scrolled far
+/// across does not widen its boxes down (review r1, Codex 2). Its share
+/// from the box is added to the box's bounds when the index is made
+/// ([`HitIndex::build`]), its share from the point and the offset to the
+/// query ([`HitView::hit_place`]): the index only takes in more
+/// candidates, never fewer. Under 2^17 px [`SLACK`] alone covers it; past
+/// that (a box far into a zoomed-out space) the two roundings differ by
+/// more (HIT-INDEX-GEN).
 const ROUNDING: f32 = 8.0 * f32::EPSILON;
 /// How far past its bounds on the canvas a space is still mapped into
 /// (logical px), and per unit of the farthest coordinate: what rounding
@@ -769,18 +811,17 @@ impl HitIndex {
             let s = h.slop;
             // The box's share of what rounding may move its edges by
             // ([`ROUNDING`]).
-            let near = ROUNDING
-                * [r.x, r.y, r.width, r.height, s.top, s.right, s.bottom, s.left]
-                    .iter()
-                    .map(|v| v.abs())
-                    .filter(|v| v.is_finite())
-                    .sum::<f32>();
-            let sl = |v: f32| v.max(0.0) + SLACK + near;
+            let near = |v: [f32; 4]| ROUNDING * v.iter().map(|v| v.abs()).filter(|v| v.is_finite()).sum::<f32>();
+            let (nx, ny) = (
+                near([r.x, r.width, s.left, s.right]),
+                near([r.y, r.height, s.top, s.bottom]),
+            );
+            let sl = |v: f32, n: f32| v.max(0.0) + SLACK + n;
             bounds.push([
-                r.x - sl(s.left),
-                r.y - sl(s.top),
-                r.x + r.width.max(0.0) + sl(s.right),
-                r.y + r.height.max(0.0) + sl(s.bottom),
+                r.x - sl(s.left, nx),
+                r.y - sl(s.top, ny),
+                r.x + r.width.max(0.0) + sl(s.right, nx),
+                r.y + r.height.max(0.0) + sl(s.bottom, ny),
             ]);
             let k = *by_space.entry(h.transform).or_insert_with(|| {
                 members.push((h.transform, Vec::new()));
@@ -843,7 +884,7 @@ impl HitIndex {
         out.extend(frame.always.iter().copied());
         frame.shape.tree.query_levels(
             &frame.levels,
-            Probe { at, near: 0.0 },
+            Probe { at, near: (0.0, 0.0) },
             None,
             |k| frame.bounds_of(k),
             out,
@@ -1198,21 +1239,21 @@ fn union(bounds: impl Iterator<Item = [f32; 4]>) -> [f32; 4] {
 }
 
 /// A point an [`Rtree`] is asked for, and how far past an entry's bounds
-/// it still holds the point ([`ROUNDING`]; 0 for the space tree, whose
-/// bounds carry [`MARGIN`]).
+/// it still holds the point, along x and along y ([`ROUNDING`]; 0 for the
+/// space tree, whose bounds carry [`MARGIN`]).
 #[derive(Clone, Copy)]
 struct Probe {
     at: (f32, f32),
-    near: f32,
+    near: (f32, f32),
 }
 
-/// Whether `b`, grown by `q.near` on every side, holds `q.at`. A NaN
+/// Whether `b`, grown by `q.near` along each axis, holds `q.at`. A NaN
 /// `near` (a point or offset not a number) holds nothing; so does a NaN
 /// point, as `takes` takes it nowhere.
 fn within(b: [f32; 4], q: Probe) -> bool {
     let (x, y) = q.at;
-    let n = q.near;
-    x >= b[0] - n && x <= b[2] + n && y >= b[1] - n && y <= b[3] + n
+    let (nx, ny) = q.near;
+    x >= b[0] - nx && x <= b[2] + nx && y >= b[1] - ny && y <= b[3] + ny
 }
 
 impl HitSpace {
@@ -2682,7 +2723,7 @@ mod tests {
     /// tree of `ceil(log16 n)` levels, for the boxes and for the spaces,
     /// and as many again for each box under the point: `8·log2(n) + 16·k
     /// + 32`. A walk of the table is `n`.
-    fn bound(n: usize, k: u64) -> u64 {
+    pub(super) fn bound(n: usize, k: u64) -> u64 {
         let log2 = u64::from(usize::BITS.saturating_sub(n.leading_zeros()));
         log2.saturating_mul(8)
             .saturating_add(k.saturating_mul(16))

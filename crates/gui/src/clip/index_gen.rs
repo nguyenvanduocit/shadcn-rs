@@ -804,7 +804,9 @@ fn a_hit_through_a_clip_whose_edge_is_not_finite_does_not_panic() {
         let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             super::hit_in(&p, (5.0, 5.0), |_| true).is_some()
         }));
-        assert!(hit.is_ok(), "a hit through a clip at x = {x} panicked");
+        // A clip whose edge is not a number, or whose right edge lies at
+        // -inf, keeps nothing: the box under it takes nothing.
+        assert_eq!(hit.ok(), Some(false), "a hit through a clip at x = {x}");
     }
 }
 
@@ -865,4 +867,277 @@ fn the_referee_catches_a_tree_whose_top_is_its_first_entry() {
         "the invariants did not see it: {}",
         shown(&out.faults)
     );
+}
+
+// ── Clips: what a hit keeps against what paint keeps ─────────────────────
+
+/// Review r1 (Codex 1, class 26): paint leaves out a clip that keeps the
+/// pixel whole ([`super::holds`], the renderer's elision), so a hit through
+/// it must keep that pixel whole too. A clip infinite on its right kept
+/// (5.5, 5.5) whole for paint and nothing for a hit.
+#[test]
+fn a_pixel_paint_keeps_whole_through_an_infinite_clip_a_hit_keeps_whole() {
+    let rect = [0.0, 0.0, f32::INFINITY, 10.0];
+    let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    assert!(super::holds(rect, [0.0; 4], identity, 1.0, &[[5.5, 5.5]; 4]));
+    assert_eq!(super::coverage_at(rect, [0.0; 4], 1.0, [5.5, 5.5], 1.0, true), 1.0);
+    // Rounded, and measured by distance (a scaled space): paths whose
+    // shader arithmetic made NaN of an infinite side.
+    let radii = [4.0; 4];
+    assert!(super::holds(rect, radii, identity, 2.0, &[[5.5, 5.0]; 4]));
+    assert_eq!(super::coverage_at(rect, radii, 1.0, [5.5, 5.0], 1.0, true), 1.0);
+    assert_eq!(super::coverage_at(rect, radii, 2.0, [5.5, 5.0], 2.0, true), 1.0);
+}
+
+/// The overlap of the pixel centred on `p` with box `rect` (x, y, width,
+/// height), in f64 from its edges: the area rule worked out apart from
+/// [`super::coverage`]. An edge that is not a number keeps nothing; an
+/// infinite side is unbounded.
+fn overlap(rect: [f32; 4], p: [f32; 2]) -> f64 {
+    let [x, y, w, h] = rect.map(f64::from);
+    let span = |c: f32, lo: f64, len: f64| {
+        let hi = lo + len;
+        if lo.is_nan() || hi.is_nan() || hi <= lo {
+            return 0.0;
+        }
+        let c = f64::from(c);
+        ((c + 0.5).min(hi) - (c - 0.5).max(lo)).max(0.0)
+    };
+    span(p[0], x, w) * span(p[1], y, h)
+}
+
+/// A clip's side: mostly a control's, else an edge value.
+fn side(rng: &mut Rng) -> f32 {
+    match rng.below(20) {
+        0..=12 => rng.unit() * 300.0,
+        13 => 0.0,
+        14 => -(rng.unit() * 20.0),
+        15 => f32::NAN,
+        16 | 17 => f32::INFINITY,
+        18 => 3.0e-5,
+        _ => rng.unit() * 2.0e5,
+    }
+}
+
+/// A clip's corner: in and about a window, on the half-pixel grid, at
+/// `-0`, far off, or an edge value.
+fn corner(rng: &mut Rng) -> f32 {
+    match rng.below(20) {
+        0..=10 => rng.unit() * 800.0 - 200.0,
+        11..=13 => f(rng.below(1600)) * 0.5 - 200.0,
+        14 => -0.0,
+        15 => rng.unit() * 2.0e5 - 1.0e5,
+        16 => f32::NAN,
+        17 => f32::NEG_INFINITY,
+        18 => f32::INFINITY,
+        _ => 0.0,
+    }
+}
+
+/// A point of a pixel the clip `rect` decides: by one of its finite edges
+/// (within two pixels), or inside or about it.
+fn near(rng: &mut Rng, rect: [f32; 4]) -> [f32; 2] {
+    let pick = |rng: &mut Rng, lo: f32, len: f32| {
+        let hi = lo + len;
+        let at = match rng.below(4) {
+            0 if lo.is_finite() => lo,
+            1 if hi.is_finite() => hi,
+            2 if lo.is_finite() => lo + rng.unit() * len.min(400.0),
+            _ => rng.unit() * 800.0 - 200.0,
+        };
+        at + (rng.unit() - 0.5) * 4.0
+    };
+    [pick(rng, rect[0], rect[2]), pick(rng, rect[1], rect[3])]
+}
+
+/// What a run of the clip referee saw: the checks made and those failed.
+#[derive(Default)]
+struct Kept {
+    checked: usize,
+    failed: Vec<String>,
+}
+
+/// Clips of `seeds`, each judged at points of the pixels it decides: a
+/// hit keeps whole every pixel paint keeps whole ([`super::holds`], which
+/// leaves the clip out of a chain, so paint draws it as kept at 1), by the
+/// area rule, by distance and with corners; and a square clip at one
+/// device pixel to the logical one keeps the overlap [`overlap`] works out
+/// apart. Points stay within 2^17 px, where f32 holds a pixel's edges to
+/// a hundredth of a pixel and an unbounded side, written `super::FAR`
+/// past a finite start (at most 1e5 away), lies beyond them.
+fn clips(seeds: std::ops::Range<u64>) -> Kept {
+    let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut out = Kept::default();
+    for seed in seeds {
+        let mut rng = Rng::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x434c_4950);
+        for _ in 0..50 {
+            let rect = [corner(&mut rng), corner(&mut rng), side(&mut rng), side(&mut rng)];
+            let round = rng.chance(0.5);
+            let radii = if round {
+                [0; 4].map(|_| rng.unit() * 12.0)
+            } else {
+                [0.0; 4]
+            };
+            let k = if rng.chance(0.7) { 1.0 } else { 2.0 };
+            let scale = [1.0, 1.0, 2.0, 0.5, 1.5][rng.index(5)];
+            for _ in 0..10 {
+                let p = near(&mut rng, rect);
+                if !p.iter().all(|v| v.is_finite() && v.abs() < 131_072.0) {
+                    continue;
+                }
+                out.checked = out.checked.saturating_add(1);
+                let cov = super::coverage_at(rect, radii, k, p, scale, true);
+                // f32 rounding of the area rule's spans (a hair over 1 is
+                // still whole).
+                let tol = 1.0e-4 + 8.0 * f32::EPSILON * (p[0].abs() + p[1].abs());
+                if super::holds(rect, radii, identity, scale, &[p; 4]) && cov < 1.0 - tol {
+                    out.failed.push(format!(
+                        "seed {seed}: paint keeps {p:?} whole through {rect:?} radii {radii:?} k {k} at {scale}, a hit keeps {cov}"
+                    ));
+                }
+                if !round && k == 1.0 && scale == 1.0 {
+                    let want = overlap(rect, p);
+                    let tol = 1.0e-4 + 8.0 * f64::from(f32::EPSILON) * f64::from(p[0].abs() + p[1].abs());
+                    if (f64::from(cov) - want).abs() > tol {
+                        out.failed.push(format!(
+                            "seed {seed}: {rect:?} keeps {cov} of the pixel at {p:?}, its area is {want}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 1,000 seeds of 50 clips with sides not finite, `-0`, sub-pixel and far,
+/// square and rounded, each at 10 points: a hit keeps what paint keeps
+/// ([`clips`]), judged apart from `takes`.
+#[test]
+fn generated_clips_keep_for_a_hit_what_paint_keeps() {
+    let out = clips(0..SEEDS);
+    println!(
+        "HIT-INDEX-GEN clips: {} points, {} failed",
+        out.checked,
+        out.failed.len()
+    );
+    assert!(out.checked > 200_000, "{} points", out.checked);
+    assert!(out.failed.is_empty(), "{}", shown(&out.failed));
+}
+
+// ── Cost: an offset on one axis does not widen the other ────────────────
+
+/// A frame of `n` boxes 200 wide in one space offset `offset`, each `t`
+/// thick along the axis that is not `axis` (0: x), laid one after another
+/// along it (`t > 0`) or all on one place (`t = 0`: a pile 1 thick).
+fn stacked(base: &Presented, n: u32, t: f32, axis: usize, offset: f32) -> Presented {
+    let mut p = one(base, Bounds::default(), (0.0, 0.0), None, None);
+    let mut h = *p.hits.first().expect("the box");
+    if let Some(tr) = p.properties.transforms.get_mut(1) {
+        tr.offset = if axis == 0 { (offset, 0.0) } else { (0.0, offset) };
+    }
+    p.hits = (0..n)
+        .map(|i| {
+            let along = if t > 0.0 { f(u64::from(i)) * t } else { 0.0 };
+            let thick = if t > 0.0 { t } else { 1.0 };
+            h.rect = if axis == 0 {
+                Bounds {
+                    x: 0.0,
+                    y: along,
+                    width: 200.0,
+                    height: thick,
+                }
+            } else {
+                Bounds {
+                    x: along,
+                    y: 0.0,
+                    width: thick,
+                    height: 200.0,
+                }
+            };
+            h
+        })
+        .collect::<Vec<_>>()
+        .into();
+    p
+}
+
+/// The candidates a hit at `at` (the space's own point, `axis` offset by
+/// `offset`) examined in `p`, the frame placed already, against the bound
+/// for the boxes whose rectangle a pixel about the point lies in; and
+/// whether the index found what a walk of the table finds.
+fn far_cost(p: &Presented, axis: usize, offset: f32, local: (f32, f32)) -> Result<(), String> {
+    let at = if axis == 0 {
+        (local.0 + offset, local.1)
+    } else {
+        (local.0, local.1 + offset)
+    };
+    let v = view(p, HitIndex::of(&p.hits));
+    let _ = v.hit_place((0.0, 0.0), |_| true);
+    let before = super::candidates();
+    let found = v.hit_place(at, |_| true).map(|(i, _)| i);
+    let spent = super::candidates().saturating_sub(before);
+    let k = p
+        .hits
+        .iter()
+        .filter(|h| {
+            let r = h.rect;
+            local.0 >= r.x - 1.0 && local.0 <= r.right() + 1.0 && local.1 >= r.y - 1.0 && local.1 <= r.bottom() + 1.0
+        })
+        .count();
+    let most = super::tests::bound(p.hits.len(), u64::try_from(k).unwrap_or(u64::MAX));
+    if spent > most {
+        return Err(format!(
+            "offset {offset} on axis {axis}, at {local:?}: {spent} candidates, at most {most} (k = {k})"
+        ));
+    }
+    let want = walked(&v, at, &|_| true);
+    if found != want {
+        return Err(format!(
+            "offset {offset} on axis {axis}, at {local:?}: index {found:?}, walk {want:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Review r1 (Codex 2, class 13): 4,096 boxes piled on one place, a miss
+/// 5 px above them. Scrolled 10,000,000 px across, the space's x widened
+/// every box's y by the rounding of x: the miss tested every box.
+#[test]
+fn a_far_horizontal_scroll_does_not_turn_a_vertical_miss_into_a_walk() {
+    let base = base();
+    let p = stacked(&base, 4_096, 0.0, 0, 1.0e7);
+    far_cost(&p, 0, 1.0e7, (100.0, -5.0)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Seeded: boxes piled or laid along one axis (some 0.05 px thick), the
+/// space offset far along the other (up to 1e7 either way), and misses
+/// before, between and after them and hits in them: each costs what the
+/// same frame costs unscrolled, the logarithm and the boxes under it.
+#[test]
+fn generated_far_offsets_on_one_axis_cost_the_logarithm() {
+    let base = base();
+    let mut failed = Vec::new();
+    for seed in 0..40_u64 {
+        let mut rng = Rng::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x4641_5221);
+        let axis = rng.index(2);
+        let offset = [0.0, 1.0e5, -1.0e6, 1.0e7, -1.0e7, 3.0e6][rng.index(6)];
+        let t = [0.0, 0.05, 1.0, 3.0][rng.index(4)];
+        let n = [1_024, 4_096][rng.index(2)];
+        let p = stacked(&base, n, t, axis, offset);
+        let end = if t > 0.0 { f(u64::from(n)) * t } else { 1.0 };
+        for _ in 0..12 {
+            let along = match rng.below(4) {
+                0 => -5.0 - rng.unit() * 10.0,
+                1 => end + 5.0 + rng.unit() * 10.0,
+                _ => rng.unit() * end,
+            };
+            let across = rng.unit() * 200.0;
+            let local = if axis == 0 { (across, along) } else { (along, across) };
+            if let Err(e) = far_cost(&p, axis, offset, local) {
+                failed.push(format!("seed {seed}: {e}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", shown(&failed));
 }
