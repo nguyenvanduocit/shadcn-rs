@@ -1053,9 +1053,9 @@ impl Menu {
         Dismiss::Close
     }
 
-    /// The pointer moved over this content to `(x, y)`, over the item its
-    /// node recorded (if any): reka's `onItemEnter`, `onItemLeave` and
-    /// `onTriggerLeave`, with the move's own position.
+    /// The pointer moved over this content to the window point `(x, y)`,
+    /// over the item its node recorded (if any): reka's `onItemEnter`,
+    /// `onItemLeave` and `onTriggerLeave`, with the move's own position.
     fn pointer(self, x: f32, y: f32) {
         let (hit, last) = self.with(|l| (l.hit.take(), l.pointer.replace((x, y))));
         let now = hit.map(|h| h.focus.id());
@@ -1248,7 +1248,11 @@ impl Menu {
             .track_focus(focus)
             .tab_stop(false)
             .on_key_down(move |ev| self.key(ev))
-            .on_pointer_move(move |ev| self.pointer(ev.x, ev.y))
+            // The window point: the grace area joins the exit point to the
+            // submenu's box as placed in the window, and `heading` is read
+            // against that box's side. In the content's own layout space (a
+            // scale or a turn of the content) they would be two spaces.
+            .on_pointer_move(move |ev| self.pointer(ev.window_position.0, ev.window_position.1))
             .on_hover(move |inside| {
                 if !inside {
                     self.pointer_out();

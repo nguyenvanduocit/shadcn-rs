@@ -274,7 +274,8 @@ impl HoverCard {
     /// delay; leaving it closes the card as the module's docs say.
     #[must_use]
     pub fn trigger(self, d: Div) -> Div {
-        d.track_focus(self.trigger)
+        self.grace
+            .measure_trigger(d.track_focus(self.trigger))
             .on_hover(move |inside| {
                 self.trigger_hovered.set(inside);
                 self.grace.trigger(inside);
@@ -334,7 +335,8 @@ impl HoverCard {
     #[must_use]
     pub fn content(self, d: Div) -> Div {
         let policy = DismissPolicy::DEFAULT.focus_outside(false).scroll(true);
-        d.interaction(self.card)
+        self.grace
+            .measure_content(d.interaction(self.card))
             .on_hover(move |inside| {
                 if inside {
                     self.grace.clear();

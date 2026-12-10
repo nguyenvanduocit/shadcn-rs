@@ -28,7 +28,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use gui::clock::{self, TimerId};
-use gui::{Bounds, Placement, Scope, Side, Signal};
+use gui::{Bounds, Div, Placed, Placement, Scope, Side, Signal};
 
 /// How long the pointer counts as crossing to the content after it leaves
 /// (reka's `useGraceArea`).
@@ -135,13 +135,6 @@ pub fn inside(p: Point, polygon: &[Point]) -> bool {
     inside
 }
 
-/// Whether `p` is in `r` as hit testing finds it: the left and top edges
-/// in, the right and bottom out (a pointer on the right edge has left the
-/// node, and its leave carries that point).
-fn within(p: Point, r: Bounds) -> bool {
-    p.0 >= r.x && p.0 < r.x + r.width && p.1 >= r.y && p.1 < r.y + r.height
-}
-
 /// The area the pointer may cross, leaving `from` at `exit` for `to`.
 #[must_use]
 pub fn area(exit: Point, from: Bounds, to: Bounds) -> Vec<Point> {
@@ -190,6 +183,11 @@ pub struct Grace {
     in_transit: Signal<bool>,
     transit: Delay,
     on_exit: Signal<gui::Callback<()>>,
+    /// The trigger node and the content node as last placed: the shapes
+    /// painted, which judge a move before the hover event of the same
+    /// move says whether the pointer is on them.
+    trigger_at: Signal<Option<Placed>>,
+    content_at: Signal<Option<Placed>>,
 }
 
 impl std::fmt::Debug for Grace {
@@ -212,6 +210,8 @@ impl Grace {
             in_transit: Signal::labeled("grace in transit", false),
             transit: Delay::new(),
             on_exit: Signal::new(on_exit),
+            trigger_at: Signal::labeled("grace trigger placed", None),
+            content_at: Signal::labeled("grace content placed", None),
         };
         // The pointer is read only while an area is held.
         gui::watch(
@@ -254,6 +254,29 @@ impl Grace {
         });
     }
 
+    /// Note where the trigger `d` is placed: the shape this area judges a
+    /// move on it by.
+    #[must_use]
+    pub(crate) fn measure_trigger(self, d: Div) -> Div {
+        let at = self.trigger_at;
+        d.on_measured(move |p| {
+            if at.is_alive() && at.get_untracked() != Some(*p) {
+                at.set(Some(*p));
+            }
+        })
+    }
+
+    /// Note where the content `d` is placed ([`Self::measure_trigger`]).
+    #[must_use]
+    pub(crate) fn measure_content(self, d: Div) -> Div {
+        let at = self.content_at;
+        d.on_measured(move |p| {
+            if at.is_alive() && at.get_untracked() != Some(*p) {
+                at.set(Some(*p));
+            }
+        })
+    }
+
     /// The pointer left the trigger (`from_trigger`) or the content where
     /// it is now, heading for the other; boxes as last placed.
     pub fn leave(self, from_trigger: bool, boxes: Boxes) {
@@ -293,13 +316,33 @@ impl Grace {
         }
     }
 
+    /// Whether the window point is on the painted shape of the trigger or
+    /// the content.
+    fn shown_on(self, at: Point) -> bool {
+        [self.trigger_at, self.content_at]
+            .into_iter()
+            .any(|p| p.get_untracked().is_some_and(|p| p.contains_window(at)))
+    }
+
     fn moved(self, at: Point) {
         let Some(verdict) = self.held.with_untracked(|h| {
-            h.as_ref().map(|(polygon, boxes)| {
-                let on_other = ON_TRIGGER.with(Cell::get).is_some_and(|t| t != self.id);
-                if within(at, boxes.trigger) || within(at, boxes.content) {
+            h.as_ref().map(|(polygon, _)| {
+                // The engine's hover result decides first: another trigger
+                // reached ends this area, this one's own trigger reached
+                // clears it (the content's hover clears it itself).
+                let on = ON_TRIGGER.with(Cell::get);
+                if on.is_some_and(|t| t != self.id) {
+                    Some(true)
+                } else if on == Some(self.id) {
                     Some(false)
-                } else if on_other || !inside(at, polygon) {
+                } else if self.shown_on(at) {
+                    // No hover yet, but the pointer is on the shape painted
+                    // of the trigger or the content: the hover of this move
+                    // is on its way, and this move is no exit. A rectangle
+                    // (the box laid, the enclosure of a turned trigger)
+                    // would say so where the pointer is on nothing.
+                    None
+                } else if !inside(at, polygon) {
                     Some(true)
                 } else {
                     None

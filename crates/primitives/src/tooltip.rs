@@ -573,7 +573,7 @@ impl Tooltip {
         let id = self.id;
         let open = move || self.is_open();
         self.linked
-            .trigger(d.track_focus(self.trigger), open)
+            .trigger(self.grace.measure_trigger(d.track_focus(self.trigger)), open)
             .on_measured(move |b| {
                 TRIGGERS.with_borrow_mut(|t| {
                     if t.get(&id) != Some(b) {
@@ -653,7 +653,7 @@ impl Tooltip {
         let id = self.id;
         let policy = DismissPolicy::DEFAULT.focus_outside(false).scroll(true);
         self.linked
-            .content(d, false)
+            .content(self.grace.measure_content(d), false)
             .role(Role::Tooltip)
             .on_hover(move |inside| {
                 if !self.resolved().hoverable {

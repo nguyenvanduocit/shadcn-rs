@@ -125,8 +125,8 @@ use std::time::Duration;
 
 use gui::prelude::*;
 use gui::{
-    Axis, Bounds, CaptureGroup, Direction, Div, DragEvent, DragPhase, FocusHandle, KeyEvent, NamedKey, NodeRef,
-    PointerKind, Signal,
+    Axis, CaptureGroup, Direction, Div, DragEvent, DragPhase, FocusHandle, KeyEvent, NamedKey, NodeRef, PointerKind,
+    Signal,
 };
 
 use crate::availability::Availability;
@@ -683,16 +683,17 @@ struct Drag {
 }
 
 /// What a group of a family is asked by the one the pointer acts on, in
-/// the window's coordinates.
+/// the window's coordinates: the groups lie in spaces of their own (a
+/// panel may be scaled or turned), so each puts a point in its own.
 trait Member {
     fn alive(&self) -> bool;
     fn orientation(&self) -> Axis;
     /// The pointer is over the group (its hover).
     fn inside(&self) -> bool;
-    /// The point is in the group's box.
-    fn contains(&self, x: f32, y: f32) -> bool;
-    /// The usable handle the point reaches, if any.
-    fn reach(&self, x: f32, y: f32) -> Option<usize>;
+    /// The window point is in the group's box.
+    fn contains(&self, at: (f32, f32)) -> bool;
+    /// The usable handle the window point reaches, if any.
+    fn reach(&self, at: (f32, f32)) -> Option<usize>;
     /// The handle the pointer reaches now.
     fn set_reached(&self, at: Option<usize>);
     /// Hovered or dragged (tracked), and the limit its drag is pushed
@@ -737,7 +738,7 @@ impl Family {
     /// The groups whose handles the point reaches, with that handle: through
     /// the group it is over (`me`, acting on it, is), or, just outside a
     /// group, through the group around it.
-    fn reached(&self, me: gui::Registration, x: f32, y: f32) -> Vec<(Rc<dyn Member>, usize)> {
+    fn reached(&self, me: gui::Registration, at: (f32, f32)) -> Vec<(Rc<dyn Member>, usize)> {
         let members = self.members.to_vec_untracked();
         let inside = |id: Option<gui::Registration>| {
             id.and_then(|id| members.iter().find(|e| e.id == id))
@@ -747,8 +748,8 @@ impl Family {
             .iter()
             .filter(|e| e.member.alive())
             .filter_map(|e| {
-                let h = e.member.reach(x, y)?;
-                let through = inside(Some(e.id)) || (!e.member.contains(x, y) && inside(e.parent));
+                let h = e.member.reach(at)?;
+                let through = inside(Some(e.id)) || (!e.member.contains(at) && inside(e.parent));
                 through.then(|| (Rc::clone(&e.member), h))
             })
             .collect()
@@ -759,10 +760,10 @@ impl Family {
             .with_untracked(|l| l.map(|e| Rc::clone(&e.member)).collect())
     }
 
-    /// The pointer at `(x, y)` over group `me`: every group's reach, and
-    /// whether two axes cross there.
-    fn hover(&self, me: gui::Registration, x: f32, y: f32) {
-        let reached = self.reached(me, x, y);
+    /// The pointer at window point `at` over group `me`: every group's
+    /// reach, and whether two axes cross there.
+    fn hover(&self, me: gui::Registration, at: (f32, f32)) {
+        let reached = self.reached(me, at);
         for m in self.members() {
             let at = reached.iter().find(|(r, _)| Rc::ptr_eq(r, &m)).map(|(_, h)| *h);
             m.set_reached(at);
@@ -824,7 +825,7 @@ struct State {
     /// Each handle's box as last laid out, by the panel it follows: what
     /// the panels' sizes do not share, and the reach of the pointer. Read
     /// only for handles mounted now.
-    handle_boxes: WorldRefCell<Map<usize, Bounds>>,
+    handle_boxes: WorldRefCell<Map<usize, gui::Placed>>,
     /// The handles mounted, for F6 and the pointer.
     handles: Collection<usize>,
     /// Each collapsed panel's size before it collapsed.
@@ -846,7 +847,10 @@ struct State {
     last: WorldCell<f64>,
     /// The pointer is over the group, and its box as last laid out.
     inside: WorldCell<bool>,
-    bounds: WorldCell<Option<Bounds>>,
+    /// Kept as placed, not as a box: another group's pointer is a window
+    /// point, put in this group's own space by [`gui::Placed`] (a scale or
+    /// a turn between the two groups is undone).
+    bounds: WorldCell<Option<gui::Placed>>,
     /// Its family, its id in it, and the groups of it a drag that started
     /// here drags too.
     family: Rc<Family>,
@@ -1504,7 +1508,7 @@ impl Splitter {
     }
 
     /// The boxes of the handles mounted now, by the panel each follows.
-    fn handle_boxes(self) -> Vec<(usize, Bounds)> {
+    fn handle_boxes(self) -> Vec<(usize, gui::Placed)> {
         self.state.with_untracked(|s| {
             let mounted: Vec<(usize, bool)> = s
                 .handles
@@ -1512,16 +1516,17 @@ impl Splitter {
             s.handle_boxes.with_mut(|boxes| {
                 // A handle no longer mounted is forgotten, its thickness too.
                 boxes.retain(|i, _| mounted.iter().any(|(m, _)| m == i));
-                let mut out: Vec<(usize, Bounds)> = boxes.iter().map(|(i, b)| (*i, *b)).collect();
+                let mut out: Vec<(usize, gui::Placed)> = boxes.iter().map(|(i, b)| (*i, *b)).collect();
                 out.sort_by_key(|(i, _)| *i);
                 out
             })
         })
     }
 
-    /// The usable handle the pointer at `(x, y)` reaches: within the
-    /// margin of its box, the nearest.
-    fn reached(self, x: f32, y: f32) -> Option<usize> {
+    /// The usable handle the window point `at` reaches: within the margin
+    /// of its box (in its own space: the point is put there through
+    /// whatever scale or turn lies above the handle), the nearest.
+    fn reached(self, at: (f32, f32)) -> Option<usize> {
         let margin = if self.coarse.get_untracked() {
             MARGIN_COARSE
         } else {
@@ -1537,11 +1542,16 @@ impl Splitter {
         });
         self.handle_boxes()
             .into_iter()
-            .filter(|(i, b)| usable.contains(i) && b.outset(margin).contains(x, y))
-            .min_by(|(_, a), (_, b)| {
-                let d = |r: &Bounds| (r.x + r.width / 2.0 - x).abs() + (r.y + r.height / 2.0 - y).abs();
-                d(a).total_cmp(&d(b))
+            .filter(|(i, _)| usable.contains(i))
+            .filter_map(|(i, b)| {
+                let [x, y] = b.window_to_local(at)?;
+                let r = b.bounds;
+                b.bounds.outset(margin).contains(x, y).then(|| {
+                    let d = (r.x + r.width / 2.0 - x).abs() + (r.y + r.height / 2.0 - y).abs();
+                    (i, d)
+                })
             })
+            .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(i, _)| i)
     }
 
@@ -1562,7 +1572,7 @@ impl Splitter {
                 // A drag holds what it reached until it ends.
                 let family = self.family();
                 if !family.members().iter().any(|m| m.alive() && m.dragging()) {
-                    family.hover(self.id(), p.x, p.y);
+                    family.hover(self.id(), p.window_position);
                 }
             })
             .on_hover(move |inside| {
@@ -1587,9 +1597,10 @@ impl Splitter {
                     self.coarse.set(coarse);
                 }
             })
-            .on_measured(move |gui::Placed { bounds: b, .. }| {
+            .on_measured(move |placed| {
+                let b = &placed.bounds;
                 if self.state.is_alive() {
-                    self.state.with_untracked(|s| s.bounds.set(Some(*b)));
+                    self.state.with_untracked(|s| s.bounds.set(Some(*placed)));
                 }
                 // The content box along the axis; the room the panels share
                 // is worked out once the pass has measured the handles too.
@@ -1628,7 +1639,7 @@ impl Splitter {
         let handles: f32 = self
             .handle_boxes()
             .iter()
-            .map(|(_, h)| if horizontal { h.width } else { h.height })
+            .map(|(_, h)| if horizontal { h.bounds.width } else { h.bounds.height })
             .sum();
         let room = Some((content - handles).max(0.0));
         let first = self.size.get_untracked().is_none();
@@ -1669,11 +1680,16 @@ impl Splitter {
             // The set of handles dragged is fixed from the press to the
             // release (`registry.ts:132-136`).
             let family = self.family();
-            let reached = family.reached(self.id(), e.x, e.y);
+            let reached = family.reached(self.id(), e.window_position);
             let mut partners = Vec::new();
             for (m, handle) in &reached {
                 if self.is(m) {
-                    self.start_drag(e, *handle);
+                    // As a partner's: the window point put in this group's
+                    // space, none where that fails (dispatch's own `x`, `y`
+                    // are a fallback there, not a point of this group).
+                    if let Some(at) = self.local(e) {
+                        self.start_drag(at, *handle);
+                    }
                 } else {
                     m.start(e, *handle);
                     partners.push(Rc::clone(m));
@@ -1689,7 +1705,7 @@ impl Splitter {
                 m.drag(e);
             }
         }
-        self.drag_by(e);
+        self.drag_by(self.local(e), e.phase);
         if matches!(e.phase, DragPhase::End | DragPhase::Cancel) {
             self.end_drag();
         }
@@ -1704,26 +1720,38 @@ impl Splitter {
             .with_untracked(|mut l| l.any(|e| e.id == id && Rc::ptr_eq(&e.member, m)))
     }
 
-    fn start_drag(self, e: &DragEvent, handle: usize) {
+    /// The drag event's window point in this group's own space, for every
+    /// group of a drag, the captured one too: the event's own `x`, `y` are
+    /// the captured group's, a fallback of dispatch where the inverse of
+    /// its transform fails. `None` where the group retired or is flattened.
+    fn local(self, e: &DragEvent) -> Option<(f32, f32)> {
+        let placed = self.state.with_untracked(|s| s.bounds.get())?;
+        let [x, y] = placed.window_to_local(e.window_position)?;
+        Some((x, y))
+    }
+
+    /// A drag of `handle` starts with the pointer at `at`, in this group's
+    /// space.
+    fn start_drag(self, at: (f32, f32), handle: usize) {
         self.state.with_untracked(|s| s.last.set(0.0));
         self.hovered.set(None);
         self.drag.set(Some(Drag {
             handle,
-            from: self.along(e.x, e.y),
+            from: self.along(at.0, at.1),
             start: gui::untracked(|| self.layout()),
         }));
     }
 
     /// A move of this group's drag: the delta is the pointer's travel in
     /// percent of the room the panels share, the unit the sizes are in.
-    fn drag_by(self, e: &DragEvent) {
-        match e.phase {
+    fn drag_by(self, at: Option<(f32, f32)>, phase: DragPhase) {
+        match phase {
             DragPhase::Start => {}
             DragPhase::Move => {
-                let Some(drag) = self.drag.get_untracked() else {
+                let (Some(drag), Some(at)) = (self.drag.get_untracked(), at) else {
                     return;
                 };
-                let pointer = self.along(e.x, e.y);
+                let pointer = self.along(at.0, at.1);
                 let room = self.size.get_untracked().unwrap_or(1.0).max(1.0);
                 let moved = f64::from((pointer - drag.from) / room * 100.0);
                 let delta = if self.rtl() { -moved } else { moved };
@@ -1849,9 +1877,9 @@ impl Splitter {
             .item_bound(d, focus, move || {
                 Item::new(index, focus).availability(availability.get())
             })
-            .on_measured(move |gui::Placed { bounds: b, .. }| {
+            .on_measured(move |placed| {
                 self.state.with_untracked(|s| {
-                    s.handle_boxes.with_mut(|h| h.insert(index, *b));
+                    s.handle_boxes.with_mut(|h| h.insert(index, *placed));
                 });
             })
             .cursor(move || availability.get().actionable().then(|| self.cursor(index)))
@@ -1941,14 +1969,14 @@ impl Member for Splitter {
         self.state.with_untracked(|s| s.inside.get())
     }
 
-    fn contains(&self, x: f32, y: f32) -> bool {
+    fn contains(&self, at: (f32, f32)) -> bool {
         self.state
             .with_untracked(|s| s.bounds.get())
-            .is_some_and(|b| b.contains(x, y))
+            .is_some_and(|b| b.contains_window(at))
     }
 
-    fn reach(&self, x: f32, y: f32) -> Option<usize> {
-        self.reached(x, y)
+    fn reach(&self, at: (f32, f32)) -> Option<usize> {
+        self.reached(at)
     }
 
     fn set_reached(&self, at: Option<usize>) {
@@ -1970,11 +1998,13 @@ impl Member for Splitter {
     }
 
     fn start(&self, e: &DragEvent, handle: usize) {
-        self.start_drag(e, handle);
+        if let Some(at) = self.local(e) {
+            self.start_drag(at, handle);
+        }
     }
 
     fn drag(&self, e: &DragEvent) {
-        self.drag_by(e);
+        self.drag_by(self.local(e), e.phase);
     }
 
     fn stop(&self) {
