@@ -243,3 +243,14 @@ Each class names the question to ask and where it bit us.
     unit saw a dot 21 px away as 40 and missed it, and one 18 px away as 0 and took it. The walk also measured
     data y up against a screen y down, so a 45 degree turn inside a 2x stretch read 14.14 px as 28.28.
     `series::Probe` keeps the exact offset and `seen_length` is the one judgement.*
+45. **A counter that stops at a delegation boundary, or two compared counters over different scopes.** When a
+    count is taken where work is handed to a helper (a replay, a nested pass, a mask pass, an overlay drawn into
+    the same frame), does the helper report what it issued, an early return counting nothing? When two counts
+    are compared or divided, do both cover the same population, and does neither keep totals from an earlier
+    frame? Drive a page through each delegation (a data chunk, an opacity layer, a backdrop, icons, an overlay)
+    and check each count against the calls the GPU received, over the scope it names.
+    *DRAW-BATCH-COUNT r1 (I1, C1; I2): the encoder charged a chart's replay one draw and none of the pipelines
+    and bind groups the replay set, so a chart reported 0 of each. The batching measure covered the canvas
+    pass's parts while the encoder's total covered every pass, so a page with a layer failed their equality
+    and inflated their ratio. `DataRuntime::replay` now returns its own calls, `encode_pass` returns its own
+    and its nested passes' apart, and an overlay keeps its calls out of the frame's.*

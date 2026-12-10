@@ -997,6 +997,44 @@ pub struct Drawn {
     pub damage: u64,
     /// Number of merged rectangles covering the damage.
     pub damage_rects: usize,
+    /// GPU draw calls of the scene's draws this frame, in every pass the
+    /// frame encoded (tiles, layers, backdrops, the canvas, icon coverage
+    /// masks), counted where each is issued: a data chunk's replay counts the
+    /// calls it issues. The blit, a destination read's copy and an overlay
+    /// over the frame are not counted.
+    pub draws: usize,
+    /// Pipelines set for those draws.
+    pub pipeline_sets: usize,
+    /// Bind groups set for those draws.
+    pub bind_sets: usize,
+    /// The canvas pass alone (no pass nested in it): draw ops encoded (a
+    /// data chunk's replay is one), the scope `batch_draws` counts.
+    #[doc(hidden)]
+    pub canvas_ops: usize,
+    /// The canvas pass alone: draw calls.
+    #[doc(hidden)]
+    pub canvas_draws: usize,
+    /// The canvas pass alone: pipeline sets.
+    #[doc(hidden)]
+    pub canvas_pipeline_sets: usize,
+    /// The canvas pass alone: bind group sets.
+    #[doc(hidden)]
+    pub canvas_bind_sets: usize,
+    /// With `GUI_DRAW_BOUND=1` only (0 when off), over the canvas pass's
+    /// parts: the draw ops as the batching measure counted them
+    /// (`gpu::batch`). A measure: no draw is reordered.
+    #[doc(hidden)]
+    pub batch_draws: usize,
+    /// Runs of one pipeline and bind group in the canvas pass as drawn.
+    #[doc(hidden)]
+    pub batch_runs: usize,
+    /// Fewer runs than this no order keeping every overlapping pair has.
+    #[doc(hidden)]
+    pub batch_floor: usize,
+    /// Runs an order keeping every overlapping pair reaches (the level
+    /// order, or the order drawn).
+    #[doc(hidden)]
+    pub batch_reached: usize,
     /// Layers drawn this frame, and layers composited as they were kept.
     pub layers: usize,
     /// Groups composited from previously drawn layers.

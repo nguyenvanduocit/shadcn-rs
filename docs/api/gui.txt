@@ -19336,10 +19336,20 @@ pub gui::reactive::SignalValue::subscribers: usize
 pub gui::reactive::SignalValue::type_name: &'static str
 pub gui::reactive::SignalValue::value: alloc::string::String
 pub gui::scene::Drawn::atlas_bytes: u64
+pub gui::scene::Drawn::batch_draws: usize
+pub gui::scene::Drawn::batch_floor: usize
+pub gui::scene::Drawn::batch_reached: usize
+pub gui::scene::Drawn::batch_runs: usize
+pub gui::scene::Drawn::bind_sets: usize
+pub gui::scene::Drawn::canvas_bind_sets: usize
+pub gui::scene::Drawn::canvas_draws: usize
+pub gui::scene::Drawn::canvas_ops: usize
+pub gui::scene::Drawn::canvas_pipeline_sets: usize
 pub gui::scene::Drawn::clip_chain: usize
 pub gui::scene::Drawn::clips_written: usize
 pub gui::scene::Drawn::damage: u64
 pub gui::scene::Drawn::damage_rects: usize
+pub gui::scene::Drawn::draws: usize
 pub gui::scene::Drawn::encoded: usize
 pub gui::scene::Drawn::folded: usize
 pub gui::scene::Drawn::gpu: core::option::Option<core::time::Duration>
@@ -19347,6 +19357,7 @@ pub gui::scene::Drawn::gpu_passes: core::option::Option<gui::scene::GpuPasses>
 pub gui::scene::Drawn::gpu_wait: core::time::Duration
 pub gui::scene::Drawn::layers: usize
 pub gui::scene::Drawn::layers_kept: usize
+pub gui::scene::Drawn::pipeline_sets: usize
 pub gui::scene::Drawn::planned_whole: bool
 pub gui::scene::Drawn::raster: u32
 pub gui::scene::Drawn::raster_wait: core::time::Duration

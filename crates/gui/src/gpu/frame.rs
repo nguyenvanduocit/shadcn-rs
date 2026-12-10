@@ -26,6 +26,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::task::Poll;
 
+use super::batch::Calls;
 use super::chunks::{Seg, line_and_stops};
 use super::clips::{ClipKeys, ClipTree, ENTRY, IDENTITY, KeyTarget, compose, intersect, mapped};
 use super::damage::{Rect, group};
@@ -650,6 +651,41 @@ struct PassPlan {
     size: (u32, u32),
     clear: Option<wgpu::Color>,
     parts: Vec<(Option<Rect>, Vec<Op>)>,
+}
+
+/// `push_op`, and into `log` (when the batching measure is on) what the draw
+/// covers, so it stays level with `ops`.
+fn push_logged(ops: &mut Vec<Op>, log: &mut Option<super::batch::PartDraws>, op: Op, rect: Option<Rect>) {
+    let before = ops.len();
+    push_op(ops, op);
+    if let Some(log) = log {
+        log.mirror(ops, before, rect);
+    }
+}
+
+/// The GPU calls a submit encoded: in every pass of it, and in the canvas
+/// pass alone (not the passes nested in it), so a count is only compared
+/// with one over the same scope.
+#[derive(Clone, Copy, Default)]
+struct Encoded {
+    all: Calls,
+    canvas: Calls,
+}
+
+/// The calls one pass encoded itself, and those of the passes nested in it.
+#[derive(Clone, Copy, Default)]
+struct PassCalls {
+    own: Calls,
+    nested: Calls,
+}
+
+impl PassCalls {
+    /// Both.
+    fn total(self) -> Calls {
+        let mut all = self.own;
+        all.add(self.nested);
+        all
+    }
 }
 
 struct PassTargets<'a> {
@@ -2094,8 +2130,10 @@ impl GpuRenderer {
             } else {
                 Some(self.background_op(scene.background.unwrap_or(Color::WHITE), (w, h)))
             };
+            let mut counted = super::batch::Counts::default();
             for r in &rects {
                 let mut ops = self.work.ops();
+                let mut log = super::batch::enabled().then(super::batch::PartDraws::default);
                 // What the last chunk painting all of `r` opaque hides is
                 // not drawn: an app's root background hides the canvas
                 // background and all under it, a pass over the damage
@@ -2107,7 +2145,7 @@ impl GpuRenderer {
                 if let Some(op) = &background
                     && hidden.is_none()
                 {
-                    push_op(&mut ops, op.clone());
+                    push_logged(&mut ops, &mut log, op.clone(), Some(*r));
                 }
                 for (k, (e, Shown { rect, .. })) in plan.root.iter().zip(&plan.shown).enumerate() {
                     if hidden.is_some_and(|h| k < h) || !rect.is_some_and(|q| !q.intersect(r).is_empty()) {
@@ -2137,16 +2175,23 @@ impl GpuRenderer {
                         if instances.start >= instances.end {
                             entry.remove(0);
                         }
-                        push_op(&mut ops, Op::Fill(first));
+                        push_logged(&mut ops, &mut log, Op::Fill(first), Some(*r));
                     }
                     for op in entry.drain(..) {
-                        push_op(&mut ops, op);
+                        push_logged(&mut ops, &mut log, op, *rect);
                     }
+                }
+                if let Some(log) = log {
+                    counted.add(log.measure());
                 }
                 parts.push(((!whole).then_some(*r), ops));
             }
             self.work.built = built;
             self.work.entry = entry;
+            self.drawn.batch_draws = counted.draws;
+            self.drawn.batch_runs = counted.runs;
+            self.drawn.batch_floor = counted.floor;
+            self.drawn.batch_reached = counted.reached;
             passes.push(PassPlan {
                 target: PassTarget::Canvas,
                 to_canvas: IDENTITY,
@@ -2176,7 +2221,16 @@ impl GpuRenderer {
         // The damage's list goes back for the next frame's.
         self.work.rects = rects;
         if !(passes.is_empty() && self.masks.is_empty()) {
-            self.submit(&passes, None, Some(self.frame));
+            // The frame's own calls: an overlay or a capture submits its
+            // own and keeps them out of these.
+            let Encoded { all, canvas } = self.submit(&passes, None, Some(self.frame));
+            self.drawn.draws = all.draws;
+            self.drawn.pipeline_sets = all.pipelines;
+            self.drawn.bind_sets = all.binds;
+            self.drawn.canvas_ops = canvas.ops;
+            self.drawn.canvas_draws = canvas.draws;
+            self.drawn.canvas_pipeline_sets = canvas.pipelines;
+            self.drawn.canvas_bind_sets = canvas.binds;
         }
         let mut work = std::mem::take(&mut self.work);
         work.recycle(&mut passes);
@@ -2321,6 +2375,7 @@ impl GpuRenderer {
             clear: None,
             parts: vec![(None, ops)],
         });
+        // Its calls are its own: the frame's counts stay the frame's.
         self.submit(&passes, None, Some(self.frame));
         self.overlaid.0 = true;
     }
@@ -3257,9 +3312,11 @@ impl GpuRenderer {
         }
     }
 
-    /// Upload what changed and draw `passes` (into `external` where they say).
+    /// Upload what changed and draw `passes` (into `external` where they
+    /// say); the GPU calls they issued, for the caller to keep or not.
     #[expect(clippy::too_many_lines, reason = "a frame's uploads and passes, in order")]
-    fn submit(&mut self, passes: &[PassPlan], external: Option<&wgpu::Texture>, frame: Option<u64>) {
+    fn submit(&mut self, passes: &[PassPlan], external: Option<&wgpu::Texture>, frame: Option<u64>) -> Encoded {
+        let mut encoded = Encoded::default();
         let (device, queue) = (&self.device, &self.queue);
         let (mut bytes, bases) = self.tables.upload(&mut self.props, device, queue, self.slots.len());
         bytes = bytes
@@ -3389,6 +3446,7 @@ impl GpuRenderer {
                 rp.set_pipeline(&self.pipelines.mask);
                 rp.set_bind_group(0, &paths.group, &[pass_offset(mask_globals)]);
                 rp.draw(0..4, m.instances.clone());
+                encoded.all.draw(1, 1);
             }
         }
         self.masks.clear();
@@ -3409,7 +3467,11 @@ impl GpuRenderer {
         for (i, pass) in passes.iter().enumerate() {
             if !matches!(pass.target, PassTarget::BackdropLayer(_)) {
                 let stamp = self.data.stamp(crate::chunk::runtime::Stamped::Main);
-                self.encode_pass(&mut encoder, &targets, pass, pass_offset(i), stamp, None);
+                let calls = self.encode_pass(&mut encoder, &targets, pass, pass_offset(i), stamp, None);
+                if matches!(pass.target, PassTarget::Canvas) {
+                    encoded.canvas.add(calls.own);
+                }
+                encoded.all.add(calls.total());
             }
         }
         self.data.finish(&mut encoder, frame);
@@ -3430,9 +3492,12 @@ impl GpuRenderer {
         }
         self.drawn.submitted = true;
         self.drawn.uploaded = self.drawn.uploaded.saturating_add(bytes);
+        encoded
     }
 
-    /// Encode a pass, suspending it at a destination read or dependent layer.
+    /// Encode a pass, suspending it at a destination read or dependent layer;
+    /// the GPU calls it issued itself and those of the backdrop passes
+    /// nested in it.
     #[expect(clippy::too_many_lines, reason = "the draw loop and its pass state")]
     fn encode_pass(
         &self,
@@ -3442,7 +3507,9 @@ impl GpuRenderer {
         offset: u32,
         stamp: Option<u32>,
         parent: Option<ReadSource<'_>>,
-    ) {
+    ) -> PassCalls {
+        let mut tally = Calls::default();
+        let mut nested = Calls::default();
         let slug = if self.banded_ok == Some(false) {
             &self.pipelines.slug_full
         } else {
@@ -3460,7 +3527,9 @@ impl GpuRenderer {
             PassTarget::External => targets.external_view,
             PassTarget::Tile(id) => self.data.store.texture(id).map(|t| &t.view),
         };
-        let Some(target) = target else { return };
+        let Some(target) = target else {
+            return PassCalls::default();
+        };
         // What a read copies from: the targets that can be read back.
         let source = match pass.target {
             PassTarget::Canvas => self.canvas.as_ref().map(|c| &c.texture),
@@ -3527,7 +3596,7 @@ impl GpuRenderer {
                 });
             }
             super::foreign(|| drop(rp.take()));
-            return;
+            return PassCalls::default();
         }
         // An overlay over a surface not the canvas's size (a resize the
         // UI has not laid out yet) draws at the canvas's size, in the
@@ -3593,7 +3662,8 @@ impl GpuRenderer {
                         Op::BackdropLayer(l) => {
                             if let Some(&(child, globals)) = targets.backdrops.get(&l) {
                                 // The parent stamp includes this work.
-                                self.encode_pass(encoder, targets, child, globals, None, source);
+                                let calls = self.encode_pass(encoder, targets, child, globals, None, source);
+                                nested.add(calls.total());
                             }
                         }
                         _ => {}
@@ -3619,8 +3689,10 @@ impl GpuRenderer {
                     continue;
                 }
                 let Some(rp) = rp.as_mut() else { continue };
+                tally.ops = tally.ops.saturating_add(1);
                 if let Op::Data(d) = d {
-                    self.data.replay(rp, *d, offset);
+                    // Its calls counted where they are issued.
+                    tally.add(self.data.replay(rp, *d, offset));
                     bound = None;
                     extra_bound = None;
                     continue;
@@ -3629,9 +3701,12 @@ impl GpuRenderer {
                 super::foreign(|| match d {
                     Op::Quads { extra, instances } => {
                         let Some(g) = &self.bind_groups.quad else { return };
+                        tally.draws = tally.draws.saturating_add(1);
                         if bound != Some(0) {
                             rp.set_pipeline(&self.pipelines.quad);
                             rp.set_bind_group(0, &g.group, &[offset]);
+                            tally.pipelines = tally.pipelines.saturating_add(1);
+                            tally.binds = tally.binds.saturating_add(1);
                             bound = Some(0);
                             extra_bound = None;
                         }
@@ -3652,24 +3727,31 @@ impl GpuRenderer {
                                 Extra::Read(k) => self.reads.texture(*k).map_or(&self.blank.bind, |t| &t.bind),
                             };
                             rp.set_bind_group(1, group, &[]);
+                            tally.binds = tally.binds.saturating_add(1);
                             extra_bound = Some(*extra);
                         }
                         rp.draw(0..4, instances.clone());
                     }
                     Op::Path(instances) => {
                         let Some(g) = &self.bind_groups.path else { return };
+                        tally.draws = tally.draws.saturating_add(1);
                         if bound != Some(1) {
                             rp.set_pipeline(&self.pipelines.path);
                             rp.set_bind_group(0, &g.group, &[offset]);
+                            tally.pipelines = tally.pipelines.saturating_add(1);
+                            tally.binds = tally.binds.saturating_add(1);
                             bound = Some(1);
                         }
                         rp.draw(0..4, instances.clone());
                     }
                     Op::Slug(instances) => {
                         let Some(g) = &self.bind_groups.slug else { return };
+                        tally.draws = tally.draws.saturating_add(1);
                         if bound != Some(2) {
                             rp.set_pipeline(slug);
                             rp.set_bind_group(0, &g.group, &[offset]);
+                            tally.pipelines = tally.pipelines.saturating_add(1);
+                            tally.binds = tally.binds.saturating_add(1);
                             bound = Some(2);
                         }
                         rp.draw(0..4, instances.clone());
@@ -3680,6 +3762,9 @@ impl GpuRenderer {
                         rp.set_bind_group(0, &g.group, &[offset]);
                         rp.set_bind_group(1, &self.blank.bind, &[]);
                         rp.draw(0..4, *instance..instance.saturating_add(1));
+                        tally.draws = tally.draws.saturating_add(1);
+                        tally.pipelines = tally.pipelines.saturating_add(1);
+                        tally.binds = tally.binds.saturating_add(2);
                         bound = None;
                         extra_bound = None;
                     }
@@ -3689,6 +3774,7 @@ impl GpuRenderer {
         }
         // The pass ends where wgpu records it.
         super::foreign(|| drop(rp.take()));
+        PassCalls { own: tally, nested }
     }
 
     /// Make again the bind groups whose buffers or textures were replaced.

@@ -36,6 +36,7 @@
 
 mod arena;
 mod atlas;
+pub(crate) mod batch;
 mod chunks;
 mod clips;
 mod cold;

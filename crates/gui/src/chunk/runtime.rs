@@ -25,6 +25,7 @@ use super::timing::Timing;
 use super::{ChunkKind, DataItem, GridSnapshot, KindId, Source};
 use crate::chunk::series::SeriesSnapshot;
 use crate::color::Color;
+use crate::gpu::batch::Calls;
 
 /// A chunk not drawn for this many frames lets go of its GPU state.
 const SLOT_FRAMES: u64 = 240;
@@ -1715,7 +1716,9 @@ impl Runtime {
         self.timing.as_ref().map_or((None, None), |t| (t.frame, t.passes))
     }
 
-    fn issue(&self, rp: &mut wgpu::RenderPass<'_>, cmd: &DrawCmd, group: Option<&wgpu::BindGroup>) {
+    /// Issue `cmd`; the calls it issued, none when it could not draw.
+    fn issue(&self, rp: &mut wgpu::RenderPass<'_>, cmd: &DrawCmd, group: Option<&wgpu::BindGroup>) -> Calls {
+        let mut calls = Calls::default();
         match cmd {
             DrawCmd::Draw {
                 pipe,
@@ -1724,54 +1727,63 @@ impl Runtime {
                 ..
             } => {
                 let Some(p) = self.pipes.draw.get(usize::try_from(pipe.0).unwrap_or(usize::MAX)) else {
-                    return;
+                    return calls;
                 };
                 if p.layout.is_some() && group.is_none() {
-                    return;
+                    return calls;
                 }
                 rp.set_pipeline(&p.pipeline);
                 if let Some(g) = group {
                     rp.set_bind_group(1, g, &[]);
                 }
                 rp.draw(vertices.clone(), instances.clone());
+                calls.draw(1, usize::from(group.is_some()));
             }
             DrawCmd::Indirect { pipe, args, offset, .. } => {
                 let (Some(p), Some(b)) = (
                     self.pipes.draw.get(usize::try_from(pipe.0).unwrap_or(usize::MAX)),
                     self.store.buffer(*args),
                 ) else {
-                    return;
+                    return calls;
                 };
                 if p.layout.is_some() && group.is_none() {
-                    return;
+                    return calls;
                 }
                 rp.set_pipeline(&p.pipeline);
                 if let Some(g) = group {
                     rp.set_bind_group(1, g, &[]);
                 }
                 rp.draw_indirect(&b.buffer, *offset);
+                calls.draw(1, usize::from(group.is_some()));
             }
             DrawCmd::Composite => {
-                let Some(g) = group else { return };
+                let Some(g) = group else { return calls };
                 rp.set_pipeline(&self.composite);
                 rp.set_bind_group(1, g, &[]);
                 rp.draw(0..4, 0..1);
+                calls.draw(1, 1);
             }
         }
+        calls
     }
 
-    /// Draw `draw` where it stands in a pass whose globals are at `offset`.
-    pub(crate) fn replay(&self, rp: &mut wgpu::RenderPass<'_>, draw: u32, offset: u32) {
+    /// Draw `draw` where it stands in a pass whose globals are at `offset`;
+    /// the GPU calls it issued, counted where each is issued (none when the
+    /// draw or the frame's bind group is missing).
+    pub(crate) fn replay(&self, rp: &mut wgpu::RenderPass<'_>, draw: u32, offset: u32) -> Calls {
+        let mut calls = Calls::default();
         let (Some(d), Some((_, frame))) = (
             self.draws.get(usize::try_from(draw).unwrap_or(usize::MAX)),
             self.main_group.as_ref(),
         ) else {
-            return;
+            return calls;
         };
         rp.set_bind_group(0, frame, &[offset, d.uniform]);
+        calls.binds = calls.binds.saturating_add(1);
         for (cmd, group) in &d.cmds {
-            self.issue(rp, cmd, group.as_ref());
+            calls.add(self.issue(rp, cmd, group.as_ref()));
         }
+        calls
     }
 
     /// The frame is done: let go of chunks and bind groups not drawn for a while.
