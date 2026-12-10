@@ -641,16 +641,16 @@ impl NavigationMenu {
         });
     }
 
-    /// Whether `(x, y)` is on a trigger or a link of the menu, as laid out.
+    /// Whether the window point `(x, y)` is on a trigger or a link of the
+    /// menu, in the shape it is painted as (a scaled, flipped or turned
+    /// ancestor included).
     fn on_menu(self, x: f32, y: f32) -> bool {
         let top = self.with(|n| n.top.clone());
         self.with(|n| {
             n.boxes.with(|boxes| {
-                boxes.iter().any(|(f, b)| {
-                    top.index_of(*f).is_some()
-                        && b.to_window()
-                            .is_some_and(|b| x >= b.x && x <= b.right() && y >= b.y && y <= b.bottom())
-                })
+                boxes
+                    .iter()
+                    .any(|(f, b)| top.index_of(*f).is_some() && b.contains_window((x, y)))
             })
         })
     }

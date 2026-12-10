@@ -2098,6 +2098,111 @@ fn a_tooltip_that_is_not_hoverable_closes_as_the_pointer_leaves_its_trigger() {
     assert!(!tip.is_open(), "toward its content, it closes all the same");
 }
 
+/// An open tooltip "A" (trigger 80x30 at the origin, its content 60x60 below it
+/// at (10, 34)) and, under it, a second tooltip's trigger (80x30) inside a
+/// wrapper scaled by `scale` about `origin`, `pad` from the left.
+fn tip_beside_a_scaled_trigger(scale: f32, origin: [gui::Calc; 2], pad: f32) -> (Scenario, Tooltip) {
+    tip_beside_a_placed_trigger(scale, 0.0, origin, pad)
+}
+
+/// [`tip_beside_a_scaled_trigger`], the wrapper turned by `turn` degrees as well.
+fn tip_beside_a_placed_trigger(scale: f32, turn: f32, origin: [gui::Calc; 2], pad: f32) -> (Scenario, Tooltip) {
+    let got: [Got<Tooltip>; 2] = [Rc::default(), Rc::default()];
+    let gs = got.clone();
+    let mut s = scenario(move || {
+        let gs = gs.clone();
+        once::component(move || {
+            let provider = TooltipProvider::new(TooltipOptions::default);
+            gui::provide(provider);
+            let one = |i: usize| {
+                let make: Rc<dyn Fn(UseModel<bool>) -> Tooltip> = Rc::new(move |open| {
+                    let provider = TooltipProvider::nearest_or_window(TooltipOptions::default());
+                    Tooltip::new(open, provider, TooltipOverrides::default)
+                });
+                let render: Rc<dyn Fn(Tooltip) -> Element> = Rc::new(move |t| {
+                    div()
+                        .width(80.0)
+                        .child(t.trigger(face(if i == 0 { "A" } else { "B" })))
+                        .child(show(
+                            move || t.presence() == Presence::Open,
+                            move || {
+                                t.floating(
+                                    div().named("tip").width(60.0).height(60.0),
+                                    &Popper::DEFAULT.side(gui::Side::Bottom).side_offset(4.0),
+                                )
+                            },
+                        ))
+                        .into_element()
+                });
+                root(Open::closed(), make, render, &gs[i])
+            };
+            div()
+                .child(one(0))
+                .child(
+                    div().padding_left(pad).child(
+                        div()
+                            .width(80.0)
+                            .height(30.0)
+                            .origin(gui::Origin::At(origin))
+                            .scale(scale)
+                            .rotate(turn)
+                            .child(one(1)),
+                    ),
+                )
+                .into_element()
+        })
+        .into_element()
+    });
+    s.settle().expect("settled");
+    let a = got[0].get().expect("tip");
+    s.act("open A", || a.set_open(true));
+    s.settle().expect("settled");
+    (s, a)
+}
+
+#[test]
+fn a_tooltip_stays_open_over_its_content_that_lies_in_the_unscaled_box_of_another_trigger() {
+    // B's trigger is laid out at (0..80, 30..60) and painted at (0..40, 30..45).
+    let (mut s, a) = tip_beside_a_scaled_trigger(0.5, [gui::Calc::px(0.0); 2], 0.0);
+    assert!(a.is_open());
+    // Over A's content (10..70, 34..94), in B's layout box and outside its painted one.
+    hover(&mut s, (60.0, 50.0));
+    assert!(a.is_open(), "the pointer is not over B's painted trigger");
+}
+
+#[test]
+fn a_tooltip_stays_open_over_its_content_beside_an_unscaled_trigger_of_another() {
+    // The control: the same layout as below with no scale.
+    let (mut s, a) = tip_beside_a_scaled_trigger(1.0, [gui::Calc::fraction(1.0); 2], 70.0);
+    assert!(a.is_open());
+    hover(&mut s, (30.0, 40.0));
+    assert!(a.is_open(), "the pointer is not over B's trigger");
+}
+
+#[test]
+fn a_tooltip_stays_open_over_the_enclosure_of_a_turned_trigger_of_another() {
+    // B's trigger (80 x 30 at (0, 30)) is turned 45 degrees about its top left: a rectangle with corners
+    // (0, 30), (56.6, 86.6), (35.4, 107.8) and (-21.2, 51.2) and an enclosure of (-21..57, 30..108).
+    let (mut s, a) = tip_beside_a_placed_trigger(1.0, 45.0, [gui::Calc::px(0.0); 2], 0.0);
+    assert!(a.is_open());
+    // Over A's content (10..70, 34..94): inside the enclosure, above the turned trigger.
+    hover(&mut s, (50.0, 40.0));
+    assert!(a.is_open(), "the pointer is not over B's trigger");
+    // And on it.
+    hover(&mut s, (20.0, 70.0));
+    assert!(!a.is_open(), "the pointer is over B's trigger");
+}
+
+#[test]
+fn a_tooltip_closes_over_the_painted_trigger_of_another() {
+    // B's trigger is laid out at (70..150, 30..60), painted at (-10..150, 0..60).
+    let (mut s, a) = tip_beside_a_scaled_trigger(2.0, [gui::Calc::fraction(1.0); 2], 70.0);
+    assert!(a.is_open());
+    // Over A's content, outside B's layout box and inside its painted one.
+    hover(&mut s, (30.0, 40.0));
+    assert!(!a.is_open(), "the pointer is over B's painted trigger");
+}
+
 #[test]
 fn pressing_a_focused_trigger_does_not_swallow_the_next_keyboard_focus() {
     let mut t = tips(false);

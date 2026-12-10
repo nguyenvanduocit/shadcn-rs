@@ -71,6 +71,41 @@ impl Placed {
             .ok()
             .flatten()
     }
+
+    /// The window point `point` in this rectangle's own layout space: the
+    /// inverse of the scroll, sticky positioning and paint transforms
+    /// [`Self::to_painted_window`] applies, so a scale, a flip or a turn of
+    /// the node or of an ancestor is undone exactly (the same inverse the
+    /// pointer is dispatched through). `None` when the node retired, there
+    /// is no current frame, or a scale of 0 flattens it.
+    #[must_use]
+    pub fn window_to_local(self, point: (f32, f32)) -> Option<[f32; 2]> {
+        CURRENT_FRAME
+            .try_with(|current| {
+                let current = current.borrow();
+                let frame = current.as_ref()?;
+                let node = frame.slots.get(self.slot)?.as_ref()?;
+                if node.id != self.id || node.scroller != self.scroller {
+                    return None;
+                }
+                let (x, y) = crate::interact::laid_local_point(frame, self.slot.index(), point)?;
+                Some([x, y])
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Whether the window point `point` is inside this rectangle as it is
+    /// painted, not in the enclosure of that shape (a turned box's
+    /// corners lie outside it). The edges are those of
+    /// [`Bounds::contains`]: left and top in, right and bottom out, as the
+    /// pointer's hit test has them. `false` where [`Self::window_to_local`]
+    /// is `None`.
+    #[must_use]
+    pub fn contains_window(self, point: (f32, f32)) -> bool {
+        self.window_to_local(point)
+            .is_some_and(|[x, y]| self.bounds.contains(x, y))
+    }
 }
 
 #[cfg(test)]

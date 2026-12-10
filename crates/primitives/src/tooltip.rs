@@ -667,14 +667,11 @@ impl Tooltip {
             })
             .on_pointer_move(move |e| {
                 // Over another tooltip's trigger: let that one be reached.
-                let (x, y) = e.window_position;
-                let covers = TRIGGERS.with_borrow(|t| {
-                    t.iter().any(|(&i, b)| {
-                        i != id
-                            && b.to_window()
-                                .is_some_and(|b| x >= b.x && x < b.right() && y >= b.y && y < b.bottom())
-                    })
-                });
+                // The pointer is a window point, tested in the shape the
+                // trigger is painted as (a scaled, flipped or turned
+                // ancestor included).
+                let at = e.window_position;
+                let covers = TRIGGERS.with_borrow(|t| t.iter().any(|(&i, b)| i != id && b.contains_window(at)));
                 if covers {
                     self.close();
                 }

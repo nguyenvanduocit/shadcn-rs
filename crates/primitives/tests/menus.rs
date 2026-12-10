@@ -847,6 +847,73 @@ fn content_box(s: &Scenario) -> gui::Bounds {
     }
 }
 
+/// A context menu whose area (100 x 100, named "area") is turned `turn`
+/// degrees about its top left, which is at (40, 30).
+fn turned_context_menu(turn: f32) -> (Scenario, Signal<bool>) {
+    let open = Signal::new(false);
+    let foci = [(); 5].map(|()| FocusHandle::new());
+    let s = scenario(move || {
+        gui::component::once::component(move || {
+            let cm = ContextMenu::new(open, MenuOptions::DEFAULT);
+            let menu = cm.menu();
+            let log: Log = Rc::default();
+            div().size(240.0).padding_left(40.0).padding_top(30.0).child(
+                div()
+                    .size(100.0)
+                    .origin(gui::Origin::At([gui::Calc::px(0.0); 2]))
+                    .rotate(turn)
+                    .child(
+                        cm.area(div().named("area").size(100.0), Availability::Enabled)
+                            .child(popup(
+                                menu,
+                                move || cm.positioning(),
+                                move || items(menu, &foci, &log, false),
+                            )),
+                    ),
+            )
+        })
+        .into_element()
+    });
+    (s, open)
+}
+
+fn hits_area(s: &Scenario, (x, y): (f32, f32)) -> bool {
+    let frame = s.last();
+    let area = frame.walk().find(|n| n.name == Some("area")).expect("the area");
+    gui::interact::hit(frame, x, y) == frame.index_of(area.id)
+}
+
+#[test]
+fn a_secondary_press_in_the_enclosure_of_a_turned_area_but_outside_it_is_outside() {
+    let (mut s, open) = turned_context_menu(45.0);
+    // The turned square is a diamond with its centre at (40, 100.7); (100, 40) is a corner of its enclosure.
+    assert!(hits_area(&s, (40.0, 100.0)));
+    s.secondary_click(40.0, 100.0);
+    s.settle().expect("opened");
+    assert!(open.get_untracked(), "a secondary press in the area opens it");
+    assert!(!hits_area(&s, (100.0, 40.0)), "the point is off the area");
+    s.secondary_click(100.0, 40.0);
+    s.settle().expect("settled");
+    assert!(
+        !open.get_untracked(),
+        "a secondary press off the area is outside the menu"
+    );
+}
+
+#[test]
+fn a_secondary_press_on_a_turned_area_moves_the_menu() {
+    let (mut s, open) = turned_context_menu(45.0);
+    assert!(hits_area(&s, (40.0, 60.0)));
+    s.secondary_click(40.0, 100.0);
+    s.settle().expect("opened");
+    s.secondary_click(40.0, 60.0);
+    s.settle().expect("settled");
+    assert!(
+        open.get_untracked(),
+        "a secondary press on the area keeps it open, moved"
+    );
+}
+
 #[test]
 fn a_context_menu_opens_at_the_pointer() {
     let (mut s, c) = context_menu();
@@ -1327,6 +1394,150 @@ fn a_navigation_menu_opens_on_hover_after_200_ms_and_closes_150_ms_after_leaving
     hover(&mut s, x, y);
     wait(&mut s, ms(SKIPPED_DELAY) + 10);
     assert!(open_one(&n), "just after one closed, the next opens after 150 ms");
+}
+
+/// Items "One" and "Two" (60x24 triggers 10 apart, at (20, 20) in layout) with
+/// a panel of one link, the whole menu inside a wrapper scaled by `scale`
+/// about the window's top left; "One" is open.
+fn scaled_navigation(scale: f32) -> (Scenario, Signal<Option<String>>) {
+    let value = Signal::new(Some("one".to_owned()));
+    let s = scenario(move || {
+        gui::component::once::component(move || {
+            let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
+            let items = ["One", "Two"].map(|name| {
+                gui::component::once::component(move || {
+                    let item = NavigationMenuItem::new(nav, name.to_lowercase());
+                    let panel = gui::component::show(
+                        move || item.is_open(),
+                        move || {
+                            let label = format!("{name} link");
+                            deferred(
+                                below(),
+                                item.content(div().width(40.0).child(item.link(
+                                    div().width(40.0).height(24.0).child(text(label)),
+                                    FocusHandle::new(),
+                                    true,
+                                    |()| Dismiss::Close,
+                                ))),
+                            )
+                            .into_element()
+                        },
+                    );
+                    item.root(div())
+                        .child(item.trigger(div().width(60.0).height(24.0).child(text(name)), Availability::Enabled))
+                        .child(panel)
+                        .into_element()
+                })
+                .into_element()
+            });
+            div()
+                .size(400.0)
+                .origin(gui::Origin::At([gui::Calc::px(0.0); 2]))
+                .scale(scale)
+                .child(
+                    div().padding(20.0).child(
+                        nav.root(div())
+                            .child(nav.list(div().display(Display::Flex).gap(10.0)).children(items)),
+                    ),
+                )
+                .into_element()
+        })
+        .into_element()
+    });
+    (s, value)
+}
+
+fn press(s: &mut Scenario, x: f32, y: f32) {
+    s.send(Input::PointerMoved { x, y });
+    s.send(Input::MouseDown { x, y });
+    s.settle().expect("settled");
+}
+
+#[test]
+fn a_press_beside_the_painted_triggers_of_a_scaled_navigation_menu_is_outside() {
+    // Scaled by a half, "Two" is painted at (45..75, 10..22) and laid out at (90..150, 20..44), the open
+    // panel is at (10..50, 22..46): (120, 32) is in the laid-out box and on nothing painted.
+    let (mut s, value) = scaled_navigation(0.5);
+    press(&mut s, 120.0, 32.0);
+    assert!(
+        value.get_untracked().is_none(),
+        "a press beside the triggers is outside"
+    );
+}
+
+#[test]
+fn a_press_in_the_enclosure_of_a_turned_trigger_but_outside_it_is_outside() {
+    use gui::interact::hit;
+    // "Two" is laid out at (90..150, 20..44) of a wrapper turned by 45 degrees about its top left,
+    // at (100, 50); (116, 13) of the wrapper is above "Two" and inside its enclosure.
+    let value = Signal::new(Some("one".to_owned()));
+    let mut s = scenario(move || {
+        gui::component::once::component(move || {
+            let nav = NavigationMenu::new(value, NavOptions::DEFAULT);
+            let items = ["one", "two"].map(|name| {
+                gui::component::once::component(move || {
+                    let item = NavigationMenuItem::new(nav, name.to_owned());
+                    let panel = gui::component::show(
+                        move || item.is_open(),
+                        move || {
+                            deferred(
+                                below(),
+                                item.content(div().width(40.0).child(item.link(
+                                    div().width(40.0).height(24.0),
+                                    FocusHandle::new(),
+                                    true,
+                                    |()| Dismiss::Close,
+                                ))),
+                            )
+                            .into_element()
+                        },
+                    );
+                    item.root(div())
+                        .child(item.trigger(div().named(name).width(60.0).height(24.0), Availability::Enabled))
+                        .child(panel)
+                        .into_element()
+                })
+                .into_element()
+            });
+            div()
+                .padding_left(100.0)
+                .padding_top(50.0)
+                .child(
+                    div()
+                        .size(400.0)
+                        .origin(gui::Origin::At([gui::Calc::px(0.0); 2]))
+                        .rotate(45.0)
+                        .child(
+                            div().padding(20.0).child(
+                                nav.root(div())
+                                    .child(nav.list(div().display(Display::Flex).gap(10.0)).children(items)),
+                            ),
+                        ),
+                )
+                .into_element()
+        })
+        .into_element()
+    });
+    let (x, y) = (
+        100.0 + 103.0 * std::f32::consts::FRAC_1_SQRT_2,
+        50.0 + 129.0 * std::f32::consts::FRAC_1_SQRT_2,
+    );
+    let frame = s.last();
+    let two = frame.walk().find(|n| n.name == Some("two")).expect("two");
+    assert_ne!(hit(frame, x, y), frame.index_of(two.id), "the point is off the trigger");
+    press(&mut s, x, y);
+    assert!(value.get_untracked().is_none(), "a press off the triggers is outside");
+}
+
+#[test]
+fn a_press_beside_the_triggers_of_an_unscaled_navigation_menu_is_outside() {
+    // The control: unscaled, "Two" is at (90..150, 20..44), so (120, 60) is below it, outside.
+    let (mut s, value) = scaled_navigation(1.0);
+    press(&mut s, 120.0, 60.0);
+    assert!(
+        value.get_untracked().is_none(),
+        "a press beside the triggers is outside"
+    );
 }
 
 #[test]

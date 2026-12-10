@@ -909,32 +909,30 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             return;
         }
         let parts = self.parts();
-        let (x, y) = ev.window_position;
-        if let Some(viewport) = parts
-            .viewport_box
-            .get()
-            .and_then(gui::Placed::to_window)
-            .filter(|b| b.contains(x, y))
+        // The pointer is a window point, so the list's boxes are tested in
+        // the shape they are painted as, and the row is read off the point
+        // in the viewport's own space (a scaled, flipped or turned list, as
+        // it zooms in, included).
+        let at = ev.window_position;
+        if let Some(viewport) = parts.viewport_box.get().filter(|p| p.contains_window(at))
             && let Some(o) = self.options()
         {
             let (up, down) = self.buttons.get_untracked();
-            let hit = |b: Option<gui::Placed>| b.and_then(gui::Placed::to_window).is_some_and(|b| b.contains(x, y));
+            let hit = |b: Option<gui::Placed>| b.is_some_and(|b| b.contains_window(at));
             if (up && hit(parts.scroll_up_box.get())) || (down && hit(parts.scroll_down_box.get())) {
                 return;
             }
-            let y = y - viewport.y;
+            let Some([_, local]) = viewport.window_to_local(at) else {
+                return;
+            };
+            let y = local - viewport.bounds.y;
             let row = parts
                 .rows
                 .with(|rows| rows.iter().find(|r| r.top <= y && y < r.top + r.height).map(|r| r.row));
             if let Some(i) = row.and_then(|r| item_at(&*o, r)) {
                 self.pick(&*o, i, false);
             }
-        } else if !parts
-            .list_box
-            .get()
-            .and_then(gui::Placed::to_window)
-            .is_some_and(|b| b.contains(x, y))
-        {
+        } else if !parts.list_box.get().is_some_and(|b| b.contains_window(at)) {
             self.close(true, false);
         }
     }

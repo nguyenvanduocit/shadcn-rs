@@ -111,6 +111,14 @@ pub(crate) fn laid_painted_rect(frame: &Frame, i: usize, rect: Bounds) -> Bounds
     Placing::Laid(laid_matrix(frame, i)).rect(rect)
 }
 
+/// The window point `p` where the frame this layout will draw has it, in the
+/// layout space of node `i` (every scroll, scale, flip and turn above it
+/// undone: the inverse of the map [`laid_painted_rect`] applies); `None`
+/// under a scale of 0, where nothing maps back.
+pub(crate) fn laid_local_point(frame: &Frame, i: usize, p: (f32, f32)) -> Option<(f32, f32)> {
+    Placing::Laid(laid_matrix(frame, i)).laid_at(p)
+}
+
 /// Where an event point lies for a node, as the frame the event was
 /// routed in showed it: the one rule every event's point is mapped by (a
 /// node's own point, an inline span's, a text offset's, a drag's), read

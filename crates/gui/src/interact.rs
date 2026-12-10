@@ -1286,8 +1286,8 @@ fn label(frame: &Frame, i: usize) -> String {
 }
 
 pub(crate) mod shown;
-pub(crate) use shown::laid_painted_rect;
 use shown::{HitKeys, Shown, ShownField, laid_bounds, laid_content_box, laid_scroll, painted, shown_node};
+pub(crate) use shown::{laid_local_point, laid_painted_rect};
 
 /// The part of the input method's area a field's shown text alone decides
 /// ([`InputState::ime_target`]), kept by the record it was worked out of.

@@ -10303,6 +10303,8 @@ pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt:
 pub fn gui::MarkMeaning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::Placed::clone(&self) -> gui::Placed
 pub fn gui::Placed::clone(&self) -> gui::Placed
+pub fn gui::Placed::contains_window(self, (f32, f32)) -> bool
+pub fn gui::Placed::contains_window(self, (f32, f32)) -> bool
 pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
 pub fn gui::Placed::eq(&self, &gui::Placed) -> bool
 pub fn gui::Placed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -10311,6 +10313,8 @@ pub fn gui::Placed::to_painted_window(self) -> core::option::Option<gui::geometr
 pub fn gui::Placed::to_painted_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
 pub fn gui::Placed::to_window(self) -> core::option::Option<gui::geometry::Bounds>
+pub fn gui::Placed::window_to_local(self, (f32, f32)) -> core::option::Option<[f32; 2]>
+pub fn gui::Placed::window_to_local(self, (f32, f32)) -> core::option::Option<[f32; 2]>
 pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
 pub fn gui::RangeRect::clone(&self) -> gui::RangeRect
 pub fn gui::RangeRect::eq(&self, &gui::RangeRect) -> bool

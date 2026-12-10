@@ -107,11 +107,8 @@ impl ContextMenu {
         let DismissReason::PointerOutside(p) = reason else {
             return false;
         };
-        let area = self
-            .state
-            .with_untracked(|s| s.area.get())
-            .and_then(Placed::to_painted_window);
-        let inside = area.is_some_and(|b| p.x >= b.x && p.x <= b.right() && p.y >= b.y && p.y <= b.bottom());
+        let area = self.state.with_untracked(|s| s.area.get());
+        let inside = area.is_some_and(|a| a.contains_window((p.x, p.y)));
         if inside && p.button == PointerButton::Secondary {
             self.at.set(Some((p.x, p.y)));
             return true;

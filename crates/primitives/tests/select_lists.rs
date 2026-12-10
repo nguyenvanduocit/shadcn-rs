@@ -251,6 +251,8 @@ gui::engine_local! {
     [Fork] static MANY: Cell<Option<Select<String, Vec<String>>>> = Cell::new(None);
     /// While it holds, the banana option is `invisible`.
     [Fork] static HIDE_BANANA: Cell<Option<Signal<bool>>> = Cell::new(None);
+    /// The scale the list is painted at, about its top left (1 for none).
+    [Fork] static LIST_SCALE: Cell<f32> = Cell::new(1.0);
 }
 
 trait Stash: primitives::listbox::Choice<String> {
@@ -360,6 +362,9 @@ fn select_with_open<M: Stash>(
                     .display(Display::Flex)
                     .flex_direction(FlexDirection::Column)
                     .width(200.0)
+                    .when_some((LIST_SCALE.get() != 1.0).then(|| LIST_SCALE.get()), |d, scale| {
+                        d.origin(gui::Origin::At([gui::Calc::px(0.0); 2])).scale(scale)
+                    })
                     .when_some(height, |d, h| d.height(h))
                     .child(gui::component::show(
                         move || select.can_scroll().0,
@@ -1097,6 +1102,304 @@ fn a_press_outside_the_open_select_closes_it_reaching_nothing_below() {
     s.click(below.0, below.1);
     s.settle().expect("settled");
     assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_press_released_on_an_option_of_a_select_under_a_scaled_ancestor_chooses_it() {
+    for scale in [1.0, 0.5] {
+        let value = Signal::new(None);
+        let open = Signal::new(false);
+        let mut s = scenario(move || {
+            div()
+                .size(600.0)
+                .origin(gui::Origin::At([gui::Calc::px(0.0); 2]))
+                .scale(scale)
+                .child(select_ui(SelectProps {
+                    value: Bind::default().with_model(value),
+                    open: Bind::default().with_model(open),
+                    height: None,
+                }))
+                .into_element()
+        });
+        // The trigger is laid out at (0..200, 0..30) and painted by `scale`.
+        let at = (100.0 * scale, 15.0 * scale);
+        s.send(gui::window::Input::PointerMoved { x: at.0, y: at.1 });
+        s.send(gui::window::Input::MouseDown { x: at.0, y: at.1 });
+        s.settle().expect("settled");
+        assert!(open.get_untracked(), "a press opens at once (scale {scale})");
+        let banana = spot(&s, "option", 1);
+        s.send(gui::window::Input::PointerMoved {
+            x: banana.0,
+            y: banana.1,
+        });
+        s.send(gui::window::Input::MouseUp {
+            x: banana.0,
+            y: banana.1,
+        });
+        s.settle().expect("settled");
+        assert_eq!(value.get_untracked().as_deref(), Some("banana"), "scale {scale}");
+    }
+}
+
+/// A list painted at `scale` about its top left (a zoom-in as it opens),
+/// pressed on the trigger and released over the painted option `row`.
+fn release_on_a_scaled_list(scale: f32, row: usize) -> (Option<String>, bool) {
+    LIST_SCALE.set(scale);
+    let value = Signal::new(None);
+    let open = Signal::new(false);
+    let mut s = select_scenario(value, open);
+    let at = spot(&s, "trigger", 0);
+    s.send(gui::window::Input::PointerMoved { x: at.0, y: at.1 });
+    s.send(gui::window::Input::MouseDown { x: at.0, y: at.1 });
+    s.settle().expect("settled");
+    assert!(open.get_untracked(), "a press opens at once");
+    // The option and the list as laid out; the list is painted `scale` times
+    // as large about its top left.
+    let list = s
+        .last()
+        .walk()
+        .find(|n| n.name == Some("list"))
+        .map(|n| gui::testing::window_bounds(s.last(), n))
+        .expect("the list");
+    let option = spot(&s, "option", row);
+    let (x, y) = (
+        list.x + (option.0 - list.x) * scale,
+        list.y + (option.1 - list.y) * scale,
+    );
+    s.send(gui::window::Input::PointerMoved { x, y });
+    s.send(gui::window::Input::MouseUp { x, y });
+    s.settle().expect("settled");
+    LIST_SCALE.set(1.0);
+    (value.get_untracked(), open.get_untracked())
+}
+
+#[test]
+fn a_release_on_an_option_of_a_list_painted_smaller_chooses_that_option() {
+    assert_eq!(
+        release_on_a_scaled_list(1.0, 3),
+        (Some("cherry".to_owned()), false),
+        "the control: unscaled"
+    );
+    assert_eq!(
+        release_on_a_scaled_list(0.5, 3),
+        (Some("cherry".to_owned()), false),
+        "the option under the pointer, as painted"
+    );
+}
+
+#[test]
+fn a_release_on_an_option_of_a_list_painted_larger_chooses_that_option() {
+    assert_eq!(
+        release_on_a_scaled_list(2.0, 1),
+        (Some("banana".to_owned()), false),
+        "the option under the pointer, as painted"
+    );
+}
+
+/// A select whose list ("A" to "D", 100 x 30 each) is painted at `scale` and
+/// turned by `turn` degrees about its centre, 150 px from the window's edge.
+/// With `buttons`, the viewport is 70 px tall and a scroll button of 10 px
+/// overlays each of its ends. Opened by a press on the trigger that is still
+/// held.
+fn turned_list(scale: f32, turn: f32, buttons: bool) -> (Scenario, Signal<Option<String>>, Signal<bool>) {
+    use gui::layout::engine::typed::{Anchor, Edge, Offset};
+    use gui::list::{ListState, virtual_each_in};
+
+    let value = Signal::new(None::<String>);
+    let open = Signal::new(false);
+    let mut s = Scenario::measuring(
+        move || {
+            gui::component::once::component(move || {
+                let value = Bound::new(gui::component::once::use_model(Bind::default().with_model(value)));
+                let open = Bound::new(gui::component::once::use_model(Bind::default().with_model(open)));
+                let select = Select::<String, Option<String>>::new(value, open, Direction::Ltr);
+                let state = ListState::new(30.0);
+                state.fit_rows(Some(if buttons { 70.0 } else { 120.0 }));
+                state.hide_scrollbar(true);
+                select.set_options(
+                    state,
+                    Rc::new(|| {
+                        Rc::new(
+                            ["A", "B", "C", "D"]
+                                .map(|x| Known::new(x.to_owned(), Rc::from(x)))
+                                .to_vec(),
+                        )
+                    }),
+                    false,
+                    30.0,
+                );
+                let viewport = virtual_each_in(
+                    &state,
+                    select,
+                    |i| i,
+                    move |row| {
+                        let x = ["A", "B", "C", "D"][usize::try_from(row.index_untracked()).expect("a row")];
+                        select.option(div().named(x).width(100.0).height(30.0), row, x.to_owned())
+                    },
+                    move |d| select.viewport(d.named("viewport")),
+                );
+                let body = if buttons {
+                    gui::column(|lay| {
+                        lay.fit(1.0, viewport);
+                        for up in [true, false] {
+                            let y = if up {
+                                Edge::Start(Offset::ZERO)
+                            } else {
+                                Edge::End(Offset::ZERO)
+                            };
+                            let name = if up { "up" } else { "down" };
+                            lay.overlay(
+                                Anchor { y, ..Anchor::FILL },
+                                select.scroll_button(div().named(name).height(10.0), up),
+                            );
+                        }
+                    })
+                } else {
+                    viewport
+                };
+                let overlay = select.content_bound(
+                    div().named("list").width(100.0).scale(scale).rotate(turn).child(body),
+                    || Positioning::Anchored {
+                        side: Side::Bottom,
+                        align: SideAlign::Start,
+                        offset: 4.0,
+                        match_width: false,
+                        fit_height: false,
+                    },
+                );
+                div()
+                    .padding(150.0)
+                    .child(select.trigger_bound(div().named("trigger").width(100.0).height(30.0).child(overlay)))
+                    .into_element()
+            })
+            .into_element()
+        },
+        600,
+        500,
+        1.0,
+    )
+    .expect("a scenario");
+    s.settle().expect("settled");
+    let trigger = layout_box(&s, "trigger");
+    let at = (trigger.x + 50.0, trigger.y + 15.0);
+    s.send(gui::window::Input::PointerMoved { x: at.0, y: at.1 });
+    s.send(gui::window::Input::MouseDown { x: at.0, y: at.1 });
+    s.settle().expect("settled");
+    assert!(open.get_untracked(), "a press opens at once");
+    (s, value, open)
+}
+
+/// Node `name` as laid out, in window coordinates (a layer is not moved by
+/// its ancestors, but a node's own and its ancestors' scales and turns are
+/// not applied).
+fn layout_box(s: &Scenario, name: &str) -> gui::Bounds {
+    let node = s.last().walk().find(|n| n.name == Some(name)).expect("the node");
+    gui::testing::window_bounds(s.last(), node)
+}
+
+/// Where the point `(fx, fy)` (fractions of its box) of node `name` is painted,
+/// in a list scaled by `scale` and turned by `turn` degrees about its centre.
+fn painted_at(s: &Scenario, name: &str, (fx, fy): (f32, f32), scale: f32, turn: f32) -> (f32, f32) {
+    let (list, node) = (layout_box(s, "list"), layout_box(s, name));
+    let (cx, cy) = (list.x + list.width / 2.0, list.y + list.height / 2.0);
+    let dx = scale * (node.x + fx * node.width - cx);
+    let dy = scale * (node.y + fy * node.height - cy);
+    let (sin, cos) = turn.to_radians().sin_cos();
+    (cx + cos * dx - sin * dy, cy + sin * dx + cos * dy)
+}
+
+/// The node the engine's hit test names at `at`.
+fn hit_name(s: &Scenario, at: (f32, f32)) -> Option<String> {
+    let frame = s.last();
+    let hit = gui::interact::hit(frame, at.0, at.1)?;
+    frame
+        .walk()
+        .find(|n| frame.index_of(n.id) == Some(hit))
+        .and_then(|n| n.name)
+        .map(str::to_owned)
+}
+
+/// Release at `at` and what the select made of it: its value and whether it is open.
+fn release_at(
+    s: &mut Scenario,
+    value: Signal<Option<String>>,
+    open: Signal<bool>,
+    at: (f32, f32),
+) -> (Option<String>, bool) {
+    s.send(gui::window::Input::PointerMoved { x: at.0, y: at.1 });
+    s.send(gui::window::Input::MouseUp { x: at.0, y: at.1 });
+    s.settle().expect("settled");
+    (value.get_untracked(), open.get_untracked())
+}
+
+#[test]
+fn a_release_on_the_option_the_engine_hits_chooses_it_in_a_mirrored_or_turned_list() {
+    let mut wrong = Vec::new();
+    for (scale, turn) in [(1.0, 0.0), (-1.0, 0.0), (1.0, 90.0), (1.0, 180.0), (1.0, 45.0)] {
+        let (mut s, value, open) = turned_list(scale, turn, false);
+        let at = painted_at(&s, "A", (0.5, 0.5), scale, turn);
+        assert_eq!(
+            hit_name(&s, at).as_deref(),
+            Some("A"),
+            "the engine's hit (scale {scale}, turn {turn})"
+        );
+        let got = release_at(&mut s, value, open, at);
+        if got != (Some("A".to_owned()), false) {
+            wrong.push(format!("scale {scale}, turn {turn}: {got:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the option under the pointer is not chosen: {wrong:?}"
+    );
+}
+
+#[test]
+fn a_release_on_a_row_edge_of_a_scaled_list_chooses_what_the_engine_hits() {
+    let mut wrong = Vec::new();
+    for scale in [0.3, 0.5, 0.7, 1.3, 2.0] {
+        for within in [-0.01, 0.0, 0.01] {
+            let (mut s, value, open) = turned_list(scale, 0.0, false);
+            let at = painted_at(&s, "B", (0.5, within), scale, 0.0);
+            let hit = hit_name(&s, at);
+            let (chosen, _) = release_at(&mut s, value, open, at);
+            if chosen != hit {
+                wrong.push(format!(
+                    "scale {scale}, {within} rows from B's edge: hit {hit:?}, chose {chosen:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn a_release_on_a_scroll_button_of_a_scaled_list_chooses_nothing() {
+    for (scale, turn) in [(0.5, 0.0), (1.0, 0.0), (1.0, 180.0)] {
+        let (mut s, value, open) = turned_list(scale, turn, true);
+        // The down button overlays the viewport's last 10 px (row "C", cut at 70 px).
+        let at = painted_at(&s, "down", (0.5, 0.5), scale, turn);
+        assert_eq!(hit_name(&s, at).as_deref(), Some("down"), "the engine's hit");
+        assert_eq!(
+            release_at(&mut s, value, open, at),
+            (None, true),
+            "a button of the list is not an option (scale {scale}, turn {turn})"
+        );
+    }
+}
+
+#[test]
+fn a_release_beside_a_scaled_list_closes_it_and_inside_its_laid_out_box_too() {
+    let (mut s, value, open) = turned_list(0.5, 0.0, false);
+    // Inside the list as laid out (100 x 120), outside it as painted (a half of it, about its centre).
+    let list = layout_box(&s, "list");
+    let at = (list.x + 95.0, list.y + 115.0);
+    assert!(hit_name(&s, at).is_none_or(|n| n != "list" && n != "viewport"));
+    assert_eq!(
+        release_at(&mut s, value, open, at),
+        (None, false),
+        "released outside the painted list"
+    );
 }
 
 #[test]
