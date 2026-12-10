@@ -132,7 +132,14 @@ pub struct Pipeline {
     causes: Vec<String>,
     size: (f32, f32),
     overlay: bool,
-    /// A frame is due even though nothing outside asked for one.
+    /// A frame is due that only the pipeline knows of (a rehover, a pull
+    /// taken in, what routing asked, a composited motion's end, the HUD's
+    /// refresh): set where it is asked, the last two before a timer turn
+    /// runs (`Self::decide_then_drain`, the live idle). Cleared two ways:
+    /// at the start of a drawn frame, and when `Self::idle` hands it to the
+    /// loop as `Wake::redraw` (the loop then asks for that frame; the
+    /// profile, told already, keeps it due until it is drawn). The profile
+    /// hears it at each turn's end (`Self::tell_frame_due`).
     dirty: bool,
     animating: bool,
     /// A signal was written since the frame was laid out.
@@ -377,8 +384,25 @@ impl Pipeline {
         crate::engine::turn(&window, |t| {
             self.pull_moved = false;
             self.take_in_pulls();
-            work(self, t)
+            let out = work(self, t);
+            self.tell_frame_due();
+            out
         })
+    }
+
+    /// The one place the profile hears of a frame only the pipeline knows
+    /// is due (D337, issue 943): at the end of each of its turns, before
+    /// the turn is resolved (`profile::wire::turn_end`), from the two
+    /// levels that say so, `dirty` (a rehover, a pull taken in, a press at
+    /// a held scroll edge, a refresh, what routing asked: a frame is due
+    /// until one is drawn) and `animating` (the last frame asked for the
+    /// next: a motion the UI runs). What marks an instance tells the
+    /// profile itself (`component`). Nothing is read while the profile is
+    /// off.
+    fn tell_frame_due(&self) {
+        if self.dirty || self.animating {
+            crate::profile::wire::frame_requested();
+        }
     }
 
     /// Close its window (ADR-0015, the window state machine): Open →
@@ -793,7 +817,12 @@ impl Pipeline {
             let _field = crate::profile::wire::input(input_kind(&input));
             p.input_state.route_in(on);
             let routing = Routing { pipeline: p, hovers };
-            routing.pipeline.route(input)
+            let out = routing.pipeline.route(input);
+            // What routing asked a frame for (a hover boundary, a press:
+            // the engine's own state, no signal written) is due until one
+            // is drawn, for the turn's end to tell (`Self::tell_frame_due`).
+            routing.pipeline.dirty |= out.redraw;
+            out
         })
         .unwrap_or_default()
     }
@@ -1292,6 +1321,9 @@ impl Pipeline {
         scale: f32,
         report: &mut FrameReport,
     ) {
+        // This frame is the one `dirty` asked for: what asks again from
+        // here (a pull taken in below, a rehover after it) is the next's.
+        self.dirty = false;
         // The profile's clock reads, only while it is on (D300).
         let profiling = crate::profile::wire::is_on();
         let grant_ns = if profiling { crate::profile::wire::real_ns() } else { 0 };
@@ -1941,7 +1973,23 @@ impl Pipeline {
     }
 
     /// Run due timers within the window's turn and collect their writes.
-    fn drain_timers(&mut self) -> bool {
+    pub(crate) fn drain_timers(&mut self) -> bool {
+        self.decide_then_drain().0
+    }
+
+    /// Every reason to draw that needs no turn is decided before the timer
+    /// turn runs (TIMER-SPAN-REDRAW D1; class 26, one judgement): a motion
+    /// the compositor runs alone whose end is past on the clock's sample,
+    /// the one due timers are judged by (in the live loop the instant its
+    /// turn was sampled at: no clock read of its own), makes a frame due
+    /// (`dirty`), so the turn's end tells the profile the answer
+    /// [`Self::idle`] gives the loop. Then the timers run. Returns what
+    /// they did, and the motion's end, if one runs: (past, nanos).
+    fn decide_then_drain(&mut self) -> (bool, Option<(bool, u64)>) {
+        let settled = self.motion.wake_at().map(|at| (at <= clock::current_nanos(), at));
+        if settled.is_some_and(|(due, _)| due) && !decides_late() {
+            self.dirty = true;
+        }
         let timers = self
             .turn(|p| {
                 let timers = clock::run_due_timers();
@@ -1951,26 +1999,32 @@ impl Pipeline {
             .unwrap_or_default();
         let changed = crate::component::take_due();
         self.stale |= changed;
-        timers || changed
+        (timers || changed, settled)
     }
 
     /// Run due timers and say whether a frame is due.
-    fn idle(&mut self) -> Wake {
-        let changed = self.drain_timers();
-        // A motion the compositor runs alone ends: the UI lays out its end.
-        let settled = self
-            .motion
-            .wake_at()
-            .filter(|_| !clock::scripted())
-            .map(clock::instant_of)
-            .map(|at| (at <= Instant::now(), at));
-        let ended = settled.is_some_and(|(due, _)| due);
+    ///
+    /// A motion the compositor runs alone that ended (the UI lays out its
+    /// end) is in `dirty` before the timers ran ([`Self::decide_then_drain`]);
+    /// one still running wakes the loop at its end, in real time (a
+    /// script's clock is no time to wait for).
+    pub(crate) fn idle(&mut self) -> Wake {
+        let (changed, settled) = self.decide_then_drain();
+        #[cfg(test)]
+        if decides_late() && settled.is_some_and(|(due, _)| due) {
+            // The broken variant: decided after the turn, as before D1.
+            self.dirty = true;
+        }
         Wake {
-            redraw: changed || ended || std::mem::take(&mut self.dirty),
+            redraw: changed || std::mem::take(&mut self.dirty),
             animating: self.animating,
             next_timer: clock::next_deadline()
                 .into_iter()
-                .chain(settled.filter(|(due, _)| !due).map(|(_, at)| at))
+                .chain(
+                    settled
+                        .filter(|&(due, _)| !due && !clock::scripted())
+                        .map(|(_, at)| clock::instant_of(at)),
+                )
                 .min(),
         }
     }
@@ -2048,6 +2102,26 @@ crate::engine::engine_local! {
     /// The handles `after_layout` looked up among those it ran (a cost
     /// test, Opus r11).
     [Fork] pub(crate) static HANDLE_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The broken variant of TIMER-SPAN-REDRAW D1 (tests): a composited
+    /// motion's end is decided after the timer turn, not before it.
+    [Fresh] static DECIDE_LATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Break D1 for the referee: [`Pipeline::idle`] decides a composited
+/// motion's end after its timer turn, as it did before (tests).
+#[cfg(test)]
+pub(crate) fn decide_late(late: bool) {
+    DECIDE_LATE.with(|d| d.set(late));
+}
+
+#[cfg(test)]
+fn decides_late() -> bool {
+    DECIDE_LATE.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+const fn decides_late() -> bool {
+    false
 }
 
 /// Run each tracked handle's hooks once: a handle tracked by more than
@@ -2419,6 +2493,8 @@ impl WindowHandler for Live {
         {
             eprintln!("{what}");
         }
+        // The debug overlay's hover redraw (a dev tool) is not told to the
+        // profile (TIMER-SPAN-REDRAW r1, NIT kept).
         out.redraw || crate::component::take_due() || (hover && self.pipeline.overlay)
     }
 
@@ -2488,6 +2564,15 @@ impl WindowHandler for Live {
         if timers_due {
             crate::field::turn(at);
         }
+        // The HUD's CPU and memory move while nothing else does: it paints
+        // again once a second (while no motion repaints it). A refresh due
+        // is decided before the pipeline runs its timer turn, as every
+        // reason to draw is (TIMER-SPAN-REDRAW D1), so that turn's end
+        // tells the profile the frame is due.
+        let refresh = (self.hud && !self.pipeline.animating).then(|| self.history.painted.checked_add(HUD_REFRESH));
+        if refresh.is_some_and(|due| due.is_none_or(|due| due <= at)) {
+            self.pipeline.dirty = true;
+        }
         let mut wake = self.pipeline.idle();
         // Hover converges on the frame on screen now, and is worked out
         // again at the vblank from which the next frame entered changes
@@ -2532,15 +2617,11 @@ impl WindowHandler for Live {
             let at = Instant::now().checked_add(crate::devtools::RECORD_POLL);
             wake.next_timer = wake.next_timer.into_iter().chain(at).min();
         }
-        // The HUD's CPU and memory move while nothing else does: it paints
-        // again once a second.
-        if self.hud && !wake.redraw && !wake.animating {
-            let due = self.history.painted.checked_add(HUD_REFRESH);
-            if due.is_none_or(|due| due <= Instant::now()) {
-                wake.redraw = true;
-            } else {
-                wake.next_timer = wake.next_timer.into_iter().chain(due).min();
-            }
+        // The HUD's next refresh, if no frame comes before it.
+        if !wake.redraw
+            && let Some(due) = refresh.flatten()
+        {
+            wake.next_timer = wake.next_timer.into_iter().chain(Some(due)).min();
         }
         wake
     }

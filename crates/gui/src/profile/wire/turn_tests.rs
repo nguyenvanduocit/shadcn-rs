@@ -598,6 +598,211 @@ fn timer_span_r1_a_window_closed_in_its_own_timer_charges_no_other_window() {
     assert_eq!(frame.record.record.time(UiTime::TimersMail), 0);
 }
 
+/// A window whose box drains a 75 ms timer from its hover handler as the
+/// pointer comes over it.
+fn hover_drains_a_timer() -> crate::Scenario {
+    scenario(|| {
+        div().size(px(40.0)).on_hover(|over| {
+            if over {
+                crate::clock::after(Duration::ZERO, || spend(75));
+                assert!(crate::clock::run_due_timers());
+            }
+        })
+    })
+}
+
+/// The frame after a turn whose redraw only the pipeline knew of carries
+/// the turn's 75 ms timer as `time` (an input's own, D2, else timers and
+/// mail), and no record of its own took it.
+fn assert_the_frame_carries_the_timer(s: &mut crate::Scenario, feed: &mut crate::profile::Feed, time: UiTime) {
+    let frame = s.frame("redrawn").unwrap();
+    let drained = blocks(feed);
+    let turns: Vec<(u64, u64)> = unframed(&drained)
+        .iter()
+        .map(|b| {
+            let r = record(b);
+            let ms = u64::from(r.time(UiTime::Input)).saturating_add(u64::from(r.time(UiTime::TimersMail))) / MS;
+            (r.commit, ms)
+        })
+        .collect();
+    assert!(turns.is_empty(), "no record of the turn's own, (commit, ms): {turns:?}");
+    let carried = u64::from(frame.record.record.time(time));
+    assert!(carried >= 75 * MS, "the frame carries the timer as {time:?}: {carried}");
+}
+
+/// TIMER-SPAN-REDRAW (D337, issue 943; Codex r2 repro): a rehover whose
+/// hover handler drains a 75 ms timer asks a frame (the hover boundary
+/// moved), which only the pipeline knew of: the frame is due in the
+/// profile too, so that frame carries the timer, not a commit-0 record.
+#[test]
+fn timer_span_redraw_a_rehover_that_drains_a_timer_makes_its_frame_due() {
+    let _clock = FakeClock::install();
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let mut s = hover_drains_a_timer();
+    // The pointer comes to rest where the frame it came under showed
+    // nothing: hover is worked out again in the frame on screen.
+    let empty = crate::compositor::Shown::Frame(std::sync::Arc::new(crate::compositor::Presented::default()));
+    s.send_shown(crate::window::Input::PointerMoved { x: 10.0, y: 10.0 }, empty);
+    blocks(&mut feed);
+    let shown = s.shown();
+    assert!(s.pipeline_mut().converge(&shown), "the hover moved: a frame follows");
+    assert_the_frame_carries_the_timer(&mut s, &mut feed, UiTime::TimersMail);
+}
+
+/// Class 1: a hover handler that drains the timer and then panics leaves
+/// the same answer: the hover moved, its frame is due and carries the timer.
+#[test]
+fn timer_span_redraw_class1_a_panicking_rehover_handler_still_makes_its_frame_due() {
+    let _clock = FakeClock::install();
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let mut s = scenario(|| {
+        div().size(px(40.0)).on_hover(|over| {
+            if over {
+                crate::clock::after(Duration::ZERO, || spend(75));
+                crate::clock::run_due_timers();
+                panic!("a hover handler fails");
+            }
+        })
+    });
+    let empty = crate::compositor::Shown::Frame(std::sync::Arc::new(crate::compositor::Presented::default()));
+    s.send_shown(crate::window::Input::PointerMoved { x: 10.0, y: 10.0 }, empty);
+    blocks(&mut feed);
+    let shown = s.shown();
+    let pipeline = s.pipeline_mut();
+    let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pipeline.converge(&shown)));
+    assert!(turn.is_err(), "the turn goes on with the handler's panic");
+    assert_eq!(depth(), 0, "no span left open");
+    assert_the_frame_carries_the_timer(&mut s, &mut feed, UiTime::TimersMail);
+}
+
+/// The same for input whose only redraw is the engine's own state (a hover
+/// boundary: no signal written), the exit a press at a held scroll edge
+/// takes too (`cancel_held_scroll`'s `Outcome::redraw`).
+#[test]
+fn timer_span_redraw_an_input_whose_redraw_is_engine_state_makes_its_frame_due() {
+    let _clock = FakeClock::install();
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let mut s = hover_drains_a_timer();
+    blocks(&mut feed);
+    let out = s.send(crate::window::Input::PointerMoved { x: 10.0, y: 10.0 });
+    assert!(out.redraw, "the hover moved: a frame follows");
+    assert_the_frame_carries_the_timer(&mut s, &mut feed, UiTime::Input);
+}
+
+/// Motion: a frame that asks for the next (a layout transition running,
+/// `clock::request_frame`) leaves that frame due, so a 60 ms timer that
+/// changes nothing before it is that frame's, not a commit-0 record.
+#[test]
+fn timer_span_redraw_a_running_motion_keeps_the_next_frame_due() {
+    let _clock = FakeClock::install();
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let wide = Signal::labeled("wide", false);
+    let mut s = scenario(move || {
+        div()
+            .transition(crate::motion::Properties::ALL)
+            .width(move || px(if wide.get() { 100.0 } else { 10.0 }))
+            .height(px(10.0))
+    });
+    s.play_motion();
+    s.act("widen", || wide.set(true));
+    s.frame("moves").unwrap();
+    s.act("arm", || {
+        crate::clock::after(Duration::ZERO, || spend(60));
+    });
+    take_due_mark();
+    blocks(&mut feed);
+    s.act("deliver", || {
+        assert!(crate::clock::run_due_timers());
+    });
+    take_due_mark();
+    let frame = s.frame("moves on").unwrap();
+    let drained = blocks(&mut feed);
+    let turns: Vec<u64> = unframed(&drained).iter().map(|b| timers_mail(b) / MS).collect();
+    assert!(turns.is_empty(), "no record of the turn's own: {turns:?}");
+    assert_eq!(u64::from(frame.record.record.time(UiTime::TimersMail)), 60 * MS);
+}
+
+/// A live (unscripted) window whose box fades over 30 ms in a motion the
+/// compositor runs alone, waited out to its end in real time with a 75 ms
+/// timer due; `run` then runs that timer as the live loop's UI thread
+/// does, in a turn sampled now. The frame that lays out the fade's end
+/// must carry the timer: no record of the turn's own (Codex r1, class 26:
+/// the turn's end heard only `dirty || animating`, and the motion's end
+/// was decided after it).
+fn assert_a_composited_end_is_due_before(run: impl FnOnce(&mut crate::app::Pipeline)) {
+    use crate::compositor::{Headless, MainFrame};
+    let _clock = FakeClock::install();
+    let (sink, mut feed) = crate::profile::pool();
+    sink.attach();
+    let fade = Signal::new(false);
+    let mut p = crate::app::Pipeline::new(
+        move || {
+            div()
+                .size(px(40.0))
+                .duration_ms(30.0)
+                .transition(crate::motion::Properties::OPACITY)
+                .opacity(move || if fade.get() { 0.2 } else { 1.0 })
+        },
+        false,
+    );
+    let gpu = crate::gpu::GpuRenderer::headless().expect("a renderer");
+    let mut h = Headless::new(gpu, crate::text::Glyphs::for_os(), false);
+    let mut report = Default::default();
+    let mut draw = |p: &mut crate::app::Pipeline| {
+        p.draw_with(
+            &mut h,
+            MainFrame::at(crate::clock::current_nanos()),
+            (64, 64),
+            1.0,
+            &mut report,
+        );
+    };
+    draw(&mut p);
+    p.act("fade", || fade.set(true));
+    draw(&mut p);
+    assert!(!crate::clock::scripted(), "real time");
+    let end = p.motion().wake_at().expect("the compositor runs the fade");
+    std::thread::sleep(crate::clock::instant_of(end).saturating_duration_since(std::time::Instant::now()));
+    p.act("arm", || {
+        crate::clock::after(Duration::ZERO, || spend(75));
+    });
+    blocks(&mut feed);
+    {
+        let _turn = crate::clock::Turn::at(std::time::Instant::now());
+        run(&mut p);
+    }
+    draw(&mut p);
+    let rows: Vec<(u64, u64)> = blocks(&mut feed)
+        .iter()
+        .map(|b| (record(b).commit, timers_mail(b) / MS))
+        .collect();
+    assert!(
+        matches!(rows.as_slice(), [(commit, 75)] if *commit != 0),
+        "one record, the fade's last frame, carries the timer, (commit, ms): {rows:?}"
+    );
+}
+
+/// The live loop's idle: it drains the timer, and its `Wake` asks the frame.
+#[test]
+fn timer_span_redraw_a_composited_motion_end_is_due_before_the_idle_timer_turn() {
+    assert_a_composited_end_is_due_before(|p| {
+        assert!(p.idle().redraw, "the fade ended: a frame is due");
+    });
+}
+
+/// An input's turn start drains the timer (`window::start_ui_turn`), before
+/// the loop idles again.
+#[test]
+fn timer_span_redraw_a_composited_motion_end_is_due_before_an_inputs_timer_turn() {
+    assert_a_composited_end_is_due_before(|p| {
+        assert!(p.drain_timers(), "the timer ran");
+    });
+}
+
 /// The generated script's windows, by the page each names.
 const PAGES: [&str; 2] = ["window a", "window b"];
 
@@ -627,6 +832,18 @@ enum Step {
         visible: bool,
         nested: Vec<Delivery>,
     },
+    /// A redraw only the pipeline knows of (TIMER-SPAN-REDRAW, D337): the
+    /// pointer, resting over the window's box, comes under a frame that
+    /// showed nothing (hover leaves the box), then hover is worked out
+    /// again in the frame on screen (a rehover: hover comes back), whose
+    /// handler runs `nested` (due now) inside itself.
+    Rehover { window: usize, nested: Vec<Delivery> },
+    /// A fade the compositor runs alone (TIMER-SPAN-REDRAW D1): the
+    /// window's box fades and draws its first frame, the clock reaches the
+    /// fade's end, and the window idles as the live loop does, running
+    /// `nested` (due now) in its timer turn: the end is a frame only the
+    /// pipeline knows of, due before that turn runs.
+    MotionEnds { window: usize, nested: Vec<Delivery> },
 }
 
 /// A record's input and timers-and-mail time, ns.
@@ -639,7 +856,10 @@ type Times = (u64, u64);
 /// own window is the click's, one of the other window is that window's
 /// timers. A window's share of a turn it handled something in goes to its
 /// next frame when one is due; else it is a record of its own at 50 ms or
-/// more, and let go below.
+/// more, and let go below. A frame is due after a press (its pressed state
+/// shows: the engine's, no signal written) and after hover moves on or
+/// off the box (a rehover too), as after a visible change, and once a
+/// composited fade reaches its end (before the turn that idles past it).
 #[derive(Default)]
 struct Referee {
     due: [bool; PAGES.len()],
@@ -662,15 +882,18 @@ impl Referee {
         let (clicked, timers) = match step {
             Step::Frame(_) => return (Vec::new(), 0),
             Step::Timers(_, timers) => (None, timers),
-            Step::Click {
-                window,
-                ms,
-                visible,
-                nested,
-            } => {
+            Step::Click { window, ms, nested, .. } => {
                 share(&mut shares, *window, ms.saturating_mul(MS), 0);
-                self.due[*window] |= visible;
+                // A press redraws, whatever its handler wrote.
+                self.due[*window] = true;
                 (Some(*window), nested)
+            }
+            Step::Rehover { window, nested } | Step::MotionEnds { window, nested } => {
+                // Hover left the box and came back, or the fade ended: a
+                // frame is due, before what runs. Neither routes input:
+                // what runs is timers.
+                self.due[*window] = true;
+                (None, nested)
             }
         };
         for d in timers {
@@ -696,6 +919,11 @@ impl Referee {
             }
         }
         (records, spent)
+    }
+
+    /// Window `w`'s box was written to fade: a visible change, no time.
+    fn fade(&mut self, w: usize) {
+        self.due[w] = true;
     }
 
     /// What window `w`'s frame carries.
@@ -729,8 +957,16 @@ fn deliveries(most: u64, next: &mut dyn FnMut() -> u64) -> Vec<Delivery> {
 /// The next step of a script from `next`.
 fn generate(next: &mut dyn FnMut() -> u64) -> Step {
     let window = usize::from(roll(next, 2) == 1);
-    match roll(next, 8) {
+    match roll(next, 10) {
         0 | 1 => Step::Frame(window),
+        8 => Step::Rehover {
+            window,
+            nested: deliveries(2, next),
+        },
+        9 => Step::MotionEnds {
+            window,
+            nested: deliveries(2, next),
+        },
         2..=4 => {
             let mut timers = deliveries(2, next);
             if timers.is_empty() {
@@ -769,32 +1005,59 @@ fn arm(s: &mut crate::Scenario, d: Delivery, after: Duration, shown: Signal<u32>
     });
 }
 
+/// Window `s` draws a frame: what it carries, its one record drained.
+fn draw(s: &mut crate::Scenario, feed: &mut crate::profile::Feed, why: &str) -> Times {
+    let report = s.frame("frame").unwrap();
+    let r = report.record.record;
+    assert_eq!(blocks(feed).len(), 1, "{why}: one frame record");
+    (u64::from(r.time(UiTime::Input)), u64::from(r.time(UiTime::TimersMail)))
+}
+
+/// How the live path is broken for the referee to catch, if it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Broken {
+    /// Not broken.
+    No,
+    /// Short turns that changed nothing keep their time (zed#65057's bug).
+    KeepsIdleTime,
+    /// A composited motion's end is decided after the idle timer turn
+    /// (TIMER-SPAN-REDRAW D1 reverted, Codex r1).
+    DecidesLate,
+}
+
 /// The seeded generator (D334, review r1): two windows; steps of timers
 /// (armed in either window, run in one turn of either, some running the
 /// rest nested inside themselves, across windows), clicks (their handler's
-/// own time, a screen change, timers of either window run inside it) and
-/// frames of either window, the engine's due mark taken after every turn as
-/// the live loop does, so frames stay due across turns. Every step's
-/// records are judged against [`Referee`], and the time charged never
-/// exceeds the time spent (each nanosecond once, D2). `broken` keeps the
-/// time of short turns that changed nothing (zed#65057's bug): the referee
-/// must catch it. Returns whether every step agreed.
-fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
+/// own time, a screen change, timers of either window run inside it),
+/// rehovers (a redraw only the pipeline knows of, timers of either window
+/// run inside the hover handler; D337), composited fades that end before
+/// an idle timer turn (D337 r2) and frames of either window, the engine's
+/// due mark taken after every turn as the live loop does, so frames stay
+/// due across turns. Every step's records are judged against [`Referee`],
+/// and the time charged never exceeds the time spent (each nanosecond
+/// once, D2). A `broken` live path must disagree with the referee.
+/// Returns whether every step agreed.
+fn seeded_turns(broken: Broken, seeds: u64, steps: usize) -> bool {
     let _clock = FakeClock::install();
-    super::keep_idle_mail(broken);
+    super::keep_idle_mail(broken == Broken::KeepsIdleTime);
     let (sink, mut feed) = crate::profile::pool();
     sink.attach();
     let shown = [Signal::labeled("shown a", 0_u32), Signal::labeled("shown b", 0_u32)];
+    let faded = [Signal::labeled("faded a", false), Signal::labeled("faded b", false)];
     let unread = Signal::labeled("unread", 0_u32);
     let clicks: [Rc<Cell<(u64, bool)>>; 2] = Default::default();
     let mut windows: Vec<crate::Scenario> = (0..PAGES.len())
         .map(|w| {
             let shown = shown[w];
+            let faded = faded[w];
             let click = Rc::clone(&clicks[w]);
             let mut s = scenario(move || {
                 let click = Rc::clone(&click);
                 div()
                     .size(px(100.0))
+                    .duration_ms(30.0)
+                    .transition(crate::motion::Properties::OPACITY)
+                    .opacity(move || if faded.get() { 0.2 } else { 1.0 })
                     .on_click(move |_| {
                         let (ms, visible) = click.get();
                         spend(ms);
@@ -803,19 +1066,30 @@ fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
                         }
                         crate::clock::run_due_timers();
                     })
+                    .on_hover(|over| {
+                        if over {
+                            crate::clock::run_due_timers();
+                        }
+                    })
                     .child(crate::text_bound(move || shown.get().to_string()))
             });
             s.act("name", || crate::profile::page(PAGES[w]));
+            // The fade takes its time on the scenario's clock.
+            s.play_motion();
             // The pointer rests over the target: a click changes no hover.
             s.hover(10.0, 10.0);
             s
         })
         .collect();
+    crate::app::decide_late(broken == Broken::DecidesLate);
+    let broken = broken != Broken::No;
     let mut agreed = true;
     let (mut spent, mut charged) = (0_u64, 0_u64);
     // What the run covered: turn records, frames that carried a turn's
-    // time, steps whose handlers ran in both windows.
-    let (mut turn_records, mut carried, mut crossed) = (0_usize, 0_usize, 0_usize);
+    // time, steps whose handlers ran in both windows, rehovers, fades
+    // ended before an idle timer turn that ran a timer.
+    let (mut turn_records, mut carried, mut crossed, mut rehovers) = (0_usize, 0_usize, 0_usize, 0_usize);
+    let mut ends = 0_usize;
     for seed in 1..=seeds {
         let mut random = seed;
         let mut next = move || {
@@ -837,12 +1111,8 @@ fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
                 assert!(broken || same, "seed {seed} step {at} {step:?}: {}", what());
             };
             if let Step::Frame(w) = step {
-                let report = windows[w].frame("frame").unwrap();
-                let r = report.record.record;
-                let got = (u64::from(r.time(UiTime::Input)), u64::from(r.time(UiTime::TimersMail)));
+                let got = draw(&mut windows[w], &mut feed, &format!("seed {seed} step {at}"));
                 let want = referee.frame(w);
-                let drained = blocks(&mut feed);
-                assert_eq!(drained.len(), 1, "seed {seed} step {at}: one frame record");
                 charged = charged.saturating_add(got.0.saturating_add(got.1));
                 carried = carried.saturating_add(usize::from(got != (0, 0)));
                 agree(got == want, &|| format!("frame {got:?} want {want:?}"));
@@ -875,6 +1145,47 @@ fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
                     }
                     clicks[*window].set((*ms, *visible));
                     windows[*window].click(10.0, 10.0);
+                }
+                Step::Rehover { window, nested } => {
+                    crossed = crossed.saturating_add(usize::from(nested.iter().any(|d| d.window != *window)));
+                    for d in nested {
+                        arm(&mut windows[d.window], *d, Duration::ZERO, shown[d.window], unread);
+                    }
+                    let s = &mut windows[*window];
+                    let empty =
+                        crate::compositor::Shown::Frame(std::sync::Arc::new(crate::compositor::Presented::default()));
+                    s.send_shown(crate::window::Input::PointerMoved { x: 10.0, y: 10.0 }, empty);
+                    let on_screen = s.shown();
+                    assert!(
+                        s.pipeline_mut().converge(&on_screen),
+                        "seed {seed} step {at}: hover came back"
+                    );
+                    rehovers = rehovers.saturating_add(1);
+                }
+                Step::MotionEnds { window, nested } => {
+                    let w = *window;
+                    // The box fades (a visible change) and draws the
+                    // fade's first frame: the compositor runs the rest.
+                    let fade = faded[w];
+                    windows[w].act("fade", move || fade.update(|v| *v = !*v));
+                    take_due_mark();
+                    referee.fade(w);
+                    let got = draw(&mut windows[w], &mut feed, &format!("seed {seed} step {at}"));
+                    let want = referee.frame(w);
+                    charged = charged.saturating_add(got.0.saturating_add(got.1));
+                    agree(got == want, &|| format!("the fade's first frame {got:?} want {want:?}"));
+                    let end = windows[w].pipeline_mut().motion().wake_at();
+                    let end = end.unwrap_or_else(|| panic!("seed {seed} step {at}: the compositor runs the fade"));
+                    // The clock reaches the fade's end; then the timers
+                    // are due, and the window idles as the live loop does.
+                    windows[w].at(end);
+                    crossed = crossed.saturating_add(usize::from(nested.iter().any(|d| d.window != w)));
+                    for d in nested {
+                        arm(&mut windows[d.window], *d, Duration::ZERO, shown[d.window], unread);
+                    }
+                    let wake = windows[w].pipeline_mut().idle();
+                    assert!(wake.redraw, "seed {seed} step {at}: the fade ended, a frame is due");
+                    ends = ends.saturating_add(usize::from(!nested.is_empty()));
                 }
             }
             // As the live loop does after a turn.
@@ -909,9 +1220,10 @@ fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
         }
     }
     super::keep_idle_mail(false);
+    crate::app::decide_late(false);
     eprintln!(
         "TIMER-SPAN-GEN broken={broken} seeds={seeds} steps={steps} agreed={agreed} turn_records={turn_records} \
-         frames_carrying={carried} cross_window_steps={crossed}"
+         frames_carrying={carried} cross_window_steps={crossed} rehovers={rehovers} fade_ends_with_timers={ends}"
     );
     agreed
 }
@@ -919,12 +1231,19 @@ fn seeded_turns(broken: bool, seeds: u64, steps: usize) -> bool {
 /// 64 seeds of 32 steps, plain and under `GUI_COLD_CHECK=1`.
 #[test]
 fn timer_span_seeded_turns_match_the_referee() {
-    assert!(seeded_turns(false, 64, 32));
+    assert!(seeded_turns(Broken::No, 64, 32));
 }
 
 /// The referee is independent: a live path that keeps short idle turns'
 /// time (the bug class 20 names) disagrees with it.
 #[test]
 fn timer_span_seeded_referee_catches_kept_idle_time() {
-    assert!(!seeded_turns(true, 8, 32));
+    assert!(!seeded_turns(Broken::KeepsIdleTime, 8, 32));
+}
+
+/// A live path that decides a composited fade's end after the idle timer
+/// turn (TIMER-SPAN-REDRAW D1 reverted) disagrees with it.
+#[test]
+fn timer_span_seeded_referee_catches_a_fade_end_decided_late() {
+    assert!(!seeded_turns(Broken::DecidesLate, 8, 32));
 }
