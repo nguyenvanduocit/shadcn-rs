@@ -946,7 +946,7 @@ fn opaque(id: Id, fault: Fault) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Stats {
-    /// Number of component setups recorded on this thread.
+    /// Number of component bodies entered on this thread, including a body that unwinds.
     pub setups: u64,
     /// Number of component unmounts recorded on this thread.
     pub unmounts: u64,
@@ -1728,7 +1728,7 @@ fn create(
             )
     });
     if parent.is_some() {
-        crate::profile::wire::mounted(site, logical_place);
+        crate::profile::wire::mounted(site, logical_place, cause);
     }
     let id = with_tree(|t| {
         t.insert(Instance {
@@ -1780,6 +1780,16 @@ fn create(
     id
 }
 
+/// Child components and keyed rows both count setup at entry, including an unwind.
+fn begin_setup(
+    name: &'static str,
+    site: crate::profile::site::Site,
+    cause: crate::profile::Cause,
+) -> crate::profile::wire::Within {
+    SETUPS.with(|names| names.borrow_mut().push(name));
+    crate::profile::wire::run(site, cause, crate::profile::Phase::Build, crate::profile::Op::Setup)
+}
+
 /// Mount a child from `mount` under `parent`, at `slot` among its children.
 fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc<ComponentElement>) -> Id {
     let name = c.name;
@@ -1805,13 +1815,12 @@ fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc
     with_tree(|t| t.current.push(id));
     let guard = PopCurrent;
     // Its setup is an op at its site (ADR-0051 §3.3), for what mounted it.
-    let op = crate::profile::wire::run(site, cause, crate::profile::Phase::Build, crate::profile::Op::Setup);
+    let op = begin_setup(name, site, cause);
+    count(|s| s.setups = s.setups.saturating_add(1));
     let raw = crate::reactive::body(scope, name, body);
     drop(op);
     install(id, raw);
     drop(guard);
-    count(|s| s.setups = s.setups.saturating_add(1));
-    SETUPS.with(|names| names.borrow_mut().push(name));
     id
 }
 
@@ -2711,7 +2720,7 @@ fn child_step(el: &Element, index: usize) -> u64 {
     key.map_or(u64::try_from(index).unwrap_or(u64::MAX), |k| path_step(0x006b_6579, k))
 }
 
-/// Names of the component setups that completed since the last frame report.
+/// Names of the child and row setups entered since the last frame report.
 pub(crate) fn take_setups() -> Vec<&'static str> {
     SETUPS.with(|names| std::mem::take(&mut *names.borrow_mut()))
 }

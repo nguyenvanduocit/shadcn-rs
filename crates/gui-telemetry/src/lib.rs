@@ -25,7 +25,7 @@
 //! per-page spreads, the names the profile uses) and `frames` logs (every frame's record, within the volume share).
 //! It spools every log first, then posts it, deflated, to Datadog's logs intake: also the
 //! session, the incidents the field recorder wrote (panics, hangs, faults, slow input, duplicate keys, aborts) and
-//! any [`Telemetry::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one
+//! app events queued with [`Events::event`]. Given a RUM application ([`Config::rum_application`]) it also posts RUM events: one
 //! session per run and view per page visit, slow frames as long tasks and incidents as errors, and what the user does, typed text
 //! included ([`Config::record_input`], on by default). The README lists every field and the volume.
 //!
@@ -47,12 +47,10 @@ mod worker;
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use serde_json::Value;
 
 use crate::worker::{Counters, Message, Worker};
 
@@ -249,13 +247,12 @@ impl std::fmt::Debug for Running {
 impl Running {
     /// Queue `message` without waiting: the UI thread calls this. Lost to a full queue, it is counted.
     fn send(&self, message: Message) {
-        if let Err(TrySendError::Full(_)) = self.tx.try_send(message) {
+        if self.tx.try_send(message).is_err() {
             self.counters.message_dropped();
         }
     }
 
-    /// Wake the worker if it waits on the record pool, so it serves what was queued now. Not for the UI thread's
-    /// inputs: the waker takes a lock (D311), and the frame an input causes wakes the pool's consumer anyway.
+    /// Wake the worker if it waits on the record pool. Input frames already wake the consumer.
     fn wake(&self) {
         if let Some(waker) = self.waker.get() {
             waker.wake();
@@ -413,16 +410,27 @@ impl Telemetry {
         &self.session
     }
 
-    /// Record an app event with string attributes, sent under `app.<key>`. Nothing happens when telemetry is not
-    /// active. Do not pass what a user typed.
-    pub fn event(&self, name: &str, attributes: &[(&str, &str)]) {
-        if let Some(running) = &self.running {
-            let mut log = worker::base("event", name);
-            for (key, value) in attributes {
-                log.insert(format!("app.{key}"), Value::from(*value));
+    /// A handle to this session's app events. Clones can be sent to worker threads.
+    #[must_use]
+    pub fn events(&self) -> Events {
+        Events(self.running.clone())
+    }
+}
+
+/// App events for one session. An inactive session gives an empty handle.
+#[derive(Clone, Debug)]
+pub struct Events(Option<Arc<Running>>);
+
+impl Events {
+    /// Queue an app event without waiting. Its string attributes appear under `app.<key>`.
+    /// A disabled handle does nothing. A full queue or closed session counts the dropped event.
+    /// Do not include text a user typed.
+    pub fn event(&self, name: &'static str, attributes: &[(&'static str, &str)]) {
+        if let Some(running) = &self.0 {
+            let event = worker::AppEvent::new(name, attributes, &running.counters);
+            if running.tx.try_send(Message::Event(event)).is_ok() {
+                running.wake();
             }
-            running.send(Message::Event(log));
-            running.wake();
         }
     }
 }
@@ -545,6 +553,29 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{field_directory, folder_name};
+
+    #[test]
+    fn events_count_full_and_disconnected_drops() {
+        let (tx, rx) = super::mpsc::sync_channel(1);
+        let running = super::Arc::new(super::Running {
+            tx,
+            counters: Default::default(),
+            wakes: Default::default(),
+            waker: Default::default(),
+        });
+        let events = super::Events(Some(running.clone()));
+        events.event("first", &[]);
+        events.event("full", &[]);
+        assert_eq!(running.counters.take_count("messages"), 1);
+        drop(rx);
+        assert_eq!(
+            running.counters.take_count("messages"),
+            1,
+            "queued when the session ended"
+        );
+        events.event("closed", &[]);
+        assert_eq!(running.counters.take_count("messages"), 1);
+    }
 
     #[test]
     fn a_folder_name_stays_one_plain_component() {

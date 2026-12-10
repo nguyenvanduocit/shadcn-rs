@@ -155,7 +155,9 @@ fn a_batch_prefix_is_not_accepted_twice() {
     assert_eq!(offline.state(), State::Active);
     let payload = "x".repeat(600_000);
     for id in 0..10 {
-        offline.event("retry", &[("id", &id.to_string()), ("payload", &payload)]);
+        offline
+            .events()
+            .event("retry", &[("id", &id.to_string()), ("payload", &payload)]);
     }
     drop(offline);
     // The session is a separate group. Accept it and the events' first prefix,
@@ -427,7 +429,7 @@ fn stop_wakes_a_feed_even_when_inputs_fill_the_queue() {
     let options = telemetry.attach(gui::RunOptions::default());
     let sink = options.profile.unwrap();
     let input = options.on_input.unwrap();
-    telemetry.event("feed-ready", &[]);
+    telemetry.events().event("feed-ready", &[]);
     let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
     while !got.lock().unwrap().iter().any(|l| l["message"] == "feed-ready") {
         assert!(Instant::now() < until);

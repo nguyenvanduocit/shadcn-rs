@@ -68,7 +68,7 @@ fn main() -> std::io::Result<()> {
     let state = telemetry.state();
     let session = telemetry.session().to_owned();
     if state == State::Active {
-        telemetry.event("send check", &[]);
+        telemetry.events().event("send check", &[]);
         let options = telemetry.attach(gui::RunOptions::default());
         let mut window = gui::offscreen(screen, options, (400, 300), 1., Duration::from_millis(16))
             .map_err(std::io::Error::other)?;

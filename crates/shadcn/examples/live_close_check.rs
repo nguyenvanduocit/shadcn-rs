@@ -243,7 +243,7 @@ mod mac {
         });
         shadcn::run_with(
             "Live close check",
-            move || {
+            move |_events| {
                 move || {
                     let changed = gui::Signal::new(false);
                     gui::div()

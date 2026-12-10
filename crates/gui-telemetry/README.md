@@ -3,7 +3,7 @@
 Telemetry for gui apps, on by default (D281). An app that runs through `shadcn::run` has it with no code of its own:
 
 ```rust
-shadcn::run(gui::field::app!(), "My app", setup, gui::RunOptions::default());
+shadcn::run(gui::field::app!(), "My app", |_events| setup(), gui::RunOptions::default());
 ```
 
 An app that manages telemetry itself keeps it until the window closes. Direct callers of `gui::run` must use its returning variant so telemetry can finish:
@@ -83,7 +83,8 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   attribution, and a blob up to 32 KB with up to eight frames. The worker sends one per signature per session
   minute. A slow scroll gesture points to the present that ended it and the gesture's first input sequence.
   A gesture that ends without a present carries its window and first input sequence.
-- `event`: what the app passes to `Telemetry::event`, under `app.<key>`.
+- `event` carries attributes passed to `Events::event` under `app.<key>`. Setup receives this handle from
+  `shadcn::run` or `shadcn::run_with`. An app that owns its telemetry obtains it from `Telemetry::events()`.
 - RUM (a separate Datadog product, billed apart): one session per run, one view per page visit, frames whose UI
   and render time reach 50 ms as long tasks, incidents as errors, and input (below). The view uses the page name
   and URL `app://<service>/<page>`. The RUM session ID equals the log session ID.

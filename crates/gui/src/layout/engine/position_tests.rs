@@ -129,6 +129,41 @@ fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
     );
 }
 
+#[test]
+fn seeded_layout_unchanged_matches_fresh_layout_diffs() {
+    use super::{Stats, attr, compute};
+    use crate::profile::{Cause, Frame, Op, wire};
+
+    let input = taffy::LayoutInput {
+        run_mode: taffy::RunMode::PerformLayout,
+        ..taffy::LayoutInput::HIDDEN
+    };
+    let run = |node: &mut BoxNode| compute(node, input, None, &mut (), Schedule::default(), &mut Stats::default());
+    let fresh = |width| run(&mut fixed(width, Position::Static));
+    let mut width = 40.0;
+    let mut live = fixed(width, Position::Static);
+    let mut before = fresh(width);
+    let mut frame = Frame::default();
+    run(&mut live);
+    for seed in 1_u32..=32 {
+        if seed % 2 == 0 {
+            width = f32::from(u8::try_from(seed.wrapping_mul(2_654_435_761) % 150).unwrap());
+        }
+        let after = fresh(width);
+        live.style.size.width = length(width);
+        live.invalidate();
+        wire::end_frame(&wire::FrameEnd::default(), &mut frame);
+        attr::begin(Cause::theme());
+        assert_eq!(run(&mut live), after);
+        drop(attr::Finish);
+        wire::end_frame(&wire::FrameEnd::default(), &mut frame);
+        let entry = frame.entries.iter().find(|e| e.key.op == Op::LayoutRun).unwrap();
+        assert_eq!(entry.count, 1);
+        assert_eq!(entry.unchanged, u32::from(before == after), "seed {seed}");
+        before = after;
+    }
+}
+
 fn same(a: &BoxNode, b: &BoxNode) -> bool {
     a.layout() == b.layout()
         && a.children.len() == b.children.len()

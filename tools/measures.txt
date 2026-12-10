@@ -32,3 +32,4 @@ cargo test -q --release --locked -p gui --test mono_cost -- --ignored --nocaptur
 cargo test -q --release --locked -p gui --test mono_cost rows_ -- --ignored --nocapture --test-threads=1
 SHADCN_RS_AGENT=RESIZE-SYNC cargo test -q --release --locked -p gui --test resize_measure resize_sync_measure -- --ignored --nocapture --test-threads=1
 SHADCN_RS_AGENT=FIELD-WIRE cargo test -q --release --locked -p gui --features testing --test field_obs_measure -- --ignored --nocapture --test-threads=1
+SHADCN_RS_AGENT=FIELD-ACCEPT cargo test -q --locked -p gui-telemetry --test investigator field_defects_fire_at_their_frames -- --nocapture

@@ -4,6 +4,8 @@ pub use gui_telemetry as telemetry;
 
 /// Open a window titled `title` and run the app until it is closed, as [`gui::run`], with telemetry on.
 ///
+/// `setup` receives this session's [`telemetry::Events`] handle, which can be cloned for worker threads.
+///
 /// `app` is `gui::field::app!()` written in the app's crate. The session, frame timings and incidents go to the
 /// toolkit's shared Datadog ([`telemetry::SHARED_CLIENT_TOKEN`]), or to the one whose client token the app was built
 /// or run with (`GUI_TELEMETRY_CLIENT_TOKEN`); with the RUM application (the shared one, or
@@ -13,7 +15,7 @@ pub use gui_telemetry as telemetry;
 pub fn run<C>(
     app: gui::field::App,
     title: &str,
-    setup: impl FnOnce() -> C + Send + 'static,
+    setup: impl FnOnce(telemetry::Events) -> C + Send + 'static,
     options: gui::RunOptions,
 ) -> !
 where
@@ -25,7 +27,7 @@ where
 /// [`run`] with the app's own telemetry config: another folder, its own token, or `.enabled(false)` to opt out.
 pub fn run_with<C>(
     title: &str,
-    setup: impl FnOnce() -> C + Send + 'static,
+    setup: impl FnOnce(telemetry::Events) -> C + Send + 'static,
     options: gui::RunOptions,
     telemetry: telemetry::Config,
 ) -> !
@@ -34,6 +36,8 @@ where
 {
     let telemetry = telemetry::Telemetry::start(telemetry);
     let options = telemetry.attach(options);
+    let events = telemetry.events();
+    let setup: Box<dyn FnOnce() -> C + Send> = Box::new(move || setup(events));
     let result = gui::run_until_closed(title, setup, options);
     exit_after_close(result, telemetry)
 }
@@ -72,7 +76,7 @@ mod tests {
                 .rum_application("")
                 .interval(std::time::Duration::from_secs(60));
             let telemetry = telemetry::Telemetry::start(config);
-            telemetry.event("last event before exit", &[]);
+            telemetry.events().event("last event before exit", &[]);
             let result = std::env::var("FIELD_CLOSE_WINDOW_ERROR").map_or(Ok(()), Err);
             exit_after_close(result, telemetry);
         }

@@ -1483,15 +1483,26 @@ impl<'f> Holder<'f> {
     /// compositor moves by itself goes on. Whether it moved. Exactly
     /// ([`crate::compositor::motion`]): what is added is what it moves,
     /// up to the range's end.
-    fn add(&self, state: &mut UiState, laid: crate::layout::Scroll, delta: motion::Exact, wheel: bool) -> bool {
+    fn add(
+        &self,
+        state: &mut UiState,
+        laid: crate::layout::Scroll,
+        delta: motion::Exact,
+        wheel: bool,
+        site: crate::profile::site::Site,
+    ) -> bool {
         let clamp = |at: motion::Exact| laid.range().clamp(motion::add2(at, delta));
         match self {
             Self::Handle(h) if wheel => h.wheel(delta),
             Self::Handle(h) => h.add(delta),
             Self::Field(f) => {
                 let (was, next) = (f.pos(), clamp(f.pos()));
+                if was == next {
+                    return false;
+                }
+                let _scroll = crate::scroll::offset_changed(site);
                 f.synced(next);
-                next != was
+                true
             }
             Self::State(id) => {
                 let id = *id;
@@ -1500,6 +1511,7 @@ impl<'f> Holder<'f> {
                 if next == was {
                     return false;
                 }
+                let _scroll = crate::scroll::offset_changed(site);
                 state.set_scroll(id, next);
                 #[cfg(test)]
                 crate::scroll::counted_offset_write();
@@ -1794,7 +1806,8 @@ impl InputState {
             } else {
                 d.delta
             };
-            if holder.add(&mut self.state, s, delta, false) {
+            let site = frame.node(i).map_or_default(|node| node.charged.site);
+            if holder.add(&mut self.state, s, delta, false, site) {
                 moved = true;
                 scrolled.push(i);
             }
@@ -1826,7 +1839,8 @@ impl InputState {
     /// by itself goes on.
     fn scroll_by(&mut self, frame: &Frame, i: usize, delta: motion::Exact) {
         if let (Some(holder), Some(s)) = (Holder::of(frame, i), frame.node(i).and_then(laid_scroll)) {
-            holder.add(&mut self.state, s, delta, true);
+            let site = frame.node(i).map_or_default(|node| node.charged.site);
+            holder.add(&mut self.state, s, delta, true, site);
         }
     }
 
@@ -2346,6 +2360,8 @@ impl InputState {
             .collect();
         let mut out = Outcome::default();
         for spec in asked {
+            let site = frame.node(i).map_or_default(|node| node.charged.site);
+            let _scroll = crate::profile::wire::enter(site, crate::profile::Cause::scroll(site));
             if spec.ask(&DismissReason::Scroll).is_some() {
                 out = out.merge(Outcome::by(format!("scroll of {} -> dismiss", label(frame, i))));
             }

@@ -1122,6 +1122,57 @@ mod tests {
     }
 
     #[test]
+    fn field_accept_scroll_area_routes() {
+        use super::*;
+        use gui::{Direction, div};
+        let held = Rc::new(std::cell::Cell::new(None));
+        let mounted = Rc::clone(&held);
+        let mut s = gui::Scenario::measuring(
+            move || {
+                let a = ScrollArea::new(|| ScrollAreaOptions::default().policy(Policy::Always), Direction::Ltr);
+                mounted.set(Some(a));
+                let bar = a.scrollbar(
+                    div()
+                        .width(10.)
+                        .display(Display::Flex)
+                        .child(a.thumb(div().flex_grow(1.), Axis::Vertical)),
+                    Axis::Vertical,
+                );
+                a.root(div().position(Position::Relative).width(300.).height(200.))
+                    .child(a.viewport(div().size(pct(100.))).child(div().width(10.).height(1000.)))
+                    .child(bar)
+            },
+            300,
+            200,
+            1.,
+        )
+        .expect("scenario");
+        s.settle().expect("mount");
+        let handle = held.get().expect("mounted").handle();
+        s.hover(40., 40.);
+        s.settle().expect("hover");
+        for _ in 0..8 {
+            assert!(s.wheel(8.));
+            let r = s.frame("wheel").expect("wheel");
+            assert_eq!(r.record.cause_bits(), 8);
+            assert_eq!(r.record.encode()[256], 0);
+        }
+        s.press(NamedKey::Tab, Default::default());
+        s.settle().expect("focus");
+        let before = handle.offset().1;
+        s.press(NamedKey::ArrowDown, Default::default());
+        let key = s.frame("key").expect("key");
+        assert!(handle.offset().1 > before);
+        assert_eq!(key.record.cause_bits() & 10, 8);
+        let thumb = held.get().expect("mounted").thumb_at(Axis::Vertical).expect("thumb");
+        let before = handle.offset().1;
+        s.drag((295., thumb.offset + 5.), (295., thumb.offset + 25.));
+        let drag = s.frame("drag").expect("drag");
+        assert!(handle.offset().1 > before);
+        assert_ne!(drag.record.cause_bits() & 8, 0);
+    }
+
+    #[test]
     fn the_thumb_is_the_share_shown_never_under_18_px() {
         // 200 of 1000 shown on a 202 px track (1 px padding each end).
         let t = thumb(200.0, 1000.0, 0.0, 800.0, track(202.0)).expect("overflows");

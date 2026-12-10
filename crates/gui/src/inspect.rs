@@ -855,7 +855,7 @@ pub struct FrameReport {
     pub causes: Vec<String>,
     /// Reactive operations attributed to this frame.
     pub reactive: ReactiveTrace,
-    /// Names of component bodies that finished setup, in mount order.
+    /// Names of child and row setups in entry order, including any that unwind.
     pub setups: Vec<&'static str>,
     /// Bound closures run while laying out (ADR-0013's bindings by phase).
     pub bindings: u64,

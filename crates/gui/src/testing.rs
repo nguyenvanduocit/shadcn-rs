@@ -17,6 +17,15 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+/// Re-evaluate a layout binding that reads `probe` without recording a signal
+/// write. A field acceptance demo uses this after a frame to simulate an
+/// engine invalidation for which no input, timer or write scheduled layout.
+#[cfg(feature = "testing")]
+pub fn invalidate_layout(probe: crate::Signal<()>) {
+    crate::reactive::trigger(|| probe.get());
+    crate::clock::request_frame();
+}
+
 /// The node's border box with the frame's committed scroll translations.
 #[must_use]
 pub fn window_bounds(frame: &crate::layout::Frame, node: &crate::layout::FrameNode) -> crate::Bounds {

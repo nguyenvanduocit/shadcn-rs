@@ -53,6 +53,19 @@ fn telemetry_hooks_no_observer_into_a_frame() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The calling thread owns one buffer. The telemetry owner builds the JSON map.
+#[test]
+fn app_events_copy_attributes_in_one_allocation() {
+    let (config, dir) = config("app-event");
+    let telemetry = Telemetry::start(config);
+    let events = telemetry.events();
+    let attributes = [("screen", "results"), ("operation", "refresh")];
+    let (_, heap) = gui::heap::measure(|| events.event("action", &attributes));
+    assert_eq!(heap.unwrap().allocations, 1);
+    drop(telemetry);
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// What a click and a key in a real window are seen as.
 fn seen_inputs() -> Vec<InputSeen> {
     let got = Arc::new(Mutex::new(Vec::new()));

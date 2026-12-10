@@ -2719,6 +2719,8 @@ impl ListState {
     /// under the place shown, a window built again, a list held at its
     /// end are rebases, which a gesture and its fling go on through.
     fn moved(&self, kind: Move) {
+        // A distant jump writes the window signal before its new band has an offset.
+        let _jump = (kind == Move::Jump).then(|| self.peek(|s| s.scroll).map(|scroll| scroll.scroll_scope()));
         let mut window = self.compute();
         let placement = self.peek(|s| {
             if !s.windowed {

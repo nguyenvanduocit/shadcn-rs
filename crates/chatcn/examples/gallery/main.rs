@@ -41,7 +41,7 @@ fn main() -> Result<(), ScenarioError> {
     shadcn::run(
         gui::field::app!(),
         "chatcn gallery",
-        move || move || themed(dark, shell),
+        move |_events| move || themed(dark, shell),
         RunOptions::default(),
     )
 }

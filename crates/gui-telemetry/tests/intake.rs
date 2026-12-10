@@ -5,12 +5,9 @@
 
 #![expect(clippy::unwrap_used, reason = "a failed step is a failed test")]
 
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gui::prelude::*;
@@ -27,142 +24,9 @@ const HARD_STOP: usize = 1_000_000;
 const BATCH_BYTES: usize = 5_000_000;
 const BATCH_LOGS: usize = 1000;
 
-/// One request the stub got: its request line, headers, body (inflated when it came deflated), bytes on the wire and
-/// the status it answered.
-#[derive(Clone, Debug)]
-struct Got {
-    line: String,
-    headers: String,
-    body: Vec<u8>,
-    wire: usize,
-    status: u16,
-}
-
-impl Got {
-    fn is_logs(&self) -> bool {
-        self.line.starts_with("POST /api/v2/logs")
-    }
-
-    fn accepted(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-
-    fn logs(&self) -> Vec<Value> {
-        serde_json::from_slice::<Vec<Value>>(&self.body).unwrap()
-    }
-}
-
-/// A local intake: answers each logs request with the next scripted status (202 once the script is spent), every
-/// other request with 202, or never, when it hangs.
-struct Intake {
-    url: String,
-    got: Arc<Mutex<Vec<Got>>>,
-}
-
-impl Intake {
-    fn start(statuses: &[u16]) -> Self {
-        Self::serve(statuses, false, Duration::ZERO)
-    }
-
-    /// Takes each request and never answers it.
-    fn hanging() -> Self {
-        Self::serve(&[], true, Duration::ZERO)
-    }
-
-    fn serve(statuses: &[u16], hang: bool, delay: Duration) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/api/v2", listener.local_addr().unwrap());
-        let got = Arc::new(Mutex::new(Vec::new()));
-        let script = Arc::new(Mutex::new(statuses.iter().copied().collect::<VecDeque<u16>>()));
-        let sink = Arc::clone(&got);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(stream) = stream else { continue };
-                let (sink, script) = (Arc::clone(&sink), Arc::clone(&script));
-                std::thread::spawn(move || answer(stream, &sink, &script, hang, delay));
-            }
-        });
-        Self { url, got }
-    }
-
-    fn requests(&self) -> Vec<Got> {
-        self.got.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// Every log of every accepted logs request, in arrival order.
-    fn logs(&self) -> Vec<Value> {
-        self.requests()
-            .iter()
-            .filter(|g| g.is_logs() && g.accepted())
-            .flat_map(Got::logs)
-            .collect()
-    }
-
-    fn wait_for(&self, what: &str, done: impl Fn(&[Got]) -> bool) {
-        let until = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
-        while !done(&self.requests()) {
-            assert!(Instant::now() < until, "waited for {what}: {:#?}", self.requests());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-fn answer(stream: TcpStream, sink: &Mutex<Vec<Got>>, script: &Mutex<VecDeque<u16>>, hang: bool, delay: Duration) {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    if reader.read_line(&mut line).unwrap_or(0) == 0 {
-        return;
-    }
-    let (mut headers, mut length, mut deflated) = (String::new(), 0usize, false);
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
-            break;
-        }
-        let lower = header.to_ascii_lowercase();
-        if let Some(n) = lower.strip_prefix("content-length:") {
-            length = n.trim().parse().unwrap();
-        }
-        if lower.starts_with("content-encoding:") && lower.contains("deflate") {
-            deflated = true;
-        }
-        headers.push_str(&header);
-    }
-    let mut wire = vec![0; length];
-    if reader.read_exact(&mut wire).is_err() {
-        return;
-    }
-    let body = if deflated {
-        miniz_oxide::inflate::decompress_to_vec_zlib(&wire).unwrap()
-    } else {
-        wire.clone()
-    };
-    let status = if hang {
-        0
-    } else if line.starts_with("POST /api/v2/logs") {
-        script
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .unwrap_or(202)
-    } else {
-        202
-    };
-    sink.lock().unwrap_or_else(PoisonError::into_inner).push(Got {
-        line,
-        headers,
-        body,
-        wire: length,
-        status,
-    });
-    if hang {
-        std::thread::sleep(Duration::from_secs(120));
-        return;
-    }
-    std::thread::sleep(delay);
-    let reply = format!("HTTP/1.1 {status} Answer\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-    reader.get_mut().write_all(reply.as_bytes()).ok();
-}
+#[path = "support/intake.rs"]
+pub mod local;
+use local::{Got, Intake};
 
 /// A fresh folder under this build's own temporary directory.
 fn folder(name: &str) -> PathBuf {
@@ -193,7 +57,7 @@ fn carry_survives_interrupted_close() {
             config(&std::env::var("FIELD_CLOSE_LOCAL").unwrap(), Path::new(&dir)).interval(Duration::from_secs(3600)),
         );
         std::io::stdin().read_exact(&mut [0]).unwrap();
-        telemetry.event("closing marker", &[]);
+        telemetry.events().event("closing marker", &[]);
         drop(telemetry);
         return;
     }
@@ -252,7 +116,7 @@ fn a_slow_intake_accepts_the_closing_group_once_after_restart() {
     let first = Telemetry::start(cfg.clone());
     let session = first.session().to_owned();
     intake.wait_for("startup ACK applied", |got| !got.is_empty() && spooled(&dir).is_empty());
-    first.event("final group", &[]);
+    first.events().event("final group", &[]);
     drop(first);
     let next = Telemetry::start(cfg);
     let restart = next.session().to_owned();
@@ -415,7 +279,7 @@ fn the_investigator_reads_what_the_sender_sent() {
             "a logs body goes deflated: {}",
             got.headers
         );
-        assert!(got.wire < got.body.len(), "deflate shrinks the body");
+        assert!(got.wire.len() < got.body.len(), "deflate shrinks the body");
     }
     let logs = intake.logs();
     for log in &logs {
@@ -609,7 +473,7 @@ fn a_stop_while_the_window_draws_sends_its_open_window() {
     }
     std::thread::sleep(Duration::from_millis(500));
     let idle = telemetry.wakes();
-    telemetry.event("while idle", &[]);
+    telemetry.events().event("while idle", &[]);
     let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
     while telemetry.wakes() == idle && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
@@ -656,7 +520,7 @@ fn close_does_not_wait_for_a_network_ack() {
     let session = telemetry.session().to_owned();
     held.wait_for("first POST", |got| !got.is_empty());
     let (scenario, options) = idle_window(&telemetry);
-    telemetry.event("last app event", &[]);
+    telemetry.events().event("last app event", &[]);
     let start = Instant::now();
     drop(telemetry);
     assert!(
@@ -725,12 +589,19 @@ fn an_event_while_the_window_idles_goes_out_within_the_interval() {
     let telemetry = Telemetry::start(config(&intake.url, &dir));
     let (s, options) = idle_window(&telemetry);
     let sent = Instant::now();
-    telemetry.event("while idle", &[]);
+    let events = telemetry.events();
+    let sender = events.clone();
+    std::thread::spawn(move || sender.event("while idle", &[("thread", "worker")]))
+        .join()
+        .unwrap();
+    events.event("while idle", &[("thread", "original")]);
     intake.wait_for("the event, with no frame drawn", |got| {
-        got.iter()
-            .filter(|g| g.is_logs())
-            .flat_map(Got::logs)
-            .any(|l| kind(&l) == "event")
+        ["worker", "original"].iter().all(|thread| {
+            got.iter()
+                .filter(|g| g.is_logs())
+                .flat_map(Got::logs)
+                .any(|l| kind(&l) == "event" && l["app.thread"].as_str() == Some(*thread))
+        })
     });
     // The interval is 50 ms: well within a second, scheduling included.
     assert!(sent.elapsed() < Duration::from_secs(1), "{:?}", sent.elapsed());
@@ -748,7 +619,7 @@ fn a_stop_ends_a_pending_timed_wait_at_once() {
     let telemetry = Telemetry::start(config(&intake.url, &dir).interval(Duration::from_secs(60)));
     let (s, options) = idle_window(&telemetry);
     let idle = telemetry.wakes();
-    telemetry.event("pending", &[]);
+    telemetry.events().event("pending", &[]);
     let until = Instant::now().checked_add(Duration::from_secs(5)).unwrap();
     while telemetry.wakes() == idle && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
@@ -811,7 +682,9 @@ fn a_log_never_passes_the_hard_stop() {
     let dir = folder("hard-stop");
     let telemetry = Telemetry::start(config(&intake.url, &dir));
     let huge = "x".repeat(2_000_000);
-    telemetry.event("huge", &[("payload", &huge), ("small", "kept")]);
+    telemetry
+        .events()
+        .event("huge", &[("payload", &huge), ("small", "kept")]);
     drop(telemetry);
     support::replay(config(&intake.url, &dir));
     let logs = intake.logs();
@@ -841,7 +714,7 @@ fn requests_stay_under_five_megabytes_and_a_thousand_logs() {
     for i in 0..1250u32 {
         let n = i.to_string();
         let payload = if i < 150 { big.as_str() } else { "s" };
-        offline.event("batch", &[("n", &n), ("payload", payload)]);
+        offline.events().event("batch", &[("n", &n), ("payload", payload)]);
         if i % 50 == 0 {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -885,7 +758,7 @@ fn the_spool_survives_a_restart() {
     let dir = folder("restart");
     let first = Telemetry::start(config("http://127.0.0.1:1", &dir));
     let first_session = first.session().to_owned();
-    first.event("before restart", &[("run", "first")]);
+    first.events().event("before restart", &[("run", "first")]);
     drop(first);
     assert!(!spooled(&dir).is_empty(), "the first run's logs wait in the spool");
     let intake = Intake::start(&[]);
@@ -924,7 +797,7 @@ fn a_server_error_is_retried_until_the_intake_takes_it() {
     let telemetry = Telemetry::start(config(&intake.url, &dir));
     let session = telemetry.session().to_owned();
     intake.wait_for("the refused first send", |got| got.iter().any(|g| g.is_logs()));
-    telemetry.event("after the error", &[]);
+    telemetry.events().event("after the error", &[]);
     intake.wait_for("retry and event acknowledged", |got| {
         got.iter()
             .filter(|g| g.is_logs() && g.accepted())

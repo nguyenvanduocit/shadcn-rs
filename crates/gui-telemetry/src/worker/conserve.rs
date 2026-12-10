@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use super::{Counters, Kind, Message, Worker, base};
+use super::{AppEvent, Counters, Kind, Message, Worker};
 use crate::spool::Spool;
 use crate::testkit::{self, Stub};
 use crate::volume::{DAY_BYTES, WINDOW_NS};
@@ -79,7 +79,7 @@ fn interrupted_close_conserves_every_carried_count() {
         w.block(&testkit::block(1, 0, 0, 0, 1), 0);
         w.close(None, 0);
         worker.windows = w.take().0;
-        worker.take(Message::Event(base("event", "last")));
+        worker.take(Message::Event(AppEvent::new("last", &[], &worker.counters)));
         if std::env::var("FIELD_CLOSE_KILL_AT").unwrap().starts_with("refusal") {
             worker.send(false);
             worker.apply(super::Answer {
@@ -232,9 +232,11 @@ fn run(seed: u64) -> Result<String, String> {
             made.frames = made.frames.saturating_add(frames);
             if !clean && rng.below(2) == 0 {
                 event = event.saturating_add(1);
-                let mut log = base("event", "conserve");
-                log.insert("app.id".to_owned(), Value::from(event));
-                worker.take(Message::Event(log));
+                worker.take(Message::Event(AppEvent::new(
+                    "conserve",
+                    &[("id", &event.to_string())],
+                    &counters,
+                )));
                 made.logs = made.logs.saturating_add(1);
             }
             windows.close(None, 0);

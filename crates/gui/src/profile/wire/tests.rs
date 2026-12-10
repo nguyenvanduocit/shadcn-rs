@@ -117,7 +117,7 @@ fn field_detect_seeded_steady_redraw_checks_real_layout() {
 
 #[test]
 fn field_detect_seeded_remount_counts_same_frame_only() {
-    let show = Signal::new(true);
+    let show = Signal::labeled("details.key", true);
     let mut s = scenario(|| text("window"));
     let root = s.read(|| {
         crate::component::Root::new(move || {
@@ -150,6 +150,10 @@ fn field_detect_seeded_remount_counts_same_frame_only() {
             r.record.entries
         );
         assert_eq!(r.record.record.detectors & 4 != 0, same);
+        assert_eq!(sum(&of(&r.record, Op::Remount)) > 0, same);
+        for entry in of(&r.record, Op::Remount) {
+            assert_eq!(label(entry.key.why), Some("details.key"), "{entry:?}");
+        }
     }
 }
 
@@ -191,13 +195,248 @@ fn field_detect_remount_overflow_preserves_main_record() {
             unmounted(Site::ROOT, place);
         }
         for place in 0..40 {
-            mounted(Site::ROOT, place);
+            mounted(Site::ROOT, place, Cause::UNKNOWN);
         }
     });
     let r = s.frame("bounded remounts").unwrap();
     assert_eq!(r.record.record.count(Count::Remounts), 32);
     assert_eq!(r.record.record.count(Count::Unmounts), 40);
     assert_eq!(r.record.folded, 0);
+}
+
+#[test]
+fn field_accept_ui_default_wheel_writes_scroll() {
+    let h = crate::ScrollHandle::new();
+    let mut s = scenario(move || {
+        div()
+            .height(80.)
+            .width(140.)
+            .overflow_y(crate::style::Overflow::Scroll)
+            .track_scroll(&h)
+            .on_wheel(|_| false)
+            .child(
+                div()
+                    .height(800.)
+                    .child(crate::text_bound(move || h.offset().1.to_string())),
+            )
+    });
+    s.hover(20., 20.);
+    s.settle().unwrap();
+    assert!(s.wheel(18.));
+    let r = s.frame("default wheel").unwrap();
+    assert!(h.offset().1 > 0.);
+    assert_ne!(r.record.cause_bits() & CauseKind::Scroll.bit(), 0);
+    assert_eq!(r.record.cause_bits() & CauseKind::Signal.bit(), 0);
+}
+
+#[test]
+fn field_accept_programmatic_scroll_preserves_app_writes_and_noop() {
+    let h = crate::ScrollHandle::new();
+    let app = Signal::labeled("app writes", 0);
+    let mut s = scenario(move || {
+        div()
+            .height(80.)
+            .width(140.)
+            .overflow_y(crate::style::Overflow::Scroll)
+            .track_scroll(&h)
+            .child(
+                div()
+                    .height(800.)
+                    .child(crate::text_bound(move || app.get().to_string())),
+            )
+    });
+    s.settle().unwrap();
+    s.act("app and handle", || {
+        app.set(1);
+        h.scroll_to((0., 64.));
+        app.set(2);
+    });
+    let r = s.frame("mixed").unwrap();
+    assert_eq!(r.record.cause_bits(), CauseKind::Scroll.bit() | CauseKind::Signal.bit());
+    assert!(
+        of(&r.record, Op::Binding)
+            .iter()
+            .any(|e| label(e.key.why) == Some("app writes"))
+    );
+    s.act("same offset", || h.scroll_to((0., 64.)));
+    let r = s.frame("unchanged").unwrap();
+    assert_eq!((r.record.writes(), r.record.cause_bits()), (0, 0));
+}
+
+fn at_scroll_end() -> (crate::Scenario, crate::ScrollHandle, Signal<u16>) {
+    let h = crate::ScrollHandle::new();
+    let rows = Signal::labeled("row count", 50_u16);
+    let mut s = scenario(move || {
+        div()
+            .height(80.)
+            .width(140.)
+            .overflow_y(crate::Overflow::Scroll)
+            .track_scroll(&h)
+            .child(div().height(move || 20. * f32::from(rows.get())))
+    });
+    s.act("to end", || h.scroll_to((0., f32::MAX)));
+    s.settle().unwrap();
+    assert!(h.offset().1 > 0.);
+    assert_eq!(h.offset().1, h.layout().unwrap().max.1);
+    (s, h, rows)
+}
+
+#[test]
+fn field_accept_append_and_scroll_to_max_uses_the_new_range() {
+    let (mut s, h, rows) = at_scroll_end();
+    let before = h.offset().1;
+    let generation = h.generation();
+    s.act("append and scroll", || {
+        rows.set(60);
+        h.scroll_to((0., f32::MAX));
+        assert_eq!(FIELD.with(|f| f.acc.borrow().cause_bits) & CauseKind::Scroll.bit(), 0);
+    });
+    let r = s.frame("new bottom").unwrap();
+    assert_eq!(h.offset().1, before + 200.);
+    assert_eq!(h.generation(), generation.wrapping_add(1));
+    assert_eq!(h.offset().1, h.layout().unwrap().max.1);
+    assert_eq!(r.record.cause_bits(), CauseKind::Signal.bit() | CauseKind::Scroll.bit());
+}
+
+#[test]
+fn field_accept_scroll_to_max_at_the_bottom_leaves_the_frame_silent() {
+    let (mut s, h, rows) = at_scroll_end();
+    let before = h.offset().1;
+    let generation = h.generation();
+    s.act("already at the end", || h.scroll_to((0., f32::MAX)));
+    let r = s.frame("unchanged range").unwrap().record;
+    assert_eq!((r.cause_bits(), r.record.detectors), (0, 0));
+    assert_eq!(h.generation(), generation);
+    for count in [
+        Count::LayoutRan,
+        Count::Placements,
+        Count::ChunksRecorded,
+        Count::ChunksMoved,
+    ] {
+        assert_eq!(r.record.count(count), 0, "{count:?}");
+    }
+    s.act("later append", || rows.set(60));
+    s.frame("no pending jump").unwrap();
+    assert_eq!(h.offset().1, before);
+}
+
+#[test]
+fn field_accept_scroll_dismissal_inherits_the_scroller() {
+    let seen = Rc::new(Cell::new(Cause::UNKNOWN));
+    let observed = Rc::clone(&seen);
+    let h = crate::ScrollHandle::new();
+    let mut s = scenario(move || {
+        let layer = crate::Layer::new()
+            .dismiss(crate::DismissPolicy::NONE.scroll(true))
+            .on_dismiss(move |_| {
+                observed.set(now().1);
+                crate::Dismiss::Close
+            });
+        div()
+            .width(200.)
+            .height(100.)
+            .overflow_y(crate::Overflow::Scroll)
+            .track_scroll(&h)
+            .child(div().size(10.).child(crate::deferred(
+                crate::Positioning::At { x: 5., y: 5. },
+                div().size(5.).layer(layer),
+            )))
+            .child(div().height(1000.))
+    });
+    s.hover(150., 80.);
+    s.settle().unwrap();
+    assert!(s.wheel(40.));
+    s.frame("scrolled owner").unwrap();
+    assert_eq!(seen.get().kind(), CauseKind::Scroll);
+}
+
+#[test]
+fn field_accept_plain_virtual_list_wheels_only_charge_scroll() {
+    let list = crate::ListState::new(24.);
+    let mut s =
+        scenario(move || crate::virtual_each(&list, || 10_000, |i| i, |_| div().height(24.).child("row")).height(128.));
+    s.hover(20., 50.);
+    s.settle().unwrap();
+    let mut edits = Rng(894);
+    for _ in 0..32 {
+        let dy = [12., 24., 48., 72.][edits.below(4)];
+        assert!(s.wheel(dy));
+        let r = s.frame("wheel").unwrap().record;
+        assert_eq!(r.cause_bits(), CauseKind::Scroll.bit());
+        assert_eq!(r.record.detectors, 0);
+    }
+}
+
+#[test]
+fn field_accept_virtual_list_jumps_charge_the_new_window_to_scroll() {
+    let list = crate::ListState::new(24.);
+    let mut s = scenario(move || crate::virtual_each(&list, || 10_000, |i| i, |_| div().height(24.)).height(128.));
+    s.settle().unwrap();
+    for row in [1, 6000, 9000, 2] {
+        s.act("jump", || list.scroll_to_row(row));
+        let r = s.frame("new window").unwrap().record;
+        assert_eq!(list.anchor().row, row);
+        assert_eq!(r.cause_bits(), CauseKind::Scroll.bit(), "row {row}");
+    }
+}
+
+#[test]
+fn field_accept_default_wheel_without_a_handle_records_scroll() {
+    let mut s = scenario(|| {
+        div()
+            .height(80.)
+            .width(140.)
+            .overflow_y(crate::Overflow::Scroll)
+            .on_wheel(|_| false)
+            .child(div().height(800.))
+    });
+    s.hover(20., 20.);
+    s.settle().unwrap();
+    assert!(s.wheel(18.));
+    assert_ne!(
+        s.frame("untracked wheel").unwrap().record.cause_bits() & CauseKind::Scroll.bit(),
+        0
+    );
+}
+
+#[test]
+fn field_accept_class26_unwinding_child_counts_on_entry() {
+    let mut s = scenario(|| text("parent"));
+    let root = s.read(|| {
+        crate::component::Root::new(|| {
+            once::component(|| -> Element { panic!("unwinding setup") }).named("UnwindingChild")
+        })
+    });
+    let before = crate::component::stats().setups;
+    assert!(catch_unwind(AssertUnwindSafe(|| root.resolve())).is_err());
+    let names = crate::component::take_setups();
+    assert_eq!(names.last(), Some(&"UnwindingChild"));
+    assert_eq!(sum(&of(&end(), Op::Setup)), u64::try_from(names.len()).unwrap());
+    assert_eq!(
+        crate::component::stats().setups - before,
+        u64::try_from(names.len()).unwrap()
+    );
+}
+
+#[test]
+fn field_detect_app_wheel_handler_preserves_its_signal_cause() {
+    let wide = Signal::labeled("wheel zoom", false);
+    let mut s = scenario(move || {
+        div()
+            .height(40.0)
+            .width(move || if wide.get() { 100.0 } else { 80.0 })
+            .on_wheel(move |_| {
+                wide.set(true);
+                true
+            })
+    });
+    s.hover(20.0, 20.0);
+    s.frame("hover").unwrap();
+    s.wheel(18.0);
+    let report = s.frame("app zoom").unwrap();
+    let entries = of(&report.record, Op::Binding);
+    assert!(entries.iter().any(|e| label(e.key.why) == Some("wheel zoom")));
+    assert_eq!(report.record.record.detectors & 2, 0);
 }
 
 #[test]
@@ -1715,6 +1954,10 @@ fn class26_the_record_counts_what_the_report_counts() {
         let report = s.frame(step).expect("a frame");
         let r = &report.record.record;
         let setups = crate::component::stats().setups.saturating_sub(before.setups);
+        assert_eq!(
+            u64::from(r.count(Count::Setups)),
+            u64::try_from(report.setups.len()).unwrap()
+        );
         let mounts = crate::component::structure_stats().mounts.saturating_sub(rows.mounts);
         let unmounts = crate::component::stats().unmounts.saturating_sub(before.unmounts);
         assert_eq!(

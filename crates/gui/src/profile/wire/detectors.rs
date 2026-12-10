@@ -66,7 +66,7 @@ pub(crate) fn row_epoch() -> u32 {
     on!(|f| f.detectors.try_borrow().map_or(0, |d| d.finished)).unwrap_or(0)
 }
 
-pub(crate) fn mounted(site: Site, namespace: u64) {
+pub(crate) fn mounted(site: Site, namespace: u64, cause: Cause) {
     on!(|f| {
         if let Ok(mut d) = f.detectors.try_borrow_mut() {
             let len = d.len;
@@ -76,6 +76,8 @@ pub(crate) fn mounted(site: Site, namespace: u64) {
                 keys.swap(at, len.saturating_sub(1));
                 d.len = len.saturating_sub(1);
                 d.remounts = d.remounts.saturating_add(1);
+                f.profiler
+                    .count(Key::new(site, cause, Phase::Build, Op::Remount), 0, 1, 0);
             }
         }
     });

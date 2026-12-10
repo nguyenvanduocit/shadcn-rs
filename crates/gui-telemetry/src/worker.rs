@@ -224,10 +224,67 @@ pub(crate) fn with_carry(window: &str, carry: &str) -> Option<String> {
     (line.len() < crate::volume::HARD_STOP).then_some(line)
 }
 
+/// Copy borrowed attributes into one allocation on the calling thread. The
+/// worker builds the JSON map, preserving event time across queue delays.
+pub(crate) struct AppEvent {
+    name: &'static str,
+    date: u64,
+    attributes: Vec<u8>,
+    // A queued event can still be discarded if the receiver ends after Stop.
+    pending: Option<Arc<Counters>>,
+}
+
+impl AppEvent {
+    pub(crate) fn new(name: &'static str, attributes: &[(&str, &str)], counters: &Arc<Counters>) -> Self {
+        let capacity = attributes.iter().fold(0usize, |n, (k, v)| {
+            n.saturating_add(k.len()).saturating_add(v.len()).saturating_add(20)
+        });
+        let mut bytes = Vec::with_capacity(capacity);
+        for (k, v) in attributes {
+            for field in [k, v] {
+                encode::put_varint(&mut bytes, u64::try_from(field.len()).unwrap_or(u64::MAX));
+                bytes.extend_from_slice(field.as_bytes());
+            }
+        }
+        Self {
+            name,
+            date: epoch_millis(),
+            attributes: bytes,
+            pending: Some(Arc::clone(counters)),
+        }
+    }
+
+    fn log(mut self) -> Option<Map<String, Value>> {
+        let mut log = base("event", self.name);
+        log.insert("date".to_owned(), self.date.into());
+        let mut at = 0usize;
+        while at < self.attributes.len() {
+            let mut field = || {
+                let len = usize::try_from(encode::get_varint(&self.attributes, &mut at)?).ok()?;
+                let end = at.checked_add(len)?;
+                let text = std::str::from_utf8(self.attributes.get(at..end)?).ok()?;
+                at = end;
+                Some(text)
+            };
+            log.insert(format!("app.{}", field()?), field()?.into());
+        }
+        self.pending.take();
+        Some(log)
+    }
+}
+
+impl Drop for AppEvent {
+    fn drop(&mut self) {
+        if let Some(counters) = &self.pending {
+            counters.message_dropped();
+        }
+    }
+}
+
 pub(crate) enum Message {
     /// Where the field recorder writes.
     Directory(PathBuf),
-    Event(Map<String, Value>),
+    Event(AppEvent),
     /// What the user did, and when.
     Input(u64, bool, gui::observe::InputSeen),
     /// The window's record pool: the worker waits on it from now on.
@@ -595,9 +652,11 @@ impl Worker {
                 self.collect_incidents();
                 true
             }
-            Message::Event(log) => {
-                self.events.push(log);
-                self.arm();
+            Message::Event(event) => {
+                if let Some(log) = event.log() {
+                    self.events.push(log);
+                    self.arm();
+                }
                 false
             }
             Message::Input(at, profiled, seen) => {

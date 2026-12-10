@@ -136,14 +136,20 @@ impl Shared {
             // The UI side only tries the lock: whoever holds it reads `woken`
             // after it lets go, so it misses no wake (the rule above). A
             // poisoned lock still holds the waiter: unpark it.
-            let waiter = match self.waiter.try_lock() {
-                Ok(waiter) => Some(waiter),
-                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) => None,
-            };
-            if let Some(t) = waiter.as_ref().and_then(|w| w.as_ref()) {
-                t.unpark();
-            }
+            self.unpark_waiter();
+        }
+    }
+
+    /// A competing producer releases the lock before it unparks. A registering
+    /// consumer releases it before checking the latch. Either covers a failed try.
+    fn unpark_waiter(&self) {
+        let waiter = match self.waiter.try_lock() {
+            Ok(waiter) => waiter.clone(),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().clone(),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
+        if let Some(t) = waiter {
+            t.unpark();
         }
     }
 }
@@ -585,7 +591,7 @@ impl FeedWaker {
     /// Wake the consumer: its [`Feed::wait`] returns `true`, now or at its
     /// next call. Not a UI wake: [`Feed::wakes`] does not count it. After
     /// the feed is dropped it does nothing, except that a wake racing the
-    /// drop (past both checks of `feed_gone` before the drop marks it) may
+    /// drop (past the check of `feed_gone` before the drop marks it) may
     /// unpark the thread that last waited once more: a spurious unpark,
     /// which [`std::thread::park`]'s contract allows every parked thread.
     pub fn wake(&self) {
@@ -593,27 +599,14 @@ impl FeedWaker {
         if shared.feed_gone.load(Ordering::Acquire) {
             return;
         }
-        // Set before the waiter is read: a consumer registering now reads
-        // the latch after it registers. The latch is only ever set here, so
-        // a UI wake that races it is kept (one wait returns for both).
-        shared.woken.store(true, Ordering::Release);
+        // Claim the latch with the same ordering as a UI wake. The first
+        // producer unparks; a registering consumer checks it before parking.
+        if shared.woken.swap(true, Ordering::AcqRel) {
+            return;
+        }
         #[cfg(test)]
         shared.pause_at(Pause::Stored);
-        // A blocking lock: this never runs on the UI thread (D311). The
-        // waiter is cloned and the lock let go before the unpark: a UI wake
-        // that met the lock is then seen by the park this unpark ends (the
-        // rule on `Shared`).
-        let waiter = {
-            let slot = shared.waiter.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if shared.feed_gone.load(Ordering::Acquire) {
-                None
-            } else {
-                slot.clone()
-            }
-        };
-        if let Some(t) = waiter {
-            t.unpark();
-        }
+        shared.unpark_waiter();
         #[cfg(test)]
         shared.pause_at(Pause::Unparked);
     }
@@ -836,6 +829,34 @@ mod tests {
     /// per round, timeouts around the moment of the wake.
     #[test]
     fn a_ui_wake_racing_wait_timeout_is_never_lost() {
+        race_wait(false);
+    }
+
+    #[test]
+    fn field_accept_event_wakes_coalesce_until_taken() {
+        let (_sink, feed) = pool();
+        let (tx, rx) = mpsc::channel();
+        feed.shared.pause.lock().expect("hook").0 = Some(Box::new(move |step| {
+            if step == Pause::Unparked {
+                tx.send(()).expect("observer");
+            }
+        }));
+        let waker = feed.waker();
+        waker.wake();
+        waker.wake();
+        assert_eq!(rx.try_iter().count(), 1);
+        assert!(feed.wait());
+        waker.wake();
+        assert_eq!(rx.try_iter().count(), 1);
+        assert!(feed.wait());
+    }
+
+    #[test]
+    fn an_event_wake_racing_park_is_never_lost() {
+        race_wait(true);
+    }
+
+    fn race_wait(event: bool) {
         const ROUNDS: u32 = 2000;
         let (_sink, feed) = pool();
         let shared = Arc::clone(&feed.shared);
@@ -863,7 +884,11 @@ mod tests {
             while since.elapsed() < delay {
                 std::hint::spin_loop();
             }
-            shared.wake();
+            if event {
+                rescue.wake();
+            } else {
+                shared.wake();
+            }
             if rx.recv_timeout(PATIENCE) != Ok(true) {
                 lost = Some(round);
                 break;
@@ -876,7 +901,10 @@ mod tests {
             consumer.join().ok();
         }
         assert_eq!(lost, None, "a UI wake racing wait_timeout was lost");
-        assert_eq!(shared.wakes.load(Ordering::Relaxed), u64::from(ROUNDS));
+        assert_eq!(
+            shared.wakes.load(Ordering::Relaxed),
+            if event { 0 } else { u64::from(ROUNDS) }
+        );
     }
 
     /// D313: a timeout is not a wake: `Feed::wakes` stays the UI side's count.

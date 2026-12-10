@@ -1830,7 +1830,7 @@ fn row_instance(
         }
     });
     with_tree(|t| t.current.push(id));
-    let op = crate::profile::wire::run(site, cause, crate::profile::Phase::Build, crate::profile::Op::Setup);
+    let op = super::begin_setup(name, site, cause);
     (id, own, op)
 }
 
@@ -2100,6 +2100,11 @@ fn commit_control(id: Id, published: &mut crate::profile::Cause) -> Vec<Id> {
     // pending past its end (K4d r1, A; ADR-0036).
     scope.begin_structure();
     let cold = crate::engine::is_cold();
+    // A public Root::resolve can reconcile during input, outside the pipeline's
+    // Render phase. Its tracked read consumes the mark without opening a Body
+    // span, so take that tracker’s cause before reading the source.
+    let direct =
+        (!held && crate::reactive::field_phase() != crate::reactive::Phase::Render).then(|| node.field_cause());
     if !held {
         let read = crate::engine::attempt(|| crate::reactive::rendering(name, || node.track(|| state.read())));
         match read {
@@ -2129,6 +2134,8 @@ fn commit_control(id: Id, published: &mut crate::profile::Cause) -> Vec<Id> {
     // §3.2), at its site: a row a scroll's range mounts is the scroll's.
     let caused = if held {
         crate::profile::Cause::UNKNOWN
+    } else if let Some(mark) = direct {
+        mark
     } else {
         crate::profile::wire::last_body()
     };

@@ -248,6 +248,8 @@ const MACOS_CALLS: &[(&str, (u32, u32))] = &[
     ("inLiveResize", (10, 6)),
     ("windowNumber", (10, 0)),
     ("makeKeyAndOrderFront", (10, 0)),
+    ("CGEvent", (10, 5)),
+    ("eventWithCGEvent", (10, 5)),
     (
         "mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure",
         (10, 0),

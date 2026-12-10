@@ -509,7 +509,7 @@ pub fn run(debug: gui::DebugTools, setup: impl FnOnce() + Send + 'static) -> ! {
     shadcn::run(
         gui::field::app!(),
         "shadcn-rs docs",
-        move || {
+        move |_events| {
             setup();
             gui::provide(Host::Docs);
             let docs = Docs::new(Route::Introduction);

@@ -806,10 +806,6 @@ impl LayoutTree {
                     Some(h) => h.wanted(),
                     None => state.scroll.get(&id()).copied().unwrap_or_default(),
                 };
-                let generation = match &ex.behaviour.scroll {
-                    Some(h) => h.generation(),
-                    None => state.scroll_generation.get(&id()).copied().unwrap_or_default(),
-                };
                 use crate::compositor::{motion, scroll_within_built};
                 let mut start = (0, 0);
                 let mut end = motion::units2(max);
@@ -828,6 +824,10 @@ impl LayoutTree {
                         (first, last)
                     });
                 let pos = motion::Range { start, end }.clamp(want);
+                let generation = match &ex.behaviour.scroll {
+                    Some(h) => h.generation_at(pos),
+                    None => state.scroll_generation.get(&id()).copied().unwrap_or_default(),
+                };
                 Scroll {
                     interest: Bounds::default(),
                     offset: motion::px2(scroll_within_built(pos, built_y)),
@@ -864,6 +864,7 @@ impl LayoutTree {
                     end: s.end,
                 };
                 if !self.detached {
+                    let _publication = crate::profile::wire::enter(ex.site, self.placing);
                     crate::reactive::untracked(|| h.laid_out(laid));
                 }
             }

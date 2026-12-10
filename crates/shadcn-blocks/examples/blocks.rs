@@ -16,7 +16,7 @@ fn main() {
     shadcn::run(
         gui::field::app!(),
         "Shadcn blocks",
-        move || {
+        move |_events| {
             move || {
                 gui::component::once::component(move || {
                     shadcn::install(shadcn::Theme::default(), shadcn::VEGA);

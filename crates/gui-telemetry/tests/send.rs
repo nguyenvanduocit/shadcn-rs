@@ -156,12 +156,36 @@ fn nothing_reaches_the_intake_when_the_app_switches_it_off() {
     assert_eq!(telemetry.state(), State::Off);
     let options = telemetry.attach(gui::RunOptions::default());
     assert!(options.profile.is_none() && options.on_input.is_none() && options.field.is_none());
-    telemetry.event("opened", &[("page", "home")]);
+    telemetry.events().event("opened", &[("page", "home")]);
     use_a_window(options);
     drop(telemetry);
     std::thread::sleep(Duration::from_millis(200));
     let all = got.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(all.is_empty(), "sent while off: {all}");
+}
+
+#[test]
+fn events_are_empty_when_disabled_by_environment() {
+    const NAME: &str = "events_are_empty_when_disabled_by_environment";
+    if std::env::var_os("FIELD_ACCEPT_OFF_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME])
+            .env("FIELD_ACCEPT_OFF_CHILD", "1")
+            .env("GUI_TELEMETRY", "off")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let (url, got) = intake();
+    let telemetry = Telemetry::start(config(&url, "environment-off"));
+    assert_eq!(telemetry.state(), State::OffByEnvironment);
+    let events = telemetry.events();
+    drop(telemetry);
+    for _ in 0..1025 {
+        events.event("disabled", &[("key", "value")]);
+    }
+    assert!(got.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
 }
 
 #[test]
@@ -295,7 +319,7 @@ fn a_window_sends_its_session_frames_events_and_an_earlier_crash() {
         Duration::from_millis(16),
     )
     .unwrap();
-    telemetry.event("opened", &[("page", "home")]);
+    telemetry.events().event("opened", &[("page", "home")]);
     let wanted = [
         "dd-api-key=pubtest",
         "\"message\":\"session start\"",
@@ -571,7 +595,7 @@ fn every_observed_page_visit_gets_a_view_or_a_drop_count() {
         });
         scene.settle().unwrap();
         if index % 16 == 0 {
-            telemetry.event("worker-wake", &[]);
+            telemetry.events().event("worker-wake", &[]);
         }
     }
     drop(scene);

@@ -1199,6 +1199,55 @@ impl ResizeWindow {
         post_app_event(self.app, &event);
         true
     }
+
+    /// Post one precise scroll event to this test window's AppKit queue.
+    pub fn wheel(&self, phase: crate::ScrollPhase, momentum: crate::ScrollPhase, x: f64, y: f64, dy: i32) -> bool {
+        use objc2_core_graphics::{CGEvent, CGEventField, CGEventType, CGMomentumScrollPhase, CGScrollPhase};
+        use objc2_foundation::NSPoint;
+
+        use crate::ScrollPhase as P;
+        let (finger, inertia) = match (phase, momentum) {
+            (P::Began, P::None) => (CGScrollPhase::Began.0, 0),
+            (P::Changed, P::None) => (CGScrollPhase::Changed.0, 0),
+            (P::Ended, P::None) => (CGScrollPhase::Ended.0, 0),
+            (P::None, P::Began) => (0, CGMomentumScrollPhase::Begin.0),
+            (P::None, P::Changed) => (0, CGMomentumScrollPhase::Continue.0),
+            (P::None, P::Ended) => (0, CGMomentumScrollPhase::End.0),
+            _ => return false,
+        };
+        // A new CG wheel alone has windowNumber zero. Start from AppKit's
+        // window-addressed mouse event, copy it and set the Quartz wheel fields.
+        let [left, top, _, height] = self.frame();
+        let local = NSPoint::new(x - left, top + height - y);
+        let Some(mouse) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved, local, NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(),
+            self.number, None, 0, 0, 0.0,
+        ) else { return false };
+        let Some(cg) = mouse.CGEvent().and_then(|e| CGEvent::new_copy(Some(&e))) else {
+            return false;
+        };
+        CGEvent::set_type(Some(&cg), CGEventType::ScrollWheel);
+        CGEvent::set_location(Some(&cg), objc2_core_foundation::CGPoint::new(x, y));
+        CGEvent::set_integer_value_field(Some(&cg), CGEventField::ScrollWheelEventIsContinuous, 1);
+        CGEvent::set_integer_value_field(Some(&cg), CGEventField::ScrollWheelEventScrollPhase, i64::from(finger));
+        CGEvent::set_integer_value_field(
+            Some(&cg),
+            CGEventField::ScrollWheelEventMomentumPhase,
+            i64::from(inertia),
+        );
+        CGEvent::set_integer_value_field(Some(&cg), CGEventField::ScrollWheelEventPointDeltaAxis1, i64::from(dy));
+        let Some(event) = NSEvent::eventWithCGEvent(&cg) else {
+            return false;
+        };
+        if event.windowNumber() != self.number
+            || scroll_phase(event.phase()) != phase
+            || scroll_phase(event.momentumPhase()) != momentum
+        {
+            return false;
+        }
+        post_app_event(self.app, &event);
+        true
+    }
 }
 
 #[cfg(feature = "testing")]

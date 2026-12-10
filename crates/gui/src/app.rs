@@ -1994,7 +1994,7 @@ fn take_built(frame: &Frame) -> bool {
     let mut moved = false;
     for (handle, built) in frame.handles.iter().filter_map(|&slot| {
         let b = frame.behaviour(frame.at_address(slot)?)?;
-        Some((b.scroll.as_ref()?, b.scroll_built.as_ref()?))
+        Some((b.scroll.as_ref()?, b.scroll_built.as_ref()))
     }) {
         moved |= handle.take_built(built);
     }

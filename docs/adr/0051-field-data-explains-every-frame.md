@@ -245,6 +245,10 @@ As built (D318): the second pass is not on the UI thread.
   wire record does not change. Bit 16 counts a member only by exact seq, never by range arithmetic. An input
   dropped by truncation is not judged. A gesture that ends with no present to carry it is drained from
   `Feed::gestures` and judged by `Joiner::gesture`. It is never sent as a synthetic present.
+- D325 (issue 892, class 40). The draw owns the render-side counts: encoded, uploaded, atlas, damage and layers.
+  They travel as `Shows::drawn`, and the join writes them into the frame only when `present.commit ==
+  frame.commit`. Frame end leaves them 0. Steady-redraw reads only UI work, and waste's upload clause runs in the
+  join pass.
 
 ## 4. Records
 
