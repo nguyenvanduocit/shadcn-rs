@@ -252,8 +252,77 @@ pub struct Answer<T = LayoutOutput> {
     pub free_height: bool,
 }
 
-/// A size probe's answer: the size alone, as Taffy rebuilds a hit.
-type Probe = Answer<Size<f32>>;
+/// What a size question's answer is: its size, and the margins a block
+/// hands its parent with it (the sets that collapse at its top and bottom,
+/// and whether they collapse through it). Taffy's cache keeps the size
+/// alone, so it rebuilds a hit with `from_outer_size` and cannot keep an
+/// answer that carries margins (its cache.rs:320-330); such an answer then
+/// ran again at each ask, and a batched one at the parent's turn too
+/// (issue 95). Kept whole, every size answer is kept, as a final layout's
+/// already is. Scrollable overflow and baselines are not part of it, as in
+/// Taffy: no parent reads them from a size question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SizeAnswer {
+    /// The border-box size.
+    size: Size<f32>,
+    /// The margins that collapse at its top.
+    top_margin: CollapsibleMarginSet,
+    /// The margins that collapse at its bottom.
+    bottom_margin: CollapsibleMarginSet,
+    /// Whether its margins collapse through it.
+    margins_can_collapse_through: bool,
+}
+
+impl SizeAnswer {
+    /// The size answer `output` gives.
+    pub(crate) fn of(output: &LayoutOutput) -> Self {
+        Self {
+            size: output.size,
+            top_margin: output.top_margin,
+            bottom_margin: output.bottom_margin,
+            margins_can_collapse_through: output.margins_can_collapse_through,
+        }
+    }
+
+    /// Whether no margins collapse at its top or bottom.
+    fn margin_free(&self) -> bool {
+        self.top_margin == CollapsibleMarginSet::ZERO && self.bottom_margin == CollapsibleMarginSet::ZERO
+    }
+
+    /// The output a hit hands its parent.
+    fn output(self) -> LayoutOutput {
+        let mut out = LayoutOutput::from_outer_size(self.size);
+        out.top_margin = self.top_margin;
+        out.bottom_margin = self.bottom_margin;
+        out.margins_can_collapse_through = self.margins_can_collapse_through;
+        out
+    }
+}
+
+/// A size probe's answer ([`SizeAnswer`]).
+type Probe = Answer<SizeAnswer>;
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static DROP_MARGINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Drop a size answer that carries margins instead of keeping it, as
+/// Taffy's cache does, on this thread (a deliberately broken variant, issue
+/// 95, for the referees that must catch it); the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_drop_margin_answers(on: bool) -> bool {
+    DROP_MARGINS.replace(on)
+}
+
+/// Whether [`set_drop_margin_answers`] is on, on this thread.
+#[inline]
+fn drop_margin_answers() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    return DROP_MARGINS.get();
+    #[cfg(not(any(test, feature = "testing")))]
+    false
+}
 
 /// A node's cached results.
 #[derive(Clone, Debug, Default)]
@@ -330,7 +399,11 @@ const PROBES: usize = ROOT_WIDTHS + 1;
 /// distinct input, the layouts, and the min-content questions apart.
 /// Counted in debug builds only (release keeps zeros, holds no questions
 /// and does nothing). Measures are keyed by the input as the node's
-/// algorithm reads it (`Node::asked`: a typed node's own limits).
+/// algorithm reads it (`Node::asked`: a typed node's own limits), with the
+/// kind of height asked, so schedules that asked different questions are
+/// told apart (ADR-0039 rule 3). The budget and the repeat rule count one
+/// question per height: a known and an at-most height of one value are
+/// one, probes alike (issue 96).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Passes {
     #[cfg(debug_assertions)]
@@ -404,6 +477,21 @@ fn height_of(k: (Kind, u32)) -> (Kind, u32) {
         (Kind::Definite, v) => (Kind::Known, v),
         other => other,
     }
+}
+
+/// A kept question as the budget and the repeat rule count it: its height
+/// as [`height_of`] has it, so they read one question per height, as
+/// [`Passes::finite_heights`] does (issue 96: an `AtMost(10)` and an
+/// `Exact(10)` counted apart were two measures at one height). The kept
+/// key itself holds the kind asked, so two schedules that asked one
+/// height in two kinds are told apart (ADR-0039 rule 3).
+#[cfg(debug_assertions)]
+#[cfg(any(test, feature = "testing"))]
+fn counted(key: Key) -> Key {
+    let mut key = key;
+    let (kind, _) = height_of((key.kind[1], key.space[1]));
+    key.kind[1] = kind;
+    key
 }
 
 impl Passes {
@@ -546,25 +634,50 @@ impl Passes {
             })
     }
 
-    /// Distinct measures that ran.
+    /// Its kept questions by [`counted`] key, each with its runs: the
+    /// questions at one height in two kinds are one.
+    #[cfg(debug_assertions)]
+    fn counted_runs(&self) -> Vec<(Key, usize)> {
+        let mut out: Vec<(Key, usize)> = Vec::new();
+        for (k, n) in self.keys.iter().zip(self.runs) {
+            let Some(k) = k.map(counted) else { continue };
+            match out.iter_mut().find(|(c, _)| *c == k) {
+                Some((_, runs)) => *runs = runs.saturating_add(usize::from(n)),
+                None => out.push((k, usize::from(n))),
+            }
+        }
+        out
+    }
+
+    /// Whether one height was probed twice, in one kind or in two.
+    #[cfg(debug_assertions)]
+    fn probed_twice(&self) -> bool {
+        let mut seen: Vec<((Kind, u32), u8)> = Vec::new();
+        for (h, n) in self.probe_heights.iter().zip(self.probe_runs) {
+            let Some(h) = h.map(height_of) else { continue };
+            match seen.iter_mut().find(|(s, _)| *s == h) {
+                Some((_, runs)) => *runs = runs.saturating_add(n),
+                None => seen.push((h, n)),
+            }
+        }
+        seen.iter().any(|&(_, n)| n > 1)
+    }
+
+    /// Distinct measures that ran, one per height (issue 96).
     #[must_use]
     pub fn measures(&self) -> usize {
         #[cfg(debug_assertions)]
-        return self
-            .keys
-            .iter()
-            .flatten()
-            .count()
-            .saturating_add(usize::from(self.more));
+        return self.counted_runs().len().saturating_add(usize::from(self.more));
         #[cfg(not(debug_assertions))]
         0
     }
 
-    /// Whether a measure ran twice at the same input (its answer was not kept).
+    /// Whether one height was asked twice: a measure ran twice at the same
+    /// input, or at one height in two kinds (its answer was not kept).
     #[must_use]
     pub fn repeated(&self) -> bool {
         #[cfg(debug_assertions)]
-        return self.runs.iter().any(|&n| n > 1);
+        return self.counted_runs().iter().any(|&(_, n)| n > 1);
         #[cfg(not(debug_assertions))]
         false
     }
@@ -734,7 +847,7 @@ impl Passes {
             if self.probes_more > 0 {
                 return Some("more probe heights than its counters keep".to_owned());
             }
-            if self.probe_runs.iter().any(|&n| n > 1) {
+            if self.probed_twice() {
                 return Some("one height probed twice".to_owned());
             }
             let heights = self.finite_heights(true);
@@ -883,7 +996,7 @@ impl NodeCache {
             .iter()
             .map(|(_, a)| Answer {
                 input: a.input,
-                output: LayoutOutput::from_outer_size(a.output),
+                output: a.output.output(),
                 in_flow: a.in_flow,
                 free_height: a.free_height,
             })
@@ -914,7 +1027,7 @@ impl NodeCache {
                     .iter()
                     .chain(&self.previous_sizes)
                     .find(|(k, a)| mode_of(&a.input) == mode_of(input) && k.answers(&key, reads, a.free_height))
-                    .is_some_and(|(_, a)| a.output == output.size)
+                    .is_some_and(|(_, a)| a.output == SizeAnswer::of(output))
             }
             RunMode::PerformHiddenLayout => false,
         }
@@ -956,15 +1069,20 @@ impl NodeCache {
     #[inline(never)]
     fn width_at_known_height(&self, want: &Key, reads: Reads) -> Option<(usize, Size<f32>)> {
         let height = known_height(want, reads)?;
+        // Only from an entry with no margins: the nodes this is asked of (a
+        // typed container, a leaf: `Node::heights_read`) answer none, and
+        // at a height above zero nothing collapses through them, which is
+        // the answer `LayoutOutput::from_outer_size` builds. One that did
+        // carry margins runs (review L2-COUNTS-B r1, B4).
         let at = self
             .sizes
             .iter()
-            .position(|(k, _)| k.same_width(want, reads) && (k.axis == 1 || k.axis == 3))?;
+            .position(|(k, a)| k.same_width(want, reads) && (k.axis == 1 || k.axis == 3) && a.output.margin_free())?;
         let (_, a) = self.sizes.get(at)?;
         Some((
             at,
             Size {
-                width: a.output.width,
+                width: a.output.size.width,
                 height,
             },
         ))
@@ -1019,10 +1137,7 @@ impl NodeCache {
                     .position(|(k, a)| k.answers(&want, reads, a.free_height))
                 {
                     self.mark(found);
-                    return self
-                        .sizes
-                        .get(found)
-                        .map(|(_, a)| LayoutOutput::from_outer_size(a.output));
+                    return self.sizes.get(found).map(|(_, a)| a.output.output());
                 }
                 // Only on a miss, before a run (D372): a hit pays nothing.
                 self.answer_at_known_height(input, &want, reads)
@@ -1069,18 +1184,19 @@ impl NodeCache {
                 ));
             }
             RunMode::ComputeSize => {
-                // A size alone cannot carry margin-collapsing results (Taffy rebuilds
-                // a hit with `from_outer_size`), so such results are not kept.
-                if output.margins_can_collapse_through
-                    || output.top_margin != CollapsibleMarginSet::ZERO
-                    || output.bottom_margin != CollapsibleMarginSet::ZERO
+                // Kept with its margins ([`SizeAnswer`], issue 95); the
+                // broken variant drops it as Taffy does.
+                if drop_margin_answers()
+                    && (output.margins_can_collapse_through
+                        || output.top_margin != CollapsibleMarginSet::ZERO
+                        || output.bottom_margin != CollapsibleMarginSet::ZERO)
                 {
                     self.lost = true;
                     return;
                 }
                 let answer = Probe {
                     input: *input,
-                    output: output.size,
+                    output: SizeAnswer::of(output),
                     in_flow,
                     free_height,
                 };

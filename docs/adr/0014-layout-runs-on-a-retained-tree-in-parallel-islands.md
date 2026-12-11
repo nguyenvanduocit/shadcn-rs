@@ -313,6 +313,15 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   Benchmark 5.2's cold layout is unchanged within the shared machine's noise (10 runs × 5, alternated: median
   47.9 ms before, 46.3 ms after, the same 365k calls, 170k misses and 80k measures): its rows are grids on the
   grid pass, and only its scroll container and column changed algorithm.
+- **A size answer is kept with its margins (L2-COUNTS-B, issue 95, 2026-12-11).** A size answer that carries
+  margins (a block's own vertical margins, the sets that collapse through its top or bottom, an empty block
+  collapsing through) was dropped, as Taffy's cache drops it (its `cache.rs:320-330`: a hit is rebuilt from the
+  size alone), so it ran again at every ask: a typed parent's second ask, and a parent's turn after a parallel
+  batch had run it (3.67 misses a node in parallel against 3.00 in sequence). A size entry now keeps the answer
+  whole (`cache::SizeAnswer`: the size, both margin sets and whether they collapse through), as a final layout's
+  entry already did and as Servo keeps `collapsible_margins_in_children` with its cached result; `verify` judges it
+  whole. An entry is 20 bytes larger; benchmark 5.2's one-thread cold layout x1.0045 in instructions. Peer note:
+  [research-2026-12-11-l2-counts-b](../research-2026-12-11-l2-counts-b.md).
 - **Cold layout does less (2026-11-22).** Measured by instructions as well as time, since the shared machine's
   load moves time far more than the work (`layout_bench` now prints the process's retired instructions and CPU
   time per cold layout, `gui::instructions`). What each change bought, one thread, benchmark 5.2:

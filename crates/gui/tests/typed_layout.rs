@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
     Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision, Schedule,
-    Slot, Typed, Worker, check_passes, check_passes_split, set_precision,
+    Slot, Typed, Worker, check_passes, check_passes_split, set_drop_margin_answers, set_precision,
 };
 
 /// Bridge-region faults the generator found and reported without failing
@@ -2161,6 +2161,15 @@ enum Css {
     ColumnWrap,
     FrGrid,
     AutoFrGrid,
+    /// A block box (issue 95: its size answers carry its margins); drawn
+    /// by [`blocks`] only, so the kinds above keep their draws.
+    Block,
+    /// A flow root (a block box that is the root of its own context).
+    FlowRoot,
+    /// A grid 300 wide of a fixed and a `minmax(0, 1fr)` column, which
+    /// the engine's own grid takes and batches (grid.rs `accept`; issue
+    /// 99), where the others go to Taffy's.
+    FixedGrid,
 }
 
 const CSS_KINDS: [Css; 7] = [
@@ -2477,6 +2486,11 @@ fn style_of(d: &Desc) -> Style {
                 width: length(w),
                 height: if d.auto_height { auto() } else { length(h) },
             },
+            // The engine's grid sizes its columns from a known width.
+            None if d.css && d.css_kind == Css::FixedGrid => Size {
+                width: length(300.0),
+                height: auto(),
+            },
             None => Size::auto(),
         },
         min_size: Size {
@@ -2521,8 +2535,12 @@ fn style_of(d: &Desc) -> Style {
         },
         display: if d.hidden {
             Display::None
-        } else if d.css && matches!(d.css_kind, Css::Grid | Css::FrGrid | Css::AutoFrGrid) {
+        } else if d.css && matches!(d.css_kind, Css::Grid | Css::FrGrid | Css::AutoFrGrid | Css::FixedGrid) {
             Display::Grid
+        } else if d.css && d.css_kind == Css::Block {
+            Display::Block
+        } else if d.css && d.css_kind == Css::FlowRoot {
+            Display::FlowRoot
         } else {
             Display::Flex
         },
@@ -2535,6 +2553,7 @@ fn style_of(d: &Desc) -> Style {
             (true, Css::Grid) => vec![auto()],
             (true, Css::FrGrid) => vec![fr(1.0), fr(2.0)],
             (true, Css::AutoFrGrid) => vec![auto(), fr(1.0)],
+            (true, Css::FixedGrid) => vec![length(120.0), minmax(length(0.0), fr(1.0))],
             _ => Vec::new(),
         },
         justify_content: match d.justify {
@@ -3439,6 +3458,67 @@ fn css_wide(e: &mut Rng) -> Desc {
     d
 }
 
+/// Block boxes in a tree that has a CSS container (issue 95), from a
+/// generator of their own: some CSS containers become blocks, flow roots
+/// or grids the engine's own grid takes (issue 99: its batches); some
+/// children of a row, a column or a CSS container are wrapped in a block
+/// or flow root with a margin (its size answers carry it, which the cache
+/// dropped until issue 95); and some empty blocks are put in (one
+/// collapses through at a zero height).
+fn blocks(b: &mut Rng, d: &mut Desc) {
+    for c in &mut d.children {
+        blocks(b, c);
+    }
+    if d.children.is_empty() {
+        return;
+    }
+    if d.css {
+        match b.below(8) {
+            0 => d.css_kind = Css::Block,
+            1 => d.css_kind = Css::FlowRoot,
+            2 | 3 => d.css_kind = Css::FixedGrid,
+            _ => {}
+        }
+    }
+    if d.kind == Some(Kind::Stack) && !d.css {
+        return;
+    }
+    for c in &mut d.children {
+        if c.item.slot == Slot::Spacer || matches!(c.item.slot, Slot::Overlay(_)) || b.below(5) != 0 {
+            continue;
+        }
+        let mut inner = std::mem::replace(c, leaf(b, Item::default()));
+        let item = std::mem::take(&mut inner.item);
+        let hidden = std::mem::take(&mut inner.hidden);
+        let margin = std::mem::take(&mut inner.margin);
+        *c = Desc {
+            kind: Some(Kind::Column),
+            css: true,
+            css_kind: b.pick(&[Css::Block, Css::Block, Css::FlowRoot]),
+            item,
+            hidden,
+            margin: margin.max(b.pick(&[1.0, 3.0])),
+            children: vec![inner],
+            ..leaf(b, Item::default())
+        };
+        c.text = None;
+        c.size = None;
+        c.minw = None;
+        c.maxw = None;
+    }
+    if b.below(4) == 0 {
+        let at = b.below(d.children.len() + 1);
+        let mut empty = leaf(b, Item::of(Slot::Hug));
+        empty.text = None;
+        empty.size = None;
+        empty.minw = None;
+        empty.maxw = None;
+        empty.css = true;
+        empty.css_kind = Css::Block;
+        d.children.insert(at, empty);
+    }
+}
+
 /// The nodes `d` builds.
 fn nodes(d: &Desc) -> usize {
     1 + d.children.iter().map(nodes).sum::<usize>()
@@ -3488,22 +3568,46 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
         }
         if has_css(&desc) {
             exotic(&mut e, &mut desc);
+            // Block boxes and the engine's grid in the seeds of their own
+            // range, so a seed below it keeps the tree earlier rounds
+            // pinned (review L2-COUNTS-B r1, B3).
+            if seed >= BLOCK_SEEDS {
+                let mut b = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
+                blocks(&mut b, &mut desc);
+            }
         }
     }
     (r, desc, space)
 }
 
+/// The first seed of [`blocks`]' range: far above any count of seeds a
+/// run asks for, so the seeds below it keep their trees.
+const BLOCK_SEEDS: u64 = 1_000_000;
+
+/// The seeds a generator test runs for a count of `n`: the first `n`,
+/// whose trees earlier rounds pinned, and `n / 2` with block boxes
+/// ([`BLOCK_SEEDS`]: about as many such trees as one in two of the first
+/// `n` held).
+fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
+    (0..n).chain(BLOCK_SEEDS..BLOCK_SEEDS.saturating_add(n / 2))
+}
+
 /// The kinds [`kinds`] counts.
-const KINDS: usize = 11;
+const KINDS: usize = 15;
 
 /// How many times each of D091's kinds occurs in `d` (rule 6): ratio
 /// leaves, CSS ratios, row-wraps, column-wraps, `fr` grids, `auto 1fr`
 /// grids, typed max widths, typed max heights, texts whose width reads
 /// their height, CSS parents of 16 typed children above the batch
 /// threshold, and (issue 91) ratio leaves whose style sets their width as
-/// a length and leaves their height to the ratio.
+/// a length and leaves their height to the ratio; and ([`blocks`], issues
+/// 95 and 99) blocks or flow roots with a margin holding a child, empty
+/// blocks, such a block among the children of a parent above the batch
+/// threshold, and grids of the engine's own above it.
 fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
     let typed = !d.css && !d.children.is_empty();
+    let block = |c: &Desc| c.css && matches!(c.css_kind, Css::Block | Css::FlowRoot);
+    let wide = d.children.len() >= 2 && nodes(d) > BATCH_NODES;
     let hits = [
         d.children.is_empty() && d.ratio.is_some(),
         d.css && d.ratio.is_some(),
@@ -3516,6 +3620,13 @@ fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
         d.tall,
         d.css && d.children.iter().filter(|c| !c.css && !c.children.is_empty()).count() >= 16 && nodes(d) > BATCH_NODES,
         d.children.is_empty() && d.ratio.is_some() && d.auto_height,
+        block(d) && d.margin > 0.0 && !d.children.is_empty(),
+        block(d) && d.children.is_empty(),
+        wide && d
+            .children
+            .iter()
+            .any(|c| block(c) && c.margin > 0.0 && !c.children.is_empty()),
+        wide && d.css && d.css_kind == Css::FixedGrid,
     ];
     for (n, hit) in out.iter_mut().zip(hits) {
         *n += usize::from(hit);
@@ -3761,22 +3872,30 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(24);
-    // Each of D091's kinds occurs over the seeds (rule 6).
-    let mut seen = [0_usize; KINDS];
-    for seed in 0..seeds {
-        kinds(&seeded(seed).0, &mut seen);
-    }
-    eprintln!("kinds over {seeds} seeds, {steps} steps, 4 schedules: {seen:?}");
-    assert!(
-        seen.iter().all(|&n| n > 0),
-        "a kind never occurs over {seeds} seeds: {seen:?}"
-    );
-    // `TYPED_FROM=n TYPED_SEEDS=n+1` repeats seed `n`.
+    // `TYPED_FROM=n TYPED_SEEDS=n+1` repeats seed `n` (a block seed too).
     let from = std::env::var("TYPED_FROM")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let failed: Vec<String> = (from..seeds)
+    if from == 0 {
+        // Each of D091's kinds occurs over the seeds (rule 6).
+        let mut seen = [0_usize; KINDS];
+        for seed in generator_seeds(seeds) {
+            kinds(&seeded(seed).0, &mut seen);
+        }
+        eprintln!("kinds over {seeds} seeds and their block seeds, {steps} steps, 4 schedules: {seen:?}");
+        assert!(
+            seen.iter().all(|&n| n > 0),
+            "a kind never occurs over {seeds} seeds: {seen:?}"
+        );
+    }
+    let run_seeds: Vec<u64> = if from >= BLOCK_SEEDS {
+        (from..seeds).collect()
+    } else {
+        generator_seeds(seeds).filter(|&s| s >= from).collect()
+    };
+    let failed: Vec<String> = run_seeds
+        .into_iter()
         .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, steps, false)))
         .take(1)
         .collect();
@@ -4309,13 +4428,34 @@ fn work_is_the_same_on_every_schedule() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(if cfg!(debug_assertions) { 300 } else { 1500 });
     let mut jobs = 0;
-    for seed in 0..seeds {
+    for seed in generator_seeds(seeds) {
         let (desc, space) = seeded(seed);
         let (differs, sent) = same_work(&|| build(&desc), space);
         jobs += sent;
         assert_eq!(differs, None, "seed {seed} in {space:?}\n{desc:?}");
     }
     assert!(jobs > 0, "no seed sent a batch to the pool");
+}
+
+/// The generator's proof for issue 95: with size answers that carry
+/// margins dropped as Taffy's cache drops them (`set_drop_margin_answers`,
+/// on the calling thread: the sequential schedule's, and the root's
+/// batches), a batched one runs again at the parent's turn and some seed's
+/// work differs between the schedules. Before the generator had block
+/// boxes ([`blocks`]) no seed did (`work_is_the_same_on_every_schedule`
+/// passed on the engine that dropped them).
+#[test]
+fn the_schedule_generator_catches_a_batched_answer_the_cache_does_not_keep() {
+    let back = set_drop_margin_answers(true);
+    let caught: Vec<u64> = (BLOCK_SEEDS..BLOCK_SEEDS + 150)
+        .filter(|&seed| {
+            let (desc, space) = seeded(seed);
+            same_work(&|| build(&desc), space).0.is_some()
+        })
+        .collect();
+    set_drop_margin_answers(back);
+    eprintln!("seeds caught: {caught:?}");
+    assert!(!caught.is_empty(), "a broken batch passed on 150 block seeds");
 }
 
 /// Rule 2: a typed node's key is the limit its `frame()` reads. With a
@@ -4483,6 +4623,97 @@ fn a_strict_node_at_a_third_finite_height_is_a_fault() {
     crowded.record(&at(Some(12.0), Some(20.0), false));
     let f = crowded.fault(Bound::Strict, true);
     assert!(f.as_ref().is_some_and(|f| f.contains("second question")), "{f:?}");
+}
+
+/// Issue 96: a known and an at-most height of one value are one height
+/// (`finite_heights`), so the budget and the repeat rule count them as one
+/// question (each is still kept, in its kind, for the referee). A node
+/// below a region root asked both sizes at `AtMost(10)` and at `Exact(10)`
+/// was asked one height twice, under every bound; with the two kept apart,
+/// five questions at three heights passed `Bound::Below(3)`.
+#[test]
+fn an_at_most_and_a_known_height_of_one_value_are_one_question() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let both = |h: f32, known: bool| {
+        let mut i = ask_at(Some(10.0), false);
+        i.available_space.height = AvailableSpace::Definite(h);
+        i.known_dimensions.height = known.then_some(h);
+        i
+    };
+    for reads in [false, true] {
+        let mut p = Passes::default();
+        p.record(&both(10.0, false));
+        p.record(&both(10.0, true));
+        for h in [10.0, 20.0, 30.0] {
+            p.record(&probe_at(Some(h)));
+        }
+        assert_eq!(p.measures(), 1, "one height, one question: {}", p.questions());
+        let q = p.questions();
+        assert!(q.contains("<=10") && q.contains("x =10"), "both kinds kept: {q}");
+        assert!(p.repeated(), "the height asked twice: {}", p.questions());
+        let f = p.fault(Bound::Below(3), reads);
+        assert!(
+            f.as_ref().is_some_and(|f| f.contains("one run twice")),
+            "reads {reads}: {f:?}"
+        );
+    }
+    // A probe at a known and at an at-most height of one value: one height
+    // probed twice.
+    let mut probes = Passes::default();
+    probes.record(&probe_at(Some(10.0)));
+    let mut at_most = probe_at(None);
+    at_most.available_space.height = AvailableSpace::Definite(10.0);
+    probes.record(&at_most);
+    let f = probes.fault(Bound::Below(3), false);
+    assert!(
+        f.as_ref().is_some_and(|f| f.contains("one height probed twice")),
+        "{f:?}: {}",
+        probes.questions()
+    );
+    // The height a run answered is noted on its key either way.
+    let mut answered = Passes::default();
+    let asked = both(10.0, false);
+    answered.record(&asked);
+    answered.answered(&asked, 7.0);
+    assert!(answered.questions().contains("-> 7"), "{}", answered.questions());
+}
+
+/// ADR-0039 rule 3 holds next to issue 96: the questions kept for the
+/// schedule referee keep their height kind. Two schedules, one asking a
+/// node both sizes at `AtMost(10)` and one at `Exact(10)`, each answered
+/// 10 and in budget, ran different questions and are told apart (review
+/// L2-COUNTS-B r1: merging the kinds where a run is kept made them equal).
+#[test]
+fn two_schedules_that_asked_one_height_in_two_kinds_are_told_apart() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let trace = |known: bool| {
+        let mut i = ask_at(Some(40.0), false);
+        i.available_space.height = AvailableSpace::Definite(10.0);
+        i.known_dimensions.height = known.then_some(10.0);
+        let mut p = Passes::default();
+        p.record(&i);
+        p.answered(&i, 10.0);
+        assert_eq!(p.fault(Bound::Strict, false), None, "{}", p.questions());
+        p
+    };
+    let (at_most, exact) = (trace(false), trace(true));
+    assert_ne!(at_most, exact, "{} and {}", at_most.questions(), exact.questions());
+    assert!(at_most.questions().contains("<=10"), "{}", at_most.questions());
+    // A probe at either kind of one height: two traces told apart too.
+    let probe = |known: bool| {
+        let mut i = probe_at(known.then_some(10.0));
+        i.available_space.height = AvailableSpace::Definite(10.0);
+        let mut p = Passes::default();
+        p.record(&i);
+        p
+    };
+    assert_ne!(probe(false), probe(true), "{}", probe(false).questions());
 }
 
 /// Rule 2 as D095 corrects it: under a CSS container with an aspect
@@ -5111,4 +5342,334 @@ fn the_bridge_region_scales_by_a_constant_factor() {
         eprintln!("{line}");
     }
     assert!(fail.is_empty(), "past x{SCALE}:\n{}", fail.join("\n"));
+}
+
+// ── A size answer is kept with its margins (issue 95) ───────────────────────
+
+/// A box of `display` (a block or a flow root) holding `kids`, with the
+/// margins `(top, bottom)` above and below.
+fn block(display: Display, (top, bottom): (f32, f32), kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display,
+            margin: Rect {
+                left: zero(),
+                right: zero(),
+                top: length(top),
+                bottom: length(bottom),
+            },
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+/// A grid 400 wide of a fixed and a `minmax(0, 1fr)` column: one the
+/// engine's own grid takes (grid.rs `accept`), which batches its cells'
+/// questions.
+fn fixed_grid(kids: Vec<N>) -> N {
+    css_box(
+        Style {
+            display: Display::Grid,
+            size: Size {
+                width: length(400.0),
+                height: auto(),
+            },
+            grid_template_columns: vec![length(120.0), minmax(length(0.0), fr(1.0))],
+            ..Style::default()
+        },
+        kids,
+    )
+}
+
+/// A typed row of one hugging text, other for each `i`.
+fn label_row(i: usize) -> N {
+    N::row(Style::default(), |r| {
+        r.hug(text(&label(i)));
+    })
+}
+
+/// Shapes, each above the batch threshold, whose children's size answers
+/// carry margins, which Taffy's cache drops (its cache.rs:320-330), as
+/// this one did until issue 95: a block with a vertical
+/// margin under a CSS or typed parent or a grid of the engine's own, a
+/// flow root with one, and an empty block that collapses through at a
+/// zero height.
+fn unkept_shapes() -> Vec<Shape> {
+    vec![
+        ("css column > blocks with margin-top 1 > typed rows", |n| {
+            flex_column(
+                (0..n)
+                    .map(|i| block(Display::Block, (1.0, 0.0), vec![label_row(i)]))
+                    .collect(),
+            )
+        }),
+        ("css column > flow roots with margin-bottom 2 > typed rows", |n| {
+            flex_column(
+                (0..n)
+                    .map(|i| block(Display::FlowRoot, (0.0, 2.0), vec![label_row(i)]))
+                    .collect(),
+            )
+        }),
+        ("typed row > filling blocks with margins 3 > typed rows", |n| {
+            N::row(Style::default(), |r| {
+                for i in 0..n {
+                    r.fill(1.0, block(Display::Block, (3.0, 3.0), vec![label_row(i)]));
+                }
+            })
+        }),
+        ("fixed grid > blocks with margin-top 1 > typed rows", |n| {
+            fixed_grid(
+                (0..n)
+                    .map(|i| block(Display::Block, (1.0, 0.0), vec![label_row(i)]))
+                    .collect(),
+            )
+        }),
+        ("typed column > empty blocks beside typed rows", |n| {
+            N::column(Style::default(), |c| {
+                for i in 0..n {
+                    c.hug(label_row(i));
+                    c.hug(block(Display::Block, (0.0, 0.0), Vec::new()));
+                }
+            })
+        }),
+    ]
+}
+
+/// Issue 95 (the r4 review, Codex): a batched block's size answer carries
+/// its margin, so the cache did not keep it and the parent's turn ran the
+/// block again: 3.67 misses a node in parallel against 3.00 in sequence.
+/// The cache now keeps a size answer with its margins (`SizeAnswer`), so a
+/// batched answer is the one the parent's turn finds (ADR-0039), and the
+/// work is the same on every schedule (failure class 4).
+#[test]
+fn a_batched_size_answer_with_margins_is_found_at_the_parents_turn() {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    for (name, make) in unkept_shapes() {
+        for n in [60, 200] {
+            let (differs, _) = same_work(&|| make(n), space);
+            assert_eq!(differs, None, "{name}, {n} wide");
+        }
+    }
+}
+
+/// The referee's proof: with such answers dropped again as Taffy drops
+/// them (`set_drop_margin_answers`, a deliberately broken cache, on the
+/// calling thread), the schedules' work differs on every one of these
+/// shapes.
+#[test]
+fn the_schedule_referee_catches_a_batched_answer_the_cache_does_not_keep() {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let back = set_drop_margin_answers(true);
+    let missed: Vec<&str> = unkept_shapes()
+        .into_iter()
+        .filter(|(_, make)| same_work(&|| make(60), space).0.is_none())
+        .map(|(name, _)| name)
+        .collect();
+    set_drop_margin_answers(back);
+    assert!(missed.is_empty(), "a broken cache passed on {missed:?}");
+}
+
+/// Issue 95's sequential side (found on a seed of the generator once it
+/// had blocks: a block under a typed column, itself hugged by a column,
+/// was asked `W(U x U)` twice): a size answer that carries margins was not
+/// kept, so a parent asking a block the same size question twice ran it
+/// twice on every schedule. On the shapes and on the generator's trees,
+/// every node runs each question once.
+#[test]
+fn a_size_answer_with_margins_is_run_once() {
+    fn twice(n: &N, at: &mut Vec<usize>, out: &mut Vec<String>) {
+        if n.passes().repeated() {
+            out.push(format!("{at:?}: {}", n.passes().questions()));
+        }
+        for (i, c) in n.children.iter().enumerate() {
+            at.push(i);
+            twice(c, at, out);
+            at.pop();
+        }
+    }
+    let repeats = |mut n: N, space: Size<AvailableSpace>, s: Schedule| {
+        n.recount();
+        n.compute_root(space, &mut Count::default(), s);
+        let mut out = Vec::new();
+        twice(&n, &mut Vec::new(), &mut out);
+        out
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    for (name, make) in unkept_shapes() {
+        for s in FOUR {
+            let out = repeats(make(20), space, s);
+            assert!(out.is_empty(), "{name} {s:?}: {out:?}");
+        }
+    }
+    let seeds = BLOCK_SEEDS..BLOCK_SEEDS + 100;
+    for seed in seeds.clone() {
+        let (desc, space) = seeded(seed);
+        for s in FOUR {
+            let out = repeats(build(&desc), space, s);
+            assert!(out.is_empty(), "seed {seed} {s:?}: {out:?}");
+        }
+    }
+    // The proof: with such answers dropped (`set_drop_margin_answers`),
+    // some seed's sequential pass runs a question twice.
+    let back = set_drop_margin_answers(true);
+    let caught = seeds
+        .filter(|&seed| {
+            let (desc, space) = seeded(seed);
+            !repeats(build(&desc), space, SEQUENTIAL).is_empty()
+        })
+        .count();
+    set_drop_margin_answers(back);
+    assert!(caught > 0, "a broken cache ran no question twice");
+}
+
+/// A kept size answer does not hide a margin change: an empty block whose
+/// top margin changes inside a block of zero height moves what follows
+/// it, the inner block's size unchanged, live as cold. Its parent is
+/// measured (a flex column asks it a size), so the inner block keeps size
+/// answers that carry the margin, and `verify` judges them whole (its
+/// final layout's answer, which carries the margins too, is judged after
+/// them).
+#[test]
+fn a_margin_change_under_a_block_of_the_same_size_moves_what_follows() {
+    let build = |top: f32| {
+        let empty = block(Display::Block, (top, 0.0), Vec::new());
+        let inner = block(Display::Block, (0.0, 0.0), vec![empty]);
+        let outer = block(Display::Block, (0.0, 0.0), vec![inner, label_row(3)]);
+        let mut root = flex_column(vec![outer, label_row(4)]);
+        root.recount();
+        root
+    };
+    let space = Size {
+        width: AvailableSpace::Definite(200.0),
+        height: AvailableSpace::MaxContent,
+    };
+    for s in FOUR {
+        let mut live = build(5.0);
+        live.compute_root(space, &mut Count::default(), s);
+        for top in [12.0, 12.0, 0.0, 7.0] {
+            let empty = &mut live.children[0].children[0].children[0];
+            empty.style.margin.top = length(top);
+            let change = empty.settle(true, false, Change::None);
+            let change = live.children[0].children[0].settle(false, false, change);
+            let change = live.children[0].settle(false, false, change);
+            live.settle(false, false, change);
+            live.compute_root(space, &mut Count::default(), s);
+            let mut cold = build(top);
+            cold.compute_root(space, &mut Count::default(), s);
+            assert_eq!(differ(&boxes(&live), &boxes(&cold)), None, "{s:?}, top {top}");
+        }
+    }
+}
+
+/// Issue 99 (the r4 review, Claude, PLAUSIBLE): the engine's grid puts its
+/// cells' final layouts ahead in parallel, then places them in turn, and
+/// gives up on the first cell whose layout brings up an out-of-flow box
+/// (grid.rs `place`, for Taffy's grid): the cells after it would have run
+/// for a question no one asks. `accept` takes no grid with a cell that has
+/// a positioned box inside (`subtree_has_positioned`), so that happens only
+/// if the count is stale. A positioned box deep in a cell, there from the
+/// start or put there by a live edit, and taken out again, leaves the work
+/// the same on every schedule (each schedule's live tree against the
+/// sequential one's) and the boxes those of a cold rebuild. Forced (with
+/// `accept`'s check removed, by hand), `place` gives up at the positioned
+/// cell after the batch and the work is still the same (641 misses on each
+/// schedule): Taffy's grid, which then runs, asks the cells the final
+/// layouts the batch put, and finds them cached.
+#[test]
+fn a_grid_batch_runs_only_the_cells_it_places() {
+    let space = Size {
+        width: AvailableSpace::Definite(500.0),
+        height: AvailableSpace::MaxContent,
+    };
+    // Cell `i` of 40: a static flex column holding a static one of a
+    // typed row and a leaf, set absolute where `absolute` holds `i`: its
+    // containing block is the grid, so it comes up through the cell.
+    let make = |absolute: &[usize]| {
+        fixed_grid(
+            (0..40)
+                .map(|i| {
+                    let mut deep = text(&label(i + 2));
+                    if absolute.contains(&i) {
+                        deep.style.position = Position::Absolute;
+                    }
+                    let mut inner = flex_column(vec![label_row(i), deep]);
+                    inner.style.position = Position::Static;
+                    let mut cell = flex_column(vec![inner, label_row(i + 1)]);
+                    cell.style.position = Position::Static;
+                    cell
+                })
+                .collect(),
+        )
+    };
+    let edits: [&[usize]; 4] = [&[], &[0], &[3, 20], &[]];
+    let (differs, jobs) = same_work(&|| make(&[]), space);
+    assert_eq!(differs, None);
+    assert!(jobs > 0, "the grid sent no batch");
+    for at in &edits[1..3] {
+        assert_eq!(same_work(&|| make(at), space).0, None, "{at:?} from the start");
+    }
+    let mut first: Option<Vec<u64>> = None;
+    for s in FOUR {
+        let mut live = make(&[]);
+        live.compute_root(space, &mut Count::default(), s);
+        let mut misses = Vec::new();
+        for (from, to) in edits.iter().zip(&edits[1..]) {
+            for i in from.iter().chain(to.iter()) {
+                let set = to.contains(i);
+                let cell = &mut live.children[*i];
+                let deep = &mut cell.children[0].children[1];
+                deep.style.position = if set { Position::Absolute } else { Position::Relative };
+                let change = deep.settle(true, false, Change::None);
+                let change = cell.children[0].settle(false, false, change);
+                let change = cell.settle(false, false, change);
+                live.settle(false, false, change);
+            }
+            misses.push(live.compute_root(space, &mut Count::default(), s).misses);
+            let mut cold = make(to);
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            assert_eq!(differ(&boxes(&live), &boxes(&cold)), None, "{s:?} at {to:?}");
+        }
+        match &first {
+            None => first = Some(misses),
+            Some(m) => assert_eq!(&misses, m, "{s:?}: misses after each edit, sequential's"),
+        }
+    }
+}
+
+/// A margin costs no work: a column of blocks with a top margin runs as
+/// many algorithms and sends as many jobs as the same column without one,
+/// on every schedule (before, the margin made each block's size answer one
+/// the cache dropped).
+#[test]
+fn a_block_with_a_vertical_margin_does_the_work_of_one_without() {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let column = |margin: f32| {
+        flex_column(
+            (0..200)
+                .map(|i| block(Display::Block, (margin, 0.0), vec![label_row(i)]))
+                .collect(),
+        )
+    };
+    for s in FOUR {
+        let work = |margin: f32| {
+            let mut n = column(margin);
+            n.recount();
+            let stats = n.compute_root(space, &mut Count::default(), s);
+            (stats.misses, stats.jobs)
+        };
+        assert_eq!(work(1.0), work(0.0), "{s:?}: (misses, jobs) with a margin, without");
+    }
 }

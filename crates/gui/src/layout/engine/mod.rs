@@ -50,7 +50,7 @@ pub mod typed;
 #[cfg(any(test, feature = "testing"))]
 pub use cache::Passes;
 #[cfg(any(test, feature = "testing"))]
-pub use cache::{Bound, Precision, ROOT_WIDTHS, STRICT_MEASURES, set_precision};
+pub use cache::{Bound, Precision, ROOT_WIDTHS, STRICT_MEASURES, set_drop_margin_answers, set_precision};
 pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
 pub use leaf::compute as compute_leaf;
@@ -2096,7 +2096,9 @@ fn verify<S: NodeStyle, L: Measure>(
         // An old answer that read no available height may have answered the
         // parent under other heights too: it stands only if the new one is as free.
         let same = match answer.input.run_mode {
-            RunMode::ComputeSize => output.size == answer.output.size,
+            // A size answer is its size and the margins it carries (a
+            // block's, which a parent in its formatting context reads).
+            RunMode::ComputeSize => cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(&answer.output),
             _ => {
                 let mut previous = answer.output;
                 previous.scrollable_overflow_rect = output.scrollable_overflow_rect;
@@ -2290,7 +2292,7 @@ fn run<S: NodeStyle, L: Measure>(
                 },
                 |old| {
                     if input.run_mode == RunMode::ComputeSize {
-                        output.size == old.size
+                        cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(old)
                     } else {
                         output == *old
                     }
