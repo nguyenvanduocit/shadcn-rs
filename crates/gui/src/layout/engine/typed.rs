@@ -1268,12 +1268,11 @@ fn line<S: NodeStyle, L: Measure>(
             };
         }
     } else if q == Q::Width
-        && let Limit::Exact(v) = main
+        && let Limit::Exact(v) = om
     {
-        return Size {
-            width: v + pbm,
-            height: 0.0,
-        };
+        // The given outer width, as `outer` gives it to a layout: the inner
+        // width plus the padding again need not be it in f32.
+        return Size { width: v, height: 0.0 };
     }
 
     // A row's min-content ("The bridge"): a fixed or hugging child its size,
@@ -1752,12 +1751,11 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
     };
     let sizing = |c: &Member| c.in_line() && c.item.slot != Slot::Matching;
     if q == Q::Width
-        && let Limit::Exact(v) = w
+        && let Limit::Exact(v) = f.w
     {
-        return Size {
-            width: v + f.pb.width,
-            height: 0.0,
-        };
+        // The given outer width, as `outer` gives it to a layout: the inner
+        // width plus the padding again need not be it in f32.
+        return Size { width: v, height: 0.0 };
     }
     let first = |c: &Member| sizing(c).then_some(((cw.less(c.margin.left + c.margin.right), Limit::Unbounded), q));
     batch(view, cells, parent, first);

@@ -36,8 +36,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
-    Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Schedule, Slot,
-    Typed, Worker, check_passes, check_passes_split,
+    Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision, Schedule,
+    Slot, Typed, Worker, check_passes, check_passes_split, set_precision,
 };
 
 /// Bridge-region faults the generator found and reported without failing
@@ -2037,6 +2037,73 @@ fn layout_allocates_nothing_steady_and_a_constant_on_change() {
     );
 }
 
+/// L2-COUNTS-A r1 L3: the first layout of a fresh tree in which D372's
+/// path answers questions (typed rows whose style sets both sizes, ratio
+/// leaves with a length width, under hugging rows and columns) allocates no
+/// more with the path on than off, runs fewer, and measures no more.
+#[test]
+fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
+    let fresh = || {
+        let mut n = N::column(Style::default(), |c| {
+            for i in 0..200 {
+                c.hug(N::row(Style::default(), |r| {
+                    let mut inner = N::row(Style::default(), |r| {
+                        r.hug(text(&format!("row {i}")));
+                    });
+                    inner.style.size = Size {
+                        width: length(60.0),
+                        height: length(20.0),
+                    };
+                    // A hugging column asks it its width alone, then both
+                    // sizes at the width it took.
+                    r.hug(N::column(Style::default(), |c| {
+                        c.hug(inner);
+                    }));
+                    let mut ratio = text("ab cd");
+                    ratio.style.aspect_ratio = Some(2.0);
+                    ratio.style.size = Size {
+                        width: length(40.0),
+                        height: auto(),
+                    };
+                    r.hug(ratio);
+                    r.fit(1.0, text("tail"));
+                }));
+            }
+        });
+        n.style.size.width = length(300.0);
+        n.recount();
+        n
+    };
+    let first = |p: Precision| {
+        with_precision(p, || {
+            let mut n = fresh();
+            let space = Size {
+                width: AvailableSpace::Definite(300.0),
+                height: AvailableSpace::MaxContent,
+            };
+            let mut stats = None;
+            let a = allocs(|| stats = Some(n.compute_root(space, &mut Count::default(), SEQUENTIAL)));
+            let stats = stats.expect("a layout ran");
+            (a, stats.misses, stats.measures, n.layout().size)
+        })
+    };
+    // Once to warm what a thread sets up on its first layout.
+    first(Precision::Off);
+    let (off, off_misses, off_measures, off_size) = first(Precision::Off);
+    let (on, on_misses, on_measures, on_size) = first(Precision::On);
+    eprintln!(
+        "L2A-FIRST-LAYOUT allocations off {off} on {on}, misses off {off_misses} on {on_misses}, \
+         measures off {off_measures} on {on_measures}"
+    );
+    assert_eq!(on_size, off_size);
+    assert!(on <= off, "the path allocates more on a first layout: {on} > {off}");
+    assert!(
+        on_misses < off_misses,
+        "the path answers here: {on_misses} >= {off_misses}"
+    );
+    assert!(on_measures <= off_measures, "{on_measures} > {off_measures}");
+}
+
 // ── The generator ────────────────────────────────────────────────────────────
 
 /// A typed tree both sides are built from.
@@ -2055,6 +2122,9 @@ struct Desc {
     /// Its own size (a leaf's, or a container's, which may be less than
     /// its padding).
     size: Option<(f32, f32)>,
+    /// Its size's height is `auto` (its width a length): a ratio leaf so
+    /// has its width set and its height from it (issue 91).
+    auto_height: bool,
     /// Its own min and max width (its style's, not its slot's).
     minw: Option<f32>,
     maxw: Option<f32>,
@@ -2277,6 +2347,7 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
             .filter(|_| item.slot != Slot::Spacer)
             .and_then(|_| r.maybe(&[6.0, 30.0, 90.0])),
         size,
+        auto_height: false,
         margin: 0.0,
         hidden: false,
         justify: Justify::Start,
@@ -2404,7 +2475,7 @@ fn style_of(d: &Desc) -> Style {
         size: match d.size {
             Some((w, h)) => Size {
                 width: length(w),
-                height: length(h),
+                height: if d.auto_height { auto() } else { length(h) },
             },
             None => Size::auto(),
         },
@@ -3321,7 +3392,13 @@ fn exotic(e: &mut Rng, d: &mut Desc) {
     if d.children.is_empty() {
         match e.below(8) {
             0 if d.text.is_some() => d.tall = true,
-            1 => d.ratio = Some(e.pick(&[0.5, 1.0, 2.0])),
+            1 => {
+                d.ratio = Some(e.pick(&[0.5, 1.0, 2.0]));
+                // A box: at times its width set, its height its ratio's
+                // (issue 91: its width reads no height in its inherent
+                // size, and does in its content size).
+                d.auto_height = d.size.is_some() && e.below(2) == 0;
+            }
             _ => {}
         }
     } else if d.css {
@@ -3416,12 +3493,16 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
     (r, desc, space)
 }
 
+/// The kinds [`kinds`] counts.
+const KINDS: usize = 11;
+
 /// How many times each of D091's kinds occurs in `d` (rule 6): ratio
 /// leaves, CSS ratios, row-wraps, column-wraps, `fr` grids, `auto 1fr`
 /// grids, typed max widths, typed max heights, texts whose width reads
-/// their height, and CSS parents of 16 typed children above the batch
-/// threshold.
-fn kinds(d: &Desc, out: &mut [usize; 10]) {
+/// their height, CSS parents of 16 typed children above the batch
+/// threshold, and (issue 91) ratio leaves whose style sets their width as
+/// a length and leaves their height to the ratio.
+fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
     let typed = !d.css && !d.children.is_empty();
     let hits = [
         d.children.is_empty() && d.ratio.is_some(),
@@ -3434,6 +3515,7 @@ fn kinds(d: &Desc, out: &mut [usize; 10]) {
         typed && d.maxh.is_some(),
         d.tall,
         d.css && d.children.iter().filter(|c| !c.css && !c.children.is_empty()).count() >= 16 && nodes(d) > BATCH_NODES,
+        d.children.is_empty() && d.ratio.is_some() && d.auto_height,
     ];
     for (n, hit) in out.iter_mut().zip(hits) {
         *n += usize::from(hit);
@@ -3441,6 +3523,22 @@ fn kinds(d: &Desc, out: &mut [usize; 10]) {
     for c in &d.children {
         kinds(c, out);
     }
+}
+
+/// This thread's [`Precision`] put back when dropped.
+struct PrecisionGuard(Precision);
+
+impl Drop for PrecisionGuard {
+    fn drop(&mut self) {
+        set_precision(self.0);
+    }
+}
+
+/// `f` run with this thread's cache [`Precision`] at `p` (a sequential
+/// schedule's: everything on this thread).
+fn with_precision<R>(p: Precision, f: impl FnOnce() -> R) -> R {
+    let _back = PrecisionGuard(set_precision(p));
+    f()
 }
 
 fn run(seed: u64, schedule: Schedule, steps: usize, broken: bool) -> Option<String> {
@@ -3455,7 +3553,12 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
         let live = engine_boxes(ours);
         let mut cold = build(desc);
         cold.recount();
-        cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        // Every question the cold rebuild is asked runs: an answer at a
+        // known height taken from one at its width (D372) is judged, not
+        // repeated (failure class 11).
+        with_precision(Precision::Off, || {
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        });
         if overflow_geometry(ours) != overflow_geometry(&cold) {
             return Some(format!("seed {seed} {what}: scrollable overflow differs from cold"));
         }
@@ -3659,7 +3762,7 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(24);
     // Each of D091's kinds occurs over the seeds (rule 6).
-    let mut seen = [0_usize; 10];
+    let mut seen = [0_usize; KINDS];
     for seed in 0..seeds {
         kinds(&seeded(seed).0, &mut seen);
     }
@@ -4578,6 +4681,178 @@ fn the_wrap_referee_catches_a_column_wrap_said_to_read_no_height() {
         found.as_ref().is_some_and(|f| f.contains("ColumnWrap")),
         "a broken flag passed: {found:?}"
     );
+}
+
+/// Every leaf with a ratio in `d`, as standalone descriptions.
+fn ratio_leaves(d: &Desc, out: &mut Vec<Desc>) {
+    if d.children.is_empty() && d.ratio.is_some() && !d.hidden {
+        let mut l = d.clone();
+        l.item = Item::default();
+        l.margin = 0.0;
+        out.push(l);
+    }
+    for c in &d.children {
+        ratio_leaves(c, out);
+    }
+}
+
+/// Issue 91's referee, independent of the flags' computation: for each
+/// generated ratio leaf whose flag for a sizing mode (`flags`: its
+/// inherent size's, its content size's) says its width reads no height,
+/// its width as the leaf's own algorithm (`compute_leaf`, no cache) gives
+/// it, asked its width alone at three known heights in that mode in two
+/// widths of space, must be one width. Where it is not, what was found;
+/// and how many leaves were checked in each mode.
+fn leaf_referee(seeds: u64, flags: &dyn Fn(&N, &Desc) -> (bool, bool)) -> (Option<String>, [usize; 2]) {
+    let mut checked = [0; 2];
+    for seed in 0..seeds {
+        let mut found = Vec::new();
+        ratio_leaves(&seeded(seed).0, &mut found);
+        for l in found {
+            let mut n = build(&l);
+            n.recount();
+            let (inherent, content) = flags(&n, &l);
+            let style = style_of(&l);
+            let leaf = leaf_of(&l);
+            for (i, (reads, mode)) in [
+                (inherent, taffy::SizingMode::InherentSize),
+                (content, taffy::SizingMode::ContentSize),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if reads {
+                    continue;
+                }
+                checked[i] += 1;
+                for width in [AvailableSpace::MaxContent, AvailableSpace::Definite(100.0)] {
+                    let at: Vec<f32> = [15.0, 45.0, 300.0]
+                        .iter()
+                        .map(|&h| {
+                            let input = taffy::LayoutInput {
+                                run_mode: taffy::RunMode::ComputeSize,
+                                sizing_mode: mode,
+                                axis: taffy::RequestedAxis::Horizontal,
+                                known_dimensions: Size {
+                                    width: None,
+                                    height: Some(h),
+                                },
+                                known_dimensions_are_definite: Size {
+                                    width: true,
+                                    height: true,
+                                },
+                                parent_size: Size::NONE,
+                                available_space: Size {
+                                    width,
+                                    height: AvailableSpace::Definite(h),
+                                },
+                                vertical_margins_are_collapsible: Line::FALSE,
+                            };
+                            gui::layout::engine::compute_leaf(
+                                input,
+                                &style,
+                                |_, _| 0.0,
+                                false,
+                                |known, available| {
+                                    leaf.as_ref().map_or(Measured::size(Size::ZERO), |m| {
+                                        m.measure(&mut Count::default(), known, available)
+                                    })
+                                },
+                            )
+                            .size
+                            .width
+                        })
+                        .collect();
+                    if at.iter().any(|&x| (x - at[0]).abs() > 0.01) {
+                        return (
+                            Some(format!(
+                                "seed {seed}: a ratio leaf said to read no height in {mode:?} is {at:?} wide at \
+                                 heights 15, 45, 300 in {width:?}\n{l:?}"
+                            )),
+                            checked,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    (None, checked)
+}
+
+/// Issue 91: a ratio leaf whose style sets its width as a length reads no
+/// height for its width in a question of its inherent size, and every leaf
+/// a flag says reads none has one width at every height in that mode (the
+/// referee, on the generator's ratio leaves).
+#[test]
+fn a_ratio_leaf_said_to_read_no_height_has_one_width_at_every_height() {
+    let seeds = if cfg!(debug_assertions) { 600 } else { 3000 };
+    let (found, checked) = leaf_referee(seeds, &|n, _| (n.width_reads_height(), n.content_width_reads_height()));
+    assert_eq!(found, None);
+    assert!(
+        checked[0] > 20,
+        "only {} ratio leaves read no height in their inherent size",
+        checked[0]
+    );
+}
+
+/// The referee's proof: told that a ratio leaf with a length width reads
+/// no height in its content size too (a deliberately broken flag: its
+/// style's size is not read there), it finds one whose width does.
+#[test]
+fn the_leaf_referee_catches_a_content_size_said_to_read_no_height() {
+    let broken = |n: &N, _: &Desc| (n.width_reads_height(), n.width_reads_height());
+    let (found, _) = leaf_referee(600, &broken);
+    assert!(
+        found.as_ref().is_some_and(|f| f.contains("ContentSize")),
+        "a broken flag passed: {found:?}"
+    );
+}
+
+/// Issue 91: a ratio leaf with a length width under a typed row below a
+/// CSS container is held to the strict per-height counts (its width reads
+/// no height there), passes them, and its boxes equal a cold rebuild.
+#[test]
+fn a_ratio_leaf_with_a_length_width_passes_the_strict_counts() {
+    let make = || {
+        flex_row(vec![N::row(Style::default(), |r| {
+            r.fill(
+                1.0,
+                N::new(
+                    Style {
+                        aspect_ratio: Some(2.0),
+                        size: Size {
+                            width: length(40.0),
+                            height: auto(),
+                        },
+                        ..Style::default()
+                    },
+                    Some(Leaf::Text("ab cd".to_owned())),
+                ),
+            );
+            r.hug(text("x y"));
+        })])
+    };
+    for width in [AvailableSpace::Definite(300.0), AvailableSpace::MaxContent] {
+        for height in [AvailableSpace::Definite(200.0), AvailableSpace::MaxContent] {
+            let space = Size { width, height };
+            for s in FOUR {
+                let mut n = make();
+                n.recount();
+                assert!(!n.children[0].children[0].width_reads_height());
+                assert!(n.children[0].children[0].content_width_reads_height());
+                n.compute_root(space, &mut Count::default(), s);
+                let faults = check_passes(&n);
+                assert!(faults.is_empty(), "{space:?} {s:?}: {faults:?}");
+                let mut cold = make();
+                cold.recount();
+                with_precision(Precision::Off, || {
+                    cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+                });
+                assert_eq!(engine_boxes(&n), engine_boxes(&cold), "{space:?} {s:?}");
+            }
+            assert_eq!(same_work(&make, space).0, None, "{space:?}");
+        }
+    }
 }
 
 /// Rule 5: a row-wrap of texts reads no height for its width (the

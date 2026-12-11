@@ -465,6 +465,21 @@ asked once.
   - **The generator covers it** (ratio leaves, row and column wrap, `fr` and `auto 1fr` grids, CSS aspect ratio,
     typed `max-width`/`max-height`, width-reads-height text, CSS parents of 16 or more typed children above
     `BATCH_NODES` on every schedule), and it fails when a kind never occurs over the seeds.
+  - **Amended (L2-COUNTS-A, D372; issues 91 and 92).** This closes the two leniencies filed above.
+    - *Issue 91: the flag is per sizing mode.* A leaf whose style sets its width as a length has that width in a
+      question of its inherent size (a typed parent's). There its width reads no height, whatever its ratio. In a
+      question of its content size (a CSS parent's probes) its style size is not read, and the ratio still turns
+      a known height into a width, so there the width reads the height. A node gives its cache the flag of the mode
+      it is asked in (`Node::reads`).
+    - *Issue 92 (D372).* Take a node whose width does not read its height in the mode it is asked in, and whose
+      answer at a known height is that height. That holds for a typed container with a child in flow, and for a
+      leaf that no min or max height, ratio-carried min width, vertical padding or border clamps. A both-sizes
+      question to it at a known height above zero is answered from an entry at the same width limit, without a
+      run. The answer's width is that entry's and its height is the one known. It is stored as a run's answer
+      would be, so the cold check verifies it again. A node whose width reads its height never takes this path.
+    - *One width both ways.* For this to give the same width as a run, a typed row's or stack's width alone at an
+      exact outer width is that width itself, not the inner width plus padding added back in f32.
+    - Gates and measurements: [the handoff](../m10/l2-counts-a-handoff.md).
 - **The totals stay** (`Stats::asked` and `Stats::ran`, by kind): calls, cache hits (asked less ran) and placements
   are reported, not gated. For the trees in L0's table a typed port asks no min-content at all.
 - **What L0's counters must gain** (`engine/mod.rs`; L2 adds it before it uses them):

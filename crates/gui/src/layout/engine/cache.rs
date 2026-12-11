@@ -60,8 +60,17 @@ pub struct Reads {
     /// whether it is definite, min- or max-content, and how much.
     pub available_height: bool,
     /// A width probe (`RequestedAxis::Horizontal`) reads the height it is
-    /// given, known or available.
+    /// given, known or available, in the sizing mode it is asked in (a
+    /// node gives the flag of that mode, `Node::reads`: in its content
+    /// size its own size, min and max are not read, so a ratio turns a
+    /// known height into a width whatever width its style sets, issue 91).
     pub width_reads_height: bool,
+    /// A size question at a known height above zero is answered with that
+    /// height whatever its width (a typed container's `Exact` height; a
+    /// leaf no min, max, padding or border of its own clamps): with a width
+    /// that reads no height, the answer at that width and the height known
+    /// is its answer (D372).
+    pub known_height: bool,
 }
 
 impl Reads {
@@ -74,8 +83,36 @@ impl Reads {
             parent,
             available_height: true,
             width_reads_height: true,
+            known_height: false,
         }
     }
+}
+
+/// Whether the cache answers a both-sizes question at a known height from
+/// an answer at the same width (D372), for the referees: as built (`On`),
+/// never (`Off`: the cold rebuild a generator judges by), or also on a
+/// node whose width reads its height (`Broken`: the variant they must
+/// catch). Per thread: a sequential schedule's.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    /// As built.
+    On,
+    /// Never: each such question runs.
+    Off,
+    /// Also where the width reads its height (a deliberately broken variant).
+    Broken,
+}
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static PRECISION: std::cell::Cell<Precision> = const { std::cell::Cell::new(Precision::On) };
+}
+
+/// Set this thread's [`Precision`]; the one it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_precision(precision: Precision) -> Precision {
+    PRECISION.replace(precision)
 }
 
 /// What an entry was computed from. Kinds and presence sit apart from the
@@ -125,14 +162,27 @@ impl Key {
     /// node whose answers read what `reads` says; `free`: this entry's
     /// answer was found not to read the available height.
     fn answers(&self, want: &Self, reads: Reads, free: bool) -> bool {
+        self.same_width(want, reads) && self.answers_at_width(want, reads, free)
+    }
+
+    /// Whether an entry under `self` was asked at the width `want` is: its
+    /// limit and kind, whether it is definite, and the parent's width where
+    /// its percentages read it.
+    #[inline]
+    fn same_width(&self, want: &Self, reads: Reads) -> bool {
+        self.space[0] == want.space[0]
+            && self.kind[0] == want.kind[0]
+            && self.definite[0] == want.definite[0]
+            && (!reads.parent.width || (self.parent[0] == want.parent[0] && self.has_parent[0] == want.has_parent[0]))
+    }
+
+    /// [`Key::answers`] for an entry at `want`'s width ([`Key::same_width`]).
+    #[inline]
+    fn answers_at_width(&self, want: &Self, reads: Reads, free: bool) -> bool {
         let space = |i: usize| self.space.get(i) == want.space.get(i) && self.kind.get(i) == want.kind.get(i);
         let parent =
             |i: usize| self.parent.get(i) == want.parent.get(i) && self.has_parent.get(i) == want.has_parent.get(i);
-        let width = space(0)
-            && self.definite[0] == want.definite[0]
-            && (!reads.parent.width || parent(0))
-            && (self.axis == 3 || self.axis == want.axis);
-        if !width {
+        if !(self.axis == 3 || self.axis == want.axis) {
             return false;
         }
         // A width probe of a node whose width reads no height: any height
@@ -148,6 +198,28 @@ impl Key {
         };
         height && self.definite[1] == want.definite[1] && (!reads.parent.height || parent(1))
     }
+}
+
+/// The height a both-sizes size question at a known height above zero is
+/// answered with from an answer at its width, without a run (D372), on a
+/// node whose width reads no height (`reads`, in the question's mode) and
+/// whose answer has the height it is given: that height. `None` for any
+/// other question or node.
+#[inline]
+fn known_height(want: &Key, reads: Reads) -> Option<f32> {
+    if !(reads.known_height && want.axis == 3 && want.kind[1] == Kind::Known && want.probe) {
+        return None;
+    }
+    let height = f32::from_bits(want.space[1]);
+    #[cfg(any(test, feature = "testing"))]
+    let width_free = match PRECISION.get() {
+        Precision::On => !reads.width_reads_height,
+        Precision::Off => false,
+        Precision::Broken => true,
+    };
+    #[cfg(not(any(test, feature = "testing")))]
+    let width_free = !reads.width_reads_height;
+    (height > 0.0 && width_free).then_some(height)
 }
 
 /// The inputs an entry's key leaves out, the same for every entry (as
@@ -859,9 +931,56 @@ impl NodeCache {
                 .layout
                 .as_ref()
                 .is_some_and(|(k, a)| self.placed && k.answers(&want, reads, a.free_height) && k.axis == 3),
-            RunMode::ComputeSize => self.sizes.iter().any(|(k, a)| k.answers(&want, reads, a.free_height)),
+            RunMode::ComputeSize => {
+                self.sizes.iter().any(|(k, a)| k.answers(&want, reads, a.free_height))
+                    || self.at_known_height(&want, reads).is_some()
+            }
             RunMode::PerformHiddenLayout => false,
         }
+    }
+
+    /// The answer to `want`, a size question no entry answers, from an
+    /// entry at its width (D372): where [`known_height`] gives the height,
+    /// the first entry at its width that says its width (asked its width
+    /// alone or both sizes, at any height). Where it is, and the answer's
+    /// size. Its first test inline, the rest out of line.
+    #[inline]
+    fn at_known_height(&self, want: &Key, reads: Reads) -> Option<(usize, Size<f32>)> {
+        if !(want.axis == 3 && want.kind[1] == Kind::Known && reads.known_height) {
+            return None;
+        }
+        self.width_at_known_height(want, reads)
+    }
+
+    /// [`NodeCache::at_known_height`] past its first test.
+    #[inline(never)]
+    fn width_at_known_height(&self, want: &Key, reads: Reads) -> Option<(usize, Size<f32>)> {
+        let height = known_height(want, reads)?;
+        let at = self
+            .sizes
+            .iter()
+            .position(|(k, _)| k.same_width(want, reads) && (k.axis == 1 || k.axis == 3))?;
+        let (_, a) = self.sizes.get(at)?;
+        Some((
+            at,
+            Size {
+                width: a.output.width,
+                height,
+            },
+        ))
+    }
+
+    /// [`NodeCache::at_known_height`]'s answer, marked used and kept as a
+    /// run's answer would be: the answers checked after a change are every
+    /// one it gave.
+    #[inline]
+    fn answer_at_known_height(&mut self, input: &LayoutInput, want: &Key, reads: Reads) -> Option<LayoutOutput> {
+        let (at, size) = self.at_known_height(want, reads)?;
+        let in_flow = self.sizes.get(at)?.1.in_flow;
+        self.mark(at);
+        let output = LayoutOutput::from_outer_size(size);
+        self.store(input, &output, in_flow, false);
+        Some(output)
     }
 
     /// Whether the result cached for `input` was found to read no available
@@ -894,14 +1013,19 @@ impl NodeCache {
                 .filter(|(k, a)| self.placed && k.answers(&want, reads, a.free_height) && k.axis == 3)
                 .map(|(_, a)| a.output.clone()),
             RunMode::ComputeSize => {
-                let found = self
+                if let Some(found) = self
                     .sizes
                     .iter()
-                    .position(|(k, a)| k.answers(&want, reads, a.free_height))?;
-                self.used |= 1_u32.checked_shl(u32::try_from(found).ok()?).unwrap_or(0);
-                self.sizes
-                    .get(found)
-                    .map(|(_, a)| LayoutOutput::from_outer_size(a.output))
+                    .position(|(k, a)| k.answers(&want, reads, a.free_height))
+                {
+                    self.mark(found);
+                    return self
+                        .sizes
+                        .get(found)
+                        .map(|(_, a)| LayoutOutput::from_outer_size(a.output));
+                }
+                // Only on a miss, before a run (D372): a hit pays nothing.
+                self.answer_at_known_height(input, &want, reads)
             }
             RunMode::PerformHiddenLayout => None,
         }
