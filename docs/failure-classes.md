@@ -279,3 +279,13 @@ Each class names the question to ask and where it bit us.
     overlay held 7 MB until its next frame, which might never come; and repeated captures, which end no frame,
     grew the spares past the 64 MiB layer budget (72.8 MB). `GpuRenderer::rest` now ages spares by the clock
     while the render thread sleeps, and a capture holds layers to the budget when it ends.*
+47. **Session-ordinal identity.** Does an identity that must hold across sessions (a hash that aggregation, a
+    signature or a baseline keys on) take a value assigned in first-seen, mount or arrival order? Mount the same
+    bodies in fresh sessions in different orders ([A, B], [B, A], [A], [B]) and check each one keeps one identity
+    and two bodies never share one. Also check that two raw spellings of one identity (a relative and an absolute
+    path of one file) are one, not two sharing an ordinal.
+    *FIELD-QUALIFIED-NAMES r2 (both reviews): a site's code hashed `ord`, how many sites under its parent already
+    shared its type name, label and call site, in first-mount order, so a router's two pages swapped codes between
+    sessions and the field data merged their costs; and two raw call sites that scrubbed to one file both took
+    `ord` 0 and one code. D395 keys a site by `(TypeId, call site, label)`, codes it from those alone, and aliases
+    a raw key to a known code (`class47_a_bodys_code_is_the_same_in_every_session`).*

@@ -974,11 +974,17 @@ pub(crate) fn site() -> Site {
 /// The site of `name` under `parent` (a mount: the one place a new site
 /// may allocate, D300).
 pub(crate) fn intern_site(parent: Site, name: &'static str) -> Site {
+    intern_key(parent, super::site::Key::Engine(name))
+}
+
+/// The site of `key` under `parent` ([`Sites::intern_as`], D392): at
+/// mount, as [`intern_site`].
+pub(crate) fn intern_key(parent: Site, key: super::site::Key) -> Site {
     on!(|f| {
         let (site, grew) = match f.sites.try_borrow_mut() {
             Ok(mut sites) => {
                 let before = sites.len();
-                let site = sites.intern(parent, name);
+                let site = sites.intern_as(parent, key);
                 (site, sites.len() > before)
             }
             Err(_) => (Site::OTHER, false),
@@ -1750,6 +1756,70 @@ const _: () = assert!(UI_TIMES.len() == 10);
 #[cfg(test)]
 pub(crate) fn site_path(site: Site) -> String {
     on!(|f| f.sites.borrow().path(site)).unwrap_or_default()
+}
+
+/// Whether `site` is shown as `label` (tests).
+#[cfg(test)]
+pub(crate) fn site_labelled(site: Site, label: &str) -> bool {
+    site_name(site).is_some_and(|name| name.name() == label)
+}
+
+/// The name of `site` (tests).
+#[cfg(test)]
+pub(crate) fn site_name(site: Site) -> Option<super::site::SiteName> {
+    on!(|f| f.sites.borrow().name(site)).flatten()
+}
+
+/// Break the live path for the referee (tests): `broken` keys, orders or
+/// caps sites as a wrong interner would, and `cap` lowers [`MAX_SITES`].
+#[cfg(test)]
+pub(crate) fn break_sites(broken: Option<super::site::Broken>, cap: Option<usize>) {
+    FIELD
+        .try_with_arena(|f| {
+            let mut sites = f.sites.borrow_mut();
+            sites.broken = broken;
+            sites.cap = cap.unwrap_or(super::site::MAX_SITES);
+        })
+        .ok();
+}
+
+/// How many sites are named now (tests): what the cap counts.
+#[cfg(test)]
+pub(crate) fn sites_named() -> usize {
+    on!(|f| f.sites.borrow().named()).unwrap_or_default()
+}
+
+/// The sites whose parent is `parent`, with their names (tests): the trie
+/// as the field data sends it.
+#[cfg(test)]
+pub(crate) fn site_children(parent: Site) -> Vec<(Site, super::site::SiteName)> {
+    on!(|f| {
+        f.sites
+            .borrow()
+            .since(0)
+            .filter(|&(site, up, _)| up == parent && site != Site::ROOT)
+            .map(|(site, _, name)| (site, name))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The codes of `site`'s path from the root (tests): what an aggregation
+/// keys on, comparable across sessions (D395).
+#[cfg(test)]
+pub(crate) fn site_codes(site: Site) -> Vec<u64> {
+    on!(|f| {
+        let sites = f.sites.borrow();
+        let mut codes = Vec::new();
+        let mut at = Some(site);
+        while let Some(s) = at.filter(|&s| s != Site::ROOT && codes.len() <= sites.len()) {
+            codes.push(sites.name(s).map_or(0, |n| n.code()));
+            at = sites.parent(s);
+        }
+        codes.reverse();
+        codes
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -519,7 +519,12 @@ enum Mount {
 /// A component placeholder in an element tree (see [`component`]).
 pub struct ComponentElement {
     pub(crate) key: Option<ElementKey>,
+    /// The name the debug tools show: its label, else its type's short name.
     pub(crate) name: &'static str,
+    /// What it is (D395, issue 118): its body's key (type, constructor call
+    /// site, label), or a control's engine name. Field
+    /// sites and incident signatures take it, never its name alone.
+    pub(crate) site: crate::profile::site::Key,
     mount: Mount,
     /// Failure to mount the application body invalidates the whole window, including its decoration.
     retry_window: bool,
@@ -540,6 +545,9 @@ pub(crate) type Fallthrough = Rc<dyn Fn(crate::Style) -> crate::Style>;
 impl ComponentElement {
     pub(crate) fn app_body(mut self) -> Self {
         self.retry_window = true;
+        // The engine's root over every app's body: one engine site, `app`,
+        // not the engine closure that wraps the app's.
+        self.site = crate::profile::site::Key::Engine("app");
         self
     }
 
@@ -550,10 +558,15 @@ impl ComponentElement {
         self
     }
 
-    /// The name the debug tools show for it.
+    /// The name the debug tools show for it. Field data shows it by this
+    /// name too, and keeps it apart by its body and this label together
+    /// (ADR-0051 §3.1).
     #[must_use]
     pub fn named(mut self, name: &'static str) -> Self {
         self.name = name;
+        if let crate::profile::site::Key::Body(body) = &mut self.site {
+            body.label = Some(name);
+        }
         self
     }
 }
@@ -1669,12 +1682,21 @@ pub(crate) fn post_summary() -> usize {
 /// scroll mounts, and their children, are the scroll's), else its own
 /// mount, a root cause of the frame. The root slot has the root site.
 fn mount_site(parent: Option<Id>, name: &'static str) -> (crate::profile::site::Site, crate::profile::Cause) {
+    mount_site_as(parent, crate::profile::site::Key::Engine(name))
+}
+
+/// [`mount_site`] for a component of key `key` (D395): its site is its
+/// key under its parent's, never its name (issue 118).
+fn mount_site_as(
+    parent: Option<Id>,
+    key: crate::profile::site::Key,
+) -> (crate::profile::site::Site, crate::profile::Cause) {
     use crate::profile::Cause;
     let Some(parent) = parent else {
         return (crate::profile::site::Site::ROOT, crate::profile::wire::now().1);
     };
     let (parent_site, parent_cause) = with_tree(|t| t.get(parent).map(|p| (p.site, p.cause))).unwrap_or_default();
-    let site = crate::profile::wire::intern_site(parent_site, name);
+    let site = crate::profile::wire::intern_key(parent_site, key);
     let now = crate::profile::wire::now().1;
     let cause = if now != Cause::UNKNOWN {
         now
@@ -1804,11 +1826,14 @@ fn begin_setup(
 /// Mount a child from `mount` under `parent`, at `slot` among its children.
 fn mount_child(parent: Id, slot: InstanceKey, body: &dyn Fn() -> Element, c: &Rc<ComponentElement>) -> Id {
     let name = c.name;
-    let (site, cause) = mount_site(Some(parent), name);
+    let (site, cause) = mount_site_as(Some(parent), c.site);
     // Its scope's node, as all its setup makes, is stamped with its site.
     let _here = crate::profile::wire::enter(site, cause);
     let scope = with_tree(|t| t.get(parent).map(|p| p.scope));
     let scope = scope.map_or_else(Scope::detached, |s| s.run(Scope::new));
+    // The field recorder groups what fails in it by what it is, not its
+    // name alone (issue 118).
+    crate::field::name_owner(scope.id().owner_id(), name, c.site);
     // Setup runs as the instance, so `provide`, hooks and context find it;
     // it is pushed before it exists and filled in after.
     let id = create(Some((parent, slot.path, slot.path)), scope, name, false, (site, cause));
@@ -2518,7 +2543,7 @@ fn expand_control(
     let child = match before.get(&slot) {
         Some(&child) => child,
         None => {
-            let at = mount_site(Some(parent), c.name);
+            let at = mount_site_as(Some(parent), c.site);
             // Its scope's node, as all it makes, is stamped with its site.
             let _here = crate::profile::wire::enter(at.0, at.1);
             let scope = with_tree(|t| t.get(parent).map(|p| p.scope));

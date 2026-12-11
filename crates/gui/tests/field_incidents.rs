@@ -41,7 +41,7 @@ fn record_panic(dir: &Path, shifted: bool, replace_hook: bool, cleanup: bool) ->
             }
             move || {
                 gui::component::once::component(move || {
-                    gui::component::once::component(move || {
+                    let body = move || {
                         div()
                             .size(100.0)
                             .on_click(move |_| {
@@ -52,9 +52,16 @@ fn record_panic(dir: &Path, shifted: bool, replace_hook: bool, cleanup: bool) ->
                                 panic!("do not write this payload");
                             })
                             .into_element()
-                    })
-                    .named("ProbeInner")
-                    .into_element()
+                    };
+                    // D392: shifted, the component call itself sits on
+                    // another line; its body (type and label) is the same.
+                    #[expect(clippy::if_same_then_else, reason = "the two calls differ in their line only")]
+                    let inner = if shifted {
+                        gui::component::once::component(body)
+                    } else {
+                        gui::component::once::component(body)
+                    };
+                    inner.named("ProbeInner").into_element()
                 })
                 .named("ProbeOuter")
                 .into_element()

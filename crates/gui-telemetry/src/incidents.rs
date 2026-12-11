@@ -66,8 +66,9 @@ const CAUSES: [&str; 11] = [
 ///
 /// History: 1, the rules as first versioned; 2, TIMER-SPAN (issue 926) changed a detector rule; 3, a frame's UI
 /// time (`phases_us.ui`, the RUM long task) is the outer phases only, as gui judges it (issue 928, D389): before 3,
-/// effects and bindings were counted twice.
-pub(crate) const RULES_VERSION: u64 = 3;
+/// effects and bindings were counted twice; 4, a perf signature hashes the top site's path of kinds (a body's type
+/// and label) instead of its display names, so bodies that share a short name sign apart (issue 118, D392).
+pub(crate) const RULES_VERSION: u64 = 4;
 const HISTORY: usize = 8;
 const INCIDENT_BYTES: usize = 32 * 1024;
 const MINUTE_NS: u64 = 60_000_000_000;
@@ -123,7 +124,7 @@ impl Perf {
         present: Option<&Present>,
     ) -> Option<PerfIncident> {
         let detector = "input-latency";
-        let signature = signature(detector, "", 3); // Scroll has no UI attribution site.
+        let signature = signature(detector, 0, 3); // Scroll has no UI attribution site: no kinds.
         if !self.record(at, signature) {
             return None;
         }
@@ -185,14 +186,15 @@ impl Perf {
     fn capture(&mut self, head: Head, block: &[u8], names: &Names) -> Option<PerfIncident> {
         let mut costs: Vec<_> = encode::costs(block).collect();
         costs.sort_by_key(|cost| std::cmp::Reverse(cost.self_ns));
-        let top_site = costs.first().map_or_else(String::new, |cost| names.path(cost.site));
+        // The top site's path of kinds (D392): two bodies with one display name sign apart, a line shift does not.
+        let top_site = costs.first().map_or(0, |cost| names.kind_path(cost.site));
         let cause = costs.first().map_or(0, |cost| cost.why >> 28);
         let (bit, detector, signature) = DETECTORS.iter().enumerate().find_map(|(index, detector)| {
             let bit = 1u32.checked_shl(u32::try_from(index).ok()?)?;
             if head.detectors & bit == 0 {
                 return None;
             }
-            let signature = signature(detector, &top_site, cause);
+            let signature = signature(detector, top_site, cause);
             self.record(head.t0_ns, signature)
                 .then_some((bit, *detector, format!("{signature:016x}")))
         })?;
@@ -261,12 +263,13 @@ impl Perf {
     }
 }
 
-fn signature(detector: &str, site: &str, cause: u32) -> u64 {
-    // FNV-1a over the names and the cause kind, stable across installs and interner assignment.
+fn signature(detector: &str, kinds: u64, cause: u32) -> u64 {
+    // FNV-1a over the detector, the top site's path of kinds and the cause kind, stable across installs, interner
+    // assignment and line shifts (D392).
     detector
         .bytes()
         .chain([0])
-        .chain(site.bytes())
+        .chain(kinds.to_le_bytes())
         .chain(cause.to_le_bytes())
         .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)

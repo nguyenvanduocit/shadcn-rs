@@ -396,7 +396,7 @@ fn the_investigator_reads_what_the_sender_sent() {
     let sessions: Vec<&Value> = logs.iter().filter(|l| kind(l) == "session").collect();
     assert_eq!(sessions.len(), 1, "{logs:#?}");
     let start = sessions[0];
-    assert_eq!(start["telemetry_version"].as_u64(), Some(3));
+    assert_eq!(start["telemetry_version"].as_u64(), Some(4));
     for key in [
         "mono0_epoch_ms",
         "os",
@@ -440,6 +440,15 @@ fn the_investigator_reads_what_the_sender_sent() {
             assert!(names[table].is_array(), "names.{table}: {names}");
         }
         sites = sites.saturating_add(names["sites"].as_array().unwrap().len());
+        // D392: `[id, parent, name, kind, code, at]`, kind and code as 16 hex digits.
+        for row in names["sites"].as_array().unwrap() {
+            let row = row.as_array().unwrap();
+            assert_eq!(row.len(), 6, "{row:?}");
+            for hex in [&row[3], &row[4]] {
+                assert!(hex.as_str().is_some_and(|h| h.len() == 16), "{row:?}");
+            }
+            assert!(row[5].is_null() || row[5].is_string(), "{row:?}");
+        }
         for (name, page) in w["pages"].as_object().unwrap() {
             pages.insert(name.clone());
             assert!(page["frames"].as_u64().is_some_and(|n| n > 0), "{page}");

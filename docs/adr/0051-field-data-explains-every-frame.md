@@ -95,6 +95,45 @@ A site is the chain of component names from the root, for example `App>AppDataPa
   `<other>`.
 - An id is never reused within a session (class 3). Every fold is counted (class 13).
 
+As built (FIELD-QUALIFIED-NAMES r3, issue 118, D395 over D392's key and hashes, D393): a site is the static code
+identity of a component call, never text and never a run-time value.
+- **Key.** `site::Key::Body` is `TypeId::of::<F>()` of the body, the `&'static Location` of the constructor call
+  and the label. `once::component` is `#[track_caller]` in every build and asks nothing more of its body. Controls,
+  engine sites and the app's root are `Key::Engine(name)` (`app`, `each`, `gui::Scrollbar`, `…`); the engine marks
+  an app's root as `app` on the element its own `once::component` call made.
+- **Code.** `code()` is FNV-1a over the `TypeId` (fed through its `Hash` into the fixed FNV hasher), the label and
+  the call site (the file scrubbed as incident locations are, line, column). It is the same in every session of one
+  build, whatever was mounted before (class 47: r2 hashed a first-mount order and two sessions disagreed). It keys
+  every aggregation.
+- **Interner.** `Sites` indexes `(parent, Key)` and `(parent, code)` and builds no text. A site is its code under
+  its parent. In order: an unknown or absorbing parent folds; a known raw key is its site with no allocation, past
+  the cap too (the fast path); else the code is computed with no allocation (`field::scrubbed_segments`, the one
+  scrub `signature_path` uses too): a known `(parent, code)` is that site, and below the cap the raw key becomes its
+  alias (two raw spellings of one file are one site); past the cap a new code folds; else a new site.
+- **Name.** A site carries a `gui::profile::SiteName` (`Copy`, opaque). `name()` is for display only: the label,
+  else the type's last path segment without generic arguments, else the engine name. `kind()` is FNV-1a over the
+  verbatim type name, the label and the scrubbed file, with no line: it survives a line shift and is what
+  signatures take. `at()` is `file:line:col`. Formatting runs on the gui-telemetry worker; the UI thread compares
+  keys and hashes a code once per new raw key.
+- **What comes apart.** Two types of one short name, two traits' method of one name on one type, an impl per type
+  argument (`W<u8>`, `W<u16>`), each instantiation of a generic component, two sibling closures of one function, two
+  bodies of one macro expansion, two labels on one body. One body under one parent is one site however often it
+  mounts.
+- **Stated limit.** A body chosen at run time is one site per (type, call site, label), as the rows of a list are:
+  fn pointers or `Box<fn() -> E>` taken from a table at one call site, a closure that calls a captured fn pointer
+  or `&dyn Fn`, and identical fns that a release build folds. `.named()` on each is the remedy (a label is part of
+  the key); `once::component`'s doc says so. There is no debug warning.
+- **Signatures.** The field recorder keeps each owner's kind (hashed by the same `site::kind_of` the first time a
+  context reads it) and a panic or hang signature folds the owners' kinds beside the names its line shows. A gui-
+  telemetry perf signature hashes the top site's path of kinds (`RULES_VERSION` 4). So a line shift keeps a
+  signature, and two sibling closures with no label sign together until labelled; the investigator lists such
+  kinds as "bodies grouped in signatures".
+- **Wire** (`telemetry_version` 4): a sites row is `[id, parent, name, kind, code, at]` (§4.4).
+
+Rejected in r1's review: a canonical type-name text (`label@a::card`) as the key. Text merges what `type_name`
+prints alike (a dropped trait, dropped generic arguments, a `'>'` const char, a fn pointer type), a `>` in a label
+merges paths in the tooling, and a built text outlives its session.
+
 All rows of a list share one site. So 1,000 rows each reshaped once show as one box with count 1,000 and their summed
 time: the per-row cost that Zed's 500 µs floor hides.
 
@@ -318,8 +357,10 @@ sequences and arrivals for each present (§7).
 ### 4.4 Names
 
 gui-telemetry reads the interners' deltas off the UI thread. It sends them with each window as
-`names: {sites: [[id, parent, name]], names: [[id, text]], pages: [[id, name]]}`. A site's path is its parent chain.
-The tool merges every delta of a session before decoding, so their order does not matter.
+`names: {sites: [[id, parent, name, kind, code, at]], names: [[id, text]], pages: [[id, name]]}` (wire v4, D395;
+§3.1 says what each part of a site is). A site's path is its parent chain; the tool keys it by its codes and joins
+its names with `>` only to print. The tool merges every delta of a session before decoding, so their order does not
+matter.
 
 ## 5. Perf incidents
 
@@ -328,7 +369,7 @@ signature per session minute. Fields:
 
 | field | content |
 |---|---|
-| `incident.detector`, `incident.signature` | the detector, and 16 hex of `(detector, top site, cause kind)` |
+| `incident.detector`, `incident.signature` | the detector, and 16 hex of `(detector, top site's path of kinds, cause kind)` (§3.1) |
 | `page` | page name |
 | `frame`, `window`, `t0_ns` | the frame that fired |
 | `top` | up to 10 `{site, why, phase, op, count, unchanged, self_ns}` entries, names resolved |

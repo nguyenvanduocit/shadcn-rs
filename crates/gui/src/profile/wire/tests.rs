@@ -1089,7 +1089,7 @@ fn field_attr_binding_outcomes_belong_to_the_component() {
     assert_eq!(sum(&ops), 2);
     assert_eq!(ops.iter().map(|e| e.unchanged).sum::<u32>(), 1);
     for e in ops {
-        assert!(site_path(e.key.site).ends_with("TwoBindings"));
+        assert!(site_labelled(e.key.site, "TwoBindings"), "{}", site_path(e.key.site));
         assert_eq!(label(e.key.why), Some("tick"));
     }
 }
@@ -2274,14 +2274,14 @@ fn work_charged_at_the_effects_instance_for_the_handlers_write() {
     let effects = of(&report.record, Op::Effect);
     let e = effects.first().copied().expect("the effect ran");
     assert!(
-        site_path(e.key.site).ends_with("Watcher"),
+        site_labelled(e.key.site, "Watcher"),
         "paid at {}",
         site_path(e.key.site)
     );
     assert_eq!(label(e.key.why), Some("shared"), "caused by the handler's write");
     let h = of(&report.record, Op::Handler).first().copied().expect("a handler op");
     assert!(
-        site_path(h.key.site).ends_with("Button"),
+        site_labelled(h.key.site, "Button"),
         "the handler at {}",
         site_path(h.key.site)
     );
@@ -2315,7 +2315,1061 @@ fn rows_a_write_mounts_are_charged_at_their_path_for_that_write() {
             site_path(e.key.site)
         );
     }
-    assert!(setups.iter().any(|e| site_path(e.key.site).ends_with("Child")));
+    assert!(setups.iter().any(|e| site_labelled(e.key.site, "Child")));
+}
+
+// ── class 8: a site is a component's identity, not its short name (issue 118) ──
+
+/// Two component types of one short name, `card`, in two modules.
+mod alpha {
+    pub(super) fn card() -> crate::ComponentElement {
+        crate::once::component(|| crate::text("alpha"))
+    }
+}
+
+mod beta {
+    pub(super) fn card() -> crate::ComponentElement {
+        crate::once::component(|| crate::text("beta"))
+    }
+}
+
+/// The mount frame's setups, as `(site, count)` with the site's path.
+fn setups_at_mount<E: IntoElement>(view: impl FnOnce() -> E + Clone + 'static) -> Vec<(Site, String, u32)> {
+    let mut s = crate::Scenario::measuring(view, 320, 240, 1.0).expect("a scenario");
+    if crate::app::cold_check_asked() {
+        s.check_cold(true);
+    }
+    let report = s.frame("mount").expect("mounted");
+    of(&report.record, Op::Setup)
+        .into_iter()
+        .map(|e| (e.key.site, site_path(e.key.site), e.count))
+        .collect()
+}
+
+/// Class 8 (issue 118): two component types that share a short name are two
+/// sites, each named by its own module's path, unlabelled or labelled alike.
+#[test]
+fn class8_two_component_types_of_one_short_name_are_two_sites() {
+    for labelled in [false, true] {
+        let setups = setups_at_mount(move || {
+            let (a, b) = if labelled {
+                (alpha::card().named("Card"), beta::card().named("Card"))
+            } else {
+                (alpha::card(), beta::card())
+            };
+            div().size(pct(100.0)).child(a).child(b)
+        });
+        // A site's display name is only its label or short name (D392): the
+        // test tells the two apart by the body type each site holds.
+        let of_mod = |m: &str| {
+            setups
+                .iter()
+                .filter(|(site, _, _)| site_name(*site).is_some_and(|n| n.ty().contains(&format!("{m}::card"))))
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (of_mod("alpha"), of_mod("beta"));
+        assert_eq!((a.len(), b.len()), (1, 1), "labelled {labelled}: {setups:?}");
+        assert_ne!(a[0].0, b[0].0, "labelled {labelled}: {setups:?}");
+        assert_eq!((a[0].2, b[0].2), (1, 1), "labelled {labelled}: {setups:?}");
+    }
+}
+
+/// Class 8: a label stays part of a site's identity, so two components that
+/// one function makes (one closure type path) under two labels are two
+/// sites, and one type under one label mounted twice is one site.
+#[test]
+fn class8_labels_split_one_functions_components_and_rows_share_a_site() {
+    let setups = setups_at_mount(|| {
+        div()
+            .size(pct(100.0))
+            .child(once::component(|| text("left")).named("Left"))
+            .child(once::component(|| text("right")).named("Right"))
+    });
+    let left = setups.iter().filter(|(_, p, _)| p.contains("Left")).count();
+    let right = setups.iter().filter(|(_, p, _)| p.contains("Right")).count();
+    assert_eq!((left, right), (1, 1), "{setups:?}");
+    let rows = setups_at_mount(|| div().size(pct(100.0)).child(alpha::card()).child(alpha::card()));
+    let cards: Vec<_> = rows.iter().filter(|(_, p, _)| p.contains("card")).collect();
+    assert_eq!(cards.len(), 1, "one type, one site: {rows:?}");
+    assert_eq!(cards[0].2, 2, "{rows:?}");
+}
+
+/// Bodies that r1's text key merged (review r1 findings 1, 5, 6, 7) and
+/// sibling closures (issue 1030), each kind mounted once beside its twin.
+mod twins {
+    use crate::{ComponentElement, Element, text};
+
+    pub(super) struct Panel;
+
+    pub(super) trait A {
+        fn card(&self) -> ComponentElement;
+    }
+
+    pub(super) trait B {
+        fn card(&self) -> ComponentElement;
+    }
+
+    impl A for Panel {
+        fn card(&self) -> ComponentElement {
+            crate::once::component(|| text("a"))
+        }
+    }
+
+    impl B for Panel {
+        fn card(&self) -> ComponentElement {
+            crate::once::component(|| text("b"))
+        }
+    }
+
+    pub(super) struct W<T>(std::marker::PhantomData<T>);
+
+    impl W<u8> {
+        pub(super) fn card() -> ComponentElement {
+            crate::once::component(|| text("u8"))
+        }
+    }
+
+    impl W<u16> {
+        pub(super) fn card() -> ComponentElement {
+            crate::once::component(|| text("u16"))
+        }
+    }
+
+    pub(super) struct Field<T>(std::marker::PhantomData<T>);
+
+    pub(super) trait Show {
+        fn card() -> ComponentElement;
+    }
+
+    impl Show for Field<bool> {
+        fn card() -> ComponentElement {
+            crate::once::component(|| text("bool"))
+        }
+    }
+
+    impl Show for Field<String> {
+        fn card() -> ComponentElement {
+            crate::once::component(|| text("string"))
+        }
+    }
+
+    pub(super) fn glyph<const C: char>() -> ComponentElement {
+        crate::once::component(|| text(C.to_string()))
+    }
+
+    fn home() -> Element {
+        text("home").into_element()
+    }
+
+    fn settings() -> Element {
+        text("settings").into_element()
+    }
+
+    /// A router's table: one fn pointer type, one call site.
+    pub(super) const PAGES: [fn() -> Element; 2] = [home, settings];
+
+    pub(super) fn page(f: fn() -> Element) -> ComponentElement {
+        crate::once::component(f)
+    }
+
+    /// The table boxed: one `Box<fn() -> Element>` type, one call site.
+    pub(super) fn boxed_page(f: fn() -> Element) -> ComponentElement {
+        crate::once::component(Box::new(f))
+    }
+
+    /// Two components of one function, unlabelled (issue 1030).
+    pub(super) fn siblings() -> [ComponentElement; 2] {
+        [
+            crate::once::component(|| text("left")),
+            crate::once::component(|| text("right")),
+        ]
+    }
+
+    /// Two components of one macro expansion: one call site, one type name.
+    macro_rules! two {
+        () => {
+            [
+                crate::once::component(|| text("first")),
+                crate::once::component(|| text("second")),
+            ]
+        };
+    }
+
+    pub(super) fn expanded() -> [ComponentElement; 2] {
+        two!()
+    }
+
+    use crate::IntoElement as _;
+}
+
+/// The setups of `view`'s mount as `(site, name, count)`: each site once.
+fn named_setups<E: IntoElement>(
+    view: impl FnOnce() -> E + Clone + 'static,
+) -> Vec<(Site, super::super::site::SiteName, u32)> {
+    setups_at_mount(view)
+        .into_iter()
+        .filter_map(|(site, _, n)| Some((site, site_name(site)?, n)))
+        .filter(|(_, name, _)| name.is_body())
+        .collect()
+}
+
+/// `f` in a fresh session: a new thread, so a new field interner (D395).
+fn in_session<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    std::thread::spawn(f)
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// A body made in `scrub_twin.rs`, which the two modules below include
+/// under two spellings of its path (D395 §3).
+#[track_caller]
+fn through(f: fn() -> Element) -> crate::ComponentElement {
+    once::component(f)
+}
+
+#[track_caller]
+fn here() -> &'static std::panic::Location<'static> {
+    std::panic::Location::caller()
+}
+
+fn scrub_page() -> Element {
+    text("scrub").into_element()
+}
+
+mod scrub_rel {
+    include!("scrub_twin.rs");
+}
+
+mod scrub_abs {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/profile/wire/scrub_twin.rs"));
+}
+
+/// A body maker the session tests mount: it wraps the given inner view.
+type Make = fn(Rc<dyn Fn() -> Element>) -> crate::ComponentElement;
+
+/// The codes `pair`'s bodies get in fresh sessions that mount them in the
+/// orders [A, B], [B, A], [A] and [B] (`broken`: a wrong interner). Each
+/// body must have one code in every session, the two bodies two codes.
+fn judge_session_codes(pair: [Make; 2], broken: Option<super::super::site::Broken>) -> Result<(), String> {
+    let mut codes: [std::collections::BTreeSet<u64>; 2] = Default::default();
+    for order in [vec![0, 1], vec![1, 0], vec![0], vec![1]] {
+        let seen = in_session(move || {
+            let log: Rc<std::cell::RefCell<Vec<(usize, Site)>>> = Rc::default();
+            let view_log = Rc::clone(&log);
+            let mut s = crate::Scenario::measuring(
+                move || {
+                    break_sites(broken, None);
+                    order.iter().fold(div().size(pct(100.0)), |d, &i| {
+                        let log = Rc::clone(&view_log);
+                        d.child(pair[i](Rc::new(move || {
+                            log.borrow_mut().push((i, site()));
+                            text("x").into_element()
+                        })))
+                    })
+                },
+                320,
+                240,
+                1.0,
+            )
+            .expect("a scenario");
+            if crate::app::cold_check_asked() {
+                s.check_cold(true);
+            }
+            s.frame("mount").expect("mounted");
+            // The live mount's site per body (a cold rebuild runs again after).
+            let mut first = std::collections::BTreeMap::new();
+            for &(i, site) in log.borrow().iter() {
+                first.entry(i).or_insert(site);
+            }
+            first
+                .into_iter()
+                .map(|(i, site)| (i, site_name(site).map_or(0, |n| n.code())))
+                .collect::<Vec<_>>()
+        });
+        for (i, code) in seen {
+            codes[i].insert(code);
+        }
+    }
+    let [a, b] = &codes;
+    if a.len() != 1 || b.len() != 1 {
+        return Err(format!("a body's code depends on the session: {a:x?} {b:x?}"));
+    }
+    if a == b {
+        return Err(format!("two bodies, one code: {a:x?}"));
+    }
+    Ok(())
+}
+
+/// Class 47 (D395 §2; review r2 finding 1): a body's code is the same in
+/// every session, whatever was mounted before it: two bodies of one macro
+/// expansion (one call site, one type name), sibling closures, and two
+/// `TypeId`s at one call site. r2's first-mount order is caught.
+#[test]
+fn class47_a_bodys_code_is_the_same_in_every_session() {
+    let pairs: [(&str, [Make; 2]); 3] = [
+        (
+            "a macro expansion",
+            [|i| gen_twins::expanded(i, false), |i| gen_twins::expanded(i, true)],
+        ),
+        (
+            "sibling closures",
+            [|i| gen_twins::sibling(i, false), |i| gen_twins::sibling(i, true)],
+        ),
+        ("two types at one call site", [gamma::item::<u8>, gamma::item::<u16>]),
+    ];
+    for (what, pair) in pairs {
+        judge_session_codes(pair, None).unwrap_or_else(|e| panic!("{what}: {e}"));
+    }
+    use super::super::site::Broken;
+    assert!(
+        judge_session_codes(pairs[0].1, Some(Broken::FirstMountOrder)).is_err(),
+        "r2's first-mount order is caught"
+    );
+    assert!(
+        judge_session_codes(pairs[2].1, Some(Broken::NoTypeId)).is_err(),
+        "a code without the TypeId is caught"
+    );
+}
+
+/// D395 §5 (review r2 findings 3, 4): a body chosen at run time, from a
+/// fn-pointer table or a `Box<fn() -> Element>` table at one call site, is
+/// one site with one code in either mount order; `.named()` makes each its
+/// own site, with a code that does not depend on the order.
+#[test]
+fn class8_a_body_chosen_at_run_time_is_one_site_unless_named() {
+    type Table = fn(fn() -> Element) -> crate::ComponentElement;
+    let tables: [(&str, Table); 2] = [
+        ("a fn-pointer table", twins::page),
+        ("a boxed table", twins::boxed_page),
+    ];
+    for (what, make) in tables {
+        for named in [false, true] {
+            let mut seen: std::collections::BTreeMap<&str, std::collections::BTreeSet<u64>> =
+                std::collections::BTreeMap::new();
+            for order in [[0usize, 1], [1, 0]] {
+                let setups = in_session(move || {
+                    named_setups(move || {
+                        order.iter().fold(div().size(pct(100.0)), |d, &i| {
+                            let c = make(twins::PAGES[i]);
+                            d.child(if named { c.named(["home", "settings"][i]) } else { c })
+                        })
+                    })
+                    .into_iter()
+                    .map(|(_, n, count)| (n.name(), n.code(), count))
+                    .collect::<Vec<_>>()
+                });
+                let sites = if named { 2 } else { 1 };
+                assert_eq!(setups.len(), sites, "{what}, named {named}: {setups:?}");
+                assert_eq!(
+                    setups.iter().map(|s| s.2).sum::<u32>(),
+                    2,
+                    "{what}, named {named}: {setups:?}"
+                );
+                for (name, code, _) in setups {
+                    seen.entry(name).or_default().insert(code);
+                }
+            }
+            assert!(seen.values().all(|c| c.len() == 1), "{what}, named {named}: {seen:x?}");
+            let codes: std::collections::BTreeSet<_> = seen.values().flatten().collect();
+            assert_eq!(codes.len(), seen.len(), "{what}, named {named}: {seen:x?}");
+        }
+    }
+}
+
+/// D395 §3 (review r2 finding 2): two raw call sites whose files scrub to
+/// one path (a relative and an absolute spelling of one file), with one
+/// type and label, are one site with one code; a raw-key interner with no
+/// alias on the code is caught. D395 §4: an unlabelled fn-pointer body in
+/// another file is another kind under the same shown name.
+#[test]
+fn class8_two_spellings_of_one_file_are_one_site() {
+    use super::super::site::Broken;
+    let (rel, abs) = (scrub_rel::at().file(), scrub_abs::at().file());
+    assert_ne!(rel, abs, "two raw spellings");
+    assert_eq!(crate::field::signature_path(rel), crate::field::signature_path(abs));
+    for (broken, sites) in [(None, 1), (Some(Broken::NoAlias), 2)] {
+        let setups = in_session(move || {
+            named_setups(move || {
+                break_sites(broken, None);
+                div().size(pct(100.0)).child(scrub_rel::card()).child(scrub_abs::card())
+            })
+        });
+        assert_eq!(setups.len(), sites, "{broken:?}: {setups:?}");
+        assert_eq!(setups.iter().map(|s| s.2).sum::<u32>(), 2, "{setups:?}");
+    }
+    let setups = in_session(|| {
+        named_setups(|| {
+            div()
+                .size(pct(100.0))
+                .child(scrub_rel::card())
+                .child(twins::page(twins::PAGES[0]))
+        })
+    });
+    let [(_, a, _), (_, b, _)] = setups.as_slice() else {
+        panic!("two sites: {setups:?}")
+    };
+    assert_eq!((a.name(), a.ty()), (b.name(), b.ty()), "one shown name, one type");
+    assert_ne!(a.at(), b.at());
+    assert_ne!(a.kind(), b.kind(), "two files, two kinds");
+}
+
+/// Class 8 (issue 118, D395): each twin is its own site, set up once, and
+/// no two of them carry one name or one code: two traits' method of one
+/// name, an impl per type argument, two sibling closures, a const char
+/// `'>'`, two components of one macro expansion, labels holding `>`, `@` or
+/// NUL, a long label. (A body chosen at run time is one site:
+/// `class8_a_body_chosen_at_run_time_is_one_site_unless_named`.)
+#[test]
+fn class8_bodies_that_share_a_name_are_apart() {
+    use twins::Show as _;
+    let long: &'static str = "L".repeat(400).leak();
+    type View = fn() -> Element;
+    let cases: Vec<(&str, usize, View)> = vec![
+        ("two traits", 2, || {
+            div()
+                .child(twins::A::card(&twins::Panel))
+                .child(twins::B::card(&twins::Panel))
+                .into_element()
+        }),
+        ("an impl per type argument", 4, || {
+            div()
+                .child(twins::W::<u8>::card())
+                .child(twins::W::<u16>::card())
+                .child(twins::Field::<bool>::card())
+                .child(twins::Field::<String>::card())
+                .into_element()
+        }),
+        ("sibling closures", 2, || {
+            let [a, b] = twins::siblings();
+            div().child(a).child(b).into_element()
+        }),
+        ("a const char", 2, || {
+            div()
+                .child(twins::glyph::<'>'>())
+                .child(twins::glyph::<'x'>())
+                .into_element()
+        }),
+        ("a macro expansion", 2, || {
+            let [a, b] = twins::expanded();
+            div().child(a).child(b).into_element()
+        }),
+    ];
+    for (what, expected, view) in cases {
+        let setups = named_setups(move || div().size(pct(100.0)).child(view()));
+        assert_eq!(setups.len(), expected, "{what}: {setups:?}");
+        assert!(setups.iter().all(|(_, _, n)| *n == 1), "{what}: {setups:?}");
+        for (i, (_, a, _)) in setups.iter().enumerate() {
+            for (_, b, _) in setups.iter().skip(i.saturating_add(1)) {
+                assert_ne!(a, b, "{what}: two sites, one name");
+                assert_ne!(a.code(), b.code(), "{what}: two sites, one code");
+            }
+        }
+    }
+    // Odd and long labels on one body are sites of their own, shown verbatim.
+    let labels: [&'static str; 5] = ["a", "a>b", "a@b", "a\0b", long];
+    let setups = named_setups(move || {
+        labels
+            .iter()
+            .fold(div().size(pct(100.0)), |d, &l| d.child(alpha::card().named(l)))
+    });
+    let mut shown: Vec<_> = setups.iter().map(|(_, n, _)| n.name()).collect();
+    shown.sort_unstable();
+    let mut want = labels.to_vec();
+    want.sort_unstable();
+    assert_eq!(shown, want);
+}
+
+/// D395: two components of one macro expansion share a call site and a
+/// type name and are still two sites, told apart by their `TypeId`s.
+#[test]
+fn class8_one_macro_expansions_bodies_are_two_sites_of_one_call_site() {
+    let setups = named_setups(|| {
+        let [a, b] = twins::expanded();
+        div().size(pct(100.0)).child(a).child(b).into_element()
+    });
+    let ats: std::collections::BTreeSet<_> = setups.iter().map(|(_, n, _)| n.at()).collect();
+    let tys: std::collections::BTreeSet<_> = setups.iter().map(|(_, n, _)| n.ty()).collect();
+    assert_eq!((setups.len(), ats.len(), tys.len()), (2, 1, 1), "{setups:?}");
+    assert_ne!(setups[0].1.code(), setups[1].1.code(), "{setups:?}");
+}
+
+/// D392: one body under one parent is one site, mounted twice or remounted;
+/// a generic component splits per instantiation and its label still counts.
+#[test]
+fn class8_one_body_under_one_parent_is_one_site() {
+    let setups = named_setups(|| {
+        div()
+            .size(pct(100.0))
+            .child(gamma::item::<u8>(Rc::new(|| text("8").into_element())))
+            .child(gamma::item::<u16>(Rc::new(|| text("16").into_element())))
+            .child(gamma::item::<u16>(Rc::new(|| text("16").into_element())))
+            .child(gamma::item::<u16>(Rc::new(|| text("16").into_element())).named("Card"))
+    });
+    let mut counts: Vec<_> = setups
+        .iter()
+        .map(|(_, n, c)| (n.ty().contains("u16"), n.name(), *c))
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(
+        counts,
+        [(false, "item", 1), (true, "Card", 1), (true, "item", 2)],
+        "{setups:?}"
+    );
+}
+
+// ── the seeded generator (structure and identity: field sites, issue 118) ──
+
+/// Component types of one short name in three modules, one generic.
+mod gen_alpha {
+    pub(super) fn card(inner: std::rc::Rc<dyn Fn() -> crate::Element>) -> crate::ComponentElement {
+        crate::once::component(move || inner())
+    }
+}
+
+mod gen_beta {
+    pub(super) fn card(inner: std::rc::Rc<dyn Fn() -> crate::Element>) -> crate::ComponentElement {
+        crate::once::component(move || inner())
+    }
+}
+
+mod gamma {
+    pub(super) fn item<T: 'static>(inner: std::rc::Rc<dyn Fn() -> crate::Element>) -> crate::ComponentElement {
+        crate::once::component(move || {
+            let _of = std::marker::PhantomData::<T>;
+            inner()
+        })
+    }
+}
+
+/// The generator's other body kinds, in twins (D392): two traits' method of
+/// one name, an impl per type argument, a const char, sibling closures, two
+/// bodies of one macro expansion, and a fn-pointer table (leaves: a fn
+/// pointer captures nothing).
+mod gen_twins {
+    use std::rc::Rc;
+
+    use crate::{ComponentElement, Element, IntoElement as _, text};
+
+    type Inner = Rc<dyn Fn() -> Element>;
+
+    pub(super) struct Panel;
+
+    pub(super) trait A {
+        fn card(&self, inner: Inner) -> ComponentElement;
+    }
+
+    pub(super) trait B {
+        fn card(&self, inner: Inner) -> ComponentElement;
+    }
+
+    impl A for Panel {
+        fn card(&self, inner: Inner) -> ComponentElement {
+            crate::once::component(move || inner())
+        }
+    }
+
+    impl B for Panel {
+        fn card(&self, inner: Inner) -> ComponentElement {
+            crate::once::component(move || inner())
+        }
+    }
+
+    pub(super) struct W<T>(std::marker::PhantomData<T>);
+
+    impl W<u8> {
+        pub(super) fn card(inner: Inner) -> ComponentElement {
+            crate::once::component(move || inner())
+        }
+    }
+
+    impl W<u16> {
+        pub(super) fn card(inner: Inner) -> ComponentElement {
+            crate::once::component(move || inner())
+        }
+    }
+
+    pub(super) fn glyph<const C: char>(inner: Inner) -> ComponentElement {
+        crate::once::component(move || {
+            let _c = C;
+            inner()
+        })
+    }
+
+    pub(super) fn sibling(inner: Inner, second: bool) -> ComponentElement {
+        if second {
+            crate::once::component(move || inner())
+        } else {
+            crate::once::component(move || inner())
+        }
+    }
+
+    macro_rules! two {
+        ($a:expr, $b:expr) => {
+            [crate::once::component($a), crate::once::component($b)]
+        };
+    }
+
+    pub(super) fn expanded(inner: Inner, second: bool) -> ComponentElement {
+        let other = Rc::clone(&inner);
+        let [a, b] = two!(move || inner(), move || other());
+        if second { b } else { a }
+    }
+
+    fn home() -> Element {
+        text("home").into_element()
+    }
+
+    fn settings() -> Element {
+        text("settings").into_element()
+    }
+
+    const PAGES: [fn() -> Element; 2] = [home, settings];
+
+    /// A router's table, mounted at one call site.
+    pub(super) fn page(second: bool) -> ComponentElement {
+        crate::once::component(PAGES[usize::from(second)])
+    }
+
+    /// The table boxed, mounted at one call site.
+    pub(super) fn boxed(second: bool) -> ComponentElement {
+        crate::once::component(Box::new(PAGES[usize::from(second)]))
+    }
+}
+
+/// The generator's body kinds, in pairs `2k`, `2k + 1` that a wrong key
+/// merges or splits.
+const GEN_KINDS: usize = 20;
+/// Kinds at and past this are fn-pointer leaves: they log nothing.
+const GEN_LEAVES: usize = 14;
+
+/// A kind's declared identity (D395 §5): a body chosen at run time (a
+/// table's page, plain or boxed) is one body per call site, and the scrub
+/// twins are one file; every other kind is its own.
+fn ident(kind: usize) -> usize {
+    match kind {
+        15 | 17 | 19 => kind.saturating_sub(1),
+        _ => kind,
+    }
+}
+
+/// A component as declared: its kind (one of [`GEN_KINDS`], see
+/// [`build_made`]), its label, its children; `id` names its instance.
+#[derive(Clone, Debug)]
+struct Made {
+    id: usize,
+    kind: usize,
+    label: Option<&'static str>,
+    children: Vec<Made>,
+}
+
+const GEN_LABELS: [Option<&str>; 6] = [None, None, Some("Card"), Some("a>b"), Some("a@b"), Some("a\0b")];
+
+fn made(rng: &mut Rng, depth: usize, next: &mut usize) -> Made {
+    let id = *next;
+    *next = next.saturating_add(1);
+    let kind = rng.below(GEN_KINDS);
+    let label = GEN_LABELS[rng.below(GEN_LABELS.len())];
+    let fanout = if depth < 2 && kind < GEN_LEAVES {
+        rng.below(4)
+    } else {
+        0
+    };
+    let mut children: Vec<Made> = (0..fanout).map(|_| made(rng, depth.saturating_add(1), next)).collect();
+    twin_up(rng, &mut children);
+    Made {
+        id,
+        kind,
+        label,
+        children,
+    }
+}
+
+/// Make some siblings twins (kinds `2k` and `2k + 1`, one label): the
+/// pairs that one text, one call site or one order would merge.
+fn twin_up(rng: &mut Rng, siblings: &mut [Made]) {
+    for i in 1..siblings.len() {
+        if rng.below(2) == 0 {
+            let before = &siblings[i.saturating_sub(1)];
+            let (kind, label) = (before.kind ^ 1, before.label);
+            let twin = &mut siblings[i];
+            twin.kind = kind;
+            twin.label = label;
+            if kind >= GEN_LEAVES {
+                twin.children.clear();
+            }
+        }
+    }
+}
+
+/// What the instances' setups saw: `(phase, instance, site)`, the phase
+/// being the first mount (0) or the remount past the cap (1).
+#[derive(Default)]
+struct GenLog {
+    seen: std::cell::RefCell<Vec<(u8, usize, Site)>>,
+    phase: Cell<u8>,
+}
+
+type SiteLog = Rc<GenLog>;
+
+/// `m` as elements: each instance's setup logs the site it runs at, as the
+/// engine stamped it (the live output the referee judges).
+fn build_made(m: &Made, log: &SiteLog) -> Element {
+    let (id, kids, log2) = (m.id, m.children.clone(), Rc::clone(log));
+    let inner: Rc<dyn Fn() -> Element> = Rc::new(move || {
+        log2.seen.borrow_mut().push((log2.phase.get(), id, site()));
+        kids.iter()
+            .fold(div(), |d, k| d.child(build_made(k, &log2)))
+            .into_element()
+    });
+    let c = match m.kind {
+        0 => gen_alpha::card(inner),
+        1 => gen_beta::card(inner),
+        2 => gamma::item::<u8>(inner),
+        3 => gamma::item::<u16>(inner),
+        4 => gen_twins::A::card(&gen_twins::Panel, inner),
+        5 => gen_twins::B::card(&gen_twins::Panel, inner),
+        6 => gen_twins::W::<u8>::card(inner),
+        7 => gen_twins::W::<u16>::card(inner),
+        8 => gen_twins::glyph::<'>'>(inner),
+        9 => gen_twins::glyph::<'x'>(inner),
+        10 | 11 => gen_twins::sibling(inner, m.kind == 11),
+        12 | 13 => gen_twins::expanded(inner, m.kind == 13),
+        14 | 15 => gen_twins::page(m.kind == 15),
+        16 | 17 => gen_twins::boxed(m.kind == 17),
+        18 => scrub_rel::card(),
+        _ => scrub_abs::card(),
+    };
+    match m.label {
+        Some(l) => c.named(l),
+        None => c,
+    }
+    .into_element()
+}
+
+/// One declared segment: the body's declared identity ([`ident`]) and its
+/// label. The referee reads identity from the declaration alone, never
+/// from the engine's names or codes.
+type Declared = (usize, Option<&'static str>);
+
+fn declared(m: &Made) -> Declared {
+    (ident(m.kind), m.label)
+}
+
+/// Every instance under `m`, with its declared identity path.
+fn identities<'m>(m: &'m Made, above: &[Declared], out: &mut Vec<(&'m Made, Vec<Declared>)>) {
+    let mut path = above.to_vec();
+    path.push(declared(m));
+    for k in &m.children {
+        identities(k, &path, out);
+    }
+    out.push((m, path));
+}
+
+/// The log's id of the run's frame: the one component the roots mount
+/// under (one label in every session: a session is a fresh thread).
+const GEN_FRAME: usize = usize::MAX;
+
+/// `m` with its children, and theirs, in an order `rng` shuffles: a mount
+/// order the declaration does not fix.
+fn reordered(m: &Made, rng: &mut Rng) -> Made {
+    let mut children: Vec<Made> = m.children.iter().map(|k| reordered(k, rng)).collect();
+    for i in (1..children.len()).rev() {
+        children.swap(i, rng.below(i.saturating_add(1)));
+    }
+    Made { children, ..m.clone() }
+}
+
+/// Mount seed `seed`'s tree in two or three fresh sessions, each in a
+/// shuffled order, with the interner `broken` (none: as built). Within a
+/// session ([`judge_session`]) the sites are what the code declares; across
+/// sessions each instance has one code path (class 47).
+fn judge_sites(seed: u64, broken: Option<super::super::site::Broken>) -> Result<(), String> {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut next = 0;
+    let mut roots: Vec<Made> = (0..rng.below(3).saturating_add(2))
+        .map(|_| made(&mut rng, 0, &mut next))
+        .collect();
+    twin_up(&mut rng, &mut roots);
+    let mut paths: std::collections::BTreeMap<usize, Vec<u64>> = std::collections::BTreeMap::new();
+    for session in 0..rng.below(2).saturating_add(2) {
+        let mut order: Vec<Made> = roots.iter().map(|m| reordered(m, &mut rng)).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.below(i.saturating_add(1)));
+        }
+        for (id, path) in in_session(move || judge_session(seed, &order, broken))? {
+            let first = paths.entry(id).or_insert_with(|| path.clone());
+            if *first != path {
+                return Err(format!(
+                    "seed {seed}: instance {id} has code path {first:x?}, then {path:x?} in session {session}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One session of [`judge_sites`]: mount `roots`, then remount them past a
+/// cap lowered to the sites named. The referee, from the declaration:
+/// - logged instances share a site exactly when their declared paths match;
+/// - a site has as many child sites as the distinct identities declared
+///   under it (no merge, no split, the fn-pointer leaves too);
+/// - a parent's child sites and their codes correspond one to one;
+/// - the remount past the cap finds every site it had.
+///
+/// Returns each logged instance's code path.
+fn judge_session(
+    seed: u64,
+    roots: &[Made],
+    broken: Option<super::super::site::Broken>,
+) -> Result<Vec<(usize, Vec<u64>)>, String> {
+    let roots = roots.to_vec();
+    let log: SiteLog = Rc::default();
+    let visible = Signal::new(true);
+    let (view_roots, view_log) = (roots.clone(), Rc::clone(&log));
+    let mut s = crate::Scenario::measuring(
+        move || {
+            break_sites(broken, None);
+            div().size(pct(100.0)).child(crate::component::show(
+                move || visible.get(),
+                move || {
+                    let (roots, log) = (view_roots.clone(), Rc::clone(&view_log));
+                    once::component(move || {
+                        log.seen.borrow_mut().push((log.phase.get(), GEN_FRAME, site()));
+                        roots
+                            .iter()
+                            .fold(div(), |d, m| d.child(build_made(m, &log)))
+                            .into_element()
+                    })
+                    .named("frame")
+                },
+            ))
+        },
+        320,
+        240,
+        1.0,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    if crate::app::cold_check_asked() {
+        s.check_cold(true);
+    }
+    let verdict = judge_run(seed, &roots, &log, &mut s, visible, broken);
+    s.act("restore", || break_sites(None, None));
+    break_sites(None, None);
+    verdict
+}
+
+fn judge_run(
+    seed: u64,
+    roots: &[Made],
+    log: &SiteLog,
+    s: &mut crate::Scenario,
+    visible: Signal<bool>,
+    broken: Option<super::super::site::Broken>,
+) -> Result<Vec<(usize, Vec<u64>)>, String> {
+    s.frame("mount").map_err(|e| format!("{e:?}"))?;
+    // The live mount's setups, first per instance and phase (a cold
+    // rebuild runs bodies again, after the live frame).
+    let seen = |phase: u8| {
+        let mut at = std::collections::BTreeMap::new();
+        for &(_, id, site) in log.seen.borrow().iter().filter(|e| e.0 == phase) {
+            at.entry(id).or_insert(site);
+        }
+        at
+    };
+    let live = seen(0);
+    let mut instances = Vec::new();
+    for m in roots {
+        identities(m, &[], &mut instances);
+    }
+    let logged: Vec<_> = instances.iter().filter(|(m, _)| m.kind < GEN_LEAVES).collect();
+    let site_of = |id: usize| {
+        live.get(&id)
+            .copied()
+            .ok_or(format!("seed {seed}: instance {id} never set up"))
+    };
+    for (a, path_a) in &logged {
+        for (b, path_b) in &logged {
+            let (sa, sb) = (site_of(a.id)?, site_of(b.id)?);
+            if (sa == sb) != (path_a == path_b) {
+                return Err(format!(
+                    "seed {seed}: instances {} {path_a:?} at {} and {} {path_b:?} at {}",
+                    a.id,
+                    site_path(sa),
+                    b.id,
+                    site_path(sb)
+                ));
+            }
+        }
+    }
+    // Each parent site: the distinct identities declared under every
+    // instance at it (the frame's are the roots).
+    let mut under: std::collections::BTreeMap<Site, std::collections::BTreeSet<Declared>> =
+        std::collections::BTreeMap::new();
+    under
+        .entry(site_of(GEN_FRAME)?)
+        .or_default()
+        .extend(roots.iter().map(declared));
+    for (m, _) in &logged {
+        under
+            .entry(site_of(m.id)?)
+            .or_default()
+            .extend(m.children.iter().map(declared));
+    }
+    for (parent, want) in &under {
+        let children = site_children(*parent);
+        if children.len() != want.len() {
+            return Err(format!(
+                "seed {seed}: {} has {} child sites for {} declared identities {want:?}",
+                site_path(*parent),
+                children.len(),
+                want.len()
+            ));
+        }
+        for (i, (_, a)) in children.iter().enumerate() {
+            if children
+                .iter()
+                .skip(i.saturating_add(1))
+                .any(|(_, b)| a.code() == b.code())
+            {
+                return Err(format!(
+                    "seed {seed}: two child sites of {} carry one code {a:?}",
+                    site_path(*parent)
+                ));
+            }
+        }
+    }
+    let paths = logged
+        .iter()
+        .map(|(m, _)| Ok((m.id, site_codes(site_of(m.id)?))))
+        .collect::<Result<Vec<_>, String>>()?;
+    // Remount past a cap lowered to what is named: every site is known.
+    s.act("hide", || visible.set(false));
+    s.frame("hidden").map_err(|e| format!("{e:?}"))?;
+    log.phase.set(1);
+    let named = sites_named();
+    s.act("show", move || {
+        break_sites(broken, Some(named));
+        visible.set(true);
+    });
+    s.frame("shown").map_err(|e| format!("{e:?}"))?;
+    let again = seen(1);
+    for (id, site) in &live {
+        if again.get(id) != Some(site) {
+            return Err(format!(
+                "seed {seed}: instance {id} at {} remounted at {:?} past the cap",
+                site_path(*site),
+                again.get(id).map(|s| site_path(*s))
+            ));
+        }
+    }
+    Ok(paths)
+}
+
+/// A text key of a body's label, else its short name (the tree before
+/// issue 118).
+fn short_text_key(ty: &'static str, label: Option<&'static str>) -> &'static str {
+    label.unwrap_or_else(|| super::super::site::short_type_name(ty))
+}
+
+/// r1's text key, `label@canonical(type)` (review r1 findings 1, 5, 6, 7).
+fn r1_text_key(ty: &'static str, label: Option<&'static str>) -> &'static str {
+    let mut text = String::new();
+    if let Some(label) = label {
+        text.push_str(label);
+        text.push('@');
+    }
+    r1_canonical(ty, &mut |piece| text.push_str(piece));
+    text.leak()
+}
+
+/// r1's canonical type path, kept as the broken variant it was.
+fn r1_canonical(ty: &str, emit: &mut dyn FnMut(&str)) {
+    fn closing(s: &str) -> Option<usize> {
+        let (mut depth, mut previous) = (0usize, ' ');
+        for (i, c) in s.char_indices() {
+            match c {
+                '<' => depth = depth.saturating_add(1),
+                '>' if previous != '-' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            previous = c;
+        }
+        None
+    }
+    fn self_type(inner: &str) -> &str {
+        let (mut depth, mut previous) = (0usize, ' ');
+        for (i, c) in inner.char_indices() {
+            match c {
+                '<' => depth = depth.saturating_add(1),
+                '>' if previous != '-' => depth = depth.saturating_sub(1),
+                ' ' if depth == 0 && inner.get(i..).is_some_and(|r| r.starts_with(" as ")) => {
+                    return inner.get(..i).unwrap_or(inner);
+                }
+                _ => {}
+            }
+            previous = c;
+        }
+        inner
+    }
+    let mut rest = ty;
+    let mut started = false;
+    while let Some(open) = rest.find('<') {
+        let (before, after) = rest.split_at(open);
+        let Some(close) = closing(after) else { break };
+        let inner = after.get(1..close).unwrap_or_default();
+        if !started && before.is_empty() {
+            r1_canonical(self_type(inner), emit);
+        } else {
+            emit(before.strip_suffix("::").unwrap_or(before));
+        }
+        started = true;
+        rest = after.get(close.saturating_add(1)..).unwrap_or_default();
+    }
+    emit(rest);
+}
+
+/// The structure-and-identity generator for field sites (issue 118, D395):
+/// seeded trees of every body kind (closures in modules, generics, trait
+/// impls, impls per type argument, a const char, sibling closures, a macro
+/// expansion, a fn-pointer table plain and boxed, one file under two path
+/// spellings) under odd labels, mounted in two or three fresh sessions in
+/// shuffled orders; the referee judges every site against the declared
+/// identities, then a remount past the cap, and each instance's code path
+/// across the sessions.
+#[test]
+fn class8_seeded_sites_are_what_the_code_declares() {
+    for seed in 1..=48 {
+        judge_sites(seed, None).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// The referee catches each wrong interner (D395): r2's first-mount order
+/// in the code (class 47), sites by raw key with no alias on the code
+/// (scrub drift), a code without the `TypeId`, text keys (r1's short-name
+/// rule: the label, else the short name), r1's canonical text, and the cap
+/// checked before the known key.
+#[test]
+fn class8_the_site_referee_catches_each_broken_interner() {
+    use super::super::site::Broken;
+    for (what, broken) in [
+        ("a first-mount order", Broken::FirstMountOrder),
+        ("no alias", Broken::NoAlias),
+        ("no TypeId", Broken::NoTypeId),
+        ("text keys", Broken::Text(short_text_key)),
+        ("r1's canonical text", Broken::Text(r1_text_key)),
+        ("the cap first", Broken::CapFirst),
+    ] {
+        let caught = (1..=48)
+            .filter(|&seed| judge_sites(seed, Some(broken)).is_err())
+            .count();
+        println!("SITE-REFEREE {what} caught on {caught} of 48 seeds");
+        assert!(caught > 0, "{what}: the broken variant passed every seed");
+    }
 }
 
 // ── the seeded generator (reactive area) ─────────────────────────────────

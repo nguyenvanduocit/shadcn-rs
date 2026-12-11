@@ -166,6 +166,7 @@ impl<'a> Shows<'a> {
     }
 }
 pub use pool::{Feed, FeedWaker, NameDelta, PageLabel, SignalName, Sink, pool};
+pub use site::SiteName;
 use site::{NameId, Site};
 
 /// Name the page the current window's frame records carry from now on

@@ -36,7 +36,7 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
 
 - `session`, once per run: `mono0_epoch_ms` (the epoch ms of the session's monotonic 0, which every `*_ns` time counts
   from, as the clocks stood at the start: a system sleep moves it, see RUM below), `os`, `arch`, `cpus`, `displays` (empty until FIELD-PRESENT reports them), `telemetry_version` (the wire
-  version, 2), `gui` (`<version> <commit>`, the commit `-` when the build names none), `telemetry` (this crate's
+  version, 4), `gui` (`<version> <commit>`, the commit `-` when the build names none), `telemetry` (this crate's
   version) and `build` (`debug` or `release`).
 - `window`, one per 10 s window of session time in which frames ran (windows are aligned to the session start and sent
   while frames flow, never while idle):
@@ -55,7 +55,11 @@ Every log carries: `ddsource` (`gui`), `service` (app name), `version`, `commit`
   - `pages`, keyed by page name: frames, the p50, p95 and max (µs) of each UI phase time, of `ui`, `render`, `gpu`,
     `shown` and `input_to_shown`, jank by class, missed vblanks, and waste (ops, unchanged, self time, wasted time);
   - `names`: the component names, signal names (a signal's label, or the source file, line and column it was made
-    at) and page names the profile uses, each sent once per session (`sites`, `names`, `pages`). A name over 256 bytes
+    at) and page names the profile uses, each sent once per session (`sites`, `names`, `pages`). A site is
+    `[id, parent, name, kind, code, at]` (D395): `name` is for display only, `code` (the body's type, label and
+    call site, the same in every session of a build) tells sites apart and keys every aggregation, `kind` (the
+    body's type name, label and file, no line) is what a perf signature names, `at` is the constructor's call
+    site. A name over 256 bytes
     is cut to 256, ending in `…`, and the log counts its cut names in `names_cut`. Names are charged to the window's
     share before frames, as they are needed to decode them: a delta past what the window log holds goes on in further
     `frames` logs of the window with no record, and what still does not fit waits for the next window's share. Names

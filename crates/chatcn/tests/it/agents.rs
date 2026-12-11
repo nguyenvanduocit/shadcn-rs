@@ -416,7 +416,7 @@ fn rig_sized<S: Copy + 'static, E: IntoElement>(
         once::component(move || {
             let made = init();
             let held = *slot.get_or_init(|| made);
-            view(held)
+            view(held).into_element()
         })
     });
     let held = *keep.get().expect("mounted");

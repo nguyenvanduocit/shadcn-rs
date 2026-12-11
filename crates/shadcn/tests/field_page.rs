@@ -7,7 +7,7 @@
 
 use gui::hash::Map;
 use gui::prelude::*;
-use gui::profile::{Feed, NameDelta, PageLabel, page, page_clear, pool};
+use gui::profile::{Feed, NameDelta, PageLabel, SiteName, page, page_clear, pool};
 use gui::{Bind, Scenario, Signal, div};
 use shadcn::{SidebarMenuButtonProps, SidebarProps, sidebar_menu, sidebar_provider, tabs};
 
@@ -16,7 +16,7 @@ use shadcn::{SidebarMenuButtonProps, SidebarProps, sidebar_menu, sidebar_provide
 struct Probe {
     feed: Feed,
     pages: Map<u16, PageLabel>,
-    sites: Map<u32, (u32, &'static str)>,
+    sites: Map<u32, (u32, SiteName)>,
     now: u16,
     /// The page of every frame record read so far.
     shown: Vec<u16>,
@@ -67,7 +67,7 @@ impl Probe {
                     && path.len() < 64
                     && let Some((parent, name)) = self.sites.get(&at)
                 {
-                    path.push(*name);
+                    path.push(name.name());
                     at = *parent;
                 }
                 path.reverse();

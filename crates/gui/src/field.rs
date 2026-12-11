@@ -157,23 +157,39 @@ fn identity_word(s: &str) -> String {
     crate::compositor::input_log::quote(&s.chars().take(256).collect::<String>())
 }
 
-fn signature_path(path: &str) -> String {
-    let normalized = path.replace('\\', "/");
-    let parts: Vec<_> = normalized.split('/').collect();
-    let registry = parts.windows(2).position(|pair| pair == ["registry", "src"]);
+pub(crate) fn signature_path(path: &str) -> String {
+    scrubbed_segments(path).collect::<Vec<_>>().join("/")
+}
+
+/// The segments of `path` with no machine prefix, as a signature and a
+/// site's code read it (D395: one scrub, so the two cannot drift): from
+/// a registry crate's `<name>-<version>` on, else from `crates`, `library`
+/// or the last `src`, `tests` or `examples`; an absolute path with none of
+/// them keeps its file name. Allocates nothing.
+pub(crate) fn scrubbed_segments(path: &str) -> impl Iterator<Item = &str> + Clone {
+    let parts = move || path.split(['/', '\\']);
+    let registry = parts()
+        .zip(parts().skip(1))
+        .position(|pair| pair == ("registry", "src"));
     let start = registry
         .map(|index| index.saturating_add(3))
-        .or_else(|| parts.iter().position(|p| *p == "crates"))
-        .or_else(|| parts.iter().position(|p| *p == "library"))
-        .or_else(|| parts.iter().rposition(|p| matches!(*p, "src" | "tests" | "examples")))
+        .or_else(|| parts().position(|p| p == "crates"))
+        .or_else(|| parts().position(|p| p == "library"))
+        .or_else(|| {
+            parts()
+                .enumerate()
+                .filter(|(_, p)| matches!(*p, "src" | "tests" | "examples"))
+                .last()
+                .map(|(i, _)| i)
+        })
         .unwrap_or_else(|| {
             if Path::new(path).is_absolute() {
-                parts.len().saturating_sub(1)
+                parts().count().saturating_sub(1)
             } else {
                 0
             }
         });
-    parts.get(start..).unwrap_or_default().join("/")
+    parts().skip(start)
 }
 
 fn environment() -> u64 {
@@ -836,7 +852,9 @@ pub(crate) struct Incident {
     site: &'static str,
     phase: &'static str,
     location: Option<(String, u32)>,
-    components: [Option<&'static str>; 3],
+    components: Components,
+    /// What the components are ([`Context::kinds`]); 0 when none is known.
+    kinds: u64,
     frame: u64,
     duration: Option<Duration>,
 }
@@ -847,7 +865,7 @@ impl Incident {
         site: &'static str,
         phase: &'static str,
         location: Option<(String, u32)>,
-        components: [Option<&'static str>; 3],
+        components: Components,
         frame: u64,
     ) -> Self {
         Self {
@@ -856,6 +874,7 @@ impl Incident {
             phase,
             location: location.map(|(file, line)| (signature_path(&file), line)),
             components,
+            kinds: 0,
             frame,
             duration: None,
         }
@@ -864,10 +883,14 @@ impl Incident {
     fn signature(&self) -> u64 {
         let file = self.location.as_ref().map_or("", |(path, _)| path.as_str());
         let words = [self.kind, self.site, self.phase, file];
-        let state = words
+        let mut state = words
             .into_iter()
             .chain(self.components.iter().flatten().copied())
             .fold(FNV, |h, word| hash(hash(h, word.as_bytes()), b"\0"));
+        if self.kinds != 0 {
+            // What they are, not only their names (issue 118).
+            state = hash(state, &self.kinds.to_le_bytes());
+        }
         self.duration.map_or(state, |took| {
             // Buckets are [50, 100), [100, 200), ... milliseconds.
             let bucket = took.as_millis().saturating_div(50).max(1).ilog2();
@@ -1022,7 +1045,7 @@ struct Live {
     pending: bool,
     access_nodes: usize,
     frame: u64,
-    owners: crate::hash::Map<OwnerId, &'static str>,
+    owners: crate::hash::Map<OwnerId, Owner>,
     context: Context,
     panicked: Vec<(PanicKey, Panic)>,
 }
@@ -1260,11 +1283,66 @@ pub(crate) fn slow_input(took: Duration) {
 
 type Components = [Option<&'static str>; 3];
 
+/// An owning component as the recorder keeps it (issue 118, D393): `name`
+/// is what an incident line shows (its label, else its type's short name);
+/// `what` is what it is. Its kind is [`SiteName::kind`]'s judgement
+/// (`profile::site::kind_of`), hashed the first time a context reads the
+/// owner, never at mount, and kept.
+///
+/// [`SiteName::kind`]: crate::profile::SiteName::kind
+#[derive(Debug)]
+struct Owner {
+    name: &'static str,
+    what: What,
+    /// 0 until a context reads it.
+    kind: std::cell::Cell<u64>,
+}
+
+/// What an owner is: a component body's full type name, label and source
+/// file (D395), or an engine owner's own name.
+#[derive(Clone, Copy, Debug)]
+enum What {
+    Body {
+        ty: &'static str,
+        label: Option<&'static str>,
+        file: &'static str,
+    },
+    Engine(&'static str),
+}
+
+impl Owner {
+    fn new(name: &'static str, what: What) -> Self {
+        Self {
+            name,
+            what,
+            kind: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Its kind, hashed on the first read.
+    fn kind(&self) -> u64 {
+        let kept = self.kind.get();
+        if kept != 0 {
+            return kept;
+        }
+        let kind = match self.what {
+            What::Body { ty, label, file } => crate::profile::site::kind_of(ty, label, file),
+            What::Engine(name) => crate::profile::site::engine_kind(name),
+        };
+        self.kind.set(kind);
+        kind
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Context {
     site: Option<Site>,
     phase: Phase,
     components: Components,
+    /// What `components` are: their owners' kinds, folded (0 for none). One
+    /// word, not a type per slot, so a failure carried in a `Result` stays
+    /// small.
+    kinds: u64,
 }
 
 impl Context {
@@ -1272,6 +1350,7 @@ impl Context {
         site: None,
         phase: Phase::Idle,
         components: [None; 3],
+        kinds: 0,
     };
 }
 
@@ -1301,21 +1380,29 @@ pub(crate) fn context(site: Site, owner: Option<OwnerId>, name: Option<&'static 
     let owner = owner.or_else(crate::reactive::field_owner);
     with_live(|live| {
         if let (Some(owner), Some(name)) = (owner, name) {
-            live.owners.insert(owner, name);
+            // An owner [`name_owner`] named keeps its type while it goes by
+            // that name; another name makes it an engine owner of that name.
+            let kept = live.owners.get(&owner).is_some_and(|c| c.name == name);
+            if !kept {
+                live.owners.insert(owner, Owner::new(name, What::Engine(name)));
+            }
         }
         let mut components = [None; 3];
+        let mut kinds = 0;
         if let Some(owner) = owner {
             let mut slots = components.iter_mut();
             crate::reactive::field_owners(owner, |owner| {
-                if let Some(name) = live.owners.get(&owner) {
+                if let Some(o) = live.owners.get(&owner) {
                     let Some(slot) = slots.next() else { return false };
-                    *slot = Some(*name);
+                    *slot = Some(o.name);
+                    kinds = hash(if kinds == 0 { FNV } else { kinds }, &o.kind().to_le_bytes());
                 }
                 true
             });
         }
         if components.iter().all(Option::is_none) {
             components = live.context.components;
+            kinds = live.context.kinds;
         }
         ContextGuard {
             previous: std::mem::replace(
@@ -1324,11 +1411,34 @@ pub(crate) fn context(site: Site, owner: Option<OwnerId>, name: Option<&'static 
                     site: Some(site),
                     phase,
                     components,
+                    kinds,
                 },
             ),
             panics: live.panicked.len(),
         }
     })
+}
+
+/// Name `owner`, a component's scope about to run its setup: `name` is what
+/// an incident line shows, `key` what it is (its signature's kind; issue
+/// 118). Nothing is hashed here.
+pub(crate) fn name_owner(owner: OwnerId, name: &'static str, key: crate::profile::site::Key) {
+    let what = What::of(key);
+    with_live(|live| live.owners.insert(owner, Owner::new(name, what)));
+}
+
+impl What {
+    /// What a site's key says an owner is.
+    fn of(key: crate::profile::site::Key) -> Self {
+        match key {
+            crate::profile::site::Key::Body(body) => Self::Body {
+                ty: body.ty,
+                label: body.label,
+                file: body.at.file(),
+            },
+            crate::profile::site::Key::Engine(name) => Self::Engine(name),
+        }
+    }
 }
 
 pub(crate) fn forget_owner(owner: OwnerId) {
@@ -1414,14 +1524,17 @@ pub(crate) fn panic(panic: Panic) {
             Phase::Access => "access",
         };
         // Site names come from the engine enum and need no redaction.
-        live.incident(Incident::new(
-            "panic",
-            ctx.site.map_or("turn", Site::field_name),
-            phase,
-            panic.location,
-            ctx.components,
-            live.frame,
-        ));
+        live.incident(Incident {
+            kinds: ctx.kinds,
+            ..Incident::new(
+                "panic",
+                ctx.site.map_or("turn", Site::field_name),
+                phase,
+                panic.location,
+                ctx.components,
+                live.frame,
+            )
+        });
     });
 }
 
@@ -1598,6 +1711,202 @@ mod tests {
         let same = make("/home/b/.cargo/registry/src/index-b/alpha-1.2.0/src/lib.rs");
         assert_ne!(a.signature(), b.signature());
         assert_eq!(a.signature(), same.signature());
+    }
+
+    /// Two component types of one short name, `card`, in two modules: each
+    /// keeps the recorder's context its setup ran in.
+    type Seen = std::rc::Rc<std::cell::Cell<Option<Context>>>;
+
+    mod alpha {
+        pub(super) fn card(seen: super::Seen) -> crate::ComponentElement {
+            crate::once::component(move || {
+                seen.set(super::super::with_live(|l| l.context));
+                crate::text("alpha")
+            })
+        }
+    }
+
+    mod beta {
+        pub(super) fn card(seen: super::Seen) -> crate::ComponentElement {
+            crate::once::component(move || {
+                seen.set(super::super::with_live(|l| l.context));
+                crate::text("beta")
+            })
+        }
+    }
+
+    /// Class 8 (issue 118): an incident in one of two component types that
+    /// share a short name (and a file, a site and a phase) has its own
+    /// signature, labelled or not; its line still shows the short or given
+    /// name.
+    #[test]
+    fn class8_two_component_types_of_one_short_name_sign_apart() {
+        use crate::IntoElement;
+        for labelled in [false, true] {
+            enter(None);
+            let (a, b): (Seen, Seen) = (Seen::default(), Seen::default());
+            let (sa, sb) = (std::rc::Rc::clone(&a), std::rc::Rc::clone(&b));
+            let mut scenario = crate::Scenario::measuring(
+                move || {
+                    let (x, y) = (alpha::card(sa), beta::card(sb));
+                    let (x, y) = if labelled {
+                        (x.named("Card"), y.named("Card"))
+                    } else {
+                        (x, y)
+                    };
+                    crate::div().child(x).child(y).into_element()
+                },
+                128,
+                64,
+                1.0,
+            )
+            .expect("scenario");
+            scenario.frame("mount").expect("frame");
+            LIVE.with_borrow_mut(Option::take);
+            let sign = |c: Option<Context>| {
+                let c = c.expect("its setup ran with the recorder live");
+                Incident {
+                    kinds: c.kinds,
+                    ..Incident::new("panic", "Render", "build", None, c.components, 1)
+                }
+            };
+            let (ia, ib) = (sign(a.get()), sign(b.get()));
+            let shown = if labelled { "\"Card\"" } else { "\"card\"" };
+            assert!(ia.text(0.0).contains(shown), "{}", ia.text(0.0));
+            assert!(ib.text(0.0).contains(shown), "{}", ib.text(0.0));
+            assert_ne!(ia.signature(), ib.signature(), "labelled {labelled}");
+        }
+    }
+
+    /// A probe body: keeps the recorder's context its setup ran in. A
+    /// macro, so each use is a closure type of its own.
+    macro_rules! probe {
+        ($seen:expr) => {{
+            let seen: Seen = $seen;
+            move || {
+                seen.set(crate::field::with_live(|l| l.context));
+                crate::text("probe")
+            }
+        }};
+    }
+
+    /// Bodies the recorder must sign apart or together (D392): two traits'
+    /// method of one name, an impl per type argument, sibling closures.
+    mod signed {
+        use super::Seen;
+
+        pub(super) struct Panel;
+
+        pub(super) trait A {
+            fn card(&self, seen: Seen) -> crate::ComponentElement;
+        }
+
+        pub(super) trait B {
+            fn card(&self, seen: Seen) -> crate::ComponentElement;
+        }
+
+        impl A for Panel {
+            fn card(&self, seen: Seen) -> crate::ComponentElement {
+                crate::once::component(probe!(seen))
+            }
+        }
+
+        impl B for Panel {
+            fn card(&self, seen: Seen) -> crate::ComponentElement {
+                crate::once::component(probe!(seen))
+            }
+        }
+
+        pub(super) struct W<T>(std::marker::PhantomData<T>);
+
+        impl W<u8> {
+            pub(super) fn card(seen: Seen) -> crate::ComponentElement {
+                crate::once::component(probe!(seen))
+            }
+        }
+
+        impl W<u16> {
+            pub(super) fn card(seen: Seen) -> crate::ComponentElement {
+                crate::once::component(probe!(seen))
+            }
+        }
+
+        /// Two components of one function.
+        pub(super) fn siblings(seen: [Seen; 2]) -> [crate::ComponentElement; 2] {
+            let [a, b] = seen;
+            [crate::once::component(probe!(a)), crate::once::component(probe!(b))]
+        }
+    }
+
+    /// The incidents two probes' setups would sign, mounted by `view`.
+    fn two_incidents(view: fn([Seen; 2]) -> [crate::ComponentElement; 2]) -> [Incident; 2] {
+        use crate::IntoElement;
+        enter(None);
+        let seen: [Seen; 2] = Default::default();
+        let probes = seen.clone();
+        let mut scenario = crate::Scenario::measuring(
+            move || {
+                let [x, y] = view(probes);
+                crate::div().child(x).child(y).into_element()
+            },
+            128,
+            64,
+            1.0,
+        )
+        .expect("scenario");
+        scenario.frame("mount").expect("frame");
+        LIVE.with_borrow_mut(Option::take);
+        seen.map(|s| {
+            let c = s.get().expect("its setup ran with the recorder live");
+            Incident {
+                kinds: c.kinds,
+                ..Incident::new("panic", "Render", "build", None, c.components, 1)
+            }
+        })
+    }
+
+    /// Class 8 (D392; review r1 findings 1 and 6): bodies of two traits'
+    /// method of one name, and of an impl per type argument, sign apart
+    /// though their lines show one name.
+    #[test]
+    fn class8_trait_and_per_argument_impls_sign_apart() {
+        let [a, b] = two_incidents(|[x, y]| [signed::A::card(&signed::Panel, x), signed::B::card(&signed::Panel, y)]);
+        assert_ne!(a.signature(), b.signature(), "two traits");
+        let [a, b] = two_incidents(|[x, y]| [signed::W::<u8>::card(x), signed::W::<u16>::card(y)]);
+        assert_ne!(a.signature(), b.signature(), "an impl per type argument");
+        assert_eq!(a.text(0.0).contains("\"card\""), b.text(0.0).contains("\"card\""));
+    }
+
+    /// Class 8 (D392, issue 1030): a signature takes a body's kind (its
+    /// type and label), so two unlabelled sibling closures sign together,
+    /// as one line moved would, and apart once labelled.
+    #[test]
+    fn class8_sibling_closures_group_unless_labelled() {
+        let [a, b] = two_incidents(signed::siblings);
+        assert_eq!(a.signature(), b.signature(), "unlabelled siblings group");
+        let [a, b] = two_incidents(|seen| {
+            let [x, y] = signed::siblings(seen);
+            [x.named("Left"), y.named("Right")]
+        });
+        assert_ne!(a.signature(), b.signature(), "labelled siblings part");
+    }
+
+    /// D393 (class 26): an owner's kind is the judgement its site's name
+    /// makes, for a body, a labelled body and an engine site.
+    #[test]
+    fn an_owners_kind_is_its_site_names_kind() {
+        use crate::profile::site::{Key, SiteName};
+        let card = crate::once::component(|| crate::text("card"));
+        let labelled = crate::once::component(|| crate::text("card")).named("Card");
+        for key in [card.site, labelled.site, Key::Engine("app")] {
+            let name = match key {
+                Key::Body(body) => SiteName::body(&body, crate::profile::site::code_of(&body)),
+                Key::Engine(name) => SiteName::engine(name),
+            };
+            let owner = Owner::new("shown", What::of(key));
+            assert_eq!(owner.kind(), name.kind(), "{key:?}");
+            assert_eq!(owner.kind(), name.kind(), "kept: {key:?}");
+        }
     }
 
     #[test]

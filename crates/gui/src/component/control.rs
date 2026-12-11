@@ -309,6 +309,7 @@ where
         retry_window: false,
         key: None,
         name,
+        site: crate::profile::site::Key::Engine(name),
         mount: super::Mount::Control(desc),
         type_id: TypeId::of::<Desc<T, K>>(),
         fallthrough: None,

@@ -41,24 +41,325 @@ pub(crate) const FOLD_NAME: &str = "…";
 /// The name of [`Site::OTHER`].
 pub(crate) const OTHER_NAME: &str = "<other>";
 
+/// What a site is under its parent (D392, issue 118): a component body's
+/// key, or an engine name. The engine never parses or builds text for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    /// A component made from a body by the app's code.
+    Body(Body),
+    /// A site the engine names (`app`, a control such as `each`,
+    /// `gui::Scrollbar`, `<other>`, `…`).
+    Engine(&'static str),
+}
+
+/// A component body as its constructor saw it (D395 §1): the body's type,
+/// the call site of the constructor and the label it was given: the static
+/// code identity of a component call, never a run-time value. `ty` is the
+/// type's name, for display and the field hashes only: equal `type_id`s
+/// have equal names, so it takes no part in equality.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Body {
+    pub(crate) type_id: std::any::TypeId,
+    pub(crate) at: &'static Location<'static>,
+    pub(crate) ty: &'static str,
+    pub(crate) label: Option<&'static str>,
+}
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_id == other.type_id && self.at == other.at && self.label == other.label
+    }
+}
+
+impl Eq for Body {}
+
+impl std::hash::Hash for Body {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // The call site by its line and column: a subset of what `eq`
+        // compares, so equal bodies hash equal, with no file text hashed.
+        self.type_id.hash(state);
+        self.at.line().hash(state);
+        self.at.column().hash(state);
+        self.label.hash(state);
+    }
+}
+
+/// A site's name as the field data carries it (D392, D393): what it is,
+/// for the reader. Opaque, so the parts can change and the hashes have one
+/// definition (class 26).
+/// - [`SiteName::name`] is what a reader shows: the label, else the short
+///   type name, else the engine name. Two sites may show one name.
+/// - [`SiteName::code`] tells sites apart within a build: every aggregation
+///   keys on it.
+/// - [`SiteName::kind`] is the same across a line shift: signatures take it.
+/// - [`SiteName::at`] is the call site, `file:line:col`, the file scrubbed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SiteName(Part);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Body {
+        ty: &'static str,
+        label: Option<&'static str>,
+        at: &'static Location<'static>,
+        /// [`code_of`] the body, taken when the interner first met it.
+        code: u64,
+    },
+    Engine(&'static str),
+}
+
+impl SiteName {
+    pub(crate) const fn engine(name: &'static str) -> Self {
+        Self(Part::Engine(name))
+    }
+
+    /// A body's name, with its [`code_of`].
+    pub(crate) fn body(body: &Body, code: u64) -> Self {
+        Self(Part::Body {
+            ty: body.ty,
+            label: body.label,
+            at: body.at,
+            code,
+        })
+    }
+
+    /// What a reader shows: the label, else the short type name, else the
+    /// engine name. Display only: two sites may show one name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self.0 {
+            Part::Body { label: Some(label), .. } => label,
+            Part::Body { ty, label: None, .. } => short_type_name(ty),
+            Part::Engine(name) => name,
+        }
+    }
+
+    /// What it is across builds and line shifts (D395 §4): FNV-1a over the
+    /// body's full type name, its label and its file (scrubbed as
+    /// [`SiteName::at`] writes it), no line; an engine name for an engine
+    /// site. Incident signatures take it.
+    #[must_use]
+    pub fn kind(&self) -> u64 {
+        match self.0 {
+            Part::Body { ty, label, at, .. } => kind_of(ty, label, at.file()),
+            Part::Engine(name) => engine_kind(name),
+        }
+    }
+
+    /// Which site it is within a build, the same in every session (D395
+    /// §2): FNV-1a over the body's `TypeId`, its label and its call site
+    /// (the file scrubbed, line, column). Every aggregation keys a path on
+    /// its codes. An engine site's code is its kind.
+    #[must_use]
+    pub fn code(&self) -> u64 {
+        match self.0 {
+            Part::Body { code, .. } => code,
+            Part::Engine(name) => engine_kind(name),
+        }
+    }
+
+    /// The call site of a body's constructor, `file:line:col`, the file
+    /// with no machine prefix (a registry path holds the user's home).
+    #[must_use]
+    pub fn at(&self) -> Option<String> {
+        match self.0 {
+            Part::Body { at, .. } => Some(format!(
+                "{}:{}:{}",
+                crate::field::signature_path(at.file()),
+                at.line(),
+                at.column()
+            )),
+            Part::Engine(_) => None,
+        }
+    }
+
+    /// An engine site's name, as a consumer's test builds a delta.
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn testing_engine(name: &'static str) -> Self {
+        Self::engine(name)
+    }
+
+    /// A body site's name, as a consumer's test builds a delta: the body's
+    /// type, its type name, its label and its constructor's call site.
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn testing_body(
+        type_id: std::any::TypeId,
+        ty: &'static str,
+        label: Option<&'static str>,
+        at: &'static Location<'static>,
+    ) -> Self {
+        let body = Body { type_id, at, ty, label };
+        Self::body(&body, code_of(&body))
+    }
+
+    /// Whether it is a body's (tests).
+    #[cfg(test)]
+    pub(crate) fn is_body(&self) -> bool {
+        matches!(self.0, Part::Body { .. })
+    }
+
+    /// Its full type name, or its engine name (tests).
+    #[cfg(test)]
+    pub(crate) fn ty(&self) -> &'static str {
+        match self.0 {
+            Part::Body { ty, .. } => ty,
+            Part::Engine(name) => name,
+        }
+    }
+}
+
+const FNV: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+    }
+    h
+}
+
+/// FNV-1a as a [`std::hash::Hasher`], so a `TypeId` feeds it through its
+/// own `Hash` (fixed per build, D395 §2).
+struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = fnv(self.0, bytes);
+    }
+}
+
+fn with_label(h: u64, label: Option<&str>) -> u64 {
+    match label {
+        Some(label) => fnv(fnv(h, b"\0label\0"), label.as_bytes()),
+        None => h,
+    }
+}
+
+/// `file` scrubbed ([`crate::field::scrubbed_segments`]) into `h`, with no
+/// allocation.
+fn with_file(h: u64, file: &str) -> u64 {
+    crate::field::scrubbed_segments(file)
+        .enumerate()
+        .fold(fnv(h, b"\0file\0"), |h, (i, segment)| {
+            let h = if i == 0 { h } else { fnv(h, b"/") };
+            fnv(h, segment.as_bytes())
+        })
+}
+
+/// [`SiteName::kind`] of a body of type `ty` labelled `label`, made in
+/// `file` (unscrubbed): the field recorder's owners take it too, so a
+/// signature and a site read one judgement (class 26).
+pub(crate) fn kind_of(ty: &str, label: Option<&str>, file: &str) -> u64 {
+    let h = fnv(fnv(FNV, b"body\0"), ty.as_bytes());
+    with_file(with_label(h, label), file)
+}
+
+/// [`SiteName::code`] of `body` (D395 §2): its `TypeId`, its label and its
+/// call site, the file scrubbed. The same in every session of one build;
+/// allocates nothing.
+pub(crate) fn code_of(body: &Body) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = Fnv(fnv(FNV, b"code\0"));
+    body.type_id.hash(&mut h);
+    let h = with_file(with_label(h.finish(), body.label), body.at.file());
+    let h = fnv(h, &body.at.line().to_le_bytes());
+    fnv(h, &body.at.column().to_le_bytes())
+}
+
+/// [`SiteName::kind`] of an engine name.
+pub(crate) fn engine_kind(name: &str) -> u64 {
+    fnv(fnv(FNV, b"engine\0"), name.as_bytes())
+}
+
+/// A type's short name, for display: `a::b::card::{{closure}}` is `card`,
+/// `a::item<alloc::string::String>::{{closure}}` is `item`. Display only:
+/// what it cannot read (a char `'>'` among the arguments) it shows whole.
+pub(crate) fn short_type_name(ty: &'static str) -> &'static str {
+    let trimmed = ty.trim_end_matches("::{{closure}}");
+    let bare = without_trailing_arguments(trimmed).unwrap_or(trimmed);
+    bare.rsplit("::").next().unwrap_or(bare)
+}
+
+/// `ty` without the generic arguments it ends with (`a::item<u8>` is
+/// `a::item`), when they close; `None` when it ends in none.
+fn without_trailing_arguments(ty: &str) -> Option<&str> {
+    if !ty.ends_with('>') || ty.ends_with("->") {
+        return None;
+    }
+    let mut depth = 0usize;
+    let bytes = ty.as_bytes();
+    for (i, &b) in bytes.iter().enumerate().rev() {
+        match b {
+            b'>' if i.checked_sub(1).and_then(|j| bytes.get(j)) != Some(&b'-') => depth = depth.saturating_add(1),
+            b'<' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    let head = ty.get(..i)?;
+                    return Some(head.strip_suffix("::").unwrap_or(head)).filter(|head| !head.is_empty());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A broken variant the identity referee must catch (tests).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Broken {
+    /// A body keyed by a text made of its type name and label.
+    Text(fn(&'static str, Option<&'static str>) -> &'static str),
+    /// r2's rule: a code also takes the body's first-mount order among the
+    /// bodies of its type name, label and call site (class 47).
+    FirstMountOrder,
+    /// Sites by raw key only: no alias on a known code (scrub drift).
+    NoAlias,
+    /// A code without the `TypeId`.
+    NoTypeId,
+    /// The cap is checked before the known site.
+    CapFirst,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct SiteEntry {
     parent: Site,
-    name: &'static str,
+    name: SiteName,
     /// A fold site (`<parent>>…`), or `<other>`: it absorbs its descendants.
     absorbs: bool,
 }
 
-/// The session's sites, as a trie (§3.1). Interning a path the session has
-/// seen allocates nothing; a new one happens at mount.
+/// The session's sites, as a trie (§3.1), keyed by `(parent, Key)`.
+/// Interning a path the session has seen allocates nothing; a new one
+/// happens at mount. Nothing outlives the session.
 #[derive(Debug)]
 pub(crate) struct Sites {
     entries: Vec<SiteEntry>,
-    index: Map<(Site, &'static str), Site>,
+    /// The fast path: a raw key's site.
+    index: Map<(Site, Key), Site>,
+    /// The judgement (D395 §3): a site is its code under its parent, so two
+    /// raw keys whose call sites scrub to one path are one site.
+    codes: Map<(Site, u64), Site>,
+    /// [`Broken::FirstMountOrder`]'s orders (tests).
+    #[cfg(test)]
+    ords: Map<(Site, &'static str, Option<&'static str>, &'static Location<'static>), u64>,
     /// The fold site of each parent that has one.
     folds: Map<Site, Site>,
     named: usize,
     folded: u64,
+    #[cfg(test)]
+    pub(crate) broken: Option<Broken>,
+    /// [`MAX_SITES`], lowered by a test.
+    #[cfg(test)]
+    pub(crate) cap: usize,
 }
 
 impl Default for Sites {
@@ -74,22 +375,37 @@ impl Sites {
             entries: vec![
                 SiteEntry {
                     parent: Site::ROOT,
-                    name: "",
+                    name: SiteName::engine(""),
                     absorbs: false,
                 },
                 SiteEntry {
                     parent: Site::ROOT,
-                    name: OTHER_NAME,
+                    name: SiteName::engine(OTHER_NAME),
                     absorbs: true,
                 },
             ],
             index: Map::default(),
+            codes: Map::default(),
+            #[cfg(test)]
+            ords: Map::default(),
             // Allocated up front: a fold happens past the bound, where no
             // intern may allocate (class 13, D300).
             folds: Map::with_capacity_and_hasher(MAX_FOLD_SITES, crate::hash::Fixed::default()),
             named: 0,
             folded: 0,
+            #[cfg(test)]
+            broken: None,
+            #[cfg(test)]
+            cap: MAX_SITES,
         }
+    }
+
+    /// [`MAX_SITES`] (a test may lower it).
+    fn cap(&self) -> usize {
+        #[cfg(test)]
+        return self.cap;
+        #[cfg(not(test))]
+        MAX_SITES
     }
 
     /// The site of `name` under `parent`. A parent that absorbs (a fold
@@ -97,6 +413,16 @@ impl Sites {
     /// folds into `<other>`; past [`MAX_SITES`] a new path folds into its
     /// parent's `…` site. Each fold is counted ([`Sites::folded`]).
     pub(crate) fn intern(&mut self, parent: Site, name: &'static str) -> Site {
+        self.intern_as(parent, Key::Engine(name))
+    }
+
+    /// The site of `key` under `parent` (D395 §3), in this order: an
+    /// unknown or absorbing parent folds; a known raw `(parent, key)` is its
+    /// site, past the cap too, with no allocation (the fast path); else the
+    /// key's code, computed with no allocation: a known `(parent, code)` is
+    /// that site (the raw key is kept as its alias below the cap); past the
+    /// cap a new code folds; else a new site.
+    pub(crate) fn intern_as(&mut self, parent: Site, key: Key) -> Site {
         let Some(entry) = self.entry(parent) else {
             self.folded = self.folded.saturating_add(1);
             return Site::OTHER;
@@ -105,25 +431,91 @@ impl Sites {
             self.folded = self.folded.saturating_add(1);
             return parent;
         }
-        if let Some(&site) = self.index.get(&(parent, name)) {
+        #[cfg(test)]
+        let key = match (self.broken, key) {
+            (Some(Broken::Text(text)), Key::Body(b)) => Key::Engine(text(b.ty, b.label)),
+            _ => key,
+        };
+        #[cfg(test)]
+        if matches!(self.broken, Some(Broken::CapFirst)) && self.named >= self.cap() {
+            return self.fold(parent);
+        }
+        if let Some(&site) = self.index.get(&(parent, key)) {
             return site;
         }
-        if self.named < MAX_SITES {
-            let site = self.push(SiteEntry {
-                parent,
-                name,
-                absorbs: false,
-            });
-            self.index.insert((parent, name), site);
-            self.named = self.named.saturating_add(1);
-            if self.named == MAX_SITES {
-                // The last named site (a mount, which may allocate) makes
-                // room for every fold site, so a fold never allocates.
-                self.entries.reserve(MAX_FOLD_SITES);
+        self.by_code(parent, key)
+    }
+
+    /// [`Self::intern_as`] for a raw key not met under `parent`: the site of
+    /// its code (a mount).
+    #[cold]
+    #[inline(never)]
+    fn by_code(&mut self, parent: Site, key: Key) -> Site {
+        let code = match key {
+            Key::Body(body) => self.body_code(parent, &body),
+            Key::Engine(name) => engine_kind(name),
+        };
+        #[cfg(test)]
+        let alias = !matches!(self.broken, Some(Broken::NoAlias));
+        #[cfg(not(test))]
+        let alias = true;
+        if let Some(&site) = self.codes.get(&(parent, code)).filter(|_| alias) {
+            if self.named < self.cap() {
+                self.index.insert((parent, key), site);
             }
             return site;
         }
-        self.fold(parent)
+        if self.named >= self.cap() {
+            return self.fold(parent);
+        }
+        self.new_site(parent, key, code)
+    }
+
+    /// A body's code under `parent`: [`code_of`].
+    #[cfg(not(test))]
+    fn body_code(&mut self, _parent: Site, body: &Body) -> u64 {
+        code_of(body)
+    }
+
+    /// A body's code under `parent`: [`code_of`], or a broken variant's.
+    #[cfg(test)]
+    fn body_code(&mut self, parent: Site, body: &Body) -> u64 {
+        match self.broken {
+            Some(Broken::NoTypeId) => {
+                let h = with_file(with_label(fnv(FNV, b"code\0"), body.label), body.at.file());
+                fnv(fnv(h, &body.at.line().to_le_bytes()), &body.at.column().to_le_bytes())
+            }
+            Some(Broken::FirstMountOrder) => {
+                let next = self.ords.entry((parent, body.ty, body.label, body.at)).or_insert(0);
+                let ord = *next;
+                *next = next.saturating_add(1);
+                fnv(code_of(body), &ord.to_le_bytes())
+            }
+            _ => code_of(body),
+        }
+    }
+
+    /// A new named site of `key` under `parent` (below the cap: a mount,
+    /// which may allocate).
+    fn new_site(&mut self, parent: Site, key: Key, code: u64) -> Site {
+        let name = match key {
+            Key::Engine(name) => SiteName::engine(name),
+            Key::Body(body) => SiteName::body(&body, code),
+        };
+        let site = self.push(SiteEntry {
+            parent,
+            name,
+            absorbs: false,
+        });
+        self.index.insert((parent, key), site);
+        self.codes.insert((parent, code), site);
+        self.named = self.named.saturating_add(1);
+        if self.named == self.cap() {
+            // The last named site makes room for every fold site, so a
+            // fold never allocates.
+            self.entries.reserve(MAX_FOLD_SITES);
+        }
+        site
     }
 
     #[cold]
@@ -138,7 +530,7 @@ impl Sites {
         }
         let site = self.push(SiteEntry {
             parent,
-            name: FOLD_NAME,
+            name: SiteName::engine(FOLD_NAME),
             absorbs: true,
         });
         self.folds.insert(parent, site);
@@ -163,20 +555,21 @@ impl Sites {
         self.entry(site).map(|e| e.parent)
     }
 
-    /// The last segment of `site`'s path.
-    pub(crate) fn name(&self, site: Site) -> Option<&'static str> {
+    /// The name of `site`, its path's last segment.
+    pub(crate) fn name(&self, site: Site) -> Option<SiteName> {
         self.entry(site).map(|e| e.name)
     }
 
-    /// `site`'s path from the root, segments joined by `>`: for reports and
-    /// tests, never on a counting path.
+    /// `site`'s path from the root, shown names joined by `>`: for reports
+    /// and tests, never on a counting path, never a key (two paths may show
+    /// one text).
     pub(crate) fn path(&self, site: Site) -> String {
         let mut names = Vec::new();
         let mut at = site;
         while at != Site::ROOT && names.len() <= self.entries.len() {
             match self.entry(at) {
                 Some(e) => {
-                    names.push(e.name);
+                    names.push(e.name.name());
                     at = e.parent;
                 }
                 None => {
@@ -194,6 +587,12 @@ impl Sites {
         self.entries.len()
     }
 
+    /// The named sites: what the cap counts (tests).
+    #[cfg(test)]
+    pub(crate) fn named(&self) -> usize {
+        self.named
+    }
+
     /// How many interns folded (into `…`, into an absorbing parent, or into `<other>`).
     pub(crate) fn folded(&self) -> u64 {
         self.folded
@@ -201,7 +600,7 @@ impl Sites {
 
     /// The sites added since `from` (an earlier [`Sites::len`]), as `(site,
     /// parent, name)`: the name-table delta gui-telemetry sends (§4.4).
-    pub(crate) fn since(&self, from: usize) -> impl Iterator<Item = (Site, Site, &'static str)> + '_ {
+    pub(crate) fn since(&self, from: usize) -> impl Iterator<Item = (Site, Site, SiteName)> + '_ {
         self.entries
             .iter()
             .enumerate()

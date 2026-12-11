@@ -551,7 +551,7 @@ pub fn with_chatcn<E: IntoElement>(
 ) -> ComponentElement {
     gui::component::once::component(move || {
         install(source);
-        child()
+        child().into_element()
     })
 }
 

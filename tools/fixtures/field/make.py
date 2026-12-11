@@ -39,7 +39,7 @@ UI_BOX = {"Input": "input", "Effects": "build", "Build": "build", "Layout": "lay
           "Commit": "commit"}
 INTERVAL = 16_666_667
 END_NS = 60_000_000_000
-RULES_VERSION = 3  # gui-telemetry's incidents::RULES_VERSION: window logs and perf incidents name it (R4)
+RULES_VERSION = 4  # gui-telemetry's incidents::RULES_VERSION: window logs and perf incidents name it (R4)
 WINDOW = 7
 WINDOW_TELEMETRY = {
     "frames_dropped": 2, "presents_dropped": 3, "gpu_times_lost": 4, "incidents_unsent": 5,
@@ -75,6 +75,28 @@ def uuid_of(text: str) -> str:
     return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}"
 
 
+def fnv(data: bytes, state: int = 0xcbf29ce484222325) -> int:
+    for byte in data:
+        state = ((state ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    return state
+
+
+def site_identity(i: int, name: str) -> tuple:
+    """A site's `kind`, `code` and `at` in gui::profile::SiteName's shape (D395): an engine site (`gui::...`) has
+    its engine kind for both and no call site; a body is the closure of `demo::<name>`, made at line `i` of
+    `src/demo.rs`. The kind hashes the type name and file; the code hashes a stand-in for the body's `TypeId` (the
+    type name: a script has no `TypeId`), the file, line and column. No order takes part (class 47)."""
+    if name.startswith("gui::"):
+        kind = f"{fnv(b'engine' + bytes(1) + name.encode()):016x}"
+        return kind, kind, None
+    ty = f"demo::{name.lower()}::{{{{closure}}}}".encode()
+    at = ("src/demo.rs", i, 5)
+    kind = fnv(bytes(1) + b"file" + bytes(1) + at[0].encode(), fnv(b"body" + bytes(1) + ty))
+    code = fnv(bytes(1) + b"file" + bytes(1) + at[0].encode(), fnv(b"code" + bytes(1) + ty))
+    code = fnv(i.to_bytes(4, "little") + (5).to_bytes(4, "little"), code)
+    return f"{kind:016x}", f"{code:016x}", f"{at[0]}:{at[1]}:{at[2]}"
+
+
 class Sim:
     def __init__(self, label: str, spec: dict):
         self.label, self.spec = label, spec
@@ -83,7 +105,8 @@ class Sim:
         self.session = uuid_of(f"field-fixture-{label}-{spec['seed']}")
         # Site 0 is the root and 1 `<other>` (gui::profile::site), so interned sites start at 2.
         self.site = {key: i for i, (key, _, _) in enumerate(SITES, 2)}
-        self.site_table = [(i, self.site[parent] if parent else fp.ROOT_SITE, name)
+        # Wire v4 rows (D392, D395): `[id, parent, name, kind, code, at]`.
+        self.site_table = [(i, self.site[parent] if parent else fp.ROOT_SITE, name, *site_identity(i, name))
                            for i, (_, parent, name) in enumerate(SITES, 2)]
         self.signal = {name: i for i, name in enumerate(SIGNALS, 1)}
         self.page = 1
@@ -483,7 +506,7 @@ class Sim:
                     "date": anchor + mono_ns // 1_000_000, **fields, **base}
 
         logs = [log("session", "session start", 0, mono0_epoch_ms=anchor, os=spec["os"], arch=spec["arch"],
-                    cpus=8, displays=[{"id": 0, "refresh_ns": INTERVAL}], telemetry_version=3,
+                    cpus=8, displays=[{"id": 0, "refresh_ns": INTERVAL}], telemetry_version=4,
                     gui=f"0.1.0 {spec['commit']}", telemetry="0.1.0", build="release")]
         rum = []
         sent = {"sites": set(), "names": set(), "pages": set()}
@@ -551,7 +574,8 @@ class Sim:
 
     def gesture_signature(self):
         sig = 0xcbf29ce484222325
-        for byte in b"input-latency\x00\x03\x00\x00\x00":
+        # The detector, no site kinds (8 zero bytes: a gesture has no UI site) and the Scroll cause (D392).
+        for byte in b"input-latency\x00" + bytes(8) + b"\x03\x00\x00\x00":
             sig = ((sig ^ byte) * 0x100000001b3) & 0xffffffffffffffff
         return f"{sig:016x}"
 
@@ -574,7 +598,7 @@ class Sim:
         for f in frames:
             pages.add(f["page"])
             names |= {n for n, _ in f["top_writes"]}
-        parents = {i: p for i, p, _ in self.site_table}
+        parents = {row[0]: row[1] for row in self.site_table}
         for sid in list(sites):
             while parents.get(sid):
                 sid = parents[sid]

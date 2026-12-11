@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gui::profile::{Feed, NameDelta, PageLabel, SignalName, WindowProfile};
+use gui::profile::{Feed, NameDelta, PageLabel, SignalName, SiteName, WindowProfile};
 use serde_json::{Map, Value, json};
 
 use crate::encode::{self, FrameEncoder, Head, JANK, Present, UI_FIELDS};
@@ -155,10 +155,10 @@ impl PageStats {
 /// The interners' tables, as the deltas built them, and what is not sent yet (§4.4).
 #[derive(Default)]
 pub(crate) struct Names {
-    sites: HashMap<u32, (u32, &'static str)>,
+    sites: HashMap<u32, (u32, SiteName)>,
     pages: HashMap<u16, PageLabel>,
     signals: HashMap<u32, String>,
-    sites_new: Vec<(u32, u32, &'static str)>,
+    sites_new: Vec<(u32, u32, SiteName)>,
     names_new: Vec<u32>,
     pages_new: Vec<u16>,
     admitted: std::rc::Rc<std::cell::Cell<NamePosition>>,
@@ -180,11 +180,34 @@ impl Names {
             if path.len() >= self.sites.len() {
                 return None;
             }
-            path.push(name);
+            path.push(name.name());
             site = parent;
         }
         path.reverse();
         (!path.is_empty()).then_some(path)
+    }
+
+    /// A site's path of kinds, outermost first, hashed (D392): what a perf signature names. A kind is the body's
+    /// type and label, so the hash survives a line shift and the interner's numbering; a site this table does not
+    /// hold hashes as its id, as [`Self::path`] writes `site#id`.
+    pub(crate) fn kind_path(&self, site: u32) -> u64 {
+        let mut kinds = Vec::new();
+        let mut at = site;
+        while at != ROOT_SITE && kinds.len() < 256 {
+            let Some((parent, name)) = self.sites.get(&at) else {
+                kinds.push([0xff].into_iter().chain(at.to_le_bytes()).collect::<Vec<u8>>());
+                break;
+            };
+            kinds.push(name.kind().to_le_bytes().to_vec());
+            at = *parent;
+        }
+        kinds
+            .iter()
+            .rev()
+            .flatten()
+            .fold(0xcbf2_9ce4_8422_2325, |hash: u64, &byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            })
     }
 
     fn take(&mut self, delta: NameDelta) {
@@ -220,7 +243,7 @@ impl Names {
                 parts.push(format!("site#{at}"));
                 break;
             };
-            parts.push((*name).to_owned());
+            parts.push(name.name().to_owned());
             at = *parent;
         }
         parts.reverse();
@@ -292,8 +315,17 @@ impl Names {
         at.pages = at.pages.saturating_add(pages.len());
         let mut sites = Vec::new();
         for &(id, parent, name) in self.sites_new.iter().skip(at.sites) {
-            let (text, was) = clip(name.to_owned());
-            let entry = json!([id, parent, text]);
+            // `name` is for display only; `kind` (type and label) feeds signatures and `code` (the body and the
+            // call site) keys every aggregation, so two bodies with one display name stay apart (D392).
+            let (text, was) = clip(name.name().to_owned());
+            let entry = json!([
+                id,
+                parent,
+                text,
+                format!("{:016x}", name.kind()),
+                format!("{:016x}", name.code()),
+                name.at()
+            ]);
             if fits(&entry, taken > 0, was) {
                 sites.push(entry);
                 taken = taken.saturating_add(1);
@@ -1292,6 +1324,41 @@ mod tests {
         assert_eq!(incident.get("rules_version"), Some(&version));
     }
 
+    /// Issue 118 (D392): a perf signature hashes the top site's kinds, so two bodies with one display name sign apart
+    /// while one body moved to another line signs the same.
+    #[test]
+    fn a_perf_signature_parts_bodies_of_one_name_and_survives_a_line_shift() {
+        let sign = |name: SiteName| {
+            let mut w = windows();
+            w.name(NameDelta::Site { id: 2, parent: 0, name });
+            let mut bytes = block(1, 7, 0, 1);
+            bytes[8..16].copy_from_slice(&1_u64.to_le_bytes());
+            bytes[256..260].copy_from_slice(&4_u32.to_le_bytes());
+            w.block(&bytes, 0);
+            w.close(Some(10), 0);
+            let logs = &closed(&mut w)[0];
+            let incident = logs.iter().find(|l| l["kind"] == "incident").unwrap();
+            assert_eq!(incident["top"][0]["site"], "Card");
+            incident["incident.signature"].as_str().unwrap().to_owned()
+        };
+        let here = std::panic::Location::caller();
+        let below = {
+            #[track_caller]
+            fn at() -> &'static std::panic::Location<'static> {
+                std::panic::Location::caller()
+            }
+            at()
+        };
+        let (a, b) = (std::any::TypeId::of::<u8>(), std::any::TypeId::of::<u16>());
+        let alpha = sign(SiteName::testing_body(a, "alpha::Card", None, here));
+        let beta = sign(SiteName::testing_body(b, "beta::Card", None, here));
+        let shifted = sign(SiteName::testing_body(a, "alpha::Card", None, below));
+        let labelled = sign(SiteName::testing_body(a, "alpha::Card", Some("Card"), here));
+        assert_ne!(alpha, beta, "two bodies named Card sign apart");
+        assert_eq!(alpha, shifted, "a line shift keeps the signature");
+        assert_ne!(alpha, labelled, "a label is part of a kind");
+    }
+
     #[test]
     fn field_send_b_scroll_incident_points_to_present() {
         let mut w = windows();
@@ -1416,11 +1483,13 @@ mod tests {
         let mut w = windows();
         let long: &'static str = Box::leak("S".repeat(100).into_boxed_str());
         for id in 2..2_000u32 {
-            w.name(NameDelta::Site {
-                id,
-                parent: 0,
-                name: long,
-            });
+            let name = if id % 2 == 0 {
+                SiteName::testing_engine(long)
+            } else {
+                let ty = std::any::TypeId::of::<u8>();
+                SiteName::testing_body(ty, "demo::Card", Some(long), std::panic::Location::caller())
+            };
+            w.name(NameDelta::Site { id, parent: 0, name });
         }
         w.block(&block(1_000, 0, 0, 1), 0);
         w.close(Some(2_000), 0);
@@ -1439,5 +1508,58 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, (2..2_000u64).collect::<Vec<_>>());
         assert!(logs.len() > 2, "{} logs", logs.len());
+    }
+
+    /// A sites row is `[id, parent, name, kind, code, at]` (D395): two bodies with one display name at two call sites
+    /// of one file share a kind and differ in code, two types at one call site differ in code, an engine site has no
+    /// call site, and the kind path follows the kinds only.
+    #[test]
+    fn a_sites_row_carries_the_kind_the_code_and_the_call_site() {
+        let here = std::panic::Location::caller();
+        let there = {
+            #[track_caller]
+            fn at() -> &'static std::panic::Location<'static> {
+                std::panic::Location::caller()
+            }
+            at()
+        };
+        let mut w = windows();
+        let card = |at, ty| SiteName::testing_body(ty, "demo::Card", None, at);
+        let (a, b) = (std::any::TypeId::of::<u8>(), std::any::TypeId::of::<u16>());
+        for (id, parent, name) in [
+            (1, 0, SiteName::testing_engine("app")),
+            (2, 1, card(here, a)),
+            (3, 1, card(there, a)),
+            (4, 1, card(here, b)),
+        ] {
+            w.name(NameDelta::Site { id, parent, name });
+        }
+        let names = &w.names;
+        assert_eq!(names.path(2), names.path(3));
+        assert_eq!(
+            names.kind_path(2),
+            names.kind_path(3),
+            "a call site is not part of a kind"
+        );
+        assert_ne!(names.kind_path(1), names.kind_path(2));
+        w.block(&block(1_000, 0, 0, 1), 0);
+        w.close(Some(2_000), 0);
+        let logs = &closed(&mut w)[0];
+        let rows: Vec<Value> = logs
+            .iter()
+            .filter_map(|log| log.get("names").and_then(|n| n["sites"].as_array()))
+            .flatten()
+            .cloned()
+            .collect();
+        let row = |id: u64| rows.iter().find(|r| r[0] == id).cloned().unwrap();
+        assert_eq!(row(1)[2], "app");
+        assert_eq!(row(1)[5], Value::Null, "an engine site has no call site");
+        assert_eq!(row(2)[2], "Card");
+        assert_eq!(row(2)[3], row(3)[3], "one body type and label is one kind");
+        assert_ne!(row(2)[4], row(3)[4], "two call sites are two codes");
+        assert_ne!(row(2)[4], row(4)[4], "two types at one call site are two codes");
+        let at = row(2)[5].as_str().unwrap().to_owned();
+        assert!(at.ends_with(&format!(":{}:{}", here.line(), here.column())), "{at}");
+        assert!(row(2)[3].as_str().is_some_and(|k| k.len() == 16));
     }
 }

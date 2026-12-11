@@ -74,7 +74,7 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
   `present_seq` if a present carried its end. ADR-0040 incidents keep their own fields.
 - `event`: app fields under `app.<key>`.
 
-`rules_version` is gui-telemetry's `incidents::RULES_VERSION` (3 in the fixtures): the version of the rules that
+`rules_version` is gui-telemetry's `incidents::RULES_VERSION` (4 in the fixtures): the version of the rules that
 judged the frames (the `detectors` bits of `gui::profile::detect`, the jank classes, long tasks and the perf
 incident rules). It is bumped whenever one of them changes, so a series never mixes two definitions. A log without
 it was judged before rules were versioned; the tool reads it as 0, `sessions` lists each session's versions, and
@@ -102,12 +102,30 @@ The generator charges each simulated op's self time once to the outer phase that
 again to its nested metric; `selftest-obs` checks every frame's phases hold at least their ops' self time. A Chrome
 trace (`flame --format trace`) lays out only the outer phases and the forgiven wait in sequence and draws the
 nested ops inside their phase.
-Logs with `rules_version` below 3 counted `effects` and `bindings` twice in `ui` and in long tasks.
+Logs with `rules_version` below 3 counted `effects` and `bindings` twice in `ui` and in long tasks. Below 4, a perf
+signature hashed the top site's printed path, so bodies of one short name signed together (issue 118).
 
-`names` delta: `{"sites": [[id, parent, name]], "names": [[id, text]], "pages": [[id, name]]}`. A site's path is
-its parent chain up to the root. Site 0 is the root, site 1 `<other>` (the fold target) and `…` a fold site; name
-0 and page 0xFFFF are `<other>`, page 0 is "no page". The tool merges the deltas of every log of a session before
-decoding, so their order does not matter.
+`names` delta: `{"sites": [[id, parent, name, kind, code, at]], "names": [[id, text]], "pages": [[id, name]]}`. A
+site's path is its parent chain up to the root. Site 0 is the root, site 1 `<other>` (the fold target) and `…` a fold
+site; name 0 and page 0xFFFF are `<other>`, page 0 is "no page". The tool merges the deltas of every log of a session
+before decoding, so their order does not matter.
+
+A sites row (wire v4, D395, `gui::profile::SiteName`):
+- `name` is for display only: a body's label, else its type's last path segment without generic arguments
+  (`card`), else an engine name (`app`, `each`, `gui::Scrollbar`, `…`). Two sites may print one name, and a label
+  may hold `>`, `@` or NUL, so a path is never keyed or split by its text.
+- `code` (16 hex digits) tells sites apart within a build and is the same in every session of it: FNV-1a over the
+  body's `TypeId`, its label and the constructor's call site (the file scrubbed as below, line and column). No
+  mount order takes part (class 47). A body chosen at run time (a table of fn pointers at one call site) is one
+  code until each is labelled. An engine site's code is its kind. Every aggregation keys a path on its codes
+  (`Names.path` gives Keyed segments).
+- `kind` (16 hex digits): FNV-1a over the full type name, the label and the scrubbed file, with no line, so it
+  survives a line shift. A perf incident's signature hashes the top site's path of kinds. Bodies that share a kind
+  and differ in code are listed by `explain` as "bodies grouped in signatures" (label them to sign them apart).
+- `at`: the constructor's call site, `file:line:col`, the file without a machine prefix (a registry path from
+  `<crate>-<version>/` on); null for an engine site.
+
+A v3 row, `[id, parent, name]`, has neither: the tool keys it by its name.
 
 ## RUM
 
@@ -133,7 +151,7 @@ before dropping actions, errors or long tasks.
 
 A frames, profile or incident blob is zlib level 6 (HTTP `deflate`, RFC 9110 §8.4.1.2), then base85
 in the RFC 1924 alphabet (Python `base64.b85encode(data, pad=False)`), in one JSON string.
-The session's `telemetry_version` is 3.
+The session's `telemetry_version` is 4 (3 sent sites rows as `[id, parent, name]`).
 
 **`profile` blob** (§6, `gui::profile::fold`): unsigned LEB128 varints `version, folded, stacks`, then per stack,
 in key order, `page, why, phase, site, op, count, unchanged, self_ns, max_ns`. A folded stack has site `<other>`,

@@ -141,6 +141,7 @@
 #[non_exhaustive] pub struct gui::profile::DrawnCounts
 #[non_exhaustive] pub struct gui::profile::Handled<'a>
 #[non_exhaustive] pub struct gui::profile::Shows<'a>
+#[non_exhaustive] pub struct gui::profile::SiteName(_)
 #[non_exhaustive] pub struct gui::reactive::Graph
 #[non_exhaustive] pub struct gui::reactive::LateWrite
 #[non_exhaustive] pub struct gui::reactive::ReactiveTrace
@@ -821,6 +822,7 @@ impl core::clone::Clone for gui::profile::PageLabel
 impl core::clone::Clone for gui::profile::PageSite
 impl core::clone::Clone for gui::profile::SignalName
 impl core::clone::Clone for gui::profile::Sink
+impl core::clone::Clone for gui::profile::SiteName
 impl core::clone::Clone for gui::profile::WindowProfile
 impl core::clone::Clone for gui::reactive::Change
 impl core::clone::Clone for gui::reactive::Changes
@@ -1219,6 +1221,7 @@ impl core::clone::TrivialClone for gui::profile::NameDelta
 impl core::clone::TrivialClone for gui::profile::PageLabel
 impl core::clone::TrivialClone for gui::profile::PageSite
 impl core::clone::TrivialClone for gui::profile::SignalName
+impl core::clone::TrivialClone for gui::profile::SiteName
 impl core::clone::TrivialClone for gui::reactive::Change
 impl core::clone::TrivialClone for gui::reactive::Graph
 impl core::clone::TrivialClone for gui::reactive::Phase
@@ -1548,6 +1551,7 @@ impl core::cmp::Eq for gui::profile::PageLabel
 impl core::cmp::Eq for gui::profile::PageSite
 impl core::cmp::Eq for gui::profile::SignalName
 impl core::cmp::Eq for gui::profile::Sink
+impl core::cmp::Eq for gui::profile::SiteName
 impl core::cmp::Eq for gui::profile::WindowProfile
 impl core::cmp::Eq for gui::reactive::Change
 impl core::cmp::Eq for gui::reactive::Changes
@@ -1947,6 +1951,7 @@ impl core::cmp::PartialEq for gui::profile::PageLabel
 impl core::cmp::PartialEq for gui::profile::PageSite
 impl core::cmp::PartialEq for gui::profile::SignalName
 impl core::cmp::PartialEq for gui::profile::Sink
+impl core::cmp::PartialEq for gui::profile::SiteName
 impl core::cmp::PartialEq for gui::profile::WindowProfile
 impl core::cmp::PartialEq for gui::reactive::Change
 impl core::cmp::PartialEq for gui::reactive::Changes
@@ -2740,6 +2745,7 @@ impl core::fmt::Debug for gui::profile::PageLabel
 impl core::fmt::Debug for gui::profile::PageSite
 impl core::fmt::Debug for gui::profile::SignalName
 impl core::fmt::Debug for gui::profile::Sink
+impl core::fmt::Debug for gui::profile::SiteName
 impl core::fmt::Debug for gui::profile::WindowProfile
 impl core::fmt::Debug for gui::reactive::Change
 impl core::fmt::Debug for gui::reactive::Changes
@@ -3262,6 +3268,7 @@ impl core::marker::Copy for gui::profile::NameDelta
 impl core::marker::Copy for gui::profile::PageLabel
 impl core::marker::Copy for gui::profile::PageSite
 impl core::marker::Copy for gui::profile::SignalName
+impl core::marker::Copy for gui::profile::SiteName
 impl core::marker::Copy for gui::reactive::Change
 impl core::marker::Copy for gui::reactive::Graph
 impl core::marker::Copy for gui::reactive::Phase
@@ -3788,6 +3795,7 @@ impl core::marker::Freeze for gui::profile::PageLabel
 impl core::marker::Freeze for gui::profile::PageSite
 impl core::marker::Freeze for gui::profile::SignalName
 impl core::marker::Freeze for gui::profile::Sink
+impl core::marker::Freeze for gui::profile::SiteName
 impl core::marker::Freeze for gui::profile::WindowProfile
 impl core::marker::Freeze for gui::reactive::Change
 impl core::marker::Freeze for gui::reactive::Changes
@@ -4301,6 +4309,7 @@ impl core::marker::Send for gui::profile::PageLabel
 impl core::marker::Send for gui::profile::PageSite
 impl core::marker::Send for gui::profile::SignalName
 impl core::marker::Send for gui::profile::Sink
+impl core::marker::Send for gui::profile::SiteName
 impl core::marker::Send for gui::profile::WindowProfile
 impl core::marker::Send for gui::reactive::Change
 impl core::marker::Send for gui::reactive::Changes
@@ -4757,6 +4766,7 @@ impl core::marker::StructuralPartialEq for gui::profile::NameDelta
 impl core::marker::StructuralPartialEq for gui::profile::PageLabel
 impl core::marker::StructuralPartialEq for gui::profile::PageSite
 impl core::marker::StructuralPartialEq for gui::profile::SignalName
+impl core::marker::StructuralPartialEq for gui::profile::SiteName
 impl core::marker::StructuralPartialEq for gui::profile::WindowProfile
 impl core::marker::StructuralPartialEq for gui::reactive::Change
 impl core::marker::StructuralPartialEq for gui::reactive::Changes
@@ -5258,6 +5268,7 @@ impl core::marker::Sync for gui::profile::PageLabel
 impl core::marker::Sync for gui::profile::PageSite
 impl core::marker::Sync for gui::profile::SignalName
 impl core::marker::Sync for gui::profile::Sink
+impl core::marker::Sync for gui::profile::SiteName
 impl core::marker::Sync for gui::profile::WindowProfile
 impl core::marker::Sync for gui::reactive::Change
 impl core::marker::Sync for gui::reactive::Changes
@@ -5832,6 +5843,7 @@ impl core::marker::Unpin for gui::profile::PageLabel
 impl core::marker::Unpin for gui::profile::PageSite
 impl core::marker::Unpin for gui::profile::SignalName
 impl core::marker::Unpin for gui::profile::Sink
+impl core::marker::Unpin for gui::profile::SiteName
 impl core::marker::Unpin for gui::profile::WindowProfile
 impl core::marker::Unpin for gui::reactive::Change
 impl core::marker::Unpin for gui::reactive::Changes
@@ -6416,6 +6428,7 @@ impl core::marker::UnsafeUnpin for gui::profile::PageLabel
 impl core::marker::UnsafeUnpin for gui::profile::PageSite
 impl core::marker::UnsafeUnpin for gui::profile::SignalName
 impl core::marker::UnsafeUnpin for gui::profile::Sink
+impl core::marker::UnsafeUnpin for gui::profile::SiteName
 impl core::marker::UnsafeUnpin for gui::profile::WindowProfile
 impl core::marker::UnsafeUnpin for gui::reactive::Change
 impl core::marker::UnsafeUnpin for gui::reactive::Changes
@@ -6954,6 +6967,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageLabel
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::PageSite
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::SignalName
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::Sink
+impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::SiteName
 impl core::panic::unwind_safe::RefUnwindSafe for gui::profile::WindowProfile
 impl core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Change
 impl core::panic::unwind_safe::RefUnwindSafe for gui::reactive::Changes
@@ -7477,6 +7491,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageLabel
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::PageSite
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::SignalName
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::Sink
+impl core::panic::unwind_safe::UnwindSafe for gui::profile::SiteName
 impl core::panic::unwind_safe::UnwindSafe for gui::profile::WindowProfile
 impl core::panic::unwind_safe::UnwindSafe for gui::reactive::Change
 impl core::panic::unwind_safe::UnwindSafe for gui::reactive::Changes
@@ -8085,6 +8100,7 @@ impl gui::profile::FeedWaker
 impl gui::profile::Frame
 impl gui::profile::Joiner
 impl gui::profile::Sink
+impl gui::profile::SiteName
 impl gui::profile::WindowProfile
 impl gui::scene::GpuPasses
 impl gui::scene::Item
@@ -15337,6 +15353,14 @@ pub fn gui::profile::Sink::attach(self)
 pub fn gui::profile::Sink::clone(&self) -> gui::profile::Sink
 pub fn gui::profile::Sink::eq(&self, &Self) -> bool
 pub fn gui::profile::Sink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::SiteName::assert_fields_are_eq(&self)
+pub fn gui::profile::SiteName::at(&self) -> core::option::Option<alloc::string::String>
+pub fn gui::profile::SiteName::clone(&self) -> gui::profile::SiteName
+pub fn gui::profile::SiteName::code(&self) -> u64
+pub fn gui::profile::SiteName::eq(&self, &gui::profile::SiteName) -> bool
+pub fn gui::profile::SiteName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::profile::SiteName::kind(&self) -> u64
+pub fn gui::profile::SiteName::name(&self) -> &'static str
 pub fn gui::profile::WindowProfile::add(&mut self, &[u8]) -> bool
 pub fn gui::profile::WindowProfile::assert_fields_are_eq(&self)
 pub fn gui::profile::WindowProfile::clear(&mut self)
@@ -19285,7 +19309,7 @@ pub gui::profile::NameDelta::Signal::id: u32
 pub gui::profile::NameDelta::Signal::name: gui::profile::SignalName
 pub gui::profile::NameDelta::Site
 pub gui::profile::NameDelta::Site::id: u32
-pub gui::profile::NameDelta::Site::name: &'static str
+pub gui::profile::NameDelta::Site::name: gui::profile::SiteName
 pub gui::profile::NameDelta::Site::parent: u32
 pub gui::profile::NameDelta::Wall
 pub gui::profile::NameDelta::Wall::epoch_ms: u64
@@ -20871,6 +20895,7 @@ shape struct gui::profile::Joiner opaque private_fields
 shape struct gui::profile::PageSite opaque private_fields
 shape struct gui::profile::Shows non_exhaustive
 shape struct gui::profile::Sink opaque private_fields
+shape struct gui::profile::SiteName non_exhaustive private_fields
 shape struct gui::profile::WindowProfile opaque private_fields
 shape struct gui::reactive::Graph non_exhaustive
 shape struct gui::reactive::LateWrite non_exhaustive

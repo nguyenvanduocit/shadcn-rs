@@ -123,8 +123,11 @@ fn class3_site_ids_stable_and_never_reused() {
     assert_eq!(s.path(cell), "App>A>Row>Cell");
     assert_eq!(s.parent(cell), Some(row));
     assert_eq!(s.parent(Site::ROOT), None);
-    assert_eq!(s.name(row), Some("Row"));
-    let delta: Vec<_> = s.since(before).collect();
+    assert_eq!(s.name(row).map(|n| n.name()), Some("Row"));
+    let delta: Vec<_> = s
+        .since(before)
+        .map(|(site, parent, name)| (site, parent, name.name()))
+        .collect();
     assert_eq!(delta, vec![(cell, row, "Cell")]);
     // An unknown parent folds into <other>, counted.
     assert_eq!(s.intern(Site::from_raw(999_999), "X"), Site::OTHER);
@@ -1436,6 +1439,124 @@ fn class13_site_overflow_allocates_nothing() {
     });
     assert_eq!(allocs, 0);
     assert_eq!(s.folded(), 200);
+}
+
+/// D392: a site shows its body's last path segment without generic
+/// arguments; what it cannot read it shows whole. Display only.
+#[test]
+fn a_body_shows_its_short_type_name() {
+    use super::site::short_type_name;
+    for (ty, shown) in [
+        ("app::card::{{closure}}", "card"),
+        ("app::item<alloc::string::String>::{{closure}}", "item"),
+        ("app::f::<u8>::{{closure}}", "f"),
+        ("<app::Panel as app::A>::card::{{closure}}", "card"),
+        ("fn() -> gui::element::Element", "Element"),
+        ("app::map<fn(u8) -> u8>::{{closure}}", "map"),
+        ("app::glyph<'x'>::{{closure}}", "glyph"),
+    ] {
+        assert_eq!(short_type_name(ty), shown, "{ty}");
+    }
+}
+
+/// A body key for the interner tests: one type and call site, told apart
+/// by `label`.
+fn body(label: &'static str) -> super::site::Key {
+    super::site::Key::Body(super::site::Body {
+        type_id: std::any::TypeId::of::<fn() -> u8>(),
+        at: Location::caller(),
+        ty: "app::card::{{closure}}",
+        label: Some(label),
+    })
+}
+
+/// Class 13 (D395 §3; review r1 finding 3): a known body is its site with
+/// no allocation, below the cap and past it; past the cap a new body folds
+/// with none. The interner that checks the cap first is caught.
+#[test]
+fn class13_a_known_body_past_the_cap_is_itself_and_allocates_nothing() {
+    let labels: Vec<&'static str> = (0..=MAX_SITES).map(|n| leak(format!("b{n}"))).collect();
+    let mut s = Sites::new();
+    let first = s.intern_as(Site::ROOT, body(labels[0]));
+    let (again, allocs) = crate::heap::allocations(|| s.intern_as(Site::ROOT, body(labels[0])));
+    assert_eq!((again, allocs), (first, 0), "a known body below the cap");
+    for label in labels.iter().take(MAX_SITES).skip(1) {
+        s.intern_as(Site::ROOT, body(label));
+    }
+    let ((known, late), allocs) = crate::heap::allocations(|| {
+        (
+            s.intern_as(Site::ROOT, body(labels[0])),
+            s.intern_as(Site::ROOT, body(labels[MAX_SITES])),
+        )
+    });
+    assert_eq!(known, first, "a known body past the cap");
+    assert_eq!(s.name(late).map(|n| n.name()), Some(super::site::FOLD_NAME));
+    assert_eq!(allocs, 0);
+    assert_eq!(s.folded(), 1);
+    s.broken = Some(super::site::Broken::CapFirst);
+    assert_ne!(
+        s.intern_as(Site::ROOT, body(labels[0])),
+        first,
+        "the cap-first variant is caught"
+    );
+}
+
+/// Class 13 (D395 §3): a body's code and kind, and the scrub they read,
+/// allocate nothing; a new site allocates only its tables' growth, so one
+/// that fits in them allocates nothing.
+#[test]
+fn class13_a_new_site_allocates_only_its_tables_growth() {
+    let key = |label| match body(label) {
+        super::site::Key::Body(b) => b,
+        super::site::Key::Engine(_) => unreachable!("a body"),
+    };
+    let b = key("Card");
+    let path = "/home/u/.cargo/registry/src/index.crates.io-0/app-1.0/src/card.rs";
+    let ((code, kind, segments), allocs) = crate::heap::allocations(|| {
+        (
+            super::site::code_of(&b),
+            super::site::kind_of(b.ty, b.label, path),
+            crate::field::scrubbed_segments(path).count(),
+        )
+    });
+    assert_eq!(allocs, 0, "the code, the kind and the scrub");
+    assert_ne!((code, kind), (0, 0));
+    assert_eq!(segments, 3, "app-1.0/src/card.rs");
+    let mut s = Sites::new();
+    s.intern_as(Site::ROOT, body("a"));
+    let (second, allocs) = crate::heap::allocations(|| s.intern_as(Site::ROOT, body("b")));
+    assert_eq!(allocs, 0, "a new site that fits in its tables");
+    assert_eq!(s.name(second).map(|n| n.name()), Some("b"));
+}
+
+/// Review r1 finding 4: a session's names die with it. 1,000 sessions that
+/// each name ten bodies leave the process's live heap where it started (r1
+/// leaked a built name per site: 14 bytes each, 140,000 here). Other tests
+/// allocate meanwhile, so the least growth of eight trials is judged.
+#[test]
+fn class13_dropped_sessions_leave_the_heap_where_it_started() {
+    let live = || i128::try_from(smelt_perf::alloc::snapshot().current_bytes).unwrap_or(i128::MAX);
+    let labels: [&'static str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    let session = || {
+        let mut s = Sites::new();
+        let app = s.intern(Site::ROOT, "app");
+        for label in labels {
+            s.intern_as(app, body(label));
+        }
+        drop(s);
+    };
+    session();
+    let least = (0..8)
+        .map(|_| {
+            let before = live();
+            for _ in 0..1_000 {
+                session();
+            }
+            live().saturating_sub(before)
+        })
+        .min()
+        .unwrap_or(i128::MAX);
+    assert!(least < 70_000, "{least} bytes kept by 1,000 dropped sessions");
 }
 
 /// Class 13 (r2, Claude): the window profile is bounded in memory between

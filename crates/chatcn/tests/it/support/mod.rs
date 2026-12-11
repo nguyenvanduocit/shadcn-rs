@@ -48,7 +48,7 @@ pub fn mount_sized<E: IntoElement>(width: u32, height: u32, view: impl FnOnce() 
             gui::component::once::component(move || {
                 shadcn::install(shadcn::Theme::default(), shadcn::VEGA);
                 chatcn::theme::install(chatcn::Preset::Ink.into());
-                view()
+                view().into_element()
             })
         },
         width,

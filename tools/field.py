@@ -1138,6 +1138,52 @@ def frames_resend_referee():
     return len(store.find("resend").frames_logs) == 4 and store.duplicates == 4
 
 
+def names_collide_checks(check):
+    """D392, D395 (review r1 finding 2): sites whose names print alike stay apart in every aggregation, because a
+    path is keyed by its codes: a name holding `>`, two names clipped to one text, two bodies of one short name. A
+    body is one row across sessions that numbered its site apart (class 47)."""
+    def hx(n):
+        return f"{n:016x}"
+
+    s = fp.Session("collide")
+    s.names.merge({"sites": [
+        [2, 0, "A", hx(1), hx(11), "src/a.rs:1:1"], [3, 2, "B", hx(2), hx(12), "src/a.rs:2:1"],
+        [4, 3, "C", hx(3), hx(13), "src/a.rs:3:1"], [5, 2, "B>C", hx(4), hx(14), "src/a.rs:4:1"],
+        [6, 2, "x" * 253 + "…", hx(5), hx(15), "src/a.rs:5:1"], [7, 2, "x" * 253 + "…", hx(6), hx(16), "src/a.rs:6:1"],
+        [8, 2, "card", hx(7), hx(17), "src/a.rs:7:1"], [9, 2, "card", hx(7), hx(18), "src/a.rs:8:1"],
+        [10, 2, "row", hx(8), hx(19), "src/a.rs:9:1"], [11, 2, "row", hx(8), hx(20), "src/a.rs:9:1"]]})
+    s.stacks = [{"page": fp.PAGE_NONE, "why": fp.why("Mount", 2), "phase": fp.PHASE["Build"], "op": fp.OP["Setup"],
+                 "site": site, "count": 1, "unchanged": 0, "self_ns": 10, "max_ns": 10} for site in range(4, 12)]
+    agg = fp.aggregate_stacks([s])
+    check("sites printed alike stay apart: joined by >, clipped, one short name, one loop",
+          len(agg) == 8 and all(a.count == 1 for a in agg.values()) and len({k[0] for k in agg}) == 8,
+          sorted((str(k[0])[:12], a.count) for k, a in agg.items()))
+    check("their printed paths still collide (the keys part them, not the text)",
+          s.names.site(4) == "A>B>C" == str(s.names.site(5)) and s.names.site(4) != s.names.site(5))
+    samples = fp.merge_samples(fp.samples_from_profiles([s]))
+    check("flame stacks keep them apart too", len(samples) == 8, len(samples))
+    check("bodies grouped in signatures: one kind with several codes",
+          s.names.grouped_bodies() == [("card", hx(7), 2, ["src/a.rs:7:1", "src/a.rs:8:1"]),
+                                       ("row", hx(8), 2, ["src/a.rs:9:1"])], s.names.grouped_bodies())
+    old = fp.Names()
+    old.merge({"sites": [[2, 0, "App"], [3, 2, "Row"], [4, 2, "Row"]]})
+    check("a v3 row (no kind, no code) reads by its name", old.site(3) == old.site(4) == "App>Row")
+    # Class 47 (D395): a session numbers its sites in mount order, a code is the same in every session. Two sessions
+    # that mounted a router's two pages in swapped orders give one row per page.
+    swapped = []
+    for sid, (home, settings) in (("one", (2, 3)), ("two", (3, 2))):
+        t = fp.Session(sid)
+        t.names.merge({"sites": [[home, 0, "page", hx(30), hx(31), "src/r.rs:4:5"],
+                                 [settings, 0, "page", hx(30), hx(32), "src/r.rs:4:5"]]})
+        t.stacks = [{"page": fp.PAGE_NONE, "why": fp.why("Mount", site), "phase": fp.PHASE["Build"],
+                     "op": fp.OP["Setup"], "site": site, "count": count, "unchanged": 0, "self_ns": 10,
+                     "max_ns": 10} for site, count in ((home, 1), (settings, 5))]
+        swapped.append(t)
+    agg = fp.aggregate_stacks(swapped)
+    check("one row per body across sessions that numbered its sites in swapped orders (class 47)",
+          sorted(a.count for a in agg.values()) == [2, 10], sorted((str(k[0]), a.count) for k, a in agg.items()))
+
+
 def selftest_obs():
     checks = []
 
@@ -1145,6 +1191,7 @@ def selftest_obs():
         checks.append((name, bool(ok), detail))
 
     frame_delta_checks(check)
+    names_collide_checks(check)
     files = fixture_maker().build()
     stale = [name for name, text in files.items()
              if not (fp.FIXTURES / name).exists() or (fp.FIXTURES / name).read_text() != text]

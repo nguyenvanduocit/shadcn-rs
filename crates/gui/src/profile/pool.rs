@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use super::record::{
     BLOCK_BYTES, BLOCK_ENTRY_BYTES, BLOCK_HEADER_BYTES, BlockScratch, FRAME_RECORD_BYTES, FrameRecord, encode_block,
 };
-use super::site::{Name, Names, PageName, Pages, Sites};
+use super::site::{Name, Names, PageName, Pages, SiteName, Sites};
 use super::tally::Entry;
 use super::{Handled, Shows};
 use crate::compositor::present::{PresentFeed, PresentSink, PresentVisitor, present_channel};
@@ -711,8 +711,10 @@ pub enum NameDelta {
         id: u32,
         /// Its parent's site.
         parent: u32,
-        /// Its name: a component type, `<other>` or `…` (a fold).
-        name: &'static str,
+        /// What it is: a component body, an engine site, `<other>` or `…`
+        /// (a fold). Key a path on its codes ([`SiteName::code`]); show it
+        /// by [`SiteName::name`] (D392, D393).
+        name: SiteName,
     },
     /// A signal's name (the id of a `Signal` cause).
     Signal {

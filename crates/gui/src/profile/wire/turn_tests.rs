@@ -17,7 +17,7 @@ use super::super::detect::Joiner;
 use super::super::record::{FRAME_RECORD_BYTES, FrameRecord, UiTime, decode_block};
 use super::super::tally::Entry;
 use super::super::{CauseKind, Op};
-use super::{depth, site_path};
+use super::{depth, site_labelled, site_path};
 use crate::prelude::*;
 use crate::reactive::Signal;
 use crate::{div, once, text};
@@ -114,7 +114,7 @@ fn assert_one_long_turn(blocks: &[Vec<u8>], op: Op, kind: CauseKind, named: &str
     let delivery = delivery.unwrap_or_else(|| panic!("a {op:?} entry in {attribution:?}"));
     assert_eq!(delivery.key.why.kind(), kind);
     assert!(
-        site_path(delivery.key.site).ends_with(named),
+        site_labelled(delivery.key.site, named),
         "charged where it ran: {}",
         site_path(delivery.key.site)
     );
@@ -199,7 +199,7 @@ fn timer_span_r1_a_timer_that_changes_the_screen_is_its_frames_time() {
         .copied()
         .collect();
     assert_eq!(timers.len(), 1, "{timers:?}");
-    assert!(timers.iter().all(|e| site_path(e.key.site).ends_with("Clock")));
+    assert!(timers.iter().all(|e| site_labelled(e.key.site, "Clock")));
     assert!(unframed(&blocks(&mut feed)).is_empty());
 }
 

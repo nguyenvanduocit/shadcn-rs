@@ -923,7 +923,7 @@ pub fn message_scroller_provider<M, E: IntoElement>(
                 state
             }
         };
-        body(&scroller)
+        body(&scroller).into_element()
     })
 }
 

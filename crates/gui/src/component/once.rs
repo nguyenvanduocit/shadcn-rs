@@ -13,7 +13,17 @@ use crate::reactive::Signal;
 /// it makes, provides and registers is the instance's, ended as it
 /// unmounts), and builds the description it shows for its life.
 ///
+/// Field data names it by the static code of this call: its body's type,
+/// the call site of this constructor and its label (ADR-0051 §3.1, D395),
+/// so `#[track_caller]` holds in every build. A body chosen at run time is
+/// one site per type, call site and label, as the rows of a list are: fn
+/// pointers or boxed bodies picked from a table at one call site, a closure
+/// that calls a captured fn pointer or `&dyn Fn`, and identical fns the
+/// optimiser folds into one. Give each such body its own
+/// [`ComponentElement::named`] (a router names its routes) to tell them
+/// apart in field data.
 #[must_use]
+#[track_caller]
 pub fn component<E, F>(body: F) -> ComponentElement
 where
     E: IntoElement,
@@ -24,6 +34,12 @@ where
         retry_window: false,
         key: None,
         name: super::short_name::<F>(),
+        site: crate::profile::site::Key::Body(crate::profile::site::Body {
+            type_id: std::any::TypeId::of::<F>(),
+            at: std::panic::Location::caller(),
+            ty: std::any::type_name::<F>(),
+            label: None,
+        }),
         mount: super::Mount::Body(Box::new(move || body.clone()().into_element())),
         type_id: std::any::TypeId::of::<F>(),
         fallthrough: None,

@@ -556,9 +556,44 @@ def decode_profile(raw: bytes) -> list:
 # Names: the per-session tables sent as deltas with each window (ADR-0051 s4.4).
 
 
+class Keyed(str):
+    """A text to print that compares by its key (D392): a site's code path, so two sites whose names print alike
+    (a label holding `>`, two bodies of one short name, a clipped name) stay apart in every aggregation. It hashes
+    as its text, so it may share a dict with plain strings; against a plain string it compares as text."""
+
+    __slots__ = ("key",)
+
+    def __new__(cls, text: str, key):
+        obj = super().__new__(cls, text)
+        obj.key = key
+        return obj
+
+    def __eq__(self, other):
+        if isinstance(other, Keyed):
+            return self.key == other.key
+        return str.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = str.__hash__
+
+    def __reduce__(self):
+        return (Keyed, (str(self), self.key))
+
+
+def key_of(text) -> tuple:
+    """The key a text aggregates by: a Keyed text's key, else the text."""
+    return text.key if isinstance(text, Keyed) else (text,)
+
+
 class Names:
+    """A session's interner tables. A site is `(parent, name, kind, code, at)`: `name` prints, `code` (16 hex
+    digits, wire v4, D392) tells sites apart, `kind` is what a signature names; a v3 row has neither, so its name
+    stands for both."""
+
     def __init__(self):
-        self.sites = {ROOT_SITE: (None, ""), OTHER_SITE: (ROOT_SITE, "<other>")}
+        self.sites = {ROOT_SITE: (None, "", None, None, None), OTHER_SITE: (ROOT_SITE, "<other>", None, None, None)}
         self.names = {0: "<other>"}
         self.pages = {PAGE_NONE: "-", PAGE_OTHER: "<other>"}
         self._paths = {}
@@ -566,8 +601,10 @@ class Names:
     def merge(self, delta) -> None:
         if not isinstance(delta, dict):
             return
-        for sid, parent, name in delta.get("sites", ()):
-            self.sites[int(sid)] = (int(parent), str(name))
+        for row in delta.get("sites", ()):
+            sid, parent, name, *rest = row
+            kind, code, at = (list(rest) + [None, None, None])[:3]
+            self.sites[int(sid)] = (int(parent), str(name), kind, code, at)
         for nid, name in delta.get("names", ()):
             self.names[int(nid)] = str(name)
         for pid, name in delta.get("pages", ()):
@@ -575,6 +612,7 @@ class Names:
         self._paths.clear()
 
     def path(self, sid: int) -> tuple:
+        """The site's segments from the root, each a Keyed name keyed by its code."""
         if sid in self._paths:
             return self._paths[sid]
         segments, seen, cur = [], set(), sid
@@ -582,17 +620,29 @@ class Names:
             seen.add(cur)
             entry = self.sites.get(cur)
             if entry is None:
-                segments.append(f"site#{cur}")
+                segments.append(Keyed(f"site#{cur}", ("site#", cur)))
                 break
-            parent, name = entry
-            segments.append(name)
+            parent, name, _, code, _ = entry
+            segments.append(Keyed(name, ("code", code) if code else ("name", name)))
             cur = parent
-        result = tuple(reversed(segments)) or ("<root>",)
+        result = tuple(reversed(segments)) or (Keyed("<root>", ("root",)),)
         self._paths[sid] = result
         return result
 
     def site(self, sid: int) -> str:
-        return ">".join(self.path(sid))
+        """The site's path to print, joined by `>`, keyed by its segments' codes."""
+        path = self.path(sid)
+        return Keyed(">".join(path), tuple(seg.key for seg in path))
+
+    def grouped_bodies(self) -> list:
+        """Kinds that more than one body of this build carry (D392): what one signature groups. Each is
+        `(name, kind, bodies, [at...])`: how many bodies and their call sites, the most bodies first."""
+        codes = defaultdict(dict)
+        for _, name, kind, code, at in self.sites.values():
+            if kind and code:
+                codes[(name, kind)][code] = at or "-"
+        return sorted(((name, kind, len(ats), sorted(set(ats.values()))) for (name, kind), ats in codes.items()
+                       if len(ats) > 1), key=lambda g: (-g[2], g[0], g[1]))
 
     def name(self, nid: int) -> str:
         return self.names.get(nid, f"name#{nid}")
@@ -608,7 +658,8 @@ class Names:
             text = name_of(INPUT_KINDS, ident >> INPUT_SEQ_BITS)
             return f"Input({text}#{ident & ((1 << INPUT_SEQ_BITS) - 1)})" if exact else f"Input({text})"
         if kind in SITE_WHYS:
-            return f"{kind}({self.site(ident)})"
+            site = self.site(ident)
+            return Keyed(f"{kind}({site})", (kind, site.key))
         if kind == "Resize":
             return f"Resize(window {ident})"
         if kind in ("Theme", "Unknown"):
@@ -1589,8 +1640,14 @@ def findings(session: Session, window=None) -> list:
         site, why_text, phase, op = key
         if not why_text.startswith("Scroll(") or op not in ROW_OPS:
             continue
-        scroller = why_text[len("Scroll("):-1]
-        if site == scroller or not site.startswith(scroller + ">") or "gui::Scrollbar" in site:
+        # Under the scroller by codes, not by text (D392): a label holding `>` is no ancestor.
+        if isinstance(why_text, Keyed) and isinstance(site, Keyed):
+            scroller, path = why_text.key[1], site.key
+            under = len(path) > len(scroller) and path[:len(scroller)] == scroller
+        else:
+            scroller = why_text[len("Scroll("):-1]
+            under = site != scroller and site.startswith(scroller + ">")
+        if not under or "gui::Scrollbar" in site:
             continue
         if a.count >= 64 and 2 * a.unchanged >= a.count:
             add("per-row-scroll", key, a, "no per-row work in a long list",
@@ -1656,6 +1713,13 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
         out.append(f"   {f['detail']}; self {ms(f['self_ns'])} ms, waste {ms(f['waste_ns'])} ms; pages "
                    f"{', '.join(p.split('>')[-1] for p in f['pages'])}; breaks: {f['principle']}")
 
+    grouped = session.names.grouped_bodies()
+    if grouped:
+        out.append("\n== Bodies grouped in signatures (one type and label, several call sites; label them to part them)")
+        for name, kind, bodies, ats in grouped[:limit]:
+            out.append(f"- {name} (kind {kind}): {bodies} bodies at {', '.join(ats[:4])}"
+                       + (f" and {len(ats) - 4} more" if len(ats) > 4 else ""))
+
     out.append("\n== What ran, by why (the write or event at the root of each op's chain)")
     agg = aggregate_stacks([session], window=window)
     by_why = defaultdict(Agg)
@@ -1665,7 +1729,8 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
         by_why[why_text].unchanged += a.unchanged
         by_why[why_text].self_ns += a.self_ns
         by_why[why_text].waste_ns += a.waste_ns
-        sites_by_why[why_text][f"{site.split('>')[-1]}.{op}"] += a.self_ns
+        last = Keyed(f"{site.split('>')[-1]}.{op}", (key_of(site)[-1:], op))
+        sites_by_why[why_text][last] += a.self_ns
     total = sum(a.self_ns for a in by_why.values())
     rows = []
     for why_text, a in sorted(by_why.items(), key=lambda kv: -kv[1].self_ns)[:limit]:
