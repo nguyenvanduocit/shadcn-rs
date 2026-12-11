@@ -929,13 +929,23 @@ pub struct PaintStats {
 pub struct HitWork {
     /// Walks of the whole frame for the compositor's tables.
     pub table_walks: u64,
-    /// Hit indexes made (one per new hit table, at its first hit).
+    /// Hit indexes made from nothing (a table with no index before it to
+    /// be made from).
     pub index_builds: u64,
+    /// Spaces of a hit index packed (in an index made from nothing, or
+    /// one made from the index before it: only the spaces whose boxes
+    /// changed).
+    pub spaces_built: u64,
     /// Index nodes and entries hits examined.
     pub candidates: u64,
     /// Spaces placed on the canvas (each space, once a frame a hit first
     /// hits through).
     pub placed: u64,
+    /// Nodes a patch of the tables looked at to tell whether a moving
+    /// node's destination recordings need a walk: the nodes it visited,
+    /// while some moving node has them, else none (never every moving
+    /// node).
+    pub endpoint_checks: u64,
 }
 
 #[cfg(feature = "testing")]
@@ -946,8 +956,10 @@ impl HitWork {
         Self {
             table_walks: self.table_walks.saturating_sub(before.table_walks),
             index_builds: self.index_builds.saturating_sub(before.index_builds),
+            spaces_built: self.spaces_built.saturating_sub(before.spaces_built),
             candidates: self.candidates.saturating_sub(before.candidates),
             placed: self.placed.saturating_sub(before.placed),
+            endpoint_checks: self.endpoint_checks.saturating_sub(before.endpoint_checks),
         }
     }
 }
@@ -960,8 +972,10 @@ pub fn hit_work() -> HitWork {
     HitWork {
         table_walks: crate::paint::table_walks(),
         index_builds: crate::clip::index_builds(),
+        spaces_built: crate::clip::spaces_built(),
         candidates: crate::clip::candidates(),
         placed: crate::clip::placed(),
+        endpoint_checks: crate::paint::endpoint_checks(),
     }
 }
 

@@ -9,8 +9,16 @@
 //! - `index_builds`: hit indexes made (`HitIndex::build`, once a new table
 //!   is first hit);
 //! - `candidates`: index nodes and entries hits examined;
+//! - `spaces_built`: spaces of a hit index packed (only those whose boxes'
+//!   bounds changed, HIT-TABLE-INCREMENTAL);
 //! - `placed`: spaces placed on the canvas (once a frame a hit first hits
-//!   through).
+//!   through);
+//! - `endpoint_checks`: nodes a patch of the tables looked at for moving
+//!   nodes' destination recordings (the nodes it visited, never every
+//!   moving node).
+//!
+//! Each step the UI drives asserts that the UI committed, and each list
+//! step that the screen shows the offset asked for.
 //!
 //! Each row counts one scope: a wheel's render-thread half (dispatch,
 //! composition, presentation) apart from the UI's hover converging on
@@ -43,8 +51,10 @@ fn add(a: HitWork, b: HitWork) -> HitWork {
     HitWork {
         table_walks: a.table_walks.saturating_add(b.table_walks),
         index_builds: a.index_builds.saturating_add(b.index_builds),
+        spaces_built: a.spaces_built.saturating_add(b.spaces_built),
         candidates: a.candidates.saturating_add(b.candidates),
         placed: a.placed.saturating_add(b.placed),
+        endpoint_checks: a.endpoint_checks.saturating_add(b.endpoint_checks),
     }
 }
 
@@ -77,9 +87,36 @@ fn print_line(case: &str, total: HitWork) {
 fn print_steps(case: &str, steps: u32, total: HitWork) {
     // The quiet test runner can leave a progress dot on the current line.
     println!(
-        "\nHIT-MEASURE {case}: steps {steps} table_walks {} index_builds {} candidates {} placed {}",
-        total.table_walks, total.index_builds, total.candidates, total.placed
+        "\nHIT-MEASURE {case}: steps {steps} table_walks {} index_builds {} spaces_built {} candidates {} placed {} endpoint_checks {}",
+        total.table_walks,
+        total.index_builds,
+        total.spaces_built,
+        total.candidates,
+        total.placed,
+        total.endpoint_checks
     );
+}
+
+/// That a step the UI drives committed: the commit shown moved on.
+fn ui_committed(case: &str, before: (u64, u64), after: (u64, u64)) {
+    assert!(
+        after.1 > before.1,
+        "{case}: the UI committed nothing ({before:?} -> {after:?})"
+    );
+}
+
+/// The vertical offset the screen shows the one scroll container that
+/// scrolls (the list) at.
+fn shown_offset(s: &Scenario) -> f32 {
+    let p = s.presented();
+    let offsets: Vec<f32> = p
+        .scrollers
+        .iter()
+        .filter(|sc| sc.max.1 > 0.0)
+        .map(|sc| sc.offset.1)
+        .collect();
+    assert_eq!(offsets.len(), 1, "one scroll container scrolls: {offsets:?}");
+    offsets.first().copied().unwrap_or(f32::NAN)
 }
 
 /// The frame number and the commit of what the screen shows.
@@ -180,16 +217,40 @@ fn layout_animation_under_a_resting_pointer() -> Result<(), ScenarioError> {
     for _ in 0..3 {
         next_frame(&mut s)?;
     }
-    measure(&mut s, "layout-anim resting", |_, _| {}, |s, _| next_frame(s))?;
-    measure(
+    let resting = measure(
+        &mut s,
+        "layout-anim resting",
+        |_, _| {},
+        |s, _| {
+            let shown = on_screen(s);
+            next_frame(s)?;
+            ui_committed("layout-anim resting", shown, on_screen(s));
+            Ok(())
+        },
+    )?;
+    let moving = measure(
         &mut s,
         "layout-anim moving",
         |_, _| {},
         |s, i| {
+            let shown = on_screen(s);
             s.hover(60.0, 200.0 + f32::from(u16::try_from(i).unwrap_or(0)) * 7.0);
-            next_frame(s)
+            next_frame(s)?;
+            ui_committed("layout-anim moving", shown, on_screen(s));
+            Ok(())
         },
     )?;
+    // HIT-TABLE-INCREMENTAL: only boxes move, so the tables are patched
+    // where they moved (no walk). Every box moves each frame, all in the
+    // one space they share, so that space, the whole index, is packed
+    // again once a frame: the work is O(changed), here all of it.
+    for (case, work) in [("resting", resting), ("moving", moving)] {
+        assert_eq!(work.table_walks, 0, "layout-anim {case}: patched, not walked: {work:?}");
+        assert!(
+            work.spaces_built <= u64::from(STEPS),
+            "layout-anim {case}: the one space packed at most once a frame: {work:?}"
+        );
+    }
     Ok(())
 }
 
@@ -230,23 +291,77 @@ fn a_million_row_list_scrolled_by_the_compositor_and_the_ui() -> Result<(), Scen
     // the scroll in, are counted apart.
     let (route, wheel) = measure_wheel(&mut s, "list wheel", 4.0);
     s.settle()?;
-    // Issue (HIT-TABLE-MEASURE finding): this frame walks the table and
-    // makes a new one each time (10 of 10), the list's window unchanged.
-    measure(
+    // Issue 957: the UI frame that takes the scroll in, the list's window
+    // unchanged, changes one scroll container's entry and the scrollbar
+    // thumb's hit (a node laid out by the scroll): patched, no walk, and
+    // no index made from nothing.
+    // Before each wheel: the offset and the commit shown.
+    let was = std::cell::Cell::new((0.0_f32, (0, 0)));
+    let wheel_ui = measure(
         &mut s,
         "list wheel ui",
         |s, _| {
+            was.set((shown_offset(s), on_screen(s)));
             assert!(s.wheel(4.0), "list wheel ui: the compositor scrolls");
         },
-        |s, _| s.settle(),
+        |s, _| {
+            s.settle()?;
+            let (offset, shown) = was.get();
+            ui_committed("list wheel ui", shown, on_screen(s));
+            assert_eq!(shown_offset(s), offset + 4.0, "list wheel ui: scrolled by the wheel");
+            Ok(())
+        },
     )?;
-    measure(
+    let scroll_ui = measure(
         &mut s,
         "list scroll ui",
         |_, _| {},
         |s, i| {
-            s.act("one row", || list.scroll_to_row(u64::from(i) + 1));
-            s.settle()
+            let shown = on_screen(s);
+            let row = u64::from(i) + 1;
+            s.act("one row", || list.scroll_to_row(row));
+            s.settle()?;
+            ui_committed("list scroll ui", shown, on_screen(s));
+            assert_eq!(
+                f64::from(shown_offset(s)),
+                list.offset_of(row),
+                "list scroll ui: row {row} at the top"
+            );
+            Ok(())
+        },
+    )?;
+    for (case, work) in [("list wheel ui", wheel_ui), ("list scroll ui", scroll_ui)] {
+        assert_eq!(
+            (work.table_walks, work.index_builds),
+            (0, 0),
+            "{case}: the window unchanged, the tables are patched: {work:?}"
+        );
+        // The thumb's space alone, the rows' kept.
+        assert!(
+            work.spaces_built <= u64::from(STEPS),
+            "{case}: one space packed a frame at most: {work:?}"
+        );
+    }
+    // The window moves on by forty rows a step: rows come and go, an edit
+    // of the frame's structure that paint's order-edit record walks (the
+    // tables with it, one walk a frame); the index packs again only the
+    // spaces whose boxes changed.
+    measure(
+        &mut s,
+        "list window ui",
+        |_, _| {},
+        |s, i| {
+            let shown = on_screen(s);
+            let row = 100 + u64::from(i) * 40;
+            s.act("forty rows", || list.scroll_to_row(row));
+            s.settle()?;
+            ui_committed("list window ui", shown, on_screen(s));
+            assert_eq!(
+                f64::from(shown_offset(s)),
+                list.offset_of(row),
+                "list window ui: row {row} at the top"
+            );
+            Ok(())
         },
     )?;
     measure(
@@ -365,6 +480,8 @@ fn a_scaled_zoom_preview() -> Result<(), ScenarioError> {
             next_frame(s)?;
             let now = on_screen(s);
             assert!(now.0 > shown.0, "zoom anim: no frame presented ({shown:?} -> {now:?})");
+            // A tick is a UI frame that commits the sampled transform.
+            ui_committed("zoom anim resting", shown, now);
             Ok(())
         },
     )?;
@@ -373,10 +490,12 @@ fn a_scaled_zoom_preview() -> Result<(), ScenarioError> {
         (0, 0),
         "zoom signal: a transform-only frame walks no table and builds no index"
     );
-    // A tick of a running motion walks the whole table (it moves one node,
-    // and a moving node sets the walk off), though the table it makes is
-    // the one kept: recorded, not asserted (HIT-TABLE-MEASURE finding,
-    // input to T3).
-    assert_eq!(animated.index_builds, 0, "zoom anim: the table kept, no index made");
+    // Issue 956: a tick of a running motion changes one moving node's
+    // entry (its sampled transform): patched, no walk, the hit table kept.
+    assert_eq!(
+        (animated.table_walks, animated.index_builds),
+        (0, 0),
+        "zoom anim: one moving entry patched, the hit table kept: {animated:?}"
+    );
     Ok(())
 }

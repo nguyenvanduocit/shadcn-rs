@@ -219,6 +219,36 @@ pub struct Painter {
     spare_chunks: Vec<Chunk>,
     spare_props: Option<Properties>,
     tables_work: TablesWork,
+    /// Scratch: the nodes a record in place visited, whose table entries a
+    /// patch makes again ([`Self::patch_tables`]), and what it writes.
+    table_visit: Vec<usize>,
+    patch: TablePatch,
+}
+
+/// What a patch of the compositor's tables writes, gathered before any is
+/// written ([`Painter::patch_tables`]): by place in each table.
+#[derive(Default)]
+struct TablePatch {
+    hits: Vec<(u32, Hit)>,
+    texts: Vec<(u32, Arc<ShownText>)>,
+    scrollers: Vec<(usize, ScrollNode)>,
+    moving: Vec<(usize, MovingNode)>,
+    recipients: Vec<RecipientGeometry>,
+    drawings: Vec<(NodeKey, Option<crate::compositor::ShownDrawing>)>,
+    /// Per node visited: its hit box and the text its box shows.
+    nodes: Vec<(usize, Option<HitBox>, Option<Arc<ShownText>>)>,
+}
+
+impl TablePatch {
+    fn clear(&mut self) {
+        self.hits.clear();
+        self.texts.clear();
+        self.scrollers.clear();
+        self.moving.clear();
+        self.recipients.clear();
+        self.drawings.clear();
+        self.nodes.clear();
+    }
 }
 
 /// What [`Painter::tables`] makes the tables in, kept for its room.
@@ -234,11 +264,49 @@ struct TablesWork {
     scroller_of: Vec<Option<u32>>,
     wheel_below: Vec<bool>,
     instance_of: Vec<Option<crate::reactive::OwnerId>>,
+    /// Per frame node: its box's place in the hit table, and its place in
+    /// the moving nodes' (what a patch writes, [`Painter::patch_tables`]).
+    hit_of: Vec<Option<u32>>,
+    moving_of: Vec<Option<u32>>,
+    /// The modal floor the tables were walked at.
+    floor: usize,
     /// The moving nodes whose two resting grids differ, by frame node, in
     /// frame order (so a search finds one), with their place in `moving`.
     grids: Vec<(usize, (usize, GridChange))>,
+    /// Per frame node, when some moving node has destination recordings
+    /// (`grids` not empty): whether it is in such a node's subtree or above
+    /// it, what those recordings and phases read ([`Painter::record_endpoints`]).
+    /// Empty when none has.
+    ends_near: Vec<bool>,
     /// The drawings hit-tested, in frame order, then by key.
     drawings: Vec<(NodeKey, crate::compositor::ShownDrawing)>,
+}
+
+/// What one node puts in the compositor's tables ([`Painter::entry`]).
+struct Entry {
+    /// Whether the window-sized barrier of the modal floor comes before it
+    /// (the floor layer's root).
+    barrier: bool,
+    cursor: Option<crate::style::Cursor>,
+    instance: Option<crate::reactive::OwnerId>,
+    routes_wheel: bool,
+    /// The scroll container it is in, itself when it is one.
+    within: Option<u32>,
+    scroll: Option<ScrollEntry>,
+    drawing: Option<crate::compositor::ShownDrawing>,
+    hit_box: Option<HitBox>,
+    hit: Option<Hit>,
+    recipient: Option<RecipientGeometry>,
+    text: Option<Arc<ShownText>>,
+    moving: Option<(MovingNode, Option<GridChange>)>,
+}
+
+/// A scroll container's entry, its instance not yet given: its identity
+/// and the handle its mount is made by ([`scroll_mount`]).
+struct ScrollEntry {
+    node: ScrollNode,
+    identity: (NodeKey, Option<crate::reactive::OwnerId>),
+    handle: Option<crate::ScrollHandle>,
 }
 
 struct TableRecording {
@@ -925,12 +993,30 @@ crate::engine::engine_local! {
     /// `PaintStats::table_walks`, summed over every frame and every painter
     /// made for a hit before a frame is shown.
     [Fork] static TABLE_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Nodes a patch of the tables looked at to tell whether a moving
+    /// node's destination recordings need the walk
+    /// ([`Painter::gather_patch`]): the nodes it visited, when some moving
+    /// node has them, else none.
+    [Fork] static ENDPOINT_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Table walks on this thread so far ([`TABLE_WALKS`]).
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn table_walks() -> u64 {
     TABLE_WALKS.with(std::cell::Cell::get)
+}
+
+/// Nodes looked at for destination recordings so far ([`ENDPOINT_CHECKS`]).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn endpoint_checks() -> u64 {
+    ENDPOINT_CHECKS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+crate::engine::engine_local! {
+    /// Tests: a patch of the tables drops one box it should write (the
+    /// broken variant the cold referee must catch).
+    [Fork] static BROKEN_PATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A focused input: its caret blinks.
@@ -1817,6 +1903,7 @@ impl Painter {
         }
         work.sort_unstable_by_key(|&i| (frame.ancestors(i).count(), i));
         work.dedup();
+        self.table_visit.clear();
         let mut undo = std::mem::take(&mut self.undo);
         undo.clear();
         let mut rewritten = std::mem::take(&mut self.rewritten);
@@ -1868,8 +1955,16 @@ impl Painter {
                 commit.properties.written(props, (t, c, e));
                 let before = self.compositing.clone();
                 if compositing {
-                    self.tables(frame, text, scale, generation);
-                    self.keep_compositing();
+                    // The entries of the nodes visited, made again and
+                    // written where they are; a walk of the whole frame
+                    // only for a change the patch cannot make alone.
+                    let visit = std::mem::take(&mut self.table_visit);
+                    let patched = self.patch_tables(frame, &visit, scale);
+                    self.table_visit = visit;
+                    if !patched {
+                        self.tables(frame, text, scale, generation);
+                        self.keep_compositing();
+                    }
                     self.scene.compositing = self.compositing.clone();
                 } else {
                     for &i in &self.work {
@@ -2034,6 +2129,7 @@ impl Painter {
                 return Err(Whole);
             };
             self.stats.visited = self.stats.visited.saturating_add(1);
+            self.table_visit.push(i);
             let up = node.parent.and_then(|p| self.placed.get(p).copied()).unwrap_or(Placed {
                 snap: true,
                 ..Placed::default()
@@ -2173,6 +2269,263 @@ impl Painter {
         self.finish_tables(frame, text, scale, generation, recording);
     }
 
+    /// Make again the table entries of the nodes `visited` (all a record in
+    /// place visited, the subtrees whose placement moved included) and write
+    /// each where it is, in place of [`Self::tables`]'s walk of the whole
+    /// frame: `O(visited)`, besides copying a changed table (each is shared
+    /// with the compositor, so one changed is a new allocation). The hit
+    /// index is made from the one before, only the spaces of the boxes
+    /// written packed again ([`crate::clip::HitIndex::rebuilt`]).
+    ///
+    /// A change that moves another node's entry, or adds or takes one, is
+    /// the walk's (false: nothing is written): a node's cursor, component
+    /// instance, wheel routing or scroll container (its subtree inherits
+    /// them), a box that comes to take the pointer or stops, a scroll
+    /// container or moving node that comes or goes or changes how its
+    /// subtree routes the wheel, a text that comes or goes, a modal layer, a
+    /// box's target or modal floor (the reach index), and a motion with
+    /// destination recordings in flight (they record whole subtrees). Each
+    /// entry is made by [`Self::entry`], the walk's own rule (class 26: one
+    /// path to one judgement); the cold check compares the tables with a
+    /// cold walk's, by value ([`scene_differs`]).
+    fn patch_tables(&mut self, frame: &Frame, visited: &[usize], scale: f32) -> bool {
+        let mut patch = std::mem::take(&mut self.patch);
+        patch.clear();
+        let ok = self.gather_patch(frame, visited, scale, &mut patch);
+        if ok {
+            self.apply_patch(&mut patch);
+        }
+        patch.clear();
+        self.patch = patch;
+        ok
+    }
+
+    /// The entries [`Self::patch_tables`] writes, into `patch`; false when
+    /// only a walk makes the change.
+    fn gather_patch(&self, frame: &Frame, visited: &[usize], scale: f32, patch: &mut TablePatch) -> bool {
+        let work = &self.tables_work;
+        let c = &self.compositing;
+        // A moving node's destination recordings and phases are made by the
+        // walk alone (`record_endpoints`): a node visited in a grid root's
+        // subtree, or above one, changes what they read. Only the nodes
+        // visited are looked at, not every moving node (review r1 P2): a
+        // grid that comes or goes is a moving node's own change, so it is
+        // visited (`GridChange::of` reads the node alone).
+        if !work.ends_near.is_empty() {
+            #[cfg(any(test, feature = "testing"))]
+            ENDPOINT_CHECKS.with(|n| {
+                n.set(n.get().saturating_add(u64::try_from(visited.len()).unwrap_or(u64::MAX)));
+            });
+            if visited.iter().any(|&i| work.ends_near.get(i).copied().unwrap_or(true)) {
+                return false;
+            }
+        }
+        // The modal layers the last walk had, at its floor.
+        let mut regions = 0_usize;
+        let mut floor = 0;
+        for (i, layer) in frame.modal_regions() {
+            if self.modal_regions.binary_search(&i).is_err() {
+                return false;
+            }
+            regions = regions.saturating_add(1);
+            floor = floor.max(layer);
+        }
+        if regions != self.modal_regions.len() || floor != work.floor {
+            return false;
+        }
+        for &i in visited {
+            let Some(node) = frame.node(i) else { return false };
+            let own = work.scroller_of.get(i).copied().flatten();
+            let was = self.shown_text.get(i).cloned().flatten();
+            let entry = self.entry(frame, i, node, scale, floor, work, &c.scrollers, own, was);
+            let inherits_alike = self.cursor_of.get(i) == Some(&entry.cursor)
+                && work.instance_of.get(i) == Some(&entry.instance)
+                && work.wheel_below.get(i) == Some(&entry.routes_wheel)
+                && work.scroller_of.get(i) == Some(&entry.within);
+            if !inherits_alike {
+                return false;
+            }
+            let key = NodeKey::of(node.id);
+            // Its hit box (and the text it shows), where the walk put it.
+            let hit_at = work.hit_of.get(i).copied().flatten();
+            match (&entry.hit, hit_at) {
+                (None, None) => {}
+                (Some(h), Some(at)) => {
+                    let Some(old) = usize::try_from(at).ok().and_then(|at| c.hits.get(at)) else {
+                        return false;
+                    };
+                    if (old.target, old.below_modal) != (h.target, h.below_modal) {
+                        return false;
+                    }
+                    if old != h {
+                        patch.hits.push((at, *h));
+                    }
+                    let shown = c.texts.binary_search_by_key(&at, |t| t.0).ok();
+                    match (&entry.text, shown.and_then(|t| c.texts.get(t))) {
+                        (None, None) => {}
+                        (Some(t), Some(old)) => {
+                            if !Arc::ptr_eq(t, &old.1) {
+                                patch.texts.push((at, Arc::clone(t)));
+                            }
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+            // Its geometry, when it receives input through a box it lets
+            // the pointer through.
+            match (&entry.recipient, RecipientGeometry::find(&c.recipients, key)) {
+                (None, None) => {}
+                (Some(r), Some(old)) => {
+                    if old != r {
+                        patch.recipients.push(r.clone());
+                    }
+                }
+                _ => return false,
+            }
+            // Its scroll container, the same mount, routing alike.
+            let was_scroller = own
+                .and_then(|at| c.scrollers.get(usize::try_from(at).ok()?))
+                .filter(|s| s.key == key);
+            match (entry.scroll, was_scroller) {
+                (None, None) => {}
+                (Some(mut s), Some(old)) => {
+                    let Some(mount) = self.scroll_instances.get(&s.identity) else {
+                        return false;
+                    };
+                    if mount.handle != s.handle {
+                        return false;
+                    }
+                    s.node.instance = mount.instance;
+                    s.node.thumb = self.thumb_nodes.get(&key).copied();
+                    let routing = |n: &ScrollNode| {
+                        (
+                            n.key,
+                            n.owner,
+                            n.slot,
+                            n.instance,
+                            n.parent,
+                            n.wheel,
+                            n.wheel_above,
+                            n.below_modal,
+                        )
+                    };
+                    if routing(old) != routing(&s.node) {
+                        return false;
+                    }
+                    if *old != s.node
+                        && let Some(at) = own.and_then(|at| usize::try_from(at).ok())
+                    {
+                        patch.scrollers.push((at, s.node));
+                    }
+                }
+                _ => return false,
+            }
+            // Its motion, with no destination recordings.
+            let moving_at = work.moving_of.get(i).copied().flatten();
+            match (entry.moving, moving_at) {
+                (None, None) => {}
+                (Some((m, None)), Some(at)) => {
+                    let at = usize::try_from(at).unwrap_or(usize::MAX);
+                    let Some(old) = c.moving.get(at).filter(|old| old.key == key) else {
+                        return false;
+                    };
+                    if *old != m {
+                        patch.moving.push((at, m));
+                    }
+                }
+                _ => return false,
+            }
+            if c.drawings.get(&key) != entry.drawing.as_ref() {
+                patch.drawings.push((key, entry.drawing));
+            }
+            patch.nodes.push((i, entry.hit_box, entry.text));
+        }
+        true
+    }
+
+    /// Write what [`Self::gather_patch`] gathered: each table that changed
+    /// a new `Arc`, the hit index made from the one before.
+    fn apply_patch(&mut self, patch: &mut TablePatch) {
+        #[cfg(test)]
+        if BROKEN_PATCH.with(std::cell::Cell::get) {
+            // The broken variant the cold referee must catch: a box that
+            // moved keeps its old entry.
+            patch.hits.pop();
+        }
+        let c = &mut self.compositing;
+        if !patch.hits.is_empty() {
+            let hits = Arc::make_mut(&mut c.hits);
+            let mut changed = Vec::with_capacity(patch.hits.len());
+            for (at, h) in patch.hits.drain(..) {
+                if let Some(slot) = usize::try_from(at).ok().and_then(|at| hits.get_mut(at)) {
+                    *slot = h;
+                    changed.push(at);
+                }
+            }
+            // Only the spaces of the boxes written are packed again.
+            c.hit_index = Arc::new(c.hit_index.rebuilt(&c.hits, Some(&changed)));
+        }
+        if !patch.texts.is_empty() {
+            let texts = Arc::make_mut(&mut c.texts);
+            for (at, t) in patch.texts.drain(..) {
+                if let Ok(k) = texts.binary_search_by_key(&at, |e| e.0)
+                    && let Some(slot) = texts.get_mut(k)
+                {
+                    slot.1 = t;
+                }
+            }
+        }
+        if !patch.recipients.is_empty() {
+            let table = Arc::make_mut(&mut c.recipients);
+            for r in patch.recipients.drain(..) {
+                if let Ok(k) = table.binary_search_by_key(&r.target.key, |e| e.target.key)
+                    && let Some(slot) = table.get_mut(k)
+                {
+                    *slot = r;
+                }
+            }
+        }
+        if !patch.scrollers.is_empty() {
+            let table = Arc::make_mut(&mut c.scrollers);
+            for (at, s) in patch.scrollers.drain(..) {
+                if let Some(slot) = table.get_mut(at) {
+                    *slot = s;
+                }
+            }
+        }
+        if !patch.moving.is_empty() {
+            let table = Arc::make_mut(&mut c.moving);
+            for (at, m) in patch.moving.drain(..) {
+                if let Some(slot) = table.get_mut(at) {
+                    *slot = m;
+                }
+            }
+        }
+        if !patch.drawings.is_empty() {
+            let table = Arc::make_mut(&mut c.drawings);
+            for (key, d) in patch.drawings.drain(..) {
+                match d {
+                    Some(d) => {
+                        table.insert(key, d);
+                    }
+                    None => {
+                        table.remove(&key);
+                    }
+                }
+            }
+        }
+        for (i, hit_box, text) in patch.nodes.drain(..) {
+            if let Some(at) = self.hit_rect.get_mut(i) {
+                *at = hit_box;
+            }
+            if let Some(at) = self.shown_text.get_mut(i) {
+                *at = text;
+            }
+        }
+    }
+
     fn begin_tables(&mut self, frame: &Frame) -> TableRecording {
         #[cfg(test)]
         {
@@ -2190,7 +2543,11 @@ impl Painter {
             scroller_of,
             wheel_below,
             instance_of,
+            hit_of,
+            moving_of,
+            floor: _,
             grids,
+            ends_near,
             drawings,
         } = &mut work;
         scrollers.clear();
@@ -2198,7 +2555,10 @@ impl Painter {
         recipients.clear();
         moving.clear();
         grids.clear();
+        ends_near.clear();
         drawings.clear();
+        hit_of.clear();
+        moving_of.clear();
         // The scroll container each node is in, itself when it is one.
         scroller_of.clear();
         // Whether a wheel handler is on the node or on an ancestor below
@@ -2235,12 +2595,176 @@ impl Painter {
         instance_of.resize(n, None);
         wheel_below.resize(n, false);
         scroller_of.resize(n, None);
+        hit_of.resize(n, None);
+        moving_of.resize(n, None);
+        work.floor = floor;
         TableRecording { work, was, floor }
     }
 
+    /// What node `i` puts in the compositor's tables: the one rule the
+    /// walk ([`Self::table_entry`]) and the patch ([`Self::patch_tables`])
+    /// both read. Its parent's resolved state is read from `work` (a walk
+    /// resolves parents first; a patch reads the last walk's, which holds
+    /// while no node it visits changes what its subtree inherits), the
+    /// scroll container around it from `scrollers`, at the modal `floor`.
+    /// `was` is the text its box showed in the last tables, kept while it
+    /// shows the same. A scroll container's instance (its mount) and its
+    /// thumb are its caller's to fill.
+    #[expect(clippy::too_many_arguments, reason = "what an entry reads")]
+    fn entry(
+        &self,
+        frame: &Frame,
+        i: usize,
+        node: &FrameNode,
+        scale: f32,
+        floor: usize,
+        work: &TablesWork,
+        scrollers: &[ScrollNode],
+        own_scroller: Option<u32>,
+        was: Option<Arc<ShownText>>,
+    ) -> Entry {
+        let node_layer = frame.layer_number(node);
+        let below_modal = node_layer < floor;
+        // Its parent's is resolved already (parents come first).
+        let cursor = self.cursor_at(frame, i, node);
+        let p = self.placed.get(i).copied().unwrap_or_default();
+        let around = node.parent.and_then(|q| work.scroller_of.get(q).copied().flatten());
+        let handles = frame.behaviour(i).is_some_and(|b| b.handlers.wheel.is_some());
+        let instance = frame
+            .behaviour(i)
+            .and_then(|b| b.handlers.instance)
+            .or_else(|| node.parent.and_then(|q| work.instance_of.get(q).copied().flatten()));
+        // The run below a scroller ends at it. The scroller summarizes
+        // its own handler and the rest of the path.
+        let inherited = node.parent.is_some_and(|q| {
+            frame.node(q).is_some_and(|n| n.scroll(SIGHT).is_none())
+                && work.wheel_below.get(q).copied().unwrap_or(false)
+        });
+        let routes_wheel = node.scroll(SIGHT).is_none() && (handles || inherited);
+        // Its identity as the UI names it (`interact::owner_of`).
+        let owner = instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner));
+        let scroll = node.scroll(SIGHT).map(|sc| {
+            let key = NodeKey::of(node.id);
+            let wheel_above = inherited
+                || around
+                    .and_then(|i| scrollers.get(usize::try_from(i).ok()?))
+                    .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
+            ScrollEntry {
+                node: ScrollNode {
+                    key,
+                    site: node.charged.site.raw(),
+                    slot: frame.address(i),
+                    owner,
+                    instance: 0,
+                    content: p.content,
+                    offset: sc.offset,
+                    applied: sc.applied,
+                    max: sc.max,
+                    pos: sc.pos,
+                    start: sc.start,
+                    end: sc.end,
+                    built_y: sc.built_y,
+                    recorded: recording_range(node, sc, scale),
+                    rtl: node.look.text.direction == crate::style::Direction::Rtl,
+                    generation: sc.generation,
+                    thumb: None,
+                    thumb_color: sc.thumb,
+                    parent: around,
+                    wheel: handles,
+                    wheel_above,
+                    below_modal,
+                },
+                identity: (key, owner),
+                handle: frame.behaviour(i).and_then(|b| b.scroll),
+            }
+        });
+        let within = if scroll.is_some() { own_scroller } else { around };
+        let takes = frame.takes_pointer(i);
+        let receives = !takes && receives_geometry(frame, i, node);
+        // The text its box shows input: the one the last tables had,
+        // while it shows the same.
+        let text = (takes || receives)
+            .then(|| match was {
+                Some(t) if shows_text(frame, i, node, p.content, Some(&t)) => Some(t),
+                _ => shown_text(frame, i, node, p.content).map(Arc::new),
+            })
+            .flatten();
+        let target = HitTarget {
+            key: NodeKey::of(node.id),
+            slot: frame.address(i),
+            owner,
+        };
+        let hit = takes.then(|| {
+            let (rect, shape, slop) = hit_box(node);
+            Hit {
+                rect,
+                shape,
+                slop,
+                transform: p.transform,
+                clip: p.clip,
+                effect: p.effect,
+                scroller: within,
+                wheel: routes_wheel,
+                target,
+                cursor,
+                drawing: matches!(node.content, Content::Drawn(_)),
+                below_modal,
+            }
+        });
+        let recipient = receives.then(|| RecipientGeometry {
+            target,
+            rect: node.space(SIGHT),
+            transform: p.transform,
+            text: text.clone(),
+        });
+        let moving = node.moving.as_ref().map(|m| {
+            (
+                MovingNode {
+                    key: NodeKey::of(node.id),
+                    transform: Some(p.transform),
+                    effect: Some(p.effect),
+                    moving: m.clone(),
+                    space: node.space(SIGHT),
+                    invisible: node.look.invisible,
+                    turns: m.curves.turns(),
+                    endpoints: Vec::new(),
+                    phases: Vec::new(),
+                },
+                GridChange::of(node, scale),
+            )
+        });
+        Entry {
+            barrier: node.parent.is_none() && node_layer == floor && floor > 0,
+            cursor,
+            instance,
+            routes_wheel,
+            within,
+            scroll,
+            drawing: takes.then(|| shown_drawing(node)).flatten(),
+            hit_box: takes.then(|| hit_box(node)),
+            hit,
+            recipient,
+            text,
+            moving,
+        }
+    }
+
     fn table_entry(&mut self, frame: &Frame, i: usize, node: &FrameNode, scale: f32, recording: &mut TableRecording) {
-        let TableRecording { work, was, floor } = recording;
-        let floor = *floor;
+        let floor = recording.floor;
+        let own = u32::try_from(recording.work.scrollers.len()).ok();
+        let was = self.shown_text_was.get_mut(i).and_then(Option::take);
+        let entry = self.entry(
+            frame,
+            i,
+            node,
+            scale,
+            floor,
+            &recording.work,
+            &recording.work.scrollers,
+            own,
+            was,
+        );
+        let TableRecording { work, was, .. } = recording;
         let TablesWork {
             scrollers,
             hits,
@@ -2249,11 +2773,13 @@ impl Painter {
             scroller_of,
             wheel_below,
             instance_of,
+            hit_of,
+            moving_of,
             grids,
             drawings,
+            ..
         } = work;
-        let node_layer = frame.layer_number(node);
-        if node.parent.is_none() && node_layer == floor && floor > 0 {
+        if entry.barrier {
             hits.push(Hit {
                 rect: frame.viewport(SIGHT),
                 shape: crate::shape::Shape::default(),
@@ -2273,142 +2799,58 @@ impl Painter {
                 below_modal: false,
             });
         }
-        // Its parent's is resolved already (parents come first).
-        let cursor = self.cursor_at(frame, i, node);
         if let Some(at) = self.cursor_of.get_mut(i) {
-            *at = cursor;
+            *at = entry.cursor;
         }
-        let p = self.placed.get(i).copied().unwrap_or_default();
-        let around = node.parent.and_then(|q| scroller_of.get(q).copied().flatten());
-        let handles = frame.behaviour(i).is_some_and(|b| b.handlers.wheel.is_some());
-        let instance = frame
-            .behaviour(i)
-            .and_then(|b| b.handlers.instance)
-            .or_else(|| node.parent.and_then(|q| instance_of.get(q).copied().flatten()));
         if let Some(at) = instance_of.get_mut(i) {
-            *at = instance;
+            *at = entry.instance;
         }
-        // The run below a scroller ends at it. The scroller summarizes
-        // its own handler and the rest of the path.
-        let inherited = node.parent.is_some_and(|q| {
-            frame.node(q).is_some_and(|n| n.scroll(SIGHT).is_none()) && wheel_below.get(q).copied().unwrap_or(false)
-        });
-        let routes_wheel = node.scroll(SIGHT).is_none() && (handles || inherited);
         if let Some(at) = wheel_below.get_mut(i) {
-            *at = routes_wheel;
+            *at = entry.routes_wheel;
         }
-        let within = match node.scroll(SIGHT) {
-            Some(sc) => {
-                let index = u32::try_from(scrollers.len()).ok();
-                let key = NodeKey::of(node.id);
-                // Its identity as the UI names it (`interact::owner_of`).
-                let owner = instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner));
-                let identity = (key, owner);
-                let handle = frame.behaviour(i).and_then(|b| b.scroll);
-                let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
-                self.scroll_instances.insert(identity, mount);
-                let wheel_above = inherited
-                    || around
-                        .and_then(|i| scrollers.get(usize::try_from(i).ok()?))
-                        .is_some_and(|s: &ScrollNode| s.wheel || s.wheel_above);
-                scrollers.push(ScrollNode {
-                    key,
-                    site: node.charged.site.raw(),
-                    slot: frame.address(i),
-                    owner,
-                    instance: mount.instance,
-                    content: p.content,
-                    offset: sc.offset,
-                    applied: sc.applied,
-                    max: sc.max,
-                    pos: sc.pos,
-                    start: sc.start,
-                    end: sc.end,
-                    built_y: sc.built_y,
-                    recorded: recording_range(node, sc, scale),
-                    rtl: node.look.text.direction == crate::style::Direction::Rtl,
-                    generation: sc.generation,
-                    thumb: None,
-                    thumb_color: sc.thumb,
-                    parent: around,
-                    wheel: handles,
-                    wheel_above,
-                    below_modal: node_layer < floor,
-                });
-                index
-            }
-            None => around,
-        };
+        if let Some(ScrollEntry {
+            mut node,
+            identity,
+            handle,
+        }) = entry.scroll
+        {
+            let mount = scroll_mount(&mut self.next_scroll, was.get(&identity), handle);
+            self.scroll_instances.insert(identity, mount);
+            node.instance = mount.instance;
+            scrollers.push(node);
+        }
         if let Some(at) = scroller_of.get_mut(i) {
-            *at = within;
+            *at = entry.within;
         }
-        let takes = frame.takes_pointer(i);
-        let receives = !takes && receives_geometry(frame, i, node);
-        if takes && let Some(entry) = shown_drawing(node) {
-            drawings.push((NodeKey::of(node.id), entry));
+        if let Some(d) = entry.drawing {
+            drawings.push((NodeKey::of(node.id), d));
         }
         if let Some(at) = self.hit_rect.get_mut(i) {
-            *at = takes.then(|| hit_box(node));
+            *at = entry.hit_box;
         }
-        // The text its box shows input: the one the last tables had,
-        // while it shows the same.
-        let was = self.shown_text_was.get_mut(i).and_then(Option::take);
-        let text = (takes || receives)
-            .then(|| match was {
-                Some(t) if shows_text(frame, i, node, p.content, Some(&t)) => Some(t),
-                _ => shown_text(frame, i, node, p.content).map(Arc::new),
-            })
-            .flatten();
-        let target = || HitTarget {
-            key: NodeKey::of(node.id),
-            slot: frame.address(i),
-            owner: instance.or_else(|| frame.behaviour(i).and_then(|b| b.handlers.owner)),
-        };
-        if takes {
-            if let (Some(t), Ok(at)) = (&text, u32::try_from(hits.len())) {
+        if let Some(h) = entry.hit {
+            let place = u32::try_from(hits.len()).ok();
+            if let (Some(t), Some(at)) = (&entry.text, place) {
                 self.texts.push((at, Arc::clone(t)));
             }
-            let (rect, shape, slop) = hit_box(node);
-            hits.push(Hit {
-                rect,
-                shape,
-                slop,
-                transform: p.transform,
-                clip: p.clip,
-                effect: p.effect,
-                scroller: within,
-                wheel: routes_wheel,
-                target: target(),
-                cursor,
-                drawing: matches!(node.content, Content::Drawn(_)),
-                below_modal: node_layer < floor,
-            });
-        } else if receives {
-            recipients.push(RecipientGeometry {
-                target: target(),
-                rect: node.space(SIGHT),
-                transform: p.transform,
-                text: text.clone(),
-            });
+            if let Some(at) = hit_of.get_mut(i) {
+                *at = place;
+            }
+            hits.push(h);
+        } else if let Some(r) = entry.recipient {
+            recipients.push(r);
         }
         if let Some(at) = self.shown_text.get_mut(i) {
-            *at = text;
+            *at = entry.text;
         }
-        if let Some(m) = &node.moving {
-            if let Some(grid) = GridChange::of(node, scale) {
+        if let Some((m, grid)) = entry.moving {
+            if let Some(grid) = grid {
                 grids.push((i, (moving.len(), grid)));
             }
-            moving.push(MovingNode {
-                key: NodeKey::of(node.id),
-                transform: Some(p.transform),
-                effect: Some(p.effect),
-                moving: m.clone(),
-                space: node.space(SIGHT),
-                invisible: node.look.invisible,
-                turns: m.curves.turns(),
-                endpoints: Vec::new(),
-                phases: Vec::new(),
-            });
+            if let Some(at) = moving_of.get_mut(i) {
+                *at = u32::try_from(moving.len()).ok();
+            }
+            moving.push(m);
         }
     }
 
@@ -2424,10 +2866,23 @@ impl Painter {
         let TablesWork {
             drawings,
             grids,
+            ends_near,
             moving,
             scrollers,
             ..
         } = &mut work;
+        // What the destination recordings read: each grid root's subtree
+        // and its ancestors (a patch that visits none keeps them).
+        if !grids.is_empty() {
+            ends_near.resize(frame.capacity_used(), false);
+            for &(root, _) in grids.iter() {
+                for i in frame.subtree(root).map(|(i, _)| i).chain(frame.ancestors(root)) {
+                    if let Some(near) = ends_near.get_mut(i) {
+                        *near = true;
+                    }
+                }
+            }
+        }
         // Each thumb paints over its layer, after that layer's nodes.
         for scroller in scrollers {
             scroller.thumb = self.thumb_nodes.get(&scroller.key).copied();
@@ -2577,6 +3032,9 @@ impl Painter {
             let reach = |h: &Hit| (h.target, h.below_modal);
             reindex |= !c.hits.iter().map(reach).eq(hits.iter().map(reach));
             c.hits = std::sync::Arc::from(hits.as_slice());
+            // Made here, once, with the table, from the one it replaces:
+            // only the spaces whose boxes changed are packed again.
+            c.hit_index = Arc::new(c.hit_index.rebuilt(&c.hits, None));
         }
         if reindex {
             c.index = std::sync::Arc::new(crate::compositor::TableIndex::of(&c.scrollers, &c.hits));
@@ -4170,6 +4628,9 @@ pub(crate) fn scene_differs(frame: &Frame, a: &Scene, b: &Scene) -> Option<Strin
             return Some(format!("recipient geometry differs at {:?}", x.target.key));
         }
     }
+    if let Some(d) = tables_differ(frame, a, b) {
+        return Some(d);
+    }
     type Shown<'s> = (Vec<&'s Item>, Vec<crate::scene::Depends>);
     /// A chunk's items the window shows, under all its state depends on,
     /// read as values ([`Properties::depends`]: every clip, transform and
@@ -4290,6 +4751,13 @@ fn same_recipient_text(x: &RecipientGeometry, a: &Properties, y: &RecipientGeome
     let (Some(left), Some(right)) = (&x.text, &y.text) else {
         return x.text.is_none() && y.text.is_none();
     };
+    same_text(left, a, x.transform, right, b, y.transform)
+}
+
+/// Whether two shown texts are the same, a field's scroll read as the
+/// value its transform has (each painter numbers transforms its own way),
+/// each from the box it is shown in (`boxed_a`, `boxed_b`).
+fn same_text(left: &ShownText, a: &Properties, boxed_a: u32, right: &ShownText, b: &Properties, boxed_b: u32) -> bool {
     let without_scroll_id = |t: &ShownText| {
         let mut t = t.clone();
         if let ShownText::Field { scrolls, .. } = &mut t {
@@ -4297,8 +4765,150 @@ fn same_recipient_text(x: &RecipientGeometry, a: &Properties, y: &RecipientGeome
         }
         t
     };
-    left.scrolled(a, x.transform) == right.scrolled(b, y.transform)
-        && without_scroll_id(left) == without_scroll_id(right)
+    left.scrolled(a, boxed_a) == right.scrolled(b, boxed_b) && without_scroll_id(left) == without_scroll_id(right)
+}
+
+/// What differs between two scenes' hit, scroll, moving and text tables,
+/// each entry read as a value: its property state as what it depends on
+/// ([`Properties::depends`], ids being each painter's own), a box's scroll
+/// container by its key. The cold referee of the tables a record patches
+/// in place ([`Painter::patch_tables`]): a cold record walks the frame
+/// whole, never patches. Scroll instances are each painter's own and are
+/// not compared. A container's `recorded` range is the window its content
+/// was last recorded for, which a live painter keeps from an earlier offset
+/// while a scroll stays inside it and a cold one records afresh at the
+/// present offset (history, not a value of the frame): it is judged by
+/// what it promises instead, that the live recording covers the offset it
+/// is drawn at. A plain container's extents (`max`, `start`, `end`) are
+/// values of the frame and are compared; a virtual list's are estimates
+/// from the rows it has measured so far, which a cold layout has not, so
+/// they are judged against the list's own live layout (`frame`, `a`'s),
+/// with the range it built: an entry the patch left stale differs from it
+/// (review r1 P1).
+fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
+    let (ca, cb) = (&a.compositing, &b.compositing);
+    let mut groups = (crate::scene::Groups::default(), crate::scene::Groups::default());
+    let state = |h: &Hit| State {
+        transform: h.transform,
+        clip: h.clip,
+        effect: h.effect,
+    };
+    let scroller_key = |c: &Compositing, s: Option<u32>| {
+        s.map(|i| usize::try_from(i).ok().and_then(|i| c.scrollers.get(i)).map(|n| n.key))
+    };
+    if ca.hits.len() != cb.hits.len() {
+        return Some(format!("{} hits against {}", ca.hits.len(), cb.hits.len()));
+    }
+    // A node's slot is its own frame's address: a cold frame numbers its
+    // slots its own way. Its key and its owner name it in both.
+    let named = |t: &HitTarget| (t.key, t.owner);
+    for (i, (x, y)) in ca.hits.iter().zip(cb.hits.iter()).enumerate() {
+        let same = named(&x.target) == named(&y.target)
+            && x.rect == y.rect
+            && x.shape == y.shape
+            && x.slop == y.slop
+            && x.wheel == y.wheel
+            && x.cursor == y.cursor
+            && x.drawing == y.drawing
+            && x.below_modal == y.below_modal
+            && scroller_key(ca, x.scroller) == scroller_key(cb, y.scroller)
+            && a.properties.depends(state(x), &mut groups.0) == b.properties.depends(state(y), &mut groups.1);
+        if !same {
+            return Some(format!("hit {i} differs:\n{x:?}\nagainst\n{y:?}"));
+        }
+    }
+    if ca.texts.len() != cb.texts.len() {
+        return Some(format!("{} hit texts against {}", ca.texts.len(), cb.texts.len()));
+    }
+    for (x, y) in ca.texts.iter().zip(cb.texts.iter()) {
+        let boxed = |c: &Compositing, at: u32| {
+            usize::try_from(at)
+                .ok()
+                .and_then(|at| c.hits.get(at))
+                .map_or(0, |h| h.transform)
+        };
+        if x.0 != y.0 || !same_text(&x.1, &a.properties, boxed(ca, x.0), &y.1, &b.properties, boxed(cb, y.0)) {
+            return Some(format!("the text of hit {} differs", x.0));
+        }
+    }
+    if ca.scrollers.len() != cb.scrollers.len() {
+        return Some(format!(
+            "{} scroll containers against {}",
+            ca.scrollers.len(),
+            cb.scrollers.len()
+        ));
+    }
+    // The live layout's scroll state of each virtual list, by key: read
+    // from the frame, not from any table.
+    let mut lists: Option<crate::hash::Map<NodeKey, crate::layout::Scroll>> = None;
+    for (x, y) in ca.scrollers.iter().zip(cb.scrollers.iter()) {
+        let at = |p: &Properties, t: u32| p.transform(t).offset;
+        let estimated = x.built_y.is_some();
+        let extents = |s: &ScrollNode| (s.max, s.start, s.end);
+        if estimated {
+            let lists = lists.get_or_insert_with(|| {
+                frame
+                    .published_entries()
+                    .filter_map(|(_, n)| {
+                        n.scroll(SIGHT)
+                            .filter(|s| s.built_y.is_some())
+                            .map(|s| (NodeKey::of(n.id), s))
+                    })
+                    .collect()
+            });
+            let laid = lists.get(&x.key).map(|s| ((s.max, s.start, s.end), s.built_y));
+            if laid != Some((extents(x), x.built_y)) {
+                return Some(format!(
+                    "virtual list {:?}'s extents differ from its live layout's {laid:?}:\n{x:?}",
+                    x.key
+                ));
+            }
+        }
+        if x.recorded.is_some_and(|r| r.clamp(x.pos) != x.pos) {
+            return Some(format!(
+                "scroll container {:?}'s recording does not cover the offset it is drawn at:\n{x:?}",
+                x.key
+            ));
+        }
+        let same = x.key == y.key
+            && estimated == y.built_y.is_some()
+            && (estimated || extents(x) == extents(y))
+            && x.owner == y.owner
+            && x.offset == y.offset
+            && x.applied == y.applied
+            && x.pos == y.pos
+            && x.built_y == y.built_y
+            && x.rtl == y.rtl
+            && x.generation == y.generation
+            && x.thumb_color == y.thumb_color
+            && x.thumb.map(|t| (t.top, t.travel)) == y.thumb.map(|t| (t.top, t.travel))
+            && scroller_key(ca, x.parent) == scroller_key(cb, y.parent)
+            && x.wheel == y.wheel
+            && x.wheel_above == y.wheel_above
+            && x.below_modal == y.below_modal
+            && at(&a.properties, x.content) == at(&b.properties, y.content);
+        if !same {
+            return Some(format!("scroll container {:?} differs:\n{x:?}\nagainst\n{y:?}", x.key));
+        }
+    }
+    if ca.moving.len() != cb.moving.len() {
+        return Some(format!("{} moving nodes against {}", ca.moving.len(), cb.moving.len()));
+    }
+    for (x, y) in ca.moving.iter().zip(cb.moving.iter()) {
+        let same = x.key == y.key
+            && x.moving == y.moving
+            && x.space == y.space
+            && x.invisible == y.invisible
+            && x.turns == y.turns
+            && x.endpoints.len() == y.endpoints.len();
+        if !same {
+            return Some(format!("moving node {:?} differs", x.key));
+        }
+    }
+    if ca.drawings != cb.drawings {
+        return Some("the drawings hit-tested differ".into());
+    }
+    None
 }
 
 #[cfg(test)]
@@ -5009,6 +5619,458 @@ mod tests {
         .expect("field text");
         *content = Arc::from("warm");
         assert!(scene_differs(frame, &scene, &changed_text).is_some(), "different text");
+    }
+
+    /// HIT-TABLE-INCREMENTAL (class 11): the cold referee reads the hit,
+    /// scroll, moving and text tables by value (ids resolved), so a patch
+    /// that misses an entry, or writes one wrong, differs from the cold
+    /// walk. Each broken variant is caught; the scene itself is not.
+    #[test]
+    fn the_cold_referee_rejects_a_broken_hit_scroll_moving_or_text_table() {
+        use crate::element::div;
+        use crate::prelude::*;
+
+        let field = crate::TextField::new("cold");
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .width(200.0)
+                    .height(200.0)
+                    .child(
+                        div()
+                            .width(100.0)
+                            .height(60.0)
+                            .overflow_y(crate::style::Overflow::Scroll)
+                            .children((0..10).map(|_| div().height(20.0).on_click(|_| {}))),
+                    )
+                    .child(crate::text_input(&field).width(100.0).height(30.0))
+                    .child(
+                        div().width(20.0).height(20.0).on_click(|_| {}).animation(
+                            crate::Animation::new(
+                                vec![
+                                    crate::motion::Keyframe::new(0.0, crate::motion::Pose::default().scale(Some(0.5))),
+                                    crate::motion::Keyframe::new(1.0, crate::motion::Pose::default().scale(Some(1.0))),
+                                ],
+                                1.0,
+                                crate::Easing::Linear,
+                            )
+                            .infinite(),
+                        ),
+                    )
+                    .into_element()
+            },
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        s.play_motion();
+        s.frame("tables").expect("a frame");
+        let scene = s.parts().0.clone();
+        let frame = s.last();
+        assert_eq!(scene_differs(frame, &scene, &scene.clone()), None, "the same scene");
+        assert!(!scene.compositing.moving.is_empty(), "a moving node");
+        assert!(!scene.compositing.scrollers.is_empty(), "a scroll container");
+        assert!(!scene.compositing.texts.is_empty(), "a field's text");
+        type Break = (&'static str, fn(&mut Compositing));
+        let broken: [Break; 10] = [
+            // Review r1 P1: a plain container's extents are the frame's.
+            ("a plain scroller's end", |c| {
+                if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {
+                    assert!(sc.built_y.is_none(), "a plain container");
+                    sc.end.1 = sc.end.1.saturating_add(crate::compositor::motion::units(5.0));
+                }
+            }),
+            ("a plain scroller's max", |c| {
+                if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {
+                    sc.max.1 += 5.0;
+                }
+            }),
+            ("a hit shifted", |c| {
+                if let Some(h) = Arc::make_mut(&mut c.hits).last_mut() {
+                    h.rect.y += 3.0;
+                }
+            }),
+            ("a hit's cursor", |c| {
+                if let Some(h) = Arc::make_mut(&mut c.hits).last_mut() {
+                    h.cursor = Some(crate::style::Cursor::Grab);
+                }
+            }),
+            ("a hit dropped", |c| {
+                let mut v = c.hits.to_vec();
+                v.pop();
+                c.hits = Arc::from(v);
+            }),
+            ("a hit's wheel routing", |c| {
+                if let Some(h) = Arc::make_mut(&mut c.hits).last_mut() {
+                    h.wheel = !h.wheel;
+                }
+            }),
+            ("a scroller's offset", |c| {
+                if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {
+                    sc.offset.1 += 5.0;
+                }
+            }),
+            ("a scroller's wheel routing", |c| {
+                if let Some(sc) = Arc::make_mut(&mut c.scrollers).first_mut() {
+                    sc.wheel_above = !sc.wheel_above;
+                }
+            }),
+            ("a moving node's sampled transform", |c| {
+                if let Some(m) = Arc::make_mut(&mut c.moving).first_mut() {
+                    m.moving.transform.scale += 0.25;
+                }
+            }),
+            ("a text dropped", |c| {
+                c.texts = Arc::from(Vec::new());
+            }),
+        ];
+        for (what, brk) in broken {
+            let mut b = scene.clone();
+            brk(&mut b.compositing);
+            assert!(scene_differs(frame, &scene, &b).is_some(), "{what}");
+        }
+        // The live side's recording, judged by what it promises: it covers
+        // the offset it is drawn at (no cold value to compare it with).
+        let mut live = scene.clone();
+        let sc = Arc::make_mut(&mut live.compositing.scrollers)
+            .first_mut()
+            .expect("the scroll container");
+        let mut r = sc.recorded.expect("a recorded range");
+        assert_eq!(r.clamp(sc.pos), sc.pos, "it covers its offset");
+        r.start.1 = sc.pos.1.saturating_add(crate::compositor::motion::units(1.0));
+        r.end.1 = r.end.1.max(r.start.1);
+        sc.recorded = Some(r);
+        let caught = scene_differs(frame, &live, &scene).expect("a recording short of its offset");
+        assert!(caught.contains("does not cover"), "{caught}");
+    }
+
+    /// Review r1 P1 (class 11): a virtual list's extents are estimates a
+    /// cold layout has not made, so the referee judges them against the
+    /// list's own live layout: the scene passes, a live entry left stale
+    /// (its `end` or the range it built) is caught, and a cold one whose
+    /// estimate differs is not a difference.
+    #[test]
+    fn the_cold_referee_judges_a_virtual_lists_extents_by_its_own_layout() {
+        use crate::element::div;
+        use crate::prelude::*;
+
+        let list = crate::list::ListState::new(24.0);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .width(200.0)
+                    .child(
+                        crate::list::virtual_each(&list, || 1_000, |i| i, |_| div().height(24.0).on_click(|_| {}))
+                            .height(200.0),
+                    )
+                    .into_element()
+            },
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        s.frame("list").expect("a frame");
+        let scene = s.parts().0.clone();
+        let frame = s.last();
+        assert_eq!(scene_differs(frame, &scene, &scene.clone()), None, "the same scene");
+        let at = scene
+            .compositing
+            .scrollers
+            .iter()
+            .position(|sc| sc.built_y.is_some())
+            .expect("a virtual list");
+        let units = crate::compositor::motion::units(48.0);
+        // A cold estimate of another end is not a difference.
+        let mut cold = scene.clone();
+        if let Some(sc) = Arc::make_mut(&mut cold.compositing.scrollers).get_mut(at) {
+            sc.end.1 = sc.end.1.saturating_add(units);
+            sc.max.1 += 48.0;
+        }
+        assert_eq!(scene_differs(frame, &scene, &cold), None, "an estimate of its own");
+        // A live entry unlike the list's live layout is.
+        type Break = (&'static str, fn(&mut ScrollNode, i64));
+        let broken: [Break; 3] = [
+            ("its end", |sc, u| sc.end.1 = sc.end.1.saturating_add(u)),
+            ("its max", |sc, _| sc.max.1 += 48.0),
+            ("the range it built", |sc, u| {
+                sc.built_y = sc.built_y.map(|(a, b)| (a, b.saturating_add(u)));
+            }),
+        ];
+        for (what, brk) in broken {
+            let mut live = scene.clone();
+            if let Some(sc) = Arc::make_mut(&mut live.compositing.scrollers).get_mut(at) {
+                brk(sc, units);
+            }
+            let caught = scene_differs(frame, &live, &scene).unwrap_or_default();
+            assert!(caught.contains("live layout"), "{what}: {caught}");
+        }
+    }
+
+    /// HIT-TABLE-INCREMENTAL (class 26): one box of twenty widened alone is
+    /// hit where its frame now lays it out and paints it, and not where it
+    /// was, though the tables were patched, not walked: the patched entry
+    /// is the one the walk would make, through the one hit rule.
+    #[test]
+    fn a_box_resized_alone_is_hit_where_it_is_painted_without_a_walk() {
+        use crate::element::div;
+        use crate::prelude::*;
+
+        let wide = crate::Signal::new(40.0_f32);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .width(200.0)
+                    .children((0..20).map(|i| {
+                        let row = div().height(10.0).flex_shrink(0.0).on_click(|_| {});
+                        if i == 5 {
+                            row.width(move || wide.get())
+                        } else {
+                            row.width(40.0)
+                        }
+                    }))
+                    .into_element()
+            },
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        s.frame("rows").expect("a frame");
+        // The page takes the pointer everywhere; a row is 10 high.
+        let row_at = |p: &crate::compositor::Presented, at: (f32, f32)| {
+            crate::clip::hit_in(p, at, |_| true)
+                .and_then(|t| p.hits.iter().find(|h| h.target == t).copied())
+                .filter(|h| h.rect.height == 10.0)
+                .map(|h| h.target)
+        };
+        let at = (60.0, 55.0);
+        assert!(row_at(&s.presented(), at).is_none(), "past the row's end");
+        let walks = table_walks();
+        s.act("widen", || wide.set(80.0));
+        s.settle().expect("settled");
+        assert_eq!(table_walks().saturating_sub(walks), 0, "the tables patched, not walked");
+        let p = s.presented();
+        let hit = row_at(&p, at).expect("the widened row");
+        let laid = s
+            .last()
+            .entries()
+            .find(|(_, n)| NodeKey::of(n.id) == hit.key)
+            .map(|(_, n)| n.bounds(SIGHT))
+            .expect("the node hit");
+        assert!(
+            laid.x <= at.0 && at.0 <= laid.right() && laid.y <= at.1 && at.1 <= laid.bottom(),
+            "hit where laid out: {laid:?}"
+        );
+        assert!(row_at(&p, (60.0, 45.0)).is_none(), "the row above keeps its width");
+    }
+
+    /// HIT-TABLE-INCREMENTAL r1 C1 (class 13): one row of forty rounded
+    /// changes its hit's shape alone, not its rectangle, slop or space: the
+    /// table entry is written and the hit index keeps every space, none
+    /// packed again (only an index input, a box's bounds or its space,
+    /// repacks one).
+    #[test]
+    fn rounding_one_row_keeps_the_spatial_index() {
+        use crate::element::div;
+        use crate::prelude::*;
+        use crate::style::Corners;
+
+        let radius = crate::Signal::new(0.0_f32);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .children((0..40).map(|i| {
+                        let row = div().width(80.0).height(10.0).on_click(|_| {});
+                        if i == 5 {
+                            row.radius(move || Corners::all(radius.get()))
+                        } else {
+                            row
+                        }
+                    }))
+                    .into_element()
+            },
+            100,
+            400,
+            1.0,
+        )
+        .expect("scenario");
+        s.settle().expect("settled");
+        let before = s.presented();
+        let (walks, spaces) = (table_walks(), crate::clip::spaces_built());
+        s.act("round one row", || radius.set(4.0));
+        s.settle().expect("settled");
+        let after = s.presented();
+        assert!(after.commit > before.commit, "the rounding was committed");
+        assert_eq!(before.hits.len(), after.hits.len());
+        assert!(
+            before
+                .hits
+                .iter()
+                .zip(after.hits.iter())
+                .any(|(a, b)| a.shape != b.shape),
+            "one hit's shape changed"
+        );
+        for (a, b) in before.hits.iter().zip(after.hits.iter()) {
+            assert_eq!((a.rect, a.slop, a.transform), (b.rect, b.slop, b.transform));
+        }
+        assert_eq!(table_walks().saturating_sub(walks), 0, "patched, not walked");
+        assert_eq!(
+            crate::clip::spaces_built().saturating_sub(spaces),
+            0,
+            "no space repacked for a shape"
+        );
+    }
+
+    /// HIT-TABLE-INCREMENTAL r1 P2 (class 13): a moving node with
+    /// destination recordings (a scale transition that comes to rest on
+    /// another pixel grid) in one subtree, and a box resized in another:
+    /// the tables are patched, not walked, and the endpoint test looks at
+    /// the nodes the record visited, not at every moving node. Checked
+    /// cold every frame.
+    #[test]
+    fn a_resize_beside_a_moving_node_with_endpoints_is_patched() {
+        use crate::element::div;
+        use crate::prelude::*;
+
+        let wide = crate::Signal::new(40.0_f32);
+        let inner = crate::Signal::new(10.0_f32);
+        let scale = crate::Signal::new(0.95_f32);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .width(200.0)
+                    .child(
+                        div()
+                            .width(60.0)
+                            .height(60.0)
+                            .on_click(|_| {})
+                            .scale(move || scale.get())
+                            .transition(crate::Properties::TRANSFORM)
+                            .duration_ms(200.0)
+                            .ease(crate::Easing::Linear)
+                            .background(crate::Color::WHITE)
+                            .child(
+                                div()
+                                    .width(move || inner.get())
+                                    .height(10.0)
+                                    .background(crate::Color::BLACK)
+                                    .on_click(|_| {}),
+                            ),
+                    )
+                    .children((0..20).map(|i| {
+                        let row = div().height(10.0).flex_shrink(0.0).on_click(|_| {});
+                        if i == 5 {
+                            row.width(move || wide.get())
+                        } else {
+                            row.width(40.0)
+                        }
+                    }))
+                    .into_element()
+            },
+            200,
+            400,
+            1.0,
+        )
+        .expect("scenario");
+        s.check_cold(true);
+        s.play_motion();
+        s.settle().expect("mounted");
+        scale.set(1.0);
+        s.settle().expect("the transition started");
+        let ends = |s: &mut crate::Scenario| {
+            s.parts()
+                .0
+                .compositing
+                .moving
+                .iter()
+                .map(|m| m.endpoints.len())
+                .sum::<usize>()
+        };
+        assert!(
+            ends(&mut s) > 0,
+            "a moving node with destination recordings: {} moving, {} committed",
+            s.parts().0.compositing.moving.len(),
+            s.compositor().committed().compositing.moving.len()
+        );
+        let (walks, checks) = (table_walks(), endpoint_checks());
+        wide.set(80.0);
+        let visited = s.frame("widen").expect("a frame").paint.visited;
+        s.settle().expect("settled");
+        assert!(ends(&mut s) > 0, "its recordings kept");
+        assert_eq!(table_walks().saturating_sub(walks), 0, "patched, not walked");
+        let looked = endpoint_checks().saturating_sub(checks);
+        assert!(
+            looked > 0 && looked <= u64::try_from(visited).unwrap_or(u64::MAX),
+            "the endpoint test looked at the {visited} nodes visited: {looked}"
+        );
+        // A box inside the moving subtree changes what its destination
+        // recording holds: that is the walk's to record again.
+        let walks = table_walks();
+        inner.set(20.0);
+        s.settle().expect("settled");
+        assert!(ends(&mut s) > 0, "its recordings made again");
+        assert!(
+            table_walks().saturating_sub(walks) > 0,
+            "a box under the moving node walks"
+        );
+    }
+
+    /// A page whose row 5 is `wide` wide, checked cold every frame, after
+    /// one frame and a widening of that row: `Err` with the cold check's
+    /// panic when a frame differs from one built cold.
+    fn widened_cold(broken: bool) -> Result<(), String> {
+        use crate::element::div;
+        use crate::prelude::*;
+
+        let wide = crate::Signal::new(40.0_f32);
+        let mut s = crate::Scenario::measuring(
+            move || {
+                div()
+                    .width(200.0)
+                    .children((0..20).map(|i| {
+                        let row = div().height(10.0).flex_shrink(0.0).on_click(|_| {});
+                        if i == 5 {
+                            row.width(move || wide.get())
+                        } else {
+                            row.width(40.0)
+                        }
+                    }))
+                    .into_element()
+            },
+            200,
+            200,
+            1.0,
+        )
+        .expect("scenario");
+        s.check_cold(true);
+        s.frame("rows").expect("a frame");
+        BROKEN_PATCH.with(|b| b.set(broken));
+        let walks = table_walks();
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            s.act("widen", || wide.set(80.0));
+            s.settle().expect("settled");
+        }));
+        BROKEN_PATCH.with(|b| b.set(false));
+        assert_eq!(table_walks().saturating_sub(walks), 0, "patched, not walked");
+        out.map_err(|e| {
+            e.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                .unwrap_or_default()
+        })
+    }
+
+    /// HIT-TABLE-INCREMENTAL (class 11): the cold check judges the tables a
+    /// record patched against a cold walk's. The patch passes; a patch that
+    /// drops the box it moved (the broken variant) is caught.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn the_cold_check_catches_a_patch_that_drops_a_moved_box() {
+        assert_eq!(widened_cold(false), Ok(()), "the patch equals the cold walk");
+        let caught = widened_cold(true).expect_err("the broken patch is caught");
+        assert!(caught.contains("hit "), "caught by the tables' referee: {caught}");
     }
 
     fn square(at: f32, size: f32) -> Bounds {

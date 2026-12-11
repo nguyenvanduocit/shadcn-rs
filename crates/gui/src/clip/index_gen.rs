@@ -605,7 +605,7 @@ fn faults(index: &HitIndex, hits: &[Hit]) -> Vec<String> {
 /// deliberately broken variant the referee must catch.
 fn first_as_top(mut index: HitIndex) -> HitIndex {
     for sp in &mut index.spaces {
-        let Rtree { items, levels } = &mut sp.boxes;
+        let Rtree { items, levels } = &mut Arc::make_mut(sp).boxes;
         for l in 0..levels.len() {
             let (done, rest) = levels.split_at_mut(l);
             let Some(level) = rest.first_mut() else { continue };
@@ -656,7 +656,7 @@ fn judge(base: &Presented, seed: u64, broken: bool, out: &mut Outcome) {
     // Some cases pass over boxes by what `accept` takes (a modal floor).
     let filter = rng.below(3);
     let accept = move |h: &Hit| filter == 0 || !h.rect.x.to_bits().is_multiple_of(3);
-    let live = HitIndex::of(&p.hits);
+    let live = Arc::new(HitIndex::made(&p.hits));
     let index = if broken {
         Arc::new(first_as_top(HitIndex::build(&p.hits)))
     } else {
@@ -872,7 +872,7 @@ fn a_box_far_into_a_zoomed_out_space_is_found_where_the_rule_takes_it() {
         // The box's left edge as the rule places it, on the canvas.
         let edge = rect.x + 300_000.0;
         let at = on_canvas(&p, &h, (edge - 300_000.0, 10.0));
-        let v = view(&p, HitIndex::of(&p.hits));
+        let v = view(&p, Arc::new(HitIndex::made(&p.hits)));
         let want = walked(&v, at, &|_| true);
         assert_eq!(want, Some(0), "{matrix:?}: the rule takes the box at {at:?}");
         assert_eq!(v.hit_place(at, |_| true).map(|(i, _)| i), want, "{matrix:?}: at {at:?}");
@@ -901,6 +901,339 @@ fn the_referee_catches_a_tree_whose_top_is_its_first_entry() {
         out.faults.iter().any(|f| f.contains("node top")),
         "the invariants did not see it: {}",
         shown(&out.faults)
+    );
+}
+
+// ── Edits: an index made from the one before (HIT-TABLE-INCREMENTAL) ─────
+
+/// Seeds of edit sequences, edits per sequence, and points judged after
+/// each edit.
+const EDIT_SEEDS: u64 = 300;
+const EDITS: usize = 12;
+const EDIT_POINTS: usize = 40;
+
+/// What one edit of a table did: its kind, the places whose boxes changed
+/// when it kept the table's length and every box's space (what a patch of
+/// the tables knows and passes on, [`HitIndex::rebuilt`]), and whether the
+/// table itself changed (a transform-only edit keeps it, and its index).
+struct Edit {
+    kind: &'static str,
+    changed: Option<Vec<u32>>,
+    table: bool,
+}
+
+/// A box like those of [`case`], in space `transform`.
+fn fresh_box(rng: &mut Rng, target: crate::compositor::HitTarget, transform: u32, clips: usize) -> Hit {
+    Hit {
+        rect: rect(rng),
+        shape: shape(rng),
+        slop: slop(rng),
+        transform,
+        clip: if rng.chance(0.6) { 0 } else { id(rng.index(clips)) },
+        effect: 0,
+        scroller: None,
+        wheel: false,
+        target,
+        cursor: None,
+        drawing: false,
+        below_modal: false,
+    }
+}
+
+/// Places `0..n` picked at random, one to `most` of them, ascending, once
+/// each.
+fn places(rng: &mut Rng, n: usize, most: usize) -> Vec<usize> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let k = 1_usize.saturating_add(rng.index(most));
+    let mut out: Vec<usize> = (0..k).map(|_| rng.index(n)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// One seeded edit of `p`'s table or property trees: boxes moved or resized
+/// (their places known, or not), boxes added or removed, one box moved into
+/// another space, the transforms alone changed (the compositor's scroll and
+/// motion), or a window of rows shifted (the first rows of a space leave, as
+/// many come after its last).
+fn edit(rng: &mut Rng, p: &mut Presented, target: crate::compositor::HitTarget) -> Edit {
+    let mut hits = p.hits.to_vec();
+    let n = hits.len();
+    let transforms = p.properties.transforms.len();
+    let clips = p.properties.clips.len();
+    let done = |p: &mut Presented, hits: Vec<Hit>, kind, changed| {
+        p.hits = hits.into();
+        Edit {
+            kind,
+            changed,
+            table: true,
+        }
+    };
+    match rng.below(9) {
+        // Only what the index does not read (a shape, the wheel, a clip),
+        // where a patch knows: every space kept, none packed (review r1
+        // C1: rounding one row repacked its space).
+        8 => {
+            let at = places(rng, n, 6);
+            for &i in &at {
+                if let Some(h) = hits.get_mut(i) {
+                    match rng.below(3) {
+                        0 => h.shape = shape(rng),
+                        1 => h.wheel = !h.wheel,
+                        _ => h.clip = if rng.chance(0.5) { 0 } else { id(rng.index(clips)) },
+                    }
+                }
+            }
+            let changed = at.iter().map(|&i| id(i)).collect();
+            done(p, hits, "fields", Some(changed))
+        }
+        // Moved, or resized, where a patch knows.
+        kind @ 0..=2 => {
+            let at = places(rng, n, 6);
+            for &i in &at {
+                if let Some(h) = hits.get_mut(i) {
+                    h.rect = match kind {
+                        0 => h.rect.translated(rng.unit() * 40.0 - 20.0, rng.unit() * 40.0 - 20.0),
+                        1 => Bounds {
+                            width: size(rng),
+                            height: size(rng),
+                            ..h.rect
+                        },
+                        _ => rect(rng),
+                    };
+                }
+            }
+            let changed = at.iter().map(|&i| id(i)).collect();
+            let kind = ["move", "resize", "replace"][usize::try_from(kind).unwrap_or(0)];
+            done(p, hits, kind, Some(changed))
+        }
+        // Moved where no patch says (a walk made the table).
+        3 => {
+            for i in places(rng, n, 6) {
+                if let Some(h) = hits.get_mut(i) {
+                    h.rect = h.rect.translated(3.0, -2.0);
+                }
+            }
+            done(p, hits, "move unsaid", None)
+        }
+        4 => {
+            for _ in 0..1_usize.saturating_add(rng.index(4)) {
+                let t = id(rng.index(transforms));
+                let at = rng.index(hits.len().saturating_add(1));
+                hits.insert(at, fresh_box(rng, target, t, clips));
+            }
+            done(p, hits, "add", None)
+        }
+        5 => {
+            for i in places(rng, n, 4).into_iter().rev() {
+                hits.remove(i);
+            }
+            done(p, hits, "remove", None)
+        }
+        6 => {
+            // Another space for one box, said: a patch that names it must
+            // not keep its old space's tree.
+            let at = places(rng, n, 1);
+            for &i in &at {
+                if let Some(h) = hits.get_mut(i) {
+                    h.transform = id(rng.index(transforms));
+                }
+            }
+            let changed = at.iter().map(|&i| id(i)).collect();
+            done(p, hits, "space", Some(changed))
+        }
+        _ if rng.chance(0.5) => {
+            // A window shift: the first rows of a space leave, as many
+            // come after the table's last box.
+            let t = hits.first().map_or(0, |h| h.transform);
+            let leave = 1_usize.saturating_add(rng.index(5));
+            let mut left = 0;
+            hits.retain(|h| {
+                let goes = h.transform == t && left < leave;
+                left = left.saturating_add(usize::from(goes));
+                !goes
+            });
+            for _ in 0..left {
+                let mut h = fresh_box(rng, target, t, clips);
+                if let Some(last) = hits.last() {
+                    h.rect.y = last.rect.bottom();
+                }
+                hits.push(h);
+            }
+            done(p, hits, "window", None)
+        }
+        _ => {
+            // The compositor's scroll and motion: the table kept.
+            p.frame = p.frame.saturating_add(1);
+            for t in p.properties.transforms.iter_mut().skip(1) {
+                if rng.chance(0.5) {
+                    t.offset.1 += [37.0, -12.5, 0.25][rng.index(3)];
+                }
+            }
+            Edit {
+                kind: "transforms",
+                changed: None,
+                table: false,
+            }
+        }
+    }
+}
+
+/// The distinct spaces of the boxes at `changed` in `hits`.
+fn spaces_of(hits: &[Hit], changed: &[u32]) -> usize {
+    let mut t: Vec<u32> = changed
+        .iter()
+        .filter_map(|&i| hits.get(usize::try_from(i).ok()?).map(|h| h.transform))
+        .collect();
+    t.sort_unstable();
+    t.dedup();
+    t.len()
+}
+
+/// What a run of edit sequences saw.
+#[derive(Default)]
+struct Edited {
+    steps: usize,
+    patched: usize,
+    /// Patches that changed only what the index does not read.
+    fields: usize,
+    compared: usize,
+    /// Indexes made from the one before that differ from one made fresh,
+    /// points where one finds what the walk does not, invariants broken,
+    /// and patches that packed more spaces than their boxes are in.
+    unequal: Vec<String>,
+    mismatches: Vec<String>,
+    faults: Vec<String>,
+    costly: Vec<String>,
+}
+
+/// Seed `seed`'s table through [`EDITS`] edits. After each, the index is
+/// made from the one before ([`HitIndex::rebuilt`], with the places a patch
+/// knows), and judged by a referee that shares none of it: an index made
+/// fresh from the table ([`HitIndex::build`]), compared whole, and a walk of
+/// the table by the one rule at [`EDIT_POINTS`] points. `broken` forgets the
+/// last place a patch names: its space may keep a stale tree.
+fn judge_edits(base: &Presented, seed: u64, broken: bool, out: &mut Edited) {
+    let mut rng = Rng::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x4544_4954);
+    let target = base.hits.first().expect("the box").target;
+    let mut p = case(&mut rng, base);
+    let mut index = Arc::new(HitIndex::made(&p.hits));
+    for step in 0..EDITS {
+        // Placed first, so the space tree packed last is there to keep.
+        let v = view(&p, Arc::clone(&index));
+        let _ = v.hit_place(point(&mut rng, &p), |_| true);
+        drop(v);
+        let Edit { kind, changed, table } = edit(&mut rng, &mut p, target);
+        out.steps = out.steps.saturating_add(1);
+        if table {
+            let said = changed.map(|mut c| {
+                if broken {
+                    c.pop();
+                }
+                c
+            });
+            let before = super::spaces_built();
+            index = Arc::new(index.rebuilt(&p.hits, said.as_deref()));
+            let packed = super::spaces_built().saturating_sub(before);
+            if let Some(c) = said.as_deref().filter(|_| kind != "space") {
+                out.patched = out.patched.saturating_add(1);
+                // No bounds changed: no space packed.
+                let most = if kind == "fields" {
+                    out.fields = out.fields.saturating_add(1);
+                    0
+                } else {
+                    u64::try_from(spaces_of(&p.hits, c)).unwrap_or(u64::MAX)
+                };
+                if packed > most {
+                    out.costly.push(format!(
+                        "seed {seed} step {step} ({kind}): {packed} spaces packed for {} boxes in {most}",
+                        c.len()
+                    ));
+                }
+            }
+            if !index.indexes(&p.hits) {
+                out.unequal
+                    .push(format!("seed {seed} step {step} ({kind}): not this table's index"));
+            }
+            let fresh = HitIndex::build(&p.hits);
+            if *index != fresh {
+                out.unequal.push(format!(
+                    "seed {seed} step {step} ({kind}): made from the one before, unlike one made fresh"
+                ));
+            }
+        }
+        let v = view(&p, Arc::clone(&index));
+        for _ in 0..EDIT_POINTS {
+            let at = point(&mut rng, &p);
+            let want = walked(&v, at, &|_| true);
+            let found = v.hit_place(at, |_| true).map(|(i, _)| i);
+            out.compared = out.compared.saturating_add(1);
+            if found != want {
+                out.mismatches.push(format!(
+                    "seed {seed} step {step} ({kind}) at ({:e}, {:e}): index {found:?}, walk {want:?}",
+                    at.0, at.1
+                ));
+            }
+        }
+        out.faults.extend(
+            faults(&index, &p.hits)
+                .into_iter()
+                .map(|f| format!("seed {seed} step {step} ({kind}): {f}")),
+        );
+    }
+}
+
+fn run_edits(seeds: std::ops::Range<u64>, broken: bool) -> Edited {
+    let base = base();
+    let mut out = Edited::default();
+    for seed in seeds {
+        judge_edits(&base, seed, broken, &mut out);
+    }
+    out
+}
+
+/// 300 seeded tables through 12 edits each (moves, resizes, boxes added
+/// and removed, a box into another space, the transforms alone, a window
+/// of rows shifted): each index made from the one before equals one made
+/// fresh, finds what a walk of the table finds, keeps the trees'
+/// invariants, and a patch packs no more spaces than the boxes it names
+/// are in, and none when it changed only what the index does not read.
+#[test]
+fn an_index_made_from_the_one_before_equals_one_made_fresh_through_edits() {
+    let out = run_edits(0..EDIT_SEEDS, false);
+    println!(
+        "HIT-INDEX-GEN edits: {} steps, {} patched ({} fields only), {} points",
+        out.steps, out.patched, out.fields, out.compared
+    );
+    assert!(out.fields > 0, "no edit changed only what the index does not read");
+    assert!(out.unequal.is_empty(), "{}", shown(&out.unequal));
+    assert!(out.mismatches.is_empty(), "{}", shown(&out.mismatches));
+    assert!(out.faults.is_empty(), "{}", shown(&out.faults));
+    assert!(out.costly.is_empty(), "{}", shown(&out.costly));
+    assert!(
+        out.patched > out.steps / 5,
+        "{} of {} steps patched",
+        out.patched,
+        out.steps
+    );
+}
+
+/// The broken variant: a patch that forgets one box it moved leaves that
+/// box's space with a stale tree. The referee sees it.
+#[test]
+fn the_referee_catches_an_index_whose_moved_space_was_not_packed_again() {
+    let out = run_edits(0..100, true);
+    println!(
+        "HIT-INDEX-GEN edits broken: {} unequal, {} mismatched points",
+        out.unequal.len(),
+        out.mismatches.len()
+    );
+    assert!(
+        out.unequal.len() >= 10,
+        "a fresh index saw {} stale ones",
+        out.unequal.len()
     );
 }
 
@@ -1107,7 +1440,7 @@ fn far_cost(p: &Presented, axis: usize, offset: f32, local: (f32, f32)) -> Resul
     } else {
         (local.0, local.1 + offset)
     };
-    let v = view(p, HitIndex::of(&p.hits));
+    let v = view(p, Arc::new(HitIndex::made(&p.hits)));
     let _ = v.hit_place((0.0, 0.0), |_| true);
     let before = super::candidates();
     let found = v.hit_place(at, |_| true).map(|(i, _)| i);

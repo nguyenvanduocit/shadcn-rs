@@ -446,6 +446,10 @@ pub struct Compositing {
     pub scrollers: Arc<[ScrollNode]>,
     /// Pointer targets in painting order.
     pub hits: Arc<[Hit]>,
+    /// The spatial index of `hits`, made by their producer with them and
+    /// carried with them to every thread that hits them
+    /// ([`crate::clip::HitIndex::of`]): one per table, never one a thread.
+    pub(crate) hit_index: Arc<crate::clip::HitIndex>,
     /// Geometry for delivery by node key. The hit and wheel indexes use `hits`.
     pub(crate) recipients: Arc<[RecipientGeometry]>,
     /// Nodes with compositor-driven transforms or opacity.
@@ -462,10 +466,12 @@ pub struct Compositing {
 
 impl Default for Compositing {
     fn default() -> Self {
+        let hits: Arc<[Hit]> = Arc::from(Vec::new());
         Self {
             drawings: Arc::default(),
             scrollers: Arc::from(Vec::new()),
-            hits: Arc::from(Vec::new()),
+            hit_index: Arc::new(crate::clip::HitIndex::made(&hits)),
+            hits,
             recipients: Arc::default(),
             moving: Arc::from(Vec::new()),
             texts: Arc::from(Vec::new()),
@@ -848,6 +854,8 @@ pub struct Commit {
     pub(crate) sticky: Option<Arc<sticky::Table>>,
     /// Replacement hit regions when they changed.
     pub hits: Option<Arc<[Hit]>>,
+    /// Their index, with them ([`Compositing::hit_index`]).
+    pub(crate) hit_index: Option<Arc<crate::clip::HitIndex>>,
     pub(crate) recipients: Option<Arc<[RecipientGeometry]>>,
     /// Replacement motion records when they changed.
     pub moving: Option<Arc<[MovingNode]>>,
@@ -893,6 +901,7 @@ impl Commit {
         self.scroll_writes.clear();
         self.sticky = None;
         self.hits = None;
+        self.hit_index = None;
         self.recipients = None;
         self.moving = None;
         self.texts = None;
@@ -939,6 +948,7 @@ impl Commit {
         self.scrollers = replaced(&before.scrollers, &nc.scrollers).then(|| Arc::clone(&nc.scrollers));
         self.sticky = (!Arc::ptr_eq(&before.sticky, &nc.sticky)).then(|| Arc::clone(&nc.sticky));
         self.hits = replaced(&before.hits, &nc.hits).then(|| Arc::clone(&nc.hits));
+        self.hit_index = self.hits.is_some().then(|| Arc::clone(&nc.hit_index));
         self.recipients = replaced(&before.recipients, &nc.recipients).then(|| Arc::clone(&nc.recipients));
         self.moving = replaced(&before.moving, &nc.moving).then(|| Arc::clone(&nc.moving));
         self.texts = replaced(&before.texts, &nc.texts).then(|| Arc::clone(&nc.texts));
@@ -1080,6 +1090,9 @@ gui_api! {
         /// before while unchanged; its property trees are its own, brought up
         /// from the frame its buffer last held by the entries written since.
         pub hits: Arc<[Hit]>,
+        /// The index of `hits`, shared with the table
+        /// ([`Compositing::hit_index`]).
+        pub(crate) hit_index: Arc<crate::clip::HitIndex>,
         pub(crate) recipients: Arc<[RecipientGeometry]>,
         /// Scroll offsets as they appeared in the presented frame.
         pub scrollers: Arc<[ScrollNode]>,
@@ -1138,6 +1151,7 @@ impl Presented {
     /// and its scale.
     pub(crate) fn take_tables(&mut self, scene: &Scene) {
         self.hits = Arc::clone(&scene.compositing.hits);
+        self.hit_index = Arc::clone(&scene.compositing.hit_index);
         self.recipients = Arc::clone(&scene.compositing.recipients);
         self.scrollers = Arc::clone(&scene.compositing.scrollers);
         self.scroll.index = Some(Arc::clone(&scene.compositing.index));
@@ -1199,7 +1213,14 @@ impl Presented {
             })
             .into_iter()
             .collect();
+        p.index_hits();
         p
+    }
+
+    /// Tests: index the hit table set by hand, as its producer would.
+    #[cfg(test)]
+    pub(crate) fn index_hits(&mut self) {
+        self.hit_index = Arc::new(crate::clip::HitIndex::made(&self.hits));
     }
 }
 
@@ -2077,6 +2098,10 @@ impl Compositor {
             scene.compositing.scrollers = s;
         }
         if let Some(h) = commit.hits.take() {
+            scene.compositing.hit_index = commit
+                .hit_index
+                .take()
+                .unwrap_or_else(|| Arc::new(crate::clip::HitIndex::made(&h)));
             scene.compositing.hits = h;
         }
         if let Some(r) = commit.recipients.take() {

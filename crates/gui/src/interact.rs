@@ -5911,13 +5911,17 @@ mod tests {
     ) -> std::sync::Arc<crate::compositor::Presented> {
         let size = (400, 400);
         let scene = crate::paint::Painter::fresh(frame, text, size, 1.0);
-        std::sync::Arc::new(crate::compositor::Presented {
+        let mut p = crate::compositor::Presented {
             hits: std::sync::Arc::clone(&scene.compositing.hits),
             texts: std::sync::Arc::clone(&scene.compositing.texts),
             properties: scene.properties.clone(),
             scale: scene.scale,
             ..shown
-        })
+        };
+        // Indexed once with its table, as its producer does: every hit
+        // after reads that index, none builds one of its own.
+        p.index_hits();
+        std::sync::Arc::new(p)
     }
 
     #[test]

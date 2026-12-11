@@ -350,9 +350,21 @@ crate::engine::engine_local! {
     /// Spaces placed on the canvas for a frame on this thread (a cost
     /// test reads it: once a frame, not once a hit).
     [Fork] static PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// Hit indexes made on this thread ([`HitIndex::build`]): once a hit
-    /// table, at its first hit, never once a frame that keeps the table.
+    /// Hit indexes made from nothing on this thread: by
+    /// [`HitIndex::build`], or by [`HitIndex::rebuilt`] keeping no space of
+    /// the index before (every box's space changed). A table of no boxes
+    /// is not counted.
     [Fork] static BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Spaces packed on this thread ([`HitSpace::build`]), in an index made
+    /// from nothing or from the one before it: once a space whose boxes
+    /// changed, never once a space kept.
+    [Fork] static SPACES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Spaces packed on this thread so far ([`SPACES`]).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn spaces_built() -> u64 {
+    SPACES.with(std::cell::Cell::get)
 }
 
 /// Candidates hits examined on this thread so far ([`CANDIDATES`]).
@@ -367,7 +379,7 @@ pub(crate) fn placed() -> u64 {
     PLACED.with(std::cell::Cell::get)
 }
 
-/// Hit indexes made on this thread so far ([`BUILDS`]).
+/// Hit indexes made from nothing on this thread so far ([`BUILDS`]).
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn index_builds() -> u64 {
     BUILDS.with(std::cell::Cell::get)
@@ -414,7 +426,7 @@ impl<'a> HitView<'a> {
         Self {
             hits: &presented.hits,
             texts: &presented.texts,
-            index: HitIndex::of(&presented.hits),
+            index: HitIndex::of(&presented.hit_index, &presented.hits),
             props: &presented.properties,
             stages: &presented.stages,
             scale: presented.scale,
@@ -616,8 +628,11 @@ impl<'a> HitView<'a> {
 ///   rectangles (grown by their slop) in that space, before its offset and
 ///   its scales and turns ([`HitSpace::boxes`]). The compositor's scroll
 ///   and motion change only offsets and matrices, so it holds across every
-///   frame the hit table is shared by and is made once per table
-///   ([`Self::of`]), at the first hit, by the thread that hits.
+///   frame the hit table is shared by. It is made once per table, by the
+///   table's producer (the painter), and carried with the table to every
+///   thread that hits it ([`Self::of`]); a table made from the one before
+///   it packs again only the spaces whose boxes changed and shares the
+///   rest ([`Self::rebuilt`]).
 /// - Over the spaces, an R-tree of each space's bounds on the canvas, so a
 ///   hit maps the point into, and composes the chain of, only the spaces
 ///   whose bounds hold it ([`Self::spaces_at`]). Those bounds move with
@@ -640,18 +655,45 @@ impl<'a> HitView<'a> {
 /// take the point, and finds the rest in paint order, the topmost first.
 #[derive(Debug, Default)]
 pub(crate) struct HitIndex {
-    spaces: Vec<HitSpace>,
+    /// The table it indexes, held weakly (its allocation stays while this
+    /// lives, so no other table takes its address): none for an index made
+    /// of no table.
+    table: Option<std::sync::Weak<[crate::compositor::Hit]>>,
+    /// The spaces in the order their first box comes in the table, each
+    /// shared with the indexes made from this one while its boxes hold.
+    spaces: Vec<std::sync::Arc<HitSpace>>,
     /// Each box's rectangle grown by its slop, in its space
     /// `[left, top, right, bottom]`.
     bounds: Vec<[f32; 4]>,
+    /// Each box's space, by its place in `spaces`.
+    space_of: Vec<u32>,
     /// The spaces on the canvas, for the frames hit last ([`Placement`]).
+    /// Hit through from any thread that holds the table: each frame is
+    /// placed once, under the lock, and found by its key after.
     placed: std::sync::Mutex<Placed>,
 }
 
+/// Two indexes are equal when they index alike: the same spaces, packed
+/// the same, over the same bounds (bit for bit). Which table they index
+/// and the frames they placed are not compared: an index made from the
+/// one before it equals one made from nothing (the referee of
+/// [`HitIndex::rebuilt`]).
+impl PartialEq for HitIndex {
+    fn eq(&self, other: &Self) -> bool {
+        let bits = |b: &[[f32; 4]]| b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
+        self.space_of == other.space_of
+            && self.spaces.len() == other.spaces.len()
+            && self.spaces.iter().zip(&other.spaces).all(|(a, b)| **a == **b)
+            && bits(&self.bounds) == bits(&other.bounds)
+    }
+}
+
 /// The boxes hit in one transform space.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct HitSpace {
     transform: u32,
+    /// Its boxes, in table order.
+    members: Vec<u32>,
     /// Its boxes with a finite rectangle, by where they lie in the space.
     boxes: Rtree,
     /// Its boxes without one: a candidate for every point.
@@ -769,95 +811,264 @@ const ROUNDING: f32 = 8.0 * f32::EPSILON;
 const MARGIN: (f32, f32) = (0.05, 1e-4);
 
 crate::engine::engine_local! {
-    /// The hit index of the hit tables this thread hit last, by table
-    /// ([`HitIndex::of`]): a cache, made at first use.
-    [Fresh] static HIT_INDEX: std::cell::RefCell<Vec<Indexed>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The spaces and boxes a hit is weighing, kept for their memory
     /// ([`HitView::hit`]).
     [Fresh] static HIT_SCRATCH: std::cell::RefCell<(Vec<u32>, Vec<u32>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// A hit table a thread indexed, held weakly (gone with its last frame),
-/// and its index.
-type Indexed = (std::sync::Weak<[crate::compositor::Hit]>, std::sync::Arc<HitIndex>);
+/// Box `h`'s rectangle in its space grown by its slop, [`SLACK`] and its
+/// share of what rounding may move its edges by ([`ROUNDING`]).
+fn box_bounds(h: &crate::compositor::Hit) -> [f32; 4] {
+    let r = h.rect;
+    let s = h.slop;
+    let near = |v: [f32; 4]| ROUNDING * v.iter().map(|v| v.abs()).filter(|v| v.is_finite()).sum::<f32>();
+    let (nx, ny) = (
+        near([r.x, r.width, s.left, s.right]),
+        near([r.y, r.height, s.top, s.bottom]),
+    );
+    let sl = |v: f32, n: f32| v.max(0.0) + SLACK + n;
+    [
+        r.x - sl(s.left, nx),
+        r.y - sl(s.top, ny),
+        r.x + r.width.max(0.0) + sl(s.right, nx),
+        r.y + r.height.max(0.0) + sl(s.bottom, ny),
+    ]
+}
 
-/// Tables whose index a thread keeps (the frames in flight share a few):
-/// what bounds the indexes alive on a thread, whatever was hit before.
-pub(crate) const INDEXED: usize = 4;
+/// A table's boxes as an index groups them: each box's bounds
+/// ([`box_bounds`]), its spaces in the order their first box comes, each
+/// with its transform and its boxes in table order, and each box's space.
+struct Grouped {
+    bounds: Vec<[f32; 4]>,
+    spaces: Vec<(u32, Vec<u32>)>,
+    space_of: Vec<u32>,
+}
 
-impl HitIndex {
-    /// The index of `hits`, made the first time this thread hits through
-    /// that table and kept while it is in use. Keyed by the table itself
-    /// (its allocation, held weakly so no other table takes its address).
-    /// Indexes whose table is gone are let go at every lookup, so a thread
-    /// holds at most [`INDEXED`], and none past the next hit once its
-    /// table is gone.
-    pub(crate) fn of(hits: &std::sync::Arc<[crate::compositor::Hit]>) -> std::sync::Arc<Self> {
-        HIT_INDEX.with(|c| {
-            let mut c = c.borrow_mut();
-            c.retain(|(w, _)| w.strong_count() > 0);
-            let same = |w: &std::sync::Weak<[crate::compositor::Hit]>| {
-                std::ptr::addr_eq(w.as_ptr(), std::sync::Arc::as_ptr(hits))
-            };
-            if let Some(at) = c.iter().position(|(w, _)| same(w)) {
-                let e = c.remove(at);
-                let index = std::sync::Arc::clone(&e.1);
-                c.insert(0, e);
-                return index;
-            }
-            let index = std::sync::Arc::new(Self::build(hits));
-            c.insert(0, (std::sync::Arc::downgrade(hits), std::sync::Arc::clone(&index)));
-            c.truncate(INDEXED);
-            index
-        })
-    }
-
-    /// The index of `hits`, made now.
-    pub(crate) fn build(hits: &[crate::compositor::Hit]) -> Self {
-        #[cfg(any(test, feature = "testing"))]
-        BUILDS.with(|n| n.set(n.get().saturating_add(1)));
+impl Grouped {
+    fn of(hits: &[crate::compositor::Hit]) -> Self {
         let mut bounds = Vec::with_capacity(hits.len());
+        let mut space_of = Vec::with_capacity(hits.len());
         let mut by_space: crate::hash::Map<u32, usize> = crate::hash::Map::default();
-        let mut members: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut spaces: Vec<(u32, Vec<u32>)> = Vec::new();
         for (i, h) in hits.iter().enumerate() {
-            let r = h.rect;
-            let s = h.slop;
-            // The box's share of what rounding may move its edges by
-            // ([`ROUNDING`]).
-            let near = |v: [f32; 4]| ROUNDING * v.iter().map(|v| v.abs()).filter(|v| v.is_finite()).sum::<f32>();
-            let (nx, ny) = (
-                near([r.x, r.width, s.left, s.right]),
-                near([r.y, r.height, s.top, s.bottom]),
-            );
-            let sl = |v: f32, n: f32| v.max(0.0) + SLACK + n;
-            bounds.push([
-                r.x - sl(s.left, nx),
-                r.y - sl(s.top, ny),
-                r.x + r.width.max(0.0) + sl(s.right, nx),
-                r.y + r.height.max(0.0) + sl(s.bottom, ny),
-            ]);
+            bounds.push(box_bounds(h));
             let k = *by_space.entry(h.transform).or_insert_with(|| {
-                members.push((h.transform, Vec::new()));
-                members.len().saturating_sub(1)
+                spaces.push((h.transform, Vec::new()));
+                spaces.len().saturating_sub(1)
             });
-            if let (Some(m), Ok(i)) = (members.get_mut(k), u32::try_from(i)) {
+            space_of.push(u32::try_from(k).unwrap_or(u32::MAX));
+            if let (Some(m), Ok(i)) = (spaces.get_mut(k), u32::try_from(i)) {
                 m.1.push(i);
             }
         }
-        let spaces = members
+        Self {
+            bounds,
+            spaces,
+            space_of,
+        }
+    }
+}
+
+/// Whether two bounds are the same, bit for bit (a NaN the same NaN).
+fn same_bounds(a: &[f32; 4], b: &[f32; 4]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+}
+
+impl HitIndex {
+    /// The index of `hits`: `index` when it is that table's (made with it
+    /// by its producer and carried with it to every thread that hits it),
+    /// else one made now (a table made by hand, which came with none). No
+    /// thread keeps indexes of its own: one table is indexed once, however
+    /// many threads hit it (issue 958).
+    pub(crate) fn of(
+        index: &std::sync::Arc<Self>,
+        hits: &std::sync::Arc<[crate::compositor::Hit]>,
+    ) -> std::sync::Arc<Self> {
+        if index.indexes(hits) {
+            std::sync::Arc::clone(index)
+        } else {
+            std::sync::Arc::new(Self::made(hits))
+        }
+    }
+
+    /// Whether it is the index of `hits` (that allocation).
+    pub(crate) fn indexes(&self, hits: &std::sync::Arc<[crate::compositor::Hit]>) -> bool {
+        self.table
+            .as_ref()
+            .is_some_and(|t| std::ptr::addr_eq(t.as_ptr(), std::sync::Arc::as_ptr(hits)))
+    }
+
+    /// The index of table `hits`, made from nothing, and naming it.
+    pub(crate) fn made(hits: &std::sync::Arc<[crate::compositor::Hit]>) -> Self {
+        Self {
+            table: Some(std::sync::Arc::downgrade(hits)),
+            ..Self::build(hits)
+        }
+    }
+
+    /// The index of `hits`, made now from nothing. A table of no boxes
+    /// packs nothing and is not counted.
+    pub(crate) fn build(hits: &[crate::compositor::Hit]) -> Self {
+        #[cfg(any(test, feature = "testing"))]
+        if !hits.is_empty() {
+            BUILDS.with(|n| n.set(n.get().saturating_add(1)));
+        }
+        let Grouped {
+            bounds,
+            spaces,
+            space_of,
+        } = Grouped::of(hits);
+        let spaces = spaces
             .into_iter()
-            .map(|(transform, m)| HitSpace::build(transform, &m, &bounds))
+            .map(|(transform, m)| std::sync::Arc::new(HitSpace::build(transform, &m, &bounds)))
             .collect();
         Self {
+            table: None,
             spaces,
             bounds,
+            space_of,
             placed: std::sync::Mutex::default(),
         }
     }
 
+    /// The index of table `hits`, made from this one, the index of the
+    /// table it replaces: equal to one made from nothing
+    /// ([`Self::build`]), with every space whose boxes are the same (the
+    /// same boxes, at the same places in the table, with the same bounds)
+    /// shared, not packed again, and the space tree packed last kept while
+    /// the spaces are the same ones (each frame refits it, or packs it anew
+    /// when it no longer fits, [`SpaceTree::fits`]). `changed`, when known,
+    /// are the only places whose boxes differ, the table's length the same:
+    /// then only their spaces are looked at, `O(changed)` besides copying
+    /// the bounds. Otherwise every box is compared, `O(N)`, and only the
+    /// spaces that differ are packed. From an index of no table, it is made
+    /// from nothing.
+    pub(crate) fn rebuilt(&self, hits: &std::sync::Arc<[crate::compositor::Hit]>, changed: Option<&[u32]>) -> Self {
+        if self.table.is_none() {
+            return Self::made(hits);
+        }
+        let (mut next, kept) = match changed.and_then(|c| self.patched(hits, c)) {
+            Some(next) => next,
+            None => self.regrouped(hits),
+        };
+        // None of the one before kept: made from nothing after all.
+        #[cfg(any(test, feature = "testing"))]
+        if kept == 0 && !hits.is_empty() {
+            BUILDS.with(|n| n.set(n.get().saturating_add(1)));
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        let _ = kept;
+        next.table = Some(std::sync::Arc::downgrade(hits));
+        let same_spaces = next.spaces.len() == self.spaces.len()
+            && next
+                .spaces
+                .iter()
+                .zip(&self.spaces)
+                .all(|(a, b)| a.transform == b.transform);
+        if same_spaces {
+            let shape = self
+                .placed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .shape
+                .clone();
+            next.placed
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .shape = shape;
+        }
+        next
+    }
+
+    /// This index with the boxes at `changed` written from `hits`, and how
+    /// many spaces it kept; `None` when that is not the whole change: the
+    /// table's length differs, or a box changed space. A space is packed
+    /// again only when what it indexes changed: a box's bounds (bit for
+    /// bit, [`box_bounds`]). A box that changed only what the index does
+    /// not read (its shape, cursor, wheel, clip, effect, target) keeps its
+    /// space (review r1 C1: rounding one row repacked its whole space).
+    fn patched(&self, hits: &[crate::compositor::Hit], changed: &[u32]) -> Option<(Self, usize)> {
+        if hits.len() != self.bounds.len() {
+            return None;
+        }
+        let mut bounds = self.bounds.clone();
+        let mut dirty: Vec<u32> = Vec::with_capacity(changed.len());
+        for &i in changed {
+            let at = usize::try_from(i).ok()?;
+            let h = hits.get(at)?;
+            let k = *self.space_of.get(at)?;
+            if self.space(k)?.transform != h.transform {
+                return None;
+            }
+            let b = box_bounds(h);
+            let slot = bounds.get_mut(at)?;
+            if !same_bounds(slot, &b) {
+                *slot = b;
+                dirty.push(k);
+            }
+        }
+        dirty.sort_unstable();
+        dirty.dedup();
+        let kept = self.spaces.len().saturating_sub(dirty.len());
+        let mut spaces = self.spaces.clone();
+        for k in dirty {
+            let slot = spaces.get_mut(usize::try_from(k).ok()?)?;
+            let packed = HitSpace::build(slot.transform, &slot.members, &bounds);
+            *slot = std::sync::Arc::new(packed);
+        }
+        let next = Self {
+            table: None,
+            spaces,
+            bounds,
+            space_of: self.space_of.clone(),
+            placed: std::sync::Mutex::default(),
+        };
+        Some((next, kept))
+    }
+
+    /// The index of `hits` grouped afresh, each space this one has with
+    /// the same boxes shared, the others packed, and how many it shared.
+    fn regrouped(&self, hits: &[crate::compositor::Hit]) -> (Self, usize) {
+        let Grouped {
+            bounds,
+            spaces,
+            space_of,
+        } = Grouped::of(hits);
+        let kept: crate::hash::Map<u32, &std::sync::Arc<HitSpace>> =
+            self.spaces.iter().map(|s| (s.transform, s)).collect();
+        let unchanged = |was: &HitSpace, members: &[u32]| {
+            was.members == members
+                && members.iter().all(|&i| {
+                    let at = usize::try_from(i).ok();
+                    let old = at.and_then(|at| self.bounds.get(at));
+                    let new = at.and_then(|at| bounds.get(at));
+                    old.zip(new).is_some_and(|(a, b)| same_bounds(a, b))
+                })
+        };
+        let mut shared = 0_usize;
+        let spaces = spaces
+            .into_iter()
+            .map(|(transform, members)| match kept.get(&transform) {
+                Some(was) if unchanged(was, &members) => {
+                    shared = shared.saturating_add(1);
+                    std::sync::Arc::clone(was)
+                }
+                _ => std::sync::Arc::new(HitSpace::build(transform, &members, &bounds)),
+            })
+            .collect();
+        let next = Self {
+            table: None,
+            spaces,
+            bounds,
+            space_of,
+            placed: std::sync::Mutex::default(),
+        };
+        (next, shared)
+    }
+
     /// Space `k`.
     fn space(&self, k: u32) -> Option<&HitSpace> {
-        usize::try_from(k).ok().and_then(|k| self.spaces.get(k))
+        usize::try_from(k).ok().and_then(|k| self.spaces.get(k)).map(|s| &**s)
     }
 
     /// Box `i`'s rectangle in its space, grown by its slop.
@@ -879,8 +1090,10 @@ impl HitIndex {
         at: (f32, f32),
         out: &mut Vec<u32>,
     ) {
-        // Made and used on one thread (each indexes the tables it hits,
-        // [`Self::of`]): the lock is never contended.
+        // Shared by every thread that hits the table ([`Self::of`]): each
+        // places a frame under the lock, once, and finds it by its key
+        // after; a frame another thread placed is found, never placed
+        // again, and never served for another key.
         let mut placed = self.placed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let placed = &mut *placed;
         let fresh = !placed.frames.front().is_some_and(|f| f.key == key);
@@ -1085,7 +1298,7 @@ impl Placement {
 /// the same way, up to one root. Each node keeps its greatest entry, so a
 /// query for entries above one already found passes over a node whose
 /// entries all lie below it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Rtree {
     /// The entries, in leaf order.
     items: Vec<u32>,
@@ -1095,7 +1308,7 @@ struct Rtree {
 }
 
 /// A node of an [`Rtree`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct RNode {
     /// The union of its entries' bounds `[left, top, right, bottom]`.
     bounds: [f32; 4],
@@ -1275,6 +1488,8 @@ impl HitSpace {
     /// The space of transform `transform`, holding boxes `members` (in
     /// table order) whose rectangles are `bounds`.
     fn build(transform: u32, members: &[u32], bounds: &[[f32; 4]]) -> Self {
+        #[cfg(any(test, feature = "testing"))]
+        SPACES.with(|n| n.set(n.get().saturating_add(1)));
         let at = |i: u32| usize::try_from(i).ok().and_then(|i| bounds.get(i)).copied();
         let mut entries = Vec::with_capacity(members.len());
         let mut loose = Vec::new();
@@ -1287,6 +1502,7 @@ impl HitSpace {
         let extent = (!entries.is_empty()).then(|| union(entries.iter().map(|e| e.1)));
         Self {
             transform,
+            members: members.to_vec(),
             boxes: Rtree::pack(&entries),
             loose,
             extent,
@@ -3307,6 +3523,7 @@ mod tests {
                 ..h
             })
             .collect();
+        p.index_hits();
         p
     }
 
@@ -3323,6 +3540,7 @@ mod tests {
         p.hits = (1..=N)
             .map(|transform| crate::compositor::Hit { transform, ..h })
             .collect();
+        p.index_hits();
         let root = *p.properties.transforms.first().expect("the root's transform");
         for i in 0..N {
             let mut t = root;
@@ -3369,6 +3587,7 @@ mod tests {
         p.hits = (1..=N)
             .map(|transform| crate::compositor::Hit { transform, ..h })
             .collect();
+        p.index_hits();
         let root = *p.properties.transforms.first().expect("the root's transform");
         for i in 0..N {
             let mut t = root;
@@ -3416,6 +3635,7 @@ mod tests {
         p.hits = (1..=N)
             .map(|transform| crate::compositor::Hit { transform, ..h })
             .collect();
+        p.index_hits();
         let root = *p.properties.transforms.first().expect("the root's transform");
         let slot = |s: u32| {
             (
@@ -3459,6 +3679,7 @@ mod tests {
         let mut h = *on.hits.last().expect("the box");
         h.transform = 1;
         on.hits = vec![h].into();
+        on.index_hits();
         on.properties.transforms.push(crate::scene::TransformNode::default());
         let mut off = on.clone();
         off.frame = on.frame.saturating_add(1);
@@ -3477,5 +3698,99 @@ mod tests {
             assert_eq!(pick(&on), want_on, "turn {turn}: on the canvas");
             assert_eq!(pick(&off), want_off, "turn {turn}: off it");
         }
+    }
+
+    /// A page of `n` boxes that take the pointer, 10 px rows.
+    fn rows(n: usize) -> crate::Element {
+        div()
+            .width(100.0)
+            .children((0..n).map(|_| div().width(100.0).height(10.0).on_click(|_| {})))
+            .into_element()
+    }
+
+    /// Whether the box `p` shows at `at` is a row of [`rows`] (the page
+    /// takes the pointer everywhere else).
+    fn row_at(p: &crate::compositor::Presented, at: (f32, f32)) -> bool {
+        super::hit_in(p, at, |_| true)
+            .and_then(|t| p.hits.iter().find(|h| h.target == t))
+            .is_some_and(|h| h.rect.height == 10.0)
+    }
+
+    /// Indexes made on another thread hitting `p` there, and whether it
+    /// found a row.
+    fn hit_from_another_thread(p: &std::sync::Arc<crate::compositor::Presented>, at: (f32, f32)) -> (u64, bool) {
+        let p = std::sync::Arc::clone(p);
+        std::thread::spawn(move || {
+            let before = super::index_builds();
+            let found = row_at(&p, at);
+            (super::index_builds().saturating_sub(before), found)
+        })
+        .join()
+        .expect("the other thread")
+    }
+
+    /// Issue 958 (class 29): one hit table, hit from the UI thread and from
+    /// another (the render thread's wheel routing), is indexed once in all:
+    /// by its producer, with the table, never once per thread that hits.
+    #[test]
+    fn one_table_hit_from_two_threads_is_indexed_once() {
+        let before = super::index_builds();
+        let mut s = crate::app::Scenario::measuring(|| rows(40), 100, 400, 1.0).expect("a scenario");
+        s.frame("shown").expect("a frame");
+        let p = s.presented();
+        assert!(row_at(&p, (50.0, 55.0)), "a row here");
+        let (there, found) = hit_from_another_thread(&p, (50.0, 75.0));
+        assert!(found, "a row there");
+        let here = super::index_builds().saturating_sub(before);
+        assert_eq!(here.saturating_add(there), 1, "built {here} here and {there} there");
+    }
+
+    /// Class 16: two windows' tables, hit by turns from two threads: each
+    /// table is indexed once, by its own painter, and each hit finds what a
+    /// walk of its own table finds (one window's index or placement never
+    /// serves the other's).
+    #[test]
+    fn two_windows_hit_from_two_threads_each_use_their_own_index() {
+        let before = super::index_builds();
+        let mut a = crate::app::Scenario::measuring(|| rows(40), 100, 400, 1.0).expect("window a");
+        let mut b = crate::app::Scenario::measuring(|| rows(3), 100, 400, 1.0).expect("window b");
+        a.frame("a").expect("a frame");
+        b.frame("b").expect("a frame");
+        let (pa, pb) = (a.presented(), b.presented());
+        let mut there = 0;
+        for turn in 0..3 {
+            for (p, at, want) in [(&pa, (50.0, 255.0), true), (&pb, (50.0, 255.0), false)] {
+                assert_eq!(row_at(p, at), want, "turn {turn} here");
+                let (n, found) = hit_from_another_thread(p, at);
+                assert_eq!(found, want, "turn {turn} there");
+                there += n;
+            }
+        }
+        let here = super::index_builds().saturating_sub(before);
+        assert_eq!(here.saturating_add(there), 2, "built {here} here and {there} there");
+    }
+
+    /// Review r1 (Claude NIT 2): a table that came without its index (made
+    /// by hand) is indexed afresh for each view of it, and each such index
+    /// is counted as one built (`HitWork::index_builds`), never silently.
+    #[test]
+    fn a_table_without_its_index_counts_each_index_made_for_it() {
+        let mut s = crate::app::Scenario::measuring(|| rows(40), 100, 400, 1.0).expect("a scenario");
+        s.frame("shown").expect("a frame");
+        let mut p = (*s.presented()).clone();
+        // The same boxes in another allocation: the index is not its.
+        p.hits = p.hits.to_vec().into();
+        let before = super::index_builds();
+        for turn in 0..3 {
+            assert!(row_at(&p, (50.0, 55.0)), "turn {turn}: a row");
+        }
+        assert_eq!(super::index_builds().saturating_sub(before), 3, "one counted a view");
+        // Indexed with its table, as its producer does: none after.
+        p.index_hits();
+        let before = super::index_builds();
+        for turn in 0..3 {
+            assert!(row_at(&p, (50.0, 55.0)), "turn {turn}: a row");
+        }
+        assert_eq!(super::index_builds().saturating_sub(before), 0, "its own index read");
     }
 }
