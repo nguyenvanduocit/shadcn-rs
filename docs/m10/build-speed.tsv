@@ -1,0 +1,5 @@
+date	sha	case	bg	wall_s	cpu_s	peak_rss_mb	swapouts	load1	ncpu	exit	note
+2026-12-11T06:20:38Z	fa009ed5	cold	0	62.38	97.11	4888	0	4.95	10	0	fresh dir
+2026-12-11T06:21:54Z	fa009ed5	incr	0	13.45	11.49	3266	0	5.90	10	0	touch crates/gui/src/lib.rs
+2026-12-11T06:26:08Z	fa009ed5	cold	2	117.82	135.80	4134	0	5.77	10	0	fresh dir
+2026-12-11T06:26:47Z	fa009ed5	incr	2	33.22	15.40	3255	0	7.56	10	0	touch crates/gui/src/lib.rs
