@@ -38,6 +38,7 @@ use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
     Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision, Schedule,
     Slot, Typed, Worker, check_passes, check_passes_split, set_drop_margin_answers, set_precision,
+    set_whole_ratio_runs,
 };
 
 /// Bridge-region faults the generator found and reported without failing
@@ -2146,6 +2147,12 @@ struct Desc {
     maxh: Option<f32>,
     /// A text leaf whose width reads its height ([`Leaf::Tall`]).
     tall: bool,
+    /// A CSS container aligning its items on their baselines
+    /// ([`ratio_wraps`], issue 98 r2).
+    baseline: bool,
+    /// Its height as a fraction of its parent's (`height: 50%`), which a
+    /// row's baseline pass reads ([`ratio_wraps`]).
+    percent_height: Option<f32>,
     children: Vec<Desc>,
 }
 
@@ -2365,6 +2372,8 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
         ratio: None,
         maxh: None,
         tall: false,
+        baseline: false,
+        percent_height: None,
         children: Vec::new(),
     }
 }
@@ -2482,6 +2491,14 @@ fn style_of(d: &Desc) -> Style {
     Style {
         overflow: d.overflow,
         size: match d.size {
+            Some((w, _)) if d.percent_height.is_some() => Size {
+                width: length(w),
+                height: d.percent_height.map_or(auto(), percent),
+            },
+            None if d.percent_height.is_some() => Size {
+                width: auto(),
+                height: d.percent_height.map_or(auto(), percent),
+            },
             Some((w, h)) => Size {
                 width: length(w),
                 height: if d.auto_height { auto() } else { length(h) },
@@ -2517,6 +2534,7 @@ fn style_of(d: &Desc) -> Style {
             height: LengthPercentage::length(d.gap),
         },
         align_items: match d.align {
+            _ if d.css && d.baseline => AlignItems::BASELINE,
             Align::Start => AlignItems::START,
             Align::Center => AlignItems::CENTER,
             Align::End => AlignItems::END,
@@ -3519,6 +3537,63 @@ fn blocks(b: &mut Rng, d: &mut Desc) {
     }
 }
 
+/// Wraps whose ratio sizes their height (issue 98), from a generator of
+/// their own: some CSS containers become a row-wrap or a column-wrap whose
+/// style sets a width of 40, 60 or 120 and leaves the height to a ratio of
+/// 2 or 4, so a child taller than that height (a line of text is 20)
+/// makes the wrap grow and its lines break elsewhere.
+fn ratio_wraps(q: &mut Rng, d: &mut Desc) {
+    for c in &mut d.children {
+        ratio_wraps(q, c);
+    }
+    if !d.css || d.children.is_empty() || q.below(2) != 0 {
+        return;
+    }
+    d.css_kind = q.pick(&[Css::RowWrap, Css::ColumnWrap, Css::FlexRow]);
+    d.ratio = Some(q.pick(&[2.0, 4.0]));
+    d.size = Some((q.pick(&[40.0, 60.0, 120.0]), 0.0));
+    d.auto_height = true;
+    // A single-line row aligning its items on their baselines, some of
+    // them `50%` tall (review r1, Codex): its baseline pass lays them out
+    // at the height it runs at. Only a single line: a wrap with two
+    // baseline items on a line needs their baselines for its content,
+    // which only a layout gives (issue 1031, not built).
+    // One child at least is `50%` tall, beside a box 40 or 80 tall that
+    // outgrows most of the ratio's heights (10 to 60).
+    if d.css_kind == Css::FlexRow && q.below(2) == 0 {
+        d.baseline = true;
+        let first = q.below(d.children.len());
+        for (i, c) in d.children.iter_mut().enumerate() {
+            if i == first || q.below(2) == 0 {
+                c.percent_height = Some(0.5);
+            }
+        }
+        let mut tall = leaf(q, Item::default());
+        tall.text = None;
+        tall.size = Some((10.0, q.pick(&[40.0, 80.0])));
+        tall.minw = None;
+        tall.maxw = None;
+        let at = q.below(d.children.len() + 1);
+        d.children.insert(at, tall);
+        // Under a block, which lays the row out at the height it measured:
+        // a parent that stretches or fills it to another height lays its
+        // items out again in the baseline pass of that layout, with a ratio
+        // or without (issue 1031's second repro), which no rule here fixes.
+        let mut row = d.clone();
+        row.item = Item::default();
+        d.css_kind = Css::Block;
+        d.ratio = None;
+        d.size = None;
+        d.auto_height = false;
+        d.baseline = false;
+        d.minw = None;
+        d.maxw = None;
+        d.maxh = None;
+        d.margin = 0.0;
+        d.children = vec![row];
+    }
+}
+
 /// The nodes `d` builds.
 fn nodes(d: &Desc) -> usize {
     1 + d.children.iter().map(nodes).sum::<usize>()
@@ -3566,14 +3641,22 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
             }
             desc = wide;
         }
+        // A ratio seed's tree is under CSS (issue 98's wraps need some).
+        let mut q = Rng(seed.wrapping_mul(0x9FB2_1C65_1E98_DF25) | 1);
+        if seed >= RATIO_SEEDS && !has_css(&desc) {
+            desc = css_chain(&mut q, Item::default(), desc);
+        }
         if has_css(&desc) {
             exotic(&mut e, &mut desc);
             // Block boxes and the engine's grid in the seeds of their own
             // range, so a seed below it keeps the tree earlier rounds
             // pinned (review L2-COUNTS-B r1, B3).
-            if seed >= BLOCK_SEEDS {
+            if (BLOCK_SEEDS..RATIO_SEEDS).contains(&seed) {
                 let mut b = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
                 blocks(&mut b, &mut desc);
+            }
+            if seed >= RATIO_SEEDS {
+                ratio_wraps(&mut q, &mut desc);
             }
         }
     }
@@ -3584,16 +3667,44 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
 /// run asks for, so the seeds below it keep their trees.
 const BLOCK_SEEDS: u64 = 1_000_000;
 
+/// The first seed of [`ratio_wraps`]' range (issue 98), above the block
+/// seeds' range, so the seeds below it keep their trees. Its limits: a
+/// `50%` tall child goes only into a baseline row of one line, never into
+/// a wrap whose line holds two baseline items, and that row sits under a
+/// block, never under a parent that stretches or fills it to a height
+/// other than the one it measured, since a baseline pass there lays such a
+/// child out twice, with a ratio or without (issue 1031, for the
+/// architect: a baseline question in the measure protocol). And a tree
+/// holding such a row is judged as built, on the four schedules, without
+/// edits ([`generator_steps`]): edits under it leave an item at a stale
+/// baseline (issue 1033).
+const RATIO_SEEDS: u64 = 2_000_000;
+
 /// The seeds a generator test runs for a count of `n`: the first `n`,
-/// whose trees earlier rounds pinned, and `n / 2` with block boxes
+/// whose trees earlier rounds pinned, `n / 2` with block boxes
 /// ([`BLOCK_SEEDS`]: about as many such trees as one in two of the first
-/// `n` held).
+/// `n` held), and `n / 4` with wraps a ratio sizes ([`RATIO_SEEDS`]).
 fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
-    (0..n).chain(BLOCK_SEEDS..BLOCK_SEEDS.saturating_add(n / 2))
+    (0..n)
+        .chain(BLOCK_SEEDS..BLOCK_SEEDS.saturating_add(n / 2))
+        .chain(RATIO_SEEDS..RATIO_SEEDS.saturating_add(n / 4))
+}
+
+/// The edit steps the generator makes on `seed`: none on a tree holding a
+/// baseline row ([`ratio_wraps`]), whose first tree is judged on the four
+/// schedules but whose edits leave a stale baseline (issue 1033, repro
+/// `edits_under_a_baseline_row_match_a_cold_rebuild`); `steps` otherwise.
+fn generator_steps(seed: u64, steps: usize) -> usize {
+    if seed < RATIO_SEEDS {
+        return steps;
+    }
+    let mut k = [0; KINDS];
+    kinds(&seeded(seed).0, &mut k);
+    if k[16] > 0 { 0 } else { steps }
 }
 
 /// The kinds [`kinds`] counts.
-const KINDS: usize = 15;
+const KINDS: usize = 17;
 
 /// How many times each of D091's kinds occurs in `d` (rule 6): ratio
 /// leaves, CSS ratios, row-wraps, column-wraps, `fr` grids, `auto 1fr`
@@ -3603,7 +3714,10 @@ const KINDS: usize = 15;
 /// a length and leaves their height to the ratio; and ([`blocks`], issues
 /// 95 and 99) blocks or flow roots with a margin holding a child, empty
 /// blocks, such a block among the children of a parent above the batch
-/// threshold, and grids of the engine's own above it.
+/// threshold, and grids of the engine's own above it; and
+/// ([`ratio_wraps`], issue 98) a wrap whose ratio sizes its height from the
+/// width its style sets, and a single-line row so sized aligning on
+/// baselines with a `50%` tall child.
 fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
     let typed = !d.css && !d.children.is_empty();
     let block = |c: &Desc| c.css && matches!(c.css_kind, Css::Block | Css::FlowRoot);
@@ -3627,6 +3741,12 @@ fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
             .iter()
             .any(|c| block(c) && c.margin > 0.0 && !c.children.is_empty()),
         wide && d.css && d.css_kind == Css::FixedGrid,
+        d.css
+            && matches!(d.css_kind, Css::RowWrap | Css::ColumnWrap)
+            && d.ratio.is_some()
+            && d.auto_height
+            && !d.children.is_empty(),
+        d.css && d.baseline && d.ratio.is_some() && d.children.iter().any(|c| c.percent_height.is_some()),
     ];
     for (n, hit) in out.iter_mut().zip(hits) {
         *n += usize::from(hit);
@@ -3634,6 +3754,21 @@ fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
     for c in &d.children {
         kinds(c, out);
     }
+}
+
+/// Whether [`laid_out_twice`] can see anything: `Passes::layouts` is
+/// counted in debug builds only (release keeps zeros), so in release the
+/// one-layout gate is skipped, and says so (review r1, N2).
+const LAYOUTS_COUNTED: bool = cfg!(debug_assertions);
+
+/// The path of the first node of `n` (preorder) laid out more than once
+/// since its cache was last cleared. Only where [`LAYOUTS_COUNTED`].
+fn laid_out_twice(n: &N) -> Option<Vec<usize>> {
+    work(n)
+        .iter()
+        .zip(node_paths(n))
+        .find(|(p, _)| p.layouts > 1)
+        .map(|(_, path)| path)
 }
 
 /// This thread's [`Precision`] put back when dropped.
@@ -3670,8 +3805,18 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
         with_precision(Precision::Off, || {
             cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
         });
-        if overflow_geometry(ours) != overflow_geometry(&cold) {
-            return Some(format!("seed {seed} {what}: scrollable overflow differs from cold"));
+        let (live_overflow, cold_overflow) = (overflow_geometry(ours), overflow_geometry(&cold));
+        if live_overflow != cold_overflow {
+            let at = live_overflow.iter().zip(&cold_overflow).position(|(a, b)| a != b);
+            let rects = at.map(|i| (live_overflow[i], cold_overflow[i]));
+            let boxes = differ(&live, &engine_boxes(&cold));
+            let all: Vec<usize> = (0..live_overflow.len())
+                .filter(|&i| live_overflow[i] != cold_overflow[i])
+                .collect();
+            return Some(format!(
+                "seed {seed} {what}: scrollable overflow differs from cold at node {at:?} (preorder): {rects:?}, \
+                 at nodes {all:?}, boxes differ at {boxes:?}\n{desc:?}"
+            ));
         }
         if !has_css(desc)
             && let Err(error) = model_overflow(&cold, desc)
@@ -3724,6 +3869,15 @@ fn run_with(seed: u64, schedule: Schedule, steps: usize, broken: bool, extended:
             // only, the scaling test judging it there (D105).
             let (passes, bridge) = check_passes_split(n);
             BRIDGE_REPORTS.fetch_add(bridge.len(), Ordering::Relaxed);
+            // One layout a node, in the bridge region too: not one of its
+            // per-node constants (D105), ADR-0027's rule everywhere (issue
+            // 98 fixed the last cause the generator found).
+            if let Some(twice) = laid_out_twice(n) {
+                return Some(format!(
+                    "seed {seed} {what}: node {twice:?} laid out twice ({which}, {schedule:?}) in {space:?}: {}\n{desc:?}",
+                    along(desc, &format!("{twice:?}"))
+                ));
+            }
             if !passes.is_empty() {
                 let along: Vec<String> = passes.iter().map(|p| along(desc, p)).collect();
                 return Some(format!(
@@ -3896,13 +4050,19 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
     };
     let failed: Vec<String> = run_seeds
         .into_iter()
-        .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, steps, false)))
+        .flat_map(|seed| {
+            let steps = generator_steps(seed, steps);
+            FOUR.iter().filter_map(move |&s| run(seed, s, steps, false))
+        })
         .take(1)
         .collect();
     eprintln!(
         "bridge-region faults reported, not failed (D105): {}",
         BRIDGE_REPORTS.load(Ordering::Relaxed)
     );
+    if !LAYOUTS_COUNTED {
+        eprintln!("one-layout gate skipped: a release build counts no layouts (Passes is debug only)");
+    }
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
@@ -5299,6 +5459,513 @@ fn chain(depth: usize, typed_first: bool) -> N {
 /// question a parent never asks (the old `speculate`) grows the work per
 /// node with the siblings, and goes past it.
 const SCALE: f64 = 1.5;
+
+// ── Widths under an auto-1fr grid and a row-wrap (issue 97) ─────────────────
+
+/// Issue 97 (the L2 r4 review) found a typed root under `grid(auto 1fr) >
+/// row-wrap` asked at four finite widths, past D095's three. On this tree
+/// no such root is: the scaling test's shape asks each root `W(U)`, one
+/// `B(=w)` and its min-content (its 3.48 -> 3.50 misses a node from 10 to
+/// 1 000 is the fixed cost above the rows spread thinner, 7 misses a row
+/// and its text at both sizes), so this holds the bound and cannot be shown
+/// red here. It covers the shape with roots of each kind (rows with fits,
+/// fills and hugs, columns, stacks) of seeded texts, beside side texts of
+/// seeded lengths, at seeded widths and heights, on the four schedules.
+/// The deeper chains that still ask a fourth width (Taffy's grid track
+/// sizing above a CSS chain) are an architect's issue (D095's revisit
+/// clause; issue 1027, docs/m10/l2-counts-c-seedscan.txt).
+#[test]
+fn a_typed_root_under_an_auto_fr_grid_and_a_row_wrap_keeps_to_three_finite_widths() {
+    let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut rnd = |m: u64| {
+        x = x
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (x >> 33) % m
+    };
+    let cases = if cfg!(debug_assertions) { 400 } else { 2_000 };
+    let mut faults = Vec::new();
+    for case in 0..cases {
+        let side = "ab ".repeat(1 + rnd(8) as usize);
+        let roots: Vec<(u64, String, String)> = (0..1 + rnd(4))
+            .map(|_| {
+                (
+                    rnd(5),
+                    "word ".repeat(1 + rnd(6) as usize),
+                    "xy ".repeat(1 + rnd(6) as usize),
+                )
+            })
+            .collect();
+        let make = || {
+            let kids = roots
+                .iter()
+                .map(|(kind, t, t2)| match kind {
+                    0 => N::row(Style::default(), |r| {
+                        r.fit(1.0, text(t));
+                    }),
+                    1 => N::row(Style::default(), |r| {
+                        r.fill(1.0, text(t));
+                        r.hug(text(t2));
+                    }),
+                    2 => N::column(Style::default(), |c| {
+                        c.hug(text(t));
+                        c.fill(1.0, text(t2));
+                    }),
+                    3 => N::row(Style::default(), |r| {
+                        r.hug(text(t));
+                        r.fit(1.0, text(t2));
+                    }),
+                    _ => N::stack(Style::default(), |s| {
+                        s.child(
+                            Place {
+                                x: Align::Start,
+                                y: Align::Start,
+                            },
+                            text(t),
+                        );
+                    }),
+                })
+                .collect();
+            css_box(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), fr(1.0)],
+                    ..Style::default()
+                },
+                vec![text(&side), wrap_row(kids)],
+            )
+        };
+        let width = match rnd(3) {
+            0 => AvailableSpace::Definite(10.0 + rnd(390) as f32),
+            1 => AvailableSpace::MaxContent,
+            _ => AvailableSpace::MinContent,
+        };
+        let height = match rnd(2) {
+            0 => AvailableSpace::MaxContent,
+            _ => AvailableSpace::Definite(10.0 + rnd(300) as f32),
+        };
+        let space = Size { width, height };
+        // Each fourth case on all four schedules, the rest sequentially.
+        let schedules: &[Schedule] = if case % 4 == 0 { &FOUR } else { &[SEQUENTIAL] };
+        for &s in schedules {
+            let mut n = make();
+            n.recount();
+            n.compute_root(space, &mut Count::default(), s);
+            faults.extend(
+                check_passes(&n)
+                    .into_iter()
+                    .map(|f| format!("case {case} {space:?} {s:?}: {f}")),
+            );
+        }
+    }
+    for n in [3, 10, 60] {
+        for s in FOUR {
+            let tree = wide_shapes()
+                .into_iter()
+                .find(|(name, _)| name.starts_with("grid(auto 1fr)"))
+                .map(|(_, make)| make(n));
+            let Some(mut tree) = tree else {
+                faults.push("the scaling test's shape is gone".to_owned());
+                continue;
+            };
+            tree.recount();
+            tree.compute_root(
+                Size {
+                    width: AvailableSpace::Definite(400.0),
+                    height: AvailableSpace::MaxContent,
+                },
+                &mut Count::default(),
+                s,
+            );
+            faults.extend(check_passes(&tree).into_iter().map(|f| format!("{n} wide {s:?}: {f}")));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+// ── A ratio's first run lays nothing out it does not keep (issue 98) ────────
+
+/// A wrap of `direction` with `aspect-ratio: 2` and a width of `width`,
+/// holding typed rows each hugging a box of a size of `kids`: the ratio
+/// gives a height of `width / 2`, which a kid taller than it outgrows, and
+/// at the taller height the lines break elsewhere.
+fn ratio_wrap(direction: FlexDirection, width: f32, kids: &[(f32, f32)]) -> N {
+    css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: direction,
+            flex_wrap: FlexWrap::Wrap,
+            aspect_ratio: Some(2.0),
+            size: Size {
+                width: length(width),
+                height: auto(),
+            },
+            ..Style::default()
+        },
+        kids.iter()
+            .map(|&(w, h)| {
+                N::row(Style::default(), |r| {
+                    r.hug(sized(w, h));
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Issue 98 (the L2 r4 review): a wrap whose ratio sizes its height ran
+/// its algorithm at the ratio's height and again at its content's, and
+/// in a final layout the first run laid the children out at lines that do
+/// not stand: a typed root under it was laid out twice in one pass. The
+/// first run now stops once its content needs more than the ratio's size,
+/// before any child is laid out, so each child is laid out once, the
+/// boxes are the ones the two runs gave (taken on HEAD before the fix),
+/// and the work is the same on every schedule.
+#[test]
+fn a_wrap_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
+    // The boxes in preorder (wrap, then each row and its box), as HEAD gave
+    // them before the fix: a column of 40 is 60 tall (the tall kid), its
+    // first line holding the two short rows stretched to 30, a row of 40 is
+    // 80 tall (two lines).
+    let want = |direction: FlexDirection, width: f32| -> Vec<[f32; 4]> {
+        let column = direction == FlexDirection::Column;
+        // Two column lines of 30 and 20 share what is left of the width.
+        let share = ((width - 50.0) / 2.0).max(0.0);
+        match (column, width) {
+            (true, w) => vec![
+                [0.0, 0.0, w, 60.0],
+                [0.0, 0.0, 30.0 + share, 20.0],
+                [0.0, 0.0, 30.0, 20.0],
+                [0.0, 20.0, 30.0 + share, 20.0],
+                [0.0, 0.0, 10.0, 20.0],
+                [30.0 + share, 0.0, 20.0 + share, 60.0],
+                [0.0, 0.0, 20.0, 60.0],
+            ],
+            (false, 40.0) => vec![
+                [0.0, 0.0, 40.0, 80.0],
+                [0.0, 0.0, 30.0, 20.0],
+                [0.0, 0.0, 30.0, 20.0],
+                [30.0, 0.0, 10.0, 20.0],
+                [0.0, 0.0, 10.0, 20.0],
+                [0.0, 20.0, 20.0, 60.0],
+                [0.0, 0.0, 20.0, 60.0],
+            ],
+            (false, w) => vec![
+                [0.0, 0.0, w, 60.0],
+                [0.0, 0.0, 30.0, 60.0],
+                [0.0, 0.0, 30.0, 20.0],
+                [30.0, 0.0, 10.0, 60.0],
+                [0.0, 0.0, 10.0, 20.0],
+                [40.0, 0.0, 20.0, 60.0],
+                [0.0, 0.0, 20.0, 60.0],
+            ],
+        }
+    };
+    let faults = ratio_wrap_faults(&want);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// A parent put around a tree.
+type Wrap = fn(N) -> N;
+
+/// [`ratio_wrap`]'s shapes at widths 40, 60 and 100, each alone (its boxes
+/// `want`) and measured first under a flex column, a flex row and a typed
+/// column (its boxes those of the run before issue 98's stop,
+/// [`set_whole_ratio_runs`], which lays out more, not elsewhere), laid out
+/// cold on the four schedules: where a box differs, a node breaks the pass
+/// bound, or the schedules' work differs.
+fn ratio_wrap_faults(want: &dyn Fn(FlexDirection, f32) -> Vec<[f32; 4]>) -> Vec<String> {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let kids = [(30.0, 20.0), (10.0, 20.0), (20.0, 60.0)];
+    let parents: [(&str, Wrap); 4] = [
+        ("alone", |n| n),
+        ("flex column", |n| flex_column(vec![n])),
+        ("flex row", |n| flex_row(vec![n])),
+        ("typed column", |n| {
+            N::column(Style::default(), |c| {
+                c.hug(n);
+            })
+        }),
+    ];
+    let mut faults = Vec::new();
+    for direction in [FlexDirection::Column, FlexDirection::Row] {
+        for width in [40.0, 60.0, 100.0] {
+            for (parent, wrap) in parents {
+                let make = || wrap(ratio_wrap(direction, width, &kids));
+                let at = format!("{direction:?} {width} under {parent}");
+                let expected = if parent == "alone" {
+                    want(direction, width)
+                } else {
+                    let back = set_whole_ratio_runs(true);
+                    let mut n = make();
+                    n.recount();
+                    n.compute_root(space, &mut Count::default(), SEQUENTIAL);
+                    set_whole_ratio_runs(back);
+                    boxes(&n)
+                };
+                for s in FOUR {
+                    let mut n = make();
+                    n.recount();
+                    n.compute_root(space, &mut Count::default(), s);
+                    if boxes(&n) != expected {
+                        faults.push(format!("{at} {s:?}: boxes {:?}, want {expected:?}", boxes(&n)));
+                    }
+                    faults.extend(check_passes(&n).into_iter().map(|f| format!("{at} {s:?}: {f}")));
+                }
+                if let Some(d) = same_work(&make, space).0 {
+                    faults.push(format!("{at}: {d}"));
+                }
+            }
+        }
+    }
+    faults
+}
+
+/// A row with `aspect-ratio: 2` 60 wide (30 tall by its ratio) aligning
+/// typed rows 20 wide on their baselines, of the heights `heights` (each
+/// hugging a box 5 by 5): a `50%` one reads the row's height.
+fn baseline_ratio_row(wrap: bool, widths: f32, heights: &[Dimension]) -> N {
+    css_box(
+        Style {
+            size: Size {
+                width: length(60.0),
+                height: auto(),
+            },
+            aspect_ratio: Some(2.0),
+            flex_wrap: if wrap { FlexWrap::Wrap } else { FlexWrap::NoWrap },
+            align_items: AlignItems::BASELINE,
+            ..Style::default()
+        },
+        heights
+            .iter()
+            .map(|&height| {
+                N::row(
+                    Style {
+                        size: Size {
+                            width: length(widths),
+                            height,
+                        },
+                        ..Style::default()
+                    },
+                    |r| {
+                        r.hug(sized(5.0, 5.0));
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Issue 98, review r1 (Codex): a row aligning its items on their
+/// baselines lays them out in its baseline pass, and the run at the
+/// ratio's height stopped only after it, so a `50%` child was laid out at
+/// 15 and again at 30. A single line's content and a wrap's whose lines
+/// hold at most one baseline item each are now known before that pass, so
+/// the run stops first. Boxes equal the whole run's ([`set_whole_ratio_runs`])
+/// on the four schedules, alone and under three parents. A wrap with two
+/// baseline items on a line needs their baselines for its content, which
+/// only a layout gives: issue 1031.
+#[test]
+fn a_baseline_row_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let parents: [(&str, Wrap); 4] = [
+        ("alone", |n| n),
+        ("flex column", |n| flex_column(vec![n])),
+        ("flex row", |n| flex_row(vec![n])),
+        ("typed column", |n| {
+            N::column(Style::default(), |c| {
+                c.hug(n);
+            })
+        }),
+    ];
+    // A single line; a wrap whose items 40 wide each take a line of their own.
+    let shapes: [(&str, bool, f32); 2] = [("one line", false, 20.0), ("wrap, a line each", true, 40.0)];
+    let mut faults = Vec::new();
+    for (shape, wrap, widths) in shapes {
+        for (order, heights) in [
+            ("50% first", [percent(0.5), length(60.0)]),
+            ("50% last", [length(60.0), percent(0.5)]),
+        ] {
+            for (parent, around) in parents {
+                let make = || around(baseline_ratio_row(wrap, widths, &heights));
+                let at = format!("{shape}, {order}, under {parent}");
+                let back = set_whole_ratio_runs(true);
+                let mut whole = make();
+                whole.recount();
+                whole.compute_root(space, &mut Count::default(), SEQUENTIAL);
+                set_whole_ratio_runs(back);
+                for s in FOUR {
+                    let mut n = make();
+                    n.recount();
+                    n.compute_root(space, &mut Count::default(), s);
+                    if boxes(&n) != boxes(&whole) {
+                        faults.push(format!(
+                            "{at} {s:?}: boxes {:?}, whole run {:?}",
+                            boxes(&n),
+                            boxes(&whole)
+                        ));
+                    }
+                    faults.extend(check_passes(&n).into_iter().map(|f| format!("{at} {s:?}: {f}")));
+                }
+                if let Some(d) = same_work(&make, space).0 {
+                    faults.push(format!("{at}: {d}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Issue 1031's repros, ignored until the measure protocol can answer a
+/// baseline without a layout: a row's baseline pass lays a `50%` tall
+/// child out at the height it runs at, and again at the one that stands.
+/// Without a ratio (a CSS row measured under a flex column at an unknown
+/// height, laid out at a known one) and with one (Codex's wrap, two
+/// baseline items on a line). Each typed child laid out once is the fix.
+#[test]
+#[ignore = "issue 1031: a baseline question in the measure protocol, not built"]
+fn a_baseline_pass_lays_a_percentage_child_out_once() {
+    if !LAYOUTS_COUNTED {
+        panic!("a release build counts no layouts: run this repro in a debug build");
+    }
+    let unsized_row = css_box(
+        Style {
+            align_items: AlignItems::BASELINE,
+            ..Style::default()
+        },
+        baseline_ratio_row(false, 20.0, &[percent(0.5), length(60.0)]).children,
+    );
+    let shapes = [
+        ("flex column > baseline row", flex_column(vec![unsized_row])),
+        (
+            "baseline wrap with a ratio, two baseline items on a line",
+            baseline_ratio_row(true, 20.0, &[percent(0.5), length(60.0)]),
+        ),
+    ];
+    let mut faults = Vec::new();
+    for (name, mut n) in shapes {
+        n.recount();
+        n.compute_root(
+            Size {
+                width: AvailableSpace::Definite(400.0),
+                height: AvailableSpace::MaxContent,
+            },
+            &mut Count::default(),
+            SEQUENTIAL,
+        );
+        if let Some(path) = laid_out_twice(&n) {
+            faults.push(format!("{name}: node {path:?} laid out twice"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The referees' proof: with the first run at a ratio's size run whole
+/// again ([`set_whole_ratio_runs`], a deliberately broken variant, on the
+/// calling thread), the shape test finds a node laid out twice, and so
+/// does the generator on its ratio seeds.
+#[test]
+fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
+    if !LAYOUTS_COUNTED {
+        eprintln!("skipped: a release build counts no layouts, so no referee here can see a second one");
+        return;
+    }
+    let back = set_whole_ratio_runs(true);
+    let shapes = ratio_wrap_faults(&|direction, width| {
+        let mut n = ratio_wrap(direction, width, &[(30.0, 20.0), (10.0, 20.0), (20.0, 60.0)]);
+        n.recount();
+        n.compute_root(
+            Size {
+                width: AvailableSpace::Definite(400.0),
+                height: AvailableSpace::MaxContent,
+            },
+            &mut Count::default(),
+            SEQUENTIAL,
+        );
+        boxes(&n)
+    });
+    let generator = (RATIO_SEEDS..RATIO_SEEDS + 75)
+        .find_map(|seed| run(seed, SEQUENTIAL, 24, false).filter(|f| f.contains("laid out twice")));
+    // Review r1 (Codex): a baseline row's run at its ratio's height, the
+    // shape alone, and the generator's seeds whose only ratio is on such a
+    // row (no ratio wrap), judged on their first tree.
+    let mut baseline_row = baseline_ratio_row(false, 20.0, &[percent(0.5), length(60.0)]);
+    baseline_row.recount();
+    baseline_row.compute_root(
+        Size {
+            width: AvailableSpace::Definite(400.0),
+            height: AvailableSpace::MaxContent,
+        },
+        &mut Count::default(),
+        SEQUENTIAL,
+    );
+    let baseline_shape = check_passes(&baseline_row);
+    let baseline_seeds = (RATIO_SEEDS..RATIO_SEEDS + 400)
+        .filter(|&seed| {
+            let mut k = [0; KINDS];
+            kinds(&seeded(seed).0, &mut k);
+            k[16] > 0 && k[15] == 0
+        })
+        .find_map(|seed| run(seed, SEQUENTIAL, 0, false).filter(|f| f.contains("laid out twice")));
+    set_whole_ratio_runs(back);
+    assert!(
+        shapes.iter().any(|f| f.contains("2 layouts")),
+        "a broken ratio run passed the shape test: {shapes:?}"
+    );
+    assert!(generator.is_some(), "a broken ratio run passed the generator");
+    assert!(
+        baseline_shape.iter().any(|f| f.contains("2 layouts")),
+        "a broken ratio run passed the baseline row: {baseline_shape:?}"
+    );
+    assert!(
+        baseline_seeds.is_some(),
+        "a broken ratio run passed the generator's baseline rows"
+    );
+}
+
+/// Issue 1033's repro, ignored until it is fixed: edits under a row that
+/// aligns its items on their baselines leave an item at a stale baseline
+/// (live != cold), so [`generator_steps`] makes no edits on those seeds.
+/// Seed 2000032 fails at step 11, 2000062 at step 22, with the stop
+/// ([`set_whole_ratio_runs`]) on or off.
+#[test]
+#[ignore = "issue 1033: a baseline row keeps a stale baseline after edits"]
+fn edits_under_a_baseline_row_match_a_cold_rebuild() {
+    let failed: Vec<String> = [2_000_032, 2_000_062]
+        .into_iter()
+        .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, 24, false)))
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
+
+/// The bridge region's per-node faults (D095, reported only under D105)
+/// over a wide range of generator seeds, cold and sequential: what
+/// docs/m10/l2-counts-c-seedscan.txt lists (issue 1027). Ignored: a scan,
+/// not a gate (`cargo test --test typed_layout bridge_region_seed_scan --
+/// --ignored --nocapture`).
+#[test]
+#[ignore = "a scan for issue 1027, not a gate"]
+fn bridge_region_seed_scan() {
+    let mut kinds = std::collections::BTreeMap::<String, usize>::new();
+    for seed in (0..20_000).chain(BLOCK_SEEDS..BLOCK_SEEDS + 4_000) {
+        let (d, space) = seeded(seed);
+        let mut n = build(&d);
+        n.recount();
+        n.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        let (_, bridge) = check_passes_split(&n);
+        for b in &bridge {
+            let kind: String = b.split(':').nth(1).unwrap_or("").chars().take(60).collect();
+            *kinds.entry(kind).or_default() += 1;
+            eprintln!("seed {seed} {space:?}: {b}\n{}", along(&d, b));
+        }
+    }
+    eprintln!("bridge-region faults by kind: {kinds:#?}");
+}
 
 #[test]
 fn the_bridge_region_scales_by_a_constant_factor() {

@@ -1196,7 +1196,7 @@ fn fill<S: NodeStyle, L: Measure>(
                 taken: true,
             })
             .collect();
-        S::plan_jobs(&mut chunks, plan::<S, L>);
+        S::plan_jobs(&mut chunks, plan::<S, L>, super::TOKEN);
         chunks.iter().all(|chunk| chunk.taken)
     } else {
         let mut chunk = PlanChunk {

@@ -14,7 +14,7 @@ use taffy::{
 };
 
 use super::engine::calc;
-use super::engine::{Job, Measure, Node, NodeStyle, PlanChunk, Stats};
+use super::engine::{Job, Measure, Node, NodeStyle, PlanChunk, Stats, Token};
 use crate::style::{Length, Track};
 
 /// A length as the tree keeps it: Taffy's own compact value holds a
@@ -226,13 +226,19 @@ impl NodeStyle for BoxStyle {
         calc::resolve(handle, basis)
     }
 
-    fn run_jobs<L: Measure>(groups: &mut [Vec<&mut Node<Self, L>>], cx: &mut L::Cx, run: &Job<'_, Self, L>) -> Stats {
+    fn run_jobs<L: Measure>(
+        groups: &mut [Vec<&mut Node<Self, L>>],
+        cx: &mut L::Cx,
+        run: &Job<'_, Self, L>,
+        _: Token,
+    ) -> Stats {
         super::engine::parallel(groups, cx, run)
     }
 
     fn plan_jobs<'a, L: Measure, I: Send, C: Sync>(
         chunks: &mut [PlanChunk<'a, Self, L, I, C>],
         plan: fn(&mut PlanChunk<'a, Self, L, I, C>),
+        _: Token,
     ) {
         super::engine::plan_parallel(chunks, plan);
     }

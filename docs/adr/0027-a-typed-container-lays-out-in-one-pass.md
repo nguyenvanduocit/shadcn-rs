@@ -480,6 +480,32 @@ asked once.
     - *One width both ways.* For this to give the same width as a run, a typed row's or stack's width alone at an
       exact outer width is that width itself, not the inner width plus padding added back in f32.
     - Gates and measurements: [the handoff](../m10/l2-counts-a-handoff.md).
+  - **Amended (L2-COUNTS-C; issues 97, 98, 100).**
+    - *Issue 98: a ratio's first run lays out nothing it drops.* A flex container whose ratio sizes its height
+      runs at the ratio's height and, when its content needs more, again at the content's (`sizing::with_ratio`).
+      In a final layout the first run laid the children out at lines that do not stand, so a typed root under a
+      wrap was laid out twice. A flex run knows its content before it lays a child out (a column after its
+      lines, a row after its cross sizes), so the run at the ratio's height stops there when the height does not
+      stand (`Ratio::stands`, the one judgement `with_ratio` keeps a run by). Boxes are unchanged. One layout a
+      node is now a generator gate in the bridge region too: not one of D095's per-node constants, ADR-0027's
+      rule everywhere (a block with a ratio was probed and lays each child out once).
+    - *Issue 98, a row's baseline pass (review r1).* A row aligning its items on their baselines lays them out
+      in that pass, so the run at the ratio's height stops before it when its content is known without
+      baselines: a single line, or a wrap with at most one baseline item on each line. A wrap with two on a
+      line needs their baselines for its line heights, and a baseline row stretched or filled past the height
+      it measured lays a `50%` child out again in that pass, with a ratio or without: only a layout answers a
+      baseline today. A baseline question in the measure protocol (size and first baseline, cached like a
+      measure) is issue 1031, for the architect. The generator holds a `50%` child only in a one-line baseline
+      row under a block, and judges such a tree as built, without edits: edits under it leave an item at a
+      stale baseline, live against cold (issue 1033).
+    - *Issue 97* no longer reproduces on its stated shape (`grid(auto 1fr) > row-wrap > typed root`); a
+      regression test holds the bound there. Roots under deeper CSS chains still reach a fourth or fifth finite
+      width (Taffy's grid track-size estimates among them): D095's revisit clause, issue 1027, architect.
+    - *Issue 100: the scheduling hooks are sealed.* `NodeStyle::run_jobs` and `NodeStyle::plan_jobs` take a
+      last argument of a type only `gui` names (std's sealed-method pattern), so a style outside the crate
+      keeps their defaults and can neither override nor call them; skipping a group or a chunk is no longer
+      something a style can do.
+    - Gates and measurements: [the handoff](../m10/l2-counts-c-handoff.md).
 - **The totals stay** (`Stats::asked` and `Stats::ran`, by kind): calls, cache hits (asked less ran) and placements
   are reported, not gated. For the trees in L0's table a typed port asks no min-content at all.
 - **What L0's counters must gain** (`engine/mod.rs`; L2 adds it before it uses them):

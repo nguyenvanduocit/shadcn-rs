@@ -39,7 +39,7 @@ use super::axes::{
 use super::balance::balanced_line_item_counts;
 use super::grid::{alignment_fallback, child_first_baseline};
 use super::row::{Plan, alignment_offset, give_plans, resolve_normal_alignment, sum_axis_gaps, take_plans};
-use super::sizing::{Keyword, Laid, Ratio, Reports, keyword, ratio_of, transfer, with_ratio};
+use super::sizing::{Keyword, Laid, Ratio, Reports, keyword, ratio_of, runs_may_stop, transfer, with_ratio};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -311,7 +311,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     };
     if one_line_row && ratio.is_none() && styled.width.is_none() && !view.node.children.is_empty() {
         let reads = super::row::items_read_width(view);
-        if let Some(width) = super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, false).0) {
+        if let Some(width) =
+            super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, Report::Nothing).0)
+        {
             if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
                 return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
             }
@@ -320,17 +322,25 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     }
 
     let mut output = match ratio {
-        None => preliminary(view, inputs, false).0,
+        None => preliminary(view, inputs, Report::Nothing).0,
         Some(ratio) => with_ratio(
             view,
             inputs,
             ratio,
             Reports::Content { rerun_last: false },
-            |view, inputs, _| {
+            |view, inputs, last| {
                 if inputs.run_mode == RunMode::PerformLayout {
                     view.node.overflow_union = super::overflow::Union::default();
                 }
-                let (output, content) = preliminary(view, inputs, ratio.axis == AbsoluteAxis::Vertical);
+                // The run at the ratio's height stops before it lays a
+                // child out when its content needs more (issue 98); the
+                // last run's content is not read.
+                let report = if ratio.axis == AbsoluteAxis::Vertical && !last {
+                    Report::Until(ratio)
+                } else {
+                    Report::Nothing
+                };
+                let (output, content) = preliminary(view, inputs, report);
                 Laid { output, content }
             },
         ),
@@ -341,14 +351,38 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     output
 }
 
-/// Taffy's `compute_preliminary`, and, when `report` is set, the height
-/// its content takes (the outer height its lines need).
+/// What a run of [`preliminary`] tells of its content, and whether it may
+/// stop once it knows it.
+#[derive(Clone, Copy)]
+enum Report {
+    /// Nothing.
+    Nothing,
+    /// The height its content takes (the outer height its lines need); the
+    /// run stops there, before it lays any child out, when `Ratio`'s height
+    /// does not [`Ratio::stands`] with it: [`with_ratio`] reads only the
+    /// content then, and runs again at the content's height (issue 98).
+    Until(Ratio),
+}
+
+/// The run stops at `content` under `report` (a [`Report::Until`] whose
+/// ratio does not stand): what it gives [`with_ratio`], which reads the
+/// content only.
+fn stops(report: Report, content: Option<f32>) -> Option<(LayoutOutput, Option<f32>)> {
+    match (report, content) {
+        (Report::Until(ratio), Some(c)) if !ratio.stands(c) && runs_may_stop() => Some((LayoutOutput::HIDDEN, content)),
+        _ => None,
+    }
+}
+
+/// Taffy's `compute_preliminary`, and, under a [`Report::Until`], the
+/// height its content takes (the outer height its lines need).
 #[expect(clippy::too_many_lines, reason = "Taffy's compute_preliminary, ported as one step")]
 fn preliminary<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     inputs: LayoutInput,
-    report: bool,
+    report: Report,
 ) -> (LayoutOutput, Option<f32>) {
+    let reports = matches!(report, Report::Until(_));
     let LayoutInput {
         known_dimensions,
         parent_size,
@@ -385,7 +419,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     };
 
     // What a column's content takes: its longest line.
-    let mut content = (report && constants.is_column).then(|| {
+    let mut content = (reports && constants.is_column).then(|| {
         let longest = lines
             .iter()
             .map(|line| {
@@ -399,6 +433,9 @@ fn preliminary<S: NodeStyle, L: Measure>(
             .fold(0.0_f32, f32::max);
         longest + main_sum(constants.content_box_inset, dir)
     });
+    if let Some(stopped) = stops(report, content) {
+        return stopped;
+    }
 
     if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
         let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
@@ -446,20 +483,28 @@ fn preliminary<S: NodeStyle, L: Measure>(
             available_space,
         );
     }
+    // A row that may stop learns its content before its baseline pass lays
+    // a child out, wherever the baselines cannot change it (issue 98, r2):
+    // a single line's content is its tallest item, and a wrap's lines hold
+    // their tallest item unless a line aligns two or more items on their
+    // baselines. That case needs the baselines, which only a layout gives
+    // (issue 1031).
+    if reports && constants.is_row && !baselines_move_lines(&constants, &lines, &items) {
+        calculate_cross_size(&mut lines, &items, known_dimensions, &constants);
+        content = Some(row_content(&constants, &lines, &items));
+        if let Some(stopped) = stops(report, content) {
+            return stopped;
+        }
+    }
     calculate_children_base_lines(view, known_dimensions, available_space, &lines, &mut items, &constants);
     calculate_cross_size(&mut lines, &items, known_dimensions, &constants);
 
     // What a row's content takes: its lines, or a single line's items.
-    if report && constants.is_row {
-        let lines_cross = if constants.is_wrap {
-            lines.iter().map(|line| line.cross_size).sum::<f32>() + sum_axis_gaps(constants.gap.cross(dir), lines.len())
-        } else {
-            items
-                .iter()
-                .map(|item| item.hypothetical_outer_size.cross(dir))
-                .fold(0.0_f32, f32::max)
-        };
-        content = Some(lines_cross + cross_sum(constants.content_box_inset, dir));
+    if reports && constants.is_row {
+        content = Some(row_content(&constants, &lines, &items));
+        if let Some(stopped) = stops(report, content) {
+            return stopped;
+        }
     }
 
     handle_align_content_stretch(&mut lines, known_dimensions, &constants);
@@ -1707,6 +1752,36 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
         child.hypothetical_inner_size.set_cross(dir, child_inner_cross);
         child.hypothetical_outer_size.set_cross(dir, child_outer_cross);
     }
+}
+
+/// What a row's content takes in height once its lines' cross sizes are
+/// set: its lines and their gaps, or a single line's tallest item, with
+/// its padding and border.
+fn row_content(constants: &Constants, lines: &[FlexLine], items: &[Item]) -> f32 {
+    let dir = constants.dir;
+    let lines_cross = if constants.is_wrap {
+        lines.iter().map(|line| line.cross_size).sum::<f32>() + sum_axis_gaps(constants.gap.cross(dir), lines.len())
+    } else {
+        items
+            .iter()
+            .map(|item| item.hypothetical_outer_size.cross(dir))
+            .fold(0.0_f32, f32::max)
+    };
+    lines_cross + cross_sum(constants.content_box_inset, dir)
+}
+
+/// Whether [`calculate_children_base_lines`] can change [`row_content`]: a
+/// wrap with a line of two or more items aligned on their baselines (the
+/// pass skips a line of fewer, and a single line's content reads no line).
+fn baselines_move_lines(constants: &Constants, lines: &[FlexLine], items: &[Item]) -> bool {
+    constants.is_wrap
+        && lines.iter().any(|line| {
+            line_items(items, line)
+                .iter()
+                .filter(|child| child.participates_in_baseline_alignment(constants.dir))
+                .count()
+                > 1
+        })
 }
 
 /// Taffy's `calculate_children_base_lines`.

@@ -226,14 +226,48 @@ impl Ratio {
     pub(super) fn settle(&self, content: f32) -> f32 {
         self.size.max(content).maybe_clamp(self.min, self.max).max(self.floor)
     }
+
+    /// Whether the ratio's size stands once the content needs `content`
+    /// in its axis: the one judgement [`with_ratio`] keeps a run by, and a
+    /// run asked to stop where it would not stand ([`Laid`]) stops by.
+    pub(super) fn stands(&self, content: f32) -> bool {
+        self.settle(content).to_bits() == self.size.to_bits()
+    }
 }
 
 /// One run of a container's algorithm with its own size already resolved:
 /// its output, and what its content took in the ratio's axis when the run
-/// can tell (else [`with_ratio`] asks a probe).
+/// can tell (else [`with_ratio`] asks a probe). A run that learns its
+/// content before it lays any child out may stop there when the ratio's
+/// size does not [`Ratio::stands`] (issue 98): its output is then not
+/// read, and the run at the content's size lays the children out once.
 pub(super) struct Laid {
     pub output: LayoutOutput,
     pub content: Option<f32>,
+}
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static WHOLE_RUNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run the first run at a ratio's size whole, laying its children out at
+/// lines that do not stand, as before issue 98, on this thread (a
+/// deliberately broken variant for the referees that must catch it); the
+/// setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_whole_ratio_runs(on: bool) -> bool {
+    WHOLE_RUNS.replace(on)
+}
+
+/// Whether a run may stop where its ratio's size does not stand ([`Laid`]):
+/// not under [`set_whole_ratio_runs`].
+#[inline]
+pub(super) fn runs_may_stop() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    return !WHOLE_RUNS.get();
+    #[cfg(not(any(test, feature = "testing")))]
+    true
 }
 
 /// What a container's run tells [`with_ratio`] of its content.
@@ -255,7 +289,9 @@ pub(super) enum Reports {
 /// - The height, when the run reports its content: run at the ratio's
 ///   height, taken as definite (a percentage inside resolves against it,
 ///   as Chrome has it: an image `height: 100%` fills the box, not grows
-///   it); if the content took more, run again at that.
+///   it); if the content took more, run again at that. That first run is
+///   told it is not the last: one that knows its content before laying
+///   its children out stops there when the height will not stand.
 /// - The height otherwise: a probe without it gives the content's height;
 ///   then run at the larger.
 /// - The width: the min-content width (a probe without the width) is the
@@ -277,12 +313,14 @@ pub(super) fn with_ratio<V>(
     }
     let content = match ratio.axis {
         AbsoluteAxis::Vertical if let Reports::Content { rerun_last } = reports => {
+            // The first run stands when its content fits; it is told it is
+            // not the last, so it may stop once it cannot ([`Laid`]).
             let laid = run(view, at(ratio.size), false);
-            let size = ratio.settle(laid.content.unwrap_or(0.0));
-            if size.to_bits() == ratio.size.to_bits() && !rerun_last {
+            let content = laid.content.unwrap_or(0.0);
+            if ratio.stands(content) && !rerun_last {
                 return laid.output;
             }
-            return run(view, at(size), true).output;
+            return run(view, at(ratio.settle(content)), true).output;
         }
         AbsoluteAxis::Vertical => {
             run(

@@ -55,6 +55,8 @@ pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
 pub use leaf::compute as compute_leaf;
 #[cfg(any(test, feature = "testing"))]
+pub use sizing::set_whole_ratio_runs;
+#[cfg(any(test, feature = "testing"))]
 pub use stack::set_memo_min;
 #[cfg(any(test, feature = "testing"))]
 pub use typed::{Align, Anchor, Child, Edge, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, weight};
@@ -112,7 +114,52 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     /// Run `run` on each node of `groups`: on the calling thread by default
     /// (a style that may not leave its thread), else each group on the
     /// layout pool with [`parallel`]. Results are summed either way.
-    fn run_jobs<L: Measure>(groups: &mut [Vec<&mut Node<Self, L>>], cx: &mut L::Cx, run: &Job<'_, Self, L>) -> Stats {
+    ///
+    /// Sealed (issue 100): its [`Token`] is one only this crate names, so
+    /// no style outside it overrides or calls it (an override that skipped
+    /// a group would leave its nodes unlaid). A style outside the crate
+    /// keeps this default; overriding it does not compile:
+    ///
+    /// ```compile_fail,E0050
+    /// use gui::layout::engine::{Job, Measure, Node, NodeStyle, Stats};
+    /// #[derive(PartialEq)]
+    /// struct Mine(taffy::Style<String>);
+    /// impl NodeStyle for Mine {
+    ///     type Ident = String;
+    ///     type Ref<'a> = &'a taffy::Style<String>;
+    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn display(&self) -> taffy::Display { self.0.display }
+    ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
+    ///     fn baseline(&self) -> bool { false }
+    ///     fn calc(_: *const (), _: f32) -> f32 { 0.0 }
+    ///     fn run_jobs<L: Measure>(_: &mut [Vec<&mut Node<Self, L>>], _: &mut L::Cx, _: &Job<'_, Self, L>) -> Stats {
+    ///         Stats::default()
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// The same style without the override compiles:
+    ///
+    /// ```
+    /// use gui::layout::engine::NodeStyle;
+    /// #[derive(PartialEq)]
+    /// struct Mine(taffy::Style<String>);
+    /// impl NodeStyle for Mine {
+    ///     type Ident = String;
+    ///     type Ref<'a> = &'a taffy::Style<String>;
+    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn display(&self) -> taffy::Display { self.0.display }
+    ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
+    ///     fn baseline(&self) -> bool { false }
+    ///     fn calc(_: *const (), _: f32) -> f32 { 0.0 }
+    /// }
+    /// ```
+    fn run_jobs<L: Measure>(
+        groups: &mut [Vec<&mut Node<Self, L>>],
+        cx: &mut L::Cx,
+        run: &Job<'_, Self, L>,
+        _: Token,
+    ) -> Stats {
         let mut stats = Stats::default();
         for job in groups.iter_mut().flatten() {
             stats.add(run(job, cx));
@@ -125,15 +172,56 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     /// style that may not leave its thread), else on the layout pool with
     /// [`plan_parallel`]. Planning runs no layout, so the outcome is the
     /// same either way.
+    ///
+    /// Sealed as [`NodeStyle::run_jobs`] is (issue 100: an override that
+    /// skipped or reordered chunks would leave items unplanned); overriding
+    /// it does not compile:
+    ///
+    /// ```compile_fail,E0050
+    /// use gui::layout::engine::{Measure, NodeStyle, PlanChunk};
+    /// #[derive(PartialEq)]
+    /// struct Mine(taffy::Style<String>);
+    /// impl NodeStyle for Mine {
+    ///     type Ident = String;
+    ///     type Ref<'a> = &'a taffy::Style<String>;
+    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn display(&self) -> taffy::Display { self.0.display }
+    ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
+    ///     fn baseline(&self) -> bool { false }
+    ///     fn calc(_: *const (), _: f32) -> f32 { 0.0 }
+    ///     fn plan_jobs<'a, L: Measure, I: Send, C: Sync>(
+    ///         _: &mut [PlanChunk<'a, Self, L, I, C>],
+    ///         _: fn(&mut PlanChunk<'a, Self, L, I, C>),
+    ///     ) {
+    ///     }
+    /// }
+    /// ```
     fn plan_jobs<'a, L: Measure, I: Send, C: Sync>(
         chunks: &mut [PlanChunk<'a, Self, L, I, C>],
         plan: fn(&mut PlanChunk<'a, Self, L, I, C>),
+        _: Token,
     ) {
         for chunk in chunks {
             plan(chunk);
         }
     }
 }
+
+/// The seal on [`NodeStyle`]'s scheduling hooks (issue 100).
+mod seal {
+    /// The last argument of [`super::NodeStyle::run_jobs`] and
+    /// [`super::NodeStyle::plan_jobs`]: a value only this crate makes and
+    /// names (the type is public in a private module, as std's sealed
+    /// methods have it), so a style outside the crate can neither override
+    /// those methods nor call them.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Token(pub(in crate::layout) ());
+}
+
+pub(crate) use seal::Token;
+
+/// The token that lets this crate call [`NodeStyle`]'s sealed hooks.
+pub(crate) const TOKEN: Token = Token(());
 
 /// One parallel job: lay out a node with a thread's measuring context.
 pub type Job<'a, S, L> = dyn Fn(&mut Node<S, L>, &mut <L as Measure>::Cx) -> Stats + Sync + 'a;
@@ -2173,7 +2261,7 @@ fn jobs_run<'a, S: NodeStyle, L: Measure>(
     if !current.is_empty() {
         groups.push(current);
     }
-    let mut stats = S::run_jobs(&mut groups, cx, run);
+    let mut stats = S::run_jobs(&mut groups, cx, run, TOKEN);
     stats.jobs = stats
         .jobs
         .saturating_add(u64::try_from(groups.len()).unwrap_or(u64::MAX));
