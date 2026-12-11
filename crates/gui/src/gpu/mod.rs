@@ -2404,7 +2404,18 @@ fn instance() -> wgpu::Instance {
     INSTANCE
         .get_or_init(|| {
             let supported = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
-            let default = if cfg!(windows) { wgpu::Backends::DX12 } else { supported };
+            // Windows tries Vulkan before DX12 (adapters of one device type
+            // keep the backend order, Vulkan first). DX12 compiles WGSL
+            // through DXC only when it is linked (`static-dxc`, which needs
+            // MSVC's ATL) or `dxcompiler.dll` 1.8.2502+ is on the PATH;
+            // otherwise wgpu falls back to FXC, which spends minutes at 100%
+            // of a core on these shaders, so the first frame never comes.
+            // DX12 stays for machines with no Vulkan driver.
+            let default = if cfg!(windows) {
+                wgpu::Backends::VULKAN | wgpu::Backends::DX12
+            } else {
+                supported
+            };
             wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends: wgpu::Backends::from_env().map_or(default, |b| b & supported),
                 backend_options: wgpu::BackendOptions {
