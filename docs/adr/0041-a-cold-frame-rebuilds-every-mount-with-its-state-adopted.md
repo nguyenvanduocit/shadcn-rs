@@ -1,6 +1,7 @@
 # 0041. A cold frame rebuilds every mount, its state adopted
 
-Status: proposed 2026-11-30 (architect, SLICE r2 design step for F3, issue 122). Deferred to K8 by the orchestrator:
+Status: accepted 2026-12-11 (architect, D351, issue 126) with the amendments at the end; built by task COLD-REMOUNT.
+Was proposed 2026-11-30 (architect, SLICE r2 design step for F3, issue 122). Deferred to K8 by the orchestrator:
 a second architect consult made decision D118 at the same time. D118 uses a fresh-Scenario comparator at test level,
 which the SLICE r2 engineer built and which caught class 18 on select and the combobox rows. That covers the ports,
 because each family writes scheme-switch scenarios (release standard C1). This ADR's generic referee, which adopts
@@ -79,3 +80,22 @@ Invariant: *the cold frame's output equals a mount of the current description ov
   and compare it with the rebuild's.
 - The debug cold check misses performance-dx-lead's budget for scenario runs.
 - K8: the render-again fallback (item 5) and the old `Mount::update` cold branch go with the old path.
+
+## Amendments (2026-12-11, acceptance, D351)
+
+- **K8 has landed** (`score.py` legacy sites 0). Item 5's render-again path stays only for instances mounted before
+  the check was on. Any `Mount::update` cold branch still in the tree is deleted by COLD-REMOUNT. The code anchors in
+  Context (`component.rs:748-751`, `once.rs:31`) predate K8. Today the reuse is `Instance::cold_copy` and the tree's
+  undo log in `component.rs`. The task re-locates them in its research note.
+- **The referee is shown to catch the bug.** A broken variant must pass `GUI_COLD_CHECK=1` before the change and fail
+  after it: a run-once body that captures a theme colour at setup, and one that captures a value with `get_untracked`.
+  This covers failure classes 18 and 27.
+- **Side effects outside the engine.** A rebuilt body runs user code again, so a write to an `Rc<Cell>` or a static
+  happens twice, as under StrictMode. Such a write is outside the fork's rollback. The task lists every test that
+  counts through such a cell and moves it to `on_mounted` or to a run with the check off. A rebuilt body that
+  registers effects, timers or cleanups still never runs them (Decision 3).
+- **Adopted state holding closures.** A cell that holds a callback or props adopts the live value. That is the
+  current state, so no false mismatch. A closure that captured a stale value into state is the known gap stated in
+  Consequences, and this acceptance does not close it.
+- **Budget.** performance-dx-lead sets the debug scenario-run budget for cold steps before merge. `score.py`
+  process cost records it.

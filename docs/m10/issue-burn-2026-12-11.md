@@ -1,0 +1,244 @@
+# Issue burn queue, 2026-12-11
+
+Status: the user's mandate (2026-12-11): keep working until every issue is done, one writer at a time (D340).
+Queue made by the engineering-manager triage on 2026-12-11. The orchestrator runs it top to bottom; decisions in
+section 2 go to the owning role agent. Chatcn (section 4) runs last and only after asking the user (paused 2026-12-09).
+
+Progress (updated as tasks land):
+- HIT-TABLE-INCREMENTAL: merged 3a476797.
+- HEAD-SCROLL-FAILS: r1 engineer running.
+- Section 1: 26 issues resolved 2026-12-11 (269 waits on HEAD-SCROLL-FAILS).
+- PM rulings D342–D347 (docs/m10/pm-rulings-2026-12-11.md): 289, 915, 916, 924 closed; SPIKE-WEB after tier 4,
+  before chatcn; 898 after the tier-3 telemetry tasks; LIST-HEAP-GROWTH moves right after TREE-GREEN-2;
+  SHAPE6-FLOORS after tier 2; chatcn last, ask the user first.
+- D348 (the user): BUILD-SPEED 966–971 un-parked; tasks 2–5 run right after HEAD-SCROLL-FAILS.
+- Architect rulings D349–D365 (docs/m10/arch-rulings-2026-12-11.md): 696, 960 closed; ADR-0041 accepted with
+  amendments; 15 new tasks, run after tier 2 in this order: DOC-RULES, TOKEN-NO-STYLE-CHECK, VIEWPORT-ESTIMATE,
+  RTRACE-OWNER, LIST-CONTENT-INSET, TABLE-VIEW, API-TEXT-LAY, API-BIND-FORWARD, API-PARTS, COLD-REMOUNT,
+  TABLE-LAYOUT, BACKDROP-ROOTS, GLIDE-ROW, CHART-VIEWPORT, ELLIPTICAL-INNER-CORNERS. 972–974 wait on BUILD-BENCH.
+
+
+This is a triage. I read every open entry in `docs/issues.tsv` and checked the cited code with grep and git. I ran no tests, so each "fixed" verdict rests on code and git evidence, not a test run. The file now holds 404 open issues, not 395. Issues 966–974 (BUILD-SPEED) were filed after your count.
+
+Sizes: S ≈ 1.5 h, M ≈ 3 h, L ≈ 6 h. These include review: about 1 h for engine tasks, about 0.5 h for port tasks.
+
+## 1. Close without work (27 issues)
+
+Run `guard.py resolve N <verdict> "<reason>"` for each.
+
+**Fixed (14)**
+
+| # | Reason |
+|---|---|
+| 630 | `BoundWrite` and `Mount<Closure>` are gone from `crates/gui/src` (grep finds none). GUI-MONO-1B is done (D264, D269). |
+| 821 | `python3 tools/score.py` reports legacy sites 0. `crates/gui/src/profile/tally.rs` no longer contains `Why::` or `Rendered`. |
+| 670, 671, 674 | The word `Rendered` no longer appears anywhere in `crates/chatcn/src`, and score reports 0 legacy sites. |
+| 939 | Its failures were other agents' dirty trees on 12-10. The paths are now committed (HIT-TABLE r2). `NameDelta` is in `docs/api/gui.txt`. A reviewer can confirm with one `tools/check.sh` run. |
+| 691, 705, 706, 713, 714 | These were compile errors in chatcn batches that were still in progress on 12-08 and 12-09. The files are now committed on a clean tree (`52bf39ae`, `9e333201`, `6c7ac438`), and the merger gates on `cargo check`. |
+| 724, 725, 726 | These were rustfmt complaints about uncommitted chatcn files. The files are committed clean (`52bf39ae`). |
+
+**Superseded (9)**
+
+| # | Reason |
+|---|---|
+| 28 | D266 and LIST-COORDS (done): a one-row shift places the entering row plus 2, with 0 offset writes. This meets the frame-side counters. |
+| 6 | This is a pointer to P12. D266 and D272 (ADR-0048) cover list coordinates. The remaining f64 question is issue 696, in section 2. |
+| 117 | The 2 MB/hour budget is replaced by D310 (500 KB per minute, 125 MB per day) and D328 (frames blob v3). |
+| 254, 260 | These describe `crates/shadcn/examples/app`, which D178 removed (`b4bf7b87`). |
+| 626 | D340 allows one writer. The launcher already keys each agent's target dir (`tools/bin/target-dir`). |
+| 194 | By its own text it is optional unless a profile shows the parent lookup is hot, and 4/2 is within D128. |
+| 812, 917 | Windows-only. D302 says no Windows fixes until an issue is reported from that OS. |
+
+**Duplicate (4)**
+
+| # | Reason |
+|---|---|
+| 692 | Identical to 941: the same `restyle.rs` `range_append_measure` failure, `[7,7,7]`. |
+| 937 | Duplicate of 970 (BUILD-SPEED B6 BUILD-DISK, which includes the sweep of finished agent dirs). |
+| 269 | `motion::tests::same_clock_seeded_retargets_leave_only_future_runs` is in 959's list of 19 failing tests. Close it when HEAD-SCROLL-FAILS makes that test green. |
+| 506 | Duplicate of 656. `on_key_up` and `KeyEvent.repeat` landed in `10ac59a6`, so only the chatcn adoption remains. |
+
+## 2. Needs an owner decision (30 issues)
+
+| # | Decision needed | Owner |
+|---|---|---|
+| 61 | A reactive-core rule that attributes a write to its turn's owner window (ADR-0034/0036 amendment). It unblocks the task RTRACE-OWNER (L). | architect |
+| 74 | Per-axis corner radii in `Corners` and the RoundedRect, Band, Superellipse and Gradient shaders. Repro: the `#[ignore]` test `unequal_borders_inset_each_corner_axis_on_its_own`. | architect |
+| 126 | Accept or reject ADR-0041, the generic cold referee. | architect |
+| 290 | A shared intrinsic column-sizing pass across table header, body and footer. Today each row owns its own grid. | architect |
+| 363 | A virtual-list content inset contract covering extent, row offsets, anchors and visibility. | architect |
+| 473, 474, 475, 797 | API unification: compound-part syntax, `Bind`/`Styled` forwarding, `text` taking `IntoValue`, and a machine check that primitives carry no styling. Issues 798 and 800 become tasks after this decision. | architect with performance-dx-lead |
+| 253 | The API shape of a shadcn table adapter for background (async) views. | architect with performance-dx-lead |
+| 258 | The `ChartXy` pan/zoom viewport contract. | architect |
+| 696 | f64 placement inside rows taller than 2^16 px (ADR-0026), or a supported bound for D255. Test: `list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre`. | architect |
+| 774 | Model logical backdrop roots separately from physical layers. | architect |
+| 960 | Make the hit tables slot-addressed (ADR-0046) so a list window shift costs O(rows entering). | architect |
+| 832 | The startup viewport estimate (`FIRST_VIEWPORT=600`) against retained overscan. | architect |
+| 661 | The window-aware retargeting design for `glide_to_row` (D244 §3a). | architect |
+| 972, 973, 974 | BUILD-SPEED B4 (gui dev-depends on itself), B5 (Forge value) and B7 (gui split, only if G1 is still missed). | architect |
+| 919, 601 | Document the `Measure::measure` rule in ADR-0019/0014 (919). Add failure class 46, "flattened identity collision" (601). Both are S doc tasks once the architect rules. | architect |
+| 664 | Whether and when to start the WEB spike (ADR-0047 is parked). | product-manager |
+| 289 | Whether to port the 261 unmapped React examples (`react/missing.tsv`) as scope. | product-manager |
+| 898, 915, 916, 924 | These are parked by D330 and D334. Confirm they stay parked, or schedule them. Your 12-11 "finish every issue" directive may override. | product-manager, performance-dx-lead |
+| 737 | Whether the D265 +3% gate is per batch or cumulative. | performance-dx-lead |
+| 695 | A quiet-machine timing of the opening frame of an item-aligned Select over about 1,000 rows. This is an action, not a design question. | performance-dx-lead |
+| 631 | Split chatcn into family crates, or serialize chatcn compiles. B1 BUILD-GATE (issue 971) may make this moot. | architect |
+
+**Tasks that start only after these decisions.** Each is conditional, with a rough size:
+- RTRACE-OWNER (61), L
+- ELLIPTICAL-RADII (74), L
+- TABLE-INTRINSIC (290), L
+- LIST-CONTENT-INSET (363), M
+- API-UNIFY (473–475, 798, 800), L; TOKEN-NO-STYLE-CHECK (797), S
+- TABLE-ADAPTER (253), L; CHART-VIEWPORT (258), L
+- TALL-ROW-F64 (696), M; BACKDROP-ROOTS (774), M
+- WINDOW-SHIFT-HITS (960), L
+- VIEWPORT-ESTIMATE (832), S
+- GLIDE (661), M; WEB-SPIKE (664), M
+- BUILD-SELF-DEVDEP (972), BUILD-FORGE (973), BUILD-GUI-SPLIT (974)
+- VERDICT-REACT-COVERAGE (289), L
+- DOC-RULES (919, 601), S
+
+## 3. Ordered task batches (non-chatcn, 55 tasks, 178 issues)
+
+Order is by highest class in the task: systemic, then architectural, then long-term, then minor. Within a tier, tasks that unblock others come first.
+
+### Tier 1: systemic
+
+| # | TASK-NAME | Lane | Issues | Main paths | Size |
+|---|---|---|---|---|---|
+| 1 | HEAD-SCROLL-FAILS (running; closes 269) | engine | 959, 964 | `crates/gui/src/layout/place.rs`, `list/`, `scroll.rs` | L |
+| 2 | BUILD-BENCH | tooling | 967 | `tools/buildbench.sh`, `docs/m10/build-speed.tsv` | S |
+| 3 | BUILD-GATE | tooling | 966, 971 | `tools/bin/cargo`, `tools/link-gate.py`, `.claude/guard/guard.py` | M |
+| 4 | BUILD-REVIEW-SHARE (with CHECK-SLIM) | tooling | 968, 969 | review skill, reviewer agent file, `tools/check.sh` | M |
+| 5 | BUILD-DISK | tooling | 970 | `tools/`, `.claude/guard` | S |
+| 6 | TREE-GREEN-2 (verify each first, since 1 may fix some) | engine | 845, 938, 941, 961, 636, 827 | `crates/gui/src/interact.rs`, `layout/referee/frame_slot.rs`, `tests/restyle.rs`, `compositor/replay.rs`, `tools/measures.txt` | M |
+| 7 | TOOLCHAIN-STALL | tooling | 684 | `tools/check.sh`, rustc-info read | S |
+| 8 | FIELD-DELTA-MEASURE (bisect nondeterministic AppData send) | engine | 925 | `crates/gui-telemetry`, `crates/gui/src/profile/wire.rs` | M |
+| 9 | L2-COUNTS (count class; 92 needs a performance-dx-lead budget) | engine | 95, 96, 97, 98, 99, 91, 92, 100 | `crates/gui/src/layout/engine/{stack,cache,flex,grid,sizing}.rs` | L |
+| 10 | NOVA-CODE-WRAP | engine | 314 | `crates/gui/src/text`, `layout/field.rs` | M |
+| 11 | SHAPE6-FLOORS | port | 467 | `crates/shadcn/src/{input_otp,questionnaire,code_block,number_field}.rs` | M |
+
+### Tier 2: architectural (no decision needed)
+
+| # | TASK-NAME | Lane | Issues | Main paths | Size |
+|---|---|---|---|---|---|
+| 12 | L2F-ITEM-FIELDS (D076 point 5; callers move per family) | engine | 78, 101 | `crates/gui/src/style.rs`, `layout/engine/{flex,grid}.rs`, shadcn callers | L (about 8 h) |
+| 13 | PLOT-MARK-RADIUS | engine | 362 | `crates/gui/src/chunk/plot.rs`, `crates/shadcn/src/chart.rs` | M |
+| 14 | FIELD-QUALIFIED-NAMES | engine | 118 | `crates/gui/src/component.rs`, `once.rs`, `profile/` | S |
+
+### Tier 3: long-term
+
+| # | TASK-NAME | Lane | Issues | Main paths | Size |
+|---|---|---|---|---|---|
+| 15 | LIST-HEAP-GROWTH (2.3 MB per 50 wheel steps, so a possible leak; do first) | engine | 34 | `crates/gui/src/list/`, `testing.rs`, `heap.rs` | M |
+| 16 | TELEMETRY-DATA-LOSS (901 is the confirmed loss; 900, 902, 903 are the same spool area) | engine | 901, 900, 902, 903 | `crates/gui-telemetry/src/{window,rum,worker,spool}.rs` | M |
+| 17 | LIST-THREAD-SPAWN (`std::thread::spawn` at `list/view.rs:377` becomes `gui::spawn`) | engine | 33 | `crates/gui/src/list/view.rs`, `port.rs` | S |
+| 18 | SCROLL-OVERFLOW-RANGE (ADR-0042 has landed) | engine | 148 | `crates/gui/src/layout/place.rs` | M |
+| 19 | SCROLLBAR-GUTTER (also clears the shared MessageScroller verdict floors) | engine + port | 172, 400, 464, 715 | `crates/gui/src/layout`, `crates/shadcn/src/message_scroller.rs` | M |
+| 20 | STEADY-LIST-HOOK | engine | 922, 923 | `crates/gui/src/list/virtual_list.rs`, `interact.rs` | M |
+| 21 | PLOT-HOVER-PERF | engine | 955 | `crates/gui/src/chunk/plot.rs`, `series.rs` | S |
+| 22 | HIT-INDEX-CONTENTION | engine | 962 | `crates/gui/src/clip.rs` | S |
+| 23 | ALLOC-LAYOUT-COMMIT | engine | 55, 642, 643, 644, 645, 646 | `layout/engine/flex.rs`, `component.rs`, `layer.rs`, `gpu/arena.rs`, `crates/shadcn/bench.rs` | M |
+| 24 | ALLOC-RETENTION | engine | 125, 649, 650, 651, 710, 780 | `chunk/timing.rs`, `gpu/mod.rs`, `gpu/frame.rs`, `access.rs`, `crates/shadcn/src/code_block` | M |
+| 25 | BENCH-QUIET (quiet machine only; no review) | perf-dx | 179, 723, 764, 909, 934 | `bench.baseline.json`, `engine/disposal_cost.rs`, `bench.sh` | M |
+| 26 | GRID-DIRTY | engine | 189 | `crates/gui/src/layout/engine/grid.rs` | M |
+| 27 | STY-FIELDS-FOLLOW | port | 261, 262, 263 | `crates/shadcn/src/{dialog,accordion,navigation_menu}.rs`, `verdict/run.sh` | M |
+| 28 | NSH-REFEREES | engine | 556, 557, 558 | `crates/gui-pbt`, `crates/gui/src/list/` | L |
+| 29 | DESIGN-MIXED-GROUPS | port | 799 | `crates/shadcn/src/design.rs`, `tests/theme_reactive.rs` | M |
+| 30 | SCALE-DELIVER-MEASURE | engine | 833 | `crates/gui/src/layout/patch.rs` (`receives_geometry`) | M |
+| 31 | SCROLL-CLAMP (with the stale doc in 953) | engine | 963, 953 | `layout/place.rs`, `scroll.rs`, `events.rs` | S |
+| 32 | TELEMETRY-CLASS26 | engine | 927, 928, 929, 930 | `profile/record.rs`, `wire.rs`, `gui-telemetry/encode.rs` | M |
+| 33 | HIT-TABLE-REFEREE (judge endpoints by content) | engine | 965 | `crates/gui/src/paint.rs` (`tables_differ`) | S |
+| 34 | GUI-MONO-DEBT (burn-down in batches; ceilings only go down) | engine | 755 | `tools/edgescan/allow.tsv`, 157 files | L (about 10 h) |
+
+### Tier 4: minor
+
+| # | TASK-NAME | Lane | Issues | Main paths | Size |
+|---|---|---|---|---|---|
+| 35 | REACTIVE-NITS | engine | 31, 38, 54, 560, 606, 35 | `layout/patch.rs`, `port.rs`, `mailbox.rs`, `reactive/selector.rs`, `list/each` | M |
+| 36 | ENGINE-TEST-HYGIENE | engine | 629, 628, 245, 94, 5 | `engine/frame.rs`, `gui-telemetry/lib.rs`, `layout/patch.rs`, `examples/stress` | M |
+| 37 | GENERATOR-EDITS | engine | 177, 199, 204, 205, 806 | `crates/gui/src/layout/referee`, `crates/gui-pbt` | M |
+| 38 | CANVAS-NITS | engine | 947, 948, 950 | `crates/gui/src/gpu/path/outline.rs`, `canvas/`, `gpu/tests.rs` | M |
+| 39 | TEXT-CLUSTER (with 455 and 378) | engine | 933, 935, 951, 455, 378 | `crates/gui/src/text/` | M |
+| 40 | HIT-SCALE | engine | 912, 913, 914 | `layout/place.rs`, `crates/primitives/src/{splitter,hover}.rs` | M |
+| 41 | REPLAY-FRAME-NITS | engine | 858, 859, 860, 907, 908, 952 | `compositor/replay.rs`, `app.rs`, `window.rs` | M |
+| 42 | FIELD-REC-NITS | engine | 130, 147, 164, 852, 896, 897, 879 | `compositor/replay.rs`, `gpu/mod.rs`, `tools/field_profile.py`, `tests/flow_content.rs` | M |
+| 43 | DOC-HOUSEKEEPING | port | 272, 215 | `docs/adr/0026-*`, `docs/adr/0013-*`, verdict raster | S |
+| 44 | LINT-GUARDS | engine | 41, 768 | `crates/gui/tests/component_lints.rs` | S |
+| 45 | APP-GAPS (library gaps from the old app; 251 and 255 are shadcn API, 252 and 257 are `Scenario`, 259 is the `decorative-row-with-position` diagnostic, now at `layout/write.rs:877`) | port | 251, 252, 255, 256, 257, 259 | `crates/shadcn/src/{select,menu,dialog}.rs`, `crates/gui/src/testing.rs` | M |
+| 46 | INPUT-LINE-CENTRE | engine | 187 | `crates/gui/src/layout/field.rs:134` | S |
+| 47 | VERDICT-VEGA-S9 (105 may need `Div::awake`) | port | 174, 196, 203, 679, 267, 313, 105 | `crates/shadcn/src/{field,item,tabs,select}.rs` | M |
+| 48 | AUDIT-REMOUNT (`dynamic_view` remounts and may lose state) | port | 270 | shadcn library `dynamic_view` sites | M |
+| 49 | VERDICT-SERA-CASE (uppercase labels) | port | 537, 538, 544, 549 | `crates/shadcn/src` label and capitalize | S |
+| 50 | VERDICT-SERA-CONTROLS | port | 533, 546, 548, 539, 541, 540, 543, 542 | `badge.rs`, `toggle.rs`, `radio_group.rs`, `input_otp.rs` | M |
+| 51 | VERDICT-SERA-REST | port | 517, 532, 534, 535, 536, 545, 547 | `accordion.rs`, `calendar.rs`, `select.rs` | M |
+| 52 | VERDICT-MIRA-1 | port | 386, 387, 388, 390, 392, 393, 394, 395 | `alert.rs`, `breadcrumb.rs`, `calendar.rs`, `code_block`, `input_group.rs` | M |
+| 53 | VERDICT-MIRA-2 | port | 398, 399, 401, 402, 403, 405, 406 | `item.rs`, `message.rs`, `number_field.rs`, `sidebar.rs`, `tabs.rs` | M |
+| 54 | VERDICT-RHEA | port | 492, 499, 510 | `input_otp.rs`, `sidebar.rs`, `spinner.rs` | S |
+| 55 | VERDICT-LUMA | port | 468, 469 | `avatar.rs`, `combobox.rs` | S |
+
+## 4. CHATCN section (paused by the owner; run last)
+
+12 chatcn issues are already closed in section 1: 670, 671, 674, 691, 705, 706, 713, 714, 724, 725, 726 and 506. 169 remain in tasks, plus issue 631, which is in section 2.
+
+**Gaps that have since landed in gui.** Several issues say gui lacks a feature that gui now has:
+- Foreground blur: `Filter::Blur` (GUI-FX-BLUR).
+- Dotted, dashed and wavy decoration (GUI-FX-STROKE).
+- Wheel modifiers, key-up and repeat, smooth `scroll_to` (`10ac59a6`).
+- `aria_busy`, `lang` and `aria_sort` on `Div`.
+- Sticky positioning (ADR-0045).
+
+Those issues are now adoption work, grouped in CC2.
+
+**Likely still true.** `Position::Fixed`, `on_double_click`, `aria_controls` and `open_url` do not exist in gui.
+
+| # | TASK-NAME | Lane | Issues | Size |
+|---|---|---|---|---|
+| CC1 | CHATCN-HELPERS (already planned) | port | 415, 426, 431, 450, 487, 574, 605, 610, 611, 762, 763 | M |
+| CC2 | CHATCN-ADOPT-LANDED-GUI | port | 317, 408, 410, 420, 459, 486, 494, 507, 514, 566, 607, 654, 655, 656, 657, 658, 662, 663, 672, 682, 685, 702 | L |
+| CC3 | CHATCN-CHECK-DEBT (strict clippy; also reruns the cleanup for the closed compile errors) | port | 652, 729 | M |
+| CC4 | CHATCN-B01-B03 | port | 337, 338, 344, 345, 346, 348, 349, 365, 409, 413, 414, 416, 432 | M |
+| CC5 | CHATCN-B04-B05 | port | 294, 295, 298, 301, 302, 304, 305, 306, 307, 371, 372, 373, 374, 376 | M |
+| CC6 | CHATCN-B06-B09 | port | 417, 318, 419, 421, 422, 425, 453, 466 | M |
+| CC7 | CHATCN-B10-B12 | port | 493, 496, 458, 460, 442, 443, 444, 446, 447, 448 | M |
+| CC8 | CHATCN-B13-B14 | port | 488, 491, 502, 504, 508, 511, 477, 479, 480, 482, 483, 509 | M |
+| CC9 | CHATCN-B16-B17 | port | 525, 529, 530, 528, 550, 551, 552, 553, 554, 555 | M |
+| CC10 | CHATCN-B18 (601 is the architect's doc item) | port | 568, 592, 593, 597, 598, 599, 600, 601, 602 | M |
+| CC11 | CHATCN-B19 | port | 563, 564, 565, 576, 580, 581, 582, 583, 584, 585, 587 | M |
+| CC12 | CHATCN-B20 | port | 571, 572, 573, 575, 596 | M |
+| CC13 | CHATCN-B21-B22-B24 | port | 604, 617, 618, 619, 620, 621, 622, 633, 634, 689, 690 | M |
+| CC14 | CHATCN-F-SHADCN (popover and dialog setters, icons, reduced-motion fades) plus 805 | port | 275, 276, 277, 278, 280, 805 | M |
+| CC15 | CHATCN-PLATFORM-ASKS (blocked until the product-manager rules, then split into 2 or 3 tasks; macOS only per D302) | engine | 296, 335, 353, 354, 355, 369, 375, 381, 418, 423, 430, 439, 440, 441, 445, 449, 461, 489, 490, 526, 567, 609, 686, 687, 688 | L (about 18 h) |
+
+The platform asks cover file drop, pickers and dialogs, audio, notifications, webview, IANA time zones, map tiles and URL open.
+
+## 5. Totals
+
+| Item | Count |
+|---|---|
+| Open issues now | 404 |
+| Closed without work | 27 (fixed 14, superseded 9, duplicate 4) |
+| Needs an owner decision | 30 issues; they unblock about 17 conditional tasks |
+| Non-chatcn tasks | 55 covering 178 issues |
+| Chatcn tasks | 15 covering 169 issues |
+| Conditional tasks (after decisions) | about 17 |
+| Total tasks | about 87 |
+
+Rough task-hours, all single-writer, so about 35–40 working days:
+- **Non-chatcn:** about 167 h.
+- **Conditional (after decisions):** about 60 h.
+- **Chatcn:** about 65 h, including about 18 h of conditional platform work.
+- **Total:** about 290 h.
+
+**Notes for the orchestrator**
+- Run BUILD-SPEED tasks 2–5 straight after HEAD-SCROLL-FAILS. Builds cost 42.7 h of waiting since 12-08, and every later task pays that cost.
+- `score.py` already warns that engine debt rose from 20 to 31. D115 asks for an engine task before more ports. That is why tier 1 is engine-first.
+- Tasks 25 and 12 need a quiet machine (load below 10 CPUs).
+- D330 (telemetry wrap-up) and D334 park several FIELD and GPUI issues. I scheduled only the confirmed-loss and class-26 ones. The rest sit in task 42 and the decisions in section 2.
+
+Relevant files:
+- `/Users/firegroup/projects/shadcn-rs/docs/issues.tsv`
+- `/Users/firegroup/projects/shadcn-rs/docs/decisions.tsv`
+- `/Users/firegroup/projects/shadcn-rs/docs/m10/build-speed-plan-2026-12-11.md`
+- `/Users/firegroup/projects/shadcn-rs/docs/m10/hit-table-incremental-head.log`

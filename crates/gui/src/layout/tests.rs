@@ -25,6 +25,13 @@ fn find<'a>(f: &'a Frame, name: &str) -> &'a FrameNode {
     f.walk().find(|n| n.name == Some(name)).expect("node")
 }
 
+/// The box of the node named `name` where the window shows it: its layout
+/// box through the scrollers committed with `f` (ADR-0048 §5, the one
+/// layout-to-window map), not its layout box, which no scroll moves.
+fn shown_at(f: &Frame, name: &str) -> Bounds {
+    crate::testing::window_bounds(f, find(f, name))
+}
+
 // D258 classes 3, 9, 11 and 32: layout publishes only visible geometry, with
 // source offsets, and a handle ceases to query its former node after removal.
 #[test]
@@ -1281,8 +1288,14 @@ fn scrolled_children_move_up_and_are_clipped() {
     let after = layout(&tree(), 400.0, 300.0, &state, &mut Motion::default(), &mut ts);
     let list = find(&after, "list");
     assert_eq!(list.scroll.map(|s| s.offset.1), Some(300.0), "clamped to 400 - 100");
-    assert_eq!(find(&after, "first").bounds.y, -300.0);
-    assert_eq!(find(&after, "first").clip, Some(list.bounds));
+    // ADR-0048 (D272): boxes below a scroller stay in its content space,
+    // and the scroll moves them only on the way to the window.
+    let first = find(&after, "first");
+    assert_eq!(first.bounds.y, 0.0, "no scroll offset in a box below the scroller");
+    assert_eq!(shown_at(&after, "first").y, -300.0, "the window shows it moved up");
+    // Its clip holds no scrollport (§4): the scroller clips it on the way.
+    assert_eq!(first.clip, None);
+    assert_eq!(after.window_clip(first), Some(list.bounds));
 }
 
 #[test]
@@ -1308,8 +1321,9 @@ fn a_scroll_offset_moves_content_by_whole_device_pixels() {
     let id = find(&before, "list").id;
     state.scroll.insert(id, units2((0.0, 10.3)));
     let after = layout(&tree(), 400.0, 300.0, &state, &mut Motion::default(), &mut ts);
+    assert_eq!(find(&after, "first").bounds.y, 0.0, "layout space (ADR-0048, D272)");
     assert_eq!(
-        find(&after, "first").bounds.y,
+        shown_at(&after, "first").y,
         -10.0,
         "10.3 is 20.6 device pixels: 20 whole ones"
     );
@@ -3280,11 +3294,17 @@ fn a_hidden_scrollers_offset_does_not_reach_its_replacement() {
     let first = find(f, "x").id;
     state.set_scroll(first, units2((0.0, 30.0)));
     let f = t.layout(&list(a, true), 200.0, 100.0, &state, &mut m, &mut ts);
-    assert_eq!(find(f, "row").bounds.y, -30.0, "A scrolled");
+    // Where the window shows it (ADR-0048, D272: its box stays at 0).
+    assert_eq!(shown_at(f, "row").y, -30.0, "A scrolled");
     t.layout(&list(a, false), 200.0, 100.0, &state, &mut m, &mut ts);
     let f = t.layout(&list(b, true), 200.0, 100.0, &state, &mut m, &mut ts);
     assert_ne!(find(f, "x").id, first);
-    assert_eq!(find(f, "row").bounds.y, 0.0, "B's row at its top");
+    assert_eq!(
+        find(f, "x").scroll.map(|s| s.offset),
+        Some((0.0, 0.0)),
+        "B has none of A's offset"
+    );
+    assert_eq!(shown_at(f, "row").y, 0.0, "B's row at its top");
 }
 
 /// Codex 2: after a pass that panicked, the text built at the key of the
@@ -3677,13 +3697,19 @@ fn a_hidden_scroller_below_a_replaced_root_gives_none_of_its_offset() {
     let first = find(f, "x").id;
     state.set_scroll(first, units2((0.0, 30.0)));
     let f = t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
-    assert_eq!(find(f, "row").bounds.y, -30.0, "A scrolled");
+    // Where the window shows it (ADR-0048, D272: its box stays at 0).
+    assert_eq!(shown_at(f, "row").y, -30.0, "A scrolled");
     stage.set(1);
     t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
     stage.set(2);
     let f = t.layout(&root.resolve(), 200.0, 100.0, &state, &mut m, &mut ts);
     assert_ne!(find(f, "x").id, first);
-    assert_eq!(find(f, "row").bounds.y, 0.0, "B's row at its top");
+    assert_eq!(
+        find(f, "x").scroll.map(|s| s.offset),
+        Some((0.0, 0.0)),
+        "B has none of A's offset"
+    );
+    assert_eq!(shown_at(f, "row").y, 0.0, "B's row at its top");
 }
 
 /// Fresh Codex 1 `reorder_keyed_layers`: keyed layers reordered keep

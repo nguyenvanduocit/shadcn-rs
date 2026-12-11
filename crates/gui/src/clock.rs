@@ -409,14 +409,136 @@ impl Drop for Turn {
 }
 
 impl Turn {
+    /// Pin a live turn that began at `at`: every read in it is `at`
+    /// (ADR-0050), whatever script the thread holds.
     pub(crate) fn at(at: Instant) -> Self {
-        let sampled = Some(at.saturating_duration_since(start()));
+        Self::pin(Some(at.saturating_duration_since(start())))
+    }
+
+    /// A turn a script drives: it pins nothing, so every read in it is the
+    /// script's, a move of it within the turn included.
+    fn script() -> Self {
+        Self::pin(None)
+    }
+
+    fn pin(sampled: Option<Duration>) -> Self {
         ELAPSED.with(|elapsed| {
             let previous = elapsed.get();
             elapsed.set(Elapsed { sampled, ..previous });
             Self(previous.sampled)
         })
     }
+}
+
+/// Which clock the turns of a UI loop read: the caller's choice, never the
+/// thread's script state (HEAD-SCROLL-FAILS r1 E1, failure class 38). A
+/// live window's loop pins the instant it takes and records; a loop a test
+/// drives under a Scenario's script reads the script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnClock {
+    Live,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only a test drives the UI loop under a Scenario's script")
+    )]
+    Script,
+}
+
+impl TurnClock {
+    /// Begin a turn: the turn, and the instant it reads (what a field log
+    /// records for it, so a log never holds an instant no turn read).
+    pub(crate) fn begin(self) -> (Turn, Instant) {
+        match self {
+            Self::Live => {
+                let at = Instant::now();
+                (Turn::at(at), at)
+            }
+            Self::Script => {
+                let turn = Turn::script();
+                (turn, instant_of(current().nanos()))
+            }
+        }
+    }
+}
+
+/// The state a script replaced on a thread that ran live, put back when
+/// the last [`ScriptHold`] goes.
+#[derive(Clone, Copy)]
+struct LiveClock {
+    wall_epoch: Option<SystemTime>,
+    wall_from: u64,
+    frame_wall: Option<SystemTime>,
+    frame_time: Option<u64>,
+}
+
+crate::engine::engine_local! {
+    /// The [`ScriptHold`]s alive on this thread, and what the first took
+    /// over from a live clock (none when the thread was scripted already).
+    [Fork] static HOLDS: Cell<(u32, Option<LiveClock>)> = const { Cell::new((0, None)) };
+}
+
+/// A script a Scenario, a Scheduler or a snapshot drives the clock with
+/// while it lives ([`script_held`]). The holds alive on a thread share one
+/// script; when the last goes, a thread that ran live before the first runs
+/// live again (timers keep the delay they have left), and one a script
+/// drove already ([`scripted`], a replay included) keeps it.
+#[must_use]
+pub(crate) struct ScriptHold(());
+
+/// Drive the clock by a script from `at` on a fixed day ([`script_fresh`])
+/// for as long as the hold lives.
+pub(crate) fn script_held(at: Duration) -> ScriptHold {
+    HOLDS.with(|holds| {
+        let (count, live) = holds.get();
+        let live = if count == 0 {
+            (!scripted()).then(|| LiveClock {
+                wall_epoch: WALL_EPOCH.with(Cell::get),
+                wall_from: WALL_FROM.with(Cell::get),
+                frame_wall: FRAME_WALL.with(Cell::get),
+                frame_time: FRAME_TIME.with(Cell::get),
+            })
+        } else {
+            live
+        };
+        holds.set((count.saturating_add(1), live));
+    });
+    script_fresh(at);
+    ScriptHold(())
+}
+
+impl Drop for ScriptHold {
+    fn drop(&mut self) {
+        let ended = HOLDS.with(|holds| {
+            let (count, live) = holds.get();
+            let count = count.saturating_sub(1);
+            holds.set((count, if count == 0 { None } else { live }));
+            live.filter(|_| count == 0)
+        });
+        if let Some(live) = ended {
+            end_script(live);
+        }
+    }
+}
+
+/// The thread runs live again from here, as it did before a script took it.
+fn end_script(live: LiveClock) {
+    let was = current();
+    ELAPSED.with(|elapsed| {
+        elapsed.set(Elapsed {
+            scripted: None,
+            ..elapsed.get()
+        })
+    });
+    let now = current();
+    TIMERS.with(|t| {
+        for timer in t.borrow_mut().timers.iter_mut() {
+            timer.due = now.saturating_add(timer.due.saturating_sub(was));
+        }
+    });
+    WALL_EPOCH.with(|w| w.set(live.wall_epoch));
+    WALL_FROM.with(|f| f.set(live.wall_from));
+    FRAME_WALL.with(|w| w.set(live.frame_wall));
+    FRAME_TIME.with(|f| f.set(live.frame_time));
 }
 
 /// Whether a script drives the clock ([`script`]).
@@ -1174,6 +1296,74 @@ mod tests {
             r.is_some_and(|(x, y)| (x - 1_000.0).abs() < 0.1 && (y + 500.0).abs() < 0.1),
             "{r:?}"
         );
+    }
+
+    /// A loop a test drives under a script opens its turns on the script
+    /// (the caller's choice, [`TurnClock::Script`]): a turn reads it, a move
+    /// of it within the turn (a test's `advance_to`) shows at once, and the
+    /// instant the turn gives a field log is the script's. Real time read
+    /// there made a Scenario that drives the loop read the wall clock
+    /// (HEAD-SCROLL-FAILS: a frame presented at 0.9 s of real uptime before
+    /// one at 30 ms of script).
+    #[test]
+    fn a_turn_under_a_script_reads_the_script_not_the_instant_it_began_at() {
+        let _script = script_held(Duration::from_millis(10));
+        {
+            let (_turn, at) = TurnClock::Script.begin();
+            assert_eq!(at, instant_of(10_000_000), "what a log records is what it reads");
+            assert_eq!(current_time(), Duration::from_millis(10), "the script, not the instant");
+            advance_to(Duration::from_millis(30));
+            assert_eq!(
+                current_time(),
+                Duration::from_millis(30),
+                "the script moved within the turn"
+            );
+        }
+        assert_eq!(current_time(), Duration::from_millis(30));
+    }
+
+    /// A live turn reads the instant it began at throughout (ADR-0050),
+    /// whether or not a script was left on the thread (r1 E1: the choice is
+    /// the caller's, not the thread's).
+    #[test]
+    fn a_live_turn_reads_the_instant_it_began_at() {
+        for left_scripted in [false, true] {
+            if left_scripted {
+                script(Duration::from_millis(10));
+            }
+            let at = start().checked_add(Duration::from_secs(7)).expect("an instant");
+            let _turn = Turn::at(at);
+            assert_eq!(current_time(), Duration::from_secs(7), "scripted {left_scripted}");
+            assert_eq!(current_time(), Duration::from_secs(7), "pinned throughout the turn");
+        }
+    }
+
+    /// Holds share one script; the last to go returns a thread that ran
+    /// live to live, its timers keeping the delay they have left; a thread
+    /// a script drove before keeps it.
+    #[test]
+    fn the_last_script_hold_to_go_returns_a_live_thread_to_live() {
+        let fired = Rc::new(Cell::new(false));
+        let a = script_held(Duration::ZERO);
+        let b = script_held(Duration::ZERO);
+        let seen = Rc::clone(&fired);
+        let _timer = after(Duration::from_secs(60), move || seen.set(true));
+        advance_to(Duration::from_secs(10));
+        drop(a);
+        assert!(scripted(), "b still holds it");
+        drop(b);
+        assert!(!scripted(), "live again");
+        let left = last_due_by(Duration::MAX)
+            .expect("pending")
+            .saturating_sub(current_time());
+        assert!(
+            left > Duration::from_secs(49) && left <= Duration::from_secs(50),
+            "{left:?}"
+        );
+        assert!(!fired.get());
+        script(Duration::from_secs(1));
+        drop(script_held(Duration::ZERO));
+        assert!(scripted(), "a script it did not start stays");
     }
 
     #[test]

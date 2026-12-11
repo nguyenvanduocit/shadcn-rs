@@ -3782,15 +3782,50 @@ mod tests {
             .into_element()
     }
 
-    /// The rows laid out: their number and their box's top and bottom.
+    /// The rows laid out: their number and their box's top and bottom in
+    /// the viewport's logical space, where the list puts what it is asked
+    /// to show exactly. A row's box is in list space (1/64 px units, D266)
+    /// and the window shows it through its scrollers' offsets floored to a
+    /// device pixel (ADR-0048 §2, D272), so its drawn top is up to a device
+    /// pixel below its logical one (D257, as the list generator judges it):
+    /// each row's drawn top is checked against that bound here.
     fn rows(s: &Scenario) -> Vec<(u64, f32, f32)> {
-        s.last()
+        let frame = s.last();
+        let scroller_of = |n: &crate::layout::FrameNode| {
+            n.scroller
+                .and_then(|slot| frame.at_address(slot))
+                .and_then(|i| frame.node(i))
+        };
+        frame
             .walk()
             .filter_map(|n| match &n.content {
                 Content::Text { content, .. } => {
                     let row = content.strip_prefix("row ")?.parse().ok()?;
-                    let bounds = crate::testing::window_bounds(s.last(), n);
-                    Some((row, bounds.y, bounds.bottom()))
+                    let laid = n.bounds(OUTSIDE);
+                    // Logical: the layout box less each scroller's exact
+                    // offset (not the drawn translation it is floored to).
+                    let scale = frame.scale;
+                    let (offset, floored, scrollers) = std::iter::successors(scroller_of(n), |p| scroller_of(p))
+                        .filter_map(|p| p.scroll(OUTSIDE))
+                        .fold((0.0_f32, 0.0_f32, 0.0_f32), |(sum, whole, k), scroll| {
+                            let y = scroll.offset.1;
+                            (sum + y, whole + (y * scale).floor() / scale, k + 1.0)
+                        });
+                    let logical = laid.y - offset;
+                    let drawn = crate::testing::window_bounds(frame, n).y;
+                    // Drawn where the floored offsets put it, computed here
+                    // apart from the frame's own `applied`.
+                    assert!(
+                        (drawn - (laid.y - floored)).abs() < 1e-3,
+                        "row {row} drawn at {drawn}, the floored offsets put it at {}",
+                        laid.y - floored
+                    );
+                    let floor = drawn - logical;
+                    assert!(
+                        (-1e-3..(scrollers / frame.scale).max(1e-3)).contains(&floor),
+                        "row {row} drawn at {drawn}, logical {logical}: 0 <= drawn - logical < 1 device px per scroller"
+                    );
+                    Some((row, logical, logical + laid.height))
                 }
                 _ => None,
             })

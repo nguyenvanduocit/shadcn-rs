@@ -2226,7 +2226,9 @@ mod tests {
             let alpha = match progress {
                 0.0 => self.from,
                 1.0 => self.to,
-                p => Some((from + (self.to.unwrap_or(0.0) - from) * p).max(0.0)),
+                // An overshooting easing takes alpha past either end;
+                // a colour holds it in 0..=1 (D170).
+                p => Some((from + (self.to.unwrap_or(0.0) - from) * p).clamp(0.0, 1.0)),
             };
             (alpha, progress)
         }

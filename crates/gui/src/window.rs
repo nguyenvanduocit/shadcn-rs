@@ -273,8 +273,9 @@ pub(crate) trait UiHandler {
         clock::run_due_timers()
     }
 
-    fn idle(&mut self, target: &mut dyn Compose) -> Wake {
-        let _turn = clock::Turn::at(Instant::now());
+    /// An idle turn, on the clock the loop's caller chose ([`clock::TurnClock`]).
+    fn idle(&mut self, target: &mut dyn Compose, turn_clock: clock::TurnClock) -> Wake {
+        let (_turn, _) = turn_clock.begin();
         self.window().idle(target)
     }
 
@@ -486,9 +487,13 @@ fn as_handled(msg: ToUi) -> ToUi {
     }
 }
 
-fn start_ui_turn(handler: &mut dyn UiHandler, wants: &mut bool) -> (clock::Turn, Instant) {
-    let at = Instant::now();
-    let turn = clock::Turn::at(at);
+fn start_ui_turn(
+    handler: &mut dyn UiHandler,
+    wants: &mut bool,
+    turn_clock: clock::TurnClock,
+) -> (clock::Turn, Instant) {
+    // The instant the turn reads is the one its log line records.
+    let (turn, at) = turn_clock.begin();
     crate::field::turn(at);
     if clock::timers_due() {
         *wants |= handler.drain_timers();
@@ -501,12 +506,13 @@ fn held_work_turn(
     wants: &mut bool,
     pending: Option<HeldMove>,
     pulled_scroll: bool,
+    turn_clock: clock::TurnClock,
 ) -> Option<(clock::Turn, Instant)> {
-    (pending.is_some() || pulled_scroll).then(|| start_ui_turn(handler, wants))
+    (pending.is_some() || pulled_scroll).then(|| start_ui_turn(handler, wants, turn_clock))
 }
 
-fn quit_turn(handler: &mut dyn UiHandler, wants: &mut bool) -> clock::Turn {
-    let (turn, at) = start_ui_turn(handler, wants);
+fn quit_turn(handler: &mut dyn UiHandler, wants: &mut bool, turn_clock: clock::TurnClock) -> clock::Turn {
+    let (turn, at) = start_ui_turn(handler, wants, turn_clock);
     crate::field::record(at, input_log::Line::Event(input_log::Event::Told(Said::Quit)));
     turn
 }
@@ -698,13 +704,15 @@ impl OwnFrames {
 
 /// The UI thread's loop: run frames when granted (past the render thread's
 /// last recovery, on its own tick, [`OwnFrames`]), input as it arrives,
-/// timers and mail when due, and say what the platform must show.
+/// timers and mail when due, and say what the platform must show. Its turns
+/// read `turn_clock`: a live window's pin the instants they record.
 fn run_turns(
     handler: &mut dyn UiHandler,
     rx: &Receiver<ToUi>,
     link: &mut RenderLink,
     platform: &dyn Fn(ToPlatform),
     title: &str,
+    turn_clock: clock::TurnClock,
 ) -> clock::Turn {
     let mut size = (0_u32, 0_u32);
     let mut scale = 1.0_f32;
@@ -767,7 +775,7 @@ fn run_turns(
         }
     };
     loop {
-        let wake = handler.idle(link);
+        let wake = handler.idle(link, turn_clock);
         let window = handler.window();
         while access && let Some(update) = window.next_access_delta() {
             platform(ToPlatform::Access(Box::new(update)));
@@ -817,7 +825,7 @@ fn run_turns(
                     }
                 };
                 if gone && ahead.is_empty() {
-                    return quit_turn(handler, &mut wants);
+                    return quit_turn(handler, &mut wants, turn_clock);
                 }
                 placed = true;
                 continue;
@@ -828,11 +836,11 @@ fn run_turns(
                 Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(m) => m,
                     Err(RecvTimeoutError::Timeout) => continue,
-                    Err(RecvTimeoutError::Disconnected) => return quit_turn(handler, &mut wants),
+                    Err(RecvTimeoutError::Disconnected) => return quit_turn(handler, &mut wants, turn_clock),
                 },
                 None => match rx.recv() {
                     Ok(m) => m,
-                    Err(_) => return quit_turn(handler, &mut wants),
+                    Err(_) => return quit_turn(handler, &mut wants, turn_clock),
                 },
             }
         };
@@ -873,7 +881,7 @@ fn run_turns(
                     // A drag: one move a frame, resampled, under the frame
                     // it came under.
                     let first = held.push(clock::nanos(at), x, y, presented);
-                    let _turn = held_work_turn(handler, &mut wants, first, !pulled.is_empty());
+                    let _turn = held_work_turn(handler, &mut wants, first, !pulled.is_empty(), turn_clock);
                     let handler = handler.window();
                     if let Some(event) = event {
                         crate::field::record_event(input_log::StampedEvent {
@@ -891,7 +899,7 @@ fn run_turns(
                     wants = true;
                     continue;
                 }
-                let _turn = start_ui_turn(handler, &mut wants);
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
                 let handler = handler.window();
                 if let Some(event) = event {
                     crate::field::record_event(input_log::StampedEvent {
@@ -931,7 +939,7 @@ fn run_turns(
                 follow(handler, edge, &mut cursor, &mut ime);
             }
             ToUi::Frame(token, stamp) => {
-                let (_turn, at) = start_ui_turn(handler, &mut wants);
+                let (_turn, at) = start_ui_turn(handler, &mut wants, turn_clock);
                 let handler = handler.window();
                 asked = false;
                 wants = false;
@@ -976,7 +984,7 @@ fn run_turns(
                 seq,
                 ..
             }) => {
-                let _turn = start_ui_turn(handler, &mut wants);
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
                 let handler = handler.window();
                 if let Some(event) = event {
                     crate::field::record_event(input_log::StampedEvent { at, seen: under, event });
@@ -992,7 +1000,7 @@ fn run_turns(
             // A scroll gesture ended, its frames shown: the observer hears
             // of it once (ADR-0051 §7).
             ToUi::Render(FromRender::Gesture(gesture)) => {
-                let _turn = start_ui_turn(handler, &mut wants);
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
                 handler.window().scroll_gesture(gesture);
             }
             // What the render thread scrolled, and the gesture it latched,
@@ -1005,7 +1013,7 @@ fn run_turns(
                 stamp,
             }) => {
                 let last = held.flush();
-                let _turn = held_work_turn(handler, &mut wants, last, !pulled.is_empty());
+                let _turn = held_work_turn(handler, &mut wants, last, !pulled.is_empty(), turn_clock);
                 if let Some(at) = stamp {
                     crate::field::record(at, input_log::Line::Observed(input_log::Observation::Diverted));
                 }
@@ -1033,7 +1041,7 @@ fn run_turns(
             // the input that came since waits for it there (ADR-0033).
             ToUi::Render(FromRender::Restored(stamp)) => {
                 let last = held.flush();
-                let _turn = held_work_turn(handler, &mut wants, last, false);
+                let _turn = held_work_turn(handler, &mut wants, last, false, turn_clock);
                 if let Some(at) = stamp {
                     crate::field::record(at, input_log::Line::Observed(input_log::Observation::Restored));
                 }
@@ -1059,7 +1067,7 @@ fn run_turns(
             ToUi::Render(FromRender::Presented) => link.presented.look(),
             ToUi::Render(FromRender::Spare(c)) => link.spare = Some(c),
             ToUi::Render(lost @ (FromRender::Lost | FromRender::LostAt(_))) => {
-                let _turn = start_ui_turn(handler, &mut wants);
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
                 if let FromRender::LostAt(at) = lost {
                     crate::field::record(at, input_log::Line::Event(input_log::Event::Told(Said::Lost)));
                 }
@@ -1094,7 +1102,7 @@ fn run_turns(
             // In order with the input around it: the moves held before it
             // go first, then what the compositor scrolled before it.
             ToUi::Told(told, pulled, record) => {
-                let (turn, _) = start_ui_turn(handler, &mut wants);
+                let (turn, _) = start_ui_turn(handler, &mut wants, turn_clock);
                 let handler = handler.window();
                 if let Some(record) = record {
                     crate::field::record_event(record);
@@ -1142,7 +1150,7 @@ fn run_turns(
             }
             // In order with the input around it, as told is.
             ToUi::Mail(at, pulled, stamp) => {
-                let _turn = start_ui_turn(handler, &mut wants);
+                let _turn = start_ui_turn(handler, &mut wants, turn_clock);
                 let handler = handler.window();
                 if let Some(stamp) = stamp {
                     crate::field::record(
@@ -1158,7 +1166,9 @@ fn run_turns(
                 follow(handler, edge, &mut cursor, &mut ime);
             }
             ToUi::MailEnded(at, stamp) => {
-                let _turn = handler.mail_end_can_run(at).then(|| start_ui_turn(handler, &mut wants));
+                let _turn = handler
+                    .mail_end_can_run(at)
+                    .then(|| start_ui_turn(handler, &mut wants, turn_clock));
                 if let Some(stamp) = stamp {
                     crate::field::record(
                         stamp,
@@ -1170,7 +1180,7 @@ fn run_turns(
             ToUi::SlowInput(took) => crate::field::slow_input(took),
             ToUi::Record(at, line) => crate::field::record(at, line),
             ToUi::RecordEvent(event) => crate::field::record_event(event),
-            ToUi::Quit => return quit_turn(handler, &mut wants),
+            ToUi::Quit => return quit_turn(handler, &mut wants, turn_clock),
         }
     }
 }
@@ -1183,14 +1193,21 @@ pub(crate) fn ui_loop(
     platform: &dyn Fn(ToPlatform),
     title: &str,
 ) {
-    drop(run_turns(&mut handler, rx, link, platform, title));
+    drop(run_turns(
+        &mut handler,
+        rx,
+        link,
+        platform,
+        title,
+        clock::TurnClock::Live,
+    ));
 }
 
 /// Run the UI thread's own loop over `messages`, then quit, for `handler`:
 /// what it holds and how it stamps what it hands on, with no threads
-/// (tests).
+/// (tests). A Scenario's script drives it, so its turns read the script.
 #[cfg(test)]
-pub(crate) fn run_ui_loop(handler: &mut dyn WindowHandler, messages: Vec<ToUi>) {
+pub(crate) fn run_ui_loop(mut handler: &mut dyn WindowHandler, messages: Vec<ToUi>) {
     let (to_ui, rx) = mpsc::channel();
     let (tx, _render) = mpsc::channel();
     let mut link = RenderLink {
@@ -1203,7 +1220,14 @@ pub(crate) fn run_ui_loop(handler: &mut dyn WindowHandler, messages: Vec<ToUi>) 
     for m in messages.into_iter().chain([ToUi::Quit]) {
         to_ui.send(m).ok();
     }
-    ui_loop(handler, &rx, &mut link, &|_| {}, "test");
+    drop(run_turns(
+        &mut handler,
+        &rx,
+        &mut link,
+        &|_| {},
+        "test",
+        clock::TurnClock::Script,
+    ));
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -1234,10 +1258,18 @@ pub(crate) fn measure_live_frames(handler: &mut dyn UiHandler, frames: usize) ->
         tx.send(ToUi::Quit).ok();
         rx
     };
-    drop(run_turns(handler, &queued(160), &mut link, &|_| {}, "field probe"));
+    let live = clock::TurnClock::Live;
+    drop(run_turns(
+        handler,
+        &queued(160),
+        &mut link,
+        &|_| {},
+        "field probe",
+        live,
+    ));
     for _ in render.try_iter() {}
     let rx = queued(frames);
-    crate::heap::measure(|| drop(run_turns(handler, &rx, &mut link, &|_| {}, "field probe"))).1
+    crate::heap::measure(|| drop(run_turns(handler, &rx, &mut link, &|_| {}, "field probe", live))).1
 }
 
 /// The threads of an app, and what links them.
@@ -1614,7 +1646,15 @@ fn spawn(
                 });
             }));
             let mut handler = start.start();
-            let _close_turn = run_turns(handler.as_mut(), &ui_rx, &mut link, platform.as_ref(), &title);
+            // A live window: each turn pins the instant it records.
+            let _close_turn = run_turns(
+                handler.as_mut(),
+                &ui_rx,
+                &mut link,
+                platform.as_ref(),
+                &title,
+                clock::TurnClock::Live,
+            );
             render_quit.send(ToRender::Quit).ok();
             drop(handler);
         })?;

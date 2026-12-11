@@ -1994,9 +1994,11 @@ fn list_align_edge_overlay_rejects_stale_external_and_scrolled_refs() {
 #[test]
 fn list_align_edge_overlay_reports_an_invalid_ref_to_the_field_log() {
     // The recorded signature includes over-overlay-ref, the top edge site and layout phase.
+    // A field log records each UI turn before its lines (format 4; a
+    // format-3 log with observations is refused: ADR-0050, D289, D303).
     let log = concat!(
-        "gui-input-log 3\nwindow 300 300 1\n",
-        "0 obs grant 0\n0 obs commit\n",
+        "gui-input-log 4\nplatform other\nwindow 300 300 1\nseed 0\nwall 0\n",
+        "0 obs turn\n0 obs grant 0\n0 obs commit\n",
         "1 incident over-overlay-ref b3aa3ebf32ed7c3f frame 1 ",
         "site Positioning::Over.top_overlay phase layout location -\n",
     );
@@ -2493,13 +2495,15 @@ fn scenario(page: impl Fn() -> Element + Clone + 'static) -> Scenario {
 
 /// The rows laid out, in paint order: their row of the data, as their text
 /// says, and their box's top.
+/// The rows' tops where the window shows them: the list's scroll moves
+/// them only on the way there (ADR-0048, D272), never in their boxes.
 fn shown_rows(s: &Scenario) -> Vec<(u64, f32)> {
     s.last()
         .walk()
         .filter_map(|n| match &n.content {
             Content::Text { content, .. } => {
                 let row = content.strip_prefix("row ")?.parse().ok()?;
-                Some((row, n.bounds(OUTSIDE).y))
+                Some((row, crate::testing::window_bounds(s.last(), n).y))
             }
             _ => None,
         })

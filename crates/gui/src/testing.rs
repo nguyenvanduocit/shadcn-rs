@@ -834,6 +834,8 @@ pub struct Scheduler {
     log: Vec<String>,
     /// How many tasks one [`Self::run_until_parked`] may run.
     limit: usize,
+    /// The script it drives the clock with while it lives ([`clock::ScriptHold`]).
+    _script: clock::ScriptHold,
 }
 
 impl Scheduler {
@@ -841,8 +843,9 @@ impl Scheduler {
     #[must_use]
     pub fn new(seed: u64) -> Self {
         clock::cancel_all();
-        clock::script_fresh(Duration::ZERO);
+        let script = clock::script_held(Duration::ZERO);
         Self {
+            _script: script,
             seed,
             rng: Rng::new(seed),
             ready: Vec::new(),

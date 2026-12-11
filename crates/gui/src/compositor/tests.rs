@@ -1417,24 +1417,37 @@ fn input_lands_where_the_compositor_showed_a_node_scaled_not_where_its_commit_sc
 }
 
 /// A wheel handler filling the window, under a 200 px scroll container of
-/// 40 rows scaled by `scale` about its corner.
+/// 40 rows scaled by `scale` about its corner. The handler is the
+/// scroller's sibling painted below it, not its ancestor: a wheel over a
+/// scroller goes to an ancestor's handler before the scroller's default
+/// scroll (the UI bubbles it, GUI-INPUT-EVENTS, `ScrollNode::wheel_above`).
 fn scaled_scroller(scale: f32) -> impl IntoElement {
-    div().size(pct(100.0)).on_wheel(|_| true).child(
-        div()
-            .position(Position::Absolute)
-            .top(0.0)
-            .left(0.0)
-            .width(200.0)
-            .height(200.0)
-            .overflow_y(Overflow::Scroll)
-            .overflow_x(Overflow::Hidden)
-            .scale(scale)
-            .origin(crate::style::Origin::At([
-                crate::style::Calc::fraction(0.0),
-                crate::style::Calc::fraction(0.0),
-            ]))
-            .children((0..40).map(|i| div().height(24.0).child(text(format!("row {i}"))))),
-    )
+    div()
+        .size(pct(100.0))
+        .child(
+            div()
+                .position(Position::Absolute)
+                .top(0.0)
+                .left(0.0)
+                .size(pct(100.0))
+                .on_wheel(|_| true),
+        )
+        .child(
+            div()
+                .position(Position::Absolute)
+                .top(0.0)
+                .left(0.0)
+                .width(200.0)
+                .height(200.0)
+                .overflow_y(Overflow::Scroll)
+                .overflow_x(Overflow::Hidden)
+                .scale(scale)
+                .origin(crate::style::Origin::At([
+                    crate::style::Calc::fraction(0.0),
+                    crate::style::Calc::fraction(0.0),
+                ]))
+                .children((0..40).map(|i| div().height(24.0).child(text(format!("row {i}"))))),
+        )
 }
 
 #[test]

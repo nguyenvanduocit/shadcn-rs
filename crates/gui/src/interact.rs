@@ -5391,10 +5391,19 @@ mod tests {
             .on_long_press(move |_| long.borrow_mut().push(format!("{who} long press")))
     }
 
+    /// How [`shifting`] has its target.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Target {
+        Shown,
+        /// Hidden: the same node, out of the frame (its slot freed).
+        Hidden,
+        Gone,
+    }
+
     /// A keyed box at 0..100 by 0..40 that logs as "target", after `before`
-    /// keyed boxes of no size that log as "other" (inserted before it, they
-    /// move its index in the frame, not its path); without it when `gone`.
-    fn shifting(log: &Log, before: u64, gone: bool) -> crate::element::Element {
+    /// keyed boxes of no size that log as "other"; hidden or without it
+    /// as `target` says.
+    fn shifting(log: &Log, before: u64, target: Target) -> crate::element::Element {
         let mut root = crate::element::div().width(400.0).height(100.0);
         for k in 100..100_u64.saturating_add(before) {
             root = root.child(
@@ -5403,11 +5412,16 @@ mod tests {
                     .height(0.0),
             );
         }
-        if !gone {
+        if target != Target::Gone {
             root = root.child(
                 logging(crate::element::div().key(1), "target", log)
                     .width(100.0)
-                    .height(40.0),
+                    .height(40.0)
+                    .display(if target == Target::Hidden {
+                        crate::style::Display::None
+                    } else {
+                        crate::style::Display::Block
+                    }),
             );
         }
         root.into_element()
@@ -5422,12 +5436,23 @@ mod tests {
             .expect("the target")
     }
 
-    /// Three frames of [`shifting`]: the target first, after a sibling
-    /// inserted before it (its old index is the sibling's), and gone.
+    /// Three frames of [`shifting`]: the target first, after it moved to
+    /// another index in the frame with another node at its old one, and
+    /// gone. A frame entry keeps its slot while its node is in the frame
+    /// (ADR-0046), so an insert before it no longer moves it: the target
+    /// is hidden (its slot freed), a sibling inserted takes that slot, and
+    /// the target shown again takes another, unseen by input in between.
     fn shifted(log: &Log, ui: &InputState, text: &mut TextSystem) -> (Frame, Frame, Frame) {
-        let first = laid_out(&shifting(log, 0, false), ui, text);
-        let moved = laid_out(&shifting(log, 1, false), ui, text);
-        let gone = laid_out(&shifting(log, 1, true), ui, text);
+        let first = laid_out(&shifting(log, 0, Target::Shown), ui, text);
+        laid_out(&shifting(log, 0, Target::Hidden), ui, text);
+        laid_out(&shifting(log, 1, Target::Hidden), ui, text);
+        let moved = laid_out(&shifting(log, 1, Target::Shown), ui, text);
+        let gone = laid_out(&shifting(log, 1, Target::Gone), ui, text);
+        assert_eq!(
+            moved.node(target_at(&moved)).map(|n| n.id),
+            first.node(target_at(&first)).map(|n| n.id),
+            "the same node"
+        );
         let (was, now) = (target_at(&first), target_at(&moved));
         assert_ne!(was, now, "the target moved in the frame");
         assert_eq!(
@@ -5911,6 +5936,11 @@ mod tests {
     ) -> std::sync::Arc<crate::compositor::Presented> {
         let size = (400, 400);
         let scene = crate::paint::Painter::fresh(frame, text, size, 1.0);
+        // The scroll lives on the content transforms' `scroll`, which the
+        // compositor resolves into what it presents as it applies a
+        // commit (ADR-0048 §2-3, D272): the properties input hits through
+        // are the resolved ones, not the layout-space ones paint wrote.
+        let scene = crate::compositor::resolve_layout_scene(&scene);
         let mut p = crate::compositor::Presented {
             hits: std::sync::Arc::clone(&scene.compositing.hits),
             texts: std::sync::Arc::clone(&scene.compositing.texts),
@@ -6973,9 +7003,8 @@ mod tests {
     }
 
     /// A trackpad gesture the compositor hands on over a wheel handler on
-    /// a page of 20,000 nodes: the first event finds the node it was over
-    /// through the frame's index, read once, and every later one, the
-    /// frame unchanged, looks at a constant number of nodes, not the frame.
+    /// a page of 20,000 nodes: every event, the first included, looks at a
+    /// constant number of nodes, not the frame.
     #[test]
     fn a_wheel_handed_on_over_a_large_frame_finds_its_node_by_an_index() {
         let mut text = TextSystem::new();
@@ -7019,7 +7048,11 @@ mod tests {
         let visits = || SCROLL_INDEX_VISITS.with(std::cell::Cell::get);
         let before = visits();
         assert!(ui.wheel_at(&frame, sample(0), (0.0, 4.0), Some(target)).redraw);
-        assert!(visits() - before > 20_000, "the first reads the frame");
+        // Not the frame either: the node by the frame's id-to-slot index
+        // (ADR-0046) and the scroll index from the published scrollers
+        // (ADR-0048, D273: taking a wheel in walks no frame).
+        let read = visits() - before;
+        assert!(read <= 2, "the first looks at {read} nodes, not the frame");
         for k in 1..20 {
             let before = visits();
             let out = ui.wheel_at(&frame, sample(k), (0.0, 4.0), Some(target));

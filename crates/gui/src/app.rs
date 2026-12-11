@@ -2558,8 +2558,8 @@ impl WindowHandler for Live {
     fn idle(&mut self, target: &mut dyn Compose) -> Wake {
         use crate::compositor::{Seen, input_log};
 
-        let at = Instant::now();
-        let _turn = clock::Turn::at(at);
+        // A live app's window: its idle turn pins the instant it records.
+        let (_turn, at) = clock::TurnClock::Live.begin();
         let timers_due = clock::timers_due();
         if timers_due {
             crate::field::turn(at);
@@ -2636,7 +2636,9 @@ impl window::UiHandler for Live {
         self.pipeline.drain_timers()
     }
 
-    fn idle(&mut self, target: &mut dyn Compose) -> Wake {
+    /// `Live` runs only a live window ([`run`], [`offscreen`]), whose loop
+    /// passes [`clock::TurnClock::Live`]: its idle turn pins its own instant.
+    fn idle(&mut self, target: &mut dyn Compose, _turn_clock: clock::TurnClock) -> Wake {
         WindowHandler::idle(self, target)
     }
 
@@ -2871,6 +2873,10 @@ pub struct Scenario {
     /// Replaying a log: mail is delivered where it took it, not by frames.
     logged_mail: bool,
     field: Option<ReplayWindow>,
+    /// The script this scenario drives the clock with: last, so it goes
+    /// after what the scenario held, and a thread that ran live runs live
+    /// again ([`clock::ScriptHold`]).
+    script: Option<clock::ScriptHold>,
 }
 
 /// Input the render thread handed on and the UI has not handled yet
@@ -2927,8 +2933,10 @@ impl Scenario {
         let blank = Pixels::new(pw, ph).ok_or(ScenarioError::Size(pw, ph))?;
         let mut pipeline = Pipeline::new(component, true);
         pipeline.motion.set_instant(true);
-        clock::script_fresh(Duration::ZERO);
-        Self::from_pipeline(pipeline, dir, (pw, ph), blank, scale, None)
+        let script = clock::script_held(Duration::ZERO);
+        let mut scenario = Self::from_pipeline(pipeline, dir, (pw, ph), blank, scale, None)?;
+        scenario.script = Some(script);
+        Ok(scenario)
     }
 
     pub(crate) fn field_replay<E: IntoElement, C: FnOnce() -> E + Clone + 'static>(
@@ -2984,6 +2992,7 @@ impl Scenario {
             headless,
             logged_mail: false,
             field,
+            script: None,
         })
     }
 
@@ -3994,7 +4003,8 @@ fn slug(name: &str) -> String {
 pub fn snapshot(view: impl IntoElement, path: &Path, width: u32, height: u32, scale: f32) -> Result<(), ScenarioError> {
     let element = view.into_element();
     let mut pipeline = Pipeline::new(move || element, false);
-    clock::script_fresh(Duration::ZERO);
+    // Scripted for the snapshot alone: a live thread runs live after it.
+    let _script = clock::script_held(Duration::ZERO);
     let size = |v: u32| crate::text::physical(crate::convert::u32_to_f32(v), scale);
     let (pw, ph) = (size(width), size(height));
     let gpu = GpuRenderer::headless().map_err(|e| ScenarioError::Gpu(e.to_string()))?;

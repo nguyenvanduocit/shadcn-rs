@@ -210,6 +210,15 @@ Each class names the question to ask and where it bit us.
     for the same guarantee.
     *REPLAY-DOCS Claude r1 and issue 810: replay armed a timer at the input's producer stamp, so it expired
     before a frame whose live counterpart still held the timer.*
+    Which clock a turn reads is the loop's caller's choice, never the thread's script state: does a live window
+    pin the instant it records even after its setup made and dropped a Scenario, and does a loop a Scenario drives
+    read the script, a move of it within the turn included? Under a script, does `field::turn(at)` record the
+    instant the turn read (the script's), never a real instant no turn read? Does a dropped Scenario leave a live
+    thread live?
+    *HEAD-SCROLL-FAILS: an idle turn pinned `Instant::now()` over the script, so a Scenario presented a frame at
+    0.9 s of real uptime before one at 30 ms of script. Its r1 fix chose by the thread's script cursor, so a live
+    frame read 0 ns after setup dropped a Scenario (`clock::tests::a_turn_under_a_script_*`,
+    `tests/turn_clock.rs`).*
 39. **A stamp read on another clock's epoch.** Can a producer's clock advance before the consumer spends
     a pending fact? Exercise an input refresh, another layout pass, and a nested turn between them.
     *FIELD-ATTR C1: input laid out a signal edit before the frame grant. The grant advanced the reactive frame
