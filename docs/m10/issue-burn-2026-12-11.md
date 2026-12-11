@@ -6,7 +6,17 @@ section 2 go to the owning role agent. Chatcn (section 4) runs last and only aft
 
 Progress (updated as tasks land):
 - HIT-TABLE-INCREMENTAL: merged 3a476797.
-- HEAD-SCROLL-FAILS: r1 engineer running.
+- HEAD-SCROLL-FAILS: merged fa009ed5 (959, 964, 269 fixed). Build volume swept 98% → 72% (938 fixed).
+- BUILD-BENCH: merged 219493c2 (967). Baseline: cold 62 s / 118 s with 2 builds, incr 13.5 s / 33 s, no swap.
+- BUILD-SHARE-DISK: merged 97af0458 (968, 970, 982).
+- EM D373: B1 BUILD-GATE parked, 966/971 closed (reopen on swap > 0 or cold+2 > 150 s). D374: 969 → CHECK-SLIM
+  (b waits on architect D377). D375: contract-tests rule in the guard + review skill (977 closed). D376: 975, 979 → TREE-GREEN-2.
+- CHECK-SLIM: merged 6c6820cb (969), with the GPU peer research (docs/research-2026-12-11-gpu-render-peers.md;
+  issues 992–996 filed from it; GPU-PEER-BENCH task added).
+- TREE-GREEN-2: merged 85825175 (845, 941, 975, 979, 990, 636; 961 → 986 budget call; 827 → performance-dx-lead).
+- TREE-GREEN-3: engineer running (1000, 997, 987, 988, 684, + 986/998 test edits per D379/D380).
+- Perf-dx D379–D382: 827 baseline moved (measures.tsv, D283 named); 989 → 1001 APPEND-ALLOC (engine, next after
+  TREE-GREEN-3: append allocations rise with n, suspect 3a476797) and 1002 FIELD-OBS-OPS (after it).
 - Section 1: 26 issues resolved 2026-12-11 (269 waits on HEAD-SCROLL-FAILS).
 - PM rulings D342–D347 (docs/m10/pm-rulings-2026-12-11.md): 289, 915, 916, 924 closed; SPIKE-WEB after tier 4,
   before chatcn; 898 after the tier-3 telemetry tasks; LIST-HEAP-GROWTH moves right after TREE-GREEN-2;

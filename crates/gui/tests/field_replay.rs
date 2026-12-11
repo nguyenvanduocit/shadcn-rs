@@ -436,10 +436,10 @@ fn silent_job_is_hung_in_mail() {
 
 #[test]
 fn parked_handler_is_hung_in_turn() {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     let log = format!("{HEADER}0 move 10 10\n1 down\n2 up\n");
     let (entered, started) = std::sync::mpsc::sync_channel(1);
-    let (result, _) = replay_with_watch(
+    let (result, [_, _, turn, _]) = replay_with_watch(
         &log,
         short_watch(),
         || {},
@@ -465,7 +465,12 @@ fn parked_handler_is_hung_in_turn() {
             at: Stuck::Turn
         }
     );
-    assert!(started.try_recv().expect("handler started").elapsed() < Duration::from_millis(600));
+    // The verdict came from the 300 ms window, not the backstop: the
+    // watchdog's credited stall says so whatever the load (D380). The wall
+    // time from the handler's start is recorded, not asserted (D114).
+    assert_short_stall(turn);
+    let elapsed = started.try_recv().expect("handler started").elapsed();
+    eprintln!("parked handler: {elapsed:?} from its start to the verdict");
 }
 
 #[test]
@@ -519,6 +524,56 @@ fn a_replay_queued_behind_a_hung_handler_gets_its_own_budget() {
         }
     );
     assert_eq!(fixed, Replayed::Clean);
+}
+
+/// Issue 144's case, written by the log's own writer in the format it
+/// writes now: a recording cut right after frame 2's digest, whose grant
+/// (10 ms) comes before frame 1's present (20 ms). A turn sample precedes
+/// the setup and each UI step, as a recording has them (ADR-0050).
+#[expect(clippy::expect_used, reason = "the recorded header is a constant")]
+fn cut_after_digest() -> gui::compositor::input_log::InputLog {
+    use gui::compositor::input_log::{Event, InputLog, Observation, Observed, Stamped, Told};
+    let ms = |t: u32| f64::from(t) / 1000.0;
+    let resize = |t, size| Stamped {
+        at: ms(t),
+        event: Event::Told(Told::Resized { size, scale: 1.0 }),
+    };
+    let seen = |after, t, what| Observed { after, at: ms(t), what };
+    let mut log = InputLog::parse(RECORDED_HEADER).expect("the recorded header");
+    log.events = vec![resize(0, (100, 100)), resize(6, (160, 110))];
+    log.observed = vec![
+        seen(0, 0, Observation::Turn),
+        seen(0, 0, Observation::Turn),
+        seen(1, 1, Observation::Turn),
+        seen(1, 1, Observation::Grant(Some(ms(20)))),
+        seen(1, 2, Observation::Committed),
+        seen(1, 5, Observation::Drawn(1, Some(ms(20)))),
+        seen(1, 6, Observation::Turn),
+        seen(2, 10, Observation::Turn),
+        seen(2, 10, Observation::Grant(Some(ms(30)))),
+        seen(2, 11, Observation::Frame(2, 0xd51c_70d1_4cec_1046)),
+    ];
+    log
+}
+
+fn cut_after_digest_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/field_generated/cut-after-digest.log")
+}
+
+#[test]
+fn the_cut_after_digest_log_is_as_generated() {
+    let generated = cut_after_digest().write();
+    assert!(
+        include_str!("field_generated/cut-after-digest.log") == generated,
+        "cut-after-digest.log differs from what its writer writes now: run \
+         `cargo test -p gui --test field_replay write_cut_after_digest_log -- --ignored`\n{generated}"
+    );
+}
+
+#[test]
+#[ignore = "writes tests/field_generated/cut-after-digest.log"]
+fn write_cut_after_digest_log() {
+    std::fs::write(cut_after_digest_path(), cut_after_digest().write()).expect("written");
 }
 
 #[test]

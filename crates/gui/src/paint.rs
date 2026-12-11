@@ -2465,7 +2465,7 @@ impl Painter {
                 }
             }
             // Only the spaces of the boxes written are packed again.
-            c.hit_index = Arc::new(c.hit_index.rebuilt(&c.hits, Some(&changed)));
+            c.hit_index = crate::layout::index_step(|| Arc::new(c.hit_index.rebuilt(&c.hits, Some(&changed))));
         }
         if !patch.texts.is_empty() {
             let texts = Arc::make_mut(&mut c.texts);
@@ -3034,7 +3034,7 @@ impl Painter {
             c.hits = std::sync::Arc::from(hits.as_slice());
             // Made here, once, with the table, from the one it replaces:
             // only the spaces whose boxes changed are packed again.
-            c.hit_index = Arc::new(c.hit_index.rebuilt(&c.hits, None));
+            c.hit_index = crate::layout::index_step(|| Arc::new(c.hit_index.rebuilt(&c.hits, None)));
         }
         if reindex {
             c.index = std::sync::Arc::new(crate::compositor::TableIndex::of(&c.scrollers, &c.hits));

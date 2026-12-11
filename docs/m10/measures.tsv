@@ -60583,3 +60583,7 @@ date	commit	case	key	value	note
 2026-12-10 21:48	c085daa1	steady_instr/flat_20x_nodes_focus	transforms	1	
 2026-12-10 21:48	c085daa1	steady_instr/flat_20x_nodes_focus	rehovers	1	
 2026-12-10 21:48	c085daa1	steady_instr/flat_20x_nodes_focus	per_mark	1632	
+2026-12-11 15:48	219493c2	slice/command filter n=1000	bindings	132	D283 (CMD-KEY 3808a9dc): opacity and aria-disabled bound per rebuilt row
+2026-12-11 15:48	219493c2	slice/command filter n=10000	bindings	129	D283 (CMD-KEY 3808a9dc): opacity and aria-disabled bound per rebuilt row
+2026-12-11 16:00	85825175	gui-span/span_layers hover	setups	2	issue 844 (FIELD-ACCEPT 063b70aa): a frame report names row setups too; the dynamic_view row the new key mounts was always made
+2026-12-11 16:00	85825175	gui-span/span_layers remove	setups	1	issue 844 (FIELD-ACCEPT 063b70aa): a frame report names row setups too; the dynamic_view row for no key was always made

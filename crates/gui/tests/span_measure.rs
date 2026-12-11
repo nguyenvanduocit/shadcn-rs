@@ -174,20 +174,34 @@ fn span_layers() -> Result<(), ScenarioError> {
     let second = s.locate("Claim [1].")?;
     s.hover(second.0, second.1);
     let moved = s.frame("move hover")?;
-    assert_eq!((moved.setups.len(), unmounts.get()), (1, 1));
+    // The view's new key mounts its one row, then the layer's component
+    // in it; the old row's component unmounts. A frame report names row
+    // setups as well as components' since FIELD-ACCEPT (issue 844: it
+    // counts what the field record's Setups counts).
+    assert_eq!(
+        (moved.setups.as_slice(), unmounts.get()),
+        (&["dynamic_view", "span_layers"][..], 1)
+    );
     println!(
-        "GUI-SPAN-MEASURE span_layers hover: setups 1 unmounts 1 bindings {} layout_misses {} span_anchor_visits {}",
-        moved.bindings, moved.layout.misses, moved.visits.span_anchor_visits
+        "GUI-SPAN-MEASURE span_layers hover: setups {} unmounts 1 bindings {} layout_misses {} span_anchor_visits {}",
+        moved.setups.len(),
+        moved.bindings,
+        moved.layout.misses,
+        moved.visits.span_anchor_visits
     );
 
     s.act("remove hovered span", || removed.set(Some(1)));
     let gone = s.frame("remove span")?;
-    assert!(gone.setups.is_empty());
+    // The view's key goes to none: its row for none mounts, with no
+    // component in it (issue 844, as above).
+    assert_eq!(gone.setups, ["dynamic_view"]);
     assert_eq!((gone.bindings, unmounts.get()), (1, 2));
     assert!(s.locate("evidence").is_err());
     println!(
-        "GUI-SPAN-MEASURE span_layers remove: setups 0 unmounts 1 bindings 1 layout_misses {} span_anchor_visits {} misplaced_frames 0",
-        gone.layout.misses, gone.visits.span_anchor_visits
+        "GUI-SPAN-MEASURE span_layers remove: setups {} unmounts 1 bindings 1 layout_misses {} span_anchor_visits {} misplaced_frames 0",
+        gone.setups.len(),
+        gone.layout.misses,
+        gone.visits.span_anchor_visits
     );
     Ok(())
 }

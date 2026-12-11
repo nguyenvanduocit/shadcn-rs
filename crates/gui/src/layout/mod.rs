@@ -74,7 +74,7 @@ pub use frame::{Layer, Look};
 pub(crate) use frame::{Layer, Look};
 pub(crate) use identity::Slot;
 pub(crate) use state::{ByScroller, ScrollId};
-pub(crate) use write::publication_step;
+pub(crate) use write::{index_step, publication_step};
 
 /// The deepest element tree `gui` takes: Chromium's HTML parser nests no
 /// deeper (`kMaximumHTMLParserDOMTreeDepth`). Building, laying out and

@@ -267,6 +267,8 @@ struct Sample {
     placed: u64,
     alloc: u64,
     publication_alloc: u64,
+    /// The hit index packed with the published table (D341), apart.
+    index_alloc: u64,
     setups: u64,
     unmounts: u64,
     bindings: u64,
@@ -292,7 +294,7 @@ fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample,
     let rebases_before = crate::list::virtual_list::REBASES.get();
     let resolve_before = s.compositor().resolve_visits();
     edit(s);
-    let ((report, publication_alloc), alloc) =
+    let ((report, publication_alloc, index_alloc), alloc) =
         crate::heap::allocations(|| super::super::super::write::publication_allocations(|| s.frame("edited")));
     let report = report?;
     let component_after = crate::component::stats();
@@ -304,6 +306,7 @@ fn measure(s: &mut Scenario, edit: impl FnOnce(&mut Scenario)) -> Result<Sample,
         placed: report.visits.placed,
         alloc,
         publication_alloc,
+        index_alloc,
         setups: component_after.setups.saturating_sub(component_before.setups),
         unmounts: component_after.unmounts.saturating_sub(component_before.unmounts),
         bindings: report.bindings,
@@ -1553,7 +1556,7 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
             .group_nodes
             .map_or_else(String::new, |n| format!(" group_nodes {n}"));
         println!(
-            "FRAME-MEASURE {case}: setups {} unmounts {} bindings {} placed {} hit_visits {} walk_visits {} alloc {} frame_alloc {} offset_writes {} access_sent {} rebases {}{insert_visits}{groups}",
+            "FRAME-MEASURE {case}: setups {} unmounts {} bindings {} placed {} hit_visits {} walk_visits {} alloc {} index_alloc {} frame_alloc {} offset_writes {} access_sent {} rebases {}{insert_visits}{groups}",
             sample.setups,
             sample.unmounts,
             sample.bindings,
@@ -1561,6 +1564,7 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
             sample.hit_visits,
             sample.walk_visits,
             sample.publication_alloc,
+            sample.index_alloc,
             sample.alloc,
             sample.offset_writes,
             sample.access_sent,
@@ -1684,6 +1688,10 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
     assert!(window.sample.hit_visits <= 21);
     assert!(window.sample.alloc <= if cold { 1_012 } else { 191 });
     assert_eq!((locality.page_placements, locality.layer_placements), (0, 0));
+    // What publishes the frame allocates the same at 64, 1024 and 4096
+    // siblings. The hit index packed with the published table (D341,
+    // issue 958) is counted apart (`index_alloc`): an insert changes the
+    // one space all the siblings share, which is packed again.
     let mut publications = inserts
         .iter()
         .map(|(sample, _, _)| (sample.placed, sample.publication_alloc));

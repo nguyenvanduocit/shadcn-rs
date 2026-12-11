@@ -6851,9 +6851,11 @@ mod tests {
     }
 
     /// Taking in the compositor's deltas finds each container by its key:
-    /// over a frame of 2,000 nodes with one list, the first delta reads the
-    /// frame once (its index), and every later one, the frame unchanged,
-    /// looks at the list's node alone and allocates nothing.
+    /// over a frame of 2,000 nodes with one list, the first delta builds
+    /// its index from the scrollers the frame published (ADR-0046: the
+    /// frame's one publication walk orders them, so the index reads the
+    /// list alone, not the frame), and every later one, the frame
+    /// unchanged, looks at the list's node alone and allocates nothing.
     #[test]
     fn a_compositor_delta_costs_its_container_not_the_frame() {
         let mut text = TextSystem::new();
@@ -6885,9 +6887,15 @@ mod tests {
             ..Default::default()
         };
         let visits = || SCROLL_INDEX_VISITS.with(std::cell::Cell::get);
+        let scrollers = u64::try_from(frame.published_scrollers().count()).unwrap_or(u64::MAX);
+        assert_eq!(scrollers, 1, "the frame published its one list");
         let before = visits();
         assert!(ui.take_scroll(&frame, &[delta]));
-        assert!(visits() - before > 2_000, "the first reads the frame");
+        assert_eq!(
+            visits() - before,
+            scrollers + 1,
+            "the first reads the published scrollers into the index, then finds the list, not the frame"
+        );
         // Warm: what it keeps has grown.
         ui.take_scroll(&frame, &[delta]);
         for k in 0..100 {
@@ -6957,7 +6965,9 @@ mod tests {
     }
 
     /// A menu open over a page of 20,000 nodes: the layer stack reads the
-    /// frame once; a write in place since, of a node no layer is, costs
+    /// layer policies the frame published once (ADR-0046: the frame's one
+    /// publication walk orders them, so the stack reads the menu, not the
+    /// frame); a write in place since, of a node no layer is, costs
     /// that node (and the layers' roots it may be), not the frame nor a
     /// walk for each layer's owner; one of the menu's root, its Tab owner
     /// asked for unchanged, costs no walk either.
@@ -6979,9 +6989,16 @@ mod tests {
         assert!(frame.len() > 20_000);
         assert_eq!(frame.layers.len(), 1, "the menu");
         let visits = || SCROLL_INDEX_VISITS.with(std::cell::Cell::get);
+        let policies = u64::try_from(frame.published_policies().count()).unwrap_or(u64::MAX);
+        assert_eq!(policies, 1, "the frame published the menu's policy");
         let before = visits();
         ui.layers.refresh(&frame);
-        assert!(visits() - before > 20_000, "the first reads the frame");
+        assert_eq!(
+            visits() - before,
+            policies,
+            "the first reads the published layer policies, not the frame"
+        );
+        assert_eq!(ui.layers.entries.len(), 1, "the menu is read");
         let mut frame = frame;
         for (what, index) in [
             ("an unrelated node", 5_usize),

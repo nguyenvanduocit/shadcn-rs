@@ -3372,8 +3372,10 @@ fn a_gesture_whose_momentum_ended_while_diverted_still_flings() {
 /// to another target: the handlers hear what a run with no fault heard
 /// (the lists where they ended included), the latch has one owner at
 /// every step of the log (checked in its replay), the input handed on
-/// while recovering takes under a millisecond at the 99th percentile,
-/// and every faulty run's log replays to what it showed and heard.
+/// while recovering is taken and timed (its hop under a millisecond at
+/// the 99th percentile, asserted under `GUI_TIMING_GATE=1` on a quiet
+/// machine, D379), and every faulty run's log replays to what it showed
+/// and heard.
 #[test]
 fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
     let Some(clean) = run_faulted(&[], usize::MAX) else {
@@ -3570,6 +3572,18 @@ fn a_fault_before_any_input_loses_and_moves_no_wheel_and_replays() {
     // Measured, or failed: an empty sample proves nothing (Codex r13 6).
     let hop_p99 = hop_p99.expect("hops measured while recovering");
     let take_p99 = take_p99.expect("UI takes measured while recovering");
+    // Wall time is recorded, not asserted, until RELEASE (D114, D379):
+    // on a shared machine it measures the scheduler. The RELEASE run sets
+    // `GUI_TIMING_GATE=1` on a quiet machine, and a harness that sent late
+    // fails as that, never as an engine fault.
+    if std::env::var_os("GUI_TIMING_GATE").is_none_or(|v| v != "1") {
+        return;
+    }
+    let late_p99 = late_p99.expect("sends measured");
+    assert!(
+        late_p99 < Duration::from_millis(1),
+        "machine not quiet: the harness sent late (p99 {late_p99:?})"
+    );
     assert!(
         hop_p99 < Duration::from_millis(1),
         "hop p99 while recovering {hop_p99:?}"

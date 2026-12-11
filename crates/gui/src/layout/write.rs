@@ -27,31 +27,66 @@ pub(super) enum Write {
 crate::engine::engine_local! {
     [Fresh] static LIVE_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     [Fresh] static PUBLICATION_ALLOCATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    [Fresh] static INDEX_ALLOCATIONS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Count the work that publishes a frame in the test harness, apart from
-/// component reconciliation, layout solving and rasterization.
+/// component reconciliation, layout solving and rasterization. The hit
+/// index made with the table it publishes ([`index_step`]) is counted
+/// apart.
 pub(crate) fn publication_step<T>(write: impl FnOnce() -> T) -> T {
     #[cfg(test)]
     if PUBLICATION_ALLOCATIONS.get().is_some() {
+        let index_before = INDEX_ALLOCATIONS.get().unwrap_or_default();
         let (value, used) = crate::heap::allocations(write);
-        PUBLICATION_ALLOCATIONS.set(PUBLICATION_ALLOCATIONS.get().map(|total| total.saturating_add(used)));
+        let index = INDEX_ALLOCATIONS.get().unwrap_or_default().saturating_sub(index_before);
+        PUBLICATION_ALLOCATIONS.set(
+            PUBLICATION_ALLOCATIONS
+                .get()
+                .map(|total| total.saturating_add(used.saturating_sub(index))),
+        );
         return value;
     }
     write()
 }
 
+/// Count, in the test harness, the hit index packed with a published hit
+/// table (D341, issue 958: made once, with its table, in the paint's
+/// publication). An edit that changes a space's boxes packs that space
+/// again, `O(its boxes)`; what publishes the frame around it allocates the
+/// same however many entries the frame holds, so the two are counted
+/// apart.
+pub(crate) fn index_step<T>(make: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    if INDEX_ALLOCATIONS.get().is_some() {
+        let (value, used) = crate::heap::allocations(make);
+        INDEX_ALLOCATIONS.set(INDEX_ALLOCATIONS.get().map(|total| total.saturating_add(used)));
+        return value;
+    }
+    make()
+}
+
+/// What `run` allocated publishing frames, and apart from that, packing
+/// their hit indexes ([`publication_step`], [`index_step`]).
 #[cfg(test)]
-pub(super) fn publication_allocations<T>(run: impl FnOnce() -> T) -> (T, u64) {
-    struct Restore(Option<u64>);
+pub(super) fn publication_allocations<T>(run: impl FnOnce() -> T) -> (T, u64, u64) {
+    struct Restore(Option<u64>, Option<u64>);
     impl Drop for Restore {
         fn drop(&mut self) {
             PUBLICATION_ALLOCATIONS.set(self.0);
+            INDEX_ALLOCATIONS.set(self.1);
         }
     }
-    let _restore = Restore(PUBLICATION_ALLOCATIONS.with(|alloc| alloc.replace(Some(0))));
+    let _restore = Restore(
+        PUBLICATION_ALLOCATIONS.with(|alloc| alloc.replace(Some(0))),
+        INDEX_ALLOCATIONS.with(|alloc| alloc.replace(Some(0))),
+    );
     let value = run();
-    (value, PUBLICATION_ALLOCATIONS.get().unwrap_or_default())
+    (
+        value,
+        PUBLICATION_ALLOCATIONS.get().unwrap_or_default(),
+        INDEX_ALLOCATIONS.get().unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
