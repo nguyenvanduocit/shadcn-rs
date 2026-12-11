@@ -36,13 +36,23 @@ mkdir -p "$CARGO_TARGET_DIR" && touch "$CARGO_TARGET_DIR/.used"
 export __CARGO_TEST_CHANNEL_OVERRIDE_DO_NOT_USE_THIS=nightly
 export CARGO_UNSTABLE_FINE_GRAIN_LOCKING=true
 
-# Directories of agents unused for three days are removed, checked at most once an hour, in the background.
-root="$(dirname "$CARGO_TARGET_DIR")"
+# Directories of agents unused for a day are removed, checked at most once an hour, in the background (D348:
+# was three days; a finished task's dir holds ~5 GB the disk needs back, issue 970). Only the agents root that
+# tools/bin/target-dir keys into is swept: a hand-set CARGO_TARGET_DIR elsewhere never prunes its siblings. A
+# symlinked entry is skipped. "Unused" means `.used` and every top-level entry are a day old, so a build that
+# bypasses this wrapper (the nightly steps, which also mark `.used` through `target-dir --used`) is kept.
+root="$(cd "$(dirname "$CARGO_TARGET_DIR")" 2>/dev/null && pwd -P)"
+agents="$(cd "$(dirname "$("$here/target-dir")")" 2>/dev/null && pwd -P)"
 stamp="$root/.pruned"
-if [ ! -e "$stamp" ] || [ -n "$(find "$stamp" -mmin +60 2>/dev/null)" ]; then
+if [ -n "$agents" ] && [ "$root" = "$agents" ] &&
+   { [ ! -e "$stamp" ] || [ -n "$(find "$stamp" -mmin +60 2>/dev/null)" ]; }; then
   touch "$stamp"
   ( for d in "$root"/*/; do
-      [ -e "$d.used" ] && [ -z "$(find "$d.used" -mtime -3 2>/dev/null)" ] && rm -rf "$d"
+      d="${d%/}"
+      [ -L "$d" ] && continue
+      [ -e "$d/.used" ] || continue
+      [ -n "$(find "$d" -mindepth 1 -maxdepth 1 -mtime -1 2>/dev/null | head -n 1)" ] && continue
+      rm -rf "$d"
     done ) >/dev/null 2>&1 &
 fi
 

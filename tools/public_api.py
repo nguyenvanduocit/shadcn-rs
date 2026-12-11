@@ -38,6 +38,20 @@ def check_toolchain():
         raise SystemExit(f"Install the snapshot toolchain with rustup toolchain install {NIGHTLY}")
 
 
+def nightly_target_dir():
+    """The target dir of the nightly rustdoc run and the environment that selects it (D348 B3a, issue 969).
+
+    `cargo +nightly-…` is rustup's nightly cargo, not tools/bin/cargo, so by default it would build in the
+    shared target/ and in the user config's shared build-dir, and wait on their locks. It builds in this
+    agent's own dir instead, as tools/bin/cargo sets both, apart from the pinned toolchain's artifacts; the
+    nightly doctests in tools/check.sh do the same. `--used` marks the agent dir used now, as the wrapper
+    does, so the one-day prune keeps it.
+    """
+    agent = subprocess.check_output(["sh", str(ROOT / "tools" / "bin" / "target-dir"), "--used"], text=True).strip()
+    out = Path(agent) / "nightly"
+    return out, {**os.environ, "CARGO_TARGET_DIR": str(out), "CARGO_BUILD_BUILD_DIR": str(out / "build")}
+
+
 def exported_types(data):
     """Choose one importable path per local type, preferring its defining module."""
     items = data["index"]
@@ -169,16 +183,17 @@ def main():
     updates = {}
     approved = closed_values()
     unapproved = set()
-    # An explicit native target keeps HTML docs built concurrently by other tasks
-    # from replacing the JSON directory under the shared Cargo target.
+    # An explicit native target keeps HTML docs built concurrently in the same target dir
+    # from replacing the JSON directory.
     host = subprocess.check_output(["rustc", "+" + NIGHTLY, "-vV"], text=True)
     target = next(line.removeprefix("host: ") for line in host.splitlines() if line.startswith("host: "))
+    out, env = nightly_target_dir()
     for crate in CRATES:
         subprocess.run([
             "cargo", "+" + NIGHTLY, "rustdoc", "--offline", "--lib", "--locked", "--target", target, "-p", crate, "--",
             "-Zunstable-options", "--output-format=json", "--document-hidden-items",
-        ], cwd=ROOT, check=True)
-        current = signatures(ROOT / "target" / target / "doc" / f"{crate}.json")
+        ], cwd=ROOT, check=True, env=env)
+        current = signatures(out / target / "doc" / f"{crate}.json")
         unapproved.update(unapproved_literals(current, approved))
         snapshot = ROOT / f"docs/api/{crate}.txt"
         if args.write:

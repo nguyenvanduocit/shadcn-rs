@@ -75,14 +75,22 @@ if [ "$mode" = "--full" ] || touched gui primitives shadcn; then
 else
   skip "motion referee and public API" "gui, primitives and shadcn untouched"
 fi
-# Only nightly rustdoc verifies the error codes on compile_fail blocks.
+# Only nightly rustdoc verifies the error codes on compile_fail blocks. `cargo +nightly-…` is rustup's nightly
+# cargo, not tools/bin/cargo, so by default it would build in the shared target/ and in the user config's shared
+# build-dir, and wait on their locks: it builds in this agent's own dir instead, as tools/bin/cargo sets both
+# (D348 B3a, issue 969), apart from the pinned toolchain's artifacts. `--used` marks the agent dir used now,
+# as the wrapper does, so the one-day prune keeps it (r1 S1).
+nightly() {
+  local dir; dir="$(tools/bin/target-dir --used)/nightly" || return 1
+  CARGO_TARGET_DIR="$dir" CARGO_BUILD_BUILD_DIR="$dir/build" cargo +nightly-2026-09-07 "$@"
+}
 if [ "$mode" = "--full" ] || touched gui shadcn; then
   step "doctests (shadcn typed_part_errors)"
-  cargo +nightly-2026-09-07 test --offline --locked -p shadcn --doc typed_part_errors || fail=1
+  nightly test --offline --locked -p shadcn --doc typed_part_errors || fail=1
 fi
 if [ "$mode" = "--full" ] || touched gui primitives; then
   step "doctests (primitives)"
-  cargo +nightly-2026-09-07 test --offline --locked -p primitives --doc -- --test-threads=1 || fail=1
+  nightly test --offline --locked -p primitives --doc -- --test-threads=1 || fail=1
 fi
 
 if [ "$mode" = "--full" ]; then
