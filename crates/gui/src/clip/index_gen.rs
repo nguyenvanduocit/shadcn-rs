@@ -413,23 +413,46 @@ fn entries(t: &Rtree, levels: &[Vec<RNode>], l: usize, n: &RNode, out: &mut Vec<
     }
 }
 
-/// The invariants of tree `t` through `levels` (its own, or refit) over
+/// The levels of `nodes` (tree `t`'s own, or a refit of them) apart, by
+/// the ends `t` keeps, leaves first; none when the ends do not lie in
+/// `nodes` in order, or leave nodes past the last.
+fn levels_of(t: &Rtree, nodes: &[RNode]) -> Option<Vec<Vec<RNode>>> {
+    let mut out = Vec::new();
+    let mut start = 0_usize;
+    for &e in &t.ends {
+        let end = usize::try_from(e).ok()?;
+        out.push(nodes.get(start..end)?.to_vec());
+        start = end;
+    }
+    (start == nodes.len()).then_some(out)
+}
+
+/// The invariants of tree `t` through `nodes` (its own, or refit) over
 /// entries `expect` whose bounds are `bounds`: the root alone at the top,
 /// each level's spans cover the level below once, each node's `top` is the
 /// greatest entry under it, its bounds cover its children and its entries,
 /// and its leaves hold exactly `expect`.
 fn tree(
     t: &Rtree,
-    levels: &[Vec<RNode>],
+    nodes: &[RNode],
     bounds: &dyn Fn(u32) -> Option<[f32; 4]>,
     expect: &[u32],
     what: &str,
     out: &mut Vec<String>,
 ) {
-    if levels.len() != t.levels.len() {
-        out.push(format!("{what}: {} levels refit of {}", levels.len(), t.levels.len()));
+    if nodes.len() != t.nodes.len() {
+        out.push(format!("{what}: {} nodes refit of {}", nodes.len(), t.nodes.len()));
         return;
     }
+    let Some(levels) = levels_of(t, nodes) else {
+        out.push(format!(
+            "{what}: level ends {:?} do not cut {} nodes",
+            t.ends,
+            nodes.len()
+        ));
+        return;
+    };
+    let levels = levels.as_slice();
     let Some(roots) = levels.last() else {
         out.push(format!("{what}: no levels"));
         return;
@@ -557,7 +580,7 @@ fn faults(index: &HitIndex, hits: &[Hit]) -> Vec<String> {
         }
         tree(
             &sp.boxes,
-            &sp.boxes.levels,
+            &sp.boxes.nodes,
             &bounds_of,
             &boxed,
             &format!("space {k}"),
@@ -605,18 +628,23 @@ fn faults(index: &HitIndex, hits: &[Hit]) -> Vec<String> {
 /// deliberately broken variant the referee must catch.
 fn first_as_top(mut index: HitIndex) -> HitIndex {
     for sp in &mut index.spaces {
-        let Rtree { items, levels } = &mut Arc::make_mut(sp).boxes;
-        for l in 0..levels.len() {
-            let (done, rest) = levels.split_at_mut(l);
-            let Some(level) = rest.first_mut() else { continue };
+        let Rtree { items, nodes, ends } = &mut Arc::make_mut(sp).boxes;
+        // Each level after the one below it, which spans `below..start`.
+        let (mut below, mut start) = (0_usize, 0_usize);
+        for &end in ends.iter() {
+            let end = usize::try_from(end).unwrap_or(usize::MAX);
+            let (done, rest) = nodes.split_at_mut(start);
+            let level = rest.get_mut(..end.saturating_sub(start)).unwrap_or(&mut []);
             for n in level {
                 let first = usize::try_from(n.first).unwrap_or(usize::MAX);
-                n.top = match done.last() {
-                    None => items.get(first).copied(),
-                    Some(below) => below.get(first).map(|c| c.top),
+                n.top = if start == 0 {
+                    items.get(first).copied()
+                } else {
+                    done.get(below.saturating_add(first)).map(|c| c.top)
                 }
                 .unwrap_or(0);
             }
+            (below, start) = (start, end);
         }
     }
     index
@@ -1235,6 +1263,416 @@ fn the_referee_catches_an_index_whose_moved_space_was_not_packed_again() {
         "a fresh index saw {} stale ones",
         out.unequal.len()
     );
+}
+
+// ── Growth: rows appended to and inserted into one big space (APPEND-ALLOC)
+
+/// Seeds of growth sequences, edits per sequence, and points judged after
+/// each besides the centre of every box the edit put in.
+const GROWN_SEEDS: u64 = 60;
+const GROWTHS: usize = 8;
+const GROWN_POINTS: usize = 24;
+
+/// A row of a list at `y`, `height` tall, in space `transform`; one in ten
+/// a box of any rectangle ([`rect`]).
+fn row(rng: &mut Rng, target: crate::compositor::HitTarget, transform: u32, clips: usize, y: f32, height: f32) -> Hit {
+    let mut h = fresh_box(rng, target, transform, clips);
+    if rng.chance(0.9) {
+        h.rect = Bounds {
+            x: [0.0, 8.0, -0.0][rng.index(3)],
+            y,
+            width: 100.0 + rng.unit() * 60.0,
+            height,
+        };
+    }
+    h
+}
+
+/// A table of one big space (200 to 3,050 rows of one height, the
+/// height of a control, a hair, or none to speak of), a few boxes of the
+/// case's other spaces among them, in a case's property trees; and the
+/// big space and its rows' height.
+fn rows_case(rng: &mut Rng, base: &Presented) -> (Presented, u32, f32) {
+    let mut p = case(rng, base);
+    let target = base.hits.first().expect("the box").target;
+    let transforms = p.properties.transforms.len();
+    let clips = p.properties.clips.len();
+    let big = id(rng.index(transforms.min(3)));
+    let height = [10.0, 24.0, 0.5, 3.0e-5][rng.index(4)];
+    let n = [200_usize, 700, 1_500, 3_000][rng.index(4)].saturating_add(rng.index(50));
+    let hits: Vec<Hit> = (0..n)
+        .map(|i| {
+            if rng.chance(0.03) {
+                let t = id(rng.index(transforms));
+                fresh_box(rng, target, t, clips)
+            } else {
+                row(
+                    rng,
+                    target,
+                    big,
+                    clips,
+                    f(u64::try_from(i).unwrap_or(0)) * height,
+                    height,
+                )
+            }
+        })
+        .collect();
+    p.hits = hits.into();
+    (p, big, height)
+}
+
+/// One growth of `p`'s table: rows appended after the big space's last
+/// (`append`), inserted among its rows (`insert`), put before them all
+/// (`prepend`), removed (`remove`), or a box appended in another space
+/// (`elsewhere`). The places of the boxes it put in, in the table after it.
+fn grow(
+    rng: &mut Rng,
+    p: &mut Presented,
+    big: u32,
+    height: f32,
+    target: crate::compositor::HitTarget,
+) -> (&'static str, Vec<usize>) {
+    let mut hits = p.hits.to_vec();
+    let transforms = p.properties.transforms.len();
+    let clips = p.properties.clips.len();
+    let k = 1_usize.saturating_add(rng.index(8));
+    let bottom = |hits: &[Hit]| {
+        hits.iter()
+            .filter(|h| h.transform == big)
+            .map(|h| h.rect.bottom())
+            .filter(|v| v.is_finite())
+            .fold(0.0_f32, f32::max)
+    };
+    let (kind, put) = match rng.below(5) {
+        0 => {
+            let mut put = Vec::new();
+            for _ in 0..k {
+                let y = bottom(&hits);
+                put.push(hits.len());
+                hits.push(row(rng, target, big, clips, y, height));
+            }
+            ("append", put)
+        }
+        1 => {
+            let mut put: Vec<usize> = Vec::new();
+            for _ in 0..k {
+                let at = rng.index(hits.len().saturating_add(1));
+                let y = hits.get(at).map_or_else(|| bottom(&hits), |h| h.rect.y);
+                hits.insert(at, row(rng, target, big, clips, y, height));
+                for q in &mut put {
+                    if *q >= at {
+                        *q = q.saturating_add(1);
+                    }
+                }
+                put.push(at);
+            }
+            ("insert", put)
+        }
+        2 => {
+            let rows: Vec<Hit> = (1..=k)
+                .map(|i| {
+                    row(
+                        rng,
+                        target,
+                        big,
+                        clips,
+                        -f(u64::try_from(i).unwrap_or(0)) * height,
+                        height,
+                    )
+                })
+                .collect();
+            hits.splice(0..0, rows);
+            ("prepend", (0..k).collect())
+        }
+        3 => {
+            for _ in 0..k {
+                if !hits.is_empty() {
+                    hits.remove(rng.index(hits.len()));
+                }
+            }
+            ("remove", Vec::new())
+        }
+        _ => {
+            let others: Vec<u32> = (0..transforms).map(id).filter(|&t| t != big).collect();
+            let t = rng.pick(&others).copied().unwrap_or(big);
+            hits.push(fresh_box(rng, target, t, clips));
+            ("elsewhere", vec![hits.len().saturating_sub(1)])
+        }
+    };
+    p.hits = hits.into();
+    (kind, put)
+}
+
+/// `index` with box `i` left out of its space's tree (its place in the
+/// table and its bounds kept): the deliberately broken variant, an insert
+/// that forgot to place the entry it was given.
+fn forgotten(mut index: HitIndex, i: u32) -> HitIndex {
+    let Some(k) = usize::try_from(i).ok().and_then(|i| index.space_of.get(i)).copied() else {
+        return index;
+    };
+    let Some(sp) = usize::try_from(k).ok().and_then(|k| index.spaces.get(k)) else {
+        return index;
+    };
+    let leaves: Vec<(u32, [f32; 4], u32)> = sp
+        .boxes
+        .items
+        .iter()
+        .filter(|&&e| e != i)
+        .filter_map(|&e| index.bounds_of(e).map(|b| (e, b, e)))
+        .collect();
+    if let Some(sp) = usize::try_from(k).ok().and_then(|k| index.spaces.get_mut(k)) {
+        Arc::make_mut(sp).boxes = Rtree::pack(leaves);
+    }
+    index
+}
+
+/// What a run of growth sequences saw.
+#[derive(Default)]
+struct Grown {
+    steps: usize,
+    /// Boxes put into the big space, and the most rows it held.
+    put: usize,
+    most: usize,
+    compared: usize,
+    unequal: Vec<String>,
+    mismatches: Vec<String>,
+    faults: Vec<String>,
+    /// Growths at the table's end that packed a space they left alone.
+    costly: Vec<String>,
+}
+
+/// Seed `seed`'s big space through [`GROWTHS`] growths. After each, the
+/// index is made from the one before ([`HitIndex::rebuilt`]: the table's
+/// length changed, so no place is known) and judged as the edits are
+/// ([`judge_edits`]): against an index made fresh, a walk of the table at
+/// [`GROWN_POINTS`] points and at the centre of each box put in, and the
+/// trees' invariants. `broken` leaves the last box put into the big space
+/// out of its tree.
+fn judge_growth(base: &Presented, seed: u64, broken: bool, out: &mut Grown) {
+    let mut rng = Rng::new(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x4752_4f57);
+    let target = base.hits.first().expect("the box").target;
+    let (mut p, big, height) = rows_case(&mut rng, base);
+    let mut index = Arc::new(HitIndex::made(&p.hits));
+    for step in 0..GROWTHS {
+        let v = view(&p, Arc::clone(&index));
+        let _ = v.hit_place(point(&mut rng, &p), |_| true);
+        drop(v);
+        let (kind, put) = grow(&mut rng, &mut p, big, height, target);
+        out.steps = out.steps.saturating_add(1);
+        let before = super::spaces_built();
+        let mut next = index.rebuilt(&p.hits, None);
+        let packed = super::spaces_built().saturating_sub(before);
+        // At the table's end, only the space a box came into is packed.
+        if matches!(kind, "append" | "elsewhere") && packed > 1 {
+            out.costly
+                .push(format!("seed {seed} step {step} ({kind}): {packed} spaces packed"));
+        }
+        let into_big: Vec<usize> = put
+            .iter()
+            .copied()
+            .filter(|&i| p.hits.get(i).is_some_and(|h| h.transform == big))
+            .collect();
+        out.put = out.put.saturating_add(into_big.len());
+        out.most = out.most.max(p.hits.iter().filter(|h| h.transform == big).count());
+        if broken && let Some(&last) = into_big.last() {
+            next = forgotten(next, id(last));
+        }
+        index = Arc::new(next);
+        if *index != HitIndex::build(&p.hits) {
+            out.unequal.push(format!(
+                "seed {seed} step {step} ({kind}): made from the one before, unlike one made fresh"
+            ));
+        }
+        let v = view(&p, Arc::clone(&index));
+        let centres = put.iter().filter_map(|&i| p.hits.get(i)).map(|h| {
+            let r = h.rect;
+            on_canvas(&p, h, (r.x + r.width * 0.5, r.y + r.height * 0.5))
+        });
+        let points: Vec<(f32, f32)> = centres.chain((0..GROWN_POINTS).map(|_| point(&mut rng, &p))).collect();
+        for at in points {
+            let want = walked(&v, at, &|_| true);
+            let found = v.hit_place(at, |_| true).map(|(i, _)| i);
+            out.compared = out.compared.saturating_add(1);
+            if found != want {
+                out.mismatches.push(format!(
+                    "seed {seed} step {step} ({kind}) at ({:e}, {:e}): index {found:?}, walk {want:?}",
+                    at.0, at.1
+                ));
+            }
+        }
+        drop(v);
+        out.faults.extend(
+            faults(&index, &p.hits)
+                .into_iter()
+                .map(|f| format!("seed {seed} step {step} ({kind}): {f}")),
+        );
+    }
+}
+
+fn run_growth(seeds: std::ops::Range<u64>, broken: bool) -> Grown {
+    let base = base();
+    let mut out = Grown::default();
+    for seed in seeds {
+        judge_growth(&base, seed, broken, &mut out);
+    }
+    out
+}
+
+/// Issues 1001, 1003 (D382): 60 seeded big spaces (200 to 3,050 rows)
+/// through 8 growths each (rows appended, inserted, put first, removed, a
+/// box appended elsewhere): each index made from the one before equals one
+/// made fresh, finds what a walk of the table finds at every box put in
+/// and about, keeps the trees' invariants, and a growth at the table's end
+/// packs only the space it grew.
+#[test]
+fn rows_appended_and_inserted_into_one_big_space_are_found_as_a_fresh_index_finds_them() {
+    let out = run_growth(0..GROWN_SEEDS, false);
+    println!(
+        "HIT-INDEX-GEN growth: {} steps, {} boxes put into a big space of at most {} rows, {} points",
+        out.steps, out.put, out.most, out.compared
+    );
+    assert!(out.put > out.steps, "{} boxes put in {} steps", out.put, out.steps);
+    assert!(out.most >= 3_000, "the biggest space held {} rows", out.most);
+    assert!(out.unequal.is_empty(), "{}", shown(&out.unequal));
+    assert!(out.mismatches.is_empty(), "{}", shown(&out.mismatches));
+    assert!(out.faults.is_empty(), "{}", shown(&out.faults));
+    assert!(out.costly.is_empty(), "{}", shown(&out.costly));
+}
+
+/// The broken variant: an index that leaves the last row put into the big
+/// space out of its tree. A fresh index, the walk at the rows put in, and
+/// the trees' invariants each see it.
+#[test]
+fn the_referee_catches_an_index_that_forgot_to_place_a_row_put_in() {
+    let out = run_growth(0..20, true);
+    println!(
+        "HIT-INDEX-GEN growth broken: {} unequal, {} mismatched points, {} faults",
+        out.unequal.len(),
+        out.mismatches.len(),
+        out.faults.len()
+    );
+    assert!(
+        out.unequal.len() >= 40,
+        "a fresh index saw {} forgotten rows",
+        out.unequal.len()
+    );
+    assert!(!out.mismatches.is_empty(), "the walk saw no forgotten row");
+    assert!(
+        out.faults.iter().any(|f| f.contains(": holds ")),
+        "the invariants did not see it: {}",
+        shown(&out.faults)
+    );
+}
+
+/// Sort-Tile-Recursive as Leutenegger, Lopez and Edgington write it, kept
+/// apart from [`Rtree::pack`] (the pack before APPEND-ALLOC, a level per
+/// buffer and stable sorts): the leaf order, and each level's nodes as
+/// (bounds, first, count, top).
+fn str_reference(entries: &[(u32, [f32; 4])]) -> (Vec<u32>, Vec<Vec<RNode>>) {
+    const FAN: usize = 16;
+    fn sorted(mut e: Vec<(u32, [f32; 4], u32)>) -> Vec<(u32, [f32; 4], u32)> {
+        let leaves = e.len().div_ceil(FAN);
+        let mut slices = 1_usize;
+        while slices.saturating_mul(slices) < leaves {
+            slices = slices.saturating_add(1);
+        }
+        let x = |b: &[f32; 4]| (b[0] + b[2]) * 0.5;
+        let y = |b: &[f32; 4]| (b[1] + b[3]) * 0.5;
+        // Ties by the entry, as `str_sort` documents (rows of one width
+        // pack by their rows).
+        e.sort_by(|a, b| x(&a.1).total_cmp(&x(&b.1)).then(a.0.cmp(&b.0)));
+        for s in e.chunks_mut(slices.saturating_mul(FAN).max(1)) {
+            s.sort_by(|a, b| y(&a.1).total_cmp(&y(&b.1)).then(a.0.cmp(&b.0)));
+        }
+        e
+    }
+    let union = |r: &[(u32, [f32; 4], u32)]| {
+        r.iter().fold(
+            [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+            |u, e| [u[0].min(e.1[0]), u[1].min(e.1[1]), u[2].max(e.1[2]), u[3].max(e.1[3])],
+        )
+    };
+    let leaves = sorted(entries.iter().map(|&(i, b)| (i, b, i)).collect());
+    let items = leaves.iter().map(|e| e.0).collect();
+    let mut levels = Vec::new();
+    let mut below = leaves;
+    loop {
+        let level: Vec<RNode> = below
+            .chunks(FAN)
+            .enumerate()
+            .map(|(c, run)| RNode {
+                bounds: union(run),
+                first: id(c.saturating_mul(FAN)),
+                count: id(run.len()),
+                top: run.iter().map(|e| e.2).max().unwrap_or(0),
+            })
+            .collect();
+        if level.len() <= 1 {
+            levels.push(level);
+            return (items, levels);
+        }
+        let next = sorted(
+            level
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (id(i), n.bounds, n.top))
+                .collect(),
+        );
+        levels.push(
+            next.iter()
+                .filter_map(|e| usize::try_from(e.0).ok().and_then(|i| level.get(i)).copied())
+                .collect(),
+        );
+        below = next.iter().enumerate().map(|(i, e)| (id(i), e.1, e.2)).collect();
+    }
+}
+
+/// Claude r1 NIT: a pack that is a valid R-tree but not STR's (another
+/// leaf order, another grouping) would pass every referee above, which
+/// judge what a hit finds, not how many boxes it tests. Fixed tables (a
+/// grid given in a shuffled order, a column of 3,001 rows, boxes whose
+/// centres tie, one box, none) packed by [`Rtree::pack`] are, node for
+/// node, the tree [`str_reference`] packs.
+#[test]
+fn a_pack_is_the_sort_tile_recursive_tree_node_for_node() {
+    let square = |x: f32, y: f32, s: f32| [x, y, x + s, y + s];
+    // Slot `i * 7 mod 400` of a 20 by 20 grid: every slot once, shuffled.
+    let grid: Vec<(u32, [f32; 4])> = (0..400_u64)
+        .map(|i| {
+            let slot = i.wrapping_mul(7).checked_rem(400).unwrap_or(0);
+            let (col, row) = (slot.checked_rem(20).unwrap_or(0), slot.checked_div(20).unwrap_or(0));
+            (
+                id(usize::try_from(i).unwrap_or(0)),
+                square(f(col) * 50.0, f(row) * 50.0, 40.0),
+            )
+        })
+        .collect();
+    let column: Vec<(u32, [f32; 4])> = (0..3_001_u64)
+        .map(|i| {
+            (
+                id(usize::try_from(i).unwrap_or(0)),
+                [0.0, f(i) * 10.0, 100.0, f(i) * 10.0 + 10.0],
+            )
+        })
+        .collect();
+    let ties: Vec<(u32, [f32; 4])> = (0..300_u64)
+        .map(|i| {
+            let (a, b) = (i.checked_rem(3).unwrap_or(0), i.checked_rem(5).unwrap_or(0));
+            (id(usize::try_from(i).unwrap_or(0)), square(f(a), f(b), 8.0))
+        })
+        .collect();
+    for (what, entries) in [
+        ("grid", grid),
+        ("column", column),
+        ("ties", ties),
+        ("one", vec![(0, square(1.0, 2.0, 3.0))]),
+        ("none", Vec::new()),
+    ] {
+        let t = Rtree::pack(entries.iter().map(|&(i, b)| (i, b, i)).collect());
+        let (items, levels) = str_reference(&entries);
+        assert_eq!(t.items, items, "{what}: the leaf order");
+        assert_eq!(levels_of(&t, &t.nodes), Some(levels), "{what}: the levels");
+    }
 }
 
 // ── Clips: what a hit keeps against what paint keeps ─────────────────────

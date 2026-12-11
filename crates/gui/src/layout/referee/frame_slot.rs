@@ -1574,10 +1574,16 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
 
     let cold = crate::app::cold_check_asked();
     let mut inserts = Vec::new();
+    // D384 (settling D383): D341 packs the hit index of the one changed
+    // space in the frame's publication, so the plain ceiling holds the frame
+    // without the index (`frame_alloc - index_alloc`, was 97/102/104 for the
+    // whole frame before D341) and the index is asserted apart below. Cold,
+    // the whole frame. Exact, no margin: counts are deterministic. Issue
+    // 1008 lowers these when it removes allocations, never raises them.
     for (n, plain_alloc, cold_alloc, before_hit) in [
-        (64, 97, 1_060, 74),
-        (1024, 102, 9_918, 1_099),
-        (4096, 104, 37_653, 4_377),
+        (64, 105, 1_241, 74),
+        (1024, 109, 12_023, 1_099),
+        (4096, 111, 45_896, 4_377),
     ] {
         let sample = preceding_edit(n, false)?;
         report(&format!("insert {n}"), &sample, true);
@@ -1691,15 +1697,32 @@ fn frame_slot_measure() -> Result<(), ScenarioError> {
     // What publishes the frame allocates the same at 64, 1024 and 4096
     // siblings. The hit index packed with the published table (D341,
     // issue 958) is counted apart (`index_alloc`): an insert changes the
-    // one space all the siblings share, which is packed again.
+    // one space all the siblings share, which is packed again, in as many
+    // allocations however many siblings it holds (D382, D384: at most 14).
     let mut publications = inserts
         .iter()
         .map(|(sample, _, _)| (sample.placed, sample.publication_alloc));
     let first = publications.next();
     assert!(publications.all(|observed| Some(observed) == first));
+    if !cold {
+        let indexes: Vec<u64> = inserts.iter().map(|(sample, _, _)| sample.index_alloc).collect();
+        assert!(
+            indexes.windows(2).all(|w| matches!(w, [a, b] if a == b)) && indexes.iter().all(|&a| a <= 14),
+            "index allocations at 64, 1024, 4096 siblings: {indexes:?} (D384: equal, at most 14)"
+        );
+    }
     for (sample, before_alloc, before_hit) in inserts {
         assert!(sample.placed <= 2);
-        assert!(sample.alloc <= before_alloc);
+        let frame = if cold {
+            sample.alloc
+        } else {
+            sample.alloc.saturating_sub(sample.index_alloc)
+        };
+        assert!(
+            frame <= before_alloc,
+            "insert frame {frame} allocations (index {} apart when plain), ceiling {before_alloc} (D384)",
+            sample.index_alloc
+        );
         assert!(sample.hit_visits <= before_hit);
     }
     Ok(())

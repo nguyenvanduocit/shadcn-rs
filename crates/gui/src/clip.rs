@@ -736,10 +736,10 @@ struct Placement {
     /// Spaces a point is always mapped into: ones with a box without a
     /// finite rectangle, or whose bounds on the canvas are not finite.
     always: Vec<u32>,
-    /// The space tree this frame is placed in, and its levels refit to
+    /// The space tree this frame is placed in, and its nodes refit to
     /// `bounds` (a frame packed anew keeps the older frames' trees).
     shape: std::sync::Arc<SpaceTree>,
-    levels: Vec<Vec<RNode>>,
+    levels: Vec<RNode>,
 }
 
 /// Which frame placed the spaces: its number and its commit (a snapshot
@@ -845,19 +845,38 @@ struct Grouped {
 }
 
 impl Grouped {
+    /// Grouped in two passes: each box's space and how many each space
+    /// holds, then each space's boxes into a buffer of that size (no
+    /// buffer grown by push, whose reallocations grow with the boxes of a
+    /// space: issues 1001, 1003).
     fn of(hits: &[crate::compositor::Hit]) -> Self {
         let mut bounds = Vec::with_capacity(hits.len());
         let mut space_of = Vec::with_capacity(hits.len());
         let mut by_space: crate::hash::Map<u32, usize> = crate::hash::Map::default();
-        let mut spaces: Vec<(u32, Vec<u32>)> = Vec::new();
-        for (i, h) in hits.iter().enumerate() {
+        let mut sizes: Vec<(u32, usize)> = Vec::new();
+        for h in hits {
             bounds.push(box_bounds(h));
             let k = *by_space.entry(h.transform).or_insert_with(|| {
-                spaces.push((h.transform, Vec::new()));
-                spaces.len().saturating_sub(1)
+                sizes.push((h.transform, 0));
+                sizes.len().saturating_sub(1)
             });
+            if let Some(s) = sizes.get_mut(k) {
+                s.1 = s.1.saturating_add(1);
+            }
             space_of.push(u32::try_from(k).unwrap_or(u32::MAX));
-            if let (Some(m), Ok(i)) = (spaces.get_mut(k), u32::try_from(i)) {
+        }
+        let mut spaces: Vec<(u32, Vec<u32>)> = sizes
+            .iter()
+            .map(|&(transform, n)| (transform, Vec::with_capacity(n)))
+            .collect();
+        // Counted by `enumerate`, not zipped with `0_u32..`: past `u32::MAX`
+        // boxes a range would overflow (a panic where overflow is checked),
+        // where a box with no `u32` place is left out, as it was before.
+        for (i, &k) in space_of.iter().enumerate() {
+            if let (Some(m), Ok(i)) = (
+                usize::try_from(k).ok().and_then(|k| spaces.get_mut(k)),
+                u32::try_from(i),
+            ) {
                 m.1.push(i);
             }
         }
@@ -920,7 +939,7 @@ impl HitIndex {
         } = Grouped::of(hits);
         let spaces = spaces
             .into_iter()
-            .map(|(transform, m)| std::sync::Arc::new(HitSpace::build(transform, &m, &bounds)))
+            .map(|(transform, m)| std::sync::Arc::new(HitSpace::build(transform, m, &bounds)))
             .collect();
         Self {
             table: None,
@@ -1013,7 +1032,7 @@ impl HitIndex {
         let mut spaces = self.spaces.clone();
         for k in dirty {
             let slot = spaces.get_mut(usize::try_from(k).ok()?)?;
-            let packed = HitSpace::build(slot.transform, &slot.members, &bounds);
+            let packed = HitSpace::build(slot.transform, slot.members.clone(), &bounds);
             *slot = std::sync::Arc::new(packed);
         }
         let next = Self {
@@ -1053,7 +1072,7 @@ impl HitIndex {
                     shared = shared.saturating_add(1);
                     std::sync::Arc::clone(was)
                 }
-                _ => std::sync::Arc::new(HitSpace::build(transform, &members, &bounds)),
+                _ => std::sync::Arc::new(HitSpace::build(transform, members, &bounds)),
             })
             .collect();
         let next = Self {
@@ -1140,7 +1159,9 @@ impl HitIndex {
         let (mut bounds, mut always, mut levels) = frame.map(|f| (f.bounds, f.always, f.levels)).unwrap_or_default();
         bounds.clear();
         always.clear();
-        for (k, space) in (0_u32..).zip(&self.spaces) {
+        for (k, space) in self.spaces.iter().enumerate() {
+            // Spaces are named by `u32` (`space_of`), so none lies past it.
+            let k = u32::try_from(k).unwrap_or(u32::MAX);
             #[cfg(any(test, feature = "testing"))]
             PLACED.with(|n| n.set(n.get().saturating_add(1)));
             let b = space.extent.and_then(|e| {
@@ -1206,12 +1227,14 @@ impl SpaceTree {
     /// The tree of the spaces whose `bounds` are finite, its cost weighed
     /// over a window of `viewport`.
     fn pack(bounds: &[[f32; 4]], viewport: (f32, f32)) -> Self {
-        let entries: Vec<(u32, [f32; 4])> = (0_u32..)
-            .zip(bounds.iter().copied())
+        let leaves: Vec<(u32, [f32; 4], u32)> = bounds
+            .iter()
+            .enumerate()
             .filter(|(_, b)| finite(b))
+            .filter_map(|(k, &b)| u32::try_from(k).ok().map(|k| (k, b, k)))
             .collect();
-        let tree = Rtree::pack(&entries);
-        let cost = expected_cost(&tree.levels, viewport);
+        let tree = Rtree::pack(leaves);
+        let cost = expected_cost(&tree.nodes, viewport);
         Self {
             tree,
             members: bounds.iter().map(finite).collect(),
@@ -1228,11 +1251,11 @@ impl SpaceTree {
     /// tree's, both weighed over that window. The packing's nodes group
     /// spaces that lay near each other then: spaces that moved apart since
     /// grow every node that holds them, and a point visits all of them.
-    fn fits(&self, bounds: &[[f32; 4]], levels: &[Vec<RNode>], viewport: (f32, f32)) -> bool {
+    fn fits(&self, bounds: &[[f32; 4]], levels: &[RNode], viewport: (f32, f32)) -> bool {
         let packed = if self.viewport == viewport {
             self.cost
         } else {
-            expected_cost(&self.tree.levels, viewport)
+            expected_cost(&self.tree.nodes, viewport)
         };
         self.members.len() == bounds.len()
             && self.members.iter().zip(bounds).all(|(&m, b)| m == finite(b))
@@ -1253,13 +1276,15 @@ impl SpaceTree {
 /// window weigh nothing (review r10: a miss 100–229 times slower than a
 /// fresh pack went unseen). With no window known (a view made by hand), the
 /// root's bounds stand for it.
-fn expected_cost(levels: &[Vec<RNode>], viewport: (f32, f32)) -> f64 {
+fn expected_cost(nodes: &[RNode], viewport: (f32, f32)) -> f64 {
     let area = |b: &[f32; 4]| f64::from((b[2] - b[0]).max(0.0)) * f64::from((b[3] - b[1]).max(0.0));
     let window = [0.0, 0.0, viewport.0, viewport.1];
     let region = if area(&window) > 0.0 {
         window
     } else {
-        match levels.last().and_then(|l| l.first()) {
+        // The root is the last node (its level comes last and holds it
+        // alone); a tree of no entries has no node.
+        match nodes.last() {
             Some(root) => root.bounds,
             None => return 0.0,
         }
@@ -1276,9 +1301,8 @@ fn expected_cost(levels: &[Vec<RNode>], viewport: (f32, f32)) -> f64 {
             b[3].min(region[3]),
         ]
     };
-    levels
+    nodes
         .iter()
-        .flatten()
         .map(|n| f64::from(n.count) * (area(&within(&n.bounds)) / whole).min(1.0))
         .sum::<f64>()
         + 1.0
@@ -1298,13 +1322,26 @@ impl Placement {
 /// the same way, up to one root. Each node keeps its greatest entry, so a
 /// query for entries above one already found passes over a node whose
 /// entries all lie below it.
+///
+/// Packed in a count of allocations that does not grow with its entries
+/// (issues 1001, 1003, D382): every level's nodes in one buffer sized
+/// before it is filled, each level sorted in the one scratch buffer the
+/// entries came in, by a sort that takes no scratch of its own. An edit of
+/// one space of `n` boxes packs it again in `O(n log n)` work (ADR-0046
+/// D268, D359: no insert into a packed tree), never in allocations that
+/// grow with `n`, as GPUI's `BoundsTree` keeps its nodes and stacks for the
+/// next frame (docs/research-2026-12-11-append-alloc.md).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Rtree {
     /// The entries, in leaf order.
     items: Vec<u32>,
-    /// The levels, leaves first: a node of level 0 spans `items`, one of
-    /// level `l` spans level `l - 1`. The last holds the root alone.
-    levels: Vec<Vec<RNode>>,
+    /// The nodes, level by level, leaves first: a node of level 0 spans
+    /// `items`, one of level `l` spans level `l - 1` (its `first` counted
+    /// from that level's start). The last level holds the root alone, or
+    /// nothing in a tree of no entries.
+    nodes: Vec<RNode>,
+    /// Where each level ends in `nodes`, leaves first.
+    ends: Vec<u32>,
 }
 
 /// A node of an [`Rtree`].
@@ -1320,62 +1357,111 @@ struct RNode {
 }
 
 impl Rtree {
-    /// The tree of `entries` (each an entry and its finite bounds).
-    fn pack(entries: &[(u32, [f32; 4])]) -> Self {
-        let mut leaves: Vec<(u32, [f32; 4], u32)> = entries.iter().map(|&(i, b)| (i, b, i)).collect();
+    /// The tree of `leaves` (each an entry, its finite bounds, and the
+    /// entry again: what a node keeps as its greatest), packed in their
+    /// buffer: it is each level's scratch in turn.
+    fn pack(mut leaves: Vec<(u32, [f32; 4], u32)>) -> Self {
         str_sort(&mut leaves);
-        let items = leaves.iter().map(|e| e.0).collect();
-        let mut levels = Vec::new();
-        let mut below = leaves;
+        let items: Vec<u32> = leaves.iter().map(|e| e.0).collect();
+        // Each level's size, so one buffer holds them all.
+        let (mut total, mut depth, mut size) = (0_usize, 0_usize, leaves.len().div_ceil(FANOUT));
         loop {
-            let level: Vec<RNode> = (0_u32..)
-                .zip(below.chunks(FANOUT))
-                .map(|(c, chunk)| {
-                    let first = c.saturating_mul(u32::try_from(FANOUT).unwrap_or(u32::MAX));
-                    RNode {
-                        bounds: union(chunk.iter().map(|e| e.1)),
-                        first,
-                        count: u32::try_from(chunk.len()).unwrap_or(0),
-                        top: chunk.iter().map(|e| e.2).max().unwrap_or(0),
-                    }
-                })
-                .collect();
-            if level.len() <= 1 {
-                levels.push(level);
+            total = total.saturating_add(size);
+            depth = depth.saturating_add(1);
+            if size <= 1 {
                 break;
             }
-            // The next level packs these nodes: sorted by STR, and laid
-            // out in that order so each parent spans a run of them.
-            let mut next: Vec<(u32, [f32; 4], u32)> =
-                (0_u32..).zip(&level).map(|(i, n)| (i, n.bounds, n.top)).collect();
-            str_sort(&mut next);
-            let ordered = next
-                .iter()
-                .filter_map(|e| usize::try_from(e.0).ok().and_then(|i| level.get(i)).copied())
-                .collect();
-            levels.push(ordered);
-            below = (0_u32..).zip(next).map(|(i, e)| (i, e.1, e.2)).collect();
+            size = size.div_ceil(FANOUT);
         }
-        Self { items, levels }
+        let mut nodes = Vec::with_capacity(total);
+        let mut ends = Vec::with_capacity(depth);
+        let fanout = u32::try_from(FANOUT).unwrap_or(u32::MAX);
+        let end = |nodes: &Vec<RNode>| u32::try_from(nodes.len()).unwrap_or(u32::MAX);
+        let mut below = leaves;
+        loop {
+            let under = below.len();
+            let size = under.div_ceil(FANOUT);
+            if size <= 1 {
+                if !below.is_empty() {
+                    nodes.push(RNode {
+                        bounds: union(below.iter().map(|e| e.1)),
+                        first: 0,
+                        count: u32::try_from(under).unwrap_or(u32::MAX),
+                        top: below.iter().map(|e| e.2).max().unwrap_or(0),
+                    });
+                }
+                ends.push(end(&nodes));
+                break;
+            }
+            // Each run of `FANOUT` below is a node of this level, written
+            // over the runs (node `c` lands at `c`, in a run already read).
+            // (Counted by `usize`, never by a `u32` range, which would
+            // overflow past `u32::MAX` where overflow is checked.)
+            for at in 0..size {
+                let c = u32::try_from(at).unwrap_or(u32::MAX);
+                let start = at.saturating_mul(FANOUT);
+                let run = below.get(start..start.saturating_add(FANOUT).min(under)).unwrap_or(&[]);
+                let node = (
+                    c,
+                    union(run.iter().map(|e| e.1)),
+                    run.iter().map(|e| e.2).max().unwrap_or(0),
+                );
+                if let Some(slot) = below.get_mut(at) {
+                    *slot = node;
+                }
+            }
+            below.truncate(size);
+            // The level is laid out in the STR order of its nodes, so each
+            // parent spans a run of them; a node's span is its run below.
+            str_sort(&mut below);
+            let under = u32::try_from(under).unwrap_or(u32::MAX);
+            nodes.extend(below.iter().map(|e| {
+                let first = e.0.saturating_mul(fanout);
+                RNode {
+                    bounds: e.1,
+                    first,
+                    count: under.saturating_sub(first).min(fanout),
+                    top: e.2,
+                }
+            }));
+            ends.push(end(&nodes));
+            for (i, e) in below.iter_mut().enumerate() {
+                e.0 = u32::try_from(i).unwrap_or(u32::MAX);
+            }
+        }
+        Self { items, nodes, ends }
     }
 
-    /// Its levels with each node's bounds the union of `bounds` of its
-    /// entries as they are now, into `out` (its shape kept, in buffers
+    /// Level `l` of `nodes`, the tree's own or a refit of them.
+    fn level<'n>(&self, nodes: &'n [RNode], l: usize) -> &'n [RNode] {
+        let at = |l: Option<usize>| {
+            l.and_then(|l| self.ends.get(l))
+                .and_then(|&e| usize::try_from(e).ok())
+                .unwrap_or(0)
+        };
+        nodes.get(at(l.checked_sub(1))..at(Some(l))).unwrap_or(&[])
+    }
+
+    /// The root of `nodes`, the tree's own or a refit of them; none in a
+    /// tree of no entries.
+    fn root<'n>(&self, nodes: &'n [RNode]) -> Option<&'n RNode> {
+        self.level(nodes, self.ends.len().saturating_sub(1)).first()
+    }
+
+    /// Its nodes with each one's bounds the union of `bounds` of its
+    /// entries as they are now, into `out` (its shape kept, in the buffer
     /// `out` has).
-    fn refit(&self, out: &mut Vec<Vec<RNode>>, bounds: impl Fn(u32) -> Option<[f32; 4]>) {
-        out.resize_with(self.levels.len(), Vec::new);
-        for (l, level) in self.levels.iter().enumerate() {
-            let (done, rest) = out.split_at_mut(l);
-            let Some(fit) = rest.first_mut() else { continue };
-            fit.clear();
-            for n in level {
+    fn refit(&self, out: &mut Vec<RNode>, bounds: impl Fn(u32) -> Option<[f32; 4]>) {
+        out.clear();
+        for l in 0..self.ends.len() {
+            for n in self.level(&self.nodes, l) {
                 let span = usize::try_from(n.first).unwrap_or(0)
                     ..usize::try_from(n.first.saturating_add(n.count)).unwrap_or(0);
-                let b = match done.last() {
+                let b = match l.checked_sub(1) {
                     None => union(self.items.get(span).unwrap_or(&[]).iter().filter_map(|&i| bounds(i))),
-                    Some(below) => union(below.get(span).unwrap_or(&[]).iter().map(|c| c.bounds)),
+                    Some(below) => union(self.level(out, below).get(span).unwrap_or(&[]).iter().map(|c| c.bounds)),
                 };
-                fit.push(RNode { bounds: b, ..*n });
+                out.push(RNode { bounds: b, ..*n });
             }
         }
     }
@@ -1384,33 +1470,33 @@ impl Rtree {
     /// `q.at` and that lie above `floor`, into `out`, by the tree's own
     /// bounds.
     fn query(&self, q: Probe, floor: Option<u32>, bounds: impl Fn(u32) -> Option<[f32; 4]>, out: &mut Vec<u32>) {
-        self.query_levels(&self.levels, q, floor, bounds, out);
+        self.query_levels(&self.nodes, q, floor, bounds, out);
     }
 
-    /// [`Self::query`] through `levels`: the tree's, or a refit of them.
+    /// [`Self::query`] through `nodes`: the tree's, or a refit of them.
     fn query_levels(
         &self,
-        levels: &[Vec<RNode>],
+        nodes: &[RNode],
         q: Probe,
         floor: Option<u32>,
         bounds: impl Fn(u32) -> Option<[f32; 4]>,
         out: &mut Vec<u32>,
     ) {
-        let Some(root) = levels.last().and_then(|l| l.first()) else {
+        let Some(root) = self.root(nodes) else {
             return;
         };
         candidate();
         if floor.is_some_and(|f| root.top <= f) || !within(root.bounds, q) {
             return;
         }
-        self.visit(levels, levels.len().saturating_sub(1), root, q, floor, &bounds, out);
+        self.visit(nodes, self.ends.len().saturating_sub(1), root, q, floor, &bounds, out);
     }
 
     /// The entries under `node` of level `l` that hold `q` above `floor`.
     #[expect(clippy::too_many_arguments, reason = "one step of a descent, its state passed down")]
     fn visit(
         &self,
-        levels: &[Vec<RNode>],
+        nodes: &[RNode],
         l: usize,
         node: &RNode,
         q: Probe,
@@ -1429,13 +1515,11 @@ impl Rtree {
             }
             return;
         }
-        let Some(below) = levels.get(l.saturating_sub(1)) else {
-            return;
-        };
+        let below = self.level(nodes, l.saturating_sub(1));
         for child in below.get(span).unwrap_or(&[]) {
             candidate();
             if floor.is_none_or(|f| child.top > f) && within(child.bounds, q) {
-                self.visit(levels, l.saturating_sub(1), child, q, floor, bounds, out);
+                self.visit(nodes, l.saturating_sub(1), child, q, floor, bounds, out);
             }
         }
     }
@@ -1444,6 +1528,9 @@ impl Rtree {
 /// Sort `entries` into Sort-Tile-Recursive order: `ceil(sqrt(P))` slices
 /// (`P` the leaves of [`FANOUT`]) by the x of their centres, each by y.
 /// Ties keep the entries' order, so rows of one width pack by their rows.
+/// The entries' first fields are distinct (an entry, or a node's place in
+/// its level), so the order is total and a sort that is not stable, which
+/// takes no scratch buffer, gives the stable sort's order.
 fn str_sort(entries: &mut [(u32, [f32; 4], u32)]) {
     let leaves = entries.len().div_ceil(FANOUT);
     let mut slices = 1_usize;
@@ -1452,9 +1539,9 @@ fn str_sort(entries: &mut [(u32, [f32; 4], u32)]) {
     }
     let x = |b: &[f32; 4]| (b[0] + b[2]) * 0.5;
     let y = |b: &[f32; 4]| (b[1] + b[3]) * 0.5;
-    entries.sort_by(|a, b| x(&a.1).total_cmp(&x(&b.1)).then(a.0.cmp(&b.0)));
+    entries.sort_unstable_by(|a, b| x(&a.1).total_cmp(&x(&b.1)).then(a.0.cmp(&b.0)));
     for slice in entries.chunks_mut(slices.saturating_mul(FANOUT).max(1)) {
-        slice.sort_by(|a, b| y(&a.1).total_cmp(&y(&b.1)).then(a.0.cmp(&b.0)));
+        slice.sort_unstable_by(|a, b| y(&a.1).total_cmp(&y(&b.1)).then(a.0.cmp(&b.0)));
     }
 }
 
@@ -1487,26 +1574,36 @@ fn within(b: [f32; 4], q: Probe) -> bool {
 impl HitSpace {
     /// The space of transform `transform`, holding boxes `members` (in
     /// table order) whose rectangles are `bounds`.
-    fn build(transform: u32, members: &[u32], bounds: &[[f32; 4]]) -> Self {
+    /// Each buffer is sized before it is filled: the space's allocations
+    /// do not grow with its boxes (issues 1001, 1003).
+    fn build(transform: u32, members: Vec<u32>, bounds: &[[f32; 4]]) -> Self {
         #[cfg(any(test, feature = "testing"))]
         SPACES.with(|n| n.set(n.get().saturating_add(1)));
-        let at = |i: u32| usize::try_from(i).ok().and_then(|i| bounds.get(i)).copied();
-        let mut entries = Vec::with_capacity(members.len());
-        let mut loose = Vec::new();
-        for &i in members {
-            match at(i).filter(|b| b.iter().all(|v| v.is_finite())) {
-                Some(b) => entries.push((i, b)),
+        let boxed = |i: u32| {
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| bounds.get(i))
+                .copied()
+                .filter(|b| b.iter().all(|v| v.is_finite()))
+        };
+        let held = members.iter().filter(|&&i| boxed(i).is_some()).count();
+        let mut leaves = Vec::with_capacity(held);
+        let mut loose = Vec::with_capacity(members.len().saturating_sub(held));
+        for &i in &members {
+            match boxed(i) {
+                Some(b) => leaves.push((i, b, i)),
                 None => loose.push(i),
             }
         }
-        let extent = (!entries.is_empty()).then(|| union(entries.iter().map(|e| e.1)));
+        let extent = (!leaves.is_empty()).then(|| union(leaves.iter().map(|e| e.1)));
+        let top = members.iter().copied().max().unwrap_or(0);
         Self {
             transform,
-            members: members.to_vec(),
-            boxes: Rtree::pack(&entries),
+            members,
+            boxes: Rtree::pack(leaves),
             loose,
             extent,
-            top: members.iter().copied().max().unwrap_or(0),
+            top,
         }
     }
 }
@@ -3792,5 +3889,79 @@ mod tests {
             assert!(row_at(&p, (50.0, 55.0)), "turn {turn}: a row");
         }
         assert_eq!(super::index_builds().saturating_sub(before), 0, "its own index read");
+    }
+
+    /// A table of `n` rows 10 px tall in one space, the box of [`one_box`].
+    fn row_table(n: u32) -> Vec<crate::compositor::Hit> {
+        let p = one_box();
+        let h = *p.hits.last().expect("the box");
+        (0..n)
+            .map(|i| crate::compositor::Hit {
+                rect: crate::geometry::Bounds {
+                    x: 0.0,
+                    y: crate::convert::u32_to_f32(i) * 10.0,
+                    width: 100.0,
+                    height: 10.0,
+                },
+                ..h
+            })
+            .collect()
+    }
+
+    /// Issues 1001, 1003 (D382, class 13): a row appended to, inserted into
+    /// or removed from one space of `n` boxes packs that space again
+    /// (ADR-0046 D268, D359: `O(n log n)` work, no insert into the tree), in a
+    /// count of allocations that does not grow with `n`: no buffer grown by
+    /// push, no sort's scratch, no buffer per level of the tree. Row counts
+    /// off the powers of two and across a level of the tree (101 boxes are
+    /// two levels, 701 and 3001 three, 4097 four).
+    #[test]
+    fn an_edit_of_one_big_space_packs_it_in_allocations_independent_of_its_boxes() {
+        let sizes = [100_u32, 700, 3000, 4096];
+        let mut counts = Vec::new();
+        for n in sizes {
+            let rows = row_table(n);
+            let index = super::HitIndex::made(&std::sync::Arc::from(rows.clone()));
+            let edits: [(&str, Vec<crate::compositor::Hit>); 3] = [
+                ("append", {
+                    let mut r = rows.clone();
+                    let last = *r.last().expect("a row");
+                    r.push(crate::compositor::Hit {
+                        rect: last.rect.translated(0.0, 10.0),
+                        ..last
+                    });
+                    r
+                }),
+                ("insert", {
+                    let mut r = rows.clone();
+                    let mid = r.len() / 2;
+                    let at = *r.get(mid).expect("a row");
+                    r.insert(mid, at);
+                    r
+                }),
+                ("remove", {
+                    let mut r = rows;
+                    r.remove(r.len() / 3);
+                    r
+                }),
+            ];
+            let mut row = Vec::new();
+            for (what, edited) in edits {
+                let table: std::sync::Arc<[crate::compositor::Hit]> = edited.into();
+                let (next, alloc) = crate::heap::allocations(|| index.rebuilt(&table, None));
+                assert!(
+                    next == super::HitIndex::build(&table),
+                    "{what} at {n}: unlike one made fresh"
+                );
+                row.push((what, alloc));
+            }
+            counts.push((n, row));
+        }
+        println!("index allocations of an edit by boxes in the space: {counts:?}");
+        let first = counts.first().map(|(_, r)| r.clone());
+        assert!(
+            counts.iter().all(|(_, r)| Some(r) == first.as_ref()),
+            "allocations by boxes in the space: {counts:?}"
+        );
     }
 }
