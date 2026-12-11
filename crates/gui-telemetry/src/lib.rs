@@ -523,9 +523,62 @@ fn field_directory(environment: Option<std::ffi::OsString>, own: &std::path::Pat
 }
 
 fn epoch_millis() -> u64 {
+    #[cfg(test)]
+    if let Some(machine) = pinned::get() {
+        return machine.date_ms;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The process's use a window log reports: resident bytes and CPU microseconds, when the platform says.
+fn usage() -> (Option<u64>, Option<u64>) {
+    #[cfg(test)]
+    if let Some(machine) = pinned::get() {
+        return (Some(machine.resident_bytes), Some(machine.cpu_us));
+    }
+    let usage = gui::process::usage();
+    (
+        usage.resident,
+        usage.cpu.map(|d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX)),
+    )
+}
+
+/// The machine's facts a log reports (its wall date, the process's use), pinned on this thread by a measure so a
+/// scripted workload's logs are the workload's alone (issue 925).
+#[cfg(test)]
+mod pinned {
+    use std::cell::Cell;
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Machine {
+        pub(crate) date_ms: u64,
+        pub(crate) resident_bytes: u64,
+        pub(crate) cpu_us: u64,
+    }
+
+    thread_local! {
+        static PINNED: Cell<Option<Machine>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn get() -> Option<Machine> {
+        PINNED.get()
+    }
+
+    /// Pin `machine` on this thread until the guard drops.
+    pub(crate) fn pin(machine: Machine) -> Pin {
+        PINNED.set(Some(machine));
+        Pin
+    }
+
+    pub(crate) struct Pin;
+
+    impl Drop for Pin {
+        fn drop(&mut self) {
+            PINNED.set(None);
+        }
+    }
 }
 
 /// A random 128-bit id from the standard library's per-process hash keys: nothing derived from the user or machine.

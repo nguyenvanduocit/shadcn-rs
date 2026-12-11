@@ -11066,6 +11066,7 @@ pub fn gui::chunk::plot::Hover::eq(&self, &gui::chunk::plot::Hover) -> bool
 pub fn gui::chunk::plot::Hover::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::chunk::plot::Mark::clone(&self) -> gui::chunk::plot::Mark
 pub fn gui::chunk::plot::Mark::color<M>(self, impl gui::value::IntoValue<gui::color::Color, M>) -> Self
+pub fn gui::chunk::plot::Mark::corners<M>(self, impl gui::value::IntoValue<gui::style::Corners, M>) -> Self
 pub fn gui::chunk::plot::Mark::dash(self, &[f32], f32) -> Self
 pub fn gui::chunk::plot::Mark::eq(&self, &gui::chunk::plot::Mark) -> bool
 pub fn gui::chunk::plot::Mark::fill(self, gui::color::Color, gui::color::Color) -> Self
@@ -11074,7 +11075,7 @@ pub fn gui::chunk::plot::Mark::join(self, gui::chunk::LineJoin) -> Self
 pub fn gui::chunk::plot::Mark::natural(self) -> Self
 pub fn gui::chunk::plot::Mark::offset<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::chunk::plot::Mark::on(self, gui::chunk::plot::Series) -> Self
-pub fn gui::chunk::plot::Mark::radius(self, f32) -> Self
+pub fn gui::chunk::plot::Mark::radius<M>(self, impl gui::value::IntoValue<f32, M>) -> Self
 pub fn gui::chunk::plot::Mark::scale(self, gui::color::Color, gui::color::Color, f32, f32) -> Self
 pub fn gui::chunk::plot::Mark::stroke<M>(self, impl gui::value::IntoValue<gui::color::Color, M>, f32) -> Self
 pub fn gui::chunk::plot::Mark::up_down(self, gui::color::Color, gui::color::Color) -> Self
@@ -15353,6 +15354,7 @@ pub fn gui::profile::page(&'static str)
 pub fn gui::profile::page_clear()
 pub fn gui::profile::page_site() -> gui::profile::PageSite
 pub fn gui::profile::pool() -> (gui::profile::Sink, gui::profile::Feed)
+pub fn gui::profile::ui_work_ns(&[u8]) -> core::option::Option<u64>
 pub fn gui::provide<T: 'static>(T)
 pub fn gui::random::below(u64) -> u64
 pub fn gui::random::next_u64() -> u64

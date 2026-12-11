@@ -182,6 +182,15 @@ pub(crate) struct Out {
     /// The frame time of the last wake; `None` before the first.
     woke_at: Option<u64>,
     sent: Sent,
+    /// The last window number this session gave (issue 927): a record's
+    /// `window` is `u16`, while an engine window id is any `u64` (a thread
+    /// leases them in blocks of 2^16), so each window the session sees gets
+    /// the next number from 1, kept with the window's own profile state
+    /// while it lives (`wire::Field::window_number`). 0 is no window (a
+    /// thread's own turn). A number is never given twice in a session: past
+    /// `u16::MAX - 1` windows every later one is `u16::MAX`, flagged
+    /// saturated.
+    last_window: u16,
 }
 
 impl Drop for Out {
@@ -200,6 +209,13 @@ const _: () = assert!(
     FRAME_RECORD_BYTES + BLOCK_HEADER_BYTES + super::record::BLOCK_ENTRIES * BLOCK_ENTRY_BYTES <= HANDLED_START
 );
 impl Out {
+    /// The next window number of the session ([`Out::last_window`]): a
+    /// counter, nothing kept here.
+    pub(crate) fn next_window(&mut self) -> u16 {
+        self.last_window = self.last_window.saturating_add(1);
+        self.last_window
+    }
+
     /// Write a frame's record and attribution into a free block and hand
     /// it on; counted as dropped when no block is free. `at` is the frame's
     /// time, for the wake rule. Whether the consumer is still there.
@@ -417,6 +433,7 @@ pub fn pool() -> (Sink, Feed) {
         shared: Arc::clone(&shared),
         woke_at: None,
         sent: Sent::default(),
+        last_window: 0,
     };
     (
         Sink(Arc::new(Mutex::new(Some(out)))),

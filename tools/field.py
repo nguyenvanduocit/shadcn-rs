@@ -26,6 +26,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import types
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -528,6 +529,9 @@ def conformance():
          {"RESIDENT": fp.ENTRY_RESIDENT, "ENTERING": fp.ENTRY_ENTERING, "SATURATED": fp.ENTRY_SATURATED,
           "FOLDED": fp.ENTRY_FOLDED})
     same("UI times", [snake(n) for n in array(record, "UI_TIMES") or []], list(fp.UI_FIELDS))
+    work = re.search(r"fn is_work\(self\) -> bool \{.*?matches!\(\s*self,(.*?)\)", record, re.S)
+    same("UI work (the outer phases ui sums, D389)",
+         [snake(n) for n in re.findall(r"Self::(\w+)", work.group(1))] if work else None, list(fp.UI_WORK))
     same("counts", [snake(n) for n in array(record, "COUNTS") or []], list(fp.COUNT_FIELDS))
     same("jank codes", [snake(n).replace("_", "-") for n in array(record, "JANKS") or []], list(fp.JANK))
     same("detector bits", [snake(n).replace("_", "-") for n in array(detect, "DETECTORS") or []], list(fp.DETECTORS))
@@ -1077,6 +1081,53 @@ def _dated_only_incident():
     return s
 
 
+def phase_lower_bounds(records):
+    """Where a record's outer phase holds less than the self time of the ops it ran, or a nested metric less than
+    its ops' (review F3). From the decoded records alone: an op's self time is part of the one outer phase that ran
+    it (a binding or shape in its phase's, a timer run or mail answer in timers and mail, an effect in build, input
+    or timers and mail, which its entry does not tell apart)."""
+    outer = {"Input": "input", "Build": "build", "Layout": "layout", "Paint": "paint", "Commit": "commit"}
+    out = []
+    for r in records:
+        need, nested = defaultdict(int), defaultdict(int)
+        for e in r["entries"]:
+            phase, op = fp.PHASES[e["phase"]], fp.OPS[e["op"]]
+            if op in ("TimerRun", "MailAnswer"):
+                need["timers_mail"] += e["self_ns"]
+            elif phase == "Effects":
+                need["build+input+timers_mail"] += e["self_ns"]
+            elif phase in outer:
+                need[outer[phase]] += e["self_ns"]
+            metric = {"Effect": "effects", "Binding": "bindings", "Shape": "shape"}.get(op)
+            if metric:
+                nested[metric] += e["self_ns"]
+        for field, n in [*need.items(), *nested.items()]:
+            have = sum(r["ui"][f] for f in field.split("+"))
+            if have < n:
+                out.append((r["frame"], field, have, n))
+    return out
+
+
+def trace_outside_frames(events, slack_us=1e-6):
+    """The UI boxes of a Chrome trace that fall outside their frame's slice, and the renders that do not start
+    at its end (review F2). Read from the trace alone: a frame slice opens each frame's run of UI-track boxes."""
+    out, frame = [], None
+    for e in events:
+        if e.get("ph") != "X":
+            continue
+        if e.get("tid") == 1 and e["name"].startswith("frame "):
+            frame = e
+            continue
+        if frame is None:
+            continue
+        start, end = frame["ts"], frame["ts"] + frame["dur"]
+        if e.get("tid") == 1 and (e["ts"] < start - slack_us or e["ts"] + e["dur"] > end + slack_us):
+            out.append((frame["name"], e["name"], e["ts"], e["ts"] + e["dur"], end))
+        if e.get("tid") == 2 and e["name"] == "render" and abs(e["ts"] - end) > slack_us:
+            out.append((frame["name"], "render", e["ts"], end))
+    return out
+
+
 def frames_resend_referee():
     store = fp.Store()
     for blob, names in (("batch A", None), ("batch B", None), ("empty", {"names": [[1, "first"]]}),
@@ -1106,6 +1157,9 @@ def selftest_obs():
     check("two sessions, intake and API shapes", len(store.sessions) == 2)
     check("no decode problems", not a.problems and not b.problems, a.problems + b.problems)
     check("frames joined across logs", len(a.records) > 100 and len(b.records) > 50, (len(a.records), len(b.records)))
+    short = [(s.id[:8], *v) for s in (a, b) for v in phase_lower_bounds(s.records.values())]
+    check("each frame's outer phases and nested metrics hold at least their ops' self time (F3)", not short,
+          short[:3])
     check("session meta from the session log", a.anchor_ms and b.os == "windows" and a.interval_ns == 16_666_667)
     rules = fixture_maker().RULES_VERSION
     check("window logs and perf incidents name one rules version (R4), in both shapes",
@@ -1224,6 +1278,16 @@ def selftest_obs():
           any(e["name"].startswith("input scroll") for e in trace) and
           any(e["name"].startswith("incident perf") for e in trace) and
           any(e.get("args", {}).get("synthetic") for e in trace))
+    check("trace: every UI box ends inside its frame slice, and render starts at its end",
+          not trace_outside_frames(trace), trace_outside_frames(trace)[:3])
+    # Review F2: a binding nested in build lies inside build, not after it (build 10 us, bindings 4, commit 1).
+    nested = dict(frame=1, commit=1, page=1, cause_bits=0, detectors=0, jank=0, missed_vblanks=0, t0_ns=0,
+                  render_ns=1000, gpu_ns=0, shown_ns=0, entries=[], ui=dict.fromkeys(fp.UI_FIELDS, 0))
+    nested["ui"].update(build=10_000, bindings=4_000, effects=2_000, shape=1_000, layout=3_000, commit=1_000)
+    plain = types.SimpleNamespace(id="selftest", service="app", version="1", names=types.SimpleNamespace(page=str))
+    nested_trace = fp.to_trace(plain, [nested])["traceEvents"]
+    check("trace: nested effects, bindings and shape take no time of their own on the UI track",
+          not trace_outside_frames(nested_trace), trace_outside_frames(nested_trace))
     text, written = run(["flame", a.id[:8], *data, "--page", "AppDataPage", "--interaction", "click",
                          "--format", "pprof", "--out", str(out / "a-click")])
     clicked = fp.from_pprof(written[0][0].read_bytes())

@@ -30,6 +30,7 @@ use crate::mailbox;
 use crate::motion::Motion;
 use crate::overlay::{Overlay, record_hud, record_overlay};
 use crate::paint::Painter;
+use crate::profile::wire::Stamp;
 use crate::reactive::{self, RenderNode};
 use crate::scene::{Held, Scene};
 use crate::scroll::ScrollHandle;
@@ -1192,7 +1193,8 @@ impl Pipeline {
     /// Build and lay out once (pass `pass` of the frame), adding the time
     /// it took to `timings`; whether what moves needs another pass.
     fn pass(&mut self, timings: &mut Timings, pass: usize) -> bool {
-        let t0 = Instant::now();
+        // Phases are timed on the span clock: one clock for a record's every time (issue 925).
+        let t0 = Stamp::now();
         // Control nodes' leaving rows (ADR-0026, "Leaving"): whether exits
         // play this frame, and the nodes whose exits ended by now commit
         // in this resolve, so the frame an exit ends in shows it gone.
@@ -1213,7 +1215,7 @@ impl Pipeline {
             });
         }
         leaving.freeze();
-        let t1 = Instant::now();
+        let t1 = Stamp::now();
         self.motion.begin();
         if self.trackers.whole.replace(false) {
             self.tree.invalidate_all();
@@ -1274,7 +1276,7 @@ impl Pipeline {
         self.last_layout_root = Some(self.tree.laid_out_root(&root).clone());
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("hooks");
-        timings.build = timings.build.saturating_add(t1.duration_since(t0));
+        timings.build = timings.build.saturating_add(t1.since(t0));
         timings.layout = timings.layout.saturating_add(t1.elapsed());
         again
     }
@@ -1366,7 +1368,7 @@ impl Pipeline {
         // state taken in, the bindings run, the tree laid out.
         let built = heap::thread();
 
-        let t2 = Instant::now();
+        let t2 = Stamp::now();
         // Commit what changed since the last commit, with the glyph tables
         // it needs (all of them to a renderer that has none yet), into the
         // commit the renderer last gave back.
@@ -1409,7 +1411,7 @@ impl Pipeline {
         // them alike; those only the check uses are its own and go with it
         // ([`TextSystem::exit_cold`]). Its time is not the paint's.
         let checked = if self.cold_check {
-            let at = Instant::now();
+            let at = Stamp::now();
             crate::layout::check_without_walk_count(|| self.check_cold(size, scale));
             at.elapsed()
         } else {
@@ -1503,13 +1505,13 @@ impl Pipeline {
         });
         commit.glyphs = self.text.glyph_update(full);
         let overlay = self.overlays(size, scale);
-        let tc = profiling.then(Instant::now);
+        let tc = profiling.then(Stamp::now);
         let ((), committed) = heap::measure(|| target.commit(commit, overlay));
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("report");
-        let t3 = Instant::now();
+        let t3 = Stamp::now();
         let vsync = target.waited();
-        let commit_took = tc.map_or(Duration::ZERO, |tc| t3.duration_since(tc).saturating_sub(vsync));
+        let commit_took = tc.map_or(Duration::ZERO, |tc| t3.since(tc).saturating_sub(vsync));
         self.text.end_frame();
         let drawn = target.drawn();
         self.held = target.held();
@@ -1521,7 +1523,7 @@ impl Pipeline {
         report.bindings = crate::component::take_bindings();
         report.shaped = shaped;
         report.timings = Timings {
-            paint: t3.duration_since(t2).saturating_sub(vsync).saturating_sub(checked),
+            paint: t3.since(t2).saturating_sub(vsync).saturating_sub(checked),
             ..timings
         };
         #[cfg(feature = "testing")]
@@ -1575,7 +1577,7 @@ impl Pipeline {
         use crate::profile::record::Count;
         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
         let mut end = crate::profile::wire::FrameEnd {
-            window: u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX),
+            salt: crate::focus::window_id().get(),
             frame: self.frames,
             commit: self.commits,
             grant_ns,

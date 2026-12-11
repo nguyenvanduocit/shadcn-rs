@@ -69,6 +69,9 @@ pub(crate) struct Profiler {
     /// The clock spans read, in native ticks (a test sets its own,
     /// [`Self::set_clock`]).
     now: Cell<fn() -> u64>,
+    /// `now` is a test's scripted clock, not the real one: a layout pass
+    /// then runs on this thread alone, so its clock reads keep one order.
+    scripted: Cell<bool>,
     /// Charges that found the tally borrowed (kept outside the borrow).
     busy: Cell<u32>,
     /// This frame's tally touches (a key found or made, an entry charged)
@@ -180,6 +183,7 @@ impl Profiler {
                 serial: 0,
             }),
             now: Cell::new(now),
+            scripted: Cell::new(false),
             busy: Cell::new(0),
             touches: Cell::new(0),
             timed: Cell::new(0),
@@ -194,11 +198,24 @@ impl Profiler {
         self.now.get()()
     }
 
+    /// The clock [`Self::now`] reads: what a layout pass carries to its
+    /// pool threads, so every time of a record is on one clock.
+    pub(crate) fn clock(&self) -> fn() -> u64 {
+        self.now.get()
+    }
+
+    /// Whether [`Self::now`] is a test's scripted clock.
+    pub(crate) fn scripted(&self) -> bool {
+        self.scripted.get()
+    }
+
     /// Read `now` from here on (a test's own clock, set on a thread's
-    /// profile: spans it times last as long as the test says).
-    #[cfg(test)]
-    pub(crate) fn set_clock(&self, now: fn() -> u64) {
-        self.now.set(now);
+    /// profile: spans it times last as long as the test says); `None`, the
+    /// real clock again.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn set_clock(&self, now: Option<fn() -> u64>) {
+        self.now.set(now.unwrap_or(crate::clock::ticks));
+        self.scripted.set(now.is_some());
     }
 
     /// The next tally epoch ([`Self::epochs`]).

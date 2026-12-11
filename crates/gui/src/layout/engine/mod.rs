@@ -164,9 +164,9 @@ pub fn plan_parallel<T: Send>(chunks: &mut [T], plan: fn(&mut T)) {
     use rayon::prelude::*;
     let pool = pool();
     #[cfg(debug_assertions)]
-    let here = pool.current_thread_index().is_some() || crate::engine::is_cold();
+    let here = pool.current_thread_index().is_some() || crate::engine::is_cold() || attr::scripted();
     #[cfg(not(debug_assertions))]
-    let here = pool.current_thread_index().is_some();
+    let here = pool.current_thread_index().is_some() || attr::scripted();
     if here {
         chunks.iter_mut().for_each(plan);
         return;
@@ -191,11 +191,13 @@ pub fn parallel<S: NodeStyle + Send, L: Measure>(
     use rayon::prelude::*;
     let pool = pool();
     // A cold frame lays out on its own thread only: the pool threads'
-    // text systems are live caches no cold frame enters.
+    // text systems are live caches no cold frame enters. So does a pass on
+    // a test's scripted span clock, so its records are its workload's alone
+    // ([`attr::scripted`], issue 925).
     #[cfg(debug_assertions)]
-    let here = pool.current_thread_index().is_some() || crate::engine::is_cold();
+    let here = pool.current_thread_index().is_some() || crate::engine::is_cold() || attr::scripted();
     #[cfg(not(debug_assertions))]
-    let here = pool.current_thread_index().is_some();
+    let here = pool.current_thread_index().is_some() || attr::scripted();
     if here {
         let mut stats = Stats::default();
         for job in groups.iter_mut().flatten() {

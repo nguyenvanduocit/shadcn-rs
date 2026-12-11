@@ -294,6 +294,9 @@ struct Parked {
     row_flags: u16,
     cause: Cause,
     last_body: Cause,
+    /// Its number in the attached session; 0 before its first record
+    /// there ([`Field::window_number`]).
+    number: u16,
 }
 
 /// A thread's profile: the profiler (tally and span stack), the
@@ -321,6 +324,9 @@ pub(crate) struct Field {
     pub(super) profiler: Profiler,
     /// The window whose gathering is live.
     window: Cell<u64>,
+    /// The live window's number in the attached session; 0 before its
+    /// first record there ([`Field::window_number`]).
+    number: Cell<u16>,
     /// The other windows' gatherings, one per window seen and not gone.
     parked: RefCell<Vec<Parked>>,
     pub(super) sites: RefCell<Sites>,
@@ -376,6 +382,7 @@ impl Field {
             on: Cell::new(true),
             profiler: Profiler::new(),
             window: Cell::new(0),
+            number: Cell::new(0),
             parked: RefCell::new(Vec::new()),
             sites: RefCell::new(Sites::new()),
             names: RefCell::new(Names::default()),
@@ -415,12 +422,58 @@ impl Field {
         }
     }
 
+    /// The number a record of window `salt` names it by: the attached
+    /// session's ([`super::pool`], issue 927), and whether it saturated.
+    /// Given at the window's first record of the session and kept with its
+    /// own gathering (live, or [`Parked`]), so naming a window grows
+    /// nothing (D300: a warm window's first record to a new pool allocates
+    /// as its next one does; review F1). With no session, or off, nothing
+    /// is sent and no number is given: the id itself, clipped and flagged
+    /// past `u16`. A window with no gathering here (a borrow, never left
+    /// by a caller) is `u16::MAX`, flagged.
+    fn window_number(&self, salt: u64) -> (u16, bool) {
+        if salt == 0 {
+            return (0, false);
+        }
+        let Ok(mut out) = self.out.try_borrow_mut() else {
+            return super::clip_u16(salt);
+        };
+        let Some(out) = out.as_mut().filter(|_| self.on.get()) else {
+            return super::clip_u16(salt);
+        };
+        let number = |kept: u16, out: &mut Out| if kept == 0 { out.next_window() } else { kept };
+        let n = if salt == self.window.get() {
+            let n = number(self.number.get(), out);
+            self.number.set(n);
+            n
+        } else if let Ok(mut parked) = self.parked.try_borrow_mut()
+            && let Some(p) = parked.iter_mut().find(|p| p.salt == salt)
+        {
+            p.number = number(p.number, out);
+            p.number
+        } else {
+            u16::MAX
+        };
+        (n, n == u16::MAX)
+    }
+
+    /// Forget every window's number: a newly attached session numbers them
+    /// anew. A pause of the profile keeps them ([`Field::switch`]).
+    fn forget_numbers(&self) {
+        self.number.set(0);
+        if let Ok(mut parked) = self.parked.try_borrow_mut() {
+            for p in parked.iter_mut() {
+                p.number = 0;
+            }
+        }
+    }
+
     /// Charge the live window the span-clock time since the last charge,
     /// to its category now ([`Acc::charge`]). One clock read.
     fn charge(&self) {
         let now = self.profiler.now();
         let ticks = now.saturating_sub(self.mark.replace(now));
-        let ns = crate::clock::Timebase::native().nanos(ticks).unwrap_or(u64::MAX);
+        let ns = span_ns(crate::clock::Timebase::native(), ticks);
         if let Ok(mut acc) = self.acc.try_borrow_mut() {
             acc.charge(ns, self.turn_on.get());
         }
@@ -478,10 +531,17 @@ impl Field {
         if was == salt {
             return;
         }
-        if !self.on.get() || crate::engine::forking() {
-            // Off, nothing is gathered ([`set_on`] emptied it all); a
-            // fork's profile is dropped with it: neither keeps windows apart.
+        if crate::engine::forking() {
+            // A fork's profile is dropped with it: it keeps no windows apart.
             self.window.set(salt);
+            return;
+        }
+        if !self.on.get() {
+            // Off, nothing is gathered and nothing moves (no allocation, no
+            // clock): the live gathering stays its window's, with its
+            // session number, and [`set_on`] turned on again switches to
+            // the window whose code runs then (review r2: a pause keeps a
+            // window's number).
             return;
         }
         if self.turn_on.get() {
@@ -517,6 +577,7 @@ impl Field {
                     row_flags: 0,
                     cause: Cause::UNKNOWN,
                     last_body: Cause::UNKNOWN,
+                    number: 0,
                 });
                 parked.len().saturating_sub(1)
             }
@@ -537,6 +598,7 @@ impl Field {
         slot.row_flags = self.row_flags.replace(slot.row_flags);
         slot.cause = self.cause.replace(slot.cause);
         slot.last_body = self.last_body.replace(slot.last_body);
+        slot.number = self.number.replace(slot.number);
         self.page.set(pages.shown);
         slot.salt = was;
         self.window.set(salt);
@@ -640,6 +702,8 @@ impl Field {
             pages.reset();
         }
         self.page.set(Page::NONE);
+        // Window numbers stay: they are the attached session's while the
+        // window lives, across a pause (review r2).
     }
 }
 
@@ -666,10 +730,57 @@ mod detectors;
 use detectors::WindowDetectors;
 pub(crate) use detectors::{mounted, remember_row, row_epoch, unmounted};
 
-/// The session's real clock, nanoseconds: what spans and the frame's
-/// work start read (never the frame clock a UI turn pins).
+/// The session's real clock, nanoseconds: what the frame's work start
+/// reads (never the frame clock a UI turn pins).
 pub(crate) fn real_ns() -> u64 {
     crate::clock::nanos(std::time::Instant::now())
+}
+
+/// A moment on the clock spans read (native ticks, D334): a frame's phase
+/// times are spans between two of these, so one clock times a record's
+/// phases and its ops, and a measure that scripts the span clock scripts
+/// every time its records hold (issue 925).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stamp(u64);
+
+impl Stamp {
+    /// Now, one read of this thread's span clock.
+    pub(crate) fn now() -> Self {
+        Self(
+            FIELD
+                .try_with_arena(|f| f.profiler.now())
+                .unwrap_or_else(|_| crate::clock::ticks()),
+        )
+    }
+
+    /// The time from `earlier` to this moment (zero if it is later).
+    pub(crate) fn since(self, earlier: Self) -> std::time::Duration {
+        let ticks = self.0.saturating_sub(earlier.0);
+        std::time::Duration::from_nanos(span_ns(crate::clock::Timebase::native(), ticks))
+    }
+
+    /// The time from this moment to now.
+    pub(crate) fn elapsed(self) -> std::time::Duration {
+        Self::now().since(self)
+    }
+}
+
+/// `ticks` of the span clock in nanoseconds on `base`. A timebase the host
+/// did not give (denominator 0) times nothing: 0, never `u64::MAX` for
+/// every span (review N4); a span past `u64` nanoseconds saturates.
+fn span_ns(base: crate::clock::Timebase, ticks: u64) -> u64 {
+    if base.1 == 0 {
+        return 0;
+    }
+    base.nanos(ticks).unwrap_or(u64::MAX)
+}
+
+/// The clock this thread's spans read: a layout pass times its ops on it
+/// and carries it to its pool threads.
+pub(crate) fn span_clock() -> fn() -> u64 {
+    FIELD
+        .try_with_arena(|f| f.profiler.clock())
+        .unwrap_or(crate::clock::ticks)
 }
 
 /// Switch this thread's profile on or off (D300's "telemetry off"):
@@ -680,6 +791,11 @@ pub(crate) fn set_on(on_: bool) {
         .try_with_arena(|f| {
             if f.on.replace(on_) != on_ {
                 f.clear();
+                if on_ {
+                    // Windows' turns that ran while off moved nothing: the
+                    // window whose code runs now takes its gathering back.
+                    f.switch(crate::focus::window_id().get());
+                }
             }
         })
         .ok();
@@ -705,12 +821,24 @@ pub(crate) fn window_gone(salt: u64) {
         .try_with_arena(|f| {
             if salt != 0 && f.window.get() == salt {
                 f.switch(0);
+                if f.window.get() == salt {
+                    // Off nothing moves ([`Field::switch`]): the live
+                    // gathering, empty while off, is no window's from now.
+                    f.window.set(0);
+                    f.number.set(0);
+                }
             }
             if let Ok(mut parked) = f.parked.try_borrow_mut() {
                 parked.retain(|p| p.salt != salt);
             }
         })
         .ok();
+}
+
+/// The number this thread's session names window `salt` by in what it
+/// sends (a record's `window`, a resize cause): [`Field::window_number`].
+pub(crate) fn window_number(salt: u64) -> u16 {
+    FIELD.try_with_arena(|f| f.window_number(salt).0).unwrap_or(u16::MAX)
 }
 
 /// Attach a pool's UI side: the interners so far are sent first.
@@ -720,6 +848,7 @@ pub(crate) fn attach(out: Out) {
             if let Ok(mut slot) = f.out.try_borrow_mut() {
                 *slot = Some(out);
             }
+            f.forget_numbers();
             f.send_names();
         })
         .ok();
@@ -1409,7 +1538,7 @@ fn resolve(f: &Field, due: bool) {
     }
     drop(acc);
     let end = FrameEnd {
-        window: u16::try_from(salt).unwrap_or(u16::MAX),
+        salt,
         commit: 0,
         grant_ns: real_ns().saturating_sub(total),
         ..FrameEnd::default()
@@ -1422,7 +1551,9 @@ fn resolve(f: &Field, due: bool) {
 /// What `app` knows of a frame as it ends, for its record.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FrameEnd {
-    pub(crate) window: u16,
+    /// Its window's id (`focus::window_id`; 0, no window's turn): the
+    /// record names it by the session's number ([`window_number`]).
+    pub(crate) salt: u64,
     pub(crate) frame: u64,
     pub(crate) commit: u64,
     /// When the frame was granted (real clock, session ns).
@@ -1442,7 +1573,7 @@ pub(crate) struct FrameEnd {
 impl Default for FrameEnd {
     fn default() -> Self {
         Self {
-            window: 0,
+            salt: 0,
             frame: 0,
             commit: 0,
             grant_ns: 0,
@@ -1498,8 +1629,10 @@ fn finish(f: &Field, end: &FrameEnd, frame: &mut super::Frame, drawn: bool) {
         } else {
             last.saturating_add(1)
         };
+        let (window, saturated) = f.window_number(end.salt);
         let mut record = FrameRecord {
-            window: end.window,
+            flags: if saturated { FrameRecord::SATURATED } else { 0 },
+            window,
             frame: number,
             commit: end.commit,
             page: f.page.get(),
@@ -1634,10 +1767,17 @@ pub(crate) fn depth() -> usize {
     on!(|f| f.profiler.depth()).unwrap_or_default()
 }
 
-/// The thread's spans read `now` from here on (a test's own clock).
-#[cfg(test)]
-pub(crate) fn set_span_clock(now: fn() -> u64) {
+/// The thread's spans read `now` from here on (a test's own clock; `None`,
+/// the real one).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn set_span_clock(now: Option<fn() -> u64>) {
     FIELD.try_with_arena(|f| f.profiler.set_clock(now)).ok();
+}
+
+/// Whether this thread's spans read a test's scripted clock: a layout pass
+/// then keeps its work on this thread (`layout::engine::attr::scripted`).
+pub(crate) fn span_clock_scripted() -> bool {
+    FIELD.try_with_arena(|f| f.profiler.scripted()).unwrap_or(false)
 }
 
 /// Break the live path for the referee: short turns that changed nothing

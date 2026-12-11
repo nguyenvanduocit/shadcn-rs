@@ -56,7 +56,9 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
 - `window`: `rules_version` (below), `window_index` (10 s windows aligned to session start), `t0_ns`, `dur_ns`, `frames`, `frames_dropped`,
   `profile_folded`, `names` (the delta, below), `pages` (below), `profile` (blob). `window_index` is a JSON
   integer with no width limit: a u16 would wrap after 7.6 days of session (FIELD-SEND-A must not narrow it). It is
-  not `FrameRecord.window`, which is the OS window id.
+  not `FrameRecord.window`, which names the OS window by the session's dense number for it: 1 for the first window
+  the session records, and so on, kept while that window lives; 0 is no window; past 65,534 windows every later one
+  is 65,535 with the record's clipped flag set (issue 927).
   `frames_sent` and `frames_unsent` count frames kept and left out of the window's share. `presents_sent`
   and `presents_unsent` count whole presents kept and left out. `presents_dropped` counts the feed's lost
   presents, `gpu_times_lost` counts lost timings and `incidents_unsent` counts perf incidents left out.
@@ -72,7 +74,7 @@ Every log carries gui-telemetry's decoration: `ddsource`, `service`, `version`, 
   `present_seq` if a present carried its end. ADR-0040 incidents keep their own fields.
 - `event`: app fields under `app.<key>`.
 
-`rules_version` is gui-telemetry's `incidents::RULES_VERSION` (2 in the fixtures): the version of the rules that
+`rules_version` is gui-telemetry's `incidents::RULES_VERSION` (3 in the fixtures): the version of the rules that
 judged the frames (the `detectors` bits of `gui::profile::detect`, the jank classes, long tasks and the perf
 incident rules). It is bumped whenever one of them changes, so a series never mixes two definitions. A log without
 it was judged before rules were versioned; the tool reads it as 0, `sessions` lists each session's versions, and
@@ -94,7 +96,13 @@ is dropped whole. Window logs carry the sender's loss counters.
 
 `pages` in a window log is keyed by page **name**, not id: `{frames, phases_us: {<ui field>|ui|render|gpu|shown|
 input_to_shown: {p50, p95, max}}, jank: {<class>: n}, missed_vblanks, waste: {ops, unchanged, self_ns, waste_ns}}`.
-`ui` is the sum of the UI times without `shape` (inside layout) and `forgiven`.
+`ui` is the sum of the outer phases: `input`, `timers_mail`, `build`, `layout`, `paint` and `commit`
+(`gui::profile::ui_work_ns`, D389). `effects`, `bindings` and `shape` run inside them, and `forgiven` is not work.
+The generator charges each simulated op's self time once to the outer phase that ran it (an effect to `build`) and
+again to its nested metric; `selftest-obs` checks every frame's phases hold at least their ops' self time. A Chrome
+trace (`flame --format trace`) lays out only the outer phases and the forgiven wait in sequence and draws the
+nested ops inside their phase.
+Logs with `rules_version` below 3 counted `effects` and `bindings` twice in `ui` and in long tasks.
 
 `names` delta: `{"sites": [[id, parent, name]], "names": [[id, text]], "pages": [[id, name]]}`. A site's path is
 its parent chain up to the root. Site 0 is the root, site 1 `<other>` (the fold target) and `…` a fold site; name
@@ -174,7 +182,8 @@ Finally write four u32 delta columns in order: `count`, `unchanged`, `self_ns`, 
 corresponding field of the matched entry if the flag was 1, or zero if the flag was 0. A missing slot
 in the preceding frame cannot be matched. A rebuilt entry has 28 little-endian bytes.
 
-The present section starts with the little-endian u16 OS window and a ULEB128 present count `m`. It has
+The present section starts with the little-endian u16 OS window (its `FrameRecord.window` number) and a ULEB128
+present count `m`. It has
 12 columns of `m` deltas based on the previous present. For `target_ns`, `drawing_ns`, `submitted_ns`
 and `shown_ns`, subtract the same present's `vblank_ns` before delta coding, even when `shown_ns` is zero.
 Add it back after decoding.

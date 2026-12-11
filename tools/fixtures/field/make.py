@@ -34,11 +34,12 @@ COST = {"Setup": 60_000, "Body": 25_000, "Binding": 3_000, "Effect": 8_000, "Han
         "MailAnswer": 10_000, "LayoutRun": 12_000, "Shape": 70_000, "Record": 15_000, "Encode": 300_000,
         "Upload": 120_000}
 ROWS = 80  # resident rows on screen
-UI_BOX = {"Input": "input", "Effects": "effects", "Build": "build", "Layout": "layout", "Paint": "paint",
+# The outer phase an op's self time is part of, by its phase. An effect runs in the resolve of a frame's build here.
+UI_BOX = {"Input": "input", "Effects": "build", "Build": "build", "Layout": "layout", "Paint": "paint",
           "Commit": "commit"}
 INTERVAL = 16_666_667
 END_NS = 60_000_000_000
-RULES_VERSION = 2  # gui-telemetry's incidents::RULES_VERSION: window logs and perf incidents name it (R4)
+RULES_VERSION = 3  # gui-telemetry's incidents::RULES_VERSION: window logs and perf incidents name it (R4)
 WINDOW = 7
 WINDOW_TELEMETRY = {
     "frames_dropped": 2, "presents_dropped": 3, "gpu_times_lost": 4, "incidents_unsent": 5,
@@ -360,15 +361,15 @@ class Sim:
                             "flags": 0, "count": 1, "unchanged": 0, "self_ns": total, "max_ns": worst})
         ui = dict.fromkeys(fp.UI_FIELDS, 0)
         for e in entries:
+            # Each op's self time once in the outer phase that ran it (D389, review F3), and in its nested metric.
             phase, op = fp.PHASES[e["phase"]], fp.OPS[e["op"]]
-            if op == "Binding":
-                ui["bindings"] += e["self_ns"]
-            elif op in ("TimerRun", "MailAnswer"):
+            if op in ("TimerRun", "MailAnswer"):
                 ui["timers_mail"] += e["self_ns"]
             elif phase in UI_BOX:
                 ui[UI_BOX[phase]] += e["self_ns"]
-            if op == "Shape":
-                ui["shape"] += e["self_ns"]
+            nested = {"Effect": "effects", "Binding": "bindings", "Shape": "shape"}.get(op)
+            if nested:
+                ui[nested] += e["self_ns"]
         for field in ("input", "build", "layout", "paint", "commit"):
             ui[field] += self.rng.randint(5_000, 30_000)
         ui["forgiven"] = self.rng.randint(0, 200_000)

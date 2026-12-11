@@ -39,8 +39,8 @@ pub(crate) struct Ran {
     pub(crate) ticks: u64,
 }
 
-/// What a pass hands a pool thread: whether to record, the pass, and the
-/// site and cause its jobs inherit.
+/// What a pass hands a pool thread: whether to record, the pass, the
+/// site and cause its jobs inherit, and the clock its ops are timed on.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Carry {
     epoch: u32,
@@ -49,6 +49,8 @@ pub(crate) struct Carry {
     pass: u32,
     site: Site,
     cause: Cause,
+    /// The pass's span clock (`None`: the real one).
+    clock: Option<fn() -> u64>,
 }
 
 /// The ops the UI thread keeps before it charges them: past these, it
@@ -72,19 +74,24 @@ pub(crate) struct Attr {
     below: Cell<u64>,
     parked_at: Option<u64>,
     ran: RefCell<Vec<Ran>>,
+    /// The clock ops are timed on: the UI thread's span clock, carried to
+    /// a pool thread with its job, so a record's every time reads one clock
+    /// (issue 925).
+    clock: Cell<fn() -> u64>,
 }
 
 impl Attr {
     /// Suspend any layout op whose binding entered another window. On return,
     /// exclude that window's time just as a caller excludes a worker wait.
+    /// Each side's stamps read its own recording's clock, so a park and its
+    /// resume are one clock's ticks even when the two recordings began on
+    /// different clocks (review N2).
     pub(crate) fn swap_window(&mut self, slot: &mut Self) {
-        if self.on.get() || slot.parked_at.is_some() {
-            let now = crate::clock::ticks();
-            self.parked_at = self.on.get().then_some(now);
-            if let Some(start) = slot.parked_at.take() {
-                slot.below
-                    .set(slot.below.get().saturating_add(now.saturating_sub(start)));
-            }
+        self.parked_at = self.on.get().then(|| self.clock.get()());
+        if let Some(start) = slot.parked_at.take() {
+            let now = slot.clock.get()();
+            slot.below
+                .set(slot.below.get().saturating_add(now.saturating_sub(start)));
         }
         std::mem::swap(self, slot);
     }
@@ -103,6 +110,7 @@ impl Attr {
             below: Cell::new(0),
             parked_at: None,
             ran: RefCell::new(Vec::with_capacity(KEPT)),
+            clock: Cell::new(crate::clock::ticks),
         }
     }
 }
@@ -118,8 +126,18 @@ macro_rules! recording {
     };
 }
 
+/// Whether a pass keeps its jobs on this thread because its span clock is
+/// a test's script (`gui::profile::set_span_clock`, testing only): pool
+/// threads would read the script in work-stealing order and shape with
+/// caches of their own, so the records would not be the workload's alone
+/// (issue 925). Never true in a build without the `testing` feature.
+pub(crate) fn scripted() -> bool {
+    crate::profile::wire::span_clock_scripted()
+}
+
+/// Now on the recording's clock ([`Attr::clock`]).
 fn now() -> u64 {
-    crate::clock::ticks()
+    recording!(|a| a.clock.get()).unwrap_or(crate::clock::ticks)()
 }
 
 /// A tree's pass begins on the UI thread: from here, until the next, its
@@ -139,6 +157,7 @@ pub(crate) fn begin(cause: Cause) -> u32 {
         a.shape_key.set(None);
         a.phase.set(crate::profile::Phase::Layout);
         a.below.set(0);
+        a.clock.set(crate::profile::wire::span_clock());
         pass
     })
     .unwrap_or(0)
@@ -175,6 +194,7 @@ pub(crate) fn carry() -> Carry {
         pass: a.pass.get(),
         site: a.site.get(),
         cause: a.cause.get(),
+        clock: Some(a.clock.get()),
     })
     .unwrap_or_default()
 }
@@ -190,6 +210,7 @@ pub(crate) fn adopt(carry: Carry) {
         a.site.set(carry.site);
         a.cause.set(carry.cause);
         a.below.set(0);
+        a.clock.set(carry.clock.unwrap_or(crate::clock::ticks));
     })
     .ok();
 }
@@ -447,5 +468,115 @@ impl Drop for Open {
         if full {
             take();
         }
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use crate::element::{Element, IntoElement, div, text};
+    use crate::layout::{LayoutTree, Schedule, UiState};
+    use crate::motion::Motion;
+    use crate::prelude::*;
+    use crate::text::TextSystem;
+
+    /// A column of 400 grid rows, four text cells each: a tree the pool takes.
+    fn rows() -> Element {
+        div()
+            .display(Display::Flex)
+            .flex_direction(FlexDirection::Column)
+            .width(900.0)
+            .children((0..400).map(|i| {
+                div()
+                    .display(Display::Grid)
+                    .grid_columns(Tracks::repeat(4, Track::Fr(1.0)))
+                    .children((0..4).map(move |c| text(format!("cell {i}.{c}"))))
+            }))
+            .into_element()
+    }
+
+    /// Whether a parallel pass of [`rows`] handed the pool its jobs.
+    fn handed() -> bool {
+        let before = super::super::handed();
+        let mut tree = LayoutTree::with_schedule(Schedule {
+            parallel: true,
+            reverse: false,
+        });
+        tree.layout(
+            &rows(),
+            1000.0,
+            800.0,
+            &UiState::default(),
+            &mut Motion::default(),
+            &mut TextSystem::new(),
+        );
+        assert!(tree.stats().jobs > 0, "the tree is one the pool takes");
+        super::super::handed() > before
+    }
+
+    fn script() -> u64 {
+        7
+    }
+
+    /// The thread's span clock is `script` until dropped, also when the
+    /// test panics (review N1).
+    struct Scripted;
+
+    impl Scripted {
+        fn install() -> Self {
+            crate::profile::wire::set_span_clock(Some(script));
+            Self
+        }
+    }
+
+    impl Drop for Scripted {
+        fn drop(&mut self) {
+            crate::profile::wire::set_span_clock(None);
+        }
+    }
+
+    /// Issue 925: a pass keeps its work on its own thread only while its
+    /// span clock is a test's script. On the real clock, before and after,
+    /// the live path hands the pool its jobs as ever.
+    #[test]
+    fn a_pass_leaves_the_pool_only_while_its_clock_is_scripted() {
+        if super::super::pool().current_num_threads() < 2 {
+            return;
+        }
+        assert!(handed(), "on the real clock the pool takes the tree");
+        let clock = Scripted::install();
+        let scripted = handed();
+        drop(clock);
+        assert!(!scripted, "on a scripted clock the pass runs here");
+        assert!(handed(), "on the real clock again the pool takes it again");
+    }
+
+    fn at_10() -> u64 {
+        10
+    }
+
+    fn at_15() -> u64 {
+        15
+    }
+
+    fn at_1000() -> u64 {
+        1000
+    }
+
+    /// Review N2: a window's recording parked on its clock is resumed on
+    /// that clock, not on the clock of the recording it is swapped with.
+    #[test]
+    fn a_parked_recording_resumes_on_its_own_clock() {
+        let mut parked = super::Attr::new();
+        parked.on.set(true);
+        parked.clock.set(at_10);
+        let mut other = super::Attr::new();
+        other.clock.set(at_1000);
+        // `parked` leaves (stamped 10 on its clock), `other` goes live.
+        parked.swap_window(&mut other);
+        parked.clock.set(at_1000);
+        other.clock.set(at_15);
+        // `other` (the parked recording) comes back at 15 on its clock.
+        parked.swap_window(&mut other);
+        assert_eq!(parked.below.get(), 5, "5 ticks parked, on one clock");
     }
 }

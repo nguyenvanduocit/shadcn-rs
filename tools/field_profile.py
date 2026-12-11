@@ -68,6 +68,8 @@ ROOT_SITE, OTHER_SITE = 0, 1  # site 0 is the root (empty name), site 1 `<other>
 PAGE_NONE, PAGE_OTHER = 0, 0xFFFF
 
 UI_FIELDS = ("input", "timers_mail", "effects", "build", "bindings", "layout", "shape", "paint", "commit", "forgiven")
+# The outer phases a frame's UI time sums (`UiTime::is_work`, D389): `tools/field.py selftest-obs` checks them.
+UI_WORK = ("input", "timers_mail", "build", "layout", "paint", "commit")
 COUNT_FIELDS = (  # gui::profile::record::COUNTS, snake_cased
     "writes", "effects", "setups", "unmounts", "remounts", "bindings_ran", "bindings_unchanged",
     "layout_asks", "layout_ran", "layout_unchanged", "placements", "measures",
@@ -1020,7 +1022,9 @@ def detectors_text(bits: int) -> str:
 
 
 def ui_total(r) -> int:
-    return sum(v for k, v in r["ui"].items() if k not in ("shape", "forgiven"))
+    """A frame's UI time: the sum of its outer phases, as gui judges it (`gui::profile::ui_work_ns`, D389).
+    Effects, bindings and shape run inside them; forgiven is not work."""
+    return sum(r["ui"].get(k, 0) for k in UI_WORK)
 
 
 def in_window(session, s, window) -> bool:
@@ -1996,20 +2000,27 @@ def to_speedscope(profiles, kind="self", name="field") -> dict:
     return doc
 
 
-BOXES = (  # UI track boxes in order: (label, ui field)
-    ("input", "input"), ("timers and mail", "timers_mail"), ("effects", "effects"), ("build", "build"),
-    ("bindings", "bindings"), ("layout", "layout"), ("paint", "paint"), ("commit", "commit"),
-    ("forgiven wait", "forgiven"),
+# UI track boxes in order: (label, ui field). Only the disjoint outer phases (UI_WORK) and the forgiven wait follow
+# one another; effects, bindings and shape run nested inside them (D389) and take no time of their own on the track:
+# their ops are drawn inside the outer phase that ran them (review F2).
+BOXES = (
+    ("input", "input"), ("timers and mail", "timers_mail"), ("build", "build"), ("layout", "layout"),
+    ("paint", "paint"), ("commit", "commit"), ("forgiven wait", "forgiven"),
 )
-PHASE_BOX = {"Input": "input", "Effects": "effects", "Build": "build", "Layout": "layout", "Paint": "paint",
-             "Commit": "commit"}
+assert tuple(f for _, f in BOXES if f != "forgiven") == UI_WORK
+PHASE_BOX = {"Input": "input", "Build": "build", "Layout": "layout", "Paint": "paint", "Commit": "commit"}
+# An effect runs inside the outer phase that flushed it, which its entry does not name: the trace places it in the
+# first of these with time (a resolve's build, else the input or the delivery that wrote its source).
+EFFECT_BOXES = ("build", "input", "timers_mail")
 
 
-def entry_box(res) -> str:
-    if res["op"] == "Binding":
-        return "bindings"
+def entry_box(res, ui=None) -> str:
+    """The outer phase box an op is drawn in: a binding or a shape in its phase's, a timer run or mail answer in
+    timers and mail, an effect per EFFECT_BOXES; render-thread phases on the render track."""
     if res["op"] in ("TimerRun", "MailAnswer"):
         return "timers_mail"
+    if res["phase"] == "Effects":
+        return next((b for b in EFFECT_BOXES if ui and ui.get(b)), EFFECT_BOXES[0])
     return PHASE_BOX.get(res["phase"], "render")
 
 
@@ -2027,11 +2038,12 @@ def to_trace(session: Session, records, actions=(), incidents=(), pid=1) -> dict
         events.append({"ph": "X", "pid": pid, "tid": 1, "name": f"frame {r['frame']}", "ts": t0, "dur": ui / 1000,
                        "args": {"page": session.names.page(r["page"]), "causes": causes_text(r["cause_bits"]),
                                 "detectors": detectors_text(r["detectors"]),
-                                "jank": name_of(JANK, r["jank"]), "missed": r["missed_vblanks"]}})
+                                "jank": name_of(JANK, r["jank"]), "missed": r["missed_vblanks"],
+                                "nested_us": {f: r["ui"][f] / 1000 for f in ("effects", "bindings", "shape")}}})
         by_box = defaultdict(list)
         for e in r["entries"]:
             res = resolve(session, e)
-            by_box[entry_box(res)].append((res, e))
+            by_box[entry_box(res, r["ui"])].append((res, e))
         cursor = t0
         for label, field in BOXES:
             dur = r["ui"][field] / 1000

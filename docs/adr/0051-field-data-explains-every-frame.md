@@ -433,7 +433,8 @@ gui-telemetry's decoration: `ddsource`, `service`, `version`, `commit`, `session
 
 `pages` is keyed by page name. Each page holds `frames`, `phases_us` (p50, p95 and max of each UI field, `ui`,
 `render`, `gpu`, `shown` and `input_to_shown`), `jank` by class, `missed_vblanks`, and `waste`. The profile blob
-itself keeps page ids.
+itself keeps page ids. `ui` is the sum of the outer phases (input, timers and mail, build, layout, paint, commit),
+the one judgement `gui::profile::ui_work_ns` makes and a long task reads (D389).
 
 The `names` delta is `{sites: [[id, parent, name]], names: [[id, text]], pages: [[id, name]]}`. Loss counters
 are `dropped.spool`, `dropped.cut`, `dropped.messages`, `dropped.volume`, `dropped.volume_frames`,

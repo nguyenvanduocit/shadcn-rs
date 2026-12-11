@@ -64,8 +64,10 @@ const CAUSES: [&str; 11] = [
 /// crate's own [`crate::volume::LONG_TASK`], [`crate::volume::LATENCY_BUDGET_US`] and the perf incident rules here
 /// (signature, one per signature a minute, the gesture rule). Logs without it were judged before versioning.
 ///
-/// History: 1, the rules as first versioned; 2, TIMER-SPAN (issue 926) changed a detector rule.
-pub(crate) const RULES_VERSION: u64 = 2;
+/// History: 1, the rules as first versioned; 2, TIMER-SPAN (issue 926) changed a detector rule; 3, a frame's UI
+/// time (`phases_us.ui`, the RUM long task) is the outer phases only, as gui judges it (issue 928, D389): before 3,
+/// effects and bindings were counted twice.
+pub(crate) const RULES_VERSION: u64 = 3;
 const HISTORY: usize = 8;
 const INCIDENT_BYTES: usize = 32 * 1024;
 const MINUTE_NS: u64 = 60_000_000_000;

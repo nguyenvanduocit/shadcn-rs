@@ -437,7 +437,7 @@ impl LayoutTree {
         let resized = self.size != (width, height);
         // A window resized lays out for its resize what nothing else marked.
         let base = if resized && frame.len() > 0 {
-            crate::profile::Cause::resize(u16::try_from(crate::focus::window_id().get()).unwrap_or(u16::MAX))
+            crate::profile::Cause::resize(crate::profile::wire::window_number(crate::focus::window_id().get()))
         } else {
             crate::profile::Cause::UNKNOWN
         };

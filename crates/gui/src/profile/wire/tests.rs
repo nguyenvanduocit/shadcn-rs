@@ -2613,3 +2613,16 @@ fn off_counts_nothing_and_writes_no_record() {
     assert_eq!(frame, Frame::default());
     assert_eq!(feed.drain(|_, _| {}), 0);
 }
+
+/// Review N4: a timebase the host did not give (0/0) times a span as 0,
+/// never as `u64::MAX`; a known one converts exactly and saturates past
+/// `u64` nanoseconds.
+#[test]
+fn a_span_on_an_unknown_timebase_is_zero_not_the_maximum() {
+    use crate::clock::Timebase;
+    assert_eq!(span_ns(Timebase(0, 0), 3_000), 0);
+    assert_eq!(span_ns(Timebase(1, 0), 3_000), 0);
+    assert_eq!(span_ns(Timebase(125, 3), 3), 125);
+    assert_eq!(span_ns(Timebase(1, 1), 7), 7);
+    assert_eq!(span_ns(Timebase(u32::MAX, 1), u64::MAX), u64::MAX);
+}

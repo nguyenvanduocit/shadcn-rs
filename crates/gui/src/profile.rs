@@ -58,6 +58,7 @@ pub(crate) mod tally;
 pub(crate) mod wire;
 
 pub use detect::Joiner;
+pub use record::ui_work_ns;
 
 /// Exact UI input identities retained with one frame, in routing order.
 #[derive(Clone, Copy, Debug, Default)]
@@ -404,6 +405,18 @@ pub fn span_cost(n: u32) -> (u64, u64) {
         p.count(counted, 0, 1, 0);
     }
     (spans, now().saturating_sub(at))
+}
+
+/// This thread's spans and UI times read `now` (native ticks) from here on,
+/// until `None` sets the real clock back: a measure's own clock, so a
+/// scripted workload writes the same records every run (issue 925). Time is
+/// a measurement: nothing but the profile reads this clock. While it is
+/// scripted, a layout pass runs on this thread alone, as a cold frame does,
+/// so its clock reads and its shape caches keep one order.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub fn set_span_clock(now: Option<fn() -> u64>) {
+    wire::set_span_clock(now);
 }
 
 /// Nanoseconds for `n` adjacent timed sibling transitions, on a private

@@ -86,7 +86,7 @@ impl PageStats {
             let mut row = [0u32; SPREADS];
             let times = head.ui.iter().map(|t| micros(u64::from(*t)));
             let rest = [
-                micros(head.ui_ns()),
+                micros(head.ui_work_ns),
                 micros(u64::from(head.render_ns)),
                 micros(u64::from(head.gpu_ns)),
                 micros(u64::from(head.shown_ns)),
@@ -368,6 +368,11 @@ impl Open {
     /// Hold `block` for the frames logs. A frame of any interest is always held; a plain one only while the window
     /// holds less than [`MAX_HELD_BYTES`] (the volume share would leave it out anyway).
     fn hold(&mut self, rank: Rank, t0_ns: u64, block: &[u8]) {
+        #[cfg(test)]
+        if rank == Rank::Detector && broken::drops_detector_frames() {
+            self.unsent = self.unsent.saturating_add(1);
+            return;
+        }
         if rank >= Rank::Baseline && self.held.len().saturating_add(block.len()) > MAX_HELD_BYTES {
             self.unsent = self.unsent.saturating_add(1);
             return;
@@ -556,7 +561,7 @@ impl Windows {
             Rank::Rest
         };
         open.hold(rank, head.t0_ns, block);
-        let took = Duration::from_nanos(head.ui_ns().saturating_add(u64::from(head.render_ns)));
+        let took = Duration::from_nanos(head.ui_work_ns.saturating_add(u64::from(head.render_ns)));
         if took >= LONG_TASK {
             self.long_tasks.push((head, took));
         }
@@ -617,15 +622,9 @@ impl Windows {
         window.insert("profile_folded".to_owned(), Value::from(folded));
         window.insert("pages".to_owned(), Value::Object(pages));
         window.insert("profile".to_owned(), Value::from(encode::blob(&profile)));
-        let usage = gui::process::usage();
-        window.insert("resident_bytes".to_owned(), Value::from(usage.resident));
-        window.insert(
-            "cpu_us".to_owned(),
-            usage
-                .cpu
-                .map(|d| u64::try_from(d.as_micros()).unwrap_or(u64::MAX))
-                .into(),
-        );
+        let (resident, cpu_us) = crate::usage();
+        window.insert("resident_bytes".to_owned(), Value::from(resident));
+        window.insert("cpu_us".to_owned(), cpu_us.into());
         for (key, counter) in self.counters.taken() {
             window.insert(format!("dropped.{key}"), Value::from(counter));
         }
@@ -1037,6 +1036,36 @@ impl Collector {
 
     pub(crate) fn take_perf(&mut self) -> Vec<(u64, &'static str, Value)> {
         std::mem::take(&mut self.windows.rum_errors)
+    }
+}
+
+/// A broken sender, for a referee's test to catch (class 11): on this thread it leaves every detector frame out,
+/// counted unsent, so its counts still add up.
+#[cfg(test)]
+pub(crate) mod broken {
+    use std::cell::Cell;
+
+    thread_local! {
+        static DROPS_DETECTOR_FRAMES: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Break this thread's sender until the guard drops.
+    pub(crate) fn drop_detector_frames() -> Mended {
+        DROPS_DETECTOR_FRAMES.set(true);
+        Mended
+    }
+
+    pub(super) fn drops_detector_frames() -> bool {
+        DROPS_DETECTOR_FRAMES.get()
+    }
+
+    /// The sender works again when this drops.
+    pub(crate) struct Mended;
+
+    impl Drop for Mended {
+        fn drop(&mut self) {
+            DROPS_DETECTOR_FRAMES.set(false);
+        }
     }
 }
 

@@ -40,14 +40,14 @@ struct FakeClock;
 
 impl FakeClock {
     fn install() -> Self {
-        super::set_span_clock(fake_ticks);
+        super::set_span_clock(Some(fake_ticks));
         Self
     }
 }
 
 impl Drop for FakeClock {
     fn drop(&mut self) {
-        super::set_span_clock(crate::clock::ticks);
+        super::set_span_clock(None);
     }
 }
 
@@ -308,8 +308,7 @@ fn timer_span_class16_another_windows_timer_ends_its_own_record() {
     let unframed = unframed(&blocks(&mut feed));
     assert_eq!(unframed.len(), 1);
     let r = record(unframed.first().unwrap());
-    // The record names its window as a frame's does (`app::end_profile`).
-    assert_eq!(r.window, u16::try_from(b_id).unwrap_or(u16::MAX));
+    assert_ne!(b_id, 0);
     assert_eq!(
         super::page_name(r.page),
         Some(super::super::site::PageName::Named("window b")),
@@ -317,8 +316,11 @@ fn timer_span_class16_another_windows_timer_ends_its_own_record() {
     );
     let frame = a.frame("a").unwrap();
     assert_eq!(frame.record.record.time(UiTime::TimersMail), 0);
+    assert_ne!(r.window, frame.record.record.window, "not window a's number");
     let frame = b.frame("b").unwrap();
     assert_eq!(frame.record.record.time(UiTime::TimersMail), 0, "charged once");
+    // The record names its window as a frame's does (`app::end_profile`, issue 927).
+    assert_eq!(r.window, frame.record.record.window);
 }
 
 // ── review r1 regressions (docs/m10/review-timer-span-r1-findings.md) ────
@@ -1246,4 +1248,156 @@ fn timer_span_seeded_referee_catches_kept_idle_time() {
 #[test]
 fn timer_span_seeded_referee_catches_a_fade_end_decided_late() {
     assert!(!seeded_turns(Broken::DecidesLate, 8, 32));
+}
+
+/// Issue 927: a record names its window by the session's dense number for
+/// it, never by the engine's window id clipped to `u16` (ids past it are
+/// ordinary: a thread leases them in blocks of 2^16). Two windows of one
+/// session, a frame's record and a turn's alike, stay apart.
+#[test]
+fn a_record_names_its_window_by_its_dense_session_number() {
+    // This thread leases the first block of window ids; the next thread's are past `u16`.
+    let _first = scenario(|| text("first"));
+    std::thread::spawn(|| {
+        let _clock = FakeClock::install();
+        let (sink, mut feed) = crate::profile::pool();
+        sink.attach();
+        let mut a = scenario(|| text("a"));
+        let mut b = scenario(|| text("b"));
+        let ids = [
+            a.read(|| crate::focus::window_id().get()),
+            b.read(|| crate::focus::window_id().get()),
+        ];
+        assert!(ids.iter().all(|id| *id > u64::from(u16::MAX)), "ids past u16: {ids:?}");
+        let mounts: Vec<u16> = blocks(&mut feed).iter().map(|b| record(b).window).collect();
+        assert_eq!(mounts, vec![1, 2], "each window's mount, numbered densely");
+        b.act("arm", || {
+            crate::clock::after(Duration::from_millis(10), || spend(60));
+        });
+        a.wait(Duration::from_millis(20));
+        let turn = unframed(&blocks(&mut feed));
+        assert_eq!(turn.len(), 1);
+        assert_eq!(record(turn.first().unwrap()).window, 2, "b's turn record is b's");
+        a.act("touch", || crate::profile::page("a"));
+        let frame = a.frame("a").unwrap();
+        assert_eq!(frame.record.record.window, 1);
+        let sent: Vec<u16> = blocks(&mut feed).iter().map(|b| record(b).window).collect();
+        assert!(sent.iter().all(|w| *w == 1), "a's frame: {sent:?}");
+    })
+    .join()
+    .unwrap();
+}
+
+/// Issue 927 review r2 (Codex): a live window keeps its session number
+/// across a pause of the profile, also when windows' turns ran while it
+/// was off; only a newly attached pool numbers them again.
+#[test]
+fn a_pause_keeps_the_same_window_in_the_same_feed() {
+    std::thread::spawn(|| {
+        let mut a = scenario(|| text("a"));
+        let mut b = scenario(|| text("b"));
+        a.settle().unwrap();
+        b.settle().unwrap();
+        let (sink, mut feed) = crate::profile::pool();
+        sink.attach();
+        let mut frames = |a: &mut crate::Scenario, b: &mut crate::Scenario| {
+            a.frame("same").unwrap();
+            b.frame("same").unwrap();
+            blocks(&mut feed)
+                .iter()
+                .map(|block| record(block).window)
+                .collect::<Vec<u16>>()
+        };
+        assert_eq!(frames(&mut a, &mut b), vec![1, 2], "numbered in the feed");
+        crate::profile::enable(false);
+        crate::profile::enable(true);
+        assert_eq!(frames(&mut a, &mut b), vec![1, 2], "a pause keeps them (Codex's repro)");
+        // Turns of both windows run while off, in another order: the
+        // windows switch with the profile off.
+        crate::profile::enable(false);
+        b.frame("same").unwrap();
+        a.frame("same").unwrap();
+        b.frame("same").unwrap();
+        crate::profile::enable(true);
+        assert_eq!(frames(&mut a, &mut b), vec![1, 2], "switches made while off keep them");
+        // A new pool numbers the windows again, b first now.
+        let (sink, mut feed) = crate::profile::pool();
+        sink.attach();
+        b.frame("same").unwrap();
+        a.frame("same").unwrap();
+        let again: Vec<u16> = blocks(&mut feed).iter().map(|block| record(block).window).collect();
+        assert_eq!(again, vec![1, 2], "a new session numbers anew");
+    })
+    .join()
+    .unwrap();
+}
+
+/// Review r2 fix, D300 off: with the profile off from the start, windows
+/// mount and take turns without the profile making a slot for any of them
+/// or allocating on a switch (as before the fix: off moves nothing).
+#[test]
+fn windows_mounted_and_switched_while_off_get_no_slot() {
+    std::thread::spawn(|| {
+        crate::profile::enable(false);
+        let mut a = scenario(|| text("a"));
+        let mut b = scenario(|| text("b"));
+        for _ in 0..3 {
+            a.frame("same").unwrap();
+            b.frame("same").unwrap();
+        }
+        let ids = [
+            a.read(|| crate::focus::window_id().get()),
+            b.read(|| crate::focus::window_id().get()),
+        ];
+        let ((), made) = crate::heap::allocations(|| {
+            for id in [ids[0], ids[1], 0, ids[1], ids[0]] {
+                super::window(id);
+            }
+        });
+        assert_eq!(made, 0, "a switch while off allocates nothing");
+        let slots = super::FIELD.try_with_arena(|f| f.parked.borrow().len()).unwrap();
+        assert_eq!(slots, 0, "off, no window gets a slot");
+        crate::profile::enable(true);
+    })
+    .join()
+    .unwrap();
+}
+
+/// Issue 927 review F1 (D300): a session numbers a window it first sees
+/// without growing anything on the UI thread. Windows mounted before the
+/// pool attached (warm: no slot is made for them now) and a window seen
+/// later are numbered without an allocation; a number asked while the
+/// profile is off is given to no one, so it neither allocates nor moves
+/// the session's count.
+#[test]
+fn a_window_first_numbered_by_its_session_allocates_nothing() {
+    std::thread::spawn(|| {
+        let mut a = scenario(|| text("a"));
+        let mut b = scenario(|| text("b"));
+        let mut c = scenario(|| text("c"));
+        for _ in 0..3 {
+            a.frame("warm").unwrap();
+            b.frame("warm").unwrap();
+            c.frame("warm").unwrap();
+        }
+        let (sink, mut feed) = crate::profile::pool();
+        sink.attach();
+        // Attached after mount: each window's first number, from inside its turn.
+        let number = |s: &mut crate::Scenario| {
+            s.read(|| crate::heap::allocations(|| super::window_number(crate::focus::window_id().get())))
+        };
+        assert_eq!(number(&mut a), (1, 0), "a warm window's first number");
+        assert_eq!(number(&mut a), (1, 0), "kept");
+        assert_eq!(number(&mut b), (2, 0), "a later window's first number");
+        // Off, a number is no one's: nothing allocated, nothing counted.
+        crate::profile::enable(false);
+        let (_, off) = number(&mut c);
+        assert_eq!(off, 0, "off, numbering allocates nothing");
+        crate::profile::enable(true);
+        assert_eq!(number(&mut c), (3, 0), "the number asked while off was given to no one");
+        assert_eq!(number(&mut c), (3, 0), "kept");
+        drop(blocks(&mut feed));
+    })
+    .join()
+    .unwrap();
 }

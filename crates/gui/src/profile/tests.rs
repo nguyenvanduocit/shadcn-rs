@@ -735,6 +735,36 @@ fn full_record() -> FrameRecord {
     r
 }
 
+/// Issue 928, class 26 (D389): a record's UI time is one judgement. What the
+/// detectors read in memory equals what a consumer reads from the encoded
+/// record, over seeded records, and is the outer phases only; a short or
+/// foreign-version record has none.
+#[test]
+fn a_records_ui_time_is_one_judgement_in_memory_and_encoded() {
+    let mut rng = crate::random::Rng::new(928);
+    for _ in 0..256 {
+        let mut r = FrameRecord::default();
+        let mut outer = 0u64;
+        for t in super::record::UI_TIMES {
+            let ns = rng.below(1 << 32);
+            r.set_time(t, ns);
+            if matches!(
+                t,
+                UiTime::Input | UiTime::TimersMail | UiTime::Build | UiTime::Layout | UiTime::Paint | UiTime::Commit
+            ) {
+                outer = outer.saturating_add(ns);
+            }
+        }
+        let mut buf = [0u8; FRAME_RECORD_BYTES];
+        r.encode(&mut buf);
+        assert_eq!(r.ui_work_ns(), outer);
+        assert_eq!(super::ui_work_ns(&buf), Some(outer));
+        assert_eq!(super::ui_work_ns(&buf[..FRAME_RECORD_BYTES - 1]), None, "short");
+        buf[0] = 2;
+        assert_eq!(super::ui_work_ns(&buf), None, "another version");
+    }
+}
+
 #[test]
 fn frame_record_round_trips_little_endian() {
     let r = full_record();

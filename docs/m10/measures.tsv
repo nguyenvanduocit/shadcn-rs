@@ -60964,3 +60964,9 @@ date	commit	case	key	value	note
 2026-12-11 18:44	ef651096	field-obs/app_data	shapes	7	D385
 2026-12-11 18:44	ef651096	field-obs/app_data	records	266	D385
 2026-12-11 18:44	ef651096	field-obs/app_data	bindings	570	D385
+2026-12-11 23:05	00b6144d	field-delta-real/Idle	bytes_per_min	32092	D388 real clock, recorded not gated; release, load 6.2 on 10 cores
+2026-12-11 23:05	00b6144d	field-delta-real/Scrolling	bytes_per_min	231176	D388 real clock, recorded not gated; release, load 6.2 on 10 cores
+2026-12-11 23:05	00b6144d	field-delta-real/AppData	bytes_per_min	453193	D388 real clock, recorded not gated; release, load 6.2 on 10 cores; WARN when > 1.2 x field-delta/AppData
+2026-12-11 23:05	00b6144d	field-delta/Idle	bytes_per_min	89174	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug reads the clock at other points and differs)
+2026-12-11 23:05	00b6144d	field-delta/Scrolling	bytes_per_min	386361	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug: 385652)
+2026-12-11 23:05	00b6144d	field-delta/AppData	bytes_per_min	469082	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug reads the clock at other points and differs)

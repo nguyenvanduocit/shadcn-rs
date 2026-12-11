@@ -488,6 +488,9 @@ pub(crate) struct Head {
     pub(crate) missed_vblanks: u16,
     pub(crate) jank: u8,
     pub(crate) detectors: u32,
+    /// The UI time the investigator calls `ui`, as gui judges it ([`gui::profile::ui_work_ns`]: the outer phases;
+    /// D389): what a window summary and a RUM long task read.
+    pub(crate) ui_work_ns: u64,
 }
 
 impl Head {
@@ -519,16 +522,8 @@ impl Head {
             missed_vblanks: u16_at(block, 96)?,
             jank,
             detectors: u32_at(block, 256)?,
+            ui_work_ns: gui::profile::ui_work_ns(block)?,
         })
-    }
-
-    /// The UI time the investigator calls `ui`: every UI field but `shape` (inside layout) and `forgiven`.
-    pub(crate) fn ui_ns(&self) -> u64 {
-        self.ui
-            .iter()
-            .zip(UI_FIELDS)
-            .filter(|(_, name)| !matches!(*name, "shape" | "forgiven"))
-            .fold(0u64, |n, (t, _)| n.saturating_add(u64::from(*t)))
     }
 }
 
@@ -669,6 +664,23 @@ mod tests {
             result[0][0],
             serde_json::json!(rows.iter().map(|r| hex(r)).collect::<Vec<_>>())
         );
+    }
+
+    /// Issue 928, class 26 (D389): UI time has one judgement, the outer phases (input, timers and mail, build,
+    /// layout, paint, commit). A distinct power of two per UI time shows which fields a sum took: Head's equals gui's
+    /// and the outer-phase sum, never effects, bindings, shape or forgiven.
+    #[test]
+    fn ui_time_is_the_outer_phases_as_gui_judges_it_class_26() {
+        let mut block = crate::testkit::block(0, 1, 0, 0, 1);
+        for i in 0..UI_FIELDS.len() {
+            let at = 40 + 4 * i;
+            block[at..at + 4].copy_from_slice(&(1u32 << i).to_le_bytes());
+        }
+        // input 0, timers_mail 1, build 3, layout 5, paint 7, commit 8.
+        let outer: u64 = [0, 1, 3, 5, 7, 8].iter().map(|i| 1u64 << i).sum();
+        let head = Head::read(&block).unwrap();
+        assert_eq!(gui::profile::ui_work_ns(&block), Some(outer));
+        assert_eq!(head.ui_work_ns, outer);
     }
 
     #[test]

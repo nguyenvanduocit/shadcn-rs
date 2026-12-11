@@ -98,6 +98,41 @@ impl UiTime {
     }
 }
 
+/// A frame's UI time, the one judgement of it (D389, class 26): the sum of
+/// the disjoint outer phases ([`UiTime::is_work`]) of `times`, in field
+/// order. Effects, bindings and shape run nested inside them; forgiven is
+/// not work.
+fn outer_sum(times: &[u32; UI_TIMES.len()]) -> u64 {
+    UI_TIMES
+        .iter()
+        .zip(times)
+        .filter(|(t, _)| t.is_work())
+        .map(|(_, ns)| u64::from(*ns))
+        .fold(0, u64::saturating_add)
+}
+
+/// The UI time of an encoded frame record (ADR-0051 §4.1, a [`super::Feed`]
+/// block starts with one), nanoseconds: the sum of its outer phases (input,
+/// timers and mail, build, layout, paint, commit). Effects, bindings and
+/// shape run inside those and are not added again; a forgiven wait is not
+/// work. Every consumer that totals a record's UI time (the frame
+/// detectors, a long task, a window summary) reads this one sum. `None`
+/// when `record` is shorter than a record or of another version.
+#[must_use]
+pub fn ui_work_ns(record: &[u8]) -> Option<u64> {
+    let r = Reader {
+        buf: record.get(..FRAME_RECORD_BYTES)?,
+    };
+    if r.u8(at::VERSION).ok()? != VERSION {
+        return None;
+    }
+    let mut times = [0u32; UI_TIMES.len()];
+    for (i, t) in times.iter_mut().enumerate() {
+        *t = r.u32(at::TIMES.saturating_add(i.saturating_mul(4))).ok()?;
+    }
+    Some(outer_sum(&times))
+}
+
 /// A frame's counters (§4.1, "counts"): the same counters `score.py --measure` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Count {
@@ -403,11 +438,7 @@ impl FrameRecord {
 
     /// Total of the disjoint UI work intervals (see [`UiTime::is_work`]).
     pub(crate) fn ui_work_ns(&self) -> u64 {
-        UI_TIMES
-            .iter()
-            .filter(|t| t.is_work())
-            .map(|t| u64::from(self.time(*t)))
-            .fold(0, u64::saturating_add)
+        outer_sum(&self.times)
     }
 
     /// A counter.
