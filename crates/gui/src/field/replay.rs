@@ -149,8 +149,6 @@ struct Progress {
     line: usize,
     phase: WatchPhase,
 }
-static REPLAYING: AtomicBool = AtomicBool::new(false);
-static ORIGINS: Mutex<Option<Arc<Origins>>> = Mutex::new(None);
 static SERIAL: Mutex<()> = Mutex::new(());
 static SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -161,13 +159,52 @@ pub(crate) struct Origins {
     now: AtomicU64,
     progress: Mutex<Progress>,
     cancelled: AtomicBool,
+    /// The replay returned ([`Ended`]): its threads that outlive it read the
+    /// process's clock and seed again.
+    ended: AtomicBool,
 }
 
+/// The replay this thread belongs to while it runs: its UI thread, or a
+/// thread of it that runs app code ([`Member`]). Any other thread of the
+/// process, a test running beside a replay among them, reads its own clock
+/// and seed (issue 979), and so does a member once its replay has returned
+/// (a job that outlives it, issue 990).
 pub(crate) fn origins() -> Option<Arc<Origins>> {
-    if !REPLAYING.load(Ordering::Acquire) {
-        return None;
+    MEMBER
+        .try_initialized(|slot| slot.borrow().clone())
+        .flatten()
+        .filter(|origin| !origin.ended.load(Ordering::Acquire))
+}
+
+/// Ends a replay's membership as [`execute`] leaves, whichever way: a
+/// return, a watchdog verdict while its thread still runs, or an unwind.
+struct Ended(Arc<Origins>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.ended.store(true, Ordering::Release);
     }
-    ORIGINS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The replay a thread being started belongs to, carried from the thread
+/// that starts it by [`crate::port::app_thread`], which starts every engine
+/// thread that runs app code (class 23: a `gui::spawn` job or a list's view
+/// worker of a replay draws the replay's seed and reads its clock, as the
+/// live one read the live ones).
+pub(crate) struct Member(Option<Arc<Origins>>);
+
+impl Member {
+    /// The replay of the calling thread, if any.
+    pub(crate) fn here() -> Self {
+        Self(origins())
+    }
+
+    /// Join the new thread, the caller, to that replay.
+    pub(crate) fn enter(self) {
+        if let Some(origin) = self.0 {
+            MEMBER.with_borrow_mut(|slot| *slot = Some(origin));
+        }
+    }
 }
 
 impl Origins {
@@ -185,24 +222,17 @@ impl Origins {
 crate::engine::engine_local! {
     [Shared("only the replay UI publishes its scripted input clock")]
     static PUBLISHER: RefCell<Option<Arc<Origins>>> = RefCell::new(None);
+    [Shared("a replay's clock and seed reach only the threads of that replay")]
+    static MEMBER: RefCell<Option<Arc<Origins>>> = RefCell::new(None);
 }
 
 pub(crate) fn publish_time(time: Duration) {
-    if REPLAYING.load(Ordering::Acquire) && crate::engine::field_world_is_live() {
+    if crate::engine::field_world_is_live() {
         PUBLISHER.try_initialized(|slot| {
             if let Some(origin) = slot.borrow().as_ref() {
                 origin.now.store(crate::clock::Moment::nanos(time), Ordering::Release);
             }
         });
-    }
-}
-
-struct OriginGuard;
-
-impl Drop for OriginGuard {
-    fn drop(&mut self) {
-        REPLAYING.store(false, Ordering::Release);
-        *ORIGINS.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -633,9 +663,8 @@ fn execute<C: FnOnce() -> crate::Element + Clone + 'static>(
     };
     let watch = watch.unwrap_or_else(|| Watch::for_log(&log));
     let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
-    *ORIGINS.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&origins));
-    REPLAYING.store(true, Ordering::Release);
-    let _guard = OriginGuard;
+    // Taken before its thread starts: every way out of here ends it.
+    let _ended = Ended(Arc::clone(&origins));
     let text = text.to_owned();
     let ui_origin = Arc::clone(&origins);
     let (send, recv) = mpsc::sync_channel(1);
@@ -643,6 +672,9 @@ fn execute<C: FnOnce() -> crate::Element + Clone + 'static>(
         .name("gui replay".to_owned())
         .stack_size(crate::layout::STACK)
         .spawn(move || {
+            // This thread is the replay's: its clock and seed, and those of
+            // the jobs it spawns, are the replay's, and no other thread's.
+            Member(Some(Arc::clone(&ui_origin))).enter();
             let epoch = ui_origin.epoch;
             // An observed schedule has no frame sample until its first grant.
             if log.observed.is_empty() {
@@ -765,6 +797,7 @@ fn origins_from(text: &str) -> Result<(InputLog, Arc<Origins>), String> {
             now: AtomicU64::new(setup),
             progress: Mutex::new(Progress::default()),
             cancelled: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         }),
     ))
 }
@@ -1238,6 +1271,154 @@ mod tests {
             },
         );
         assert_eq!(playback.outcome, Replayed::Clean);
+    }
+
+    /// A replay's clock and seed reach the replay's own threads (its UI
+    /// thread and the jobs that thread spawns, class 23) and no other thread
+    /// of the process (issue 979): a test running beside a replay reads its
+    /// own clock, not the replay's.
+    #[test]
+    fn a_replays_clock_reaches_only_its_own_threads() {
+        type Seen = (Option<u64>, bool, u64);
+        let probe_seen = || {
+            (
+                origins().map(|o| o.id),
+                crate::clock::scripted(),
+                crate::random::origin(),
+            )
+        };
+        let (go, wait) = mpsc::sync_channel::<()>(0);
+        let (done, finished) = mpsc::sync_channel::<()>(0);
+        // A thread of the process that is not the replay's: it reads the
+        // clock while the replay runs.
+        let outsider = std::thread::spawn(move || {
+            wait.recv().ok();
+            let seen: Seen = probe_seen();
+            done.send(()).ok();
+            seen
+        });
+        let job_seen = Arc::new(Mutex::new(None));
+        let worker_seen = Arc::new(Mutex::new(None));
+        let ui_seen = Arc::new(Mutex::new(None));
+        let (job, worker, ui) = (Arc::clone(&job_seen), Arc::clone(&worker_seen), Arc::clone(&ui_seen));
+        let playback = execute(
+            "gui-input-log 3\nwindow 100 100 1\nseed 7\n",
+            move || {
+                let (send, recv) = mpsc::sync_channel(1);
+                let task = crate::spawn(move |_| send.send(probe_seen()).ok(), |_| {});
+                *job.lock().expect("job sample") = Some(recv.recv_timeout(Duration::from_secs(3)).expect("job"));
+                // A list's view worker runs the app's `keep` (review r1 T1).
+                let (send, recv) = mpsc::sync_channel(1);
+                let list = crate::ListState::new(24.0);
+                let views = crate::list::Views::new(&list, crate::list::View::identity(1), |_| {});
+                let rows = crate::reactive::Collection::new([1_u32]);
+                views.spawn(
+                    rows.snapshot(),
+                    |v| u64::from(*v),
+                    move |_| {
+                        send.try_send(probe_seen()).ok();
+                        true
+                    },
+                    None::<fn(&u32, &u32) -> std::cmp::Ordering>,
+                );
+                *worker.lock().expect("worker sample") =
+                    Some(recv.recv_timeout(Duration::from_secs(3)).expect("worker"));
+                *ui.lock().expect("ui sample") = Some(probe_seen());
+                move || {
+                    let _kept = (&task, &views, &list);
+                    div().into_element()
+                }
+            },
+            RunOptions::default(),
+            None,
+            move || {
+                go.send(()).ok();
+                finished.recv().ok();
+            },
+        );
+        assert_eq!(playback.outcome, Replayed::Clean);
+        let outsider = outsider.join().expect("outsider");
+        let ui = ui_seen.lock().expect("ui sample").expect("setup ran");
+        let job = job_seen.lock().expect("job sample").expect("job ran");
+        let worker = worker_seen.lock().expect("worker sample").expect("worker ran");
+        assert!(
+            ui.0.is_some() && ui.1,
+            "the replay UI thread reads the replay's clock: {ui:?}"
+        );
+        assert_eq!(ui.2, 7, "and its seed");
+        assert_eq!(job, ui, "a job the replay spawned reads the replay's clock and seed");
+        assert_eq!(
+            worker, ui,
+            "a list's view worker the replay started reads the replay's clock and seed"
+        );
+        assert_eq!(outsider.0, None, "another thread sees no replay");
+        assert!(!outsider.1, "another thread's clock is not scripted by the replay");
+        // This thread is not the replay's either: the process's own seed.
+        assert_eq!(
+            outsider.2,
+            crate::random::origin(),
+            "another thread draws from the process's own seed"
+        );
+    }
+
+    /// What a job reads once released: its replay's id, whether the clock
+    /// is scripted, and the seed it draws from.
+    fn late_job_reads(setup_panics: bool) -> (Option<u64>, bool, u64) {
+        let (release, wait) = mpsc::channel::<()>();
+        let (report, result) = mpsc::channel();
+        let outcome = replay("gui-input-log 3\nwindow 100 100 1\nseed 7\n", move || {
+            let (ready, started) = mpsc::channel();
+            let task = crate::spawn(
+                move |_| {
+                    ready.send(()).ok();
+                    wait.recv_timeout(Duration::from_secs(10)).ok();
+                    report
+                        .send((
+                            origins().map(|o| o.id),
+                            crate::clock::scripted(),
+                            crate::random::origin(),
+                        ))
+                        .ok();
+                },
+                |()| {},
+            );
+            started.recv_timeout(Duration::from_secs(3)).expect("job started");
+            assert!(!setup_panics, "the app's setup panics");
+            move || {
+                let _kept = &task;
+                div().into_element()
+            }
+        });
+        if !setup_panics {
+            assert_eq!(outcome, Replayed::Clean);
+        }
+        release.send(()).ok();
+        result.recv_timeout(Duration::from_secs(3)).expect("job answered")
+    }
+
+    /// A job that outlives its replay (released after `replay` returned)
+    /// reads the process's clock and seed: a replay's membership ends with
+    /// it (issue 990). Inside the replay it read the replay's
+    /// (`a_replays_clock_reaches_only_its_own_threads`).
+    #[test]
+    fn a_job_that_outlives_its_replay_reads_the_process_clock() {
+        let late = late_job_reads(false);
+        assert_eq!(
+            late,
+            (None, false, crate::random::origin()),
+            "a job released after its replay returned reads no replay"
+        );
+    }
+
+    /// The same when the replay ends by the app's setup panicking.
+    #[test]
+    fn a_job_that_outlives_a_replay_whose_setup_panicked_reads_the_process_clock() {
+        let late = late_job_reads(true);
+        assert_eq!(
+            late,
+            (None, false, crate::random::origin()),
+            "a job released after its panicked replay returned reads no replay"
+        );
     }
 
     #[test]

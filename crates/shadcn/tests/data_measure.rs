@@ -79,12 +79,13 @@ fn table_interactions() -> Result<(), gui::ScenarioError> {
     #[cfg(not(debug_assertions))]
     assert!(keys.get() < (list.window().end - list.window().start) * 4);
     scene.settle()?;
-    let input = scene
-        .last()
-        .walk()
-        .find(|n| n.name == Some("input"))
-        .expect("editable row")
-        .bounds(gui::inspect::OUTSIDE);
+    // In window coordinates: under the list's scroller a node's bounds are
+    // in its content space (ADR-0048).
+    let frame = scene.last();
+    let input = gui::testing::window_bounds(
+        frame,
+        frame.walk().find(|n| n.name == Some("input")).expect("editable row"),
+    );
     scene.click(input.x + 4.0, input.y + 4.0);
     scene.settle()?;
     assert_eq!(measure(&mut scene, "type", &keys, |s| s.type_text("x"))?, (0, 0, 0));

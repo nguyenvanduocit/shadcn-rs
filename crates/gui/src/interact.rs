@@ -8841,7 +8841,10 @@ mod tests {
         let mut pass = |tree: &mut crate::layout::LayoutTree, ui: &InputState, moved: bool| {
             step += 1;
             let f = tree.layout(&build(step, moved), 400.0, 300.0, ui.state(), &mut motion, &mut text);
-            (f.epoch(), f.slot_changes.end(), f.slot_changes.discarded())
+            // The change count and the length of the log a trim leaves (the
+            // count less what trims dropped).
+            let end = f.slot_changes.end();
+            (f.epoch(), end, end.saturating_sub(f.slot_changes.discarded()))
         };
         pass(&mut tree, &ui, false);
         held.focus();
@@ -8855,6 +8858,7 @@ mod tests {
             let now = pass(&mut tree, &ui, false);
             ui.settle(&tree);
             assert_eq!(now.0, last.0, "the boxes move in place");
+            // A trim dropped entries: the count less the log length grew.
             let trimmed = now.1.saturating_sub(now.2) > last.1.saturating_sub(last.2);
             last = now;
             if trimmed {

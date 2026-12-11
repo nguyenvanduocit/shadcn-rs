@@ -1,4 +1,4 @@
-gui-input-log 2
+gui-input-log 3
 platform x11
 window 480 320 1
 source synthesized, not recorded: a mouse. Pointer motion as winit 0.30 reports CursorMoved, one event a device report: every 8 ms for a 125 Hz mouse, every 1 ms (with 0.2 ms jitter) for a 1000 Hz one; buttons as MouseInput at the last position; a notched wheel step (LineDelta) and clicks on the list right after it.

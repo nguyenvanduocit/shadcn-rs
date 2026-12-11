@@ -1,4 +1,4 @@
-gui-input-log 2
+gui-input-log 3
 platform macos
 window 480 320 2
 source synthesized, not recorded: a notched mouse wheel on macOS. AppKit reports it without precise deltas (hasPreciseScrollingDeltas false), scrollingDeltaY in lines, accelerated when the wheel spins fast, phase and momentumPhase None: LineDelta, no phase. Notches 120 ms apart, then a spin 25 ms apart with the acceleration rising and falling.

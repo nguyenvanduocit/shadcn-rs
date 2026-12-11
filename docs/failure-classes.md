@@ -124,6 +124,12 @@ Each class names the question to ask and where it bit us.
     replay?
     *FIELD-REPLAY r1 (Claude): replay seeded only its UI thread, so `gui::random` in a `gui::spawn` job drew from
     the replay process's own origin and two replays of one log differed.*
+    And the converse: does the replayed value reach only the replay's threads? A process-wide install leaks it to
+    every other thread of the process (a test running beside a replay read its frozen clock).
+    *TREE-GREEN-2 (issue 979, review r1 T1): the replay's clock and seed are thread membership. Every engine thread
+    that runs app code (a `gui::spawn` job, a list's view worker, a window's UI thread) starts through
+    `port::app_thread`, which carries its starter's membership. A raw `std::thread` the app starts itself during a
+    replay is not an engine thread and reads the process's own clock and seed.*
 24. **A target chosen by position, not by meaning.** When a check picks "the first" record of a kind as its target
     (the first incident, the first error), can an ordinary, machine-dependent record come first, or can a later
     event satisfy an earlier expectation?

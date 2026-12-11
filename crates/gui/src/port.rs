@@ -396,17 +396,40 @@ pub fn spawn<T: Send + 'static>(
         Arc::clone(&cancel.0),
     );
     let token = cancel.clone();
-    let started = std::thread::Builder::new().name("gui spawn".to_owned()).spawn(move || {
-        let out = job(&token);
-        if !token.is_cancelled() {
-            // Closed: its owner ended meanwhile; the result is dropped.
-            answer.send(out).ok();
-        }
-    });
+    let started = app_thread(
+        std::thread::Builder::new().name("gui spawn".to_owned()),
+        Box::new(move || {
+            let out = job(&token);
+            if !token.is_cancelled() {
+                // Closed: its owner ended meanwhile; the result is dropped.
+                answer.send(out).ok();
+            }
+        }),
+    );
     if started.is_err() {
         cancel.set();
     }
     Task { cancel, answered }
+}
+
+/// Start an engine thread that runs app code: a [`spawn`] job, a list's
+/// view worker, a window's UI thread. Every such thread starts here. It
+/// joins the field replay its starter belongs to, so the app code on it
+/// reads the replay's clock and seed as the recorded run read the live ones
+/// (class 23). Outside a replay it joins none. A raw `std::thread` the app
+/// starts itself joins none either.
+///
+/// # Errors
+/// When the OS refuses the thread ([`std::thread::Builder::spawn`]).
+pub(crate) fn app_thread(
+    builder: std::thread::Builder,
+    run: Box<dyn FnOnce() + Send>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    let replay = crate::field::replay::Member::here();
+    builder.spawn(move || {
+        replay.enter();
+        run();
+    })
 }
 
 #[cfg(test)]

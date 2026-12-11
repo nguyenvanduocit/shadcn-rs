@@ -49,8 +49,25 @@ pub fn start_trace() {
 
 /// What was recorded since the last [`start_trace`] or `take_trace`; it keeps
 /// recording. Empty when tracing is off.
+///
+/// The reads keep their buffer: a frame's report takes the trace inside the
+/// frame's heap count, and the reads are recorded while the frame is built,
+/// so a take costs one copy of them however many signals the frame read,
+/// and recording the next frame's allocates nothing until it outgrows the
+/// most read before (issue 941). The writes, mostly recorded by the handler
+/// before the frame, move out as they are.
 pub fn take_trace() -> ReactiveTrace {
-    runtime::with(|rt| rt.trace.as_mut().map(std::mem::take).unwrap_or_default())
+    runtime::with(|rt| {
+        rt.trace.as_mut().map_or_else(ReactiveTrace::default, |t| {
+            let reads = t.reads.clone();
+            t.reads.clear();
+            ReactiveTrace {
+                writes: std::mem::take(&mut t.writes),
+                reads,
+                effect_runs: std::mem::take(&mut t.effect_runs),
+            }
+        })
+    })
 }
 
 /// Stop recording on this thread.
@@ -259,4 +276,42 @@ pub fn write_probe(id: u64, text: &str) -> Result<(), String> {
         return Err(format!("no labeled signal #{id}"));
     };
     write(node, text).unwrap_or_else(|| Err(format!("signal #{id} was disposed")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame's report takes the trace (TREE-GREEN-2, issue 941): what
+    /// recording and taking cost on the frame's heap is one copy of each
+    /// list that has something, however many signals the frame read, so a
+    /// measure comparing two frames' allocations does not see how many
+    /// signals each read through the inspector's own buffer.
+    #[test]
+    fn a_taken_trace_costs_the_same_however_many_signals_were_read() {
+        let signals: Vec<Signal<u8>> = (0..9).map(|_| Signal::new(0)).collect();
+        start_trace();
+        // The first frame reads them all: the buffer grows to its high mark.
+        for s in &signals {
+            s.get();
+        }
+        drop(take_trace());
+        let frame = |reads: usize| {
+            crate::heap::allocations(|| {
+                for s in signals.iter().take(reads) {
+                    s.get();
+                }
+                take_trace().reads.len()
+            })
+        };
+        let few = frame(4);
+        let many = frame(9);
+        stop_trace();
+        assert_eq!((few.0, many.0), (4, 9), "each frame's reads are its own");
+        assert_eq!(
+            few.1, many.1,
+            "taking a trace costs the same for 4 and 9 reads: {few:?} {many:?}"
+        );
+        assert!(few.1 <= 1, "one copy of the reads at most: {few:?}");
+    }
 }

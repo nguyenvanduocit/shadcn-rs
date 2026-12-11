@@ -374,7 +374,17 @@ impl Inner {
         let to = self.shared.slot().to.take();
         if let Some(to) = to {
             let shared = Arc::clone(&self.shared);
-            std::thread::spawn(move || work(&shared, &to));
+            // The worker runs the app's `keep` and `order`: an app thread
+            // (a field replay's, when one asks).
+            let kept = to.clone();
+            let started = crate::port::app_thread(
+                std::thread::Builder::new().name("gui list views".to_owned()),
+                Box::new(move || work(&shared, &to)),
+            );
+            if started.is_err() {
+                // Refused by the OS: the next ask tries again.
+                self.shared.slot().to = Some(kept);
+            }
         }
         let Some((request, old, shape)) = self.write(|s| {
             s.asked = s.asked.wrapping_add(1);

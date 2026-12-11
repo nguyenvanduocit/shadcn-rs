@@ -1622,10 +1622,12 @@ fn spawn(
     let (mail, mail_render, mail_route) = (to_ui.clone(), to_render.clone(), Arc::clone(&forwarding));
     let render_quit = to_render.clone();
     let noted = Arc::clone(&priorities);
-    let ui_thread = std::thread::Builder::new()
-        .name("gui ui".to_owned())
-        .stack_size(crate::layout::STACK)
-        .spawn(move || {
+    // The app's setup and turns run here: an app thread (class 23).
+    let ui_thread = crate::port::app_thread(
+        std::thread::Builder::new()
+            .name("gui ui".to_owned())
+            .stack_size(crate::layout::STACK),
+        Box::new(move || {
             let _exit = field_sender.as_ref().map(crate::field::Sender::track_thread_exit);
             note(&noted, "ui", priority::set_current(ThreadType::Ui));
             crate::field::enter_ui(field_sender);
@@ -1657,7 +1659,8 @@ fn spawn(
             );
             render_quit.send(ToRender::Quit).ok();
             drop(handler);
-        })?;
+        }),
+    )?;
     let (field, ui) = match field {
         Some(session) => (Some((session, ui_thread)), None),
         None => (None, Some(ui_thread)),

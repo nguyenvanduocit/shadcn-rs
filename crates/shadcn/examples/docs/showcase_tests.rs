@@ -191,11 +191,15 @@ fn within(frame: &Frame, node: &FrameNode, at: usize) -> bool {
         .is_some_and(|i| frame.ancestors(i).any(|n| n == at))
 }
 
+/// Where the node named `name` is in the window: under a scroller a frame
+/// node's bounds are in its content space (ADR-0048), and a click or a
+/// reveal needs window coordinates.
 fn bounds_of(s: &Scenario, name: &str) -> Bounds {
-    s.last()
+    let frame = s.last();
+    frame
         .walk()
         .find(|n| n.name == Some(name))
-        .map(|n| n.bounds(OUTSIDE))
+        .map(|n| gui::testing::window_bounds(frame, n))
         .unwrap_or_else(|| panic!("no node named {name:?}"))
 }
 
@@ -235,7 +239,8 @@ fn table_rows(s: &Scenario) -> Vec<Vec<String>> {
     let mut rows: Vec<(f32, usize)> = frame
         .walk()
         .filter(|n| n.name == Some("data-row") && !n.look.invisible)
-        .filter_map(|n| Some((n.bounds(OUTSIDE).y, frame.index_of(n.id)?)))
+        // In window coordinates, as the body's box (ADR-0048).
+        .filter_map(|n| Some((gui::testing::window_bounds(frame, n).y, frame.index_of(n.id)?)))
         // In view: its top inside the body's box.
         .filter(|&(y, _)| y >= body.y - 1.0 && y < body.y + body.height)
         .collect();
@@ -245,7 +250,7 @@ fn table_rows(s: &Scenario) -> Vec<Vec<String>> {
             let mut cells: Vec<(f32, String)> = frame
                 .walk()
                 .filter(|n| !n.look.invisible && within(frame, n, at))
-                .filter_map(|n| text_of(n).map(|t| (n.bounds(OUTSIDE).x, t.to_owned())))
+                .filter_map(|n| text_of(n).map(|t| (gui::testing::window_bounds(frame, n).x, t.to_owned())))
                 .collect();
             cells.sort_by(|a, b| a.0.total_cmp(&b.0));
             cells.into_iter().map(|(_, t)| t).collect()
@@ -810,12 +815,15 @@ fn recorded_chart_ticks_fit_in_the_viewport() {
         let page = bounds_of(s, "showcase");
         let viewport = bounds_of(s, "docs-main");
         for label in labels {
-            let tick = s
-                .last()
-                .walk()
-                .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), label).is_some())
-                .expect("request tick")
-                .bounds(OUTSIDE);
+            // In window coordinates, as the chart's and the reader's boxes.
+            let frame = s.last();
+            let tick = gui::testing::window_bounds(
+                frame,
+                frame
+                    .walk()
+                    .find(|node| gui::inspect::find_text(std::slice::from_ref(*node), label).is_some())
+                    .expect("request tick"),
+            );
             assert!(
                 tick.y >= page.y.max(viewport.y)
                     && tick.y + tick.height <= (page.y + page.height).min(viewport.y + viewport.height),
