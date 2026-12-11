@@ -1488,7 +1488,10 @@ impl RenderThread {
             // looked for a short while, a bounded tail after the last frame.
             let poll = self.settle_presents(now);
             let gesture_end = self.compositor.latch.expires_at().map(clock::instant_of);
-            let until = paused.into_iter().chain(poll).chain(gesture_end).min();
+            // Spare layer textures age by the clock while no frame is
+            // drawn, and are let go when due (one wake for it).
+            let spare = self.gpu.rest(now);
+            let until = paused.into_iter().chain(poll).chain(gesture_end).chain(spare).min();
             let msg = match self.next(until) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -4074,6 +4077,88 @@ mod tests {
             after > before,
             "the loss woke the thread, which made its device again and drew"
         );
+    }
+
+    /// GPU-QUICK r1 review (Q3; failure class 46): a layer texture let go
+    /// when an overlay closed is spare for the next layer of its size, but
+    /// not for ever: a thread at rest draws no frame to age it by, so it is
+    /// aged by the clock ([`GpuRenderer::rest`]) and returned half a second
+    /// after the thread first rests with it, with one wake for that.
+    #[test]
+    fn spare_layer_textures_are_returned_once_the_thread_rests() {
+        use crate::scene::{Changed, EffectNode, Item, PixelRect, State};
+        let Some((mut thread, tx)) = ticking() else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let mut text = Glyphs::for_os();
+        let page = |open: bool| {
+            let mut scene = Scene::new((256, 256), 1.0, Some(crate::Color::WHITE));
+            if open {
+                let effect = scene.add_effect(EffectNode {
+                    opacity: 0.5,
+                    region: Some(PixelRect {
+                        x: 0,
+                        y: 0,
+                        width: 200,
+                        height: 150,
+                    }),
+                    ..EffectNode::default()
+                });
+                for (x, color) in [(0.0, crate::Color::BLACK), (50.0, crate::Color::hex(0x2563eb))] {
+                    scene.push_under(
+                        State {
+                            effect,
+                            ..State::default()
+                        },
+                        vec![Item::Rect {
+                            bounds: crate::Bounds {
+                                x,
+                                y: 0.0,
+                                width: 150.0,
+                                height: 150.0,
+                            },
+                            color,
+                        }],
+                    );
+                }
+            }
+            scene
+        };
+        let mut frame = |thread: &mut RenderThread, open: bool| {
+            thread.gpu.render(&page(open), &Changed::all(), &mut text);
+            thread.gpu.end_frame();
+            thread.gpu.held().layers.bytes
+        };
+        let base = frame(&mut thread, false);
+        assert!(frame(&mut thread, true) > base, "an overlay holds a layer");
+        assert!(frame(&mut thread, false) > base, "closed: its texture is spare");
+        assert!(!thread.busy(), "nothing to draw: it rests");
+        // It rests (a message ends the first wait at once), then sleeps
+        // until the spare's time is up; a late wake keeps a thread that
+        // would sleep for ever from hanging the test.
+        tx.send(ToRender::Wake).ok();
+        assert!(thread.step());
+        let late = tx.clone();
+        let waker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            late.send(ToRender::Wake).ok();
+        });
+        let asleep = Instant::now();
+        assert!(thread.step());
+        let slept = asleep.elapsed();
+        tx.send(ToRender::Wake).ok();
+        assert!(thread.step());
+        assert_eq!(
+            thread.gpu.held().layers.bytes,
+            base,
+            "at rest past its time, the spare texture is returned (slept {slept:?})"
+        );
+        assert!(
+            slept < Duration::from_secs(1),
+            "woken by the spare's time, not the late wake: {slept:?}"
+        );
+        waker.join().ok();
     }
 
     #[test]

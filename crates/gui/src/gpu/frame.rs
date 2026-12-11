@@ -402,6 +402,32 @@ pub(super) struct CachedLayer {
     used: u64,
 }
 
+/// A layer texture no effect holds, kept for the next that wants one of
+/// its size (issue 995): taken by size alone, whoever owned it, as
+/// Impeller's render-target cache hands a texture to any request of the
+/// same description. Every layer texture is in the renderer's format, so
+/// the size is the whole description. It holds nothing worth keeping: a
+/// layer pass clears what it draws into.
+///
+/// A spare ages by frames while frames are drawn and by the clock while
+/// the renderer rests ([`GpuRenderer::rest`]): a renderer that draws no
+/// frame would otherwise hold it for ever (failure class 46).
+pub(super) struct SpareLayer {
+    pub texture: Texture,
+    /// The last frame an effect composited it.
+    used: u64,
+    /// The effect that last held it (ties between spares break on it).
+    effect: u32,
+    /// When the renderer was first at rest with it.
+    rested: Option<std::time::Instant>,
+}
+
+/// How long a spare layer texture is kept once the renderer rests: as long
+/// as the display's ticks run on with nothing to draw
+/// (`gui_display::IDLE`), so an overlay closed and another opened in one
+/// burst of use share a texture, and an app at rest holds none.
+pub(crate) const SPARE_REST: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// What a frame decided for an effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fx {
@@ -2305,33 +2331,43 @@ impl GpuRenderer {
         }
     }
 
-    /// The pass that copies the canvas onto the window's frame texture:
-    /// pixel for pixel, at the canvas's own size. A surface of another
-    /// size (resized, the frame laid out at the new size not committed
-    /// yet) is cleared to the canvas's background first, and shows the
-    /// last frame in its corner over it.
     /// Copy the canvas onto the window's frame, over an overlay gone.
     pub(super) fn blit(&mut self) {
         self.submit(&[self.blit_pass()], None, Some(self.frame));
     }
 
+    /// Whether the copy onto the window's frame loads the frame's old
+    /// pixels (tests).
+    #[cfg(test)]
+    pub(super) fn blit_loads(&self) -> bool {
+        self.blit_pass().clear.is_none()
+    }
+
+    /// The pass that copies the canvas onto the window's frame texture:
+    /// pixel for pixel, at the canvas's own size. A surface of another
+    /// size (resized, the frame laid out at the new size not committed
+    /// yet) shows the last frame in its corner over the canvas's
+    /// background.
+    ///
+    /// The pass clears to that background whatever the sizes (issue 992):
+    /// the copy replaces each pixel it covers (no blend) and the clear is
+    /// what shows beyond it, so no pixel of the frame texture as it was is
+    /// ever shown: the GPU may discard its old contents instead of loading
+    /// them. What that saves is not measured here.
     fn blit_pass(&self) -> PassPlan {
         let (size, background) = self.canvas.as_ref().map_or(((1, 1), None), |c| (c.size, c.background));
-        let other = self.window.as_ref().is_some_and(|w| w.size() != size);
+        let [r, g, b, a] = background.unwrap_or([255; 4]).map(|v| f64::from(v) / 255.0);
         PassPlan {
             target: PassTarget::Blit,
             to_canvas: IDENTITY,
             stop: 0,
             origin: (0, 0),
             size,
-            clear: other.then(|| {
-                let [r, g, b, a] = background.unwrap_or([255; 4]).map(|v| f64::from(v) / 255.0);
-                wgpu::Color {
-                    r: r * a,
-                    g: g * a,
-                    b: b * a,
-                    a,
-                }
+            clear: Some(wgpu::Color {
+                r: r * a,
+                g: g * a,
+                b: b * a,
+                a,
             }),
             parts: Vec::new(),
         }
@@ -2428,7 +2464,23 @@ impl GpuRenderer {
         self.capture_bands(scene, overlay, text, false)?.out
     }
 
+    /// Draw `scene` (and `overlay`) whole aside, in bands no taller than a
+    /// texture may be, and read them back. Layers it drew are held to the
+    /// frame's limits when it ends, however it ends: a capture is no frame,
+    /// so no frame's end would.
     pub(super) fn capture_bands(
+        &mut self,
+        scene: &Scene,
+        overlay: Option<&Scene>,
+        text: &mut Glyphs,
+        asynchronous: bool,
+    ) -> Option<Capture> {
+        let capture = self.capture_bands_drawn(scene, overlay, text, asynchronous);
+        self.trim_layers();
+        capture
+    }
+
+    fn capture_bands_drawn(
         &mut self,
         scene: &Scene,
         overlay: Option<&Scene>,
@@ -2787,7 +2839,21 @@ impl GpuRenderer {
             }
             let texture = match self.layers.remove(&l) {
                 Some(c) if c.texture.size == size => c.texture,
-                _ => self.layer_texture(size),
+                old => {
+                    // Outgrown or shrunk past a step: its texture is spare
+                    // (nothing of this frame reads it, every read of a
+                    // layer goes through its effect), and one of the new
+                    // size is taken from the spare ones when there is.
+                    if let Some(c) = old {
+                        self.spare_layers.push(SpareLayer {
+                            texture: c.texture,
+                            used: c.used,
+                            effect: l,
+                            rested: None,
+                        });
+                    }
+                    self.take_layer_texture(size)
+                }
             };
             self.layers.insert(
                 l,
@@ -3292,24 +3358,96 @@ impl GpuRenderer {
         push_op(ops, Op::Slug(index..index.saturating_add(1)));
     }
 
-    /// Let go of layers not composited for a while, and the oldest past the budget.
+    /// A texture `size` for a layer: a spare one of that size, the last
+    /// used first (then the highest effect id: no tie is left to the order
+    /// spares were stored in), else a new one.
+    fn take_layer_texture(&mut self, size: (u32, u32)) -> Texture {
+        let spare = self
+            .spare_layers
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.texture.size == size)
+            .max_by_key(|(_, s)| (s.used, s.effect))
+            .map(|(i, _)| i);
+        match spare {
+            Some(i) => self.spare_layers.swap_remove(i).texture,
+            None => self.layer_texture(size),
+        }
+    }
+
+    /// Layers no effect drew in this frame are spare; spare ones and layers
+    /// not composited for [`LAYER_FRAMES`] are let go, and past the budget
+    /// the oldest spare ones first, then the oldest layers.
     pub(super) fn end_layers(&mut self) {
         let frame = self.frame;
         let live = &self.layered;
-        self.layers
-            .retain(|e, l| live.contains(e) && frame.saturating_sub(l.used) < LAYER_FRAMES);
-        let mut total: usize = self.layers.values().map(|l| l.texture.bytes()).sum();
+        let gone = self
+            .layers
+            .extract_if(|e, l| !live.contains(e) || frame.saturating_sub(l.used) >= LAYER_FRAMES)
+            .map(|(effect, l)| SpareLayer {
+                texture: l.texture,
+                used: l.used,
+                effect,
+                rested: None,
+            });
+        self.spare_layers.extend(gone);
+        self.trim_layers();
+        for slot in self.transient_slots.drain(..) {
+            self.slots.give(slot);
+        }
+    }
+
+    /// Hold the layers and spare textures to their limits: spare ones not
+    /// composited for [`LAYER_FRAMES`] are let go, and past
+    /// [`LAYER_BUDGET`] the oldest spare ones first, then the oldest
+    /// layers, ties broken by effect id and size. At a frame's end and a
+    /// capture's (which can outgrow a layer again and again with no frame).
+    pub(super) fn trim_layers(&mut self) {
+        let frame = self.frame;
+        self.spare_layers
+            .retain(|s| frame.saturating_sub(s.used) < LAYER_FRAMES);
+        let mut total: usize = self
+            .layers
+            .values()
+            .map(|l| l.texture.bytes())
+            .chain(self.spare_layers.iter().map(|s| s.texture.bytes()))
+            .sum();
         while total > LAYER_BUDGET {
-            let Some((&oldest, _)) = self.layers.iter().min_by_key(|(_, l)| l.used) else {
+            let oldest_spare = self
+                .spare_layers
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, s)| (s.used, s.effect, s.texture.size))
+                .map(|(i, _)| i);
+            if let Some(i) = oldest_spare {
+                let s = self.spare_layers.swap_remove(i);
+                total = total.saturating_sub(s.texture.bytes());
+                continue;
+            }
+            let Some((&oldest, _)) = self.layers.iter().min_by_key(|(e, l)| (l.used, **e)) else {
                 break;
             };
             if let Some(l) = self.layers.remove(&oldest) {
                 total = total.saturating_sub(l.texture.bytes());
             }
         }
-        for slot in self.transient_slots.drain(..) {
-            self.slots.give(slot);
+    }
+
+    /// The renderer at rest at `now`: its thread has nothing to draw and
+    /// will draw no frame to age spare textures by. Each spare is aged by
+    /// the clock from when the renderer was first at rest with it, and let
+    /// go [`SPARE_REST`] after; when the next is due, for the thread to
+    /// wake then (once), or `None` when none is held.
+    pub(crate) fn rest(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        for s in &mut self.spare_layers {
+            s.rested.get_or_insert(now);
         }
+        self.spare_layers
+            .retain(|s| s.rested.is_none_or(|at| now.saturating_duration_since(at) < SPARE_REST));
+        self.spare_layers
+            .iter()
+            .filter_map(|s| s.rested?.checked_add(SPARE_REST))
+            .min()
     }
 
     /// Upload what changed and draw `passes` (into `external` where they

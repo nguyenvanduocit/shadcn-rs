@@ -227,7 +227,11 @@ fn shade_path(input: PathVarying) -> PathShaded {
     if (du(job, 22u) == 1u && skipped) {
         color = vec4<f32>(0.0, 1.0, 0.0, 1.0);
     }
-    let out = premul(color) * cov;
+    var out = premul(color);
+    if (du(job, 12u) == 1u && du(job, 14u) > 1u && !(du(job, 22u) == 1u && skipped)) {
+        out = dithered(out, window);
+    }
+    out = out * cov;
     return PathShaded(out, vec4<f32>(out.a));
 }
 

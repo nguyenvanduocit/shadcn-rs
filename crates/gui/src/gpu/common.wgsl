@@ -220,6 +220,24 @@ fn premul(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.rgb * c.a, c.a);
 }
 
+// A gradient's premultiplied colour `c` at the pixel `window` (in target
+// pixels), dithered (issue 994, ADR-0017): the 4x4 Bayer threshold of the
+// pixel, centred on zero, at most 15/32 of a level (1/255) either way, is
+// added to its colour before the target quantises it. A ramp too shallow
+// for 8 bits then shows its two nearest levels in proportion instead of
+// flat bands; a level it hits exactly stays as it is. Keyed on the integer
+// pixel (GPUI's `dither_offset`, at half its strength), so it is
+// deterministic: a damage redraw, a whole one and a replay agree. Each
+// channel stays within `[0, alpha]`: a premultiplied colour is never
+// brighter than its coverage (a near-clear gradient stays clear).
+fn dithered(c: vec4<f32>, window: vec2<f32>) -> vec4<f32> {
+    let cell = vec2<u32>(vec2<i32>(floor(window)) & vec2<i32>(3));
+    let z = cell.x ^ cell.y;
+    let threshold = ((z & 1u) << 3u) | ((cell.y & 1u) << 2u) | (z & 2u) | ((cell.y & 2u) >> 1u);
+    let offset = ((f32(threshold) + 0.5) / 16.0 - 0.5) / 255.0;
+    return vec4<f32>(clamp(c.rgb + vec3<f32>(offset), vec3<f32>(0.0), vec3<f32>(c.a)), c.a);
+}
+
 fn to_linear(c: f32) -> f32 {
     if (c <= 0.04045) {
         return c / 12.92;

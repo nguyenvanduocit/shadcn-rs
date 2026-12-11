@@ -61,7 +61,7 @@ use self::arena::Scratch;
 use self::atlas::{Atlas, Made, Slot};
 use self::chunks::Kept;
 use self::damage::Rect;
-use self::frame::{CachedLayer, FrameData, MaskJob};
+use self::frame::{CachedLayer, FrameData, MaskJob, SpareLayer};
 use self::path::{ComputePipelines, Paint, Paths};
 use self::slug::{SLUG, SlugKey, Slugs};
 use self::words::{Table, Words};
@@ -984,9 +984,11 @@ pub struct GpuRenderer {
     /// pixels it covers (the damage of the next frame is what differs).
     shown: crate::hash::Map<u64, (u64, Rect)>,
     /// Layers kept with what they hold, and the effects the last frame
-    /// drew in a layer (a layer of any other is given back).
+    /// drew in a layer (a layer of any other is spare).
     layers: crate::hash::Map<u32, CachedLayer>,
     layered: crate::hash::Set<u32>,
+    /// Layer textures no effect holds, for the next layer of their size.
+    spare_layers: Vec<SpareLayer>,
     /// The layers the last plan drew, as stages, by effect: what hit
     /// testing reads ([`Self::shown_stages`]), made again only when they
     /// change; `stage_work` is where they are made.
@@ -1029,6 +1031,9 @@ pub struct GpuRenderer {
     bind_groups: BindGroups,
     /// Bind groups made since the renderer was: none in a steady frame.
     bind_groups_made: u64,
+    /// Layer and mask textures made since the renderer was (tests).
+    #[cfg(test)]
+    layer_textures_made: u64,
     /// Glyphs and icons rasterized since the renderer was made.
     rasters: u64,
     /// What the last frame did.
@@ -1633,6 +1638,7 @@ impl GpuRenderer {
             shown: crate::hash::Map::default(),
             layers: crate::hash::Map::default(),
             layered: crate::hash::Set::default(),
+            spare_layers: Vec::new(),
             shown_stages: std::sync::Arc::from(Vec::new()),
             stage_work: Vec::new(),
             overlaps: crate::hash::Map::default(),
@@ -1665,6 +1671,8 @@ impl GpuRenderer {
             banded_ok: None,
             bind_groups: BindGroups::default(),
             bind_groups_made: 1,
+            #[cfg(test)]
+            layer_textures_made: 0,
             rasters: 0,
             drawn: Drawn::default(),
             overlaid: (false, false),
@@ -2107,6 +2115,10 @@ impl GpuRenderer {
     /// A texture `size` to draw a layer or mask into.
     fn layer_texture(&mut self, size: (u32, u32)) -> Texture {
         self.bind_groups_made = self.bind_groups_made.saturating_add(1);
+        #[cfg(test)]
+        {
+            self.layer_textures_made = self.layer_textures_made.saturating_add(1);
+        }
         texture(&self.device, &self.queue, &self.layouts.extra, size, self.format, None)
     }
 
@@ -2288,11 +2300,15 @@ impl Renderer for GpuRenderer {
                 self.images.values().flatten().map(|i| i.texture.bytes()).sum(),
             ),
             paths: count(self.paths.jobs_held(), self.paths.bytes()),
+            // Counted: the effects that hold a layer. Their bytes, and those
+            // of every other texture of the kind: spare layers, masks,
+            // backdrop reads and the canvas.
             layers: count(
                 self.layers.len(),
                 self.layers
                     .values()
                     .map(|l| l.texture.bytes())
+                    .chain(self.spare_layers.iter().map(|s| s.texture.bytes()))
                     .sum::<usize>()
                     .saturating_add(masks)
                     .saturating_add(self.reads.bytes())

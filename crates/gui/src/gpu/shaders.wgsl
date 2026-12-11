@@ -402,8 +402,11 @@ fn shade(input: Varying) -> Shaded {
         }
         case KIND_GRADIENT: {
             let count = (head >> ARG_LOW_SHIFT) & ARG_MASK;
-            let g = record_gradient(at + 16u, count, p, w4(at + 12u));
-            out = premul(g) * rrect_cov(p, w4(at + 4u), w4(at + 8u));
+            var g = premul(record_gradient(at + 16u, count, p, w4(at + 12u)));
+            if (count > 1u) {
+                g = dithered(g, window);
+            }
+            out = g * rrect_cov(p, w4(at + 4u), w4(at + 8u));
         }
         case KIND_MONO, KIND_MASK, KIND_COLOR, KIND_LCD: {
             let page = i32((head >> ARG_LOW_SHIFT) & ARG_MASK);
@@ -477,8 +480,11 @@ fn shade(input: Varying) -> Shaded {
             }
             if ((head & F_INNER) != 0u) {
                 let count = (head >> ARG_HIGH_SHIFT) & ARG_MASK;
-                let g = premul(record_gradient(at + 20u, count, p, w4(at + 16u)))
-                    * rrect_cov(p, w4(at + 12u), vec4<f32>(0.0));
+                var g = premul(record_gradient(at + 20u, count, p, w4(at + 16u)));
+                if (count > 1u) {
+                    g = dithered(g, window);
+                }
+                g = g * rrect_cov(p, w4(at + 12u), vec4<f32>(0.0));
                 fill = g + fill * (1.0 - g.a);
             }
             let texel = vec2<i32>(floor(p - a.xy));

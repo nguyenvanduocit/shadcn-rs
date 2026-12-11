@@ -269,3 +269,13 @@ Each class names the question to ask and where it bit us.
     pass's parts while the encoder's total covered every pass, so a page with a layer failed their equality
     and inflated their ratio. `DataRuntime::replay` now returns its own calls, `encode_pass` returns its own
     and its nested passes' apart, and an overlay keeps its calls out of the frame's.*
+46. **An age counted in frames on a path that stops drawing.** When a cache, pool or retained resource expires
+    after N frames (or N commits, N turns), does it ever expire on a path that stops producing them: an idle
+    window, a render thread asleep, a hidden or occluded surface, a capture or test that draws no frame? Close
+    the thing that let the resource go, then draw nothing, and check that its bytes come back within a bounded
+    time; and drive the paths that allocate without ending a frame (a capture) and check the bound holds there
+    too. Age such a resource by the clock while nothing is drawn, with one wake to let it go.
+    *GPU-QUICK r1 (Q3; Q2): spare layer textures aged by frames drawn, so an app at rest after closing a 1500x1100
+    overlay held 7 MB until its next frame, which might never come; and repeated captures, which end no frame,
+    grew the spares past the 64 MiB layer budget (72.8 MB). `GpuRenderer::rest` now ages spares by the clock
+    while the render thread sleeps, and a capture holds layers to the budget when it ends.*

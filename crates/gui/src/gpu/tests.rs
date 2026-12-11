@@ -5058,3 +5058,453 @@ fn literal_sdr_channels_are_normalized_in_gpu_parameters() {
         assert_eq!(super::rgba(raw), [1.0, 0.0, 0.0, expected]);
     }
 }
+
+/// Issue 992: the pass that copies the canvas onto the window's texture
+/// writes every pixel of it (no blend, the canvas's size or the window's
+/// background beyond it), so it never asks the GPU to load the texture's
+/// old pixels: it clears, at every size, equal or not.
+#[test]
+fn the_present_copy_clears_the_window_texture_it_overwrites() {
+    let mut gpu = GpuRenderer::with_virtual_window((64, 48)).expect("a GPU (CI paints on lavapipe)");
+    let mut text = Glyphs::for_os();
+    let dark = Color::hex(0x09090b);
+    let a = solid(rect(0.0, 0.0, 64.0, 48.0), dark);
+    let mut scene = chunks((64, 48), &[(1, State::default(), &a)]);
+    scene.background = Some(dark);
+    gpu.acquire();
+    gpu.render(&scene, &Changed::all(), &mut text);
+    gpu.end_frame();
+    for size in [(64, 48), (100, 70), (48, 36), (100, 36)] {
+        gpu.virtual_display().window = size;
+        gpu.resize(size);
+        assert!(
+            !gpu.blit_loads(),
+            "a window of {size:?} over a 64x48 canvas: the copy clears, it does not load"
+        );
+    }
+}
+
+/// Issue 992: what the window shows is the canvas, pixel for pixel, on
+/// frames that change and on a frame after a resize (the canvas in the
+/// corner, the root's background beyond it, cut where the window ends).
+/// The canvas is read back on its own: an independent account of what
+/// each shown pixel must be.
+#[test]
+fn the_window_shows_the_canvas_pixel_for_pixel_with_the_copy_clearing() {
+    let mut gpu = GpuRenderer::with_virtual_window((64, 48)).expect("a GPU (CI paints on lavapipe)");
+    let mut text = Glyphs::for_os();
+    let dark = Color::hex(0x09090b);
+    let page = solid(rect(0.0, 0.0, 64.0, 48.0), dark);
+    let scene_with = |x: f32, color: Color| {
+        let b = solid(rect(x, 10.0, 20.0, 20.0), color);
+        let mut scene = chunks((64, 48), &[(1, State::default(), &page), (2, State::default(), &b)]);
+        scene.background = Some(dark);
+        scene
+    };
+    let mut check = |gpu: &mut GpuRenderer, scene: &Scene, window: (u32, u32), what: &str| {
+        gpu.acquire();
+        gpu.render(scene, &Changed::all(), &mut text);
+        gpu.end_frame();
+        let shown = gpu.read_shown().expect("a frame shown");
+        let canvas = gpu.read_canvas().expect("a canvas");
+        assert_eq!((shown.width(), shown.height()), window, "{what}");
+        for y in 0..window.1 {
+            for x in 0..window.0 {
+                let want = canvas.pixel(x, y).unwrap_or([9, 9, 11, 255]);
+                assert_eq!(at(&shown, x, y), want, "{what}: ({x}, {y})");
+            }
+        }
+    };
+    for (i, (x, color)) in [(4.0, Color::BLACK), (30.0, Color::hex(0x2563eb)), (12.0, Color::WHITE)]
+        .into_iter()
+        .enumerate()
+    {
+        check(&mut gpu, &scene_with(x, color), (64, 48), &format!("frame {i}"));
+    }
+    for size in [(100, 70), (48, 36), (100, 36)] {
+        gpu.virtual_display().window = size;
+        gpu.resize(size);
+        check(
+            &mut gpu,
+            &scene_with(30.0, Color::BLACK),
+            size,
+            &format!("resized to {size:?}"),
+        );
+    }
+}
+
+/// Overlays a page can show: their size and where they sit. A popover, a
+/// tooltip, a dialog, and a second popover (a submenu) of the first's size.
+const OVERLAYS: [(u32, u32, i32); 4] = [(200, 150, 10), (80, 30, 230), (400, 300, 60), (200, 150, 300)];
+
+/// A page with an overlay over it when `open` names one.
+fn page_with_overlay(open: Option<usize>) -> Scene {
+    page_with_overlays(open.as_slice())
+}
+
+/// A page with the overlays `open` (indices of [`OVERLAYS`], ascending)
+/// over it: each two overlapping boxes faded together (so they take a
+/// layer) under an effect at an index of its own, whatever else is open
+/// (a popover, a tooltip and a dialog are different effects).
+fn page_with_overlays(open: &[usize]) -> Scene {
+    let page = solid(rect(0.0, 0.0, 512.0, 384.0), Color::hex(0xf4f4f5));
+    let mut scene = chunks((512, 384), &[(1, State::default(), &page)]);
+    for &k in open {
+        let Some(&(width, height, x)) = OVERLAYS.get(k) else {
+            continue;
+        };
+        while scene.properties.effects.len() <= k {
+            scene.add_effect(EffectNode::default());
+        }
+        let effect = scene.add_effect(EffectNode {
+            opacity: 0.9,
+            region: Some(PixelRect {
+                x,
+                y: 10,
+                width,
+                height,
+            }),
+            ..EffectNode::default()
+        });
+        let state = State {
+            effect,
+            ..State::default()
+        };
+        let (x, w, h) = (i32_to_f32(x), u32_to_f32(width), u32_to_f32(height));
+        let a = solid(rect(x, 10.0, w * 0.75, h * 0.75), Color::hex(0x2563eb));
+        let b = solid(rect(x + w * 0.25, 10.0 + h * 0.25, w * 0.75, h * 0.75), Color::BLACK);
+        let id = u64::try_from(k).unwrap_or(0).saturating_mul(2).saturating_add(10);
+        for (id, d) in [(id, a), (id.saturating_add(1), b)] {
+            scene.chunks.push(crate::scene::Chunk {
+                id: crate::scene::ChunkId::new(id),
+                state,
+                display: d,
+            });
+        }
+    }
+    scene
+}
+
+/// Issue 995: a layer texture let go (its overlay closed) is taken by the
+/// next effect that wants a layer of its size, whoever owned it: after
+/// one popover, tooltip and dialog cycle, the same cycle again makes no
+/// texture and no bind group. Each frame of it shows what a renderer that
+/// never drew before draws for the same scene (a reused texture is
+/// cleared, never shows its last owner's pixels).
+#[test]
+fn layer_textures_are_reused_across_effects_of_the_same_size() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let steps = [Some(0), None, Some(1), None, Some(2), None];
+    let fresh: Vec<Pixels> = steps
+        .iter()
+        .map(|&s| {
+            let mut cold = self::gpu();
+            cold.render(&page_with_overlay(s), &Changed::all(), &mut text);
+            cold.end_frame();
+            cold.read_canvas().expect("a canvas")
+        })
+        .collect();
+    gpu.render(&page_with_overlay(None), &Changed::all(), &mut text);
+    gpu.end_frame();
+    let mut cycle = |gpu: &mut GpuRenderer, n: usize| {
+        for (step, &s) in steps.iter().enumerate() {
+            gpu.render(&page_with_overlay(s), &Changed::all(), &mut text);
+            let d = gpu.drawn();
+            gpu.end_frame();
+            assert_eq!(d.layers, usize::from(s.is_some()), "cycle {n} step {step}: {d}");
+            let canvas = gpu.read_canvas().expect("a canvas");
+            let want = fresh.get(step).expect("a fresh canvas");
+            assert!(
+                canvas.data() == want.data(),
+                "cycle {n} step {step}: the canvas differs from a fresh renderer's"
+            );
+        }
+    };
+    cycle(&mut gpu, 0);
+    let made = gpu.bind_groups_made();
+    for n in 1..3 {
+        cycle(&mut gpu, n);
+        assert_eq!(
+            gpu.bind_groups_made(),
+            made,
+            "cycle {n}: an overlay opening takes a texture let go, makes none"
+        );
+    }
+}
+
+/// Issue 995, the layer pool's generator: seeded frames open and close
+/// overlays of three sizes, two of one size at once at times (a popover
+/// and its submenu), and swap one for another of its size in one frame.
+/// The textures made are what a model of the pool says, worked out apart
+/// from it: per size, the most a frame holds at once, which is what it
+/// draws now and what it drew last frame (a layer let go is spare only
+/// once its frame ends). Every frame's canvas is a fresh renderer's.
+#[test]
+fn seeded_overlays_make_only_the_layer_textures_a_frame_holds_at_once() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let mut fresh: crate::hash::Map<Vec<usize>, Pixels> = crate::hash::Map::default();
+    let mut rng = crate::testing::Rng::new(995);
+    // The rounded size each overlay's layer takes: 0 and 3 share one.
+    let class = |k: usize| usize::from(k == 1) + 2 * usize::from(k == 2);
+    let mut most = [0_u64; 3];
+    let mut last: Vec<usize> = Vec::new();
+    for frame in 0..64 {
+        let open: Vec<usize> = (0..OVERLAYS.len()).filter(|_| rng.below(100) < 35).collect();
+        for (c, most) in most.iter_mut().enumerate() {
+            let held = (0..OVERLAYS.len())
+                .filter(|k| class(*k) == c && (open.contains(k) || last.contains(k)))
+                .count();
+            *most = (*most).max(u64::try_from(held).unwrap_or(0));
+        }
+        let scene = page_with_overlays(&open);
+        gpu.render(&scene, &Changed::all(), &mut text);
+        gpu.end_frame();
+        let want = fresh.entry(open.clone()).or_insert_with(|| {
+            let mut cold = self::gpu();
+            cold.render(&scene, &Changed::all(), &mut text);
+            cold.end_frame();
+            cold.read_canvas().expect("a canvas")
+        });
+        let canvas = gpu.read_canvas().expect("a canvas");
+        assert!(
+            canvas.data() == want.data(),
+            "frame {frame} with {open:?} open: the canvas differs from a fresh renderer's"
+        );
+        assert_eq!(
+            gpu.layer_textures_made,
+            most.iter().sum::<u64>(),
+            "frame {frame} with {open:?} open (after {last:?}): textures made, by size {most:?}"
+        );
+        last = open;
+    }
+    assert!(
+        most.iter().all(|&m| m > 0) && most[0] > 1,
+        "the seed opens every size, two of one at once"
+    );
+}
+
+/// Failure class 46: a renderer at rest draws no frame to age a spare
+/// texture by; [`GpuRenderer::rest`] ages it by the clock. A spare is kept
+/// [`frame::SPARE_REST`] from when the renderer first rests with it (a
+/// frame drawn meanwhile does not restart that), taken by an overlay
+/// opening within it, and let go after, its bytes returned; with none
+/// left, no wake is asked for.
+#[test]
+fn spare_layer_textures_are_let_go_after_a_rest() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    let mut frame = |gpu: &mut GpuRenderer, open: Option<usize>| {
+        gpu.render(&page_with_overlay(open), &Changed::all(), &mut text);
+        gpu.end_frame();
+        gpu.held().layers.bytes
+    };
+    let base = frame(&mut gpu, None);
+    frame(&mut gpu, Some(0));
+    let spare = frame(&mut gpu, None);
+    assert!(spare > base, "the popover's texture is spare");
+    let t0 = std::time::Instant::now();
+    let half = frame::SPARE_REST.checked_div(2).unwrap_or_default();
+    let after = |halves: u32| t0.checked_add(half.saturating_mul(halves)).expect("an instant");
+    let due = after(2);
+    assert_eq!(gpu.rest(t0), Some(due), "due SPARE_REST after the first rest");
+    frame(&mut gpu, None);
+    assert_eq!(gpu.rest(after(1)), Some(due), "a frame meanwhile does not restart it");
+    assert_eq!(gpu.held().layers.bytes, spare, "kept until due");
+    let made = gpu.layer_textures_made;
+    frame(&mut gpu, Some(3));
+    assert_eq!(gpu.layer_textures_made, made, "an overlay of its size opening takes it");
+    let spare = frame(&mut gpu, None);
+    assert!(spare > base);
+    assert_eq!(gpu.rest(after(6)), Some(after(8)), "let go again: its rest starts anew");
+    assert_eq!(gpu.rest(after(8)), None, "none left: no wake");
+    assert_eq!(gpu.held().layers.bytes, base, "its bytes returned");
+}
+
+/// GPU-QUICK r1 review (Codex): a capture that resizes one effect again and
+/// again leaves each old texture spare; the layers' byte budget holds
+/// after captures too, not only at a frame's end.
+#[test]
+fn captures_bound_spare_bytes() {
+    let mut gpu = gpu();
+    let mut text = Glyphs::for_os();
+    for side in (1408..=2048).step_by(128) {
+        let mut scene = Scene::new((side, side), 1.0, None);
+        let effect = scene.add_effect(EffectNode {
+            opacity: 0.5,
+            region: Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: side,
+                height: side,
+            }),
+            ..EffectNode::default()
+        });
+        for color in [Color::BLACK, Color::WHITE] {
+            scene.push_under(
+                State {
+                    effect,
+                    ..State::default()
+                },
+                vec![Item::Rect {
+                    bounds: rect(0.0, 0.0, u32_to_f32(side), u32_to_f32(side)),
+                    color,
+                }],
+            );
+        }
+        gpu.capture(&scene, None, &mut text).expect("a capture");
+    }
+    let held = gpu.held().layers;
+    assert!(held.bytes <= 64 << 20, "{held:?}");
+}
+
+/// GPU-QUICK r1 review (Codex): the dither never makes a premultiplied
+/// colour brighter than its alpha. A white gradient at 0.25 of a level of
+/// alpha over a clear page stays clear (not `[1, 1, 1, 0]`).
+#[test]
+fn gradient_keeps_zero_alpha_pixels_clear() {
+    let white = Color {
+        a: 0.25 / 255.0,
+        ..Color::WHITE
+    };
+    let mut scene = Scene::new((4, 4), 1.0, Some(Color { a: 0.0, ..Color::BLACK }));
+    scene.push(vec![Item::Gradient {
+        bounds: rect(0.0, 0.0, 4.0, 4.0),
+        radius: Corners::default(),
+        gradient: Gradient::Linear {
+            start: (0.0, 0.0),
+            end: (4.0, 0.0),
+            stops: std::sync::Arc::from([(0.0, white), (1.0, white)]),
+        },
+    }]);
+    let pixels = gpu().capture(&scene, None, &mut Glyphs::for_os()).expect("a capture");
+    for y in 0..4 {
+        for x in 0..4 {
+            assert_eq!(pixels.pixel(x, y), Some([0, 0, 0, 0]), "({x}, {y})");
+        }
+    }
+}
+
+/// The standard 4x4 ordered-dither (Bayer) matrix, by row then column.
+const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+/// A rectangle gradient and a path gradient over `size`, from `from` to
+/// `to` left to right.
+fn gradient_scene(size: (u32, u32), from: Color, to: Color, path: bool) -> Scene {
+    let (w, h) = (u32_to_f32(size.0), u32_to_f32(size.1));
+    let gradient = Gradient::Linear {
+        start: (0.0, 0.0),
+        end: (w, 0.0),
+        stops: std::sync::Arc::from([(0.0, from), (1.0, to)]),
+    };
+    let mut scene = Scene::new(size, 1.0, Some(Color::WHITE));
+    let item = if path {
+        Item::Path {
+            origin: (0.0, 0.0),
+            path: Path::builder()
+                .move_to(0.0, 0.0)
+                .line_to(w, 0.0)
+                .line_to(w, h)
+                .line_to(0.0, h)
+                .close()
+                .build(),
+            style: PathStyle::fill(gradient),
+        }
+    } else {
+        Item::Gradient {
+            bounds: rect(0.0, 0.0, w, h),
+            radius: Corners::default(),
+            gradient,
+        }
+    };
+    scene.push(vec![item]);
+    scene
+}
+
+/// Issue 994: a gradient is dithered by the 4x4 Bayer matrix keyed on the
+/// pixel, +-1/2 of a level before it is quantised. A flat gradient at
+/// 20.5 levels shows 20 where the threshold is under the middle and 21
+/// where it is over: exactly the matrix, never more than a level off.
+#[test]
+fn a_gradient_is_dithered_by_the_bayer_matrix_on_the_pixel() {
+    let mut text = Glyphs::for_os();
+    let half = Color {
+        r: 20.5 / 255.0,
+        g: 20.5 / 255.0,
+        b: 20.5 / 255.0,
+        a: 1.0,
+    };
+    for path in [false, true] {
+        let mut gpu = gpu();
+        gpu.render(&gradient_scene((16, 12), half, half, path), &Changed::all(), &mut text);
+        gpu.end_frame();
+        let canvas = gpu.read_canvas().expect("a canvas");
+        for y in 0..12_u32 {
+            for x in 0..16_u32 {
+                let cell = |v: u32| usize::try_from(v % 4).unwrap_or(0);
+                let t = BAYER4[cell(y)][cell(x)];
+                let v = if t >= 8 { 21 } else { 20 };
+                assert_eq!(at(&canvas, x, y), [v, v, v, 255], "path {path}: ({x}, {y})");
+            }
+        }
+    }
+}
+
+/// Issue 994: a dark gradient across a wide box does not band. Undithered,
+/// 0x20 to 0x30 over 512 px is 16 flat bands of some 32 px (8 blocks of
+/// 4x4 pixels alike in a row); dithered, the 4x4 blocks (the dither's
+/// period, how the eye averages it) step up at every block or the next.
+/// On it and on black to 0x10 (flat where the exact colour stays within a
+/// few hundredths of a level of black, as OKLab's ramp does near black),
+/// each pixel is within a level of the exact colour (`Color::mix_oklab`,
+/// the CPU's own mix), and each 4x4 block averages to it.
+#[test]
+fn a_dark_wide_gradient_does_not_band() {
+    let mut text = Glyphs::for_os();
+    let ramps = [
+        (Color::hex(0x202020), Color::hex(0x303030), true),
+        (Color::BLACK, Color::hex(0x101010), false),
+    ];
+    for (path, (from, to, bands)) in [false, true].into_iter().flat_map(|p| ramps.map(|r| (p, r))) {
+        let mut gpu = gpu();
+        gpu.render(&gradient_scene((512, 8), from, to, path), &Changed::all(), &mut text);
+        gpu.end_frame();
+        let canvas = gpu.read_canvas().expect("a canvas");
+        let exact = |x: u32| from.mix_oklab(to, (u32_to_f32(x) + 0.5) / 512.0).r * 255.0;
+        for y in 0..8 {
+            for x in 0..512 {
+                let got = f32::from(at(&canvas, x, y)[0]);
+                assert!(
+                    (got - exact(x)).abs() < 1.0,
+                    "path {path}: ({x}, {y}) is {got}, exact {}",
+                    exact(x)
+                );
+            }
+        }
+        for by in 0..2 {
+            let mut sums = Vec::new();
+            for bx in 0..128 {
+                let (mut got, mut want) = (0_u32, 0.0);
+                for y in by * 4..by * 4 + 4 {
+                    for x in bx * 4..bx * 4 + 4 {
+                        got += u32::from(at(&canvas, x, y)[0]);
+                        want += exact(x);
+                    }
+                }
+                assert!(
+                    (u32_to_f32(got) - want).abs() / 16.0 < 0.2,
+                    "path {path}: block ({bx}, {by}) averages {} for {}",
+                    u32_to_f32(got) / 16.0,
+                    want / 16.0
+                );
+                sums.push(got);
+            }
+            let longest = sums.chunk_by(|a, b| a == b).map(<[u32]>::len).max().unwrap_or(0);
+            assert!(
+                !bands || longest <= 2,
+                "path {path}: {longest} blocks alike in a row: {sums:?}"
+            );
+        }
+    }
+}
