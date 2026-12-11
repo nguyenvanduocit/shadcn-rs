@@ -17,6 +17,77 @@ fail=0
 step() { printf '\n== %s\n' "$1"; }
 skip() { printf '\n== %s: skipped (%s)\n' "$1" "$2"; }
 
+# D378 (CHECK-SLIM, issue 969b): the workspace check skips chatcn unless one of these triggers fires. They read
+# $mode, $files (changed files in scope), $changed (the changed .rs files) and $crates (touched crate names), and
+# the two helpers below read the shared tree; tools/test_check_triggers.sh overrides the helpers and calls
+# chatcn_reason on fixture inputs. A pipe into `grep -q` is avoided: with pipefail its early exit reads as failure.
+api_snapshot_changed() {
+  { git diff --name-only HEAD -- docs/api; git ls-files --others --exclude-standard -- docs/api; } \
+    | grep '^docs/api/[^/]*\.txt$' >/dev/null
+}
+# Added lines of the given .rs files: the diff's added lines, and every line of an untracked file.
+added_lines() {
+  git diff -U0 HEAD -- "$@" | grep '^+' | grep -v '^+++ ' || true
+  local f
+  while IFS= read -r f; do [ -f "$f" ] && cat "$f"; done < <(git ls-files --others --exclude-standard -- "$@")
+  return 0
+}
+# The changed files in scope, one per line, with a rename listed at both ends (K2) and names unquoted (K3).
+scope_files() {
+  { git -c core.quotePath=false diff --name-only --no-renames HEAD -- "$@"; git -c core.quotePath=false ls-files --others --exclude-standard -- "$@"; } | sort -u
+}
+# Prints the reason and returns 0 when chatcn must be checked; returns 1 when it may be skipped.
+chatcn_reason() {
+  if [ "$mode" = "--full" ]; then echo "--full"; return 0; fi
+  if printf '%s\n' "$files" | grep '^crates/chatcn/' >/dev/null; then echo "a path under crates/chatcn/ changed"; return 0; fi
+  if api_snapshot_changed; then echo "docs/api/*.txt differs from HEAD"; return 0; fi
+  if printf '%s\n' "$files" | grep -E '(^|/)(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$|(^|/)\.cargo/config\.toml$' >/dev/null; then
+    echo "Cargo.toml, Cargo.lock, rust-toolchain.toml or .cargo/config.toml changed"; return 0
+  fi
+  local c
+  for c in $crates; do
+    case "$c" in gui-display|gui-tls|gui-telemetry) echo "touched crate $c is a chatcn dependency without an API snapshot"; return 0 ;; esac
+  done
+  local lib f
+  lib="$(printf '%s\n' "$changed" | grep -E "${CHECK_LIB_RE:-^crates/(gui|primitives|shadcn)/.*\.rs\$}" || true)"
+  if [ -n "$lib" ]; then
+    local libs=()
+    while IFS= read -r f; do
+      libs+=("$f")
+      if [ -f "$f" ] && grep -F '#[macro_export]' "$f" >/dev/null; then echo "$f contains #[macro_export]"; return 0; fi
+    done <<<"$lib"
+    if added_lines "${libs[@]}" | grep -E 'must_use|deprecated' >/dev/null; then echo "an added line matches must_use or deprecated"; return 0; fi
+  fi
+  return 1
+}
+
+# D374 (CHECK-SLIM, issue 969c): a passing run leaves a stamp in this agent's own target dir (not in the repo).
+# The stamp is the hash of HEAD, the path arguments, tools/check.sh itself and the content of every changed file in
+# scope (a deleted one by name). The merger runs under the task's key (D348), so it finds the engineer's stamp.
+stamp_hash() {
+  {
+    git rev-parse HEAD
+    # The raw agent key (K5): target-dir maps review.a and review_a to one dir, the stamp must still differ.
+    printf 'key:%s\n' "${SHADCN_RS_AGENT:-${PASEO_AGENT_ID:-${CLAUDE_CODE_SESSION_ID:-shared}}}"
+    local p f
+    for p in "$@"; do printf 'path:%s\n' "$p"; done
+    printf 'check.sh:%s\n' "$(git hash-object tools/check.sh)"
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -f "$f" ]; then printf '%s  %s\n' "$(git hash-object -- "$f")" "$f"; else printf 'deleted  %s\n' "$f"; fi
+    done <<<"$files"
+  } | git hash-object --stdin
+}
+# What the workspace check does (K1): "all <reason>" with chatcn when a trigger fires, even with no crate touched
+# (a root Cargo.toml has no crate); "exclude" without chatcn when a crate is touched; "none" otherwise.
+workspace_plan() {
+  local why
+  if why="$(chatcn_reason)"; then echo "all $why"; elif [ -n "$crates" ]; then echo exclude; else echo none; fi
+}
+stamp_file() { printf '%s/check-stamp' "$(tools/bin/target-dir --used)"; }
+
+if [ -n "${CHECK_SH_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
+
 export CARGO_NET_OFFLINE=true
 export RUSTUP_AUTO_INSTALL=0
 mode=""
@@ -47,7 +118,7 @@ EOF
 remind
 
 # With paths, the scope is your changed files under them; without, every changed file in the shared tree.
-files="$( { git diff --name-only HEAD -- ${paths[@]+"${paths[@]}"}; git ls-files --others --exclude-standard -- ${paths[@]+"${paths[@]}"}; } | sort -u || true)"
+files="$(scope_files ${paths[@]+"${paths[@]}"} || true)"
 if [ -z "${paths[*]+x}" ]; then echo "no paths given: scope is every changed file in the shared tree"; fi
 changed="$(printf '%s\n' "$files" | grep '\.rs$' || true)"
 dirs="$(printf '%s\n' "$files" | sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u)"
@@ -60,6 +131,8 @@ done
 touched() { for c in $crates; do for want in "$@"; do [ "$c" = "$want" ] && return 0; done; done; return 1; }
 echo "touched crates:${crates:- none}"
 
+# The build, lint and test steps; a reusable stamp (D374) skips them and keeps the scoreboard below.
+run_steps() {
 if [ "$mode" = "--full" ] || touched gui primitives shadcn || printf '%s\n' "$files" | grep -qx 'tools/check.sh'; then
   step "D280 Clippy ban scope"
   cargo test -q --locked -p gui --test component_lints disallowed_types_ || fail=1
@@ -96,17 +169,26 @@ fi
 if [ "$mode" = "--full" ]; then
   step "build (workspace, all targets, locked)"
   cargo build -q --workspace --all-targets --locked || fail=1
-elif [ -n "$crates" ]; then
+else
   # Type-checks every library and binary so a change that breaks a downstream crate fails here; tests and
   # examples are type-checked by clippy below for the touched crates only. Nothing is linked.
-  step "check (workspace libraries and binaries, no linking)"
-  cargo check -q --workspace --locked || fail=1
+  plan="$(workspace_plan)"
+  case "$plan" in
+    "all "*)
+      step "check (workspace libraries and binaries, no linking; chatcn: ${plan#all })"
+      cargo check -q --workspace --locked || fail=1 ;;
+    exclude)
+      step "check (workspace libraries and binaries except chatcn, no linking)"
+      cargo check -q --workspace --exclude chatcn --locked || fail=1
+      skip "check chatcn" "no chatcn path, API snapshot, manifest, dependency crate, macro_export or must_use/deprecated change (D378)" ;;
+  esac
 fi
 
 step "fmt (changed .rs files only; never cargo fmt --all in the shared tree)"
 if [ -n "$changed" ]; then
-  # shellcheck disable=SC2086
-  rustfmt --edition 2024 --check $(for f in $changed; do [ -f "$f" ] && echo "$f"; done) || fail=1
+  fmt_files=()
+  while IFS= read -r f; do [ -f "$f" ] && fmt_files+=("$f"); done <<<"$changed"
+  if [ "${#fmt_files[@]}" -gt 0 ]; then rustfmt --edition 2024 --check "${fmt_files[@]}" || fail=1; fi
 else
   echo "no changed .rs files"
 fi
@@ -135,12 +217,27 @@ if [ "$mode" = "--full" ] || printf '%s\n' "$files" | grep -qE '(^|/)(Cargo\.tom
 else
   skip "dependency bans" "no Cargo.toml, Cargo.lock or deny.toml changed"
 fi
+}
+
+# D374: the same key, paths, HEAD, check.sh and file contents as a passing run skip the steps above.
+stamp=""; reused=0
+if [ "$mode" != "--full" ]; then
+  stamp="$(stamp_hash ${paths[@]+"${paths[@]}"})"
+  if [ -f "$(stamp_file)" ] && [ "$(sed -n 1p "$(stamp_file)")" = "$stamp" ]; then reused=1; fi
+fi
+if [ "$reused" = 1 ]; then
+  step "build, lint and test steps"
+  echo "reused: an identical run (same HEAD, paths, tools/check.sh and file contents) passed at $(sed -n 2p "$(stamp_file)"); skipped"
+else
+  run_steps
+fi
 
 # score.py runs the design shape test itself.
 step "scoreboard ratchets"
 if [ "$mode" = "--flows" ]; then python3 tools/score.py --flows --measure || fail=1; else python3 tools/score.py || fail=1; fi
 
 if [ "$fail" = 0 ]; then
+  if [ -n "$stamp" ] && [ "$reused" = 0 ]; then printf '%s\n%s\n' "$stamp" "$(date '+%Y-%m-%d %H:%M:%S')" > "$(stamp_file)"; fi
   echo "check: PASS -- commit only your own paths (git add <paths>), never git add -A"
 else
   echo "check: FAIL -- fix failures in your files; a failure only in another task's files goes to guard.py issue"
