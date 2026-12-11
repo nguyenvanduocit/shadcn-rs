@@ -76,6 +76,9 @@ struct Shared {
     /// The thread that waits ([`Feed::wait`]): the last to wait, so a feed
     /// handed to a new consumer thread is woken there.
     waiter: Mutex<Option<std::thread::Thread>>,
+    /// Testing: the UI side's tries of `waiter` ([`Feed::lock_tries`]).
+    #[cfg(any(test, feature = "testing"))]
+    ui_lock_tries: AtomicU64,
     /// Tests: a hook [`FeedWaker::wake`] calls at its steps, to force a schedule.
     #[cfg(test)]
     pause: Mutex<PauseHook>,
@@ -133,6 +136,8 @@ impl Shared {
     fn wake(&self) {
         self.wakes.fetch_add(1, Ordering::Relaxed);
         if !self.woken.swap(true, Ordering::AcqRel) {
+            #[cfg(any(test, feature = "testing"))]
+            self.ui_lock_tries.fetch_add(1, Ordering::Relaxed);
             // The UI side only tries the lock: whoever holds it reads `woken`
             // after it lets go, so it misses no wake (the rule above). A
             // poisoned lock still holds the waiter: unpark it.
@@ -579,6 +584,16 @@ impl Feed {
     #[must_use]
     pub fn wakes(&self) -> u64 {
         self.shared.wakes.load(Ordering::Relaxed)
+    }
+
+    /// Times the UI side tried the `waiter` lock: a wake that found the
+    /// latch clear ([`Self::wakes`] counts every wake, this only those that
+    /// reach the lock). For FIELD-OBS-MEASURE (D300: 0 locks per frame).
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn lock_tries(&self) -> u64 {
+        self.shared.ui_lock_tries.load(Ordering::Relaxed)
     }
 
     /// Blocks filled and not yet drained.
@@ -1034,6 +1049,47 @@ mod tests {
         let after = walls(&mut feed);
         assert_eq!(after, vec![crate::clock::wall_anchor()], "one delta per jump");
         assert_eq!(feed.wakes(), 0, "the anchor wakes no one");
+    }
+
+    /// Issue 1002 r2 F2 (D300, D386): the UI side tries the waiter lock only
+    /// in a due wake whose latch the consumer cleared. A frame with work
+    /// inside the wake interval, an idle frame, and a due wake the consumer
+    /// has not taken yet try nothing.
+    #[test]
+    fn the_ui_side_tries_the_lock_only_in_a_due_wake() {
+        let (sink, mut feed) = pool();
+        let mut out = sink.0.lock().unwrap().take().unwrap();
+        let mut scratch = BlockScratch::new();
+        let handled = Handled::default();
+        let busy = FrameRecord {
+            cause_bits: 1,
+            ..FrameRecord::default()
+        };
+        let mut write = |out: &mut Out, record: &FrameRecord, at: u64| {
+            out.write(record, &[], &mut scratch, &handled, at);
+        };
+        write(&mut out, &busy, 1);
+        assert_eq!(
+            (feed.wakes(), feed.lock_tries()),
+            (1, 1),
+            "the first frame with work wakes"
+        );
+        write(&mut out, &busy, 1 + WAKE_EVERY_NS / 2);
+        write(&mut out, &FrameRecord::default(), 1 + WAKE_EVERY_NS);
+        assert_eq!((feed.wakes(), feed.lock_tries()), (1, 1), "not due, or idle: no try");
+        write(&mut out, &busy, 1 + WAKE_EVERY_NS);
+        assert_eq!(
+            (feed.wakes(), feed.lock_tries()),
+            (2, 1),
+            "due, the last wake not taken: counted, no try"
+        );
+        feed.drain(|_, _| {});
+        assert!(
+            feed.wait_timeout(std::time::Duration::ZERO),
+            "the consumer takes the wake"
+        );
+        write(&mut out, &busy, 1 + 2 * WAKE_EVERY_NS);
+        assert_eq!((feed.wakes(), feed.lock_tries()), (3, 2), "due and taken: one try");
     }
 
     /// A live frame on this thread's clock, its idle record written to the

@@ -60587,3 +60587,380 @@ date	commit	case	key	value	note
 2026-12-11 15:48	219493c2	slice/command filter n=10000	bindings	129	D283 (CMD-KEY 3808a9dc): opacity and aria-disabled bound per rebuilt row
 2026-12-11 16:00	85825175	gui-span/span_layers hover	setups	2	issue 844 (FIELD-ACCEPT 063b70aa): a frame report names row setups too; the dynamic_view row the new key mounts was always made
 2026-12-11 16:00	85825175	gui-span/span_layers remove	setups	1	issue 844 (FIELD-ACCEPT 063b70aa): a frame report names row setups too; the dynamic_view row for no key was always made
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	setups	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	unmounts	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	bindings	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	alloc	98	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	built_alloc	46	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	recorded_alloc	35	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=16	committed_alloc	16	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	setups	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	unmounts	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	bindings	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	alloc	104	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	built_alloc	52	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	recorded_alloc	35	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=1024	committed_alloc	16	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	setups	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	unmounts	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	bindings	0	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	alloc	106	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	built_alloc	54	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	recorded_alloc	35	
+2026-12-11 17:49	c6cd4534	engine_cost/append n=4096	committed_alloc	16	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	setups	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	unmounts	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	bindings	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	alloc	1	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	built_alloc	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	recorded_alloc	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	committed_alloc	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady still	own_commit_alloc	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	setups	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	unmounts	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	bindings	0	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	alloc	112	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	built_alloc	2	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	recorded_alloc	1	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	committed_alloc	108	
+2026-12-11 17:49	c6cd4534	engine_cost/steady spinning	own_commit_alloc	1	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	steps	1	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	candidates	34	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	placed	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor route	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	candidates	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	placed	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	candidates	388	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	placed	20	
+2026-12-11 17:50	c6cd4534	hit/list wheel compositor hover	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	spaces_built	10	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	candidates	340	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	placed	20	
+2026-12-11 17:50	c6cd4534	hit/list wheel ui	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	spaces_built	10	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	candidates	388	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	placed	20	
+2026-12-11 17:50	c6cd4534	hit/list scroll ui	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list window ui	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list window ui	table_walks	10	
+2026-12-11 17:50	c6cd4534	hit/list window ui	index_builds	10	
+2026-12-11 17:50	c6cd4534	hit/list window ui	spaces_built	20	
+2026-12-11 17:50	c6cd4534	hit/list window ui	candidates	310	
+2026-12-11 17:50	c6cd4534	hit/list window ui	placed	20	
+2026-12-11 17:50	c6cd4534	hit/list window ui	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/list moves	steps	10	
+2026-12-11 17:50	c6cd4534	hit/list moves	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/list moves	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/list moves	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/list moves	candidates	620	
+2026-12-11 17:50	c6cd4534	hit/list moves	placed	20	
+2026-12-11 17:50	c6cd4534	hit/list moves	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	steps	10	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	candidates	260	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	placed	20	
+2026-12-11 17:50	c6cd4534	hit/zoom signal	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	steps	10	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	candidates	520	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	placed	20	
+2026-12-11 17:50	c6cd4534	hit/zoom moves	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	steps	10	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	index_builds	0	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	spaces_built	0	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	candidates	260	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	placed	20	
+2026-12-11 17:50	c6cd4534	hit/zoom anim resting	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	steps	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	index_builds	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	spaces_built	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	candidates	300	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	placed	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim resting	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	steps	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	table_walks	0	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	index_builds	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	spaces_built	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	candidates	696	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	placed	10	
+2026-12-11 17:50	c6cd4534	hit/layout-anim moving	endpoint_checks	0	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	alloc	3449	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	bytes	1.57755e+06	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	frame_alloc	2836	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	bindings	132	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	instr	1.63501e+07	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/command filter n=1000	unmounts	78	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	alloc	3403	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	bytes	2.27165e+06	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	frame_alloc	2792	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	bindings	129	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	instr	6.02102e+07	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/command filter n=10000	unmounts	78	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	alloc	3429	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	bytes	1.10514e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	frame_alloc	1936	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	bindings	9	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	instr	1.97966e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	alloc	2522	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	bytes	613385	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	frame_alloc	1715	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	instr	1.65345e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	alloc	399	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	bytes	187499	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	frame_alloc	265	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	instr	9.7489e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	alloc	3987	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	bytes	1.18276e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	frame_alloc	2405	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	bindings	9	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	instr	2.10744e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=1000 row=900	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	alloc	2727	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	bytes	645132	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	frame_alloc	1726	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	instr	1.71731e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=1000 row=900	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	alloc	401	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	bytes	189311	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	frame_alloc	265	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	instr	9.78472e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=1000 row=900	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	alloc	3405	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	bytes	1.10163e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	frame_alloc	1934	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	bindings	9	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	instr	1.93522e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	alloc	2521	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	bytes	612713	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	frame_alloc	1715	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	instr	1.64139e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	alloc	399	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	bytes	187499	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	frame_alloc	265	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	instr	9.72786e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=0	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	alloc	4007	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	bytes	1.19108e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	frame_alloc	2405	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	bindings	9	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	instr	2.15651e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned first open n=10000 row=9000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	alloc	2728	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	bytes	649727	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	frame_alloc	1726	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	instr	1.74882e+07	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned open n=10000 row=9000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	alloc	401	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	bytes	189313	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	frame_alloc	265	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	instr	9.7773e+06	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select aligned close n=10000 row=9000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	alloc	3047	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	bytes	1.44564e+06	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	frame_alloc	2874	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	bindings	135	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	instr	7.9387e+06	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	setups	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	alloc	7930	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	bytes	4.46252e+06	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	frame_alloc	5778	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	bindings	499	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	instr	1.91874e+07	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=1000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	alloc	25914	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	bytes	4.76271e+06	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	frame_alloc	5762	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	bindings	499	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	instr	2.97899e+07	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/options mount n=10000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	alloc	568	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	bytes	149410	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	frame_alloc	301	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	instr	3.33507e+06	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select open n=10	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	alloc	200	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	bytes	85355	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	frame_alloc	69	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	instr	2.12383e+06	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=10	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	alloc	1568	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	bytes	408709	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	frame_alloc	987	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	instr	9.39568e+06	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select open n=1000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	alloc	324	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	bytes	160165	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	frame_alloc	178	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	instr	5.49818e+06	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=1000	unmounts	1	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	alloc	1567	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	bytes	408709	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	frame_alloc	987	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	instr	9.334e+06	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select open n=10000	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	alloc	324	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	bytes	160165	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	frame_alloc	178	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	bindings	3	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	instr	5.4744e+06	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	setups	0	
+2026-12-11 17:50	c6cd4534	slice/select close n=10000	unmounts	1	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=1000	availability_reads	104	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=1000	value_reads	113	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=1000	bindings	440	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=1000	availability_reads	104	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=1000	value_reads	113	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=1000	bindings	441	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=10000	availability_reads	104	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=10000	value_reads	113	
+2026-12-11 17:50	c6cd4534	slice/select open disabled prefix n=10000	bindings	440	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=10000	availability_reads	104	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=10000	value_reads	113	
+2026-12-11 17:50	c6cd4534	slice/select open far selection n=10000	bindings	441	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	alloc	220	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	bytes	59915	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	frame_alloc	73	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	bindings	12	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	instr	1.26614e+06	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	setups	0	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=5	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	alloc	300	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	bytes	105357	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	frame_alloc	150	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	bindings	8	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	instr	1.2954e+06	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	setups	0	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=5	unmounts	1	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	alloc	1235	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	bytes	560699	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	frame_alloc	1063	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	bindings	12	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	instr	1.60416e+07	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	setups	0	
+2026-12-11 17:50	c6cd4534	slice/tab change kept n=500	unmounts	0	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	alloc	1318	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	bytes	699440	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	frame_alloc	1144	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	bindings	8	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	instr	1.39662e+07	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	setups	0	
+2026-12-11 17:50	c6cd4534	slice/tab change not kept n=500	unmounts	1
+2026-12-11 18:44	ef651096	field-obs/steady_idle	field_alloc	0	D385 baseline move (issue 1002)
+2026-12-11 18:44	ef651096	field-obs/steady_idle	idle_wakeups	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	dropped_blocks	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	timed_ops	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	tally_touches	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	ops	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	nodes	21	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	layout_runs	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	shapes	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	records	0	D385
+2026-12-11 18:44	ef651096	field-obs/steady_idle	bindings	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	field_alloc	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	idle_wakeups	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	dropped_blocks	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	timed_ops	7	D385: D317 FIELD-ATTR times LayoutRun +2, Record +1
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	tally_touches	14	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	ops	7	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	nodes	157	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	layout_runs	2	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	shapes	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	records	1	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_one_row	bindings	3	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	field_alloc	0	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	idle_wakeups	0	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	dropped_blocks	0	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	timed_ops	4	D385: D317 LayoutRun/Shape/Record +3; FIELD-DETECT 71328eaa Input Handler +1 (issue 853)
+2026-12-11 18:44	ef651096	field-obs/keystroke	tally_touches	8	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	ops	4	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	nodes	2	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	layout_runs	1	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	shapes	1	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	records	1	D385
+2026-12-11 18:44	ef651096	field-obs/keystroke	bindings	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	field_alloc	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	idle_wakeups	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	dropped_blocks	0	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	timed_ops	568	D385: D317 LayoutRun +155, Shape +102, Record +154 (51 entering rows)
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	tally_touches	1187	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	ops	619	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	nodes	157	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	layout_runs	155	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	shapes	102	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	records	154	D385
+2026-12-11 18:44	ef651096	field-obs/scroll_10k	bindings	105	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	field_alloc	0	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	idle_wakeups	0	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	dropped_blocks	0	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	timed_ops	920	D385: D317 LayoutRun +38, Shape +7, Record +266; runs give 919-921 (issue 852)
+2026-12-11 18:44	ef651096	field-obs/app_data	tally_touches	1840	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	ops	920	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	nodes	421	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	layout_runs	38	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	shapes	7	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	records	266	D385
+2026-12-11 18:44	ef651096	field-obs/app_data	bindings	570	D385
