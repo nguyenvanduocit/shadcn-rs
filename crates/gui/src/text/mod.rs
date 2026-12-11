@@ -965,6 +965,12 @@ impl TextSystem {
         let lead = key.lead;
         let fonts = &mut self.fonts;
         let mut b = fonts.lcx.ranged_builder(&mut fonts.fcx, text, 1.0, false);
+        // Lines break where Chrome breaks them (D185): after every run of
+        // spaces, even before ":" or ")" (UAX #14 LB13 forbids that), and by
+        // Blink's ASCII pair table elsewhere, so "src/payment" never breaks
+        // after its "/". Every judgement of where a line may break (lines,
+        // min-content, pretty, balance, clamp) reads this one analysis.
+        b.set_line_break_override(Some(parley::CHROMIUM_LINE_BREAK_OVERRIDE));
         for prop in properties(&key.base, 0) {
             b.push_default(prop);
         }

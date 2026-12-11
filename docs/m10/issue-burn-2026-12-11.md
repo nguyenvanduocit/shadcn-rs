@@ -17,8 +17,11 @@ Progress (updated as tasks land):
 - TREE-GREEN-3: merged c6cd4534 (1000, 997, 987, 986, 998, 684; 988 rest → 1003).
 - GPU-QUICK: merged dfb8bf7d (992, 994, 995; failure class 46; 1005, 1006, 1009 filed).
 - APPEND-ALLOC: merged ef651096 (1001, 1003; D383 → D384 ceilings; leftovers 1007, 1008).
-- FIELD-OBS-OPS: engineer running (1002; D385 baseline move named D317 + FIELD-DETECT; wobble is 852).
-- L2-COUNTS split into L2-COUNTS-A (91, 92; D372), -B (95, 96, 99), -C (97, 98, 100); A next.
+- FIELD-OBS-OPS: merged 7df926bc (1002; D385 baseline move named D317 + FIELD-DETECT; D386 lock in a due wake;
+  wobble is 852; 1010 filed).
+- L2-COUNTS split into L2-COUNTS-A (91, 92; D372), -B (95, 96, 99), -C (97, 98, 100).
+- L2-COUNTS-A: merged 005869f7 (91, 92; D387 baseline).
+- NOVA-CODE-WRAP: engineer running (314: Chromium line-break override in parley). Then L2-COUNTS-B, -C.
 - Perf-dx D379–D382: 827 baseline moved (measures.tsv, D283 named); 989 → 1001 APPEND-ALLOC (engine, next after
   TREE-GREEN-3: append allocations rise with n, suspect 3a476797) and 1002 FIELD-OBS-OPS (after it).
 - Section 1: 26 issues resolved 2026-12-11 (269 waits on HEAD-SCROLL-FAILS).

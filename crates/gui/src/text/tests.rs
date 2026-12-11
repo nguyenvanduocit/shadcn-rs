@@ -449,6 +449,78 @@ fn broken_piece<'a>(ts: &'a mut TextSystem, text: &str, t: &ResolvedText, width:
     &ts.shaped[&p[0].hash]
 }
 
+/// The text of each line of `s`.
+fn line_texts(s: &Shaped) -> Vec<&str> {
+    s.layout
+        .lines()
+        .map(|l| s.content.get(l.text_range()).unwrap_or_default())
+        .collect()
+}
+
+/// Geist Mono at 12px on 19.5px lines: nova's code (`text-xs`, `leading-relaxed`).
+fn code_12() -> ResolvedText {
+    ResolvedText {
+        family: FontFamily::GEIST_MONO,
+        ..style(12.0, 19.5, 400)
+    }
+}
+
+#[test]
+fn a_line_may_break_after_spaces_before_a_colon_as_chrome_breaks_it() {
+    // Issue 314, CodeBlockTraceDemo: Chrome keeps "use" on the first line of
+    // this 398px box, breaking after the space before ":::3000". UAX #14
+    // LB13 (× IS even after spaces) has no opportunity there, so ICU's
+    // defaults took the line back to "in". Blink breaks after every run of
+    // spaces (`LazyLineBreakIterator::NextBreakablePosition`).
+    let mut ts = TextSystem::new();
+    let t = code_12();
+    let s = broken_piece(
+        &mut ts,
+        "Error: listen EADDRINUSE: address already in use :::3000",
+        &t,
+        398.0,
+    );
+    assert_eq!(
+        line_texts(s),
+        ["Error: listen EADDRINUSE: address already in use ", ":::3000"]
+    );
+}
+
+#[test]
+fn a_line_never_breaks_after_a_slash_before_a_letter_as_chrome_breaks_it() {
+    // Issue 314, TestResultsDemo: Chrome wraps this 278px line before
+    // "(src/"; ICU's defaults break after the "/" before "p". Blink's ASCII
+    // pair table has no break after "/" (nor after "(").
+    let mut ts = TextSystem::new();
+    let t = code_12();
+    let s = broken_piece(
+        &mut ts,
+        "  at Object.<anonymous> (src/payment.test.ts:58:22)",
+        &t,
+        278.0,
+    );
+    assert_eq!(
+        line_texts(s),
+        ["  at Object.<anonymous> ", "(src/payment.test.ts:58:22)"]
+    );
+}
+
+#[test]
+fn min_content_takes_chromes_break_opportunities_too() {
+    // The widest unbreakable piece is read from the same analysis the lines
+    // break by (failure class 26): "src/payment.test.ts:58:22)" stays whole,
+    // as Chrome's min-content does, where ICU split it after "/".
+    let mut ts = TextSystem::new();
+    let t = code_12();
+    let one = ts.measure("a", &t, None).0;
+    let min = ts.min_content("(src/payment.test.ts:58:22)", &t);
+    assert!(
+        (min - 27.0 * one).abs() < 0.5,
+        "min-content {min}, 27 characters are {}",
+        27.0 * one
+    );
+}
+
 #[test]
 fn pretty_scores_break_points_where_no_one_width_fits() {
     // Nine six-character words and a two-character one in a box 20.5
