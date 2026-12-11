@@ -12543,6 +12543,7 @@ pub shadcn::ChartMark::Area
 pub shadcn::ChartMark::Bar
 pub shadcn::ChartMark::Bar::bar_padding: f32
 pub shadcn::ChartMark::Bar::group_padding: f32
+pub shadcn::ChartMark::Bar::radius: gui::style::Corners
 pub shadcn::ChartMark::Line
 pub shadcn::ChartPie::arc_width: core::option::Option<f32>
 pub shadcn::ChartPie::config: &'a [shadcn::ChartSeries]
@@ -12867,6 +12868,7 @@ pub shadcn::chart::ChartMark::Area
 pub shadcn::chart::ChartMark::Bar
 pub shadcn::chart::ChartMark::Bar::bar_padding: f32
 pub shadcn::chart::ChartMark::Bar::group_padding: f32
+pub shadcn::chart::ChartMark::Bar::radius: gui::style::Corners
 pub shadcn::chart::ChartMark::Line
 pub shadcn::chart::ChartPie::arc_width: core::option::Option<f32>
 pub shadcn::chart::ChartPie::config: &'a [shadcn::ChartSeries]
@@ -14647,7 +14649,7 @@ shape variant shadcn::chart::ChartIndicator::Dot exhaustive plain
 shape variant shadcn::chart::ChartIndicator::Hidden exhaustive plain
 shape variant shadcn::chart::ChartIndicator::Line exhaustive plain
 shape variant shadcn::chart::ChartMark::Area exhaustive plain
-shape variant shadcn::chart::ChartMark::Bar exhaustive struct group_padding:public bar_padding:public
+shape variant shadcn::chart::ChartMark::Bar exhaustive struct group_padding:public bar_padding:public radius:public
 shape variant shadcn::chart::ChartMark::Line exhaustive plain
 shape variant shadcn::code_block::CodeBlockLineVariant::Added exhaustive plain
 shape variant shadcn::code_block::CodeBlockLineVariant::Default exhaustive plain

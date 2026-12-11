@@ -1,6 +1,6 @@
 // Bars in the main pass (ADR-0018): one instance a compact M4 point inside
-// the view, a rectangle from the point to its floor, its far corners
-// rounded, coverage exact on its straight edges.
+// the view, a rectangle from the point to its floor, its corners rounded,
+// coverage exact on its straight edges.
 
 struct BarStyle {
     n: u32,
@@ -8,10 +8,9 @@ struct BarStyle {
     after: u32,
     width: f32,
     offset: f32,
-    radius: f32,
-    pad0: f32,
-    pad1: f32,
-    pad2: f32,
+    // Top left, top right, bottom right, bottom left of a bar standing above
+    // its floor; BarParams::geometry has capped each to half the width.
+    radii: vec4<f32>,
     color: vec4<f32>,
 }
 
@@ -42,13 +41,14 @@ fn vs_bar(@builtin(vertex_index) vertex: u32, @builtin(instance_index) k: u32) -
     let f = bitcast<f32>(p.z);
     let top = min(y, f);
     let h = abs(f - y);
-    // BarParams::geometry already caps radius to half the width.
-    // BarGeometry::contains mirrors this rectangle and rrect_sdf at the pointer.
-    let r = min(style.radius, 0.5 * h);
+    // Each corner at most half the height too. A bar below its floor is the
+    // mirror of one above it. BarGeometry::contains mirrors this rectangle
+    // and rrect_sdf at the pointer.
+    let r = min(style.radii, vec4<f32>(0.5 * h));
     if (y <= f) {
-        out.radii = vec4<f32>(r, r, 0.0, 0.0);
+        out.radii = r;
     } else {
-        out.radii = vec4<f32>(0.0, 0.0, r, r);
+        out.radii = r.wzyx;
     }
     out.rect = vec4<f32>(x, top, style.width, h);
     let unit = vec2<f32>(f32(vertex & 1u), f32((vertex >> 1u) & 1u));

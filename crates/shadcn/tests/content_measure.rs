@@ -223,6 +223,7 @@ fn resting_chart_pointer(resize: bool) -> Result<(), ScenarioError> {
                 ChartMark::Bar {
                     group_padding: 0.0,
                     bar_padding: 0.0,
+                    radius: gui::Corners::all(0.0),
                 }
             } else {
                 ChartMark::Line
@@ -287,6 +288,7 @@ fn signed_chart_bar_paints_and_hits_below_zero() -> Result<(), ScenarioError> {
                     ChartMark::Bar {
                         group_padding: 0.2,
                         bar_padding: 0.0,
+                        radius: gui::Corners::all(0.0),
                     },
                     vec![ChartSeries::new("Series".into(), gui::Color::hex(0xff0000))],
                     vec![
@@ -655,6 +657,7 @@ fn grouped_bars_fill_their_slot_and_keep_the_plot_when_data_changes() -> Result<
             ChartMark::Bar {
                 group_padding: 0.0,
                 bar_padding: 0.0,
+                radius: gui::Corners::all(0.0),
             },
             [("Left", first_color.get()), ("Right", gui::Color::BLACK)]
                 .map(|(label, color)| ChartSeries::new(label.into(), color))
@@ -739,6 +742,7 @@ fn bar_tick_margin_keeps_the_label_inside_the_chart() -> Result<(), ScenarioErro
                     ChartMark::Bar {
                         group_padding: 0.2,
                         bar_padding: 4.0,
+                        radius: gui::Corners::all(0.0),
                     },
                     vec![ChartSeries::new("Series".into(), gui::Color::BLACK)],
                     vec![ChartRow::new(0.0, "Jan".into(), "January".into(), vec![1.0])],

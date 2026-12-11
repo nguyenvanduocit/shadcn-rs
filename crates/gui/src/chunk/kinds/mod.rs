@@ -13,6 +13,7 @@ use super::runtime::{
 use super::store::BufferId;
 use super::{ChunkKind, FrameInfo};
 use crate::color::Color;
+use crate::style::Corners;
 
 pub(crate) use self::candles::CandleParams;
 pub use self::candles::Candles;
@@ -279,7 +280,7 @@ impl LineParams {
 
 /// Bars from each point down to the base (or the floor series, source 1):
 /// `width` wide, moved `offset` right of the point (logical pixels), the
-/// far corners rounded by `radius`.
+/// corners rounded by `corners`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BarParams {
     /// Map series coordinates into the mark's bounds.
@@ -290,20 +291,27 @@ pub(crate) struct BarParams {
     pub width: f32,
     /// Horizontal displacement of the bar's left edge from its sample, in logical pixels.
     pub offset: f32,
-    /// Radius of the corners away from the baseline, in logical pixels.
-    pub radius: f32,
+    /// Corner radii in logical pixels, named on a bar standing above its
+    /// base (top: its value end); a bar below its base draws them mirrored
+    /// top to bottom, as Recharts' signed rectangle does.
+    pub corners: Corners,
     /// Take the bar's baseline from the corresponding sample in source 1.
     pub floor: bool,
 }
 
 impl BarParams {
-    /// The horizontal rectangle and maximum far-end radius, in device pixels.
+    /// The horizontal rectangle and its corner radii, in device pixels:
+    /// none below zero or not a number, each at most half the width (half
+    /// the height is a bar's own, so the shader and the hit test take it).
     fn geometry(&self, scale: f32) -> BarGeometry {
         let width = self.width * scale;
+        // `max` first: it turns a NaN to 0, where `min` would keep the other side.
+        let r = |r: f32| (r * scale).max(0.0).min(width * 0.5);
+        let c = self.corners;
         BarGeometry {
             width,
             left: self.offset * scale,
-            radius: (self.radius * scale).min(width * 0.5),
+            radii: [r(c.top_left), r(c.top_right), r(c.bottom_right), r(c.bottom_left)],
         }
     }
 
@@ -375,7 +383,10 @@ impl BarParams {
         for (slot, v) in w.iter_mut().skip(14).zip([
             self.width.to_bits(),
             self.offset.to_bits(),
-            self.radius.to_bits(),
+            self.corners.top_left.to_bits(),
+            self.corners.top_right.to_bits(),
+            self.corners.bottom_right.to_bits(),
+            self.corners.bottom_left.to_bits(),
             u32::from(self.floor),
         ]) {
             *slot = v;
@@ -387,13 +398,19 @@ impl BarParams {
     #[must_use]
     pub fn from_words(w: &Words) -> Self {
         let at = |i: usize| w.get(i).copied().unwrap_or(0);
+        let f = |i: usize| f32::from_bits(at(i));
         Self {
             view: MarkView::get(w),
             color: color(w, 10),
-            width: f32::from_bits(at(14)),
-            offset: f32::from_bits(at(15)),
-            radius: f32::from_bits(at(16)),
-            floor: at(17) != 0,
+            width: f(14),
+            offset: f(15),
+            corners: Corners {
+                top_left: f(16),
+                top_right: f(17),
+                bottom_right: f(18),
+                bottom_left: f(19),
+            },
+            floor: at(20) != 0,
         }
     }
 }
@@ -401,25 +418,32 @@ impl BarParams {
 struct BarGeometry {
     width: f32,
     left: f32,
-    radius: f32,
+    /// Top left, top right, bottom right, bottom left, of a bar standing
+    /// above its base.
+    radii: [f32; 4],
 }
 
 impl BarGeometry {
-    /// Mirror of bars.wgsl and common.wgsl::rrect_sdf. Only the corners
-    /// at the value end have a radius, capped by both half extents.
+    /// Mirror of bars.wgsl and common.wgsl::rrect_sdf: the corner of the
+    /// point's quadrant, its radius named on a bar standing above its base
+    /// (mirrored top to bottom below it) and capped by half the height.
     fn contains(&self, x: f32, y: f32, value: f32, floor: f32) -> bool {
         let half_w = self.width * 0.5;
         let half_h = (floor - value).abs() * 0.5;
         if half_h == 0.0 {
             return false;
         }
+        let dx = x - (self.left + half_w);
         let dy = y - (value.min(floor) + half_h);
-        let r = if (dy < 0.0) == (value <= floor) {
-            self.radius.min(half_h).max(0.0)
-        } else {
-            0.0
-        };
-        let qx = (x - (self.left + half_w)).abs() - half_w + r;
+        let [tl, tr, br, bl] = self.radii;
+        let r = match ((dy < 0.0) == (value <= floor), dx < 0.0) {
+            (true, true) => tl,
+            (true, false) => tr,
+            (false, false) => br,
+            (false, true) => bl,
+        }
+        .min(half_h);
+        let qx = dx.abs() - half_w + r;
         let qy = dy.abs() - half_h + r;
         qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) <= r
     }
@@ -749,10 +773,14 @@ impl ChunkKind for Bars {
         }
     }
 
-    fn update(&self, ctx: &mut ChunkUpload<'_>, state: &mut BarsState, params: &Words, _: &[DataOp]) {
+    fn update(&self, ctx: &mut ChunkUpload<'_>, state: &mut BarsState, params: &Words, ops: &[DataOp]) {
         let p = BarParams::from_words(params);
         let frame = ctx.frame();
-        state.live = state.m4.update(&self.m4, ctx, &p.view, 0, p.floor.then_some(1), &frame);
+        // A change of colour, width, offset or corners alone keeps the
+        // columns and points: only the style uniform below is written.
+        state.live = state
+            .m4
+            .update_retained(&self.m4, ctx, &p.view, (0, p.floor.then_some(1)), &frame, ops);
         if !state.live {
             return;
         }
@@ -762,11 +790,8 @@ impl ChunkKind for Bars {
             state.m4.cols.saturating_add(1),
             geometry.width.to_bits(),
             geometry.left.to_bits(),
-            geometry.radius.to_bits(),
-            0,
-            0,
-            0,
         ];
+        style.extend(geometry.radii.map(f32::to_bits));
         style.extend(rgba(p.color).map(f32::to_bits));
         if let Some(b) = ctx.buffer(&mut state.style, 48) {
             ctx.write(b, 0, bytemuck::cast_slice(&style));
@@ -818,6 +843,30 @@ mod tests {
             dash: LineDash::new(&[4.0, 2.5], 1.5),
         };
         assert_eq!(LineParams::from_words(&p.words()), p);
+    }
+
+    #[test]
+    fn bar_params_keep_each_corner_and_the_floor() {
+        let p = BarParams {
+            view: MarkView {
+                x0: -3,
+                x1: 7,
+                y0: -1.0,
+                y1: 2.0,
+                base: Some(0.5),
+            },
+            color: Color::hex(0x01_02_03),
+            width: 12.0,
+            offset: -6.0,
+            corners: Corners {
+                top_left: 1.0,
+                top_right: 2.0,
+                bottom_right: 3.0,
+                bottom_left: 4.0,
+            },
+            floor: true,
+        };
+        assert_eq!(BarParams::from_words(&p.words()), p);
     }
 
     #[test]

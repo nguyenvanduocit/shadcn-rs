@@ -102,6 +102,8 @@ fn revenue() -> Div {
             ChartMark::Bar {
                 group_padding: 0.2,
                 bar_padding: 4.0,
+                // shadcn's grouped bars (`chart-bar-multiple`): `radius={4}`.
+                radius: Corners::all(4.0),
             },
             config(),
             rows.clone(),

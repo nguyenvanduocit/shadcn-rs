@@ -310,6 +310,77 @@ fn dots_are_culled_and_kept_in_order() {
     assert!(shown.iter().all(|i| *i >= lo), "only the points in the view's reach");
 }
 
+/// PLOT-MARK-RADIUS r1 (Codex F2): a bar mark whose corners or colour
+/// change keeps its M4 columns and points. What the change uploads beyond a
+/// frame that redraws the same bars is the bar style uniform alone (48
+/// bytes), at 100 columns as at 800, and no M4 pass runs.
+#[test]
+fn a_bar_style_change_writes_only_its_style() {
+    let s = series_of(&[1, 2, 5, 9], &[0.8, 0.6, 0.2, 0.9]);
+    let view = MarkView {
+        x0: 0,
+        x1: 10,
+        y0: 0.0,
+        y1: 1.0,
+        base: None,
+    };
+    let mut text = Glyphs::for_os();
+    for width in [100.0_f32, 800.0] {
+        let mut gpu = gpu();
+        let b = rect(0.0, 0.0, width, 64.0);
+        let scene = |p: &super::BarParams| {
+            let mut scene = Scene::new((800, 64), 1.0, Some(Color::WHITE));
+            scene.push(vec![Item::Data(Arc::new(DataItem::new::<super::Bars>(
+                21,
+                b,
+                b.outset(8.0),
+                &p.words(),
+                vec![Source::Series(s.snapshot())],
+            )))]);
+            scene
+        };
+        let mut render = |gpu: &mut GpuRenderer, scene: &Scene| {
+            gpu.render(scene, &crate::scene::Changed::all(), &mut text);
+            let up = gpu.drawn().uploaded;
+            gpu.end_frame();
+            up
+        };
+        let square = super::BarParams {
+            view,
+            color: Color::BLACK,
+            width: 6.0,
+            offset: -3.0,
+            corners: crate::style::Corners::all(0.0),
+            floor: false,
+        };
+        let round = super::BarParams {
+            corners: crate::style::Corners::all(3.0),
+            ..square
+        };
+        let red = super::BarParams {
+            color: Color::hex(0xff0000),
+            ..round
+        };
+        // The first frame uploads everything, the second settles what the
+        // renderer keeps; from the third, a frame of the same bars is the floor.
+        for _ in 0..2 {
+            render(&mut gpu, &scene(&square));
+        }
+        for (what, before, p) in [("corners", &square, &round), ("colour", &round, &red)] {
+            let same = render(&mut gpu, &scene(before));
+            let changed = render(&mut gpu, &scene(p));
+            assert_eq!(
+                changed.saturating_sub(same),
+                48,
+                "{what} at {width} px: {changed} vs {same}"
+            );
+            let (_, _, rt) = gpu.chunk_probe();
+            let state = rt.state_of::<super::kinds::BarsState>(21).expect("the chunk's state");
+            assert!(!state.m4.ran(), "{what} at {width} px: M4 ran again");
+        }
+    }
+}
+
 #[test]
 fn a_stream_uploads_only_its_new_points() {
     let mut s = SeriesState::new(Some(1_000_000), false);
@@ -477,7 +548,12 @@ fn bars_and_dots_match_svg_in_chrome() {
         color: Color::hex(0x0016_a34a),
         width: 12.0,
         offset: -6.0,
-        radius: 4.0,
+        corners: crate::style::Corners {
+            top_left: 4.0,
+            top_right: 4.0,
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+        },
         floor: false,
     };
     let dots = ScatterParams {
@@ -518,6 +594,50 @@ fn bars_and_dots_match_svg_in_chrome() {
             "{name}: mean {mean:.3}, {far:.4} of pixels far apart"
         );
     }
+}
+
+/// Issue 362: bars rounded at every corner (shadcn's `radius={4}`) against
+/// Chrome's `<rect rx="4">`. The bound is tighter than the other goldens',
+/// since a straight-edged shape has no curve error to allow for: bars rounded
+/// at their far corners only are 0.53 apart on average with 0.47 % of pixels
+/// far, and fail it.
+#[test]
+fn bars_rounded_at_every_corner_match_svg_in_chrome() {
+    let s = golden_series();
+    let all = super::BarParams {
+        view: GOLDEN_VIEW,
+        color: Color::hex(0x0016_a34a),
+        width: 12.0,
+        offset: -6.0,
+        corners: crate::style::Corners::all(4.0),
+        floor: false,
+    };
+    let far_only = super::BarParams {
+        corners: crate::style::Corners {
+            bottom_right: 0.0,
+            bottom_left: 0.0,
+            ..all.corners
+        },
+        ..all
+    };
+    let b = golden_bounds();
+    let shoot = |p: &super::BarParams| {
+        let item = Item::Data(Arc::new(DataItem::new::<super::Bars>(
+            12,
+            b,
+            b.outset(8.0),
+            &p.words(),
+            vec![Source::Series(s.snapshot())],
+        )));
+        against_chrome("bars_corners", include_bytes!("golden/bars_corners.png"), vec![item])
+    };
+    let close = |(mean, far): (f64, f64)| mean < 0.1 && far < 0.0005;
+    let (mean, far) = shoot(&all);
+    assert!(close((mean, far)), "mean {mean:.3}, {far:.4} of pixels far apart");
+    assert!(
+        !close(shoot(&far_only)),
+        "the bound tells far corners from every corner"
+    );
 }
 
 #[test]

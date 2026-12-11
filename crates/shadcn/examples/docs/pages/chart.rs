@@ -145,6 +145,8 @@ pub fn render() -> Render {
         ChartMark::Bar {
             group_padding: 0.2,
             bar_padding: 4.0,
+            // `chart-bar-multiple`: `radius={4}` on each bar.
+            radius: Corners::all(4.0),
         },
         &desktop_mobile,
         &grouped,
@@ -375,6 +377,8 @@ fn interactive_bar_chart() -> gui::Div {
                                     ChartMark::Bar {
                                         group_padding: 0.2,
                                         bar_padding: 0.0,
+                                        // `chart-demo` gives its bars no radius.
+                                        radius: Corners::all(0.0),
                                     },
                                     vec![series(label, theme.color(role))],
                                     data,
@@ -401,12 +405,14 @@ fn demos() -> gui::Div {
         series("Desktop", gui::Color::hex(0x25_63_eb)),
         series("Mobile", gui::Color::hex(0x60_a5_fa)),
     ];
-    // Recharts' default 10% clearance on each side of the band and 4px between bars.
+    // Recharts' default 10% clearance on each side of the band and 4px between
+    // bars; the examples give each `<Bar radius={4}>`.
     let full = |axes: bool, crosshair: bool| {
         ChartXy::new(
             ChartMark::Bar {
                 group_padding: 0.2,
                 bar_padding: 4.0,
+                radius: Corners::all(4.0),
             },
             fixed.to_vec(),
             months.clone(),

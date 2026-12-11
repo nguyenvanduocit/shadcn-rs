@@ -246,6 +246,25 @@ pub(crate) struct M4State {
     pub cols: u32,
     /// x and y to pixels: (kx, ky).
     pub scale: (f32, f32),
+    /// What [`Self::update_retained`] last reduced, while its buffers hold it.
+    kept: Option<M4Key>,
+    /// The passes run this frame: false when the buffers already hold them.
+    dirty: bool,
+}
+
+/// Everything the reduction reads: the view, where the chunk's columns fall,
+/// the source's and floor's resident pages (identity, extent and layout) and
+/// how many pages a gang binds. Floats as bits, so a NaN equals itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct M4Key {
+    view: (i64, i64, u64, u64, Option<u64>),
+    bounds: [u32; 4],
+    phase: u32,
+    source: usize,
+    floor: Option<usize>,
+    pages: Vec<ResidentPage>,
+    floor_pages: Option<Vec<ResidentPage>>,
+    gang: u32,
 }
 
 fn words(v: &[u32]) -> &[u8] {
@@ -298,6 +317,8 @@ impl M4State {
         floor: Option<usize>,
         frame: &super::super::FrameInfo,
     ) -> bool {
+        self.kept = None;
+        self.dirty = false;
         self.runs.clear();
         self.n = 0;
         let Some(series) = up.series(source) else { return false };
@@ -427,7 +448,67 @@ impl M4State {
         self.gang = pipes.gang;
         self.n = n;
         self.cols = cols;
+        self.dirty = true;
         true
+    }
+
+    /// [`Self::update`], unless nothing the reduction reads changed since
+    /// the last call and no data op touched its sources: then the buffers
+    /// already hold its columns and points, and neither the upload nor the
+    /// passes run again (a style-only change of a bar mark).
+    pub(crate) fn update_retained(
+        &mut self,
+        pipes: &M4Pipes,
+        up: &mut ChunkUpload<'_>,
+        view: &MarkView,
+        (source, floor): (usize, Option<usize>),
+        frame: &super::super::FrameInfo,
+        ops: &[super::DataOp],
+    ) -> bool {
+        let key = Self::key(up, view, (source, floor), frame, pipes.gang);
+        let touched = ops.iter().any(|op| {
+            let s = match op {
+                super::DataOp::Replaced { source }
+                | super::DataOp::Appended { source, .. }
+                | super::DataOp::Dropped { source, .. } => *source,
+            };
+            s == source || Some(s) == floor
+        });
+        if !touched && key.is_some() && self.kept == key && self.n > 0 {
+            self.dirty = false;
+            return true;
+        }
+        let live = self.update(pipes, up, view, source, floor, frame);
+        if live {
+            self.kept = key;
+        }
+        live
+    }
+
+    fn key(
+        up: &ChunkUpload<'_>,
+        view: &MarkView,
+        (source, floor): (usize, Option<usize>),
+        frame: &super::super::FrameInfo,
+        gang: u32,
+    ) -> Option<M4Key> {
+        let pages = up.series(source)?.pages.to_vec();
+        Some(M4Key {
+            view: (
+                view.x0,
+                view.x1,
+                view.y0.to_bits(),
+                view.y1.to_bits(),
+                view.base.map(f64::to_bits),
+            ),
+            bounds: frame.bounds.map(f32::to_bits),
+            phase: frame.column_phase.to_bits(),
+            source,
+            floor,
+            pages,
+            floor_pages: floor.and_then(|f| up.series(f)).map(|f| f.pages.to_vec()),
+            gang,
+        })
     }
 
     /// The passes, in order.
@@ -443,7 +524,7 @@ impl M4State {
         ) else {
             return;
         };
-        if self.n == 0 {
+        if self.n == 0 || !self.dirty {
             return;
         }
         let m4 = Bind::Range(params, 0, M4_BYTES);
@@ -482,6 +563,12 @@ impl M4State {
             &[m4, Bind::Buffer(columns), Bind::Buffer(offsets), Bind::Buffer(points)],
             [groups, 1, 1],
         );
+    }
+
+    /// Whether this frame's update uploaded and dispatched the passes.
+    #[cfg(test)]
+    pub(crate) fn ran(&self) -> bool {
+        self.dirty
     }
 
     /// The compact points' capacity: what a mark draws instances up to.

@@ -27,6 +27,7 @@ use crate::element::{Drawn, drawing};
 use crate::geometry::Bounds;
 use crate::reactive::Signal;
 use crate::scene::Item;
+use crate::style::Corners;
 use crate::value::{IntoValue, Value};
 
 /// A series of points: x (whole units of the caller's choosing: indices,
@@ -238,6 +239,8 @@ pub struct Mark {
     flat_fill: Reader<Color>,
     width: Reader<f32>,
     offset: Reader<f32>,
+    corners: Reader<Corners>,
+    dot: Reader<f32>,
     centered: bool,
     edge_requested: bool,
     series: Vec<Series>,
@@ -263,6 +266,8 @@ pub fn line(s: Series) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: true,
         kind: MarkKind::Line(LineParams {
@@ -303,6 +308,8 @@ pub fn bars(s: Series) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: false,
         kind: MarkKind::Bars(BarParams {
@@ -310,7 +317,7 @@ pub fn bars(s: Series) -> Mark {
             color: Color::BLACK,
             width: 8.0,
             offset: -4.0,
-            radius: 0.0,
+            corners: Corners::all(0.0),
             floor: false,
         }),
         series: vec![s],
@@ -327,6 +334,8 @@ pub fn candles(open: Series, high: Series, low: Series, close: Series) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: false,
         kind: MarkKind::Candles(CandleParams {
@@ -350,6 +359,8 @@ pub fn scatter(s: Series) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: false,
         kind: MarkKind::Scatter(ScatterParams {
@@ -382,6 +393,8 @@ fn rule(at: RuleAt) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: false,
         kind: MarkKind::Rule(RuleParams {
@@ -404,6 +417,8 @@ pub fn heatmap(g: Grid) -> Mark {
         flat_fill: Reader(None),
         width: Reader(None),
         offset: Reader(None),
+        corners: Reader(None),
+        dot: Reader(None),
         centered: false,
         edge_requested: false,
         kind: MarkKind::Heatmap(HeatmapParams {
@@ -551,15 +566,45 @@ impl Mark {
         self
     }
 
-    /// Bars' far corners rounded; dots' radius.
+    /// Dots' radius; bars' radius at every corner (Recharts' `radius={4}`),
+    /// as [`Self::corners`] with all four equal. Logical pixels; the last of
+    /// this and `corners` wins.
     #[must_use]
-    pub fn radius(mut self, r: f32) -> Self {
+    pub fn radius<M>(mut self, r: impl IntoValue<f32, M>) -> Self {
+        self.set_radius(r.into_value());
+        self
+    }
+
+    fn set_radius(&mut self, r: Value<f32>) {
         match &mut self.kind {
-            MarkKind::Bars(p) => p.radius = r,
-            MarkKind::Scatter(p) => p.radius = r,
+            MarkKind::Bars(p) => {
+                let all = match r {
+                    Value::Fixed(r) => Value::Fixed(Corners::all(r)),
+                    Value::Bound(read) => Value::Bound(Rc::new(move || Corners::all(read()))),
+                };
+                self.corners.set(&mut p.corners, all);
+            }
+            MarkKind::Scatter(p) => self.dot.set(&mut p.radius, r),
             _ => {}
         }
+    }
+
+    /// Bars' corner radii (logical pixels), named on a bar standing above
+    /// its base: a bar below its base draws them mirrored top to bottom, so
+    /// `top_left` and `top_right` round the value end of either (Recharts'
+    /// `radius={[tl, tr, br, bl]}`; a stack rounds its lowest series'
+    /// bottom and its highest's top). Each is at most half the bar's
+    /// shorter side; one below zero or not a number is square.
+    #[must_use]
+    pub fn corners<M>(mut self, corners: impl IntoValue<Corners, M>) -> Self {
+        self.set_corners(corners.into_value());
         self
+    }
+
+    fn set_corners(&mut self, corners: Value<Corners>) {
+        if let MarkKind::Bars(p) = &mut self.kind {
+            self.corners.set(&mut p.corners, corners);
+        }
     }
 
     /// Candles' colours, rising and falling.
@@ -636,7 +681,7 @@ impl Mark {
                         offset,
                         floor: matches!(sources.as_slice(), [Source::Series(data), Source::Series(floor)] if data.aligned_floor(floor)),
                         color: self.ink.resolve(p.color),
-                        ..*p
+                        corners: self.corners.resolve(p.corners),
                     }
                     .words(),
                     (offset.abs() + width).max(0.0) + 1.0,
@@ -650,16 +695,19 @@ impl Mark {
                     width / 2.0 + 1.0,
                 )
             }
-            MarkKind::Scatter(p) => (
-                KindId::of::<Scatter>(),
-                ScatterParams {
-                    view,
-                    color: self.ink.resolve(p.color),
-                    ..*p
-                }
-                .words(),
-                p.radius + 1.0,
-            ),
+            MarkKind::Scatter(p) => {
+                let radius = self.dot.resolve(p.radius);
+                (
+                    KindId::of::<Scatter>(),
+                    ScatterParams {
+                        view,
+                        color: self.ink.resolve(p.color),
+                        radius,
+                    }
+                    .words(),
+                    radius + 1.0,
+                )
+            }
             MarkKind::Heatmap(p) => (KindId::of::<Heatmap>(), p.words(), 0.0),
             MarkKind::Rule(_) => return None,
         };

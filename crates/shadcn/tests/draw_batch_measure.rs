@@ -84,6 +84,7 @@ fn chart() -> gui::Element {
                     ChartMark::Bar {
                         group_padding: 0.1,
                         bar_padding: 0.1,
+                        radius: gui::Corners::all(0.0),
                     },
                     series,
                     rows,
@@ -348,6 +349,7 @@ fn a_chart_counts_the_calls_its_replay_issues() -> Result<(), ScenarioError> {
                 ChartMark::Bar {
                     group_padding: 0.1,
                     bar_padding: 0.1,
+                    radius: gui::Corners::all(0.0),
                 },
                 vec![ChartSeries::new("A".into(), gui::Color::hex(0x2563eb))],
                 vec![ChartRow::new(0.0, "0".into(), "G0".into(), vec![2.0])],

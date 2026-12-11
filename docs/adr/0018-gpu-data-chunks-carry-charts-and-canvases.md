@@ -161,7 +161,13 @@ hover search), `kinds/` (lines and areas, bars, candles, scatter, heatmap, and t
   series, go into the chunk's coverage texture and are composited once under the line. The `rule` mark
   (`rule_x(&[i64])`, `rule_y(&[f64])`, colour, width, dash) is a stroked path in the plot's chunk, not a data chunk:
   a few lines need no pages (`rules_cross_the_plot_where_their_values_are_dashed_or_solid`); `y_auto` reaches its
-  values; bars (rounded far corners), candles,
+  values; bars (corner radii per corner, `Mark::corners(impl IntoValue<Corners>)` or `Mark::radius` for all four,
+  tracked: named on a bar standing on its base and mirrored on one below it, as Recharts' signed rectangle, each
+  capped at half the bar's shorter side, a NaN or negative radius square; a change rewrites the 48-byte style
+  uniform and no per-bar data: the bars keep their M4 columns while source, floor, view, bounds, phase, resident
+  pages and gang are unchanged and no data op touched them, so neither upload nor compute runs, and shadcn's chart
+  reloads its series on a row change only, PLOT-MARK-RADIUS, issue 362,
+  [research](../research-2026-12-11-plot-mark-radius.md)), candles,
   heatmaps (OKLab mixing in the shader), scatter culled and compacted in data order with an indirect draw
   (`dots_are_culled_and_kept_in_order`). NaN breaks lines and areas (`a_gap_breaks_a_line`).
 - **Goldens.** Each mark against the same data as an SVG drawn by Chrome: mean channel difference under 1 and under 1 %

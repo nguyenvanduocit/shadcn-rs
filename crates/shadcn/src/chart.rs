@@ -86,6 +86,12 @@ pub enum ChartMark {
         group_padding: f32,
         /// Gap in logical pixels between adjacent bars in a group.
         bar_padding: f32,
+        /// Recharts' `radius` on each `<Bar>`, for every series' bars: corner radii in logical
+        /// pixels, named on a bar standing above zero (`top_*` is its value
+        /// end), mirrored on a bar below it; [`Corners::all`] for a number,
+        /// `Corners::all(0.0)` for square bars, as Recharts' default. A
+        /// change repaints the plot alone.
+        radius: Corners,
     },
     /// One line per series.
     Line,
@@ -106,13 +112,17 @@ struct PlotShape {
 }
 
 impl ChartXy {
+    fn kind(&self) -> MarkKind {
+        match self.mark {
+            ChartMark::Area => MarkKind::Area,
+            ChartMark::Bar { .. } => MarkKind::Bar,
+            ChartMark::Line => MarkKind::Line,
+        }
+    }
+
     fn shape(&self) -> PlotShape {
         PlotShape {
-            kind: match self.mark {
-                ChartMark::Area => MarkKind::Area,
-                ChartMark::Bar { .. } => MarkKind::Bar,
-                ChartMark::Line => MarkKind::Line,
-            },
+            kind: self.kind(),
             series: self.config.len(),
             crosshair: self.crosshair.is_some(),
         }
@@ -276,8 +286,6 @@ const TICK_TOP: f32 = 12.0;
 const Y_AXIS: f32 = 6.5;
 /// How far the first and last points of an area or line sit from the sides, so their ticks fit.
 const EDGE: f32 = 16.0;
-/// `rounded-corners="4"`.
-const BAR_RADIUS: f32 = 4.0;
 /// The crosshair's dot on each series at the hovered row (`circleRadius`); the
 /// plot keeps this much room above and beside it so a dot is never cut.
 const DOT: f32 = 4.0;
@@ -334,18 +342,20 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
                             data.iter().map(|_| [AreaBand::new(), AreaBand::new()]).collect()
                         };
                         let fill = (data.clone(), floors.clone(), sides.clone());
-                        // The rows into the series, now and whenever they change.
-                        let rows = move || props.with(|c| (c.mark, c.rows.clone()));
-                        let load = move |(mark, rows): &(ChartMark, Vec<ChartRow>)| {
+                        // The rows into the series, now and whenever they change. The
+                        // mark's kind is this shape's; its paddings and radius reach
+                        // the marks through their readers and load no rows.
+                        let rows = move || props.with(|c| c.rows.clone());
+                        let load = move |rows: &Vec<ChartRow>| {
                             let xs: Vec<i64> = rows
                                 .iter()
                                 .enumerate()
-                                .map(|(i, row)| match mark {
-                                    ChartMark::Bar { .. } => band_edge(i).saturating_add(1),
-                                    _ => data_x(row.x),
+                                .map(|(i, row)| match shape.kind {
+                                    MarkKind::Bar => band_edge(i).saturating_add(1),
+                                    MarkKind::Area | MarkKind::Line => data_x(row.x),
                                 })
                                 .collect();
-                            load_series(*mark, rows, &xs, &fill.0, &fill.1, &fill.2);
+                            load_series(shape.kind, rows, &xs, &fill.0, &fill.1, &fill.2);
                             if let Some(hover_rows) = hover_rows {
                                 let ys: Vec<_> = rows
                                     .iter()
@@ -378,11 +388,11 @@ pub fn chart_xy<M>(chart: impl IntoValue<ChartXy, M>) -> Div {
 }
 
 /// Each mark's floor and value at a row. Areas accumulate separately on each side of zero.
-fn row_marks(mark: ChartMark, row: &ChartRow, n: usize) -> impl Iterator<Item = (f32, f32)> + '_ {
+fn row_marks(kind: MarkKind, row: &ChartRow, n: usize) -> impl Iterator<Item = (f32, f32)> + '_ {
     let (mut negative, mut positive) = (0.0, 0.0);
     (0..n).map(move |j| {
         let value = sample(row, j);
-        if mark == ChartMark::Area {
+        if kind == MarkKind::Area {
             let sum = if value < 0.0 { &mut negative } else { &mut positive };
             stack(sum, value)
         } else {
@@ -439,7 +449,7 @@ impl BandSamples {
 }
 
 fn load_series(
-    mark: ChartMark,
+    kind: MarkKind,
     rows: &[ChartRow],
     xs: &[i64],
     data: &[Series],
@@ -474,7 +484,7 @@ fn load_series(
     let mut values: Vec<_> = data.iter().map(|_| Vec::with_capacity(rows.len())).collect();
     let mut bases: Vec<_> = floors.iter().map(|_| Vec::with_capacity(rows.len())).collect();
     for row in rows {
-        for (j, (samples, (floor, value))) in values.iter_mut().zip(row_marks(mark, row, data.len())).enumerate() {
+        for (j, (samples, (floor, value))) in values.iter_mut().zip(row_marks(kind, row, data.len())).enumerate() {
             samples.push(f64::from(value));
             if let Some(samples) = j.checked_sub(1).and_then(|i| bases.get_mut(i)) {
                 samples.push(f64::from(floor));
@@ -1104,7 +1114,7 @@ impl Geometry {
         let (min, max) = chart
             .rows
             .iter()
-            .flat_map(|row| row_marks(chart.mark, row, row.values.len()))
+            .flat_map(|row| row_marks(chart.kind(), row, row.values.len()))
             .filter(|(_, value)| value.is_finite())
             .fold((0.0_f32, 0.0_f32), |(min, max), (_, value)| {
                 (min.min(value), max.max(value))
@@ -1249,6 +1259,7 @@ impl Geometry {
         let ChartMark::Bar {
             group_padding,
             bar_padding,
+            ..
         } = self.chart.mark
         else {
             return (0.0, 0.0);
@@ -1273,7 +1284,7 @@ impl Geometry {
         let Some(row) = self.chart.rows.get(i) else {
             return Vec::new();
         };
-        row_marks(self.chart.mark, row, self.chart.config.len())
+        row_marks(self.chart.kind(), row, self.chart.config.len())
             .map(|(_, value)| value.is_finite().then(|| self.y(value)))
             .collect()
     }
@@ -1322,7 +1333,12 @@ impl PlotShape {
                 MarkKind::Bar => bars(*s)
                     .width(move || geometry.with(|g| g.bar(j).1))
                     .offset(move || geometry.with(|g| g.bar(j).0))
-                    .radius(BAR_RADIUS)
+                    .corners(move || {
+                        geometry.with(|g| match g.chart.mark {
+                            ChartMark::Bar { radius, .. } => radius,
+                            ChartMark::Area | ChartMark::Line => Corners::all(0.0),
+                        })
+                    })
                     .color(color),
             });
         }
@@ -1384,6 +1400,7 @@ mod tests {
             ChartMark::Bar {
                 group_padding: 0.2,
                 bar_padding: 4.0,
+                radius: Corners::all(0.0),
             },
             vec![ChartSeries::new("Desktop".into(), Color::BLACK); 2],
             [(90.0, 186.0), (5.0, 305.0), (5.0, 237.0)]
@@ -1408,6 +1425,7 @@ mod tests {
         let mark = ChartMark::Bar {
             group_padding: 0.0,
             bar_padding: 0.0,
+            radius: Corners::all(0.0),
         };
         let negative = ChartRow::new(0.0, "A".into(), "A".into(), vec![-9.0]);
         let positive = ChartRow::new(1.0, "B".into(), "B".into(), vec![17.0]);
@@ -1428,7 +1446,7 @@ mod tests {
     fn signed_area_stacks_accumulate_on_each_side_of_zero() {
         let row = ChartRow::new(0.0, "A".into(), "A".into(), vec![7.0, -5.0, 4.0, -3.0]);
         assert_eq!(
-            row_marks(ChartMark::Area, &row, row.values.len()).collect::<Vec<_>>(),
+            row_marks(MarkKind::Area, &row, row.values.len()).collect::<Vec<_>>(),
             [(0.0, 7.0), (0.0, -5.0), (7.0, 11.0), (-5.0, -8.0)]
         );
     }
@@ -1513,6 +1531,7 @@ mod tests {
                     mark: ChartMark::Bar {
                         group_padding: 0.0,
                         bar_padding: 0.0,
+                        radius: Corners::all(0.0),
                     },
                     config: vec![ChartSeries {
                         label: "Series".into(),
@@ -1549,6 +1568,118 @@ mod tests {
         scene.act("grow first bar", || first.set(1));
         scene.settle()?;
         assert_eq!(scene.shot(false)?.pixel(30, 50), ink);
+        Ok(())
+    }
+
+    /// PLOT-MARK-RADIUS r1 (Codex F1): a radius change reaches the bars
+    /// through their corner reader and loads no rows: it uploads as much for
+    /// 4,096 rows as for 8, and as much as a colour change, which loads none
+    /// (what that is beyond a frame of the same bars, the 48-byte bar style,
+    /// gui's `chunk::tests::a_bar_style_change_writes_only_its_style` pins).
+    #[test]
+    fn a_bar_radius_change_uploads_no_rows() -> Result<(), gui::ScenarioError> {
+        let mark = |r: f32| ChartMark::Bar {
+            group_padding: 0.2,
+            bar_padding: 0.0,
+            radius: Corners::all(r),
+        };
+        let measure = |n: u16, radius: bool| -> Result<u64, gui::ScenarioError> {
+            let rows = (0..n)
+                .map(|i| ChartRow::new(f32::from(i), String::new(), String::new(), vec![1.0]))
+                .collect();
+            let chart = Signal::new(ChartXy::new(
+                mark(0.0),
+                vec![ChartSeries::new("A".into(), Color::BLACK)],
+                rows,
+            ));
+            let mut s = gui::Scenario::measuring(move || chart_xy(move || chart.get()).size(200.0), 200, 200, 1.0)?;
+            s.settle()?;
+            s.act("style", || {
+                chart.update(|c| {
+                    if radius {
+                        c.mark = mark(4.0);
+                    } else {
+                        c.config = vec![ChartSeries::new("A".into(), Color::hex(0xff0000))];
+                    }
+                });
+            });
+            let frame = s.frame("style")?;
+            assert_eq!(frame.paint.repainted, 1, "{n} rows");
+            Ok(frame.drawn.uploaded)
+        };
+        let colour = measure(8, false)?;
+        assert_eq!(measure(4096, false)?, colour, "a colour change at 4,096 rows");
+        assert_eq!(measure(8, true)?, colour, "a radius change at 8 rows");
+        assert_eq!(measure(4096, true)?, colour, "a radius change at 4,096 rows");
+        Ok(())
+    }
+
+    /// Issue 362: a mounted bar chart follows its bars' `radius` (Recharts'
+    /// `radius`) by repainting its plot: no setup, unmount, layout or new
+    /// node, and it paints as a fresh chart given the same radius does.
+    #[test]
+    fn a_mounted_bar_chart_follows_its_bar_radius_in_place() -> Result<(), gui::ScenarioError> {
+        let radius = Signal::new(Corners::all(0.0));
+        let chart = move |r: Corners| {
+            ChartXy::new(
+                ChartMark::Bar {
+                    group_padding: 0.2,
+                    bar_padding: 4.0,
+                    radius: r,
+                },
+                vec![
+                    ChartSeries::new("Desktop".into(), Color::hex(0xff0000)),
+                    ChartSeries::new("Mobile".into(), Color::hex(0x0000ff)),
+                ],
+                [(0.0, 186.0, 80.0), (1.0, -120.0, 200.0)]
+                    .map(|(x, a, b)| ChartRow::new(x, String::new(), String::new(), vec![a, b]))
+                    .to_vec(),
+            )
+        };
+        let scene = |live: bool, fixed: Corners| {
+            gui::Scenario::measuring(
+                move || {
+                    if live {
+                        chart_xy(move || chart(radius.get())).width(200.0).height(120.0)
+                    } else {
+                        chart_xy(chart(fixed)).width(200.0).height(120.0)
+                    }
+                },
+                200,
+                120,
+                1.0,
+            )
+        };
+        let mut mounted = scene(true, Corners::all(0.0))?;
+        mounted.settle()?;
+        let ids = |s: &gui::Scenario| s.last().walk().map(|n| n.id).collect::<Vec<_>>();
+        let original = ids(&mounted);
+        let square = mounted.shot(false)?;
+        for next in [
+            Corners::all(4.0),
+            Corners {
+                top_left: 8.0,
+                top_right: 8.0,
+                bottom_right: 0.0,
+                bottom_left: 0.0,
+            },
+            Corners::all(0.0),
+        ] {
+            let before = gui::component::stats();
+            mounted.act("bar radius", || radius.set(next));
+            let frame = mounted.frame("bar radius")?;
+            let after = gui::component::stats();
+            assert_eq!((after.setups, after.unmounts), (before.setups, before.unmounts));
+            assert!(frame.setups.is_empty());
+            assert_eq!(frame.paint.repainted, 1, "{next:?}");
+            assert_eq!((frame.layout.measures, frame.layout.placements), (0, 0), "{next:?}");
+            assert_eq!(ids(&mounted), original);
+            let picture = mounted.shot(false)?;
+            let mut fresh = scene(false, next)?;
+            fresh.settle()?;
+            assert_eq!(picture.data(), fresh.shot(false)?.data(), "{next:?}");
+            assert_eq!(picture.data() == square.data(), next == Corners::all(0.0), "{next:?}");
+        }
         Ok(())
     }
 }
