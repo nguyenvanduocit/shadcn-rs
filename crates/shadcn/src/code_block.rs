@@ -163,6 +163,51 @@ mod surface_tests {
         assert_eq!(gui::component::stats(), stats);
         Ok(())
     }
+
+    /// React's `<CodeBlockTitle><TerminalIcon />Terminal</CodeBlockTitle>`: JSX drops the
+    /// line break between icon and text, so the only gap is the icon's `me-1.5`.
+    #[test]
+    fn an_icon_title_starts_its_text_at_the_icons_end_margin() -> Result<(), gui::ScenarioError> {
+        use gui::inspect::OUTSIDE;
+        use_design().set(crate::design::VEGA);
+        let mut scene = gui::Scenario::measuring(
+            || {
+                code_block(
+                    CodeBlockProps::default(),
+                    CodeBlockContentProps::default(),
+                    "$ pnpm test",
+                )
+                .header(Some(Icon::Terminal), "Terminal", Vec::<Div>::new())
+                .build()
+            },
+            448,
+            160,
+            1.0,
+        )?;
+        scene.settle()?;
+        let frame = scene.last();
+        let glyph = frame
+            .walk()
+            .find(|n| {
+                matches!(
+                    n.content,
+                    gui::layout::Content::Icon {
+                        icon: Icon::Terminal,
+                        ..
+                    }
+                )
+            })
+            .ok_or_else(|| gui::ScenarioError::TextNotFound("Terminal icon".to_owned()))?
+            .bounds(OUTSIDE);
+        let label = frame
+            .walk()
+            .find(|n| gui::inspect::find_text(std::slice::from_ref(*n), "Terminal").is_some())
+            .ok_or_else(|| gui::ScenarioError::TextNotFound("Terminal".to_owned()))?
+            .bounds(OUTSIDE);
+        assert_eq!(glyph.width, 16.0);
+        assert_eq!(label.x, glyph.x + glyph.width + 6.0);
+        Ok(())
+    }
 }
 
 /// Controls the border and foreground treatment of the code block.
@@ -452,7 +497,7 @@ fn code_block_header(p: CodeBlockProps) -> Div {
 
 /// The file name or label, with an optional icon before it, the style's size.
 ///
-/// The icon has an end margin and the title preserves the gallery's inline spacing.
+/// The icon has an end margin of 6px (`*:[svg]:me-1.5`), the only gap before the text.
 /// The icon's middle sits where `align-middle` puts it on Inter's line (measured
 /// in Chrome for a 14px icon: its top 4.18px down a 20px line, 2.08px down a
 /// 16px one, so its middle 11.18px and 9.08px down).
@@ -489,8 +534,9 @@ fn code_block_title(p: CodeBlockProps, leading: Option<Icon>, title: impl Into<S
     let d = d
         .text_size(move || metrics().size)
         .line_height(move || metrics().line_height);
+    // React's `<TerminalIcon />` and the text on the next line meet with no space
+    // (JSX drops whitespace that holds a line break): the icon's end margin is the gap.
     let title = title.into();
-    let title = if leading.is_some() { format!(" {title}") } else { title };
     d.when_some(leading, |d, i| {
         d.child(
             icon(i)

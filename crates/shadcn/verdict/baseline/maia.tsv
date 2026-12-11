@@ -85,16 +85,15 @@ chat	SourcesDemo.vue	100.0
 chat	SuggestionDemo.vue	100.0
 checkbox	CheckboxDemo.vue	99.5
 checkbox	CheckboxDisabled.vue	100.0
-code-block	CodeBlockActionsDemo.vue	97.9
-# Accepted subpixel variation, 97.7 → 97.6. See verdict issue 321.
-code-block	CodeBlockAnsiDemo.vue	97.6
+code-block	CodeBlockActionsDemo.vue	99.3
+code-block	CodeBlockAnsiDemo.vue	99.9
 code-block	CodeBlockBasicDemo.vue	98.7
 code-block	CodeBlockChatDemo.vue	99.6
-code-block	CodeBlockDemo.vue	99.0
+code-block	CodeBlockDemo.vue	99.7
 code-block	CodeBlockDestructiveDemo.vue	99.3
 code-block	CodeBlockDiffDemo.vue	99.9
 code-block	CodeBlockFloatingActionsDemo.vue	98.9
-code-block	CodeBlockHeaderDemo.vue	96.0
+code-block	CodeBlockHeaderDemo.vue	99.0
 code-block	CodeBlockHeightDemo.vue	99.4
 code-block	CodeBlockHighlightedLinesDemo.vue	99.8
 code-block	CodeBlockHighlightingDemo.vue	99.2
@@ -104,7 +103,7 @@ code-block	CodeBlockMarkdownDemo.vue	99.9
 code-block	CodeBlockRTLDemo.vue	97.1
 code-block	CodeBlockShowMoreDemo.vue	99.8
 code-block	CodeBlockShowMoreScrollDemo.vue	99.8
-code-block	CodeBlockSizeDemo.vue	96.8
+code-block	CodeBlockSizeDemo.vue	99.4
 code-block	CodeBlockStartLineDemo.vue	100.0
 code-block	CodeBlockStreamingDemo.vue	99.9
 code-block	CodeBlockTabsDemo.vue	97.9
@@ -200,7 +199,7 @@ input-group	InputGroupWithTextarea.vue	100.0
 input-group	InputGroupWithTooltip.vue	97.8
 input-otp	InputOTPControlledDemo.vue	100.0
 input-otp	InputOTPDemo.vue	100.0
-input-otp	InputOTPFormDemo.vue	95.2
+input-otp	InputOTPFormDemo.vue	98.1
 input-otp	InputOTPPatternDemo.vue	100.0
 input-otp	InputOTPSeparatorDemo.vue	100.0
 item	ItemAvatarDemo.vue	100.0
