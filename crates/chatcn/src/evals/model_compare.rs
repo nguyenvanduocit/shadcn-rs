@@ -425,40 +425,28 @@ fn handle_for(handles: Signal<Vec<(String, ScrollHandle)>>, sync: Computed<bool>
     // A column's handle lives with its row. It joins the shared list at its first layout (a render must not write
     // live state); a removed column's dead handle is dropped then.
     let me = ScrollHandle::new();
-    let keep = me;
     let id = id.to_owned();
-    let joined = Signal::new(false);
-    let last_wheel = Signal::new(0);
-    me.on_layout(move |_| {
-        if !joined.get_untracked() {
-            joined.set(true);
-            let id = id.clone();
-            handles.update(move |v| {
-                v.retain(|(k, old)| *k != id && old.is_alive());
-                v.push((id, keep));
-            });
-        }
-        // The reader's wheel on this answer moves the others while Sync scroll is on.
-        let wheels = me.wheels();
-        let wheeled = wheels != last_wheel.get_untracked();
-        if wheeled {
-            last_wheel.set(wheels);
-        }
-        if !wheeled || !sync.get_untracked() {
-            return false;
-        }
-        let at = me.offset();
-        let mut moved = false;
-        handles.with_untracked(|v| {
-            for (k, h) in v {
-                if *k != id && h.is_alive() && (h.offset().1 - at.1).abs() > 0.5 {
-                    h.scroll_to((h.offset().0, at.1));
-                    moved = true;
-                }
-            }
+    let joined = id.clone();
+    gui::on_mounted(move || {
+        handles.update(move |v| {
+            v.retain(|(k, old)| *k != joined && old.is_alive());
+            v.push((joined, me));
         });
-        moved
     });
+    gui::watch(
+        move || (me.wheels(), me.offset()),
+        move |(wheel, at), (previous, _)| {
+            if wheel != previous && sync.get_untracked() {
+                handles.with_untracked(|v| {
+                    for (k, h) in v {
+                        if *k != id && h.is_alive() && (h.offset().1 - at.1).abs() > 0.5 {
+                            h.scroll_to((h.offset().0, at.1));
+                        }
+                    }
+                });
+            }
+        },
+    );
     me
 }
 

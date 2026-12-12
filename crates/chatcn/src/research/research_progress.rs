@@ -938,21 +938,11 @@ fn log(c: ChatcnHandle, data: Computed<ResearchProgressProps>) -> Div {
 
 /// Follow the bottom while the reader is there: entries added while it is at the bottom scroll it to the end.
 pub(crate) fn follow(scroll: ScrollHandle) {
-    let following = Signal::new(true);
-    let last_max = Signal::new(0.0_f32);
-    scroll.on_layout(move |l| {
-        let max = l.max.1;
-        let at_bottom = l.offset.1 >= max - 2.0;
-        let grew = max > last_max.get_untracked() + 0.5;
-        last_max.set(max);
-        if !grew {
-            following.set(at_bottom);
-            return false;
-        }
-        if following.get_untracked() && !at_bottom {
-            scroll.scroll_to((0.0, f32::MAX));
-            return true;
-        }
-        false
-    });
+    follow_while(scroll, || true);
+}
+
+/// Streaming panes resume following within two logical pixels of the end.
+pub(crate) fn follow_while(scroll: ScrollHandle, live: impl Fn() -> bool + 'static) {
+    let enabled = Computed::new(move || live() && scroll.layout().is_none_or(|l| l.max.1 - l.offset.1 <= 2.0));
+    gui::Effect::new(move || scroll.follow_end(enabled.get()));
 }

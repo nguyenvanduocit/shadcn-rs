@@ -166,30 +166,15 @@ impl IntoElement for TreeChat {
             let stop = props.chat.clone();
             let field = TextField::new("");
             let scroll = ScrollHandle::new();
-            let pending_scroll = Signal::new(None::<String>);
             let _selection_scroll = gui::watch(
                 move || selected.get().flatten(),
                 move |next, _| {
                     branch_target.set(None);
-                    pending_scroll.set(next.clone());
+                    if let Some(id) = next {
+                        scroll.reveal_child(key_of(id), gui::scroll::Align::Start);
+                    }
                 },
             );
-            scroll.on_layout(move |layout| {
-                let Some(id) = pending_scroll.get_untracked() else {
-                    return false;
-                };
-                let key = key_of(&id);
-                let Some(child) = layout.children.iter().find(|child| child.key == Some(key)) else {
-                    return false;
-                };
-                pending_scroll.set(None);
-                let offset = (child.bounds.y - layout.padding.top).clamp(0.0, layout.max.1);
-                if (offset - layout.offset.1).abs() < 0.5 {
-                    return false;
-                }
-                scroll.scroll_to((layout.offset.0, offset));
-                true
-            });
             let disabled_value = props.chat.disabled.clone();
             let disabled = Computed::new(move || crate::read(&disabled_value));
             let busy = Computed::new(move || crate::read(&loading));

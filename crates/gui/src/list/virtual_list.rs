@@ -21,9 +21,8 @@
 //!   else). The rows are the children of a scroll
 //!   container whose offset is in list coordinates; after each layout the
 //!   list measures them, moves its anchor to where the wheel left the
-//!   viewport, and asks for another pass when the window must move (the
-//!   same frame shows it: [`ScrollHandle::on_layout`]). Its owner may then
-//!   act on where the rows lie ([`ListState::on_layout`]).
+//!   viewport, and asks for another pass when the window must move. Owners
+//!   observe the settled [`ListState::view`] and [`ListState::rows`].
 //! - **Its scrollbar** is its own, drawn as a scroll container's: the thumb
 //!   is placed from the anchor's offset over the whole extent (a `u64` in
 //!   1/64 px), and dragging it puts the anchor at the row under that
@@ -454,46 +453,6 @@ pub struct RowLayout {
     pub height: f32,
 }
 
-/// A list as last laid out, once its window is settled: what its owner's
-/// hook ([`ListState::on_layout`]) reads.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct ListLayout {
-    /// The viewport's width and height.
-    pub width: f32,
-    /// Height of the visible viewport in logical pixels.
-    pub viewport: f32,
-    /// How far the viewport's top lies below the first row's top, in pixels
-    /// (`f64`: exact over any extent a list reaches).
-    pub top: f64,
-    /// The rows' total height, measured and estimated, the end space left out.
-    pub extent: f64,
-    /// The rows built, including pins, in data order.
-    pub rows: Vec<RowLayout>,
-    /// The reader moved it with the wheel since the last layout.
-    pub wheeled: bool,
-}
-
-type Hook = Rc<dyn Fn(&ListLayout) -> bool>;
-
-/// Geometry may be shared across passes. Wheel intent belongs to one call,
-/// and an arbitrary owner callback may also read state outside the engine.
-fn call_layout_owner(owner: Option<(Hook, Rc<ListLayout>)>, wheeled: bool) -> bool {
-    // The last placement defers publication and cannot run an owner hook.
-    let changed = crate::reactive::LayoutFeedback::can_relayout()
-        && owner.is_some_and(|(f, mut layout)| {
-            if wheeled {
-                Rc::make_mut(&mut layout).wheeled = true;
-            }
-            #[cfg(feature = "testing")]
-            crate::testing::phase::mark("list_user");
-            f(&layout)
-        });
-    #[cfg(feature = "testing")]
-    crate::testing::phase::mark("scroll_handle");
-    changed
-}
-
 /// What tells the row its owner treats as current ([`ListState::active_from`]).
 type ActiveFrom = Rc<dyn Fn() -> Option<u64>>;
 /// A row and its key.
@@ -607,8 +566,6 @@ struct State {
     hiding: bool,
     /// The thumb is held: it stays shown until let go.
     dragging: bool,
-    /// The owner's hook, run once the window is settled.
-    hook: Option<Hook>,
     /// Where the scroll container sits, as last laid out: its rows are
     /// its children.
     viewport_path: Option<crate::geometry::NodePath>,
@@ -775,13 +732,12 @@ struct SettledLayout {
     no_scrollbar: bool,
     version: u64,
     plans: u64,
-    owner_layout: Option<Rc<ListLayout>>,
 }
 
 impl crate::engine::Parts for State {
     /// Each field that drops anything on its own box (S9, review r17): the
     /// shared ones let go of at once if live holds them too. Every field is
-    /// named, none dropped by the pattern's rest: an app callback (`hook`)
+    /// named, none dropped by the pattern's rest: a captured callback
     /// left to drop with this frame would panic outside the drain's catch,
     /// into the unwind of the rest (the drain lint, `obligations.rs`).
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
@@ -824,7 +780,6 @@ impl crate::engine::Parts for State {
             hide_at,
             hiding,
             dragging,
-            hook,
             viewport_path,
             pins,
             active_from,
@@ -834,10 +789,6 @@ impl crate::engine::Parts for State {
             planned_at,
             rewindow,
         } = self;
-        // The app's callback, its own box (or let go of at once, live
-        // sharing it).
-        hook.parts(out);
-        whole(settled_layout, out);
         waiting.parts(out);
         built.parts(out);
         planned.map(|(_, plan)| plan).parts(out);
@@ -848,6 +799,7 @@ impl crate::engine::Parts for State {
         whole(viewport_path, out);
         // Data: nothing to drop.
         let _data = (
+            settled_layout,
             version,
             shape,
             lent,
@@ -894,8 +846,7 @@ impl crate::engine::ForkClone for State {
     /// (a count bumped); the rows built and the holders waiting are shared,
     /// copied only by a write to them there ([`Built::set`], copy-on-write);
     /// the rows noted since a loan share their entries ([`Noted`]: O(its
-    /// own tail), empty live). Callbacks are held by identity: the hook an
-    /// `Rc`, each waiter and the plan taken a `Weak`, what tells the active
+    /// own tail), empty live). Callbacks are held by identity: each waiter and the plan taken a `Weak`, what tells the active
     /// row a [`crate::Holder`] (an id), so the copy holds no callback live
     /// does not. The rest is `Copy`. Every field is named, so one added
     /// states its cost.
@@ -938,7 +889,6 @@ impl crate::engine::ForkClone for State {
             hide_at,
             hiding,
             dragging,
-            hook,
             viewport_path,
             pins,
             active_from,
@@ -986,7 +936,6 @@ impl crate::engine::ForkClone for State {
             hide_at: *hide_at,
             hiding: *hiding,
             dragging: *dragging,
-            hook: hook.as_ref().map(Rc::clone),
             viewport_path: viewport_path.clone(),
             pins: *pins,
             active_from: *active_from,
@@ -1800,7 +1749,6 @@ impl ListState {
             hide_at: std::time::Duration::ZERO,
             hiding: false,
             dragging: false,
-            hook: None,
             pins: pins::Pins::default(),
             active_from: detached(crate::Holder::new),
             viewport_path: None,
@@ -2473,21 +2421,6 @@ impl ListState {
         }
     }
 
-    /// Run `f` after each layout that leaves the window where it is (the
-    /// rows built are the rows needed, placed as asked): what the owner of
-    /// the list reads of where its rows lie. It returns whether it changed
-    /// what the frame is built from, and then the frame is laid out again.
-    /// A caller's closure, reached only through the gate: a fork never runs
-    /// it (ADR-0028, rule 5) and asks for no pass again.
-    pub fn on_layout(&self, f: impl Fn(&ListLayout) -> bool + 'static) {
-        let _command = crate::reactive::LayoutFeedback::command("ListState::on_layout");
-        // Its owner, taken now, is asked as it would run (ADR-0036).
-        let kept = crate::engine::Kept::new(crate::engine::Site::ListLayout);
-        let hook: Hook = Rc::new(move |l: &ListLayout| kept.call(|| f(l)).unwrap_or(false));
-        // What it held is dropped once the state is let go.
-        let _was = self.write(|s| s.hook.replace(hook));
-    }
-
     /// The row its owner treats as current, kept built (and in what a
     /// screen reader holds) while it is scrolled out of view: an option
     /// highlighted by the keyboard (`aria-activedescendant`). A change
@@ -3133,21 +3066,21 @@ impl ListState {
             return false;
         }
         let stamp = scroll.list_layout_stamp(l);
-        if let Some((owner, hold)) = self
+        if let Some(hold) = self
             .peek(|s| {
                 let cached = s.settled_layout.as_ref()?;
                 (Some(cached.stamp) == stamp
                     && cached.plans == s.plans
                     && cached.version == s.version.get_untracked()
                     && cached.no_scrollbar == s.no_scrollbar.get_untracked())
-                .then(|| (s.hook.clone().zip(cached.owner_layout.clone()), s.stick == Stick::End))
+                .then_some(s.stick == Stick::End)
             })
             .flatten()
         {
             if hold {
                 scroll.hold_end_y(EndHold::Persistent);
             }
-            return call_layout_owner(owner, false);
+            return false;
         }
         let width = l.bounds.width;
         let height = (l.bounds.height - l.padding.top - l.padding.bottom).max(0.0);
@@ -3352,7 +3285,7 @@ impl ListState {
         }
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_hook");
-        let Some((owner, outputs, publication)) = self.write(|s| {
+        let Some((outputs, publication)) = self.write(|s| {
             // The cap defers a different window, never measurement of
             // the rows in this one. Derive the anchor from the actual boxes.
             s.rewindow = retry;
@@ -3404,19 +3337,6 @@ impl ListState {
                     })
                 })
                 .collect();
-            let owner = s.hook.clone().map(|f| {
-                (
-                    f,
-                    Rc::new(ListLayout {
-                        width,
-                        viewport: height,
-                        top,
-                        extent: view.extent,
-                        rows: laid_out.to_vec(),
-                        wheeled: false,
-                    }),
-                )
-            });
             if !retry
                 && !thumb_moved
                 && !fitted
@@ -3430,10 +3350,9 @@ impl ListState {
                     version: s.version.get_untracked(),
                     plans: s.plans,
                     no_scrollbar: s.no_scrollbar.get_untracked(),
-                    owner_layout: owner.as_ref().map(|(_, layout)| Rc::clone(layout)),
                 });
             }
-            (owner, s.outputs, outputs::Publication::capture(s, view, laid_out))
+            (s.outputs, outputs::Publication::capture(s, view, laid_out))
         }) else {
             return false;
         };
@@ -3453,9 +3372,8 @@ impl ListState {
             }));
             return true;
         }
-        let wheeled = outputs.publish(publication, wheels);
-        let owner = self.is_alive() && call_layout_owner(owner, wheeled);
-        thumb_moved | fitted | owner | refocused
+        outputs.publish(publication, wheels);
+        thumb_moved | fitted | refocused
     }
 
     /// The referee of what a plan reads (debug builds): once a layout
@@ -4694,10 +4612,12 @@ mod tests {
             assert_eq!(state.view_top(), 30.0 * f64::from(k), "wheel {k} moved it on");
         }
         let (a, b) = (ListState::new(30.0), ListState::new(30.0));
-        b.on_layout(move |_| {
-            a.reorder(1_000_000, Some);
-            false
-        });
+        crate::watch(
+            move || b.view(),
+            move |_, _| {
+                a.reorder(1_000_000, Some);
+            },
+        );
         let row = |i: u64| div().height(24.0).child(text(format!("row {i}"))).into_element();
         let mut s = Scenario::measuring(
             move || {
@@ -4717,6 +4637,7 @@ mod tests {
         s.settle().unwrap();
         for k in 1..=5_u8 {
             assert!(s.wheel(30.0));
+            s.act("move the sibling", || b.scroll_to_row(u64::from(k)));
             s.settle().unwrap();
             assert_eq!(a.view_top(), 30.0 * f64::from(k), "frame {k} moved it on");
         }
@@ -4732,12 +4653,14 @@ mod tests {
         let (a, b) = (ListState::new(30.0), ListState::new(30.0));
         let splice = Rc::new(Cell::new(false));
         let asked = Rc::clone(&splice);
-        b.on_layout(move |_| {
-            if asked.take() {
-                a.splice(900_000, 0, 1);
-            }
-            false
-        });
+        crate::watch(
+            move || b.view(),
+            move |_, _| {
+                if asked.take() {
+                    a.splice(900_000, 0, 1);
+                }
+            },
+        );
         let row = |i: u64| div().height(24.0).child(text(format!("row {i}"))).into_element();
         let mut s = Scenario::measuring(
             move || {
@@ -4758,6 +4681,7 @@ mod tests {
         assert!(s.wheel(80.0));
         s.act("far", || a.scroll_to_row(5_000));
         splice.set(true);
+        s.act("move the splicing sibling", || b.scroll_to_row(1));
         s.settle().unwrap();
         s.settle().unwrap();
         assert!(!splice.get(), "spliced in the frame");
@@ -5060,15 +4984,17 @@ mod tests {
         let armed = Rc::new(Cell::new(false));
         let other = ScrollHandle::new();
         let (a, next) = (Rc::clone(&armed), Rc::new(Cell::new(0_u64)));
-        other.on_layout(move |_| {
-            if !a.get() {
-                return false;
-            }
-            let id = next.get();
-            next.set(id + 1);
-            ids.update(|v| v.insert(0, id));
-            true
-        });
+        crate::watch(
+            move || other.layout(),
+            move |_, _| {
+                if !a.get() {
+                    return;
+                }
+                let id = next.get();
+                next.set(id + 1);
+                ids.update(|v| v.insert(0, id));
+            },
+        );
         let st = state;
         let mut s = Scenario::measuring(
             move || {
@@ -5094,7 +5020,7 @@ mod tests {
                             .height(10.0)
                             .overflow_y(Overflow::Scroll)
                             .track_scroll(&other)
-                            .child(div().height(20.0)),
+                            .child(div().height(move || 20.0 + f32::from(u16::try_from(ids.with(Vec::len)).unwrap()))),
                     )
                     .into_element()
             },
@@ -5109,6 +5035,7 @@ mod tests {
         assert_eq!(top(&s), 1050);
         let shown = top_of(&s, 1050);
         armed.set(true);
+        s.act("change the sibling geometry", || other.scroll_to((0.0, 1.0)));
         s.frame("passes run out").unwrap();
         armed.set(false);
         let held = ids.with_untracked(Vec::len);

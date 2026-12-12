@@ -7,10 +7,8 @@
 //!   commit is pending ran its first run at once.
 //! - Codex 3 (classes 4, 16): one commit reviving two rows released their
 //!   held posts in thaw order, not in the order they were posted.
-//! - Opus: hooks registered on handles inside a leaving row (a scroll
-//!   container's `on_layout`, a members list's watcher) ran every frame of
-//!   the exit; by reading, a virtual list's `on_layout` and a scroll
-//!   container's `on_reveal` too.
+//! - Opus: work registered by a leaving row stays frozen while its exit plays.
+//!   A live sibling supplies changing scroll and list geometry.
 
 #![expect(clippy::expect_used, reason = "a scenario that cannot run is a failed test")]
 
@@ -296,26 +294,33 @@ fn calls_while_leaving(row: impl Fn(u32, Rc<Cell<u32>>) -> Div + 'static) -> u32
     calls.get()
 }
 
-/// Opus r2: a scroll container's `on_layout` hook registered in a leaving
+/// Opus r2: a scroll layout watcher registered in a leaving
 /// row runs nothing while its exit plays.
 #[test]
-fn scroll_on_layout_in_a_leaving_row() {
-    let n = calls_while_leaving(|k, calls| {
-        let h = ScrollHandle::new();
+fn scroll_layout_watcher_in_a_leaving_row() {
+    let live = ScrollHandle::new();
+    let widths = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&widths);
+    let n = calls_while_leaving(move |k, calls| {
+        let h = if k == 1 { live } else { ScrollHandle::new() };
         if k == 2 {
-            h.on_layout(move |_| {
-                bump(&calls);
-                false
-            });
+            gui::watch(move || live.layout(), move |_, _| bump(&calls));
+        } else {
+            let seen = Rc::clone(&seen);
+            gui::watch(
+                move || live.layout().map(|l| l.bounds.width),
+                move |w, old| seen.set(old.zip(*w)),
+            );
         }
         leaving(div())
-            .width(100.0)
+            .width(pct(100.0))
             .height(40.0)
             .overflow_y(Overflow::Scroll)
             .track_scroll(&h)
             .child(div().height(100.0))
     });
-    assert_eq!(n, 0, "a leaving row's scroll hook ran");
+    assert_eq!(widths.get(), Some((400.0, 380.0)));
+    assert_eq!(n, 0, "the leaving row observed the live scroll resize");
 }
 
 /// Opus r2: a members list's watcher registered in a leaving row runs
@@ -332,19 +337,22 @@ fn members_on_laid_out_in_a_leaving_row() {
     assert_eq!(n, 0, "a leaving row's members watcher ran");
 }
 
-/// By reading (Opus r2): a virtual list's `on_layout` hook registered in a
+/// By reading (Opus r2): a list view watcher registered in a
 /// leaving row runs nothing while its exit plays.
 #[test]
-fn list_on_layout_in_a_leaving_row() {
-    let n = calls_while_leaving(|k, calls| {
-        let list = ListState::new(20.0);
+fn list_view_watcher_in_a_leaving_row() {
+    let live = ListState::new(20.0);
+    let widths = Rc::new(Cell::new(None));
+    let seen = Rc::clone(&widths);
+    let n = calls_while_leaving(move |k, calls| {
+        let list = if k == 1 { live } else { ListState::new(20.0) };
         if k == 2 {
-            list.on_layout(move |_| {
-                bump(&calls);
-                false
-            });
+            gui::watch(move || live.view(), move |_, _| bump(&calls));
+        } else {
+            let seen = Rc::clone(&seen);
+            gui::watch(move || live.view().width, move |w, old| seen.set(Some((*old, *w))));
         }
-        leaving(div()).width(100.0).height(60.0).child(
+        leaving(div()).width(pct(100.0)).height(60.0).child(
             gui::virtual_each(
                 &list,
                 || 10,
@@ -357,7 +365,8 @@ fn list_on_layout_in_a_leaving_row() {
             .height(60.0),
         )
     });
-    assert_eq!(n, 0, "a leaving row's list hook ran");
+    assert_eq!(widths.get(), Some((400.0, 380.0)));
+    assert_eq!(n, 0, "the leaving row observed the live list resize");
 }
 
 /// By reading (Opus r2): a scroll container's `on_reveal` hook registered

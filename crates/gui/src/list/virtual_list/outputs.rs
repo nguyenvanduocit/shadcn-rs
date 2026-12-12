@@ -241,8 +241,7 @@ impl Outputs {
         self.heights.dispose_quietly();
     }
 
-    pub(super) fn publish(self, pass: Publication, wheels: u64) -> bool {
-        let wheeled = self.wheels.get_untracked() != wheels;
+    pub(super) fn publish(self, pass: Publication, wheels: u64) {
         // Signal::set compares structurally before writing. Batching also
         // deduplicates an owner subscribed to more than one output.
         crate::reactive::batch(|| {
@@ -258,7 +257,6 @@ impl Outputs {
             self.pins.set(pass.pins);
             self.heights.set(pass.heights);
         });
-        wheeled
     }
 }
 

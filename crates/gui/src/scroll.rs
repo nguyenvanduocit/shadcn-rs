@@ -1185,27 +1185,7 @@ impl ScrollHandle {
         self.read(|s| s.outputs.wheels).map_or(0, |v| v.get())
     }
 
-    /// Run `f` after each layout of the container. It returns whether it
-    /// changed what the frame is built from (a signal the view reads, the
-    /// offset), and then the frame is laid out again before it is painted.
-    #[track_caller]
-    pub fn on_layout(&self, f: impl Fn(&ScrollLayout) -> bool + 'static) {
-        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::on_layout");
-        self.used();
-        // A caller's closure: reached only through the gate, so a fork
-        // never runs it (ADR-0028, rule 5) and asks for no pass again; its
-        // owner, taken now, is asked as it would run (ADR-0036).
-        let kept = crate::engine::Kept::new(crate::engine::Site::ScrollLayout);
-        let hook: Hook = Rc::new(move |l: &ScrollLayout, _: Option<&Built>| {
-            crate::reactive::LayoutFeedback::can_relayout() && kept.call(|| f(l)).unwrap_or(false)
-        });
-        // What it held is dropped once the state is let go.
-        let _was = self.write(|s| s.hook.replace(hook));
-    }
-
-    /// [`Self::on_layout`], handed also what the render built the
-    /// children from ([`crate::Div::track_scroll_built`]): the frame's
-    /// container's, whether or not this pass laid it out again.
+    /// Install the virtual list's engine step for its placed children and build plan.
     pub(crate) fn on_layout_built(&self, f: impl Fn(&ScrollLayout, Option<&Built>) -> bool + 'static) {
         let hook: Hook = Rc::new(f);
         let _was = self.write(|s| s.hook.replace(hook));
@@ -1359,7 +1339,7 @@ impl ScrollHandle {
         .flatten()
     }
 
-    /// Publish a pass before running the temporary owner hook. All calls
+    /// Publish the plain scroller before advancing its virtual list, if any. All calls
     /// out are made after releasing the slab borrow.
     pub(crate) fn after_layout(&self, built: Option<&Built>) -> bool {
         let Some((hook, laid, pending, site, update, child)) = self.read(|s| {

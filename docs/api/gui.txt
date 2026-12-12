@@ -107,11 +107,9 @@
 #[non_exhaustive] pub struct gui::layout::engine::Asks
 #[non_exhaustive] pub struct gui::layout::engine::Stats
 #[non_exhaustive] pub struct gui::list::Anchor
-#[non_exhaustive] pub struct gui::list::ListLayout
 #[non_exhaustive] pub struct gui::list::ListView
 #[non_exhaustive] pub struct gui::list::RowLayout
 #[non_exhaustive] pub struct gui::list::virtual_list::Anchor
-#[non_exhaustive] pub struct gui::list::virtual_list::ListLayout
 #[non_exhaustive] pub struct gui::list::virtual_list::ListView
 #[non_exhaustive] pub struct gui::list::virtual_list::RowLayout
 #[non_exhaustive] pub struct gui::mailbox::Closed
@@ -774,8 +772,6 @@ impl core::clone::Clone for gui::list::view::Views
 impl core::clone::Clone for gui::list::view::Views
 impl core::clone::Clone for gui::list::virtual_list::Anchor
 impl core::clone::Clone for gui::list::virtual_list::Anchor
-impl core::clone::Clone for gui::list::virtual_list::ListLayout
-impl core::clone::Clone for gui::list::virtual_list::ListLayout
 impl core::clone::Clone for gui::list::virtual_list::ListState
 impl core::clone::Clone for gui::list::virtual_list::ListState
 impl core::clone::Clone for gui::list::virtual_list::ListState
@@ -1934,8 +1930,6 @@ impl core::cmp::PartialEq for gui::list::view::View
 impl core::cmp::PartialEq for gui::list::view::View
 impl core::cmp::PartialEq for gui::list::virtual_list::Anchor
 impl core::cmp::PartialEq for gui::list::virtual_list::Anchor
-impl core::cmp::PartialEq for gui::list::virtual_list::ListLayout
-impl core::cmp::PartialEq for gui::list::virtual_list::ListLayout
 impl core::cmp::PartialEq for gui::list::virtual_list::ListState
 impl core::cmp::PartialEq for gui::list::virtual_list::ListState
 impl core::cmp::PartialEq for gui::list::virtual_list::ListState
@@ -2733,8 +2727,6 @@ impl core::fmt::Debug for gui::list::virtual_list::Anchor
 impl core::fmt::Debug for gui::list::virtual_list::Anchor
 impl core::fmt::Debug for gui::list::virtual_list::Heights
 impl core::fmt::Debug for gui::list::virtual_list::Heights
-impl core::fmt::Debug for gui::list::virtual_list::ListLayout
-impl core::fmt::Debug for gui::list::virtual_list::ListLayout
 impl core::fmt::Debug for gui::list::virtual_list::ListState
 impl core::fmt::Debug for gui::list::virtual_list::ListState
 impl core::fmt::Debug for gui::list::virtual_list::ListState
@@ -3798,8 +3790,6 @@ impl core::marker::Freeze for gui::list::virtual_list::Anchor
 impl core::marker::Freeze for gui::list::virtual_list::Anchor
 impl core::marker::Freeze for gui::list::virtual_list::Heights
 impl core::marker::Freeze for gui::list::virtual_list::Heights
-impl core::marker::Freeze for gui::list::virtual_list::ListLayout
-impl core::marker::Freeze for gui::list::virtual_list::ListLayout
 impl core::marker::Freeze for gui::list::virtual_list::ListState
 impl core::marker::Freeze for gui::list::virtual_list::ListState
 impl core::marker::Freeze for gui::list::virtual_list::ListState
@@ -4330,8 +4320,6 @@ impl core::marker::Send for gui::list::virtual_list::Anchor
 impl core::marker::Send for gui::list::virtual_list::Anchor
 impl core::marker::Send for gui::list::virtual_list::Heights
 impl core::marker::Send for gui::list::virtual_list::Heights
-impl core::marker::Send for gui::list::virtual_list::ListLayout
-impl core::marker::Send for gui::list::virtual_list::ListLayout
 impl core::marker::Send for gui::list::virtual_list::RowLayout
 impl core::marker::Send for gui::list::virtual_list::RowLayout
 impl core::marker::Send for gui::mailbox::Address
@@ -4802,8 +4790,6 @@ impl core::marker::StructuralPartialEq for gui::list::view::View
 impl core::marker::StructuralPartialEq for gui::list::view::View
 impl core::marker::StructuralPartialEq for gui::list::virtual_list::Anchor
 impl core::marker::StructuralPartialEq for gui::list::virtual_list::Anchor
-impl core::marker::StructuralPartialEq for gui::list::virtual_list::ListLayout
-impl core::marker::StructuralPartialEq for gui::list::virtual_list::ListLayout
 impl core::marker::StructuralPartialEq for gui::list::virtual_list::ListState
 impl core::marker::StructuralPartialEq for gui::list::virtual_list::ListState
 impl core::marker::StructuralPartialEq for gui::list::virtual_list::ListState
@@ -5308,8 +5294,6 @@ impl core::marker::Sync for gui::list::virtual_list::Anchor
 impl core::marker::Sync for gui::list::virtual_list::Anchor
 impl core::marker::Sync for gui::list::virtual_list::Heights
 impl core::marker::Sync for gui::list::virtual_list::Heights
-impl core::marker::Sync for gui::list::virtual_list::ListLayout
-impl core::marker::Sync for gui::list::virtual_list::ListLayout
 impl core::marker::Sync for gui::list::virtual_list::RowLayout
 impl core::marker::Sync for gui::list::virtual_list::RowLayout
 impl core::marker::Sync for gui::mailbox::Address
@@ -5882,8 +5866,6 @@ impl core::marker::Unpin for gui::list::virtual_list::Anchor
 impl core::marker::Unpin for gui::list::virtual_list::Anchor
 impl core::marker::Unpin for gui::list::virtual_list::Heights
 impl core::marker::Unpin for gui::list::virtual_list::Heights
-impl core::marker::Unpin for gui::list::virtual_list::ListLayout
-impl core::marker::Unpin for gui::list::virtual_list::ListLayout
 impl core::marker::Unpin for gui::list::virtual_list::ListState
 impl core::marker::Unpin for gui::list::virtual_list::ListState
 impl core::marker::Unpin for gui::list::virtual_list::ListState
@@ -6476,8 +6458,6 @@ impl core::marker::UnsafeUnpin for gui::list::virtual_list::Anchor
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::Anchor
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::Heights
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::Heights
-impl core::marker::UnsafeUnpin for gui::list::virtual_list::ListLayout
-impl core::marker::UnsafeUnpin for gui::list::virtual_list::ListLayout
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::ListState
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::ListState
 impl core::marker::UnsafeUnpin for gui::list::virtual_list::ListState
@@ -7029,8 +7009,6 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::Anchor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::Anchor
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::Heights
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::Heights
-impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::ListLayout
-impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::ListLayout
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::ListState
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::ListState
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::virtual_list::ListState
@@ -7562,8 +7540,6 @@ impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::Anchor
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::Anchor
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::Heights
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::Heights
-impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::ListLayout
-impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::ListLayout
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::ListState
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::ListState
 impl core::panic::unwind_safe::UnwindSafe for gui::list::virtual_list::ListState
@@ -14873,12 +14849,6 @@ pub fn gui::list::virtual_list::Heights::fmt(&self, &mut core::fmt::Formatter<'_
 pub fn gui::list::virtual_list::Heights::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::list::virtual_list::Heights::reorder(&mut self, u64, impl core::ops::function::Fn(u64) -> core::option::Option<u64>)
 pub fn gui::list::virtual_list::Heights::reorder(&mut self, u64, impl core::ops::function::Fn(u64) -> core::option::Option<u64>)
-pub fn gui::list::virtual_list::ListLayout::clone(&self) -> gui::list::virtual_list::ListLayout
-pub fn gui::list::virtual_list::ListLayout::clone(&self) -> gui::list::virtual_list::ListLayout
-pub fn gui::list::virtual_list::ListLayout::eq(&self, &gui::list::virtual_list::ListLayout) -> bool
-pub fn gui::list::virtual_list::ListLayout::eq(&self, &gui::list::virtual_list::ListLayout) -> bool
-pub fn gui::list::virtual_list::ListLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn gui::list::virtual_list::ListLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::list::virtual_list::ListRows::group_heading(&self, u64) -> core::option::Option<u64>
 pub fn gui::list::virtual_list::ListRows::item_count(&self) -> usize
 pub fn gui::list::virtual_list::ListRows::item_position(&self, usize) -> core::option::Option<usize>
@@ -14967,9 +14937,6 @@ pub fn gui::list::virtual_list::ListState::new(f32) -> Self
 pub fn gui::list::virtual_list::ListState::offset_of(&self, u64) -> f64
 pub fn gui::list::virtual_list::ListState::offset_of(&self, u64) -> f64
 pub fn gui::list::virtual_list::ListState::offset_of(&self, u64) -> f64
-pub fn gui::list::virtual_list::ListState::on_layout(&self, impl core::ops::function::Fn(&gui::list::virtual_list::ListLayout) -> bool + 'static)
-pub fn gui::list::virtual_list::ListState::on_layout(&self, impl core::ops::function::Fn(&gui::list::virtual_list::ListLayout) -> bool + 'static)
-pub fn gui::list::virtual_list::ListState::on_layout(&self, impl core::ops::function::Fn(&gui::list::virtual_list::ListLayout) -> bool + 'static)
 pub fn gui::list::virtual_list::ListState::pinned(&self) -> alloc::vec::Vec<u64>
 pub fn gui::list::virtual_list::ListState::pinned(&self) -> alloc::vec::Vec<u64>
 pub fn gui::list::virtual_list::ListState::pinned(&self) -> alloc::vec::Vec<u64>
@@ -15732,8 +15699,6 @@ pub fn gui::scroll::ScrollHandle::new() -> Self
 pub fn gui::scroll::ScrollHandle::new() -> Self
 pub fn gui::scroll::ScrollHandle::offset(&self) -> (f32, f32)
 pub fn gui::scroll::ScrollHandle::offset(&self) -> (f32, f32)
-pub fn gui::scroll::ScrollHandle::on_layout(&self, impl core::ops::function::Fn(&gui::scroll::ScrollLayout) -> bool + 'static)
-pub fn gui::scroll::ScrollHandle::on_layout(&self, impl core::ops::function::Fn(&gui::scroll::ScrollLayout) -> bool + 'static)
 pub fn gui::scroll::ScrollHandle::on_reveal(&self, impl core::ops::function::Fn(gui::element::ElementKey) -> bool + 'static)
 pub fn gui::scroll::ScrollHandle::on_reveal(&self, impl core::ops::function::Fn(gui::element::ElementKey) -> bool + 'static)
 pub fn gui::scroll::ScrollHandle::reset(&self)
@@ -18616,7 +18581,6 @@ pub gui::engine::Site::Ime
 pub gui::engine::Site::KeyDown
 pub gui::engine::Site::KeyUp
 pub gui::engine::Site::LaidOut
-pub gui::engine::Site::ListLayout
 pub gui::engine::Site::LongPress
 pub gui::engine::Site::Mail
 pub gui::engine::Site::Measured
@@ -18626,7 +18590,6 @@ pub gui::engine::Site::PressFocuses
 pub gui::engine::Site::Release
 pub gui::engine::Site::Render
 pub gui::engine::Site::Reveal
-pub gui::engine::Site::ScrollLayout
 pub gui::engine::Site::SecondaryClick
 pub gui::engine::Site::Stage
 pub gui::engine::Site::Timer
@@ -19194,12 +19157,6 @@ pub gui::list::Edge::End
 pub gui::list::Edge::Start
 pub gui::list::Hold::UntilPlaced
 pub gui::list::Hold::WhileGrowing
-pub gui::list::ListLayout::extent: f64
-pub gui::list::ListLayout::rows: alloc::vec::Vec<gui::list::virtual_list::RowLayout>
-pub gui::list::ListLayout::top: f64
-pub gui::list::ListLayout::viewport: f32
-pub gui::list::ListLayout::wheeled: bool
-pub gui::list::ListLayout::width: f32
 pub gui::list::ListView::end_space: f64
 pub gui::list::ListView::extent: f64
 pub gui::list::ListView::top: f64
@@ -19235,12 +19192,6 @@ pub gui::list::virtual_list::Edge::End
 pub gui::list::virtual_list::Edge::Start
 pub gui::list::virtual_list::Hold::UntilPlaced
 pub gui::list::virtual_list::Hold::WhileGrowing
-pub gui::list::virtual_list::ListLayout::extent: f64
-pub gui::list::virtual_list::ListLayout::rows: alloc::vec::Vec<gui::list::virtual_list::RowLayout>
-pub gui::list::virtual_list::ListLayout::top: f64
-pub gui::list::virtual_list::ListLayout::viewport: f32
-pub gui::list::virtual_list::ListLayout::wheeled: bool
-pub gui::list::virtual_list::ListLayout::width: f32
 pub gui::list::virtual_list::ListView::end_space: f64
 pub gui::list::virtual_list::ListView::extent: f64
 pub gui::list::virtual_list::ListView::top: f64
@@ -21109,7 +21060,6 @@ shape struct gui::list::view::View opaque private_fields
 shape struct gui::list::view::Views opaque private_fields
 shape struct gui::list::virtual_list::Anchor non_exhaustive
 shape struct gui::list::virtual_list::Heights opaque private_fields
-shape struct gui::list::virtual_list::ListLayout non_exhaustive
 shape struct gui::list::virtual_list::ListState opaque private_fields
 shape struct gui::list::virtual_list::RowLayout non_exhaustive
 shape struct gui::mailbox::Address opaque private_fields
@@ -21317,7 +21267,6 @@ shape variant gui::engine::Site::Ime exhaustive plain
 shape variant gui::engine::Site::KeyDown exhaustive plain
 shape variant gui::engine::Site::KeyUp exhaustive plain
 shape variant gui::engine::Site::LaidOut exhaustive plain
-shape variant gui::engine::Site::ListLayout exhaustive plain
 shape variant gui::engine::Site::LongPress exhaustive plain
 shape variant gui::engine::Site::Mail exhaustive plain
 shape variant gui::engine::Site::Measured exhaustive plain
@@ -21327,7 +21276,6 @@ shape variant gui::engine::Site::PressFocuses exhaustive plain
 shape variant gui::engine::Site::Release exhaustive plain
 shape variant gui::engine::Site::Render exhaustive plain
 shape variant gui::engine::Site::Reveal exhaustive plain
-shape variant gui::engine::Site::ScrollLayout exhaustive plain
 shape variant gui::engine::Site::SecondaryClick exhaustive plain
 shape variant gui::engine::Site::Stage exhaustive plain
 shape variant gui::engine::Site::Timer exhaustive plain

@@ -339,10 +339,6 @@ sites! {
     Dismiss,
     /// A scroll container's reveal.
     Reveal,
-    /// A scroll container's layout hook.
-    ScrollLayout,
-    /// A virtual list's layout hook.
-    ListLayout,
     /// A members list's watcher.
     LaidOut,
     /// A component's callback.
@@ -422,7 +418,7 @@ impl Site {
             | Self::Dismiss
             | Self::Reveal
             | Self::Callback => HeldAs::Answer,
-            Self::Measured | Self::ScrollLayout | Self::ListLayout | Self::LaidOut => HeldAs::Observe,
+            Self::Measured | Self::LaidOut => HeldAs::Observe,
             Self::Timer | Self::Mail | Self::AfterLayout | Self::Effect | Self::Render | Self::Binding => HeldAs::Defer,
             Self::Cleanup => HeldAs::Teardown,
             Self::Stage => HeldAs::Lifecycle,

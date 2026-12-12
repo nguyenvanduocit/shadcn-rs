@@ -86,12 +86,7 @@ fn class2_poc_unread() {
         let h = ScrollHandle::new();
         let height = Signal::new(280.0);
         let mut s = scroller(h, height);
-        let passes = Rc::new(Cell::new(0_u32));
-        let count = passes.clone();
-        h.on_layout(move |_| {
-            count.set(count.get().saturating_add(1));
-            false
-        });
+        let before = crate::app::HANDLE_COMPARES.with(Cell::get);
         let unread = Signal::new(0.0);
         let owner = watch(
             move || h.layout().unwrap(),
@@ -106,7 +101,11 @@ fn class2_poc_unread() {
         s.act("grow", || height.set(340.0));
         s.frame("one correction").unwrap();
         assert_eq!(s.presented().scroll.first().unwrap().offset.1, 40.0);
-        assert_eq!(passes.get(), 2, "writes {writes}");
+        assert_eq!(
+            crate::app::HANDLE_COMPARES.with(Cell::get) - before,
+            2,
+            "writes {writes}"
+        );
         owner.dispose();
     }
 }
@@ -309,12 +308,7 @@ fn class2_unread_list_telemetry_does_not_cost_a_pass() {
                 .height(100.0)
                 .into_element()
         });
-        let passes = Rc::new(Cell::new(0_u32));
-        let count = passes.clone();
-        l.on_layout(move |_| {
-            count.set(count.get().saturating_add(1));
-            false
-        });
+        let before = crate::app::HANDLE_COMPARES.with(Cell::get);
         let sink = Signal::new(0.0);
         let owner = Effect::new(move || {
             let top = l.view().top;
@@ -327,7 +321,11 @@ fn class2_unread_list_telemetry_does_not_cost_a_pass() {
             s.frame("reader").unwrap();
             assert_eq!(l.view().top, f64::from(turn) * 40.0);
         }
-        assert_eq!(passes.get(), 8, "writes {writes}");
+        assert_eq!(
+            crate::app::HANDLE_COMPARES.with(Cell::get) - before,
+            8,
+            "writes {writes}"
+        );
         owner.dispose();
     }
 }

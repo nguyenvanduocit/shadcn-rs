@@ -1043,27 +1043,11 @@ fn filmstrip(cx: Cx) -> gui::Div {
     });
     let in_view = move |i: usize| near.with(|((a, b), (c, d))| (*a..=*b).contains(&i) || (*c..=*d).contains(&i));
     // The current slot is scrolled into view when it changes (not when you scroll the strip yourself).
-    let reveal = Signal::new(true);
-    gui::watch(move || current.get(), move |_, _| reveal.set(true));
-    scroll.on_layout(move |l| {
-        if !reveal.get_untracked() {
-            return false;
+    let selected_key = Computed::new(move || current.get().map(|id| gui::key_of(&id)));
+    gui::Effect::new(move || {
+        if let Some(key) = selected_key.get() {
+            scroll.reveal_child(key, gui::scroll::Align::Nearest);
         }
-        reveal.set(false);
-        let i = data.with_untracked(|p| current.get_untracked().and_then(|c| p.index_of(&c)).unwrap_or(0));
-        let Some(b) = l.children.get(i).map(|ch| ch.bounds) else {
-            return false;
-        };
-        let (view, off) = (l.bounds.width, l.offset.0);
-        let to = if b.x < off {
-            b.x
-        } else if b.x + b.width > off + view {
-            b.x + b.width - view
-        } else {
-            return false;
-        };
-        scroll.scroll_to((to.max(0.0), l.offset.1));
-        true
     });
     let keys = move |e: &gui::KeyEvent| {
         let ids: Vec<String> = data.with_untracked(|p| p.outline.iter().map(|o| o.id.clone()).collect());
@@ -1119,6 +1103,7 @@ fn filmstrip(cx: Cx) -> gui::Div {
                 );
                 let spec_id = r.key();
                 col(4.0)
+                    .key(gui::key_of(&spec_id))
                     .named("deck-generator-thumb")
                     .role(Role::ListBoxOption)
                     .track_focus(focus)

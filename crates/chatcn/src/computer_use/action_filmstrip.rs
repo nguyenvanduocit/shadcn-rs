@@ -501,27 +501,12 @@ fn strip(
         }
     });
     // The current frame is scrolled into view when it changes (not when you scroll the strip yourself).
-    let reveal = Signal::new(true);
-    let _reveal = gui::watch(move || current.get(), move |_, _| reveal.set(true));
-    scroll.on_layout(move |l| {
-        if !reveal.get_untracked() {
-            return false;
+    let selected_key =
+        Computed::new(move || data.with(|p| p.steps.get(current.get()).map(|step| gui::key_of(&step.id))));
+    gui::Effect::new(move || {
+        if let Some(key) = selected_key.get() {
+            scroll.reveal_child(key, gui::scroll::Align::Nearest);
         }
-        reveal.set(false);
-        let Some(b) = l.children.get(current.get_untracked()).map(|ch| ch.bounds) else {
-            return false;
-        };
-        let view = l.bounds.width;
-        let off = l.offset.0;
-        let to = if b.x < off {
-            b.x
-        } else if b.x + b.width > off + view {
-            b.x + b.width - view
-        } else {
-            return false;
-        };
-        scroll.scroll_to((to.max(0.0), l.offset.1));
-        true
     });
     // The strip names its current frame to the reader as its active option.
     let ids = Computed::new(move || data.with(|p| p.steps.iter().map(|s| s.id.clone()).collect::<Vec<_>>()));
@@ -583,6 +568,7 @@ fn strip(
                 let pending = move || item.with_item(|s| s.status == StepStatus::Pending);
                 let failed = move || item.with_item(|s| s.status == StepStatus::Failed);
                 col(6.0)
+                    .key(gui::key_of(&ref_id))
                     .named("action-filmstrip-frame")
                     .role(Role::ListBoxOption)
                     .node_ref(move || refs.with(|r| r.get(&ref_id).copied()))

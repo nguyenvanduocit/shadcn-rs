@@ -436,6 +436,22 @@ fn deck_generator_builds_the_picked_slide_far_along_the_strip() {
         deck_generator(long_deck(300)).default_selected(Some("s250".into()))
     });
     assert!(stage(&mut s).starts_with("Slide 251 of 300"));
+    let frame = s.last();
+    let strip = frame
+        .walk()
+        .find(|n| n.name == Some("deck-generator-filmstrip"))
+        .unwrap();
+    let picked = frame
+        .walk()
+        .filter(|n| n.name == Some("deck-generator-thumb"))
+        .nth(250)
+        .unwrap();
+    let viewport = gui::testing::window_bounds(frame, strip);
+    let slide = gui::testing::window_bounds(frame, picked);
+    assert!(
+        slide.width > 0.0 && slide.x >= viewport.x - 0.5 && slide.right() <= viewport.right() + 0.5,
+        "picked slide {slide:?} must be visible within {viewport:?}"
+    );
     let names: Vec<_> = with_role(&mut s, "ListBoxOption")
         .into_iter()
         .filter_map(|h| h.label)

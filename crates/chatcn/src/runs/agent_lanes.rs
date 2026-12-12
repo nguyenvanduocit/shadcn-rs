@@ -616,7 +616,7 @@ fn metrics_table(l: Lanes, me: Computed<AgentLane>, id: String) -> Div {
 /// The output, Markdown in a box that scrolls and follows the bottom while it streams; the error under it.
 fn output(c: ChatcnHandle, me: Computed<AgentLane>, status: Computed<LaneStatus>) -> Div {
     let scroll = ScrollHandle::new();
-    follow(scroll, move || status.get().is_live());
+    crate::research::research_progress::follow_while(scroll, move || status.get().is_live());
     div()
         .named("agent-lane-output")
         .track_scroll(&scroll)
@@ -656,28 +656,6 @@ fn output(c: ChatcnHandle, me: Computed<AgentLane>, status: Computed<LaneStatus>
                     .child(text_bound(move || me.with(|x| x.error.clone().unwrap_or_default())))
             },
         ))
-}
-
-/// Follow the bottom while the reader is there: content that grows while it follows scrolls to the end; a scroll up
-/// lets go, and coming back to the bottom follows again.
-fn follow(scroll: ScrollHandle, live: impl Fn() -> bool + 'static) {
-    let following = Signal::new(true);
-    let last_max = Signal::new(0.0_f32);
-    scroll.on_layout(move |l| {
-        let max = l.max.1;
-        let at_bottom = l.offset.1 >= max - 2.0;
-        let grew = max > last_max.get_untracked() + 0.5;
-        last_max.set(max);
-        if !grew {
-            following.set(at_bottom);
-            return false;
-        }
-        if following.get_untracked() && gui::untrack(&live) && !at_bottom {
-            scroll.scroll_to((0.0, f32::MAX));
-            return true;
-        }
-        false
-    });
 }
 
 /// The time and metric values (off while comparing), and Use this one, Undo or Retry.

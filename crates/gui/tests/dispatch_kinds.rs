@@ -753,20 +753,8 @@ fn run(path: Path, at: Option<u32>) -> Run {
     let members: Members<u32> = Members::new();
     let watched = Rc::new(RefCell::new(String::new()));
     members.on_laid_out(move |v| changed(&watched, "M", "laid_out", format!("{v:?}")));
-    let (seen_scroll, seen_list) = (
-        Rc::new(RefCell::new(String::new())),
-        Rc::new(RefCell::new(String::new())),
-    );
-    p.scroll.on_layout(move |l| {
-        changed(&seen_scroll, "S", "scroll_layout", format!("{:?}", l.offset));
-        false
-    });
     p.scroll.on_reveal(move |k| {
         call("S", "reveal", k);
-        false
-    });
-    p.list.on_layout(move |l| {
-        changed(&seen_list, "V", "list_layout", format!("{}", l.top));
         false
     });
     let mut s = fixture(p, members);
@@ -879,8 +867,6 @@ const KINDS: &[&str] = &[
     "span_click",
     "dismiss",
     "reveal",
-    "scroll_layout",
-    "list_layout",
     "laid_out",
     "callback",
     "timer",
@@ -981,8 +967,6 @@ const fn case(site: Site) -> &'static str {
         Site::Ime => "ime",
         Site::Dismiss => "dismiss",
         Site::Reveal => "reveal",
-        Site::ScrollLayout => "scroll_layout",
-        Site::ListLayout => "list_layout",
         Site::LaidOut => "laid_out",
         Site::Callback => "callback",
         Site::Timer => "timer",

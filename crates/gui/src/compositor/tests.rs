@@ -3695,12 +3695,14 @@ fn a_scroll_to_a_row_flushed_in_a_layout_hook_stops_a_fling() {
     let state = crate::list::ListState::new(24.0);
     let pending = Rc::new(Cell::new(None::<u64>));
     let asked = Rc::clone(&pending);
-    state.on_layout(move |_| {
-        asked.take().is_some_and(|row| {
-            state.scroll_to_row(row);
-            true
-        })
-    });
+    crate::watch(
+        move || state.view(),
+        move |_, _| {
+            if let Some(row) = asked.take() {
+                state.scroll_to_row(row);
+            }
+        },
+    );
     let (mut s, t0) = flung_list(state, Signal::new((1_000_000, 0, 0)), 0);
     let before = fling_frames(&mut s, state, t0, 0..10);
     assert!(before[9] > before[0], "it flings: {before:?}");

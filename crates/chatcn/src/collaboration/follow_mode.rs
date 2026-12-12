@@ -163,7 +163,6 @@ pub fn follow_mode_sections<M, E: IntoElement>(
         let data = Computed::new(move || read(&props));
         let current = use_model(initial.following);
         let scroller = ScrollHandle::new();
-        let measured = Signal::new(std::collections::HashMap::<gui::ElementKey, f32>::new());
         let notice = Signal::new(None::<(FollowReason, String, String)>);
         let members = Computed::new(move || {
             data.with(|p| {
@@ -212,8 +211,12 @@ pub fn follow_mode_sections<M, E: IntoElement>(
                 m.as_ref()
                     .and_then(|m| m.anchor.as_ref())
                     .and_then(|id| {
-                        data.with(|p| p.anchors.get(id).copied())
-                            .or_else(|| measured.with(|positions| positions.get(&gui::key_of(id)).copied()))
+                        data.with(|p| p.anchors.get(id).copied()).or_else(|| {
+                            let layout = scroller.layout()?;
+                            let key = gui::key_of(id);
+                            let child = layout.children.iter().find(|child| child.key == Some(key))?;
+                            Some(child.bounds.y - layout.padding.top)
+                        })
                     })
                     .filter(|y| y.is_finite())
                     .map(|y| y.max(0.0))
@@ -228,20 +231,6 @@ pub fn follow_mode_sections<M, E: IntoElement>(
                 }
             }
         };
-        scroller.on_layout(move |layout| {
-            measured.set(
-                layout
-                    .children
-                    .iter()
-                    .filter_map(|child| {
-                        let key = child.key?;
-                        let top = child.bounds.y - layout.padding.top;
-                        Some((key, top))
-                    })
-                    .collect(),
-            );
-            false
-        });
         let _anchor = gui::watch(offset, move |&where_to, _| scroll_to(where_to));
         gui::on_mounted(move || {
             if current.get_untracked().flatten().is_some() && followed.with_untracked(Option::is_none) {

@@ -96,8 +96,6 @@ const fn kind(site: Site) -> &'static str {
         Site::Ime => "ime",
         Site::Dismiss => "dismiss",
         Site::Reveal => "reveal",
-        Site::ScrollLayout => "scroll_layout",
-        Site::ListLayout => "list_layout",
         Site::LaidOut => "laid_out",
         Site::Callback => "callback",
         Site::Timer => "timer",
@@ -340,16 +338,8 @@ fn fixture() -> (Scenario, Cx) {
     let scope = cx.scope.get().expect("row 2's scope");
     let built = scope.run(|| {
         members.on_laid_out(|_| log("laid_out"));
-        scroll.on_layout(|_| {
-            log("scroll_layout");
-            false
-        });
         scroll.on_reveal(|_| {
             log("reveal");
-            false
-        });
-        list.on_layout(|_| {
-            log("list_layout");
             false
         });
         let made = Made {

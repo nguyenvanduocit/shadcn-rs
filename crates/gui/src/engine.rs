@@ -4510,26 +4510,23 @@ mod tests {
         mine.dispose();
     }
 
-    /// Codex nit (F1 review 5): a scroll handle's `on_layout` is the
-    /// caller's closure, so a fork's layout pass never calls it (one gate,
-    /// rule 5) and asks for no pass again; the live pass calls it.
+    /// An owner observing a scroll publication runs only in the live frame.
     #[test]
-    fn a_check_calls_no_scroll_layout_hook() {
+    fn a_check_calls_no_scroll_output_watcher() {
         let ran = Rc::new(Cell::new(0_u32));
         let h = crate::ScrollHandle::new();
         let r = Rc::clone(&ran);
-        h.on_layout(move |_| {
-            r.set(r.get() + 1);
-            true
-        });
+        let watcher = crate::watch(move || h.layout(), move |_, _| r.set(r.get() + 1));
         h.laid_out(crate::ScrollLayout::default());
         {
             let _cold = ColdFrame::begin();
-            assert!(!h.after_layout(None), "no pass asked for in a fork");
+            h.after_layout(None);
         }
-        assert_eq!(ran.get(), 0, "the hook never ran in the fork");
-        assert!(h.after_layout(None), "the live pass calls it");
+        assert_eq!(ran.get(), 0);
+        h.after_layout(None);
+        assert!(h.layout().is_some());
         assert_eq!(ran.get(), 1);
+        watcher.dispose();
         h.dispose();
     }
 

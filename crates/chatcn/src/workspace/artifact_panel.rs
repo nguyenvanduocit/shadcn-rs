@@ -388,7 +388,7 @@ fn plain_code(c: ChatcnHandle, ctx: &ArtifactSource, labels: &ArtifactPanelLabel
     let st = ctx.streaming.clone();
     let streaming = Computed::new(move || crate::read(&st));
     let scroll = ScrollHandle::new();
-    follow(scroll, move || streaming.get());
+    crate::research::research_progress::follow_while(scroll, move || streaming.get());
     let lang = ctx.language.clone();
     let region = labels.code_region.clone();
     let gutter = Computed::new(move || count.get().to_string().len().max(2));
@@ -458,27 +458,6 @@ fn plain_code(c: ChatcnHandle, ctx: &ArtifactSource, labels: &ArtifactPanelLabel
                 )),
         )
         .into_element()
-}
-
-/// Keep `scroll` at its end while `streaming` and the reader has not scrolled up.
-fn follow(scroll: ScrollHandle, streaming: impl Fn() -> bool + 'static) {
-    let following = Signal::new(true);
-    let last_max = Signal::new(0.0_f32);
-    scroll.on_layout(move |l| {
-        let max = l.max.1;
-        let at_bottom = l.offset.1 >= max - 2.0;
-        let grew = max > last_max.get_untracked() + 0.5;
-        last_max.set(max);
-        if !grew {
-            following.set(at_bottom);
-            return false;
-        }
-        if following.get_untracked() && gui::untrack(&streaming) && !at_bottom {
-            scroll.scroll_to((0.0, f32::MAX));
-            return true;
-        }
-        false
-    });
 }
 
 /// The Code and Preview tabs: a pill that slides 200 ms under a click and jumps under a key.

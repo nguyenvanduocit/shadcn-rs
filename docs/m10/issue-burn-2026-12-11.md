@@ -113,6 +113,14 @@ Progress (updated as tasks land):
 - L2F-BASELINE merged e727091c (1084, 1087, 1088, 1116). r2 grouped the five r1 findings by mechanism: one
   child-work collection for local and deferred layout; content width in either question order; a declared leaf
   baseline-reads-height; projected-cell counting. r2 PASS from both reviewers.
+- SCROLL-OUTPUTS merged 53184a1c (1101, 1113, 1114). r2 PASS from both reviewers under D431/D432.
+- RATIO r1 started (6.3-astra xhigh, D426). ON-LAYOUT-REMOVE r2 is next, after RATIO goes to review.
+- RATIO r1: Codex FAIL (5 IMPORTANT), Claude FAIL (2), all Chrome 145 mismatches. They showed gaps in the D426
+  contract itself, so the architect refined it before r2: D433 (L1-L7, Blink's rules: two kinds of limits, inline size
+  from content, percentages inside ratio.rs, basis before content) and D434 (enforcement by an opaque `Ratio` type, not
+  regex; the Taffy root and absolute adapters; general-grid rows go to GRID-RATIO #1121). r2 brief
+  `docs/m10/ratio-r2-brief.md`; waits for ON-LAYOUT-REMOVE r2 (one writer).
+- ON-LAYOUT-REMOVE r2 (port, last round) started on top of SCROLL-OUTPUTS.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).
 - Order now: L2F-BASELINE → SCROLL-OUTPUTS → ON-LAYOUT-REMOVE r2 → HANDLE-WORKLIST → RATIO → IMA-INTRINSIC → IMA-KEYS
   → IMA-GATES → L2F-ITEMS-*.

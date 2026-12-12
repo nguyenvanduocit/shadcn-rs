@@ -99,18 +99,8 @@ fn steady_list_hook_seeded_geometry_and_owner_reads() {
                 .height(200.0)
                 .into_element()
         });
-        let input = Rc::new(Cell::new(0));
-        let observed = Rc::new(RefCell::new(None));
-        let wheels = Rc::new(Cell::new(0));
-        let wheel_count = Rc::clone(&wheels);
-        let (owner, result) = (Rc::clone(&input), Rc::clone(&observed));
-        list.on_layout(move |l| {
-            if l.wheeled {
-                wheel_count.set(wheel_count.get() + 1);
-            }
-            result.replace(Some((owner.get(), l.clone())));
-            false
-        });
+        let input = Signal::new(0);
+        let projection = list.derive(move |view, rows| (input.get(), view.top, rows.to_vec()));
         for step in 1..=6 {
             let check_anchor = |scene: &Scenario| {
                 let h = height.get_untracked();
@@ -128,25 +118,25 @@ fn steady_list_hook_seeded_geometry_and_owner_reads() {
             check_anchor(&scene);
             scene.act("resize rows", || height.set(h));
             scene.settle().unwrap();
+            let (previous, top_before, rows_before) = projection.get();
+            assert_eq!(previous, step - 1);
             input.set(step);
-            scene.frame("opaque owner input").unwrap();
+            scene.frame("owner metadata alone changed").unwrap();
             check_anchor(&scene);
-            let received = observed.borrow();
-            let (value, l) = received.as_ref().unwrap();
-            assert_eq!(*value, step);
-            assert!(l.rows.iter().any(|r| r.row == row));
-            assert!(l.rows.iter().all(|r| r.height == h), "seed {seed}, step {step}");
+            let (value, top, rows) = projection.get();
+            assert_eq!(value, step);
+            assert_eq!((top, rows.as_slice()), (top_before, rows_before.as_slice()));
+            assert!(rows.iter().any(|r| r.row == row));
+            assert!(rows.iter().all(|r| r.height == h), "seed {seed}, step {step}");
             assert_eq!(list.row_height(row), h);
-            let top = l.top;
-            drop(received);
             scene.act("one pixel within the band", || {
                 assert!(list.scroll().unwrap().wheel((0, crate::compositor::motion::units(1.0))));
             });
             scene.settle().unwrap();
-            assert_eq!(observed.borrow().as_ref().unwrap().1.top, top + 1.0);
+            assert_eq!(list.view().top, top + 1.0);
             scene.frame("wheel intent consumed").unwrap();
             check_anchor(&scene);
-            assert_eq!(wheels.get(), step);
+            assert_eq!(list.wheels(), step);
             let near_edge = rng.below(2);
             scene.act("request beyond a viewport edge", || match step % 3 {
                 0 => list.scroll_to_row(999 - near_edge),
@@ -1145,9 +1135,9 @@ fn aligned_list(
     row: u64,
     height: impl Fn(u64) -> f32 + Copy + 'static,
     reduced: bool,
-    settled_hooks: impl Into<Option<u32>>,
+    published_views: impl Into<Option<u32>>,
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
-    aligned_list_at(rows, row, height, reduced, settled_hooks, (138.0, 1.0))
+    aligned_list_at(rows, row, height, reduced, published_views, (138.0, 1.0))
 }
 
 fn aligned_list_at(
@@ -1155,7 +1145,7 @@ fn aligned_list_at(
     row: u64,
     height: impl Fn(u64) -> f32 + Copy + 'static,
     reduced: bool,
-    settled_hooks: impl Into<Option<u32>>,
+    published_views: impl Into<Option<u32>>,
     (middle, scale): (f32, f32),
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
     aligned_list_fixture(
@@ -1163,7 +1153,7 @@ fn aligned_list_at(
         row,
         height,
         reduced,
-        settled_hooks,
+        published_views,
         (middle, scale),
         OpeningFixture::Regular,
     )
@@ -1359,7 +1349,7 @@ fn aligned_list_fixture(
     row: u64,
     height: impl Fn(u64) -> f32 + Copy + 'static,
     reduced: bool,
-    settled_hooks: impl Into<Option<u32>>,
+    published_views: impl Into<Option<u32>>,
     (middle, scale): (f32, f32),
     fixture: OpeningFixture,
 ) -> (Scenario, ListState, Signal<bool>, crate::NodeRef) {
@@ -1383,13 +1373,15 @@ fn aligned_list_fixture(
     }
     let before = structure_stats();
     s.take_reports();
-    let hooks = Rc::new(Cell::new(0_u32));
-    let observed = Rc::clone(&hooks);
+    let publications = Rc::new(Cell::new(0_u32));
+    let observed = Rc::clone(&publications);
     s.act("centre before building the layer", || {
-        state.on_layout(move |_| {
-            observed.set(observed.get().saturating_add(1));
-            false
-        });
+        crate::watch(
+            move || state.view(),
+            move |_, _| {
+                observed.set(observed.get().saturating_add(1));
+            },
+        );
         if matches!(fixture, OpeningFixture::BrokenOwner) {
             state.scroll().unwrap().set_owner(NeverEnough(state));
         }
@@ -1424,14 +1416,14 @@ fn aligned_list_fixture(
     assert_eq!(stats.unmounts, 0, "the opening window should cover alignment");
     assert!(passes <= 3);
     eprintln!(
-        "LIST-ANCHOR-MEASURE open rows={rows} row={row}: built={built} passes={passes} setups={setups} mounts={} unmounts={} bindings={bindings} settled_hooks={}",
+        "LIST-ANCHOR-MEASURE open rows={rows} row={row}: built={built} passes={passes} setups={setups} mounts={} unmounts={} bindings={bindings} published_views={}",
         stats.mounts,
         stats.unmounts,
-        hooks.get()
+        publications.get()
     );
-    if let Some(settled_hooks) = settled_hooks.into() {
+    if let Some(published_views) = published_views.into() {
         assert_eq!(stats.unmounts, 0, "the opening window should cover alignment");
-        assert_eq!(hooks.get(), settled_hooks);
+        assert_eq!(publications.get(), published_views);
     }
     assert!(
         reports.iter().all(|r| r.late.is_empty()),
@@ -1484,16 +1476,16 @@ fn aligned_batch(lists: &[(AlignedOpening, OpeningRows)], initial: usize) -> Sce
     let first = lists.first().unwrap().0;
     let from_hook: Vec<_> = lists.iter().skip(initial).map(|(list, _)| *list).collect();
     s.act("open initial lists", || {
-        first.state.on_layout(move |_| {
-            let mut opened = false;
-            for list in &from_hook {
-                if !list.open.get_untracked() {
-                    list.start();
-                    opened = true;
+        crate::watch(
+            move || first.state.view(),
+            move |_, _| {
+                for list in &from_hook {
+                    if !list.open.get_untracked() {
+                        list.start();
+                    }
                 }
-            }
-            opened
-        });
+            },
+        );
         for (list, _) in lists.iter().take(initial) {
             list.start();
         }
@@ -1975,12 +1967,14 @@ fn list_align_edge_bottom_request_commits_the_measured_anchor() {
     let committed = Rc::new(Cell::new(None));
     let first = Rc::clone(&committed);
     s.act("observe the anchor when the first layout reports", || {
-        state.on_layout(move |_| {
-            if first.get().is_none() {
-                first.set(Some(state.view_top()));
-            }
-            false
-        });
+        crate::watch(
+            move || state.view().top,
+            move |top, _| {
+                if first.get().is_none() {
+                    first.set(Some(*top));
+                }
+            },
+        );
     });
     s.act("jump the selected row to the bottom", || {
         state.scroll_to_row_bottom(9_000, 12.0)
@@ -2506,7 +2500,12 @@ fn expected_open_viewport(rows: u64, row: u64, height: impl Fn(u64) -> f32) -> (
 
 #[test]
 fn list_anchor_checks_short_rows_before_clamping() {
-    let (s, state, _, part) = aligned_list(600, 55, |k| if k == 55 { 24.0 } else { 2.0 }, false, 2);
+    let (s, state, _, part) = aligned_list(600, 55, |k| if k == 55 { 24.0 } else { 2.0 }, false, 1);
+    assert_eq!(
+        s.over_alignment_rebuilds(),
+        1,
+        "the short rows need one alignment rebuild"
+    );
     assert_aligned(&s, part);
     assert_eq!(state.scroll().unwrap().offset().1, 0.0);
 }
@@ -3191,12 +3190,14 @@ fn pin_measure_is_available_in_the_same_layout_hook() {
     let observed = Rc::new(Cell::new(None));
     s.act("observe a pin before the window and an end spacer after it", || {
         let observed = Rc::clone(&observed);
-        list.on_layout(move |l| {
-            if let (Some(pin), Some(last)) = (l.rows.first(), l.rows.last()) {
-                observed.set(Some((*pin, list.row_height(800), l.top, last.row)));
-            }
-            false
-        });
+        crate::watch(
+            move || (list.rows(), list.view().top, list.row_height(800)),
+            move |(rows, top, height), _| {
+                if let (Some(pin), Some(last)) = (rows.first(), rows.last()) {
+                    observed.set(Some((*pin, *height, *top, last.row)));
+                }
+            },
+        );
         active.set(Some(800));
     });
     s.settle().unwrap();
@@ -3247,15 +3248,17 @@ fn replace_pin_during_layout(row: u64, old_height: f32, new_height: f32) {
     });
     assert_pin_height(list, row, old_height);
     s.act("replace the pin from an earlier list's layout hook", || {
-        first.on_layout(move |_| {
-            if replaced.get_untracked() {
-                return false;
-            }
-            list.splice(row, 1, 1);
-            replaced.set(true);
-            active.set(None);
-            true
-        });
+        crate::watch(
+            move || first.view(),
+            move |_, _| {
+                if replaced.get_untracked() {
+                    return;
+                }
+                list.splice(row, 1, 1);
+                replaced.set(true);
+                active.set(None);
+            },
+        );
         first.scroll_to_row(10);
     });
     s.settle().unwrap();
@@ -3804,13 +3807,15 @@ fn sibling_layout_updates_pin() {
             .into_element()
     });
     let once = Cell::new(false);
-    first.on_layout(move |_| {
-        if once.replace(true) {
-            return false;
-        }
-        second.set_active(Some(900));
-        true
-    });
+    crate::watch(
+        move || first.view(),
+        move |_, _| {
+            if once.replace(true) {
+                return;
+            }
+            second.set_active(Some(900));
+        },
+    );
     s.hover(100.0, 100.0);
     s.wheel(8.0);
     s.settle().unwrap();
@@ -3847,13 +3852,15 @@ fn sibling_layout_changes_active_from_signal() {
         let mut s = scenario(two_lists(first, second));
         if mid_pass {
             let once = Cell::new(false);
-            first.on_layout(move |_| {
-                if once.replace(true) {
-                    return false;
-                }
-                act.set(Some(900));
-                true
-            });
+            crate::watch(
+                move || first.view(),
+                move |_, _| {
+                    if once.replace(true) {
+                        return;
+                    }
+                    act.set(Some(900));
+                },
+            );
         } else {
             s.act("active 900", || act.set(Some(900)));
         }

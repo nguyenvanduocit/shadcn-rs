@@ -604,30 +604,26 @@ fn column(
         }
     });
     // Synced scrolling: the leading column hands its position ratio to the others after each layout.
-    let last = Signal::new(-1.0_f32);
     let me = id.clone();
-    scroll.on_layout(move |l| {
-        let leads = sh.lead.with_untracked(|x| x.as_deref() == Some(me.as_str()));
-        if !leads || !sh.sync.get_untracked().unwrap_or(true) || l.max.1 <= 0.0 {
-            return false;
+    let ratio = move || {
+        if !sh.lead.with(|x| x.as_deref() == Some(me.as_str())) || !sh.sync.get().unwrap_or(true) {
+            return None;
         }
-        let ratio = (l.offset.1 / l.max.1).clamp(0.0, 1.0);
-        if (ratio - last.get_untracked()).abs() < 1e-4 {
-            return false;
-        }
-        last.set(ratio);
-        let mut moved = false;
-        sh.scrollers.with_untracked(|v| {
-            for (other, h) in v {
-                if *other != me
-                    && let Some(ol) = h.layout()
-                {
-                    h.scroll_to((0.0, ratio * ol.max.1));
-                    moved = true;
+        let l = scroll.layout()?;
+        (l.max.1 > 0.0).then(|| (l.offset.1 / l.max.1).clamp(0.0, 1.0))
+    };
+    gui::watch(ratio, move |ratio, _| {
+        if let Some(ratio) = ratio {
+            sh.scrollers.with_untracked(|v| {
+                for (_, h) in v {
+                    if *h != scroll
+                        && let Some(layout) = h.layout()
+                    {
+                        h.scroll_to((layout.offset.0, ratio * layout.max.1));
+                    }
                 }
-            }
-        });
-        moved
+            });
+        }
     });
     let lead_id = id.clone();
     let lead = move || sh.lead.set(Some(lead_id.clone()));

@@ -616,7 +616,7 @@ pub fn ansi_output(props: AnsiOutputProps) -> Element {
         };
         let scroll = ScrollHandle::new();
         let busy = is_streaming.clone();
-        follow(scroll, is_streaming);
+        crate::research::research_progress::follow_while(scroll, is_streaming);
         let wrap = props.wrap.clone();
         let max_height = props.max_height.clone();
         let on_link = props.on_link.clone();
@@ -714,28 +714,6 @@ fn lines_row(
                 .into_element()
         },
     )
-}
-
-/// Follow the bottom while the reader is there: content that grows while it follows scrolls to the end; a
-/// scroll up (wheel or keys) lets go at once, and coming back to the bottom follows again.
-fn follow(scroll: ScrollHandle, streaming: impl Fn() -> bool + 'static) {
-    let following = Signal::new(true);
-    let last_max = Signal::new(0.0_f32);
-    scroll.on_layout(move |l| {
-        let max = l.max.1;
-        let at_bottom = l.offset.1 >= max - 2.0;
-        let grew = max > last_max.get_untracked() + 0.5;
-        last_max.set(max);
-        if !grew {
-            following.set(at_bottom);
-            return false;
-        }
-        if following.get_untracked() && gui::untrack(&streaming) && !at_bottom {
-            scroll.scroll_to((0.0, f32::MAX));
-            return true;
-        }
-        false
-    });
 }
 
 fn header(c: ChatcnHandle, p: &AnsiOutputProps, copier: crate::hooks::Copier, copy_text: Value<String>) -> Div {

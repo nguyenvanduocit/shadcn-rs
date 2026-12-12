@@ -77,16 +77,16 @@ struct ListBomb;
 
 impl Drop for ListBomb {
     fn drop(&mut self) {
-        panic!("list hook capture");
+        panic!("list source capture");
     }
 }
 
-/// Two live lists a check gives layout hooks (app closures), each holding a
+/// Two live lists a check gives active-row sources (app closures), each holding a
 /// value whose drop panics: the check's copies of the lists' state drain
 /// with each hook on a box of its own, so both faults are reported and
 /// the process does not abort. Run in a child process (an abort kills it).
 #[test]
-fn a_check_drains_each_list_hook_on_its_own() {
+fn a_check_drains_each_list_source_on_its_own() {
     if std::env::var_os("GUI_R17_LIST_CHILD").is_some() {
         let lists = Rc::new([gui::ListState::new(24.0), gui::ListState::new(24.0)]);
         let result = std::panic::catch_unwind(|| {
@@ -94,21 +94,21 @@ fn a_check_drains_each_list_hook_on_its_own() {
             gui::testing::in_check(move || {
                 for list in lists.iter() {
                     let b = ListBomb;
-                    list.on_layout(move |_| {
+                    list.active_from(move || {
                         std::hint::black_box(&b);
-                        false
+                        None
                     });
                 }
             });
         });
         let said = said(&result.expect_err("the check faults"));
-        assert_eq!(said.matches("list hook capture").count(), 2, "{said}");
+        assert_eq!(said.matches("list source capture").count(), 2, "{said}");
         return;
     }
     let child = std::process::Command::new(std::env::current_exe().expect("the test binary"))
         .args([
             "--exact",
-            "a_check_drains_each_list_hook_on_its_own",
+            "a_check_drains_each_list_source_on_its_own",
             "--nocapture",
             "--test-threads=1",
         ])

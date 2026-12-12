@@ -688,3 +688,152 @@ already taken today.
 
 **Revisit when** a Chrome golden needs a context to treat a ratio in a way the four functions cannot express. Then
 the module grows by a spec citation; the context gets no local rule.
+
+### 9.1 The ratio contract, refined after RATIO r1 (2026-12-13; D433 the rules, D434 enforcement and Taffy paths; issue 1121 GRID-RATIO; supersedes §9's function sketch where they differ)
+
+RATIO r1 failed both reviews:
+- `docs/m10/review-ratio-r1-codex.md`: 5 IMPORTANT;
+- `docs/m10/review-ratio-r1-claude.md`: 2 IMPORTANT.
+
+Every mismatch with Chrome traces to a rule §9 left open. The rules below are Blink's, read from source, and they
+are canonical for r2. Line numbers are in `third_party/blink/renderer/core/layout/`.
+
+**L1. Limits transfer in one direction only.**
+- A block-axis min or max may become an inline-axis limit
+  (`length_utils.cc:700-720`, `ComputeTransferredMinMaxInlineSizes`; applied at `:788-797`).
+- An inline limit never becomes a block-axis limit. The block axis is clamped only by its own min and max
+  (`ComputeMinMaxBlockSizes`, `:671-698`).
+- One tentative exception: a column flex item's content-based flex basis is clamped by the inline-to-block
+  transferred limits (`flex/flex_layout_algorithm.cc:955-967`). That clamp never touches a final size.
+- Fixes: Codex `absolute`, `inner_row` and `line`, and `wrap` (#1108 reopened through a source-axis max).
+
+**L2. Transferred inline limits clamp only an automatic inline size that is not an explicit stretch.**
+- They apply only when `width` is `auto` and the inline auto behaviour is not explicit stretch (`:788-790`). That
+  covers:
+  - fit-content and shrink-to-fit sizes;
+  - an implicit stretch (block flow, a grid item under `normal`, an absolute box with both insets).
+- They do not apply to:
+  - a flex item's main-axis size, where Blink passes `TransferredSizesMode::kIgnore` (`flex_layout_algorithm.cc:1174-1181`);
+  - a size the parent imposes by explicit stretch (`:790-796`). In flex, a stretch alignment over a definite cross
+    size is explicit, and `normal` counts as stretch here (`flex_layout_algorithm.cc:788-796`). Fixes: Codex
+    `column`, which becomes 400 × 20. A grid item under `normal` and an absolute box with both insets are implicit;
+    Claude's grid and absolute rows, 40 × 20, show the clamp;
+  - a styled width.
+- **Item 7 is ruled: match Chrome, 100 × 20; no `better.tsv` row.** css-flexbox §4.5's clamp of the content size
+  suggestion is not what any shipping engine we compare against does. Matching Chrome also keeps one rule instead
+  of a flex special case.
+
+**L3. A minimum wins over a transferred maximum.**
+- The automatic minimum is capped only by the box's own max in that axis (`:687-689` block, `:782-784` inline).
+- The own min, the automatic minimum, and a transferred min clamped by the own max all beat a transferred max
+  (`:794-797`, then `max = max(max, min)` at `:804`).
+- Fixes: Codex `reverse`. With width `auto`, height and max-height 30, and content 120 wide, the box is 120 × 30.
+
+**L4. The block size is ratio-dependent by default.**
+- Once the inline size is resolved, the auto block size is the ratio of that inline size (`BlockSizeFunc`,
+  `:873-880`).
+- It is then clamped by the box's own block min and max, with the automatic minimum (content, capped by the own
+  max) when `automatic_minimum`'s preconditions hold.
+
+**L5. The ratio applies as soon as the inline size is known, whatever set it.**
+- Blink's test is `may_apply_aspect_ratio = inline_size != kIndefiniteSize` (`:829`). The inline size may be
+  styled, imposed, stretched, or the fit-content of the box's intrinsic contributions. Fixes: Claude 1.
+- The transfer runs the other way, inline from block, only when the block size is definite and the width is
+  `auto`. The box's intrinsic inline contributions are then the transferred size, clamped by L1's limits
+  (`block_node.cc:1145-1160`).
+- `Ratio::find` no longer needs an axis known before content. `leaf.rs:250-261` becomes a call to the same rule,
+  and is no longer a separate copy.
+
+**L6. Limits are resolved against the containing block before any transfer.**
+- Transfer happens in `ratio.rs`, at the box's own sizing, with the containing block from
+  `LayoutInput::parent_size`.
+- A style adapter never transfers or resolves a limit by itself.
+- Fixes: Codex 2, Claude 2.
+
+**L7. The initial block size (the children's percentage basis) is L4's value before content.**
+- It is computed from the style, the resolved inline size and the containing block. A percentage height that does
+  not resolve is treated as `auto`.
+- No measured or final size replaces it. Only an imposed fixed block size replaces it: a column item's flexed main
+  size, or a definite stretched cross size (`flex_layout_algorithm.cc:772-796`). It is indefinite in a column
+  measure (D425).
+- Fixes: Codex 3 `pct` (basis 30, child 15) and `fit` (inline 0, basis 0, child 0).
+
+#### The paths Taffy runs
+
+**The root.** The root adapter applies to every display, not only `Display::Block`.
+- A root of any display has the viewport's inline size as an implicit stretch, clamped by L2.
+- It then goes through L4 to L7. Fixes: Codex 4 (`root_flex` 60 × 75, `root_grid` 60 × 60).
+- Taffy's `compute_root_layout` stretches only `is_block()` roots (`taffy/src/compute/mod.rs:214,246-255`). The
+  adapter decides the root's size before Taffy runs.
+
+**Absolute boxes.** Taffy's out-of-flow code sizes the box and stores its own clamp (`oof.rs:694-708,746-748`).
+- The adapter is built with the containing block the caller hands Taffy: the `area` at `mod.rs:2198`, and the
+  padding box at `:2830`.
+- It hands Taffy only the L1 limits (block to inline), resolved under L6. It hands Taffy no ratio and no limit
+  going inline to block.
+- Taffy then sizes the inline axis, and the box's own sizing (`ratio.rs`) sizes the block axis.
+
+**The general (Taffy) grid.**
+- Taffy fixes the item's size before the item answers (`taffy-0.15.1/src/compute/grid/alignment.rs:345-375`).
+- It resolves a percentage limit against the grid area, which only its track sizing knows (`grid_item.rs:335-363`).
+- No adapter can reproduce that. So for general-grid items only, the adapter shows Taffy the ratio, exactly as
+  before RATIO. This is the one exception to the single owner, and it keeps r1's `grid_pct` regression from
+  landing.
+- The rows Taffy's two-way transfer gets wrong are pre-existing. They go to issue GRID-RATIO: port the general
+  grid's item sizing and alignment into `engine/grid.rs`, calling `ratio.rs`. They are kept as one ignored test
+  named after that issue; they are not a waiver inside the matrix.
+
+#### Enforcement by type
+
+A regex scan cannot follow method references, aliases or renamed scalars (Codex 5, Claude's issue). The ratio is
+therefore made unreachable instead.
+- **Engine algorithms see no ratio.** They read styles through a view whose `CoreStyle::aspect_ratio` returns
+  `None`. These are block, flex, grid, leaf and the root, absolute and grid adapters.
+- **Only `ratio.rs` reaches the real ratio.** `ratio::of(node)` returns an opaque `Ratio`. Its scalar is a private
+  field, and there is no getter, `Deref` or `Into<f32>`. Every conversion is a `ratio.rs` function.
+- **Natural ratios too.** An image's natural ratio is built with `Ratio::natural(w, h)` and transferred by the same
+  functions. That covers `layout/leaf.rs`, outside `engine/`.
+- **Checks:**
+  - a `compile_fail` doctest proves the scalar cannot be read;
+  - the `check.sh` scan shrinks to one token rule: `aspect_ratio` anywhere under `crates/gui/src/layout/` outside
+    `ratio.rs` and the general-grid adapter fails. A token catches method references and aliases.
+
+#### The matrix (Chrome 145 goldens, generated from these factors)
+
+The goldens are a covering array: every pair of factor values, and every triple of the first four factors. Codex's
+1,104 rendered combinations are its seed.
+
+1. **Context.**
+   - Root: block, flex and grid displays.
+   - A block child.
+   - A flex row item: stretch, flex-start, wrap, definite height, auto height.
+   - A flex column item: auto, definite, flex-start.
+   - A grid item: the engine's path and the Taffy path, under `normal` and `start`.
+   - An absolute box: both insets, one inset, auto width.
+2. **Where the inline size comes from.**
+   - A styled px or a styled percentage.
+   - An implicit stretch, or an explicit stretch.
+   - Content (shrink-to-fit or fit-content), or a keyword.
+   - A definite block size, so the transfer runs inline from block.
+3. **The box's own limits on each axis.**
+   - None.
+   - px below, equal to or above the transferred value.
+   - A percentage, resolvable or not.
+   - min `auto` or `0`.
+4. **The content.**
+   - Smaller than the transfer, or larger, in either axis.
+   - A percentage child, or none.
+5. **The box itself.**
+   - A block container, a flex row container, a flex column container, a grid container.
+   - A text leaf, an image leaf.
+6. **`box-sizing`.** Content-box or border-box, with padding and border.
+7. **Scrolling.** A scroll container or not.
+
+The broken variants each matrix must catch:
+- an inline-to-block transfer;
+- a transferred max applied over the automatic minimum;
+- a measured height used as the percentage basis;
+- a transfer gated on an axis known before content.
+
+The layout generator gains ratio edits: toggling the ratio, limits in px and in percentages, `min-height: 0`, and
+the parent's context.

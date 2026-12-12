@@ -14,6 +14,7 @@ Decisions:
 - D429: the gesture output and `reveal_child`, through task SCROLL-OUTPUTS (#1113, #1114).
 - D431: getters and commands read different things (class 60).
 - D432: one snapshot at the pass cap, position kept apart from layout, one request slot per handle.
+- D435: one follow tolerance, owned by the engine (FOLLOW-WITHIN, #1122).
 
 The ADR is not accepted. Acceptance needs three things:
 - the performance-dx-lead's budget call (issue #1096);
@@ -247,6 +248,28 @@ Peers make the same split:
 4. A `ScrollHandle` has one request slot, `Pending::{Offset, Reveal { key, align }, End}`, with a generation. A newer
    request replaces the older one whole. A replaced request's bookkeeping (`edge_request`, `jumped`) cannot touch it.
 5. The thumb is one frame late at the cap by rule 1. That is consistent with the cold rebuild, and accepted.
+
+**One follow tolerance, owned by the engine (D435, amends D412 and D429).**
+
+`Stick::End` becomes `Stick::End { within: f32 }`. `ScrollHandle::follow_end_within(px)` takes the same tolerance;
+`follow_end(true)` means within 0.5 px.
+
+One predicate, `at_end = max - offset <= within`, evaluated on the settled placement, drives all three transitions:
+- a reader scroll that ends farther than `within` from the end releases the hold;
+- a reader scroll that ends within it re-arms the hold;
+- growth while held lands at the new end.
+
+The predicate is also published as a getter, `ScrollHandle::at_end` and `ListState::is_at_end`. Components declare
+the tolerance and read the engine's answer; they never compute their own:
+- message-scroller passes `scroll_edge_threshold` and drops its re-request of `End`;
+- chatcn's `follow_while` declares 2 px.
+
+Peers agree on one tolerance for release and re-arm:
+- GPUI re-arms within 1 px inside the list (`list.rs:1229-1235`);
+- chatcn's Conversation uses one 64 px threshold for both;
+- the shadcn React message-scroller exposes its threshold as a prop.
+
+Task: FOLLOW-WITHIN (#1122).
 
 ## 3. Alternatives
 

@@ -103,26 +103,23 @@ pub fn sticky_device_story(props: StickyDeviceStoryProps) -> Element {
         let step_height = p.step_height.unwrap_or(h * 0.7).max(1.0);
         let list = ListState::new(step_height);
         list.set_end_space(((h - step_height) * 0.5).max(0.0));
-        let last_center = Signal::new(None::<usize>);
-        list.on_layout(move |layout| {
-            let middle = layout.viewport * 0.5;
-            let nearest = layout
-                .rows
-                .iter()
+        let nearest = list.derive(|view, rows| {
+            let middle = view.viewport * 0.5;
+            rows.iter()
                 .min_by(|a, b| {
                     let distance = |top: f32, height: f32| (top + height * 0.5 - middle).abs();
                     distance(a.top, a.height).total_cmp(&distance(b.top, b.height))
                 })
-                .and_then(|row| usize::try_from(row.row).ok());
-            if nearest == last_center.get_untracked() {
-                return false;
-            }
-            last_center.set(nearest);
-            if let Some(index) = nearest {
-                active.set(index);
-            }
-            true
+                .and_then(|row| usize::try_from(row.row).ok())
         });
+        gui::watch(
+            move || nearest.get(),
+            move |&nearest, _| {
+                if let Some(index) = nearest {
+                    active.set(index);
+                }
+            },
+        );
         let steps = Rc::new(p.steps);
         let keys = steps.clone();
         let rows = steps.clone();

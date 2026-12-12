@@ -221,9 +221,9 @@ fn grow_tail_after_jump(s: &mut Scenario, state: ListState, grown: Signal<Option
     );
 }
 
-fn end_jump_fixture(follow: bool) -> (Scenario, ListState, Signal<f32>, Signal<f32>) {
+fn end_jump_fixture(follow: bool) -> (Scenario, ListState, Signal<(f32, f32)>, Signal<f32>) {
     let state = ListState::new(20.0);
-    let viewport = Signal::new(200.0);
+    let viewport = Signal::new((200.0, 200.0));
     let tail = Signal::new(20.0);
     let mut scenario = Scenario::measuring(
         move || {
@@ -238,8 +238,8 @@ fn end_jump_fixture(follow: bool) -> (Scenario, ListState, Signal<f32>, Signal<f
                             .named(if row.key() == 31 { "tail" } else { "row" })
                     },
                 )
-                .width(200.0)
-                .height(move || viewport.get()),
+                .width(move || viewport.get().0)
+                .height(move || viewport.get().1),
             )
         },
         220,
@@ -267,21 +267,20 @@ fn end_position(s: &mut Scenario, state: ListState) -> (f32, f64, bool) {
 fn resize_during_end_jump(height: f32, post_layout: bool, follow: bool) {
     let (mut s, state, viewport, tail) = end_jump_fixture(follow);
     s.check_cold(true);
-    let armed = Signal::new(false);
-    state.on_layout(move |_| {
-        if !armed.get_untracked() {
-            return false;
-        }
-        armed.set(false);
-        viewport.set(height);
-        true
-    });
+    gui::watch(
+        move || state.view().width,
+        move |&width, _| {
+            if post_layout {
+                viewport.set((width, height));
+            }
+        },
+    );
     s.act("repeat the end jump and shrink the viewport", || {
         state.scroll_to_end();
         if post_layout {
-            armed.set(true);
+            viewport.set((210.0, 200.0));
         } else {
-            viewport.set(height);
+            viewport.set((200.0, height));
         }
     });
     s.frame("commit the end jump").expect("end jump frame");
