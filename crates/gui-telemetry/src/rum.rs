@@ -82,7 +82,8 @@ pub(crate) struct Rum {
     early_errors: VecDeque<(u64, u64, String, Value)>,
     events: VecDeque<Value>,
     view_events: VecDeque<Value>,
-    admitted_views: BTreeSet<String>,
+    /// Views with a snapshot in an admitted group not lost since: how many such groups (issue 901).
+    admitted_views: BTreeMap<String, u32>,
     dropped: u64,
     unknown_targets: u64,
 }
@@ -106,7 +107,7 @@ impl Rum {
             early_errors: VecDeque::new(),
             events: VecDeque::new(),
             view_events: VecDeque::new(),
-            admitted_views: BTreeSet::new(),
+            admitted_views: BTreeMap::new(),
             dropped: 0,
             unknown_targets: 0,
         }
@@ -271,9 +272,11 @@ impl Rum {
         }
     }
 
+    /// An action on the latest view.
     #[cfg(test)]
     pub(crate) fn fixture_action(&mut self) -> usize {
-        let event = self.event("action", 2, 0);
+        let latest = self.first_view.saturating_add(self.views.len().saturating_sub(1));
+        let event = self.event("action", 2, latest);
         let bytes = crate::encode::json_len(&event);
         self.push(event);
         bytes
@@ -477,7 +480,7 @@ impl Rum {
             let line = event.to_string();
             let id = event.pointer("/view/id").and_then(Value::as_str).unwrap_or_default();
             let needs_view = event.get("type").is_some_and(|kind| kind == "action")
-                && !self.admitted_views.contains(id)
+                && !self.admitted_views.contains_key(id)
                 && !new_views.contains(id);
             let admitted = if needs_view {
                 if let Some((_, snapshot, paid)) = first.get(id).and_then(|i| snapshots.get_mut(*i))
@@ -500,6 +503,10 @@ impl Rum {
             }
         }
         let mut lines = Vec::new();
+        #[cfg(test)]
+        if broken::drops_views() {
+            snapshots.clear();
+        }
         for (id, line, paid) in snapshots {
             if paid || ((!missing.contains(&id) || new_views.contains(&id)) && charge(line.len())) {
                 new_views.insert(id);
@@ -512,19 +519,88 @@ impl Rum {
         (lines, new_views)
     }
 
+    /// The spool admitted a group holding a snapshot of each of `views`.
     pub(crate) fn commit_views(&mut self, views: BTreeSet<String>) {
-        self.admitted_views.extend(views);
+        for id in views {
+            let count = self.admitted_views.entry(id).or_default();
+            *count = count.saturating_add(1);
+        }
         let active: BTreeSet<_> = self.views.iter().map(|v| v.id.as_str()).collect();
-        self.admitted_views.retain(|id| active.contains(id.as_str()));
+        self.admitted_views.retain(|id, _| active.contains(id.as_str()));
+    }
+
+    /// `events`, of one admitted group, are gone for good (issue 901). A view they held a snapshot of has one group
+    /// fewer holding it, counted by the same unit as [`Self::commit_views`] (one per view per group, however many
+    /// snapshots of it the group held). When that was the last, a view still kept is snapshotted again, so the next
+    /// action of it goes with it (D327); one no longer kept cannot be, and its lost line is counted where every lost
+    /// RUM line is (`dropped.rum`).
+    pub(crate) fn lost(&mut self, events: &[Value]) {
+        #[cfg(test)]
+        if broken::forgets_lost_views() {
+            return;
+        }
+        let ids: BTreeSet<&str> = events
+            .iter()
+            .filter(|event| {
+                event.get("type").is_some_and(|kind| kind == "view")
+                    && event.pointer("/session/id").and_then(Value::as_str) == Some(self.session.as_str())
+            })
+            .filter_map(|event| event.pointer("/view/id").and_then(Value::as_str))
+            .collect();
+        for id in ids {
+            let Some(count) = self.admitted_views.get_mut(id) else {
+                continue;
+            };
+            *count = count.saturating_sub(1);
+            if *count > 0 {
+                continue;
+            }
+            self.admitted_views.remove(id);
+            if let Some(offset) = self.views.iter().position(|view| view.id == id) {
+                self.dirty.insert(self.first_view.saturating_add(offset));
+            }
+        }
     }
 
     fn snapshot(&mut self, index: usize, now: u64) {
-        let Some(view) = index
+        if let Some(event) = self.view_event(index, now) {
+            self.push(event);
+        }
+    }
+
+    /// Whether a group other than the one losing it holds an admitted snapshot of view `id` (issue 901).
+    pub(crate) fn held_elsewhere(&self, id: &str) -> bool {
+        #[cfg(test)]
+        if broken::forgets_lost_views() {
+            return true;
+        }
+        self.admitted_views.get(id).is_some_and(|count| *count > 1)
+    }
+
+    /// A fresh snapshot of this run's view `id`, to go before an action whose view went with a lost group (D327);
+    /// `None` when the view is not kept (another run's, or gone from the history).
+    pub(crate) fn snapshot_view(&mut self, id: &str) -> Option<String> {
+        let offset = self.views.iter().position(|view| view.id == id)?;
+        let index = self.first_view.saturating_add(offset);
+        let event = self.view_event(index, gui::clock::nanos(Instant::now()))?;
+        Some(Value::Object(event).to_string())
+    }
+
+    /// The group holding the snapshots [`Self::snapshot_view`] made of `views` is admitted: they count as admitted,
+    /// and the snapshot [`Self::lost`] asked for is made.
+    pub(crate) fn commit_paired(&mut self, views: BTreeSet<String>) {
+        for id in &views {
+            if let Some(offset) = self.views.iter().position(|view| &view.id == id) {
+                self.dirty.remove(&self.first_view.saturating_add(offset));
+            }
+        }
+        self.commit_views(views);
+    }
+
+    fn view_event(&mut self, index: usize, now: u64) -> Option<Map<String, Value>> {
+        let view = index
             .checked_sub(self.first_view)
-            .and_then(|offset| self.views.get(offset))
-        else {
-            return;
-        };
+            .and_then(|offset| self.views.get(offset))?;
         let mut event = self.event("view", view.started_date, index);
         if let Some(view_json) = event.get_mut("view").and_then(Value::as_object_mut) {
             view_json.extend(Map::from_iter([
@@ -548,11 +624,65 @@ impl Rum {
         if let Some(view) = self.view_mut(index) {
             view.version = version;
         }
-        self.push(event);
+        Some(event)
     }
 
     pub(crate) fn has_events(&self) -> bool {
         !self.dirty.is_empty()
+    }
+}
+
+/// Deliberately broken RUM for the referees' class-11 tests: a view whose admitted snapshot is lost is neither
+/// snapshotted again nor paired with the actions its group's rest keeps (issue 901, Codex r1 finding 1, as it was);
+/// or actions are admitted without their view snapshots at all (D327 broken).
+#[cfg(test)]
+pub(crate) mod broken {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FORGETS_LOST_VIEWS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Forget lost views on this thread until the guard drops.
+    pub(crate) fn forget_lost_views() -> Remembers {
+        FORGETS_LOST_VIEWS.set(true);
+        Remembers
+    }
+
+    pub(super) fn forgets_lost_views() -> bool {
+        FORGETS_LOST_VIEWS.get()
+    }
+
+    /// Lost views are snapshotted again when this drops.
+    pub(crate) struct Remembers;
+
+    impl Drop for Remembers {
+        fn drop(&mut self) {
+            FORGETS_LOST_VIEWS.set(false);
+        }
+    }
+
+    thread_local! {
+        static DROPS_VIEWS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Admit actions without their view snapshots (D327 broken) on this thread until the guard drops.
+    pub(crate) fn drop_views() -> Mended {
+        DROPS_VIEWS.set(true);
+        Mended
+    }
+
+    pub(super) fn drops_views() -> bool {
+        DROPS_VIEWS.get()
+    }
+
+    /// Views go with their actions again when this drops.
+    pub(crate) struct Mended;
+
+    impl Drop for Mended {
+        fn drop(&mut self) {
+            DROPS_VIEWS.set(false);
+        }
     }
 }
 
@@ -566,6 +696,27 @@ mod tests {
 
     fn rum() -> Rum {
         Rum::new("local".to_owned(), "test", "1", "session".to_owned(), Wall::fixed(0))
+    }
+
+    /// Review r1 N1: a lost group takes one count off each view it held a snapshot of, as admitting it added one,
+    /// however many snapshots of the view it held. Two groups hold view 0; one lost with two of its snapshots leaves
+    /// the other holding it, and no snapshot is asked for.
+    #[test]
+    fn a_lost_group_takes_off_what_its_admission_counted() {
+        let mut rum = rum();
+        let head = crate::encode::Head::read(&crate::testkit::block(1, 1, 0, 0, 1)).unwrap();
+        rum.frame(head, || "page".into());
+        rum.dirty.clear();
+        let view = Value::Object(rum.view_event(0, 0).unwrap());
+        let id = view["view"]["id"].as_str().unwrap().to_owned();
+        rum.commit_views(BTreeSet::from([id.clone()]));
+        rum.commit_views(BTreeSet::from([id.clone()]));
+        rum.lost(&[view.clone(), view]);
+        assert_eq!(rum.admitted_views.get(&id), Some(&1));
+        assert!(
+            rum.dirty.is_empty(),
+            "a snapshot was asked for while another group holds the view"
+        );
     }
 
     /// R3: the session's clock (`Instant`, `mach_absolute_time` on macOS) stops while the system sleeps, the wall

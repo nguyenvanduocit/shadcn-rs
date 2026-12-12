@@ -152,6 +152,75 @@ impl PageStats {
     }
 }
 
+/// A name definition: the table it is in, and its id there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Def {
+    Page(u16),
+    Site(u32),
+    Signal(u32),
+}
+
+impl Def {
+    /// The definitions `log`'s names delta carries: a window log's, or a `frames` log's that spills names.
+    pub(crate) fn carried(log: &Map<String, Value>) -> Vec<Self> {
+        let Some(names) = log.get("names") else {
+            return Vec::new();
+        };
+        let ids = |key: &str| {
+            names
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.get(0)?.as_u64())
+        };
+        let pages = ids("pages").filter_map(|id| u16::try_from(id).ok()).map(Self::Page);
+        let sites = ids("sites").filter_map(|id| u32::try_from(id).ok()).map(Self::Site);
+        let signals = ids("names").filter_map(|id| u32::try_from(id).ok()).map(Self::Signal);
+        pages.chain(sites).chain(signals).collect()
+    }
+}
+
+/// What of a session's name definitions reached the spool (issue 901, as WebRender's interner keeps the map it
+/// reconciles a lagging store from: `docs/research-2026-12-12-telemetry-data-loss.md`). A definition is offered by
+/// one window at a time: the spool's admission counts it, a decline or a loss after admission takes the count back,
+/// and at zero it is offered again. A delivered group is never taken back, so a delivered definition is never sent
+/// twice.
+#[derive(Default)]
+pub(crate) struct Ledger {
+    /// How far the deltas were offered: each window's starts where the last one's ended.
+    position: NamePosition,
+    /// Admitted groups not lost, per definition they carry.
+    holders: HashMap<Def, u32>,
+    /// Definitions whose every carrier was lost, waiting for the next window's delta.
+    again: Vec<Def>,
+}
+
+impl Ledger {
+    /// A group that carried `def` is gone for good. Whether this ledger counted it (else no ledger can offer it
+    /// again, and the caller counts it dropped); its last carrier gone, it is offered again.
+    pub(crate) fn lost(&mut self, def: Def) -> bool {
+        let Some(count) = self.holders.get_mut(&def) else {
+            return false;
+        };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.holders.remove(&def);
+            #[cfg(test)]
+            if broken::forgets_lost_definitions() {
+                return true;
+            }
+            if !self.again.contains(&def) {
+                self.again.push(def);
+            }
+        }
+        true
+    }
+}
+
+/// One session's [`Ledger`], shared by its names, the windows they closed and the worker that admits and loses them.
+pub(crate) type SharedLedger = std::rc::Rc<std::cell::RefCell<Ledger>>;
+
 /// The interners' tables, as the deltas built them, and what is not sent yet (§4.4).
 #[derive(Default)]
 pub(crate) struct Names {
@@ -161,7 +230,7 @@ pub(crate) struct Names {
     sites_new: Vec<(u32, u32, SiteName)>,
     names_new: Vec<u32>,
     pages_new: Vec<u16>,
-    admitted: std::rc::Rc<std::cell::Cell<NamePosition>>,
+    admitted: SharedLedger,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -278,8 +347,46 @@ impl Names {
             .saturating_add(self.names_new.len().saturating_sub(at.signals))
     }
 
+    /// Distinct definitions not admitted yet: past the admitted position, or lost and waiting to be offered again.
     pub(crate) fn pending_count(&self) -> u64 {
-        u64::try_from(self.remaining(self.admitted.get())).unwrap_or(u64::MAX)
+        let ledger = self.admitted.borrow();
+        let again = ledger
+            .again
+            .iter()
+            .filter(|def| !ledger.holders.contains_key(def))
+            .count();
+        u64::try_from(self.remaining(ledger.position).saturating_add(again)).unwrap_or(u64::MAX)
+    }
+
+    /// Put the definitions whose every carrier was lost back among those not sent yet, unless a group admitted
+    /// since carries them.
+    fn reoffer(&mut self) {
+        let again = std::mem::take(&mut self.admitted.borrow_mut().again);
+        for def in again {
+            if self.admitted.borrow().holders.contains_key(&def) {
+                continue;
+            }
+            match def {
+                Def::Page(id) if self.pages.contains_key(&id) => self.pages_new.push(id),
+                Def::Site(id) => {
+                    if let Some(&(parent, name)) = self.sites.get(&id) {
+                        self.sites_new.push((id, parent, name));
+                    }
+                }
+                Def::Signal(id) if self.signals.contains_key(&id) => self.names_new.push(id),
+                _ => {}
+            }
+        }
+    }
+
+    /// The definitions a delta from `from` to `to` carried, onto `out`.
+    fn carried(&self, from: NamePosition, to: NamePosition, out: &mut Vec<Def>) {
+        let pages = self.pages_new.get(from.pages..to.pages).unwrap_or_default();
+        let sites = self.sites_new.get(from.sites..to.sites).unwrap_or_default();
+        let signals = self.names_new.get(from.signals..to.signals).unwrap_or_default();
+        out.extend(pages.iter().map(|&id| Def::Page(id)));
+        out.extend(sites.iter().map(|&(id, _, _)| Def::Site(id)));
+        out.extend(signals.iter().map(|&id| Def::Signal(id)));
     }
 
     /// The delta not sent yet, within about `share` bytes (at least one entry when any wait), and how many of its
@@ -427,21 +534,50 @@ pub(crate) struct Closed {
     /// End of the profile and name spills, then end of detector/jank data.
     pub(crate) profile_end: usize,
     pub(crate) priority_end: usize,
-    admitted: std::rc::Rc<std::cell::Cell<NamePosition>>,
-    name_ends: Vec<NamePosition>,
+    admitted: SharedLedger,
+    /// After each log that carries names (the window log, then its spills): how many of `defs` it had carried.
+    name_ends: Vec<usize>,
+    /// The definitions the names logs carry, in order.
+    defs: Vec<Def>,
+    /// Whether the spool's decision on them was taken: a window dropped undecided gives them back.
+    decided: std::cell::Cell<bool>,
 }
 
 impl Closed {
+    /// The spool admitted the first `lines` of this window's logs (0: none). What they define counts as offered
+    /// while that group lives; what the rest would have defined is offered again by the next window (issue 901).
     pub(crate) fn admit_definitions(&self, lines: usize) {
-        if let Some(end) = self.name_ends.get(..lines).and_then(|ends| ends.last()) {
-            // Several windows can be encoded before their admission decisions.
-            let previous = self.admitted.get();
-            self.admitted.set(NamePosition {
-                pages: previous.pages.max(end.pages),
-                sites: previous.sites.max(end.sites),
-                signals: previous.signals.max(end.signals),
-            });
+        if self.decided.replace(true) {
+            return;
         }
+        let carried = self.name_ends.get(..lines).and_then(<[_]>::last).copied().unwrap_or(0);
+        let (admitted, declined) = self.defs.split_at(carried.min(self.defs.len()));
+        let mut ledger = self.admitted.borrow_mut();
+        for &def in admitted {
+            #[cfg(test)]
+            if broken::offers_admitted_definitions() {
+                ledger.again.push(def);
+                continue;
+            }
+            let count = ledger.holders.entry(def).or_default();
+            *count = count.saturating_add(1);
+        }
+        for &def in declined {
+            if !ledger.holders.contains_key(&def) && !ledger.again.contains(&def) {
+                ledger.again.push(def);
+            }
+        }
+    }
+
+    /// The ledger of the session whose names this window carries.
+    pub(crate) fn ledger(&self) -> &SharedLedger {
+        &self.admitted
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.admit_definitions(0);
     }
 }
 
@@ -675,11 +811,17 @@ impl Windows {
         let budget = window_bytes();
         let own = decorated_len(&window, self.decoration).saturating_add(NAME_KEYS_BYTES);
         let mut left = budget.saturating_sub(own);
-        let mut position = self.names.admitted.get();
+        // What a lost group took with it goes first in line after what was never sent (issue 901).
+        self.names.reoffer();
+        let start = self.names.admitted.borrow().position;
+        let mut position = start;
         let (names, cut) = self
             .names
             .delta(&mut position, LOG_CEILING.saturating_sub(own).min(left));
-        let mut name_ends = vec![position];
+        let mut defs = Vec::new();
+        self.names.carried(start, position, &mut defs);
+        let mut name_ends = vec![defs.len()];
+        let mut offered = position;
         left = left.saturating_sub(json_bytes(&names));
         window.insert("names".to_owned(), names);
         if cut > 0 {
@@ -698,6 +840,7 @@ impl Windows {
                 break;
             }
             let mut spill = empty.clone();
+            let from = position;
             let (names, cut) = self.names.delta(&mut position, room);
             spill.insert("names".to_owned(), names);
             if cut > 0 {
@@ -707,10 +850,15 @@ impl Windows {
             if bytes > LOG_CEILING {
                 break;
             }
-            name_ends.push(position);
+            self.names.carried(from, position, &mut defs);
+            name_ends.push(defs.len());
+            offered = position;
             left = left.saturating_sub(bytes);
             logs.push(spill);
         }
+        // Each definition has one window to carry it at a time: the next starts past these, and the spool's
+        // decision on this one hands back what it does not take (issue 901).
+        self.names.admitted.borrow_mut().position = offered;
         let mut presents = Vec::new();
         while self.presents.first_key_value().is_some_and(|(at, _)| *at <= open.index) {
             if let Some((_, batch)) = self.presents.pop_first() {
@@ -755,6 +903,8 @@ impl Windows {
             priority_end,
             admitted: self.names.admitted.clone(),
             name_ends,
+            defs,
+            decided: std::cell::Cell::new(false),
         });
     }
 
@@ -1072,13 +1222,58 @@ impl Collector {
 }
 
 /// A broken sender, for a referee's test to catch (class 11): on this thread it leaves every detector frame out,
-/// counted unsent, so its counts still add up.
+/// counted unsent, so its counts still add up; or it forgets a definition whose last carrier was lost, as before
+/// issue 901, counting nothing; or it offers a delivered definition again, which then arrives twice.
 #[cfg(test)]
 pub(crate) mod broken {
     use std::cell::Cell;
 
     thread_local! {
         static DROPS_DETECTOR_FRAMES: Cell<bool> = const { Cell::new(false) };
+        static FORGETS_LOST_DEFINITIONS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Lose definitions with their carriers on this thread until the guard drops.
+    pub(crate) fn forget_lost_definitions() -> Remembers {
+        FORGETS_LOST_DEFINITIONS.set(true);
+        Remembers
+    }
+
+    pub(super) fn forgets_lost_definitions() -> bool {
+        FORGETS_LOST_DEFINITIONS.get()
+    }
+
+    /// Lost definitions are offered again when this drops.
+    pub(crate) struct Remembers;
+
+    impl Drop for Remembers {
+        fn drop(&mut self) {
+            FORGETS_LOST_DEFINITIONS.set(false);
+        }
+    }
+
+    thread_local! {
+        static OFFERS_ADMITTED_DEFINITIONS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Offer every admitted definition again on this thread, as if its group were lost, until the guard drops: a
+    /// delivered definition is then sent twice.
+    pub(crate) fn offer_admitted_definitions() -> Admits {
+        OFFERS_ADMITTED_DEFINITIONS.set(true);
+        Admits
+    }
+
+    pub(super) fn offers_admitted_definitions() -> bool {
+        OFFERS_ADMITTED_DEFINITIONS.get()
+    }
+
+    /// Admitted definitions stay admitted when this drops.
+    pub(crate) struct Admits;
+
+    impl Drop for Admits {
+        fn drop(&mut self) {
+            OFFERS_ADMITTED_DEFINITIONS.set(false);
+        }
     }
 
     /// Break this thread's sender until the guard drops.
@@ -1155,7 +1350,11 @@ mod tests {
     }
 
     fn closed(w: &mut Windows) -> Vec<Vec<Map<String, Value>>> {
-        w.take().0.into_iter().map(|c| c.logs).collect()
+        w.take()
+            .0
+            .into_iter()
+            .map(|mut c| std::mem::take(&mut c.logs))
+            .collect()
     }
 
     /// §7: `window_index` is the frame's session time over 10 s as a JSON integer, never narrowed: 7.6 days into a

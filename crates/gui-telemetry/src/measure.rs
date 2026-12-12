@@ -58,8 +58,10 @@ mod scripted {
         /// cores), bytes per active minute as Idle / Scrolling / App Data: real clock 32,092 / 231,176 / 453,193;
         /// {base 2, jitter 64} 75,034 / 322,676 / 397,747; {4, 128} 82,871 / 360,874 / 433,601; {4, 256} (this)
         /// 89,174 / 386,361 / 469,082, every case 7,200 of 7,200 frames sent; {8, 512} 94,105 / 409,587 / 501,238.
-        /// These numbers are a release build's: a debug build reads the span clock at other points (debug Scrolling
-        /// 385,652), so the model's numbers are compared in release, as `docs/m10/measures.tsv` records them.
+        /// Since TELEMETRY-DATA-LOSS (2026-12-12: a names delta starts where the last window's offer ended, issue 901)
+        /// this model sends 88,278 / 383,556 / 466,066, still every frame. These numbers are a release build's: a
+        /// debug build reads the span clock at other points, so the model's numbers are compared in release, as
+        /// `docs/m10/measures.tsv` records them.
         /// Recalibrate if the quiet real-clock record passes this model's App Data by more than 20% (D388).
         pub(super) const CALIBRATED: Self = Self { base: 4, jitter: 256 };
         /// The worst case (D388): every interval full-entropy over 16 bits of ticks (up to 2.7 ms on a 24 MHz
@@ -308,12 +310,12 @@ fn replay(windows: &mut Windows, blocks: &[Vec<u8>]) -> Minute {
         FRAMES.saturating_mul(FRAME_NS).div_ceil(WINDOW_NS),
         "six windows"
     );
-    for window in closed {
+    for mut window in closed {
         let head = &window.logs[0];
         minute.frames = minute.frames.saturating_add(head["frames"].as_u64().unwrap());
         minute.sent = minute.sent.saturating_add(head["frames_sent"].as_u64().unwrap());
         minute.unsent = minute.unsent.saturating_add(head["frames_unsent"].as_u64().unwrap());
-        for log in window.logs {
+        for log in std::mem::take(&mut window.logs) {
             let log = decorate(&app, session, log);
             minute.bytes = minute.bytes.saturating_add(encode::json_len(&log));
             minute.logs = minute.logs.saturating_add(1);

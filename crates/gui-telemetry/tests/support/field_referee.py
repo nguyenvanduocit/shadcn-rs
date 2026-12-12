@@ -27,11 +27,13 @@ def take(stream, n):
 
 
 def uint(stream, width=8):
+    """A ULEB128 in its one canonical form: a padded one (a last byte of 0 after the first) is an encoder fault."""
     value = 0
     for shift in range(0, width * 8, 7):
         byte = take(stream, 1)[0]
         value |= (byte & 127) << shift
         if byte < 128:
+            assert byte != 0 or shift == 0, "non-canonical varint"
             assert value < 1 << (width * 8), "varint overflow"
             return value
     raise AssertionError("varint overflow")

@@ -757,6 +757,91 @@ mod tests {
         assert!(error.contains("unsupported record version"), "{error}");
     }
 
+    /// Issue 903 (4): the Rust encoder's own round trip through the independent referee for what only the Python
+    /// seeded round trip covered: u64 fields that wrap (frame, commit, t0 and its delta of delta, a present's
+    /// vblank-relative times), frames of 256 attribution entries (the most a record holds) next to 255, and presents
+    /// around one with no members. Members themselves come only from gui (`PresentInput` is `non_exhaustive`, with
+    /// no constructor outside gui): the Rust side round-trips real ones in
+    /// `tests/send.rs::field_send_b_revisit_and_exact_input_membership`.
+    #[test]
+    fn field_delta_wraps_u64_fields_carries_256_entries_and_present_members() {
+        let mut rows = Vec::new();
+        for (i, (number, commit, t0, entries)) in [
+            (u64::MAX, u64::MAX, u64::MAX - 10, 256u16),
+            (0, 0, 5, 256),
+            (1, u64::MAX - 1, u64::MAX, 255),
+            (u64::MAX - 3, 7, 2, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut block = crate::testkit::block(t0, 1, 0, entries, u64::try_from(i).unwrap());
+            block[8..16].copy_from_slice(&number.to_le_bytes());
+            block[16..24].copy_from_slice(&commit.to_le_bytes());
+            rows.push(block);
+        }
+        let present = |sequence: u32, vblank: u64| {
+            let mut header = [0u8; PRESENT_BYTES];
+            header[0] = 2;
+            header[1] = 64;
+            for (at, value) in (8..56).step_by(8).zip([
+                vblank,
+                vblank.wrapping_add(4_000_000),
+                vblank.wrapping_sub(3),
+                u64::MAX,
+                0,
+                vblank.wrapping_add(8_000_000),
+            ]) {
+                header[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            }
+            header[56..60].copy_from_slice(&sequence.to_le_bytes());
+            Present {
+                drawn: None,
+                header,
+                members: Vec::new(),
+                interval_ns: 16_000_000,
+                gesture: None,
+            }
+        };
+        let presents = [
+            present(u32::MAX, u64::MAX - 1_000),
+            present(0, 3),
+            present(11, 20_000_000),
+        ];
+        let blocks: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+        let shown: Vec<&Present> = presents.iter().collect();
+        let text = FrameEncoder::default().frames_blob(&blocks, 7, &shown);
+        let decoded = decode_blobs(&[&text]).unwrap();
+        assert_eq!(
+            decoded[0][0],
+            serde_json::json!(rows.iter().map(|r| hex(r)).collect::<Vec<_>>())
+        );
+        let expected: Vec<_> = presents
+            .iter()
+            .map(|p| {
+                let members: Vec<_> = p.members.iter().map(|m| (m.input_seq, m.arrival_ns)).collect();
+                serde_json::json!([hex(&p.header), members])
+            })
+            .collect();
+        assert_eq!(decoded[0][1], serde_json::json!(expected));
+        assert_eq!(decoded[0][2], 7);
+    }
+
+    /// Issue 903 (3), class 11: the referee reads a varint only in its one canonical form, so an encoder that pads
+    /// one (a count written `80 00` for 0) is caught, not read as the same value.
+    #[test]
+    fn field_delta_referee_rejects_a_padded_varint_class_11() {
+        let mut encoder = FrameEncoder::default();
+        encoder.frames_blob(&[], 0, &[]);
+        let canonical = encoder.out.clone();
+        assert_eq!(canonical.get(1), Some(&0), "the frame count");
+        decode_blobs(&[&blob(&canonical)]).unwrap();
+        let mut padded = canonical;
+        padded.splice(1..2, [0x80, 0x00]);
+        let error = decode_blobs(&[&blob(&padded)]).unwrap_err();
+        assert!(error.contains("non-canonical varint"), "{error}");
+    }
+
     #[test]
     fn field_delta_base85_matches_python() {
         assert_eq!(base85(b""), "");

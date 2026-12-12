@@ -224,13 +224,17 @@ impl Perf {
             .map(|(_, bytes)| bytes.as_slice())
             .chain([block])
             .collect();
-        while blocks.len() > 1 && blocks.iter().fold(16usize, |n, block| n.saturating_add(block.len())) > INCIDENT_BYTES
-        {
-            blocks.remove(0);
-        }
+        // Trimmed by the size of the blob as sent, never the raw blocks (issue 903): v3 columns compress alike frames
+        // many times over. Each retry keeps the newest frames the last size suggests fit, at least one fewer.
         let mut blob = self.encoder.frames_blob(&blocks, head.window, &[]);
         while blocks.len() > 1 && blob.len() > INCIDENT_BYTES {
-            blocks.remove(0);
+            let keep = blocks
+                .len()
+                .saturating_mul(INCIDENT_BYTES)
+                .checked_div(blob.len())
+                .unwrap_or(1)
+                .clamp(1, blocks.len().saturating_sub(1));
+            blocks.drain(..blocks.len().saturating_sub(keep));
             blob = self.encoder.frames_blob(&blocks, head.window, &[]);
         }
         let mut log = base("incident", detector);
@@ -324,6 +328,11 @@ impl Incidents {
             queued: HashSet::new(),
             read: HashMap::new(),
         }
+    }
+
+    /// The reports folder this reads.
+    pub(crate) fn directory(&self) -> &std::path::Path {
+        &self.directory
     }
 
     /// One log for each incident line not yet sent or queued, with the key it is remembered by.
@@ -437,6 +446,33 @@ fn parse(stem: &str, report: &str) -> Vec<(String, Map<String, Value>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 903 (2): an incident keeps every frame of its history that its v3 blob has room for. Eight frames of
+    /// 256 alike attribution entries (the most a record holds) are 61 KB raw but a few KB encoded, so all eight go;
+    /// trimming them by raw size kept four.
+    #[test]
+    fn an_incident_keeps_every_history_frame_its_blob_has_room_for() {
+        let mut perf = Perf::default();
+        let names = Names::default();
+        let mut captured = None;
+        for i in 0..8u64 {
+            // Every frame trips steady-redraw; the last opens a new minute, so it is captured again with history.
+            let t0 = if i == 7 { MINUTE_NS.saturating_add(1) } else { i };
+            let mut block = crate::testkit::block(t0, 1, 0, 256, 7);
+            block[8..16].copy_from_slice(&i.to_le_bytes());
+            block[256..260].copy_from_slice(&1u32.to_le_bytes());
+            let head = Head::read(&block).unwrap();
+            if let Some(incident) = perf.frame(head, &block, &names) {
+                captured = Some(incident);
+            }
+        }
+        let incident = captured.unwrap();
+        assert_eq!(incident.log["t0_ns"], MINUTE_NS.saturating_add(1));
+        let blob = incident.log["blob"].as_str().unwrap();
+        assert!(blob.len() <= INCIDENT_BYTES);
+        let decoded = crate::testkit::decode_blobs(&[blob]).unwrap();
+        assert_eq!(decoded[0][0].as_array().unwrap().len(), 8, "every frame fits encoded");
+    }
 
     #[test]
     fn only_incidents_leave_a_report() {

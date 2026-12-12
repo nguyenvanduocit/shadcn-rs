@@ -14,6 +14,7 @@
 
 pub(crate) mod join;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,7 +29,7 @@ use crate::rum::{Request, Rum, SOURCE, uuid};
 use crate::spool::{Claim, Kind, Spool};
 use crate::volume::{BATCH_BYTES, BATCH_LOGS};
 use crate::wall::{Sample, Wall};
-use crate::window::{Closed, Collector, Windows};
+use crate::window::{Closed, Collector, Def, SharedLedger, Windows};
 use crate::{Config, epoch_millis};
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -117,7 +118,7 @@ impl Counters {
         })
     }
 
-    fn add(&self, key: &str, n: u64) {
+    pub(crate) fn add(&self, key: &str, n: u64) {
         if let Some(c) = self.counter(key) {
             c.fetch_add(n, Ordering::Relaxed);
         }
@@ -339,6 +340,13 @@ enum Outcome {
     Retry,
 }
 
+/// What [`Worker::pair_views`] did to the rest of a RUM group: the views it snapshotted again, the actions it held back.
+#[derive(Default)]
+struct Paired {
+    views: BTreeSet<String>,
+    held_back: u64,
+}
+
 /// A single spooled group, claimed until its answer is applied or the owner exits.
 struct Flight {
     id: String,
@@ -481,6 +489,11 @@ pub(crate) struct Worker {
     events: Vec<Map<String, Value>>,
     windows: Vec<Closed>,
     incidents: Option<Incidents>,
+    /// Recorder incidents found and not yet admitted, with the keys they are remembered by: they take their D326
+    /// turn at the next send (issue 902).
+    incident_logs: Vec<(String, Map<String, Value>)>,
+    /// The ledger of the session's names, from the windows admitted: what a lost group defined goes back to it.
+    ledger: Option<SharedLedger>,
     /// `None` when the app gave no RUM application.
     rum: Option<Rum>,
     /// The window's record pool while its UI side draws.
@@ -526,6 +539,8 @@ impl Worker {
             events: Vec::new(),
             windows: Vec::new(),
             incidents: None,
+            incident_logs: Vec::new(),
+            ledger: None,
             collector: None,
             closed_names: Default::default(),
             deadline: None,
@@ -692,14 +707,19 @@ impl Worker {
         }
         self.collect_incidents();
         self.send(true);
-        self.counters.add("pending_names", self.closed_names.pending_count());
+        let pending = self.closed_names.pending_count();
+        self.counters.add("pending_names", pending);
         self.spool.add_carry(&self.counters.carry());
         #[cfg(test)]
         conserve::checkpoint("staged");
         self.finish_answers_until(deadline);
         #[cfg(test)]
         conserve::checkpoint("answered");
-        // A permanent refusal during the wait may have returned more counts.
+        // A permanent refusal during the wait may have returned more counts, and definitions no window can carry.
+        self.counters.add(
+            "pending_names",
+            self.closed_names.pending_count().saturating_sub(pending),
+        );
         let carry = self.counters.carry();
         self.spool.add_carry(&carry);
     }
@@ -708,7 +728,12 @@ impl Worker {
     fn take(&mut self, message: Message) -> bool {
         match message {
             Message::Directory(directory) => {
-                self.incidents = Some(Incidents::new(directory));
+                // The folder attached again keeps the set that knows what it staged already (Codex r1 finding 5); a
+                // new folder takes over once the old one's staged incidents are spooled and remembered in it.
+                if self.incidents.as_ref().is_none_or(|old| old.directory() != directory) {
+                    self.send_incidents(epoch_millis());
+                    self.incidents = Some(Incidents::new(directory));
+                }
                 // What an earlier run left, the crash that ended it included, goes out now.
                 self.collect_incidents();
                 true
@@ -746,26 +771,31 @@ impl Worker {
         }
     }
 
+    /// Look for the recorder's incidents: each becomes a RUM error now, and its log waits for the next send, which
+    /// admits it in its D326 turn (issue 902). Every call is followed by a send.
     fn collect_incidents(&mut self) {
         let Some(incidents) = &mut self.incidents else { return };
-        let found = incidents.collect();
-        if found.is_empty() {
-            return;
-        }
-        let mut logs = Vec::with_capacity(found.len());
-        let mut keys = Vec::with_capacity(found.len());
-        for (key, log) in found {
+        for (key, log) in incidents.collect() {
             if log.get("incident.kind").is_some()
                 && let Some(rum) = &mut self.rum
             {
                 let message = log.get("message").and_then(Value::as_str).unwrap_or("incident");
                 rum.error(gui::clock::nanos(Instant::now()), message, Value::Object(log.clone()));
             }
-            keys.push(key);
-            logs.push(log);
+            self.incident_logs.push((key, log));
         }
-        self.spool_logs(Kind::Other, logs);
-        // Spooled is as good as sent: the spool delivers it, this run or the next.
+    }
+
+    /// The incidents waiting, admitted and spooled as one group. Each is done with either way: spooled is as good
+    /// as sent (the spool delivers it, this run or the next), and one past the cap is counted.
+    fn send_incidents(&mut self, now: u64) {
+        if self.incident_logs.is_empty() {
+            return;
+        }
+        let (keys, logs): (Vec<_>, Vec<_>) = std::mem::take(&mut self.incident_logs).into_iter().unzip();
+        let mut lines = Vec::new();
+        self.admit_logs(Kind::Other, logs, now, &mut lines, &mut None);
+        self.put(Kind::Other, &lines, now);
         if let Some(incidents) = &mut self.incidents {
             for key in keys {
                 incidents.sent(key);
@@ -837,13 +867,143 @@ impl Worker {
     }
 
     fn put(&mut self, kind: Kind, lines: &[String], now: u64) -> bool {
-        let (admitted, dropped) = self
-            .spool
-            .put_while_sending(kind, lines, now, |name| self.flight.iter().any(|f| f.id == name));
-        for group in dropped {
-            self.counters.lose(&group, Loss::Spool);
+        let flight = &self.flight;
+        let put = self.spool.put_while_sending(kind, lines, now, &self.session, |name| {
+            flight.iter().any(|f| f.id == name)
+        });
+        if !put.admitted {
+            self.counters.lose(lines, Loss::Spool);
         }
-        admitted
+        for group in put.dropped {
+            self.counters.lose(&group, Loss::Spool);
+            self.reoffer(&group);
+        }
+        for group in put.retired {
+            self.reoffer_retired(&group);
+        }
+        put.admitted
+    }
+
+    /// `lines`, of a group admitted and then lost for good (the spool, a refusal, a cut), are counted already: what
+    /// they defined is offered again (issue 901, `docs/research-2026-12-12-telemetry-data-loss.md`). A name that no
+    /// ledger of this worker counted (another run's session) cannot be, and is counted in `dropped.pending_names`; a
+    /// view is RUM's to snapshot again.
+    fn reoffer(&mut self, lines: &[String]) {
+        self.reoffer_lines(lines, false);
+    }
+
+    /// [`Self::reoffer`] for a window group the spool retired: its commit counted another session's definitions
+    /// already (`Spool::retire_window`), so only this session's are taken here.
+    fn reoffer_retired(&mut self, lines: &[String]) {
+        self.reoffer_lines(lines, true);
+    }
+
+    fn reoffer_lines(&mut self, lines: &[String], retired: bool) {
+        let mut unknown = 0u64;
+        let mut views = Vec::new();
+        for line in lines {
+            let Ok(log) = serde_json::from_str::<Map<String, Value>>(line) else {
+                continue;
+            };
+            if log.contains_key("application") && log.contains_key("type") {
+                views.push(Value::Object(log));
+                continue;
+            }
+            let ours = log.get("session_id").and_then(Value::as_str) == Some(self.session.as_str());
+            if ours || !retired {
+                unknown = unknown.saturating_add(self.lose_definitions(ours, Def::carried(&log)));
+            }
+        }
+        self.counters.add("pending_names", unknown);
+        if let Some(rum) = &mut self.rum {
+            rum.lost(&views);
+        }
+        if self.rum.as_ref().is_some_and(Rum::has_events) {
+            self.arm();
+        }
+    }
+
+    /// `defs`, carried by an admitted log of this session (`ours`) or another's, lost their carrier: what this
+    /// session's ledger counted goes back to it to offer again; how many cannot be (the caller counts them in
+    /// `dropped.pending_names`).
+    fn lose_definitions(&self, ours: bool, defs: Vec<Def>) -> u64 {
+        let mut unknown = 0u64;
+        for def in defs {
+            let offered = ours && self.ledger.as_ref().is_some_and(|ledger| ledger.borrow_mut().lost(def));
+            unknown = unknown.saturating_add(u64::from(!offered));
+        }
+        unknown
+    }
+
+    /// `lost`, the head of a RUM group refused or cut for good, leaves `rest` to go on (Codex r1 finding 1, D327).
+    /// An action there whose view's only admitted snapshot went with `lost` goes with a fresh snapshot of its view put
+    /// before it; when the view is not this run's to snapshot, or the cap has no room for it, the action is held
+    /// back. No action is delivered without its view. Nothing is committed until [`Self::commit_paired`].
+    fn pair_views(&mut self, lost: &[String], rest: &[String]) -> (Vec<String>, Paired) {
+        let parse = |line: &String| serde_json::from_str::<Value>(line).ok();
+        let view_of = |event: &Value| event.pointer("/view/id").and_then(Value::as_str).map(str::to_owned);
+        let views = |lines: &[String]| -> BTreeSet<String> {
+            lines
+                .iter()
+                .filter_map(parse)
+                .filter(|event| event["type"] == "view")
+                .filter_map(|event| view_of(&event))
+                .collect()
+        };
+        let kept = views(rest);
+        let orphaned: BTreeSet<String> = views(lost)
+            .into_iter()
+            .filter(|id| !kept.contains(id) && !self.rum.as_ref().is_some_and(|rum| rum.held_elsewhere(id)))
+            .collect();
+        let mut paired = Paired::default();
+        if orphaned.is_empty() {
+            return (rest.to_vec(), paired);
+        }
+        let now = epoch_millis();
+        let mut snapshots: BTreeMap<String, bool> = BTreeMap::new();
+        let mut out = Vec::with_capacity(rest.len().saturating_add(orphaned.len()));
+        for line in rest {
+            let action_of = parse(line)
+                .filter(|event| event["type"] == "action")
+                .and_then(|event| view_of(&event))
+                .filter(|id| orphaned.contains(id));
+            if let Some(id) = action_of {
+                let goes = match snapshots.get(&id) {
+                    Some(goes) => *goes,
+                    None => {
+                        let snapshot = self
+                            .rum
+                            .as_mut()
+                            .and_then(|rum| rum.snapshot_view(&id))
+                            .filter(|snapshot| self.spool.take_day(now, snapshot.len()));
+                        let goes = snapshot.is_some();
+                        if let Some(snapshot) = snapshot {
+                            out.push(snapshot);
+                            paired.views.insert(id.clone());
+                        }
+                        snapshots.insert(id, goes);
+                        goes
+                    }
+                };
+                if !goes {
+                    paired.held_back = paired.held_back.saturating_add(1);
+                    continue;
+                }
+            }
+            out.push(line.clone());
+        }
+        (out, paired)
+    }
+
+    /// The group [`Self::pair_views`] rebuilt is durable: its snapshots count as admitted, its held-back actions as
+    /// dropped.
+    fn commit_paired(&mut self, paired: Paired) {
+        self.counters.add("rum", paired.held_back);
+        if let Some(rum) = &mut self.rum
+            && !paired.views.is_empty()
+        {
+            rum.commit_paired(paired.views);
+        }
     }
 
     fn decorate(&self, log: Map<String, Value>) -> Map<String, Value> {
@@ -888,6 +1048,9 @@ impl Worker {
         for (logs, count, lines, lost, _) in &mut windows {
             self.admit_logs(Kind::Window, logs.by_ref().take(*count), now, lines, lost);
         }
+        // Recorder incidents rank with RUM errors (D326 tier 3), as each is also sent as one: after the profiles and
+        // the detector/jank frames, before views, app events and ordinary frames (issue 902).
+        self.send_incidents(now);
         if let Some(rum) = &mut self.rum {
             let (lines, views) = rum.admit_lines(|bytes| self.spool.take_day(now, bytes));
             self.counters.add("rum", rum.take_dropped());
@@ -907,9 +1070,13 @@ impl Worker {
         self.admit_logs(Kind::Other, events, now, &mut event_lines, &mut None);
         for (logs, _, mut lines, mut lost, closed) in windows {
             self.admit_logs(Kind::Window, logs, now, &mut lines, &mut lost);
-            if self.put(Kind::Window, &lines, now) {
-                closed.admit_definitions(lines.len().min(closed.profile_end));
-            }
+            let admitted = self.put(Kind::Window, &lines, now);
+            closed.admit_definitions(if admitted {
+                lines.len().min(closed.profile_end)
+            } else {
+                0
+            });
+            self.ledger = Some(std::rc::Rc::clone(closed.ledger()));
         }
         #[cfg(test)]
         if last {
@@ -966,8 +1133,11 @@ impl Worker {
                 }
                 continue;
             };
-            if !rum && lines.iter().any(|line| line.len() >= crate::volume::HARD_STOP) {
-                self.repair_oversized(&item, &mut lines);
+            if !rum
+                && lines.iter().any(|line| line.len() >= crate::volume::HARD_STOP)
+                && !self.repair_oversized(&item, &mut lines)
+            {
+                continue;
             }
             if lines.is_empty() {
                 self.spool.remove(&item.name);
@@ -982,11 +1152,19 @@ impl Worker {
                 break;
             }
             if sent == 0 {
-                if let Some((first, rest)) = lines.split_first()
-                    && self.spool.rewrite(&item.name, rest)
-                {
-                    self.counters.lose(std::slice::from_ref(first), Loss::Cut);
-                    self.queue.push_front(item);
+                if let Some((first, rest)) = lines.split_first() {
+                    let first = std::slice::from_ref(first);
+                    let (rest, paired) = if rum {
+                        self.pair_views(first, rest)
+                    } else {
+                        (rest.to_vec(), Paired::default())
+                    };
+                    if self.spool.rewrite(&item.name, &rest) {
+                        self.counters.lose(first, Loss::Cut);
+                        self.reoffer(first);
+                        self.commit_paired(paired);
+                        self.queue.push_front(item);
+                    }
                 }
                 continue;
             }
@@ -1024,28 +1202,53 @@ impl Worker {
         }
     }
 
-    fn repair_oversized(&mut self, item: &crate::spool::Item, lines: &mut Vec<String>) {
+    /// Cut `lines` (a spooled group, some over the hard stop) to what can go, in the spool too. What a cut took off a
+    /// line that goes on is counted (`cut`), and the definitions it took are lost like a lost line's (Codex r1
+    /// finding 3); a line that cannot go is lost whole. False when the disk refused the rewrite: the group stays as it
+    /// was, to be tried again, and nothing is counted (a loss counts once the spool no longer holds it, Claude P2).
+    fn repair_oversized(&mut self, item: &crate::spool::Item, lines: &mut Vec<String>) -> bool {
+        let mut repaired = lines.clone();
         let mut lost_window = false;
-        lines.retain_mut(|line| {
+        let mut lost = Vec::new();
+        let mut cuts = 0u64;
+        let mut stripped = Vec::new();
+        let session = self.session.as_str();
+        repaired.retain_mut(|line| {
             if !lost_window && line.len() < crate::volume::HARD_STOP {
                 return true;
             }
             if !lost_window && let Ok(mut log) = serde_json::from_str::<Map<String, Value>>(line) {
                 lost_window = log.get("kind").is_some_and(|k| k == "window");
+                let carried = Def::carried(&log);
                 if !log.get("kind").is_some_and(|k| k == "frames")
                     && hard_stop(&mut log).is_some()
                     && let Ok(cut) = serde_json::to_string(&log)
                 {
+                    let kept: std::collections::HashSet<Def> = Def::carried(&log).into_iter().collect();
+                    let ours = log.get("session_id").and_then(Value::as_str) == Some(session);
+                    stripped.push((ours, carried.into_iter().filter(|def| !kept.contains(def)).collect()));
                     *line = cut;
                     lost_window = false;
-                    self.counters.add("cut", 1);
+                    cuts = cuts.saturating_add(1);
                     return true;
                 }
             }
-            self.counters.lose(std::slice::from_ref(line), Loss::Cut);
+            lost.push(std::mem::take(line));
             false
         });
-        self.spool.rewrite(&item.name, lines);
+        if !self.spool.rewrite(&item.name, &repaired) {
+            return false;
+        }
+        self.counters.add("cut", cuts);
+        self.counters.lose(&lost, Loss::Cut);
+        self.reoffer(&lost);
+        let mut unknown = 0u64;
+        for (ours, defs) in stripped {
+            unknown = unknown.saturating_add(self.lose_definitions(ours, defs));
+        }
+        self.counters.add("pending_names", unknown);
+        *lines = repaired;
+        true
     }
 
     fn apply_ready(&mut self) {
@@ -1082,20 +1285,40 @@ impl Worker {
         if outcome == Outcome::Rejected || flight.range.end == flight.lines.len() {
             self.isolate.remove(&flight.id);
         }
-        let pending = flight.lines.get(flight.range.start..).unwrap_or_default();
+        let lines = Arc::clone(&flight.lines);
+        let pending = lines.get(flight.range.start..).unwrap_or_default();
         match outcome {
             Outcome::Rejected if flight.claim.is_some() && pending.first().is_some_and(|line| is_window(line)) => {
-                self.spool.retire_window(&flight.id, pending, Loss::Rejected);
+                if self
+                    .spool
+                    .retire_window(&flight.id, pending, Loss::Rejected, &self.session)
+                {
+                    self.reoffer_retired(pending);
+                }
             }
             outcome => {
                 let (sent, rest) = pending.split_at(flight.range.len());
-                let lost_window = outcome == Outcome::Rejected && sent.iter().any(|line| is_window(line));
-                if outcome == Outcome::Rejected {
-                    self.counters
-                        .lose(if lost_window { pending } else { sent }, Loss::Rejected);
+                let rejected = outcome == Outcome::Rejected;
+                let lost_window = rejected && sent.iter().any(|line| is_window(line));
+                let lost = if lost_window { pending } else { sent };
+                let (remaining, paired) = if lost_window {
+                    (Vec::new(), Paired::default())
+                } else if rejected && flight.rum {
+                    self.pair_views(lost, rest)
+                } else {
+                    (rest.to_vec(), Paired::default())
+                };
+                let written = self.spool.rewrite(&flight.id, &remaining);
+                if rejected {
+                    // A loss counts once the spool no longer holds it (Codex r1 finding 4, Claude P2): a rewrite the
+                    // disk refused leaves the original whole, which is tried again and counted then.
+                    if !written {
+                        return;
+                    }
+                    self.counters.lose(lost, Loss::Rejected);
+                    self.reoffer(lost);
+                    self.commit_paired(paired);
                 }
-                let remaining = if lost_window { &[] } else { rest };
-                let written = self.spool.rewrite(&flight.id, remaining);
                 if remaining.is_empty() {
                     return;
                 }
@@ -1105,9 +1328,11 @@ impl Worker {
                         size: 0,
                     });
                 } else if !self.closing {
-                    // A split group owns this POST alone. Keep its claim and send the next
-                    // piece from the snapshot. On retry or exit the original replays.
-                    let count = fitting_prefix(remaining, &mut 0, 0, flight.rum);
+                    // Only a delivered piece gets here (a refused one returned above). A split group owns this POST
+                    // alone. Keep its claim and send the next piece from the snapshot. On retry or exit the original
+                    // replays the delivered piece: at least once on a refused disk write only, a copy the
+                    // investigator drops by its event key (tools/field_profile.py `Store.fresh`).
+                    let count = fitting_prefix(&remaining, &mut 0, 0, flight.rum);
                     if count > 0 {
                         flight.range = flight.range.end..flight.range.end.saturating_add(count);
                         self.flight.push(flight);
@@ -1126,17 +1351,17 @@ impl Worker {
 
     fn finish_answers_until(&mut self, deadline: Instant) {
         while !self.flight.is_empty() {
+            // The kill point of a worker with posts outstanding, before the clock decides whether it still waits: a
+            // loaded machine that spent the stop's budget on staging never reaches a timeout.
+            #[cfg(test)]
+            conserve::checkpoint("waiting");
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 break;
             }
             match self.transport.answers.recv_timeout(remaining) {
                 Ok(answer) => self.apply(answer),
-                Err(RecvTimeoutError::Timeout) => {
-                    #[cfg(test)]
-                    conserve::checkpoint("waiting");
-                }
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             }
         }
     }
@@ -1168,6 +1393,8 @@ fn post(agent: &ureq::Agent, endpoint: &str, token: &str, request: Request) -> O
 
 #[cfg(test)]
 pub(crate) mod conserve;
+#[cfg(test)]
+mod reoffer;
 
 #[cfg(test)]
 mod tests {

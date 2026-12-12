@@ -25,12 +25,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// A local logs intake: each logs post gets the next status of its script (202 once it runs out); the logs of a 2xx
-/// are kept. Anything else (RUM) gets a 202.
+/// are kept. A RUM post gets the next status of its own script (202 once it runs out); the events of a 2xx are kept.
 pub(crate) struct Stub {
     pub(crate) url: String,
     got: Arc<Mutex<Vec<Value>>>,
     pub(crate) requests: Arc<Mutex<Vec<(usize, usize)>>>,
     script: Arc<Mutex<VecDeque<u16>>>,
+    rum_got: Arc<Mutex<Vec<Value>>>,
+    rum_script: Arc<Mutex<VecDeque<u16>>>,
 }
 
 impl Stub {
@@ -40,6 +42,9 @@ impl Stub {
         let got = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(VecDeque::new()));
         let (store, statuses) = (Arc::clone(&got), Arc::clone(&script));
+        let rum_got = Arc::new(Mutex::new(Vec::new()));
+        let rum_script = Arc::new(Mutex::new(VecDeque::new()));
+        let (rum_store, rum_statuses) = (Arc::clone(&rum_got), Arc::clone(&rum_script));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let sizes = Arc::clone(&requests);
         std::thread::spawn(move || {
@@ -73,6 +78,14 @@ impl Stub {
                         store.lock().unwrap().extend(logs);
                     }
                     status
+                } else if line.starts_with("POST /rum?") {
+                    let status = rum_statuses.lock().unwrap().pop_front().unwrap_or(202);
+                    if (200..300).contains(&status) {
+                        let text = String::from_utf8_lossy(&body);
+                        let events = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+                        rum_store.lock().unwrap().extend(events);
+                    }
+                    status
                 } else {
                     202
                 };
@@ -87,7 +100,21 @@ impl Stub {
             got,
             script,
             requests,
+            rum_got,
+            rum_script,
         }
+    }
+
+    /// The statuses the next RUM posts get, in turn.
+    pub(crate) fn answer_rum(&self, statuses: &[u16]) {
+        let mut script = self.rum_script.lock().unwrap();
+        script.clear();
+        script.extend(statuses);
+    }
+
+    /// Every RUM event taken so far.
+    pub(crate) fn rum_events(&self) -> Vec<Value> {
+        self.rum_got.lock().unwrap().clone()
     }
 
     /// The statuses the next logs posts get, in turn.
@@ -151,6 +178,28 @@ pub(crate) fn folder(name: &str) -> PathBuf {
         .join(format!("{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     dir
+}
+
+/// Runs `body` while another thread spawns `/usr/bin/true` without pause: each child holds a copy of every
+/// descriptor the process has open until it execs (issue 1078).
+pub(crate) fn while_spawning<T>(body: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = Arc::new(AtomicBool::new(false));
+    let spawner = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut children = 0u32;
+            while !stop.load(Ordering::Relaxed) {
+                drop(std::process::Command::new("/usr/bin/true").status());
+                children = children.saturating_add(1);
+            }
+            children
+        })
+    };
+    let result = body();
+    stop.store(true, Ordering::Relaxed);
+    assert!(spawner.join().unwrap() > 0, "no child was spawned");
+    result
 }
 
 /// A frame's block: a `FrameRecord` at `t0_ns` on `page`, `missed` vblanks, and `entries` attribution entries whose

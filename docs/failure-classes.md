@@ -289,3 +289,12 @@ Each class names the question to ask and where it bit us.
     sessions and the field data merged their costs; and two raw call sites that scrubbed to one file both took
     `ord` 0 and one code. D395 keys a site by `(TypeId, call site, label)`, codes it from those alone, and aliases
     a raw key to a known code (`class47_a_bodys_code_is_the_same_in_every_session`).*
+48. **A floor that trusts a record from a clock that can jump.** When a value is floored at a persisted record so it
+    never moves back (a day, an epoch, a sequence), can a record written by a clock that later jumps back hold the
+    floor until real time reaches it? Bound the floor to the skew it was meant to absorb, and reset past it: write
+    the record from a clock set ahead by one step and by a year, then read it at the true time; the first is kept,
+    the second resets.
+    *TELEMETRY-DATA-LOSS r1 (Claude I1): issue 900's fix kept the shared volume ledger's day whenever it was not
+    behind today, so a ledger a forward clock jump dated a year ahead was charged by every worker of the install,
+    and once full it dropped every log as volume for a year. The day is now kept only up to one day ahead
+    (`class48_a_ledger_dated_past_tomorrow_resets`).*

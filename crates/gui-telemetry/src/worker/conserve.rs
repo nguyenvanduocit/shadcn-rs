@@ -38,8 +38,9 @@ impl Rng {
 }
 
 const STATUSES: [u16; 5] = [202, 400, 413, 500, 304];
+const PAGE_NAMES: [&str; 4] = ["Home", "Search", "Settings", "Details"];
 
-fn offline_worker(name: &str) -> (Worker, Stub) {
+pub(super) fn offline_worker(name: &str) -> (Worker, Stub) {
     let dir = testkit::folder(name);
     let stub = Stub::start();
     let mut config = Config::new(gui::field::App::new("field", "1"), &dir);
@@ -59,7 +60,7 @@ fn offline_worker(name: &str) -> (Worker, Stub) {
     (worker, stub)
 }
 
-fn drain(worker: &mut Worker) {
+pub(super) fn drain(worker: &mut Worker) {
     worker.send(false);
     worker.finish_answers(std::time::Duration::from_secs(30));
     assert!(worker.flight.is_empty());
@@ -464,11 +465,21 @@ struct Made {
     logs: u64,
 }
 
-/// One seed: the steps it took, then the referee's verdict.
-fn run(seed: u64) -> Result<String, String> {
+/// What reached the intake for one seed.
+struct Arrived {
+    seed: u64,
+    steps: String,
+    logs: Vec<Value>,
+    rum: Vec<Value>,
+    /// Whether every run had the whole day's cap: no RUM snapshot was then refused for volume.
+    whole_day: bool,
+}
+
+/// One seed: the steps it took and what arrived, or the referee's verdict.
+fn run(seed: u64, tag: &str) -> Result<Arrived, String> {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let stub = Stub::start();
-    let dir = testkit::folder(&format!("conserve-{seed}"));
+    let dir = testkit::folder(&format!("{tag}-{seed}"));
     let spool_dir = dir.join("spool");
     std::fs::create_dir_all(&spool_dir).map_err(|e| e.to_string())?;
     let today = epoch_millis().checked_div(86_400_000).unwrap_or(0);
@@ -483,7 +494,9 @@ fn run(seed: u64) -> Result<String, String> {
         format!("{today} {}\n", DAY_BYTES.saturating_sub(left)),
     )
     .map_err(|e| e.to_string())?;
-    let mut steps = vec![format!("day-left {left}")];
+    // Odd seeds also run RUM (review r1 N2): views and actions, refused, evicted and split like any group.
+    let rum_on = seed.checked_rem(2) == Some(1);
+    let mut steps = vec![format!("day-left {left}{}", if rum_on { ", rum" } else { "" })];
     let mut made = Made::default();
     let mut event = 0u64;
     let runs = rng.below(3).saturating_add(1);
@@ -493,10 +506,11 @@ fn run(seed: u64) -> Result<String, String> {
         if clean {
             std::fs::write(spool_dir.join("volume"), format!("{today} 0\n")).map_err(|e| e.to_string())?;
             stub.answer(&[]);
+            stub.answer_rum(&[]);
         }
         let counters = Arc::new(Counters::default());
         let mut config = Config::new(gui::field::App::new("conserve", "1.0.0"), &dir);
-        config.rum_application = None;
+        config.rum_application = rum_on.then(|| "conserve-rum".to_owned());
         config.endpoint = stub.url.clone();
         stub.answer(&statuses(&mut rng, clean));
         let session = format!("s{seed}-{r}");
@@ -518,15 +532,43 @@ fn run(seed: u64) -> Result<String, String> {
         let decoration = crate::encode::json_len(&worker.decorate(Map::new()));
         let mut windows = Windows::new(Arc::clone(&counters), decoration);
         let count = if clean { 1 } else { rng.below(4).saturating_add(1) };
+        // Pages are named as the session goes (issue 901): a window may name one more, and its frames refer to any
+        // named so far, so a later window's frames refer to what an earlier, lost, window defined.
+        let mut pages = 0u16;
         for w in 0..count {
+            if pages == 0 || rng.below(2) == 0 {
+                pages = pages.saturating_add(1);
+                windows.name(gui::profile::NameDelta::Page {
+                    id: pages,
+                    name: gui::profile::PageLabel::Named(
+                        PAGE_NAMES[usize::from(pages).checked_rem(PAGE_NAMES.len()).unwrap_or(0)],
+                    ),
+                });
+            }
             let frames = if clean { 1 } else { rng.below(500) };
             for f in 0..frames {
                 let t0 = w.saturating_mul(WINDOW_NS).saturating_add(f.saturating_mul(16_000_000));
                 let missed = u16::from(rng.below(9) == 0);
                 let entries = u16::try_from(rng.below(40)).unwrap_or(0);
-                windows.block(&testkit::block(t0, 0, missed, entries, rng.next()), 0);
+                let page = u16::try_from(rng.below(u64::from(pages)))
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                windows.block(&testkit::block(t0, page, missed, entries, rng.next()), 0);
             }
             made.frames = made.frames.saturating_add(frames);
+            if rum_on && let Some(rum) = &mut worker.rum {
+                // The window's page is visited (a view when it changes), then up to three actions on it.
+                let page = u16::try_from(rng.below(u64::from(pages)))
+                    .unwrap_or(0)
+                    .saturating_add(1);
+                let t0 = w.saturating_mul(WINDOW_NS).saturating_add(1);
+                if let Some(head) = crate::encode::Head::read(&testkit::block(t0, page, 0, 0, w)) {
+                    rum.frame(head, || format!("page {page}"));
+                }
+                for _ in 0..rng.below(4) {
+                    rum.fixture_action();
+                }
+            }
             if !clean && rng.below(2) == 0 {
                 event = event.saturating_add(1);
                 worker.take(Message::Event(AppEvent::new(
@@ -539,12 +581,19 @@ fn run(seed: u64) -> Result<String, String> {
             windows.close(None, 0);
             for closed in windows.take().0 {
                 made.logs = made.logs.saturating_add(u64::try_from(closed.logs.len()).unwrap_or(0));
-                worker.spool_logs(Kind::Window, closed.logs);
+                worker.windows.push(closed);
             }
+            // Admitted now, through the worker's own path (D326 tiers, the names ledger), without a POST.
+            worker.send(true);
             if !clean && rng.below(2) == 0 {
                 let answers = statuses(&mut rng, false);
                 steps.push(format!("run {r} window {w} ({frames} frames): send {answers:?}"));
                 stub.answer(&answers);
+                if rum_on {
+                    let answers = statuses(&mut rng, false);
+                    steps.push(format!("rum {answers:?}"));
+                    stub.answer_rum(&answers);
+                }
                 worker.send(false);
                 // Sometimes allow the transport to finish before the next generated edit.
                 if rng.below(2) == 0 {
@@ -567,13 +616,107 @@ fn run(seed: u64) -> Result<String, String> {
         if clean {
             assert!(worker.spool.items().is_empty(), "clean run still has pending groups");
         }
+        // As the collector hands them over when its feed ends: what is still unsent is counted at the stop.
+        worker.closed_names = windows.take_names();
         worker.finish();
     }
-    let verdict = referee(&stub.logs(), &made);
+    let logs = stub.logs();
+    let verdict = referee(&logs, &made);
     drop(std::fs::remove_dir_all(&dir));
-    verdict
-        .map(|()| steps.join("; "))
-        .map_err(|e| format!("{e}\n  steps: {}", steps.join("; ")))
+    let steps = steps.join("; ");
+    verdict.map_err(|e| format!("{e}\n  steps: {steps}"))?;
+    Ok(Arrived {
+        seed,
+        steps,
+        logs,
+        rum: stub.rum_events(),
+        whole_day: left == DAY_BYTES,
+    })
+}
+
+/// Every seed's arrived logs, held to the names referee together: one decoder process for all of them. Per seed,
+/// from the arrived logs alone: a page an arrived frame refers to is defined by an arrived log of its session or
+/// counted in `dropped.pending_names` (an upper bound); no definition arrives twice (review r1: a delivered one is
+/// never offered again); and no arrived RUM action lacks its view (D327), save one whose every snapshot was lost
+/// and counted in `dropped.rum` when the day's cap may have refused its new snapshot.
+fn names_referee(seeds: &[Arrived]) -> Result<Vec<(u64, String)>, String> {
+    let all: Vec<Value> = seeds.iter().flat_map(|arrived| arrived.logs.iter().cloned()).collect();
+    let unresolved = unresolved_pages(&all)?;
+    let mut failed = Vec::new();
+    for arrived in seeds {
+        let seed = arrived.seed;
+        let prefix = format!("s{seed}-");
+        let missing: Vec<_> = unresolved
+            .iter()
+            .filter(|(session, _)| session.starts_with(&prefix))
+            .collect();
+        let windows = || arrived.logs.iter().filter(|log| log["kind"] == "window");
+        let counted: u64 = windows().filter_map(|log| log["dropped.pending_names"].as_u64()).sum();
+        if missing.len() > usize::try_from(counted).unwrap_or(usize::MAX) {
+            failed.push((
+                seed,
+                format!(
+                    "names: {} pages referenced by arrived frames were never defined, {counted} counted: {missing:?}",
+                    missing.len()
+                ),
+            ));
+        }
+        let twice = defined_twice(&arrived.logs);
+        if !twice.is_empty() {
+            failed.push((seed, format!("names: defined more than once: {twice:?}")));
+        }
+        let orphans = orphan_actions(&arrived.rum);
+        let lost_rum: u64 = windows().filter_map(|log| log["dropped.rum"].as_u64()).sum();
+        let allowed = if arrived.whole_day { 0 } else { lost_rum };
+        if u64::try_from(orphans.len()).unwrap_or(u64::MAX) > allowed {
+            failed.push((
+                seed,
+                format!("rum: actions arrived without their view, {lost_rum} rum lines counted lost: {orphans:?}"),
+            ));
+        }
+    }
+    Ok(failed)
+}
+
+/// The (session, table, id) definitions arrived logs carry more than once.
+fn defined_twice(logs: &[Value]) -> Vec<(String, &'static str, u64)> {
+    let mut seen = HashSet::new();
+    let mut twice = Vec::new();
+    for log in logs {
+        let session = log["session_id"].as_str().unwrap_or_default();
+        for table in ["pages", "sites", "names"] {
+            let entries = log.pointer(&format!("/names/{table}")).and_then(Value::as_array);
+            for id in entries.into_iter().flatten().filter_map(|entry| entry.get(0)?.as_u64()) {
+                let key = (session.to_owned(), table, id);
+                if !seen.insert(key.clone()) {
+                    twice.push(key);
+                }
+            }
+        }
+    }
+    twice
+}
+
+/// The (session, view) pairs an arrived RUM action refers to that no arrived view event carries (D327).
+fn orphan_actions(events: &[Value]) -> Vec<(String, String)> {
+    let key = |event: &Value| {
+        Some((
+            event.pointer("/session/id")?.as_str()?.to_owned(),
+            event.pointer("/view/id")?.as_str()?.to_owned(),
+        ))
+    };
+    let views: HashSet<_> = events
+        .iter()
+        .filter(|event| event["type"] == "view")
+        .filter_map(key)
+        .collect();
+    let orphans: std::collections::BTreeSet<_> = events
+        .iter()
+        .filter(|event| event["type"] == "action")
+        .filter_map(key)
+        .filter(|pair| !views.contains(pair))
+        .collect();
+    orphans.into_iter().collect()
 }
 
 /// Up to three answers for the next posts (then 202s); a clean run gets none.
@@ -645,7 +788,51 @@ fn referee(logs: &[Value], made: &Made) -> Result<(), String> {
     Ok(())
 }
 
-/// Every seed's drawn frames and made logs are accounted exactly once at the intake.
+/// Issue 901: the (session, page) pairs an arrived frame refers to that no arrived log of its session defines. Read
+/// by the independent v3 decoder from the arrived blobs alone; the referee holds them to the arrived
+/// `dropped.pending_names`, an upper bound on what a reader cannot resolve.
+fn unresolved_pages(logs: &[Value]) -> Result<Vec<(String, u64)>, String> {
+    let session = |log: &Value| log["session_id"].as_str().unwrap_or_default().to_owned();
+    let defined: HashSet<(String, u64)> = logs
+        .iter()
+        .flat_map(|log| {
+            let pages = log
+                .pointer("/names/pages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            pages
+                .into_iter()
+                .filter_map(move |entry| Some((session(log), entry.get(0)?.as_u64()?)))
+        })
+        .collect();
+    let frames: Vec<(&Value, &str)> = logs
+        .iter()
+        .filter(|log| log["kind"] == "frames" && log["frames"].as_u64() > Some(0))
+        .filter_map(|log| Some((log, log["blob"].as_str()?)))
+        .collect();
+    if frames.is_empty() {
+        return Ok(Vec::new());
+    }
+    let blobs: Vec<&str> = frames.iter().map(|(_, blob)| *blob).collect();
+    let decoded = testkit::decode_blobs(&blobs)?;
+    let mut unresolved = std::collections::BTreeSet::new();
+    for ((log, _), blob) in frames.iter().zip(decoded.as_array().into_iter().flatten()) {
+        for record in blob[0].as_array().into_iter().flatten() {
+            let page = u64::from(u16::from_le_bytes(testkit::read_hex(
+                record.as_str().unwrap_or_default(),
+                4,
+            )));
+            if page != 0 && !defined.contains(&(session(log), page)) {
+                unresolved.insert((session(log), page));
+            }
+        }
+    }
+    Ok(unresolved.into_iter().collect())
+}
+
+/// Every seed's drawn frames and made logs are accounted exactly once at the intake, and every page an arrived
+/// frame refers to is defined by an arrived log of its session or counted in `dropped.pending_names` (issue 901).
 #[test]
 fn every_frame_and_drop_count_arrives_exactly_once() {
     let seeds: u64 = std::env::var("GUI_TELEMETRY_CONSERVE_SEEDS")
@@ -653,14 +840,68 @@ fn every_frame_and_drop_count_arrives_exactly_once() {
         .and_then(|n| n.parse().ok())
         .unwrap_or(24);
     let mut failed = Vec::new();
+    let mut arrived = Vec::new();
     for seed in 1..=seeds {
-        match run(seed) {
-            Ok(steps) => println!("CONSERVE seed {seed} ok: {steps}"),
+        match run(seed, "conserve") {
+            Ok(seed_arrived) => {
+                println!(
+                    "CONSERVE seed {seed} ok: {} ({} rum events)",
+                    seed_arrived.steps,
+                    seed_arrived.rum.len()
+                );
+                arrived.push(seed_arrived);
+            }
             Err(e) => {
                 println!("CONSERVE seed {seed} RED: {e}");
                 failed.push(seed);
             }
         }
     }
+    for (seed, e) in names_referee(&arrived).unwrap() {
+        println!("CONSERVE seed {seed} RED: {e}");
+        failed.push(seed);
+    }
     assert!(failed.is_empty(), "red seeds: {failed:?}");
+}
+
+/// Class 11: the referee catches a sender that forgets a definition lost with its group after admission, counting
+/// nothing (issue 901 as it was): some seed's arrived frames then refer to a page no arrived log defines.
+#[test]
+fn the_referee_catches_a_sender_that_forgets_lost_definitions() {
+    let _broken = crate::window::broken::forget_lost_definitions();
+    let caught = caught_by_names_referee("conserve-broken");
+    println!("CONSERVE broken: caught on seeds {caught:?}");
+    assert!(!caught.is_empty(), "no seed caught a forgotten definition");
+}
+
+/// The seeds whose arrived logs the names referee holds red.
+fn caught_by_names_referee(tag: &str) -> Vec<(u64, String)> {
+    let arrived: Vec<_> = (1..=24u64).filter_map(|seed| run(seed, tag).ok()).collect();
+    names_referee(&arrived).unwrap()
+}
+
+/// Class 11: the referee catches a sender that offers delivered definitions again: they arrive twice.
+#[test]
+fn the_referee_catches_a_sender_that_offers_a_delivered_definition_again() {
+    let _broken = crate::window::broken::offer_admitted_definitions();
+    let caught = caught_by_names_referee("conserve-twice");
+    println!("CONSERVE broken twice: caught on seeds {caught:?}");
+    assert!(
+        caught.iter().any(|(_, e)| e.contains("defined more than once")),
+        "no seed caught a definition sent twice: {caught:?}"
+    );
+}
+
+/// Class 11: the referee catches a sender that admits actions without their views (D327 broken): actions arrive
+/// without their view. (A view lost after admission and not snapshotted again heals in this generator at the view's
+/// end, which snapshots it anyway; `worker::reoffer`'s split case catches that sender.)
+#[test]
+fn the_referee_catches_a_sender_that_leaves_an_action_without_its_view() {
+    let _broken = crate::rum::broken::drop_views();
+    let caught = caught_by_names_referee("conserve-orphan");
+    println!("CONSERVE broken orphan: caught on seeds {caught:?}");
+    assert!(
+        caught.iter().any(|(_, e)| e.starts_with("rum:")),
+        "no seed caught an orphan action: {caught:?}"
+    );
 }

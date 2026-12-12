@@ -77,6 +77,16 @@ impl Item {
     }
 }
 
+/// What a put did: whether its group was admitted, and the groups evicted to make room for it.
+pub(crate) struct Put {
+    pub(crate) admitted: bool,
+    /// Evicted groups, each as the lines it still held: the caller counts them.
+    pub(crate) dropped: Vec<Vec<String>>,
+    /// Evicted window groups whose counts the spool already moved to `carry` ([`Spool::retire_window`]): their
+    /// lines, so what they defined can be offered again (issue 901).
+    pub(crate) retired: Vec<Vec<String>>,
+}
+
 pub(crate) struct Spool {
     /// `None` when the folder cannot be written: files are kept in `memory`.
     dir: Option<PathBuf>,
@@ -101,7 +111,7 @@ const TMP: &str = ".jsonl.tmp";
 /// The stable sidecar serializes carry replacement across processes. The carry path
 /// holds either count lines or an entire committed window awaiting its final rename.
 struct Carry {
-    _lock: File,
+    _lock: Lock,
     dir: PathBuf,
     text: String,
 }
@@ -116,7 +126,7 @@ impl Carry {
 /// An OS lock on a sidecar keeps the claim valid across atomic group rewrites.
 /// The OS releases it on process exit, including an abrupt exit.
 pub(crate) struct Claim {
-    _file: File,
+    _file: Lock,
     group: PathBuf,
     path: PathBuf,
 }
@@ -133,16 +143,51 @@ impl Claim {
     }
 }
 
-fn lock_file(path: &std::path::Path) -> Option<File> {
-    let file = OpenOptions::new()
+/// An OS lock on one file, released before its descriptor closes (issue 1078). The lock belongs to the open file
+/// description, which a child that another thread of the app spawns shares until it execs; closing our descriptor
+/// alone would leave the lock held by that copy, and the next claimant would find it taken.
+pub(crate) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // The descriptor closes right after; an unlock that fails leaves the lock to that close.
+        drop(self.0.unlock());
+    }
+}
+
+fn open_lock(path: &std::path::Path) -> Option<File> {
+    OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(path)
-        .ok()?;
+        .ok()
+}
+
+/// The lock on `path` if no one holds it now.
+fn lock_file(path: &std::path::Path) -> Option<Lock> {
+    let file = open_lock(path)?;
     file.try_lock().ok()?;
-    Some(file)
+    Some(Lock(file))
+}
+
+/// How long an admission waits out another holder of the day's ledger: each holds it for one read and one write, so
+/// a live holder is done well within it; a holder still in it after this is stopped, and the admission is denied.
+const DAY_LOCK_TRIES: u32 = 100;
+
+/// The lock on `path`, waiting out a holder's turn for up to [`DAY_LOCK_TRIES`] ms (issue 1078: contention is not a
+/// reason to drop a log). Denied only past that, or on an I/O error.
+fn lock_file_waiting(path: &std::path::Path) -> Option<Lock> {
+    let file = open_lock(path)?;
+    for _ in 0..DAY_LOCK_TRIES {
+        match file.try_lock() {
+            Ok(()) => return Some(Lock(file)),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Err(std::fs::TryLockError::Error(_)) => return None,
+        }
+    }
+    None
 }
 
 impl Drop for Claim {
@@ -241,14 +286,9 @@ impl Spool {
 
     fn lock_carry(&mut self) -> Option<Carry> {
         let dir = self.dir.clone()?;
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("carry.lock"))
-            .ok()?;
+        let lock = open_lock(&dir.join("carry.lock"))?;
         lock.lock().ok()?;
+        let lock = Lock(lock);
         let path = dir.join(CARRY_FILE);
         let retired = dir.join("carry.retired");
         if retired.try_exists().ok()? {
@@ -272,9 +312,24 @@ impl Spool {
         Some(Carry { _lock: lock, dir, text })
     }
 
-    pub(crate) fn retire_window(&mut self, name: &str, lines: &[String], reason: Loss) -> bool {
+    /// Retire window group `name`, which held `lines`, lost for `reason`, with its counts in the same commit. The
+    /// definitions its logs carried for a session other than `owner` (the retiring worker's) have no live owner to
+    /// offer them again, so they are counted in `dropped.pending_names` in that commit too, where a restart finds
+    /// them (Codex r1 finding 2); `owner`'s own are the caller's to offer again.
+    pub(crate) fn retire_window(&mut self, name: &str, lines: &[String], reason: Loss, owner: &str) -> bool {
         let counts = Counters::default();
         counts.lose(lines, reason);
+        let mut foreign = 0u64;
+        for line in lines {
+            let Ok(log) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(line) else {
+                continue;
+            };
+            if log.get("session_id").and_then(serde_json::Value::as_str) != Some(owner) {
+                let carried = crate::window::Def::carried(&log).len();
+                foreign = foreign.saturating_add(u64::try_from(carried).unwrap_or(u64::MAX));
+            }
+        }
+        counts.add("pending_names", foreign);
         self.retire(name, &counts.carry())
     }
 
@@ -317,10 +372,11 @@ impl Spool {
     }
 
     /// Whether a log of `bytes` still fits today's cap (D310), on the epoch day of `now_ms`; counted against it when it
-    /// does. Contention and I/O errors deny admission. The stable sidecar protects the ledger across replacement.
+    /// does. Another holder's turn is waited out (issue 1078); an I/O error, or a holder stopped in its turn, denies
+    /// admission. The stable sidecar protects the ledger across replacement.
     pub(crate) fn take_day(&mut self, now_ms: u64, bytes: usize) -> bool {
         let _claim = if let Some(dir) = &self.dir {
-            let Some(file) = lock_file(&dir.join(DAY_LOCK)) else {
+            let Some(file) = lock_file_waiting(&dir.join(DAY_LOCK)) else {
                 return false;
             };
             Some(file)
@@ -331,30 +387,48 @@ impl Spool {
         let Some((day, used)) = self.read_day() else {
             return false;
         };
-        let used = if day == today { used } else { 0 };
+        // The ledger never moves back a day (issue 900): a worker whose clock still reads an earlier day than
+        // another already charged (two clocks across midnight) charges the ledger's day, not a fresh one of its own.
+        // That floor holds only within the skew it absorbs, one day (class 48): a ledger dated further ahead was
+        // written by a clock that jumped, and keeping it would refuse every log until real time reached it.
+        let current = day == today || day == today.saturating_add(1);
+        let (day, used) = if current { (day, used) } else { (today, 0) };
         let after = used.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if after > DAY_BYTES {
             return false;
         }
-        self.write_day((today, after))
+        self.write_day((day, after))
     }
 
     /// Write `lines` (one log each) as a group of `kind`, at `now_ms`: the groups dropped to keep within the cap,
     /// each as the lines it still held, this group's own when it alone is over.
     #[cfg(test)]
     pub(crate) fn put(&mut self, kind: Kind, lines: &[String], now_ms: u64) -> Vec<Vec<String>> {
-        self.put_while_sending(kind, lines, now_ms, |_| false).1
+        let mut put = self.put_while_sending(kind, lines, now_ms, "", |_| false);
+        if !put.admitted && !lines.is_empty() {
+            put.dropped.push(lines.to_vec());
+        }
+        put.dropped
     }
 
+    /// Write `lines` as a group of `kind`, as [`Self::put`], but never evict a group `sending` names (a POST holds
+    /// it). The group itself, when not admitted, is the caller's to count. `owner` is the writer's session: a window
+    /// group of another the room needs is retired with its definitions counted ([`Self::retire_window`]).
     pub(crate) fn put_while_sending(
         &mut self,
         kind: Kind,
         lines: &[String],
         now_ms: u64,
+        owner: &str,
         sending: impl Fn(&str) -> bool,
-    ) -> (bool, Vec<Vec<String>>) {
+    ) -> Put {
+        let mut put = Put {
+            admitted: false,
+            dropped: Vec::new(),
+            retired: Vec::new(),
+        };
         if lines.is_empty() {
-            return (false, Vec::new());
+            return put;
         }
         let name = self.next_name(kind, lines.len(), now_ms);
         let mut body = String::with_capacity(
@@ -368,13 +442,13 @@ impl Spool {
         }
         let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
         if size > self.cap {
-            return (false, vec![lines.to_vec()]);
+            return put;
         }
-        let (room, mut dropped) = self.make_room(size, sending);
+        let room = self.make_room(size, owner, sending, &mut put);
         let Some(room) = room else {
-            dropped.push(lines.to_vec());
-            return (false, dropped);
+            return put;
         };
+        put.admitted = true;
         let carry = if kind == Kind::Window { self.lock_carry() } else { None };
         let merged = carry.as_ref().filter(|c| !c.text.is_empty()).and_then(|c| {
             let first = lines.first()?;
@@ -390,7 +464,7 @@ impl Spool {
                 Some(claim) => Some(claim),
                 None => {
                     self.memory.insert(name, body.into_bytes());
-                    return (true, dropped);
+                    return put;
                 }
             },
             None => None,
@@ -407,13 +481,13 @@ impl Spool {
                 drop(fs::rename(carry.dir.join(CARRY_FILE), carry.dir.join(name)));
                 #[cfg(test)]
                 crate::worker::conserve::checkpoint("published");
-                return (true, dropped);
+                return put;
             }
         }
         if !self.write_group(&name, &body) {
             self.memory.insert(name, body.into_bytes());
         }
-        (true, dropped)
+        put
     }
 
     fn next_name(&mut self, kind: Kind, logs: usize, now_ms: u64) -> String {
@@ -440,8 +514,7 @@ impl Spool {
     /// Group `name` now holds only `lines`, what of it the intake did not take (X2): none, and it is removed.
     pub(crate) fn rewrite(&mut self, name: &str, lines: &[String]) -> bool {
         if lines.is_empty() {
-            self.remove(name);
-            return true;
+            return self.remove(name);
         }
         let mut body = String::new();
         for line in lines {
@@ -467,13 +540,13 @@ impl Spool {
             .fold(0u64, |n, e| n.saturating_add(e.metadata().map_or(0, |m| m.len())))
     }
 
-    /// Drop the oldest groups, windows first, until `incoming` more bytes fit: each dropped group's lines.
-    fn make_room(&mut self, incoming: u64, sending: impl Fn(&str) -> bool) -> (Option<u64>, Vec<Vec<String>>) {
+    /// Drop the oldest groups, windows first, until `incoming` more bytes fit, each into `put` as the lines it held:
+    /// the room left, `None` when it cannot be made.
+    fn make_room(&mut self, incoming: u64, owner: &str, sending: impl Fn(&str) -> bool, put: &mut Put) -> Option<u64> {
         let mut items = self.items();
         let mut total = items.iter().fold(incoming.saturating_add(self.tmp_bytes()), |n, i| {
             n.saturating_add(i.size)
         });
-        let mut dropped = Vec::new();
         items.sort_by_key(|item| !item.is_window());
         for item in items {
             if total <= self.cap {
@@ -486,17 +559,21 @@ impl Spool {
             }
             if let Some((claim, lines)) = self.claim(&item.name) {
                 if claim.is_some() && item.is_window() && lines.first().is_some_and(|s| is_window(s)) {
-                    if !self.retire_window(&item.name, &lines, Loss::Spool) {
+                    if !self.retire_window(&item.name, &lines, Loss::Spool, owner) {
                         continue;
                     }
+                    put.retired.push(lines);
                 } else {
-                    dropped.push(lines);
-                    self.remove(&item.name);
+                    // Counted by the caller only once it is gone; one the disk keeps frees nothing.
+                    if !self.remove(&item.name) {
+                        continue;
+                    }
+                    put.dropped.push(lines);
                 }
                 total = total.saturating_sub(item.size);
             }
         }
-        (self.cap.checked_sub(total), dropped)
+        self.cap.checked_sub(total)
     }
 
     /// Every group waiting, oldest first.
@@ -551,11 +628,16 @@ impl Spool {
     }
 
     /// Delete a group: it was sent, or dropped.
-    pub(crate) fn remove(&mut self, name: &str) {
-        if self.memory.remove(name).is_none()
-            && let Some(dir) = &self.dir
-        {
-            drop(fs::remove_file(dir.join(name)));
+    /// Remove group `name`. Whether it is gone: false when the disk refused, and the group stays to be tried again
+    /// (a loss counts only once its group is gone, Codex r2).
+    pub(crate) fn remove(&mut self, name: &str) -> bool {
+        if self.memory.remove(name).is_some() {
+            return true;
+        }
+        let Some(dir) = &self.dir else { return true };
+        match fs::remove_file(dir.join(name)) {
+            Ok(()) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }
     }
 }
@@ -585,6 +667,29 @@ mod tests {
     /// The logs of the groups a put dropped.
     fn logs(dropped: Vec<Vec<String>>) -> usize {
         dropped.iter().map(Vec::len).sum()
+    }
+
+    /// Codex r2 (item 4), the eviction path: a group the disk will not remove is still held, so it is not handed back
+    /// to be counted, and it frees no room.
+    #[test]
+    fn a_group_the_disk_will_not_remove_is_not_handed_back_as_dropped() {
+        let dir = folder("unremovable");
+        let mut spool = Spool::new(dir.clone(), "t".to_owned(), 3_000);
+        assert!(spool.put(Kind::Other, &lines(1, 2000), 1).is_empty());
+        let mut perms = fs::metadata(&dir).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&dir, perms.clone()).unwrap();
+        let put = spool.put_while_sending(Kind::Other, &lines(1, 2000), 2, "", |_| false);
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "a test gives back the folder it locked"
+        )]
+        perms.set_readonly(false);
+        fs::set_permissions(&dir, perms).unwrap();
+        assert!(put.dropped.is_empty(), "counted while still on disk");
+        assert!(!put.admitted, "no room was made");
+        assert_eq!(spool.items().len(), 1);
+        drop(fs::remove_dir_all(dir));
     }
 
     /// D297: a full spool drops its oldest windows first, then the oldest of any kind, and hands back every log.
@@ -711,20 +816,107 @@ mod tests {
         drop(fs::remove_dir_all(dir));
     }
 
+    /// Issue 900, class 43 (floor at the record): across midnight a worker whose clock still reads yesterday
+    /// charges the ledger's day; it never moves the ledger back, which would reopen today's budget.
     #[test]
-    fn field_send_b_daily_cap_denies_contended_admission_without_waiting() {
+    fn class43_a_stale_worker_cannot_reopen_todays_budget() {
+        let dir = folder("stale-day");
+        let mut old = Spool::new(dir.clone(), "old".into(), SPOOL_BYTES);
+        let mut new = Spool::new(dir.clone(), "new".into(), SPOOL_BYTES);
+        let midnight = 2 * 86_400_000;
+        assert!(new.take_day(midnight, usize::try_from(DAY_BYTES).unwrap()));
+        assert!(!old.take_day(midnight - 1, 1), "today's budget is spent");
+        assert!(!new.take_day(midnight + 1, 1), "the ledger moved back a day");
+        assert_eq!(new.read_day(), Some((2, DAY_BYTES)));
+        // Before midnight on both clocks, a ledger still on yesterday resets as before.
+        let mut fresh = Spool::new(folder("stale-day-fresh"), "f".into(), SPOOL_BYTES);
+        assert!(fresh.take_day(midnight - 1, 10));
+        assert!(fresh.take_day(midnight, usize::try_from(DAY_BYTES).unwrap()));
+        drop(fs::remove_dir_all(dir));
+    }
+
+    use crate::testkit::while_spawning;
+
+    /// Issue 1078, class 25 (contention): a lock closed without being released stays held by the copy of its
+    /// descriptor a child spawned meanwhile holds until it execs, so the next admission found the ledger taken and
+    /// dropped its log as volume, far below the cap. Release is explicit; a holder's brief turn is waited out.
+    #[test]
+    fn class25_a_spawning_thread_never_turns_admission_into_a_volume_drop() {
+        let dir = folder("spawning-day");
+        let mut spool = Spool::new(dir.clone(), "spawn".into(), SPOOL_BYTES);
+        let denied = while_spawning(|| (0..20_000).filter(|_| !spool.take_day(86_400_000, 1)).count());
+        assert_eq!(denied, 0, "admissions denied below the cap");
+        assert_eq!(spool.read_day(), Some((1, 20_000)));
+        drop(fs::remove_dir_all(dir));
+    }
+
+    /// Issue 1078: the same for a group's claim, released before its sidecar is closed: a claim given back is free
+    /// to the next claimant at once, child or no child.
+    #[test]
+    fn class25_a_spawning_thread_never_holds_a_released_claim() {
+        let dir = folder("spawning-claim");
+        let mut spool = Spool::new(dir.clone(), "spawn".into(), SPOOL_BYTES);
+        let lines = lines(1, 8);
+        let put = spool.put_while_sending(Kind::Other, &lines, 1, "", |_| false);
+        assert!(put.admitted);
+        let name = spool.items()[0].name.clone();
+        let refused = while_spawning(|| {
+            (0..5_000)
+                .filter(|_| spool.claim(&name).and_then(|(claim, _)| claim).is_none())
+                .count()
+        });
+        assert_eq!(refused, 0, "claims refused with no other claimant");
+        drop(fs::remove_dir_all(dir));
+    }
+
+    /// Class 48 (a floor that trusts a record from a clock that can jump): the ledger's day is kept only within the
+    /// skew it absorbs, one day ahead. A ledger a clock set a year ahead wrote resets, or every log of the install
+    /// would be dropped as volume until real time reached it.
+    #[test]
+    fn class48_a_ledger_dated_past_tomorrow_resets() {
+        let day = 86_400_000u64;
+        let today = 100u64;
+        let full = usize::try_from(DAY_BYTES).unwrap();
+        for (ahead, kept) in [(1u64, true), (2, false), (365, false)] {
+            let dir = folder(&format!("ahead-{ahead}"));
+            let mut skewed = Spool::new(dir.clone(), "skewed".into(), SPOOL_BYTES);
+            assert!(skewed.take_day((today + ahead) * day, full));
+            let mut worker = Spool::new(dir.clone(), "w".into(), SPOOL_BYTES);
+            assert_eq!(
+                worker.take_day(today * day, 1),
+                !kept,
+                "{ahead} days ahead: the ledger is {}",
+                if kept { "kept" } else { "reset" }
+            );
+            let expected = if kept { (today + ahead, DAY_BYTES) } else { (today, 1) };
+            assert_eq!(worker.read_day(), Some(expected));
+            drop(fs::remove_dir_all(dir));
+        }
+    }
+
+    /// A holder stopped in its turn denies admission within the bound; one that gives the ledger back inside it is
+    /// waited out (issue 1078), and the admission is charged.
+    #[test]
+    fn field_send_b_daily_cap_waits_out_a_holders_turn_and_no_longer() {
         let dir = folder("contended-volume");
         let spool = Spool::new(dir.clone(), "contended".to_owned(), SPOOL_BYTES);
         let lock = lock_file(&dir.join(DAY_LOCK)).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
         let worker = std::thread::spawn(move || {
             let mut spool = spool;
             tx.send(spool.take_day(86_400_000, 1)).unwrap();
+            wait.recv().unwrap();
+            tx.send(spool.take_day(86_400_000, 1)).unwrap();
         });
-        let result = rx.recv_timeout(std::time::Duration::from_secs(1));
+        let stopped = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert_eq!(stopped, Ok(false), "a holder stopped past the bound denies");
+        go.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
         drop(lock);
+        let turn = rx.recv_timeout(std::time::Duration::from_secs(5));
         worker.join().unwrap();
-        assert_eq!(result, Ok(false));
+        assert_eq!(turn, Ok(true), "a holder's brief turn is waited out");
         drop(fs::remove_dir_all(dir));
     }
 
