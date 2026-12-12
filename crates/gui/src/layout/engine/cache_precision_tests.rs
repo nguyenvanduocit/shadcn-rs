@@ -27,7 +27,7 @@ use taffy::prelude::{TaffyMaxContent, auto, length};
 use taffy::{AvailableSpace, LayoutInput, LayoutOutput, LengthPercentage, Line, Rect, RequestedAxis, RunMode, Size};
 use taffy::{SizingMode, Style};
 
-use super::{Align, Measure, MeasureReads, Measured, Node, Place, Schedule, Stats, compute};
+use super::{Align, Measure, MeasureReads, Measured, Node, Place, RunStats, Schedule, compute};
 
 /// Text 7 px a character and 20 px a line, wrapped at spaces (its width
 /// reads no height), or set in columns as tall as the height it is given
@@ -135,7 +135,7 @@ fn settled(mut n: N) -> N {
 /// own algorithm each took (0: a hit).
 fn put(make: &dyn Fn() -> N, questions: &[LayoutInput]) -> Vec<(LayoutOutput, u64)> {
     let mut n = settled(make());
-    let mut stats = Stats::default();
+    let mut stats = RunStats::default();
     questions
         .iter()
         .map(|q| {
@@ -149,7 +149,7 @@ fn put(make: &dyn Fn() -> N, questions: &[LayoutInput]) -> Vec<(LayoutOutput, u6
 /// What a fresh node (nothing cached) answers `q`.
 fn fresh(make: &dyn Fn() -> N, q: LayoutInput) -> LayoutOutput {
     let mut n = settled(make());
-    compute(&mut n, q, None, &mut (), Schedule::default(), &mut Stats::default())
+    compute(&mut n, q, None, &mut (), Schedule::default(), &mut RunStats::default())
 }
 
 /// Every answer `put` gave equals a fresh node's to the same question, in
@@ -217,7 +217,7 @@ fn the_third_question_of_the_seed_250_shape_is_a_hit() {
         assert_eq!(got[2].0.size.height, 30.0, "{name}");
         if cfg!(debug_assertions) {
             let mut n = settled(make());
-            let mut stats = Stats::default();
+            let mut stats = RunStats::default();
             for q in questions {
                 compute(&mut n, q, None, &mut (), Schedule::default(), &mut stats);
             }
@@ -532,12 +532,12 @@ fn questions_match_fresh(seeds: u64) -> Option<String> {
         let questions: Vec<LayoutInput> = (0..8).map(|_| question(&mut r, mode)).collect();
         let mut m = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
         let mut n = settled(node(&mut m));
-        let mut stats = Stats::default();
+        let mut stats = RunStats::default();
         for (i, q) in questions.iter().enumerate() {
             let got = compute(&mut n, *q, None, &mut (), Schedule::default(), &mut stats);
             let mut f = settled(node(&mut Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1)));
             let previous = super::cache::set_precision(super::cache::Precision::Off);
-            let want = compute(&mut f, *q, None, &mut (), Schedule::default(), &mut Stats::default());
+            let want = compute(&mut f, *q, None, &mut (), Schedule::default(), &mut RunStats::default());
             super::cache::set_precision(previous);
             // Bits, so a NaN answer equals a NaN answer.
             let bits = |s: Size<f32>| (s.width.to_bits(), s.height.to_bits());

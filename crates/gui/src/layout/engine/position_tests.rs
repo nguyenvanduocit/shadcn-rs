@@ -88,7 +88,7 @@ fn layout(n: &mut BoxNode) {
 
 #[test]
 fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
-    use super::{Stats, attr, compute, compute_missed, relayout};
+    use super::{RunStats, attr, compute, compute_missed, relayout};
     use crate::profile::{Cause, Frame, Op, wire};
     let mut results = Vec::new();
     for path in ["compute", "compute_missed", "boundary"] {
@@ -97,7 +97,7 @@ fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
             run_mode: taffy::RunMode::PerformLayout,
             ..taffy::LayoutInput::HIDDEN
         };
-        let mut stats = Stats::default();
+        let mut stats = RunStats::default();
         let mut frame = Frame::default();
         attr::begin(Cause::theme());
         compute(&mut node, input, None, &mut (), Schedule::default(), &mut stats);
@@ -131,14 +131,23 @@ fn equal_relayout_answers_are_unchanged_on_each_miss_path() {
 
 #[test]
 fn seeded_layout_unchanged_matches_fresh_layout_diffs() {
-    use super::{Stats, attr, compute};
+    use super::{RunStats, attr, compute};
     use crate::profile::{Cause, Frame, Op, wire};
 
     let input = taffy::LayoutInput {
         run_mode: taffy::RunMode::PerformLayout,
         ..taffy::LayoutInput::HIDDEN
     };
-    let run = |node: &mut BoxNode| compute(node, input, None, &mut (), Schedule::default(), &mut Stats::default());
+    let run = |node: &mut BoxNode| {
+        compute(
+            node,
+            input,
+            None,
+            &mut (),
+            Schedule::default(),
+            &mut RunStats::default(),
+        )
+    };
     let fresh = |width| run(&mut fixed(width, Position::Static));
     let mut width = 40.0;
     let mut live = fixed(width, Position::Static);

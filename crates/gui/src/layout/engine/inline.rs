@@ -26,7 +26,7 @@ use taffy::{
 
 use super::grid::child_first_baseline;
 use super::{
-    InlineBox, Measure, Node, NodeStyle, Schedule, Stats, View, compute as compute_node, compute_missed, leaf,
+    InlineBox, Measure, Node, NodeStyle, RunStats, Schedule, View, compute as compute_node, compute_missed, leaf,
 };
 
 /// Lay `view`'s node, a leaf with children, out for `input`.
@@ -225,7 +225,7 @@ fn boxes<S: NodeStyle, L: Measure>(
     placement: Option<u64>,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> Vec<Laid> {
     let run = placement.unwrap_or_default();
     let width = known.width.map_or(available.width, AvailableSpace::Definite);
@@ -342,7 +342,7 @@ fn lay<S: NodeStyle, L: Measure>(
     run: u64,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> LayoutOutput {
     c.parent_use.record(false);
     stats.asked.count(&input);
@@ -350,7 +350,11 @@ fn lay<S: NodeStyle, L: Measure>(
         c.input = Some(input);
         c.placed_in = run;
     }
-    let projected = c.asked(input);
+    if super::intrinsic::horizontal(input) {
+        return super::intrinsic::width(c, input, cx, schedule, stats);
+    }
+    let resolved = super::intrinsic::resolve(c, input, cx, schedule, stats);
+    let projected = c.asked(resolved);
     if let Some(out) = c.cached(&projected) {
         #[cfg(any(test, feature = "testing"))]
         c.trace.observe(&c.children, input, projected, false, &out);

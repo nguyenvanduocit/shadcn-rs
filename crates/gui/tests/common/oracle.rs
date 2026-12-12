@@ -15,15 +15,16 @@
 //! - Overflowing stretched wrap-reverse lines go to flex-start. The four Chrome
 //!   row/column and LTR/RTL cases are in `chrome_layout/engine/scroll_inflow`.
 //!
-//! Everything else is `TaffyTree` as it is: a flex node outside those
-//! cases is `compute_flexbox_layout` with its own input, and every other
-//! node is dispatched as `TaffyTree` dispatches it. ADR-0027:472-474 keeps
-//! the seeded tests bit-identical to Taffy "except where a listed Chrome
-//! fixture says otherwise (the two bugs below are the first)", and
-//! ADR-0027:534 makes each fix "a listed exception to bit-identical to
-//! Taffy". [`Oracle::overrides`] counts the nodes where an exception applied, so a
-//! test can check that a tree with none lays out as `TaffyTree` bit for bit
-//! (`flex_rows.rs`, `the_oracle_is_taffy_where_no_exception_applies`).
+//! - At an intrinsic limit, use the two extreme Taffy answers for
+//!   shrink-to-fit. The Chrome 145 controls live in
+//!   `typed_layout/intrinsic_chrome.html`. See `nowrap`, `wrap`, `column`,
+//!   `columnWrap`, `gridAuto`, `percent`, `textLimit`, `keywordCross`,
+//!   `autoCross`, `basisFloor`, `clear` and `bfc`. In a wrapping column
+//!   Taffy forms lines at the widest item's contribution. In balanced
+//!   rows the existing Taffy line-count rule still applies.
+//!
+//! `the_oracle_is_taffy_where_no_exception_applies` compares unaffected
+//! trees with an unmodified TaffyTree, bit for bit.
 
 #![allow(dead_code, reason = "each test uses what it needs")]
 
@@ -41,24 +42,390 @@ type Style = taffy::Style<String>;
 #[path = "scrollable_overflow.rs"]
 pub mod scrollable_overflow;
 
-/// Whether a style reads its parent's width: a percentage in its width,
-/// minimum or maximum width, horizontal insets, margins, padding, borders
-/// or flex basis.
-fn reads_width(s: &Style) -> bool {
-    let reads = |c: CompactLength| c.uses_percentage();
-    reads(s.size.width.into_raw())
-        || reads(s.min_size.width.into_raw())
-        || reads(s.max_size.width.into_raw())
-        || reads(s.inset.left.into_raw())
-        || reads(s.inset.right.into_raw())
-        || reads(s.flex_basis.into_raw())
-        || [s.margin.left, s.margin.right, s.margin.top, s.margin.bottom]
-            .iter()
-            .any(|m| reads(m.into_raw()))
-        || [s.padding.left, s.padding.right, s.padding.top, s.padding.bottom]
-            .iter()
-            .chain([s.border.left, s.border.right, s.border.top, s.border.bottom].iter())
-            .any(|p| reads(p.into_raw()))
+// A text box wraps at the width left after its own inline limits.
+// Taffy's max-content proposal shapes first and applies max-width later.
+pub fn leaf<C>(
+    measure: MeasureFn<C>,
+    mut input: LayoutInput,
+    id: NodeId,
+    mut ctx: Option<&mut C>,
+    style: &Style,
+) -> LayoutOutput {
+    if input.known_dimensions.width.is_none()
+        && !matches!(input.available_space.width, AvailableSpace::Definite(_))
+        && input.axis != RequestedAxis::Horizontal
+        && !(input.run_mode == RunMode::PerformLayout
+            && input.available_space.width == AvailableSpace::MaxContent
+            && input.sizing_mode == SizingMode::InherentSize
+            && !style.size.width.is_sizing_keyword())
+    {
+        let mut probe = input;
+        probe.run_mode = RunMode::ComputeSize;
+        probe.axis = RequestedAxis::Horizontal;
+        let width = measure(probe, id, ctx.as_deref_mut(), style).size.width;
+        input.known_dimensions.width = Some(width);
+        input.available_space.width = AvailableSpace::Definite(width);
+    }
+    measure(input, id, ctx, style)
+}
+
+/// The block and grid cold controls use the same Taffy tree as
+/// placement. Shrink-to-fit is decided at the two extremes.
+pub fn nonflex<T: LayoutGridContainer>(
+    tree: &mut T,
+    id: NodeId,
+    input: LayoutInput,
+    style: fn(&T, NodeId) -> &Style,
+) -> Result<LayoutInput, LayoutOutput> {
+    use taffy::{Clear, Float, MaybeMath, ResolveOrZero};
+    let s = style(tree, id);
+    let probe = input.axis == RequestedAxis::Horizontal && input.run_mode == RunMode::ComputeSize;
+    if s.display == Display::Flex
+        || s.display == Display::None
+        || input.known_dimensions.width.is_some()
+        || tree.child_count(id) == 0
+        || !probe && matches!(input.available_space.width, AvailableSpace::Definite(_))
+    {
+        return Ok(input);
+    }
+    let grid = s.display == Display::Grid;
+    let parent = input.parent_size.width;
+    let floor = (s.padding.resolve_or_zero(parent, |_, _| 0.) + s.border.resolve_or_zero(parent, |_, _| 0.))
+        .horizontal_axis_sum();
+    let extra = if s.box_sizing == taffy::BoxSizing::ContentBox {
+        floor
+    } else {
+        0.
+    };
+    let gutter = if s.overflow.y == taffy::Overflow::Scroll {
+        s.scrollbar_width
+    } else {
+        0.
+    };
+    let outer = |w: f32| w + extra;
+    let inherent = input.sizing_mode == SizingMode::InherentSize;
+    let min = s
+        .min_size
+        .width
+        .maybe_resolve(parent, |_, _| 0.)
+        .filter(|_| inherent)
+        .map(outer);
+    let max = s
+        .max_size
+        .width
+        .maybe_resolve(parent, |_, _| 0.)
+        .filter(|_| inherent)
+        .map(outer);
+    let fixed = s
+        .size
+        .width
+        .maybe_resolve(parent, |_, _| 0.)
+        .filter(|_| inherent)
+        .map(outer);
+    let mut limit = |space| {
+        if let Some(w) = fixed {
+            return w.maybe_clamp(min, max).max(floor);
+        }
+        let mut p = LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            axis: RequestedAxis::Horizontal,
+            sizing_mode: SizingMode::ContentSize,
+            known_dimensions: Size::NONE,
+            parent_size: Size::NONE,
+            available_space: Size {
+                width: space,
+                height: AvailableSpace::MaxContent,
+            },
+            known_dimensions_are_definite: Size {
+                width: true,
+                height: true,
+            },
+            ..LayoutInput::HIDDEN
+        };
+        if grid {
+            return compute_grid_layout(tree, id, p)
+                .size
+                .width
+                .maybe_clamp(min, max)
+                .max(floor);
+        }
+        let mut widest = 0.0_f32;
+        let mut left = 0.0_f32;
+        let mut right = 0.0_f32;
+        for k in tree.child_ids(id).collect::<Vec<_>>() {
+            let c = style(tree, k);
+            if c.display == Display::None || c.position.is_out_of_flow() {
+                continue;
+            }
+            let margin = c.margin.resolve_or_zero(Some(0.), |_, _| 0.);
+            let float = c.float;
+            if matches!(c.clear, Clear::Both | Clear::Left) {
+                left = 0.;
+            }
+            if matches!(c.clear, Clear::Both | Clear::Right) {
+                right = 0.;
+            }
+            let independent = c.display != Display::Block
+                || c.overflow.x.is_scroll_container()
+                || c.overflow.y.is_scroll_container()
+                || c.contain.establishes_independent_formatting_context()
+                || c.align_content.keyword != taffy::AlignContentKeyword::Normal;
+            p.sizing_mode = SizingMode::InherentSize;
+            p.available_space.width = match c.size.width.tag() {
+                CompactLength::MIN_CONTENT_TAG => AvailableSpace::MinContent,
+                CompactLength::MAX_CONTENT_TAG => AvailableSpace::MaxContent,
+                CompactLength::FIT_CONTENT_PX_TAG => AvailableSpace::Definite(c.size.width.value()),
+                _ => space,
+            };
+            let w = tree.compute_child_layout(k, p).size.width;
+            let outer = w + margin.horizontal_axis_sum();
+            if space == AvailableSpace::MinContent {
+                widest = widest.max(outer);
+                continue;
+            }
+            match float {
+                Float::Left => left += outer.max(0.),
+                Float::Right => right += outer.max(0.),
+                Float::None => {
+                    let m = |x: f32, f: f32| x + if independent { (f - x.max(0.)).max(0.) } else { 0. };
+                    widest = widest.max(w + (m(margin.left, left) + m(margin.right, right)));
+                    left = 0.;
+                    right = 0.;
+                }
+            }
+            widest = widest.max(left + right);
+        }
+        (widest + floor + gutter).maybe_clamp(min, max).max(floor)
+    };
+    let lo = limit(AvailableSpace::MinContent);
+    let width = match input.available_space.width {
+        AvailableSpace::MinContent => lo,
+        AvailableSpace::MaxContent => limit(AvailableSpace::MaxContent).max(lo),
+        AvailableSpace::Definite(w) => w.min(limit(AvailableSpace::MaxContent)).max(lo),
+    };
+    if probe {
+        return Err(LayoutOutput::from_outer_size(Size { width, height: 0. }));
+    }
+    let mut exact = input;
+    exact.known_dimensions.width = Some(width);
+    exact.known_dimensions_are_definite.width = true;
+    exact.available_space.width = AvailableSpace::Definite(width);
+    Ok(exact)
+}
+
+/// Independent exhaustive line partitions for the small balance fixtures.
+fn balanced(widths: &[f32], gap: f32, lines: usize) -> (f64, f32) {
+    let span = |xs: &[f32]| xs.iter().sum::<f32>() + xs.len().saturating_sub(1) as f32 * gap;
+    if lines <= 1 || widths.len() <= 1 {
+        let size = span(widths);
+        return (f64::from(size).powi(2), size);
+    }
+    let mut best = (f64::INFINITY, 0.);
+    for at in 1..=widths.len() - lines.min(widths.len()) + 1 {
+        let w = span(&widths[..at]);
+        let (score, widest) = balanced(&widths[at..], gap, lines - 1);
+        let cost = score + f64::from(w).powi(2);
+        if cost <= best.0 {
+            best = (cost, widest.max(w));
+        }
+    }
+    best
+}
+
+/// CSS intrinsic inline sizes where Chrome differs from Taffy 0.15.1.
+/// Ask Taffy to size each item independently at the requested extreme.
+/// This oracle has no access to the retained tree, its pairs, or its keys.
+fn flex_limit<T: LayoutFlexboxContainer>(
+    tree: &mut T,
+    id: NodeId,
+    input: LayoutInput,
+    style: fn(&T, NodeId) -> &Style,
+    style_mut: fn(&mut T, NodeId) -> &mut Style,
+) -> f32 {
+    use taffy::{MaybeMath, ResolveOrZero};
+    let parent = input.parent_size.width;
+    let definite = |d: Dimension| d.maybe_resolve(parent, |_, _| 0.);
+    let s = style(tree, id);
+    let row = matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+    let wrap = s.flex_wrap != FlexWrap::NoWrap;
+    let lines = if matches!(s.flex_wrap, FlexWrap::Balance | FlexWrap::BalanceReverse) {
+        usize::from(s.flex_line_count)
+    } else {
+        1
+    };
+    let gap = s.gap.width.resolve_or_zero(Some(0.), |_, _| 0.);
+    let pad = |s: &Style, against: Option<f32>| {
+        (s.padding.resolve_or_zero(against, |_, _| 0.) + s.border.resolve_or_zero(against, |_, _| 0.))
+            .horizontal_axis_sum()
+    };
+    let floor = pad(s, parent);
+    let inset = floor
+        + if s.overflow.y == taffy::Overflow::Scroll {
+            s.scrollbar_width
+        } else {
+            0.
+        };
+    let adjust = if s.box_sizing == taffy::BoxSizing::ContentBox {
+        floor
+    } else {
+        0.
+    };
+    let outer = |w: f32| (w + adjust).max(floor);
+    let inherent = input.sizing_mode == SizingMode::InherentSize;
+    let min = inherent
+        .then(|| s.min_size.width.maybe_resolve(parent, |_, _| 0.))
+        .flatten()
+        .map(outer);
+    let max = inherent
+        .then(|| s.max_size.width.maybe_resolve(parent, |_, _| 0.))
+        .flatten()
+        .map(outer);
+    if let Some(w) = definite(s.size.width).filter(|_| inherent) {
+        return outer(w).maybe_clamp(min, max);
+    }
+    let hpad = (s.padding.resolve_or_zero(parent, |_, _| 0.) + s.border.resolve_or_zero(parent, |_, _| 0.))
+        .vertical_axis_sum();
+    let hextra = if s.box_sizing == taffy::BoxSizing::ContentBox {
+        hpad
+    } else {
+        0.
+    };
+    let height = input
+        .known_dimensions
+        .height
+        .or_else(|| {
+            s.size
+                .height
+                .maybe_resolve(input.parent_size.height, |_, _| 0.)
+                .filter(|_| inherent)
+                .map(|h| h + hextra)
+        })
+        .maybe_clamp(
+            s.min_size
+                .height
+                .maybe_resolve(input.parent_size.height, |_, _| 0.)
+                .filter(|_| inherent)
+                .map(|h| h + hextra),
+            s.max_size
+                .height
+                .maybe_resolve(input.parent_size.height, |_, _| 0.)
+                .filter(|_| inherent)
+                .map(|h| h + hextra),
+        );
+    let mut extreme = |space| {
+        let mut widths = Vec::new();
+        let kids: Vec<_> = tree.child_ids(id).collect();
+        for child in kids {
+            let item = style(tree, child);
+            if item.display == Display::None || item.position.is_out_of_flow() {
+                continue;
+            }
+            let margin = item.margin.resolve_or_zero(Some(0.), |_, _| 0.).horizontal_axis_sum();
+            let preferred = item.size.width;
+            let limit = match preferred.tag() {
+                CompactLength::MIN_CONTENT_TAG => AvailableSpace::MinContent,
+                CompactLength::MAX_CONTENT_TAG => AvailableSpace::MaxContent,
+                CompactLength::FIT_CONTENT_PX_TAG => AvailableSpace::Definite(preferred.value()),
+                _ => space,
+            };
+            let query = LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                axis: RequestedAxis::Horizontal,
+                sizing_mode: SizingMode::InherentSize,
+                known_dimensions: Size::NONE,
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
+                parent_size: Size::NONE,
+                available_space: Size {
+                    width: limit,
+                    height: AvailableSpace::MaxContent,
+                },
+                ..LayoutInput::HIDDEN
+            };
+            let mut width = tree.compute_child_layout(child, query).size.width;
+            let item = style(tree, child);
+            // Chrome 145, review_flex. An inflexible base is a border
+            // box constrained by the hypothetical main-size limits.
+            if row && !(wrap && space == AvailableSpace::MinContent) {
+                let padding = pad(item, None);
+                let extra = if item.box_sizing == taffy::BoxSizing::ContentBox {
+                    padding
+                } else {
+                    0.
+                };
+                let length = |d: Dimension| d.maybe_resolve(None, |_, _| 0.).map(|v| (v + extra).max(padding));
+                if let Some(base) =
+                    length(item.flex_basis).or_else(|| length(preferred).filter(|_| item.flex_basis.is_auto()))
+                {
+                    let lo = item.min_size.width.maybe_resolve(None, |_, _| 0.).map(|v| v + extra);
+                    let hi = item.max_size.width.maybe_resolve(None, |_, _| 0.).map(|v| v + extra);
+                    let auto = lo.is_none() && !item.overflow.x.is_scroll_container();
+                    let grow = item.flex_grow;
+                    let shrink = item.flex_shrink;
+                    let floor = if auto {
+                        let mut smallest = query;
+                        smallest.available_space.width = AvailableSpace::MinContent;
+                        smallest.sizing_mode = SizingMode::ContentSize;
+                        let cap = length(preferred);
+                        tree.compute_child_layout(child, smallest)
+                            .size
+                            .width
+                            .maybe_min(cap)
+                            .maybe_min(hi)
+                    } else {
+                        lo.unwrap_or(0.)
+                    };
+                    let hypothetical = base.maybe_min(hi).max(floor).max(padding);
+                    if grow == 0. && width > base || shrink == 0. && width < base {
+                        width = hypothetical;
+                    }
+                }
+            }
+            widths.push(width + margin);
+        }
+        let widest = widths.iter().copied().fold(0., f32::max);
+        if !row && wrap && space == AvailableSpace::MaxContent {
+            // The wrapping column is the single exception needing lines.
+            let mut p = input;
+            p.parent_size = Size::NONE;
+            p.known_dimensions.height = height;
+            p.available_space.height = height.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite);
+            p.known_dimensions_are_definite = Size {
+                width: true,
+                height: true,
+            };
+            p.sizing_mode = SizingMode::ContentSize;
+            p.available_space.width = AvailableSpace::Definite(widest + inset);
+            p.run_mode = RunMode::ComputeSize;
+            p.axis = RequestedAxis::Horizontal;
+            // Cross-axis limits constrain the outer result, not the
+            // sum of line widths that forms its content contribution.
+            let bounds = (style(tree, id).min_size.width, style(tree, id).max_size.width);
+            style_mut(tree, id).min_size.width = auto();
+            style_mut(tree, id).max_size.width = auto();
+            let measured = compute_flexbox_layout(tree, id, p).size.width;
+            (style_mut(tree, id).min_size.width, style_mut(tree, id).max_size.width) = bounds;
+            return measured.maybe_clamp(min, max).max(floor);
+        }
+        let content = if row && (!wrap || space == AvailableSpace::MaxContent) {
+            if lines > 1 {
+                balanced(&widths, gap, lines).1
+            } else {
+                widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * gap
+            }
+        } else {
+            widest
+        };
+        (content.max(0.) + inset).maybe_clamp(min, max).max(floor)
+    };
+    let lo = extreme(AvailableSpace::MinContent);
+    match input.available_space.width {
+        AvailableSpace::MinContent => lo,
+        AvailableSpace::MaxContent => extreme(AvailableSpace::MaxContent).max(lo),
+        AvailableSpace::Definite(w) => w.min(extreme(AvailableSpace::MaxContent)).max(lo),
+    }
 }
 
 /// Lay flex node `id` out as Taffy does, with a single-line row whose width
@@ -74,7 +441,7 @@ pub fn flexbox<T: LayoutFlexboxContainer>(
     flexbox_counted(tree, id, inputs, style, style_mut, layout).0
 }
 
-/// [`flexbox`], and whether one of the two exceptions applied.
+/// [`flexbox`], with an indicator for the control-tree comparison.
 fn flexbox_counted<T: LayoutFlexboxContainer>(
     tree: &mut T,
     id: NodeId,
@@ -83,6 +450,32 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
     style_mut: fn(&mut T, NodeId) -> &mut Style,
     layout: fn(&T, NodeId) -> &Layout,
 ) -> (LayoutOutput, bool) {
+    // Chrome resolves the intrinsic width before placing children.
+    let mut inputs = inputs;
+    let mut adjusted = false;
+    let s = style(tree, id);
+    let row = matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+    let probe = inputs.run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal;
+    let fit = row
+        && s.flex_wrap == FlexWrap::NoWrap
+        && !(inputs.sizing_mode == SizingMode::InherentSize
+            && s.size
+                .width
+                .maybe_resolve(inputs.parent_size.width, |_, _| 0.)
+                .is_some());
+    if inputs.known_dimensions.width.is_none()
+        && tree.child_count(id) > 0
+        && (probe || fit || !matches!(inputs.available_space.width, AvailableSpace::Definite(_)))
+    {
+        let width = flex_limit(tree, id, inputs, style, style_mut);
+        if probe {
+            return (LayoutOutput::from_outer_size(Size { width, height: 0. }), true);
+        }
+        inputs.known_dimensions.width = Some(width);
+        inputs.known_dimensions_are_definite.width = true;
+        inputs.available_space.width = AvailableSpace::Definite(width);
+        adjusted = true;
+    }
     let s = style(tree, id);
     // Chrome's wrap-reverse goldens: overflowing stretch aligns to flex-start.
     // Taffy 0.15.1 makes stretch implicitly safe. Compare the same line's
@@ -121,65 +514,7 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
             }
         }
     }
-    let s = style(tree, id);
-    let row =
-        matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse) && s.flex_wrap == FlexWrap::NoWrap;
-    let parent = inputs.parent_size.width;
-    let min = s.min_size.width.maybe_resolve(parent, |_, _| 0.0);
-    let max = s.max_size.width.maybe_resolve(parent, |_, _| 0.0);
-    let min_is_max = matches!((min, max), (Some(min), Some(max)) if max <= min);
-    let resolve = |d: Dimension| d.maybe_resolve(parent, |_, _| 0.0);
-    let styled = s.aspect_ratio.is_some()
-        || min_is_max
-        || (inputs.sizing_mode == SizingMode::InherentSize && resolve(s.size.width).is_some());
-    if !row || styled || inputs.known_dimensions.width.is_some() {
-        return (compute_flexbox_layout(tree, id, inputs), false);
-    }
-    if tree.child_count(id) == 0 {
-        return (compute_flexbox_layout(tree, id, inputs), false);
-    }
-    let reads = tree.child_ids(id).any(|c| {
-        let child = style(tree, c);
-        child.display != Display::None && !child.position.is_out_of_flow() && reads_width(child)
-    });
-    let width_in = |tree: &mut T, width: AvailableSpace| {
-        let probe = LayoutInput {
-            run_mode: RunMode::ComputeSize,
-            axis: RequestedAxis::Horizontal,
-            available_space: Size {
-                width,
-                height: inputs.available_space.height,
-            },
-            ..inputs
-        };
-        compute_flexbox_layout(tree, id, probe).size.width
-    };
-    let mut width = width_in(tree, inputs.available_space.width);
-    let mut settled = reads;
-    if let AvailableSpace::Definite(space) = inputs.available_space.width
-        && width > space
-    {
-        width = space.max(width_in(tree, AvailableSpace::MinContent));
-        settled = true;
-    }
-    if !settled {
-        return (compute_flexbox_layout(tree, id, inputs), false);
-    }
-    if inputs.run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
-        return (LayoutOutput::from_outer_size(Size { width, height: 0.0 }), true);
-    }
-    let at_width = LayoutInput {
-        known_dimensions: Size {
-            width: Some(width),
-            height: inputs.known_dimensions.height,
-        },
-        known_dimensions_are_definite: Size {
-            width: true,
-            height: inputs.known_dimensions_are_definite.height,
-        },
-        ..inputs
-    };
-    (compute_flexbox_layout(tree, id, at_width), true)
+    (compute_flexbox_layout(tree, id, inputs), adjusted)
 }
 
 /// How a leaf is measured, as `TaffyTree::compute_layout_with_measure` takes it.
@@ -189,7 +524,7 @@ pub type MeasureFn<C> = fn(LayoutInput, NodeId, Option<&mut C>, &Style) -> Layou
 #[derive(Clone)]
 pub struct Oracle<C> {
     nodes: Vec<OracleNode<C>>,
-    /// Flex nodes laid out under one of the two exceptions since the last
+    /// Dispatches with a Chrome exception since the last
     /// [`Oracle::overrides`].
     overrides: usize,
     /// Until a layout gives one, a leaf measures nothing.
@@ -202,6 +537,7 @@ struct OracleNode<C> {
     context: Option<C>,
     children: Vec<NodeId>,
     cache: Cache,
+    column: bool,
     layout: Layout,
     flow: taffy::Point<f32>,
     hoisted: Vec<NodeId>,
@@ -217,8 +553,7 @@ impl<C> Oracle<C> {
         }
     }
 
-    /// How many flex nodes were laid out at a width other than the one
-    /// Taffy's input gave (one of the two exceptions), since the last call.
+    /// How many Chrome exceptions were applied since the last call.
     pub fn overrides(&mut self) -> usize {
         std::mem::take(&mut self.overrides)
     }
@@ -232,6 +567,7 @@ impl<C> Oracle<C> {
             context: None,
             children,
             cache: Cache::new(),
+            column: false,
             layout: Layout::new(),
             flow: taffy::Point::ZERO,
             hoisted: Vec::new(),
@@ -245,6 +581,16 @@ impl<C> Oracle<C> {
     }
 
     pub fn new_with_children(&mut self, style: Style, children: &[NodeId]) -> Result<NodeId, ()> {
+        if style.display == Display::Flex
+            && matches!(
+                style.flex_direction,
+                FlexDirection::Column | FlexDirection::ColumnReverse
+            )
+        {
+            for &child in children {
+                self.node_mut(child).column = true;
+            }
+        }
         Ok(self.push(style, children.to_vec()))
     }
 
@@ -321,7 +667,33 @@ impl<C> Oracle<C> {
             self.node_mut(id).layout = Layout::with_order(0);
             return compute_hidden_layout(self, id);
         }
+        let mut inputs = inputs;
+        if self.node(id).column
+            && inputs.axis == RequestedAxis::Vertical
+            && inputs.sizing_mode == SizingMode::ContentSize
+        {
+            let margin = self.node(id).style.margin;
+            if (margin.left.is_auto() || margin.right.is_auto()) && self.node(id).style.size.width.is_auto() {
+                inputs.known_dimensions.width = None;
+            }
+            let keyword = self.node(id).style.size.width;
+            if keyword == Dimension::min_content() || keyword == Dimension::max_content() {
+                inputs.known_dimensions.width = None;
+                inputs.available_space.width = if keyword == Dimension::min_content() {
+                    AvailableSpace::MinContent
+                } else {
+                    AvailableSpace::MaxContent
+                };
+            }
+        }
         compute_cached_layout(self, id, inputs, |tree, id, inputs| {
+            let inputs = match nonflex(tree, id, inputs, |t, n| &t.node(n).style) {
+                Ok(input) => input,
+                Err(output) => {
+                    tree.overrides += 1;
+                    return output;
+                }
+            };
             let node = tree.node(id);
             let mut output = match (node.style.display, node.children.is_empty()) {
                 (Display::None, _) => compute_hidden_layout(tree, id),
@@ -343,7 +715,7 @@ impl<C> Oracle<C> {
                 (_, true) => {
                     let measure = tree.measure;
                     let node = tree.node_mut(id);
-                    measure(inputs, id, node.context.as_mut(), &node.style)
+                    leaf(measure, inputs, id, node.context.as_mut(), &node.style)
                 }
             };
             if inputs.run_mode == RunMode::PerformLayout {

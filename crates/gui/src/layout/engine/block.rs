@@ -196,12 +196,8 @@ impl BlockContext<'_> {
     }
 
     fn has_adjoining_float(&self, clear: Clear) -> bool {
-        match clear {
-            Clear::Left => self.adjoining_floats[0],
-            Clear::Right => self.adjoining_floats[1],
-            Clear::Both => self.adjoining_floats[0] || self.adjoining_floats[1],
-            Clear::None => false,
-        }
+        let [left, right] = clears(clear);
+        left && self.adjoining_floats[0] || right && self.adjoining_floats[1]
     }
 
     fn merge_adjoining_floats(&mut self, flags: [bool; 2]) {
@@ -293,9 +289,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             || contain.establishes_independent_formatting_context();
         (establishes_new_bfc, contain)
     };
-    let (styled, ratio) = geometry(view, &inputs, |view, probe| {
-        in_context(view, probe, true, None, Ask::LAYOUT).0.size.width
-    });
+    let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
 
     // Short-circuit layout if the container's size is fully determined by
     // the container's size and the run mode is ComputeSize. (A ratio leaves
@@ -342,6 +336,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                 },
                 ratio,
                 &mut |view, inputs, last| {
+                    if !last && inputs.axis == RequestedAxis::Horizontal {
+                        return (super::intrinsic::own(view, inputs), None);
+                    }
                     in_context(
                         view,
                         inputs,
@@ -755,6 +752,79 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     (output, content.then_some(intrinsic_outer_height))
 }
 
+fn clears(clear: Clear) -> [bool; 2] {
+    [
+        matches!(clear, Clear::Left | Clear::Both),
+        matches!(clear, Clear::Right | Clear::Both),
+    ]
+}
+
+fn shares_bfc(item: &impl BlockItemStyle) -> bool {
+    let overflow = item.overflow();
+    item.is_block()
+        && !item.is_table()
+        && !item.position().is_out_of_flow()
+        && item.float() == Float::None
+        && !overflow.x.is_scroll_container()
+        && !overflow.y.is_scroll_container()
+        && !item.contain().establishes_independent_formatting_context()
+        && item.align_content().keyword == AlignContentKeyword::Normal
+}
+
+fn margins<S: NodeStyle>(margin: Rect<LengthPercentageAuto>, width: Option<f32>) -> Rect<Option<f32>> {
+    // A cyclic percentage contributes zero, including inside calc().
+    margin.map(|m| m.resolve_to_option(width.unwrap_or(0.), S::calc))
+}
+
+/// Blink block_layout_algorithm.cc:411-545. Float widths accumulate
+/// until clearance or the next in-flow block ends the line.
+pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
+    cx: &mut super::intrinsic::IntrinsicCx<'_, S, L>,
+) -> super::intrinsic::Widths {
+    let mut result = super::intrinsic::Widths::default();
+    let mut floats = [0.0_f32; 2];
+    for i in 0..cx.children().len() {
+        let Some(c) = cx.children().get(i) else { continue };
+        let style = c.style.view();
+        if style.box_generation_mode() == BoxGenerationMode::None || style.position().is_out_of_flow() {
+            continue;
+        }
+        let margin = margins::<S>(style.margin(), None).map(Option::unwrap_or_default);
+        let float = style.float().float_direction();
+        let shared = shares_bfc(&style);
+        for (clear, width) in clears(style.clear()).into_iter().zip(&mut floats) {
+            if clear {
+                *width = 0.;
+            }
+        }
+        drop(style);
+        let w = cx.contribution(i, None);
+        let sum = margin.horizontal_axis_sum();
+        result.min = result.min.max(w.min + sum);
+        let max = if let Some(side) = float {
+            let [left, right] = &mut floats;
+            let side = match side {
+                FloatDirection::Left => left,
+                FloatDirection::Right => right,
+            };
+            *side += (w.max + sum).max(0.);
+            floats[0] + floats[1]
+        } else {
+            let inset = |f: f32, m: f32| if m > 0. { f.max(m) } else { f + m };
+            let extra = if shared {
+                sum
+            } else {
+                inset(floats[0], margin.left) + inset(floats[1], margin.right)
+            };
+            floats = [0.; 2];
+            w.max + extra
+        };
+        result.max = result.max.max(max);
+    }
+    result.max = result.max.max(result.min);
+    result
+}
+
 /// Taffy's `generate_item_list`.
 fn generate_item_list<S: NodeStyle, L: Measure>(
     view: &View<'_, S, L>,
@@ -781,19 +851,10 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
             let position = child_style.position();
             let overflow = child_style.overflow();
             let float = child_style.float();
-            let is_not_floated = float == Float::None;
-            let is_block = child_style.is_block();
             let is_table = child_style.is_table();
             let is_compressible_replaced = child_style.is_compressible_replaced();
-            let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
             let contain = child_style.contain();
-            let is_in_same_bfc = is_block
-                && !is_table
-                && !position.is_out_of_flow()
-                && is_not_floated
-                && !is_scroll_container
-                && !contain.establishes_independent_formatting_context()
-                && BlockItemStyle::align_content(&child_style).keyword == AlignContentKeyword::Normal;
+            let is_in_same_bfc = shares_bfc(&child_style);
             let size_style = child_style.size();
             let size = size_style
                 .maybe_resolve(node_inner_size, calc)
@@ -899,9 +960,8 @@ fn determine_content_based_container_width<S: NodeStyle, L: Measure>(
     let mut float_contribution = FloatIntrinsicWidthCalculator::new(available_width);
     for item in items.iter().filter(|item| !item.position.is_out_of_flow()) {
         let known_dimensions = item.size.maybe_clamp(item.min_size, item.max_size);
-        let item_x_margin_sum = item
-            .margin
-            .resolve_or_zero(available_space.width.into_option(), calc)
+        let item_x_margin_sum = margins::<S>(item.margin, available_space.width.into_option())
+            .map(Option::unwrap_or_default)
             .horizontal_axis_sum();
         let width = known_dimensions.width.unwrap_or_else(|| {
             let item_available_width = match keyword(item.size_style.width, None, None, calc) {
@@ -1050,9 +1110,7 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
             };
             continue;
         }
-        let item_margin = item
-            .margin
-            .map(|margin| margin.resolve_to_option(container_inner_width, calc));
+        let item_margin = margins::<S>(item.margin, Some(container_inner_width));
         let item_non_auto_margin = item_margin.map(|m| m.unwrap_or(0.0));
         let item_non_auto_x_margin_sum = item_non_auto_margin.horizontal_axis_sum();
 

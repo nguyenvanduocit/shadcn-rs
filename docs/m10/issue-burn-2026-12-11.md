@@ -141,7 +141,19 @@ Progress (updated as tasks land):
   - eligibility is tied to Mounted;
   - a thumb press releases Row without marking.
 
-  Claude PASS with 3 NITs. r2 is the only writer.
+  Claude PASS with 3 NITs.
+- HANDLE-WORKLIST merged 8d460a05 (922). r2 passed both reviews.
+  - Eligibility follows the subscription index.
+  - A feedback mark makes the frame busy.
+  - Every stick change marks its handle.
+  - The four at-rest keys are EXACT in score.py.
+- IMA-INTRINSIC r2: all 9 Codex r1 findings and both Claude r1 findings fixed. Claude PASS, Codex FAIL on one D437
+  point: the row.rs single-line path still constructs items itself. The architect ruled D438: shared basis, minimum
+  and hypothetical-size functions, and row.rs is not an exception. r3 (last under the cap) is in progress.
+  Class 35 oracle risk filed to IMA-GATES.
+- #1089 resolved, by the on_layout removal plus HANDLE-WORKLIST (0 owner runs at rest).
+- GUI-HYGIENE merged 54b7767f (1130, 1029, 1035). Release gui builds with no warnings. The devtools token is
+  listed in the order audit. field_log is equal with field on and off, plain and cold. Codex PASS.
 - Order now: HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
   L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).

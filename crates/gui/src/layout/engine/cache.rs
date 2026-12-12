@@ -409,7 +409,11 @@ pub fn set_boundary_size_only(on: bool) -> bool {
 #[inline]
 pub(super) fn boundary_size_only() -> bool {
     #[cfg(any(test, feature = "testing"))]
-    return BOUNDARY_SIZE_ONLY.get();
+    // A first boundary edit must not allocate slots for disabled
+    // diagnostic variants (issue 1125). Only the setters create them.
+    return BOUNDARY_SIZE_ONLY
+        .try_initialized(std::cell::Cell::get)
+        .unwrap_or(false);
     #[cfg(not(any(test, feature = "testing")))]
     false
 }
@@ -428,7 +432,7 @@ pub fn set_boundary_whole_answer(on: bool) -> bool {
 #[inline]
 pub(super) fn boundary_whole_answer() -> bool {
     #[cfg(any(test, feature = "testing"))]
-    return BOUNDARY_WHOLE.get();
+    return BOUNDARY_WHOLE.try_initialized(std::cell::Cell::get).unwrap_or(false);
     #[cfg(not(any(test, feature = "testing")))]
     false
 }
@@ -458,6 +462,8 @@ fn drop_margin_answers() -> bool {
 /// A node's cached results.
 #[derive(Clone, Debug, Default)]
 pub struct NodeCache {
+    // Content widths survive switches of the size/placement cache's mode.
+    pub(super) intrinsic: super::intrinsic::Store,
     mode: u8,
     // An invalidated final answer stays available for outcome comparison only.
     layout: Option<(Key, Answer)>,
@@ -1150,6 +1156,7 @@ impl NodeCache {
     pub(super) fn covered_by(&self, input: &LayoutInput) -> bool {
         let key = Key::of(input);
         !self.lost
+            && self.intrinsic.is_empty()
             && self
                 .sizes
                 .iter()
@@ -1172,7 +1179,7 @@ impl NodeCache {
 
     /// Whether both the layout and size caches are empty.
     pub fn is_empty(&self) -> bool {
-        !self.layout_valid && self.sizes.is_empty()
+        !self.layout_valid && self.sizes.is_empty() && self.intrinsic.is_empty()
     }
 
     /// Which clear the answers it gives date from.
@@ -1206,6 +1213,7 @@ impl NodeCache {
 
     /// Discard saved layouts and measurements and advance the cache generation.
     pub fn clear(&mut self) {
+        self.intrinsic.clear();
         self.measures = [None, None];
         self.generation = self.generation.wrapping_add(1);
         self.layout_valid = false;
@@ -1217,6 +1225,10 @@ impl NodeCache {
         self.hand = 0;
         self.lost = false;
         self.placed = false;
+    }
+
+    pub(super) fn lost_answer(&self) -> bool {
+        self.lost
     }
 
     /// Note an answer given without being kept.
@@ -1236,7 +1248,9 @@ impl NodeCache {
             [(a, _), (b, _)] => a.axis == b.axis,
             _ => true,
         };
-        if self.lost || self.is_empty() || ambiguous {
+        // Replaying only measures and placements would omit a contribution
+        // the parent saw. Let it supply the new questions in that case.
+        if self.lost || self.is_empty() || ambiguous || !self.intrinsic.is_empty() {
             self.clear();
             return None;
         }
@@ -1477,7 +1491,9 @@ impl NodeCache {
             // (the same content, the same width): the answers a parent's
             // pair measure kept stand.
             let measures = self.measures;
+            let intrinsic = std::mem::take(&mut self.intrinsic);
             self.clear();
+            self.intrinsic = intrinsic;
             self.measures = measures;
             self.lost = had;
             self.mode = mode;

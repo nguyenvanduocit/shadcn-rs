@@ -1,5 +1,5 @@
 //! Pass-local test instrumentation. Each worker observes its own subtree.
-use super::{Measure, Node, NodeStyle, Passes, Schedule, Stats, View};
+use super::{Measure, Node, NodeStyle, Passes, RunStats, Schedule, Stats, View};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -87,11 +87,7 @@ impl Question {
     pub fn kind(&self) -> QuestionKind {
         if self.raw.run_mode != taffy::RunMode::ComputeSize {
             QuestionKind::Layout
-        } else if self.raw.axis == taffy::RequestedAxis::Horizontal
-            || (self.raw.axis == taffy::RequestedAxis::Both
-                && self.raw.known_dimensions.width.is_none()
-                && self.raw.available_space.width == taffy::AvailableSpace::MinContent)
-        {
+        } else if self.raw.axis == taffy::RequestedAxis::Horizontal {
             QuestionKind::Intrinsic
         } else {
             QuestionKind::Measure
@@ -100,10 +96,9 @@ impl Question {
 }
 
 pub(super) fn intrinsic(p: LayoutInput) -> bool {
-    p.run_mode == taffy::RunMode::ComputeSize
-        && p.known_dimensions.width.is_none()
-        && (p.axis == taffy::RequestedAxis::Horizontal
-            || !matches!(p.available_space.width, taffy::AvailableSpace::Definite(_)))
+    // A measure at a keyword now resolves that keyword first. The
+    // measure itself is not work inside the pair traversal.
+    super::intrinsic::horizontal(p)
 }
 
 /// Diagnostic engine mutations, local to the node being probed.
@@ -120,6 +115,16 @@ pub enum TraceVariant {
     DropBaseline,
     /// Refuse reuse across available heights.
     KeyHeight,
+    /// Include available height in a width-only key.
+    IntrinsicHeight,
+    /// Use full placement to answer a width question.
+    IntrinsicLayout,
+    /// Simulate contribution code ignoring the shared keyword rule.
+    StaleKeyword,
+    /// Drop the maximum in the shared hypothetical main size.
+    UnclampedFlexItem,
+    /// Simulate a row that still freezes an inflexible item at its raw basis.
+    StaleRowBasis,
     /// Bypass the answer store during independent cold execution.
     Uncached,
 }
@@ -144,7 +149,7 @@ pub(super) struct Trace {
 impl Trace {
     pub(super) fn begin(&mut self) -> Scope {
         let epoch = self.root_epoch.get_or_insert_with(Default::default);
-        let id = crate::engine::unique_id(&TRACE_IDS);
+        let id = super::next_run();
         epoch.store(id, Ordering::Relaxed);
         let pass = Pass {
             epoch: epoch.clone(),
@@ -333,7 +338,11 @@ impl<S: NodeStyle, L> Node<S, L> {
 
 /// Send an actual question to this node with the normal projection and cache.
 pub fn trace_ask<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, input: LayoutInput, cx: &mut L::Cx) -> LayoutOutput {
-    super::compute(node, input, None, cx, Schedule::default(), &mut Stats::default())
+    let mut stats = RunStats {
+        pass: current().map_or_else(super::next_run, |p| p.id),
+        ..RunStats::default()
+    };
+    super::compute(node, input, None, cx, Schedule::default(), &mut stats)
 }
 
 fn uncached<S: NodeStyle, L>(node: &mut Node<S, L>) {
@@ -351,11 +360,15 @@ pub fn cold_answer<S: NodeStyle, L: Measure>(
 ) -> LayoutOutput {
     node.recount();
     uncached(node);
+    if super::intrinsic::horizontal(input) {
+        return super::intrinsic::width(node, input, cx, Schedule::default(), &mut RunStats::default());
+    }
+    let input = super::intrinsic::resolve(node, input, cx, Schedule::default(), &mut RunStats::default());
     let mut view = View {
         node,
         cx,
         schedule: Schedule::default(),
-        stats: &mut Stats::default(),
+        stats: &mut RunStats::default(),
         placing_root: false,
         grid_measure: None,
         oof_area: taffy::Size::NONE,

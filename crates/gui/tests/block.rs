@@ -419,10 +419,47 @@ impl Oracle {
             self.node_mut(id).layout = Layout::with_order(0);
             return compute_hidden_layout(self, id);
         }
+        let mut inputs = inputs;
+        if usize::from(id) + 1 == self.nodes.len() && inputs.run_mode == RunMode::PerformLayout {
+            let kw = self.node(id).style.size.width;
+            if kw == Dimension::fit_content()
+                && let Some(w) = inputs.parent_size.width
+            {
+                let mut probe = inputs;
+                probe.known_dimensions.width = None;
+                probe.run_mode = RunMode::ComputeSize;
+                probe.axis = taffy::RequestedAxis::Horizontal;
+                probe.available_space.width = AvailableSpace::Definite(w);
+                inputs.known_dimensions.width = Some(self.layout_child(id, probe, None).size.width);
+            }
+            if kw == Dimension::min_content() || kw == Dimension::max_content() {
+                inputs.known_dimensions.width = None;
+                inputs.available_space.width = if kw == Dimension::min_content() {
+                    AvailableSpace::MinContent
+                } else {
+                    AvailableSpace::MaxContent
+                };
+            }
+        }
+        // Taffy's size-only shortcut skips a fixed-height child's
+        // floats. A shared formatting context still needs them.
+        if block.is_some()
+            && inputs.run_mode == RunMode::ComputeSize
+            && inputs.axis == taffy::RequestedAxis::Both
+            && inputs.known_dimensions.height.is_some()
+            && !self.node(id).children.is_empty()
+            && self.node(id).style.display == Display::Block
+        {
+            inputs.run_mode = RunMode::PerformLayout;
+        }
         if block.is_some() || inputs.run_mode == RunMode::PerformLayout {
             self.node_mut(id).cache.clear();
         }
         compute_cached_layout(self, id, inputs, |tree, id, inputs| {
+            let inputs = match oracle::nonflex(tree, id, inputs, |t, n| &t.node(n).style) {
+                Ok(input) => input,
+                Err(output) => return output,
+            };
             let node = tree.node(id);
             let mut output = match (node.style.display, node.children.is_empty()) {
                 (Display::None, _) => compute_hidden_layout(tree, id),
@@ -439,7 +476,7 @@ impl Oracle {
                 (Display::Grid, false) => compute_grid_layout(tree, id, inputs),
                 (_, true) => {
                     let node = tree.node_mut(id);
-                    measure(inputs, id, node.text.as_mut(), &node.style)
+                    oracle::leaf(measure, inputs, id, node.text.as_mut(), &node.style)
                 }
             };
             if inputs.run_mode == RunMode::PerformLayout {
@@ -673,6 +710,11 @@ fn min_content_leaf_overflow_covers_its_clamped_width() {
     assert_eq!(leaf.size.width, 60.);
     assert_eq!(leaf.scrollable_overflow_rect.right, 60.);
     assert_eq!(leaf.scrollable_overflow_rect.bottom, 60.);
+}
+
+#[test]
+fn intrinsic_text_edit_below_a_float_reaches_the_placed_box() {
+    assert_eq!(run(4, Schedule::default(), 0..9), None);
 }
 
 #[test]

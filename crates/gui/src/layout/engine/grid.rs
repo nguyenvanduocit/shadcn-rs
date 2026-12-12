@@ -1795,6 +1795,29 @@ pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inpu
         let border = style.border().resolve_or_zero(inputs.parent_size.width, S::calc);
         let padding = style.padding().resolve_or_zero(inputs.parent_size.width, S::calc);
         drop(style);
+        if view.node.children.is_empty() {
+            // Even with no items the padding box belongs to the grid.
+            view.node.overflow_union.record_inflow(taffy::Rect {
+                left: 0.,
+                top: 0.,
+                right: (out.size.width
+                    - border.horizontal_axis_sum()
+                    - if overflow.y == Overflow::Scroll {
+                        view.node.style.view().scrollbar_width()
+                    } else {
+                        0.
+                    })
+                .max(0.),
+                bottom: (out.size.height
+                    - border.vertical_axis_sum()
+                    - if overflow.x == Overflow::Scroll {
+                        view.node.style.view().scrollbar_width()
+                    } else {
+                        0.
+                    })
+                .max(0.),
+            });
+        }
         if scroll && let taffy::DetailedLayoutInfo::Grid(info) = &view.node.info {
             let axis = |tracks: &taffy::DetailedGridTracksInfo<S::Ident>| {
                 let empty = tracks.empty_axis_line.unwrap_or_default();
@@ -1854,6 +1877,11 @@ pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inpu
     out
 }
 
+/// The adapter type controls what the pinned track sizer can ask.
+pub(super) fn size_tracks(tree: &mut impl taffy::LayoutGridContainer, input: LayoutInput) -> LayoutOutput {
+    taffy::compute_grid_layout(tree, NodeId::new(super::SELF), input)
+}
+
 /// Taffy exposes the selected first-row baseline only after alignment.
 /// Run that arithmetic in a dry view: child proposals are measures, and
 /// neither cell placements nor detailed tracks reach the retained tree.
@@ -1861,13 +1889,12 @@ fn grid_answer<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     mut inputs: LayoutInput,
 ) -> (LayoutOutput, Option<f32>) {
-    let me = NodeId::new(super::SELF);
     if inputs.run_mode != RunMode::ComputeSize || inputs.axis != RequestedAxis::Both {
-        return (taffy::compute_grid_layout(view, me, inputs), None);
+        return (size_tracks(view, inputs), None);
     }
     view.grid_measure = Some(0.0);
     inputs.run_mode = RunMode::PerformLayout;
-    let output = taffy::compute_grid_layout(view, me, inputs);
+    let output = size_tracks(view, inputs);
     (super::cache::SizeAnswer::of(&output).output(), view.grid_measure.take())
 }
 
@@ -1875,7 +1902,7 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
     if of(&view.node.style.view()).is_none() {
         return grid_answer(view, inputs).0;
     }
-    let (styled, ratio) = geometry(view, &inputs, |view, probe| grid_answer(view, probe).0.size.width);
+    let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
     let Some(ratio) = ratio else {
         return grid_answer(view, inputs).0;
     };
@@ -1892,7 +1919,7 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
                 inputs.axis = RequestedAxis::Both;
                 inputs.known_dimensions.height = basis;
             } else if !last {
-                inputs.sizing_mode = SizingMode::ContentSize;
+                return (super::intrinsic::own(view, inputs), None);
             }
             let (out, rows) = grid_answer(view, inputs);
             (out, rows.map(|h| h + ratio.floor))

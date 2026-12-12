@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Intrinsic width controls for intrinsic_chrome.rs</title>
+<style>
+  * { box-sizing: border-box; padding: 0; margin: 0; font-size: 0 }
+  body { width: 800px }
+  i { display: inline-block; height: 10px }
+  ::-webkit-scrollbar { width: 0; height: 0 }
+</style>
+<body>
+<script>
+const words = '<i style="width:20px"></i> <i style="width:40px"></i>'
+const box = (style, contents = '') => '<div style="' + style + '">' + contents + '</div>'
+const fixed = w => box('width:' + w + 'px;height:10px')
+const results = {}
+function widths(name, container, items) {
+  results[name] = ['min-content', 'max-content'].map(kw => {
+    document.body.innerHTML = box(container + ';width:' + kw, items)
+    return document.body.firstChild.offsetWidth
+  })
+}
+for (const d of ['block','flex','grid']) {
+  widths(d, 'display:' + d, box('', words))
+  widths(d + 'Absolute', 'position:absolute;display:' + d, box('', words))
+  for (const kw of ['min-content','max-content']) {
+    widths(d + kw, 'display:' + d, box('width:' + kw, words))
+  }
+}
+for (const kw of ['min-content','max-content']) {
+  widths('column' + kw, 'display:flex;flex-direction:column', box('width:' + kw, words))
+}
+for (const d of ['block','flex']) {
+  widths('ratio' + d,'display:' + d + ';align-items:start',box('aspect-ratio:2;height:30px;max-height:30px',fixed(120)))
+}
+const row = (key, child, content = '') => widths(key, 'display:flex', box(child, content))
+row('max','width:20px;flex:0 0 100px;max-width:30px;min-width:0')
+row('min','width:80px;flex:0 0 10px;min-width:50px;max-width:100px')
+row('padded','box-sizing:content-box;padding:0 8px;border:2px solid;flex:0 0 30px')
+row('basis','box-sizing:content-box;padding:0 10px;flex:0 0 50px')
+row('keywordBase','width:max-content;flex:0 0 10px',words)
+row('preferredBase','width:80px;flex:0 0 10px',words)
+widths('auto','display:flex;height:100px',box('aspect-ratio:1;margin-top:auto'))
+const float = w => box('width:' + w + 'px;height:10px;float:left')
+widths('clear','display:flow-root',float(50) + box('width:20px;clear:both') + float(80))
+widths('bfc','display:flow-root',float(50) + box('width:70px;display:flow-root'))
+widths('tracks','display:grid;grid-template-columns:40px 50px;gap:4px','')
+widths('calc','display:block',box('width:20px;margin-left:calc(10% + 15px)'))
+widths('nowrap','display:flex;gap:5px',box('',words) + box('',words))
+widths('wrap','display:flex;flex-wrap:wrap;gap:5px',box('',words) + box('',words))
+widths('column','display:flex;flex-direction:column',box('',words) + box('',words))
+widths('columnWrap','display:flex;flex-flow:column wrap;height:15px;gap:4px',fixed(20) + fixed(30))
+widths('gridAuto','display:grid;grid-template-columns:auto auto;gap:5px',box('',words) + box('',words))
+widths('percent','display:flex;gap:10%',box('width:30%',words) + fixed(30))
+widths('percentRoot','display:block',box('width:60%',words) + fixed(30))
+widths('basisFloor','display:flex',box('flex:0 0 10px;max-width:35px',words))
+widths('basisWrap','display:flex;flex-wrap:wrap',box('flex:0 0 10px;max-width:35px',words))
+widths('inlineLimit','display:flex;flex-flow:column wrap;height:15px;gap:4px;max-width:48px',fixed(20)+fixed(30))
+widths('gap','display:flex;gap:3px',fixed(20)+box('display:none;width:10px')+fixed(50))
+function rect(name, html) {
+  document.body.innerHTML = html
+  results[name] = Array.from(document.querySelectorAll('div'), el => [el.offsetWidth,el.offsetHeight])
+}
+rect('textLimit',box('width:max-content;max-width:40px',words))
+rect('keywordCross',box('display:flex;flex-direction:column;width:30px',box('width:max-content',words)))
+rect('autoCross',box('display:flex;flex-direction:column;width:80px',box('margin-left:auto',words)))
+rect('floatHeight',box('display:flow-root;width:100px',box('height:5px',float(50)) + box('clear:both;height:5px')))
+rect('paddingFloor',box('display:flow-root;width:0;padding:0 5px'))
+rect('percentLayout',box('display:flex;width:max-content',box('width:50%;min-width:0',words)))
+rect('fitRoot',box('width:50px',box('width:fit-content',words)))
+// D438 checks the actual item as well as its container.
+results.inflexibleRows = []
+for (let max = 21; max < 100; max++) {
+  for (const width of ['min-content', 'max-content']) {
+    const item = box('width:20px;flex:0 0 100px;min-width:0;max-width:' + max + 'px')
+    document.body.innerHTML = box('display:flex;width:' + width, item)
+    const row = document.body.firstChild
+    const actual = [row.offsetWidth, row.firstChild.offsetWidth]
+    if (actual.some(w => w !== max)) results.inflexibleRows.push({max, width, actual})
+  }
+}
+results.balance = CSS.supports('flex-wrap','balance')
+document.body.innerText = JSON.stringify(results)
+</script>

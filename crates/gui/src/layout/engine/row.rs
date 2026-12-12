@@ -34,6 +34,7 @@ use taffy::{
     ResolveOrZero, RunMode, Size, SizingMode,
 };
 
+use super::flex_item;
 use super::grid::{alignment_fallback, child_first_baseline, rect_add, size_sub};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
@@ -66,8 +67,6 @@ struct Item {
     /// Its flex basis as styled, resolved (`None`: `auto` or `content`, or a
     /// percentage of an indefinite width).
     styled_basis: Option<f32>,
-    basis_is_auto: bool,
-    basis_is_content: bool,
     flex_basis: f32,
     inner_flex_basis: f32,
     violation: f32,
@@ -409,26 +408,10 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         ..inputs
     };
     let mut items = take_scratch();
-    if styled_known.width.is_none() {
-        let reads = items_read_width(view);
-        let mut fallback = false;
-        let width = settled_width(inputs, reads, |probe| {
-            let out = preliminary(view, probe, &mut items);
-            items.clear();
-            fallback |= out.is_none();
-            out.unwrap_or(LayoutOutput::HIDDEN)
-        });
-        if fallback {
-            give_scratch(items);
-            return None;
-        }
-        if let Some(width) = width {
-            if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
-                give_scratch(items);
-                return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
-            }
-            inputs = at_width(inputs, width);
-        }
+    if styled_known.width.is_none()
+        && let Some(width) = settled_width(view, inputs)
+    {
+        inputs = at_width(inputs, width);
     }
     let out = preliminary(view, inputs, &mut items);
     give_scratch(items);
@@ -450,52 +433,10 @@ pub(super) fn items_read_width<S: NodeStyle, L: Measure>(view: &View<'_, S, L>) 
     })
 }
 
-/// The width a single-line row whose width is not known takes, as Chrome
-/// sizes it, when that is not the width Taffy's algorithm gives it, or
-/// `None` (ADR-0027, "Bugs L2 fixes"). `lay` runs the row's algorithm for
-/// an input.
-///
-/// - It fits its content (CSS Sizing 3 §5.1, fit-content): wider than a
-///   definite space only up to its min-content. Taffy takes the sum of its
-///   items' flex bases there, so a hugging row in a column aligned to its
-///   start overflowed the column (`fill_in_hug_row`).
-/// - An item that reads the row's width (a percentage) is measured at the
-///   width the row ends with: Taffy measures its height before that width
-///   is settled (`percent_indefinite`).
-///
-/// The row is then laid out at that width as a known one. Both are probes
-/// of the row's own width (`RequestedAxis::Horizontal`), which its
-/// algorithm answers before laying out any item.
-pub(super) fn settled_width(
-    inputs: LayoutInput,
-    reads_width: bool,
-    mut lay: impl FnMut(LayoutInput) -> LayoutOutput,
-) -> Option<f32> {
-    let definite = match inputs.available_space.width {
-        AvailableSpace::Definite(space) => Some(space),
-        _ => None,
-    };
-    if definite.is_none() && !reads_width {
-        return None;
-    }
-    let mut width_in = |width: AvailableSpace| {
-        lay(LayoutInput {
-            run_mode: RunMode::ComputeSize,
-            axis: RequestedAxis::Horizontal,
-            available_space: Size {
-                width,
-                height: inputs.available_space.height,
-            },
-            ..inputs
-        })
-        .size
-        .width
-    };
-    let width = width_in(inputs.available_space.width);
-    match definite {
-        Some(space) if width > space => Some(space.max(width_in(AvailableSpace::MinContent))),
-        _ => reads_width.then_some(width),
-    }
+/// Resolve shrink-to-fit and percentage bases before the row runs.
+pub(super) fn settled_width<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> Option<f32> {
+    (matches!(inputs.available_space.width, AvailableSpace::Definite(_)) || items_read_width(view))
+        .then(|| super::intrinsic::own_width(view, inputs))
 }
 
 /// `inputs` with the node's width known: `width`, definite.
@@ -612,11 +553,6 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
             height: c.node_inner_size.height,
         }
     };
-    let percent_main = if c.known_main_size_is_definite {
-        c.node_inner_size.width
-    } else {
-        None
-    };
     for (index, child) in view.node.children.iter().enumerate() {
         let style = child.style.view();
         if style.position().is_out_of_flow() {
@@ -647,11 +583,8 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
         }
         let padding = style.padding().resolve_or_zero(c.node_inner_size.width, calc);
         let border = style.border().resolve_or_zero(c.node_inner_size.width, calc);
-        let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
-            rect_add(padding, border).sum_axes()
-        } else {
-            Size::ZERO
-        };
+        let box_sizing_adjustment = flex_item::adjustment(style.box_sizing(), padding, border);
+        let size = size_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment);
         let relative_inset = if style.position() == Position::Relative {
             let i = style.inset();
             let left = i.left.maybe_resolve(c.node_inner_size.width, calc);
@@ -673,7 +606,7 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
         let margin_style = style.margin();
         items.push(Item {
             child: index,
-            size: size_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment),
+            size,
             cross_auto: size_style.height.is_auto(),
             min_size: min_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment),
             max_size: max_style.maybe_resolve(percent, calc).maybe_add(box_sizing_adjustment),
@@ -694,11 +627,12 @@ fn generate<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, item
             margin_is_auto: margin_style.map(LengthPercentageAuto::is_auto),
             padding,
             border,
-            styled_basis: basis_style
-                .maybe_resolve(percent_main, calc)
-                .maybe_add(box_sizing_adjustment.width),
-            basis_is_auto: basis_style.is_auto(),
-            basis_is_content: basis_style.is_content(),
+            styled_basis: flex_item::adjusted_basis(
+                basis_style.maybe_resolve(percent.width, calc),
+                box_sizing_adjustment.width,
+                basis_style.is_auto(),
+                size.width,
+            ),
             flex_basis: 0.0,
             inner_flex_basis: 0.0,
             violation: 0.0,
@@ -761,12 +695,7 @@ fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [
         }
         ckd
     };
-    let basis = (item.basis_is_content
-        || item
-            .styled_basis
-            .or(item.size.width.filter(|_| item.basis_is_auto))
-            .is_none())
-    .then(|| {
+    let basis = item.styled_basis.is_none().then(|| {
         let space = Size {
             width: if available.width == AvailableSpace::MinContent {
                 AvailableSpace::MinContent
@@ -777,13 +706,15 @@ fn base_probes(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> [
         };
         probe(known, child_parent_size, space, RequestedAxis::Horizontal)
     });
-    let min = item.min_size.width.or(automatic(item)).is_none().then(|| {
-        let space = Size {
-            width: AvailableSpace::MinContent,
-            height: cross_available,
-        };
-        probe(known, child_parent_size, space, RequestedAxis::Horizontal)
-    });
+    let min = flex_item::minimum(item.min_size.width, item.overflow.x)
+        .is_none()
+        .then(|| {
+            let space = Size {
+                width: AvailableSpace::MinContent,
+                height: cross_available,
+            };
+            probe(known, child_parent_size, space, RequestedAxis::Horizontal)
+        });
     [basis, min]
 }
 
@@ -804,15 +735,6 @@ fn final_input(c: &Constants, item: &Item) -> LayoutInput {
     }
 }
 
-/// The automatic minimum width of `item` where it is a scroll container.
-fn automatic(item: &Item) -> Option<f32> {
-    if item.overflow.x.is_scroll_container() {
-        Some(0.0)
-    } else {
-        None
-    }
-}
-
 /// Taffy's `determine_flex_base_size` for one item, asking it `asks`
 /// ([`base_probes`]).
 fn flex_base_size<S: NodeStyle, L: Measure>(
@@ -820,49 +742,45 @@ fn flex_base_size<S: NodeStyle, L: Measure>(
     item: &mut Item,
     [basis, min]: [Option<LayoutInput>; 2],
 ) {
-    item.flex_basis = match (
-        basis,
-        item.styled_basis.or(item.size.width.filter(|_| item.basis_is_auto)),
-    ) {
-        (Some(basis), _) => {
-            // The automatic minimum below asks the same child for its
-            // min-content: a leaf is measured once for both.
-            if basis.available_space.width == AvailableSpace::MaxContent
-                && let Some(min) = &min
-            {
-                view.prime_pair(item.child, &basis, min);
-            }
-            view.child_layout(id(item.child), basis, None).size.width
-        }
-        (None, definite) => {
-            item.flex_basis_is_definite = true;
-            definite.unwrap_or(0.0)
-        }
-    };
-    let padding_border_sum = item.padding.horizontal_axis_sum() + item.border.horizontal_axis_sum();
-    item.flex_basis = item.flex_basis.max(padding_border_sum);
-    item.inner_flex_basis = item.flex_basis - padding_border_sum;
-    let padding_border_axes_sums = rect_add(item.padding, item.border).sum_axes().map(Some);
-    item.resolved_minimum_main_size = match (min, item.min_size.width.or(automatic(item))) {
-        (_, Some(min)) => min,
-        (Some(min), None) => {
-            let min_content = view.child_layout(id(item.child), min, None).size.width;
-            min_content
-                .maybe_min(item.size.width)
-                .maybe_min(item.max_size.width)
-                .maybe_max(padding_border_axes_sums.width)
-        }
-        (None, None) => 0.0,
-    };
-    let hypothetical_inner_min = item
-        .resolved_minimum_main_size
-        .maybe_max(item.min_size.width)
-        .maybe_max(padding_border_axes_sums.width);
-    let hypothetical_inner = item
-        .flex_basis
-        .maybe_clamp(Some(hypothetical_inner_min), item.max_size.width);
-    item.hypothetical_inner_size.width = hypothetical_inner;
-    item.hypothetical_outer_size.width = hypothetical_inner + item.margin.horizontal_axis_sum();
+    let mut ask = |p| view.child_layout(id(item.child), p, None).size.width;
+    item.flex_basis_is_definite = item.styled_basis.is_some();
+    (item.flex_basis, item.inner_flex_basis) = flex_item::flex_basis(
+        item.styled_basis.or_else(|| basis.map(&mut ask)).unwrap_or(0.0),
+        item.padding.horizontal_axis_sum(),
+        item.border.horizontal_axis_sum(),
+    );
+    let floor = rect_add(item.padding, item.border).horizontal_axis_sum();
+    item.resolved_minimum_main_size = flex_item::resolved_minimum(
+        flex_item::minimum(item.min_size.width, item.overflow.x),
+        min.map_or(0.0, ask),
+        item.size.width,
+        item.max_size.width,
+        floor,
+    );
+    #[cfg(any(test, feature = "testing"))]
+    let variant = view
+        .node
+        .children
+        .get(item.child)
+        .map_or(super::TraceVariant::Normal, |n| n.trace.variant);
+    #[cfg(any(test, feature = "testing"))]
+    if variant == super::TraceVariant::StaleRowBasis {
+        // Broken local rule: an inflexible item freezes at its basis
+        // without first applying its limits. Only the fast path diverges.
+        item.hypothetical_inner_size.width = item.flex_basis;
+        item.hypothetical_outer_size.width = item.flex_basis;
+        return;
+    }
+    (item.hypothetical_inner_size.width, item.hypothetical_outer_size.width) = flex_item::hypothetical(
+        item.flex_basis,
+        item.resolved_minimum_main_size,
+        item.min_size.width,
+        item.max_size.width,
+        floor,
+        item.margin.horizontal_axis_sum(),
+        #[cfg(any(test, feature = "testing"))]
+        variant,
+    );
 }
 
 /// An item's content contribution under a min- or max-content constraint
@@ -874,60 +792,50 @@ fn content_contribution<S: NodeStyle, L: Measure>(
     available: Size<AvailableSpace>,
     item: &Item,
 ) -> f32 {
-    let style_min = item.min_size.width;
-    let margin_sum = item.margin.horizontal_axis_sum();
-    let style_preferred = item.size.width;
-    let style_max = item.max_size.width;
-    let clamping_basis = Some(item.flex_basis).maybe_max(style_preferred);
-    let flex_basis_min = clamping_basis.filter(|_| item.flex_shrink == 0.0);
-    let flex_basis_max = clamping_basis.filter(|_| item.flex_grow == 0.0);
-    let min_main_size = style_min
-        .maybe_max(flex_basis_min)
-        .or(flex_basis_min)
-        .unwrap_or(item.resolved_minimum_main_size)
-        .max(item.resolved_minimum_main_size);
-    let max_main_size = style_max
-        .maybe_min(flex_basis_max)
-        .or(flex_basis_max)
-        .unwrap_or(f32::INFINITY);
-    match (min_main_size, style_preferred, max_main_size) {
-        (min, Some(pref), max) if max <= min || max <= pref => pref.min(max).max(min) + margin_sum,
-        (min, _, max) if max <= min => min + margin_sum,
-        _ if item.is_scroll_container() => item.flex_basis + margin_sum,
-        (_, Some(pref), _) => {
-            let pb = item.padding.horizontal_axis_sum() + item.border.horizontal_axis_sum();
-            (pref.max(pb) + margin_sum).maybe_clamp(style_min, style_max)
-        }
-        _ => {
-            let cross_parent = c.node_inner_size.height;
-            let cross = available
-                .height
-                .map_definite_value(|val| (cross_parent.unwrap_or(val) - item.margin.vertical_axis_sum()).max(0.0))
-                .maybe_clamp(item.min_size.height, item.max_size.height);
-            let space = Size {
-                width: available.width,
-                height: cross,
-            };
-            let mut known = Size {
-                width: None,
-                height: item.size.height,
-            };
-            known.height = known.height.maybe_clamp(item.min_size.height, item.max_size.height);
-            if item.align_self == AlignSelf::STRETCH && known.height.is_none() {
-                known.height = cross.into_option();
-            }
-            let measured = measure(
-                view,
-                item.child,
-                known,
-                c.node_inner_size,
-                space,
-                RequestedAxis::Horizontal,
-            )
-            .width;
-            (measured + margin_sum).maybe_clamp(style_min, style_max)
-        }
+    let contribution = flex_item::Contribution {
+        row: true,
+        basis: item.flex_basis,
+        preferred: item.size.width,
+        min: item.min_size.width,
+        max: item.max_size.width,
+        margin: item.margin.horizontal_axis_sum(),
+    };
+    if let Some(size) = contribution.definite(
+        item.resolved_minimum_main_size,
+        item.flex_shrink,
+        item.flex_grow,
+        item.is_scroll_container(),
+        item.padding.horizontal_axis_sum() + item.border.horizontal_axis_sum(),
+    ) {
+        return size;
     }
+    let cross_parent = c.node_inner_size.height;
+    let cross = available
+        .height
+        .map_definite_value(|val| (cross_parent.unwrap_or(val) - item.margin.vertical_axis_sum()).max(0.0))
+        .maybe_clamp(item.min_size.height, item.max_size.height);
+    let space = Size {
+        width: available.width,
+        height: cross,
+    };
+    let mut known = Size {
+        width: None,
+        height: item.size.height,
+    };
+    known.height = known.height.maybe_clamp(item.min_size.height, item.max_size.height);
+    if item.align_self == AlignSelf::STRETCH && known.height.is_none() {
+        known.height = cross.into_option();
+    }
+    let measured = measure(
+        view,
+        item.child,
+        known,
+        c.node_inner_size,
+        space,
+        RequestedAxis::Horizontal,
+    )
+    .width;
+    contribution.clamp(measured)
 }
 
 /// Taffy's `determine_container_main_size` when the width is not known.
@@ -949,8 +857,12 @@ fn container_main_size<S: NodeStyle, L: Measure>(
                         .iter()
                         .map(|item| {
                             let padding_border_sum = rect_add(item.padding, item.border).horizontal_axis_sum();
-                            (item.flex_basis.maybe_max(item.min_size.width) + item.margin.horizontal_axis_sum())
-                                .max(padding_border_sum)
+                            flex_item::line_length(
+                                item.flex_basis,
+                                item.min_size.width,
+                                item.margin.horizontal_axis_sum(),
+                                padding_border_sum,
+                            )
                         })
                         .sum::<f32>();
                     total + line_gap
@@ -1091,11 +1003,11 @@ fn resolve_flexible_lengths(items: &mut [Item], c: &Constants) {
             }
         }
         let total_violation = items.iter_mut().filter(|i| !i.frozen).fold(0.0, |acc, item| -> f32 {
-            let clamped = item
-                .target_size
-                .width
-                .maybe_clamp(Some(item.resolved_minimum_main_size), item.max_size.width)
-                .max(0.0);
+            let clamped = flex_item::clamp_target(
+                item.target_size.width,
+                item.resolved_minimum_main_size,
+                item.max_size.width,
+            );
             item.violation = clamped - item.target_size.width;
             item.target_size.width = clamped;
             item.outer_target_size.width = item.target_size.width + item.margin.horizontal_axis_sum();

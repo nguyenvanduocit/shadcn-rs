@@ -88,6 +88,8 @@ struct Item {
     baseline: bool,
     flex_basis: f32,
     basis_is_definite: bool,
+    /// The two actual main-axis measurements agreed at this width.
+    equal_probes: bool,
     resolved_min: f32,
     /// Its content contribution under a min- or max-content constraint.
     contribution: Option<f32>,
@@ -554,6 +556,7 @@ fn item_style<S: NodeStyle>(
         baseline,
         flex_basis: definite_basis.unwrap_or(0.0),
         basis_is_definite: definite_basis.is_some(),
+        equal_probes: false,
         resolved_min: 0.0,
         contribution: None,
         probed: false,
@@ -711,11 +714,14 @@ fn base_size<S: NodeStyle, L: Measure>(
         item.probed = true;
     }
     let pb_main = item.padding.vertical_axis_sum() + item.border.vertical_axis_sum();
+    let before_floor = item.flex_basis;
     item.flex_basis = item.flex_basis.max(pb_main);
     item.resolved_min = match (min, item.min.height.or(automatic(item))) {
         (_, Some(min)) => min,
         (Some(min), None) => {
             let min_content = ask(view, i, min);
+            item.equal_probes = basis.is_some_and(|p| p.available_space.height == AvailableSpace::MaxContent)
+                && min_content.to_bits() == before_floor.to_bits();
             item.probed = true;
             let pb = rect_add(item.padding, item.border).sum_axes();
             min_content
@@ -867,19 +873,20 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
         c.container_size.height = outer_main;
     } else {
         let inset = c.content_box_inset.vertical_axis_sum();
+        let definite = |items: &[Item]| {
+            let total = items
+                .iter()
+                .map(|item| {
+                    let pb = rect_add(item.padding, item.border).vertical_axis_sum();
+                    (item.flex_basis.maybe_max(item.min.height) + item.margin.vertical_axis_sum()).max(pb)
+                })
+                .sum::<f32>();
+            total + sum_axis_gaps(c.gap.height, count) + inset
+        };
         let outer: f32 = match c.node_outer_size.height {
             Some(h) => h,
             None => match available.height {
-                AvailableSpace::Definite(_) => {
-                    let total = items
-                        .iter()
-                        .map(|item| {
-                            let pb = rect_add(item.padding, item.border).vertical_axis_sum();
-                            (item.flex_basis.maybe_max(item.min.height) + item.margin.vertical_axis_sum()).max(pb)
-                        })
-                        .sum::<f32>();
-                    total + sum_axis_gaps(c.gap.height, count) + inset
-                }
+                AvailableSpace::Definite(_) => definite(items),
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => {
                     for (i, item) in items.iter_mut().enumerate() {
                         let value = match item.contribution {
@@ -924,6 +931,19 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                 }
             },
         };
+        // At a known width, basis and contribution use the same child
+        // proposal except for the block limit. If both endpoints agreed
+        // for every item, MinContent gives the same sum as MaxContent.
+        // Check the definite-space formula separately before declaring
+        // the vertical answer independent of available height.
+        if run_mode == RunMode::ComputeSize
+            && inputs.axis == RequestedAxis::Vertical
+            && available.height == AvailableSpace::MaxContent
+            && items.iter().all(|i| i.equal_probes)
+            && outer.to_bits() == definite(items).to_bits()
+        {
+            view.node.free_answer = true;
+        }
         let outer = outer
             .maybe_clamp(c.min_size.height, c.max_size.height)
             .max(inset - c.scrollbar_gutter.y);

@@ -38,8 +38,10 @@ pub mod cache;
 mod cache_precision_tests;
 pub mod calc;
 mod flex;
+mod flex_item;
 mod grid;
 mod inline;
+mod intrinsic;
 mod leaf;
 mod overflow;
 #[cfg(test)]
@@ -587,6 +589,25 @@ pub struct Stats {
     pub ran: Asks,
 }
 
+/// Private traversal state. Every worker carries the root's pass ID
+/// while accumulating its own counters.
+#[derive(Default)]
+struct RunStats {
+    counts: Stats,
+    pass: u64,
+}
+impl std::ops::Deref for RunStats {
+    type Target = Stats;
+    fn deref(&self) -> &Self::Target {
+        &self.counts
+    }
+}
+impl std::ops::DerefMut for RunStats {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.counts
+    }
+}
+
 /// A count to each kind of question a parent puts to a child.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -795,10 +816,11 @@ struct ChildSummary {
     flow_width_reads_height: bool,
     row_reads_height: bool,
     baseline_reads_height: bool,
+    intrinsic_block: bool,
 }
 
 impl ChildSummary {
-    fn counts(self) -> [u64; 7] {
+    fn counts(self) -> [u64; 8] {
         [
             self.count.into(),
             self.floats.into(),
@@ -807,6 +829,7 @@ impl ChildSummary {
             self.flow_width_reads_height.into(),
             self.row_reads_height.into(),
             self.baseline_reads_height.into(),
+            self.intrinsic_block.into(),
         ]
     }
 }
@@ -877,7 +900,7 @@ pub struct Node<S: NodeStyle, L> {
     queued: bool,
     discovery_scans: u64,
     accounted: ChildSummary,
-    child_totals: [u64; 7],
+    child_totals: [u64; 8],
     /// Nodes in its subtree, itself included.
     count: u32,
     /// Its layout changed since [`Node::take_moved`].
@@ -1393,6 +1416,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     /// Whether the cache can answer the projected input.
     fn has_answer(&self, input: LayoutInput) -> bool {
+        if intrinsic::horizontal(input) && !self.height_reading_leaf() {
+            return intrinsic::has_pair(self, input);
+        }
         let input = self.asked(input);
         self.cache.has(&input, self.reads(input.sizing_mode))
     }
@@ -1495,7 +1521,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if self.children.is_empty() {
             let m = self.leaf.as_ref().map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
             let ratio = ratio::of(&style).is_some();
-            let content_width = m.width_reads_height || ratio;
+            let content_width = m.width_reads_height || m.available_height || ratio;
             // Read only where the measure or the ratio reads the height.
             let set = || matches!(style.size().width.expand(), taffy::style::ExpandedDimension::Length(_));
             // Its answer at a known height is that height unless its own
@@ -1763,7 +1789,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     }
 
     fn account_child(&mut self, i: usize) -> bool {
-        let align_items = FlexboxContainerStyle::align_items(&self.style.view());
+        let container = self.style.view();
+        let align_items = FlexboxContainerStyle::align_items(&container);
         let Some(c) = self.children.get_mut(i) else {
             return false;
         };
@@ -1774,10 +1801,12 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let item = c.style.view();
         let flow = !item.position().is_out_of_flow() && c.style.display() != Display::None;
         let align = FlexboxItemStyle::align_self(&item).unwrap_or(align_items);
-        let stretch = matches!(
-            align.keyword,
-            taffy::AlignItemsKeyword::Stretch | taffy::AlignItemsKeyword::Normal
-        ) && !matches!(item.size().height.expand(), taffy::style::ExpandedDimension::Length(_));
+        let stretch = flex::stretches(
+            taffy::FlexDirection::Row,
+            item.margin().map(taffy::LengthPercentageAuto::is_auto),
+            align,
+            item.size().height,
+        );
         let new = ChildSummary {
             count: c.count,
             floats: c.floats,
@@ -1787,6 +1816,28 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             // reads a height wherever it does in their inherent size.
             width_reads_height: c.width_reads_height,
             flow_width_reads_height: flow && c.content_width_reads_height,
+            // Contributions ask for inherent widths. A child's block
+            // dependency reaches us only via a percentage or a stretch.
+            // Grid accounts separately for its track sizing probes.
+            intrinsic_block: flow
+                && !matches!(item.size().width.expand(), taffy::style::ExpandedDimension::Length(_))
+                && (c.intrinsic_depends_on_block() || ratio::of(&item).is_some())
+                && (c.style.reads_parent().height
+                    || if let Some(t) = self.typed {
+                        t.kind == typed::Kind::Row
+                            && matches!(
+                                c.item.slot,
+                                typed::Slot::Hug | typed::Slot::Fit(_) | typed::Slot::Fill(_)
+                            )
+                            && c.item.align.unwrap_or_else(|| typed::alignment(align_items.keyword))
+                                == typed::Align::Stretch
+                            && item.size().height.is_auto()
+                    } else {
+                        self.style.display() == Display::Flex
+                            && axes::is_row(container.flex_direction())
+                            && !axes::is_multi_line(container.flex_wrap())
+                            && stretch
+                    }),
             // Any in-flow child can supply the first line. Account for
             // changes here so a single edit never scans all the siblings.
             baseline_reads_height: self.typed.is_some_and(|t| {
@@ -1822,7 +1873,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     fn reindex_children(&mut self) -> bool {
         let mut membership_changed = false;
-        self.child_totals = [0; 7];
+        self.child_totals = [0; 8];
         self.dirty_slots.clear();
         for i in 0..self.children.len() {
             if let Some(c) = self.children.get_mut(i) {
@@ -2006,9 +2057,12 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     }
 
     fn compute_pass(&mut self, available: Size<AvailableSpace>, cx: &mut L::Cx, schedule: Schedule) -> Stats {
-        let mut stats = Stats {
-            scanned: std::mem::take(&mut self.discovery_scans),
-            ..Stats::default()
+        let mut stats = RunStats {
+            counts: Stats {
+                scanned: std::mem::take(&mut self.discovery_scans),
+                ..Stats::default()
+            },
+            ..RunStats::default()
         };
         // The last pass unwound part-way: a job had cleared its node's
         // flags before it ran, an algorithm had cleared a cache it never
@@ -2022,8 +2076,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let clean = !(self.pending || self.verify || self.relayout || self.reposition);
         let same_space = self.root_space == Some(available);
         if clean && self.cache.has_layout() && same_space {
-            return stats;
+            return stats.counts;
         }
+        stats.pass = next_run();
         self.in_pass = true;
         if !same_space && self.pending {
             self.invalidate();
@@ -2046,7 +2101,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // the final cache. Otherwise every viewport-owned slot is still placed.
         if same_space && self.initial_block.is_some() && self.cache.has_layout() {
             self.in_pass = false;
-            return stats;
+            return stats.counts;
         }
         let mut view = View {
             node: &mut *self,
@@ -2060,7 +2115,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         view.oof_area = available.into_options();
         taffy::compute_root_layout(&mut view, NodeId::new(SELF), available);
         self.in_pass = false;
-        stats
+        stats.counts
     }
 
     /// Drop everything a pass keeps, in the whole subtree: after one that
@@ -2176,7 +2231,7 @@ fn replace_positioned<S: NodeStyle, L: Measure>(
     initial: bool,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> Option<bool> {
     let id = *node.hoisted.get(target.slot)?;
     let c = node.resolve(id)?;
@@ -2304,7 +2359,7 @@ fn relayout<S: NodeStyle, L: Measure>(
     node: &mut Node<S, L>,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> bool {
     let mut stale = false;
     // A retained proposal is safe for a lone job, or independent
@@ -2319,7 +2374,9 @@ fn relayout<S: NodeStyle, L: Measure>(
                         .is_some_and(|c| !c.out_of_flow() && !c.is_boundary())
                 }))
     {
-        stale = !node.cache.is_empty();
+        // A float context deliberately kept no placement. With no
+        // local answer to replay, a deferred edit still needs its parent.
+        stale = !node.cache.is_empty() || node.cache.lost_answer();
         defer_to_parent(node);
     }
     if node.pending {
@@ -2356,10 +2413,14 @@ fn relayout<S: NodeStyle, L: Measure>(
         if schedule.reverse {
             jobs.reverse();
         }
+        let pass = stats.pass;
         stats.add(jobs_run(jobs, cx, schedule, &|job, cx| {
-            let mut s = Stats::default();
+            let mut s = RunStats {
+                pass,
+                ..RunStats::default()
+            };
             job.failed = relayout(job, cx, schedule, &mut s);
-            s
+            s.counts
         }));
         let mut overflow_self = false;
         for (i, old) in changed {
@@ -2469,7 +2530,7 @@ fn verify<S: NodeStyle, L: Measure>(
     mut check: Vec<cache::Answer>,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> bool {
     check.sort_by_key(|a| a.input.run_mode == RunMode::PerformLayout);
     let mut answers = check.into_iter();
@@ -2591,7 +2652,7 @@ fn compute<S: NodeStyle, L: Measure>(
     block: Option<&mut BlockContext<'_>>,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> LayoutOutput {
     compute_against(node, input, block, cx, schedule, stats, None)
 }
@@ -2602,9 +2663,25 @@ fn compute_against<S: NodeStyle, L: Measure>(
     block: Option<&mut BlockContext<'_>>,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
     previous: Option<&LayoutOutput>,
 ) -> LayoutOutput {
+    if intrinsic::horizontal(input) {
+        #[cfg(any(test, feature = "testing"))]
+        if node.trace.variant == TraceVariant::IntrinsicLayout {
+            let layout = LayoutInput {
+                run_mode: RunMode::PerformLayout,
+                axis: taffy::RequestedAxis::Both,
+                ..input
+            };
+            let placed = compute(node, layout, None, cx, schedule, stats);
+            return LayoutOutput::from_outer_size(Size {
+                width: placed.size.width,
+                height: 0.,
+            });
+        }
+        return intrinsic::width(node, input, cx, schedule, stats);
+    }
     #[cfg(any(test, feature = "testing"))]
     let raw = {
         let raw = node.trace.raw.take().unwrap_or(input);
@@ -2612,6 +2689,7 @@ fn compute_against<S: NodeStyle, L: Measure>(
         raw
     };
     stats.calls = stats.calls.saturating_add(1);
+    let input = intrinsic::resolve(node, input, cx, schedule, stats);
     let input = node.asked(input);
     let mut view = View {
         node,
@@ -2666,7 +2744,7 @@ fn compute_missed<S: NodeStyle, L: Measure>(
     input: LayoutInput,
     cx: &mut L::Cx,
     schedule: Schedule,
-    stats: &mut Stats,
+    stats: &mut RunStats,
 ) -> LayoutOutput {
     #[cfg(any(test, feature = "testing"))]
     let raw = {
@@ -2791,6 +2869,7 @@ fn run_own<S: NodeStyle, L: Measure>(
                 None => flex::compute(view, input),
             },
         },
+        (Display::Grid, true) if view.node.leaf.is_none() && view.node.typed.is_none() => grid::fallback(view, input),
         (Display::Grid, false) if guides || ratio::of(&view.node.style.view()).is_some() => grid::fallback(view, input),
         (Display::Grid, false) => match grid::compute(view, input) {
             Some(out) => out,
@@ -2879,7 +2958,7 @@ struct View<'a, S: NodeStyle, L: Measure> {
     node: &'a mut Node<S, L>,
     cx: &'a mut L::Cx,
     schedule: Schedule,
-    stats: &'a mut Stats,
+    stats: &'a mut RunStats,
     /// Only Taffy's outer compute_root_layout adapter places against the viewport.
     placing_root: bool,
     /// In a dry Taffy grid pass capture the row span instead of publishing tracks.
@@ -2968,48 +3047,6 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         )
     }
 
-    /// Child `child` is about to be asked `max` and then `min`, two size
-    /// probes in one axis's max- and min-content: when it is a leaf that
-    /// reads only its width, and holds neither answer, it is measured once
-    /// for both ([`Measure::measure_pair`]) and the two probes find the
-    /// answers kept ([`cache::NodeCache::keep_measured`]).
-    fn prime_pair(&mut self, child: usize, max: &LayoutInput, min: &LayoutInput) {
-        let View { node, cx, stats, .. } = self;
-        let Some(c) = node.children.get_mut(child) else {
-            return;
-        };
-        #[cfg(any(test, feature = "testing"))]
-        if c.trace.variant == TraceVariant::Uncached {
-            return;
-        }
-        let Some(leaf) = c.leaf.as_ref() else {
-            return;
-        };
-        let style = c.style.view();
-        let width = |i: &LayoutInput| (i.known_dimensions.width.is_none()).then_some(i.available_space.width);
-        if !c.children.is_empty()
-            || !leaf.reads().width_alone
-            || c.style.width_ignores_content()
-            || c.style.display() == Display::None
-            || ratio::of(&style).is_some()
-            || width(max) != Some(AvailableSpace::MaxContent)
-            || width(min) != Some(AvailableSpace::MinContent)
-        {
-            return;
-        }
-        if c.cache.has(max, c.reads(max.sizing_mode))
-            || c.cache.has(min, c.reads(min.sizing_mode))
-            || c.cache.measured(AvailableSpace::MaxContent, false).is_some()
-            || c.cache.measured(AvailableSpace::MinContent, false).is_some()
-        {
-            return;
-        }
-        let ([a, b], passes) = leaf.measure_pair(cx, max.known_dimensions, max.available_space, min.available_space);
-        stats.measures = stats.measures.saturating_add(passes);
-        c.cache.keep_measured(AvailableSpace::MaxContent, false, a);
-        c.cache.keep_measured(AvailableSpace::MinContent, false, b);
-    }
-
     fn child_layout(
         &mut self,
         id: NodeId,
@@ -3023,14 +3060,25 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             // Taffy stretches an auto block root to the viewport. When
             // height determines width, leave that width to the box.
             if self.placing_root && !self.node.out_of_flow() {
-                ratio::root_input(self.node, &mut input);
+                let basis = input.parent_size.width;
+                let width = self.node.style.view().size().width;
+                if let Some(sizing::Keyword::Measure(limit)) = sizing::keyword(width, basis, basis, S::calc) {
+                    input.known_dimensions.width = None;
+                    input.available_space.width = limit;
+                    input.known_dimensions.width = Some(intrinsic::own_width(self, input));
+                    input.known_dimensions_are_definite.width = true;
+                } else {
+                    ratio::root_input(self.node, &mut input);
+                }
             }
             // The root's own question: asked as any other (ADR-0027, "one
             // population for `asked` and `ran`").
             self.stats.asked.count(&input);
             #[cfg(any(test, feature = "testing"))]
             {
-                self.node.trace.raw = Some(sent);
+                // The viewport adapter supplies the root proposal. Cold
+                // subtree replay starts at this same boundary.
+                self.node.trace.raw = Some(input);
             }
             let output = compute(self.node, input, block, self.cx, self.schedule, self.stats);
             if self.placing_root && input.run_mode == RunMode::PerformLayout {
@@ -3081,7 +3129,6 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             c.trace.intrinsic_parent = self.node.trace.intrinsic_run;
         }
         let parent_input = input;
-        let input = c.asked(parent_input);
         // A CSS parent's min-content question to a typed child (ADR-0027,
         // "The bridge"): counted apart.
         #[cfg(any(test, debug_assertions))]
@@ -3093,6 +3140,12 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         {
             self.stats.bridged = self.stats.bridged.saturating_add(1);
         }
+        if intrinsic::horizontal(parent_input) {
+            c.parent_use.record(false);
+            return intrinsic::width(c, parent_input, self.cx, self.schedule, self.stats);
+        }
+        let input = intrinsic::resolve(c, input, self.cx, self.schedule, self.stats);
+        let input = c.asked(input);
         // A block in its parent's formatting context also hands its parent
         // the margins that collapse through it: the parent uses more than
         // its size.
@@ -3230,12 +3283,16 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             return;
         }
         let schedule = self.schedule;
+        let pass = self.stats.pass;
         self.stats.add(jobs_run(chosen, self.cx, schedule, &|c, cx| {
-            let mut s = Stats::default();
+            let mut s = RunStats {
+                pass,
+                ..RunStats::default()
+            };
             for input in std::mem::replace(&mut c.batched, [None; BATCHED]).into_iter().flatten() {
                 compute(c, input, None, cx, schedule, &mut s);
             }
-            s
+            s.counts
         }));
     }
 }

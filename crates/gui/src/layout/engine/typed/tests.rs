@@ -90,7 +90,7 @@ fn intrinsic_flags_resolve_ratio_transfers_and_leave_hidden_boxes_alone() {
 
 #[test]
 fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
-    use super::super::{Schedule, Stats, View};
+    use super::super::{RunStats, Schedule, View};
     use crate::layout::BoxStyle;
     use crate::text::TextSystem;
 
@@ -111,7 +111,7 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         },
         ..max
     };
-    let mut stats = Stats::default();
+    let mut stats = RunStats::default();
     let mut text = TextSystem::new();
     let mut view = View {
         node: &mut parent,
@@ -122,7 +122,9 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         grid_measure: None,
         oof_area: taffy::Size::NONE,
     };
-    view.prime_pair(0, &max, &min);
+    for p in [max, min] {
+        view.child_layout(taffy::NodeId::new(0), p, None);
+    }
     assert_eq!(view.stats.measures, 0);
     view.node
         .children
@@ -130,7 +132,9 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         .expect("marked leaf")
         .style
         .width_ignores_content = false;
-    view.prime_pair(0, &max, &min);
+    for p in [max, min] {
+        view.child_layout(taffy::NodeId::new(0), p, None);
+    }
     assert_eq!(view.stats.measures, 1);
 }
 
@@ -154,7 +158,7 @@ fn rounding_leaf() -> crate::layout::Leaf {
 
 #[test]
 fn intrinsic_flags_distinguish_known_and_available_widths_in_the_leaf_cache() {
-    use super::super::{Schedule, Stats, compute};
+    use super::super::{RunStats, Schedule, compute};
     use crate::layout::BoxStyle;
     use crate::text::TextSystem;
 
@@ -165,7 +169,7 @@ fn intrinsic_flags_distinguish_known_and_available_widths_in_the_leaf_cache() {
     let expected = leaf.measure(&mut text, Size::NONE, input.available_space).size.width;
     let mut node = Node::new(BoxStyle::default(), Some(leaf));
     let schedule = Schedule::default();
-    let mut stats = Stats::default();
+    let mut stats = RunStats::default();
     let mut layout = |input| {
         compute(&mut node, input, None, &mut text, schedule, &mut stats)
             .size

@@ -1048,7 +1048,7 @@ fn run<S: NodeStyle, L: Measure>(
             typed.kind == Kind::Column && typed.reverse,
         );
     }
-    gather(view, x, &f, cells);
+    gather(&view.node.children, x, &f, cells);
     if let Some((pivot, y)) = view.node.list_origin
         && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
     {
@@ -1140,11 +1140,11 @@ fn list_offsets(f: &Frame, cells: &mut [Member], pivot: usize, y: i64) {
 }
 
 /// Read each child's style into its cell.
-fn gather<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, x: bool, f: &Frame, cells: &mut Vec<Member>) {
+fn gather<S: NodeStyle, L: Measure>(children: &[Node<S, L>], x: bool, f: &Frame, cells: &mut Vec<Member>) {
     cells.clear();
     let inner_w = f.w.less(f.pb.width).known();
     let calc = S::calc;
-    for c in &view.node.children {
+    for c in children {
         let s = c.style.view();
         let padding = s.padding().resolve_or_zero(inner_w, calc);
         let border = s.border().resolve_or_zero(inner_w, calc);
@@ -1200,6 +1200,58 @@ fn gather<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, x: bool, f: &Frame, c
             c.floor = c.clamp_main(0.0);
         }
     }
+}
+
+/// Both inner contributions use the same slot clamps, stretch and gaps as the line.
+pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
+    cx: &mut super::intrinsic::IntrinsicCx<'_, S, L>,
+    kind: Kind,
+    style: &impl FlexboxContainerStyle,
+    mut input: LayoutInput,
+    cells: &mut Vec<Member>,
+) -> super::intrinsic::Widths {
+    use super::intrinsic::Widths;
+    let row = kind == Kind::Row;
+    input.sizing_mode = SizingMode::ContentSize;
+    let mut f = frame(style, &input, S::calc);
+    f.h = input.known_dimensions.height.map_or(Limit::Unbounded, Limit::Exact);
+    f.pb.height = 0.;
+    gather(cx.children(), row, &f, cells);
+    let items = cells.iter().filter(|c| c.in_line() && !c.is_spacer()).count();
+    let mut result = Widths::fixed(if row {
+        f.gap.width * usize_to_f32(items.saturating_sub(1))
+    } else {
+        0.
+    });
+    for (i, c) in cells.iter().enumerate().filter(|(_, c)| c.in_line()) {
+        let margin = c.margin.left + c.margin.right;
+        if row {
+            let widths = match c.item.slot {
+                Slot::Fixed(px) => Widths::fixed(c.clamp_main(px)),
+                Slot::Spacer => Widths::default(),
+                slot => {
+                    let max = c.clamp_main(cx.child(i, child_cross(true, c, f.h).0.known()).max);
+                    let min = if matches!(slot, Slot::Fit(_) | Slot::Fill(_)) {
+                        c.floor
+                    } else {
+                        max
+                    };
+                    Widths { min, max }
+                }
+            };
+            result.min += widths.min + margin;
+            result.max += widths.max + margin;
+        } else if !c.is_spacer() && c.item.slot != Slot::Matching {
+            let height = match c.item.slot {
+                Slot::Fixed(px) if kind == Kind::Column => Some(c.clamp_main(px)),
+                _ => None,
+            };
+            let widths = cx.child(i, height);
+            result.min = result.min.max(widths.min + margin);
+            result.max = result.max.max(widths.max + margin);
+        }
+    }
+    result
 }
 
 /// The limit a child is given across a line, and whether it is stretched

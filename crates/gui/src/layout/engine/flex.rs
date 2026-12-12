@@ -37,7 +37,9 @@ use super::axes::{
     main_axis, main_sum, point_cross, point_main, rect_add, size_add, size_sub, zip_size,
 };
 use super::balance::balanced_line_item_counts;
+use super::flex_item;
 use super::grid::{alignment_fallback, child_first_baseline};
+use super::intrinsic::{IntrinsicCx, Widths};
 use super::ratio::{
     Ratio, column_content, geometry, initial_block_size, of, transfer, transferred_min_max, with_ratio,
 };
@@ -89,16 +91,36 @@ struct Item {
     oof_candidates: OofCandidates,
 }
 
+pub(super) fn stretches(dir: FlexDirection, margins: Rect<bool>, align: AlignSelf, cross: Dimension) -> bool {
+    !margins.cross_start(dir)
+        && !margins.cross_end(dir)
+        && (cross.is_stretch() || (resolve_normal_alignment(align) == AlignSelf::STRETCH && cross.is_auto()))
+}
+
 impl Item {
     fn is_scroll_container(&self) -> bool {
         self.overflow.x.is_scroll_container() | self.overflow.y.is_scroll_container()
     }
 
+    // A column item's own width keyword determines the wrapping
+    // constraint for both its basis and main-size contribution.
+    fn cross_limit(
+        &self,
+        dir: FlexDirection,
+        space: AvailableSpace,
+        parent: Option<f32>,
+        calc: fn(*const (), f32) -> f32,
+    ) -> AvailableSpace {
+        if !is_row(dir)
+            && let Some(Keyword::Measure(limit)) = keyword(self.size_style.width, space.into_option(), parent, calc)
+        {
+            return limit;
+        }
+        space
+    }
+
     fn is_stretched(&self, dir: FlexDirection) -> bool {
-        let cross_size = self.size_style.cross(dir);
-        !self.margin_is_auto.cross_start(dir)
-            && !self.margin_is_auto.cross_end(dir)
-            && (cross_size.is_stretch() || (self.align_self == AlignSelf::STRETCH && cross_size.is_auto()))
+        stretches(dir, self.margin_is_auto, self.align_self, self.size_style.cross(dir))
     }
 
     fn participates_in_baseline_alignment(&self, dir: FlexDirection) -> bool {
@@ -217,11 +239,6 @@ const fn main_axis_is_requested_axis(dir: FlexDirection, axis: RequestedAxis) ->
     }
 }
 
-/// Taffy's `Overflow::maybe_into_automatic_min_size`.
-fn automatic_min_size(o: Overflow) -> Option<f32> {
-    o.is_scroll_container().then_some(0.0)
-}
-
 /// Taffy's `resolve_self_alignment_safety`.
 fn self_alignment_safety(alignment: AlignItems, overflows: bool) -> AlignItemsKeyword {
     if matches!(alignment.safety, AlignmentSafety::Safe) && overflows {
@@ -237,9 +254,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let run_mode = inputs.run_mode;
     let known_dimensions = inputs.known_dimensions;
     let contain = view.node.style.view().contain();
-    let (styled, ratio) = geometry(view, &inputs, |view, probe| {
-        preliminary(view, probe, false, None).0.size.width
-    });
+    let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
 
     if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         if let Size {
@@ -278,19 +293,21 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::RowReverse)
             && style.flex_wrap() == taffy::FlexWrap::NoWrap
     };
-    if one_line_row && ratio.is_none() && styled.width.is_none() && !view.node.children.is_empty() {
-        let reads = super::row::items_read_width(view);
-        if let Some(width) = super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, false, None).0) {
-            if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
-                return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
-            }
-            inputs = super::row::at_width(inputs, width);
-        }
+    if one_line_row
+        && ratio.is_none()
+        && styled.width.is_none()
+        && !view.node.children.is_empty()
+        && let Some(width) = super::row::settled_width(view, inputs)
+    {
+        inputs = super::row::at_width(inputs, width);
     }
 
     let mut output = match ratio {
         None => preliminary(view, inputs, false, None).0,
         Some(ratio) => with_ratio(view, inputs, ratio, &mut |view, inputs, last| {
+            if !last && inputs.axis == RequestedAxis::Horizontal {
+                return (super::intrinsic::own(view, inputs), None);
+            }
             preliminary(view, inputs, !last && ratio.axis == AbsoluteAxis::Vertical, basis)
         }),
     };
@@ -298,6 +315,114 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         output.baselines = Baselines::NONE;
     }
     output
+}
+
+/// Only a wrapping column needs line formation for its intrinsic widths.
+/// Sum the lines before alignment, stretch or placement. The caller applies
+/// the container's inline insets and limits to both contributions.
+pub(super) fn column_wrap_width<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: LayoutInput) -> f32 {
+    let mut constants = constants::<S>(
+        &view.node.style.view(),
+        input.known_dimensions,
+        input.known_dimensions_are_definite,
+        None,
+        input.parent_size,
+        input.available_space,
+    );
+    debug_assert!(constants.is_column && constants.is_wrap);
+    let space = determine_available_space(input.known_dimensions, input.available_space, &constants);
+    let (mut items, mut lines, _) = form_lines(view, &mut constants, space, false);
+    size_lines(view, &constants, input.known_dimensions, space, &mut items, &mut lines);
+    lines.iter().map(|l| l.cross_size).sum::<f32>() + sum_axis_gaps(constants.gap.width, lines.len())
+}
+
+/// Flexbox §9.1–9.3. A ratio probe can also request the longest column.
+fn form_lines<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    constants: &mut Constants,
+    available_space: Size<AvailableSpace>,
+    reports: bool,
+) -> (Vec<Item>, Vec<FlexLine>, Option<f32>) {
+    let dir = constants.dir;
+    let (mut items, ()) = construct_items(view, constants, available_space);
+
+    // 9.3. Main Size Determination
+    let lines = if constants.is_balance {
+        collect_balanced_flex_lines(constants, available_space, &items)
+    } else {
+        collect_flex_lines(constants, available_space, &items)
+    };
+
+    // What a column's content takes: its longest line.
+    let content = (reports && constants.is_column).then(|| {
+        let longest = lines
+            .iter()
+            .map(|line| {
+                let items = line_items(&items, line);
+                items
+                    .iter()
+                    .map(|item| item.hypothetical_outer_size.main(dir))
+                    .sum::<f32>()
+                    + sum_axis_gaps(constants.gap.main(dir), items.len())
+            })
+            .fold(0.0_f32, f32::max);
+        longest + main_sum(constants.content_box_inset, dir)
+    });
+
+    if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
+        let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
+        constants.inner_container_size.set_main(dir, inner_main_size);
+        constants.container_size.set_main(dir, outer_main_size);
+    } else {
+        determine_container_main_size(view, available_space, &lines, &mut items, constants);
+        constants
+            .node_inner_size
+            .set_main(dir, Some(constants.inner_container_size.main(dir)));
+        constants
+            .node_outer_size
+            .set_main(dir, Some(constants.container_size.main(dir)));
+
+        // Re-resolve percentage gaps
+        let inner_container_size = constants.inner_container_size.main(dir);
+        let new_gap = view
+            .node
+            .style
+            .view()
+            .gap()
+            .main(dir)
+            .maybe_resolve(inner_container_size, S::calc)
+            .unwrap_or(0.0);
+        constants.gap.set_main(dir, new_gap);
+    }
+
+    (items, lines, content)
+}
+
+fn size_lines<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    constants: &Constants,
+    known_dimensions: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+    items: &mut [Item],
+    lines: &mut [FlexLine],
+) {
+    // 6. Resolve the flexible lengths
+    for line in lines.iter() {
+        resolve_flexible_lengths(line_items_mut(items, line), constants);
+    }
+
+    // 9.4. Cross Size Determination
+    for line in lines.iter() {
+        determine_hypothetical_cross_size(
+            view,
+            line_items_mut(items, line),
+            constants,
+            known_dimensions,
+            available_space,
+        );
+    }
+    calculate_children_base_lines(view, known_dimensions, available_space, lines, items, constants);
+    calculate_cross_size(lines, items, known_dimensions, constants);
 }
 
 /// Taffy's compute_preliminary. A ratio probe also reads the lines' height.
@@ -308,6 +433,10 @@ fn preliminary<S: NodeStyle, L: Measure>(
     reports: bool,
     basis: Option<f32>,
 ) -> (LayoutOutput, Option<f32>) {
+    debug_assert!(
+        !super::intrinsic::horizontal(inputs),
+        "width-only request reached preliminary layout"
+    );
     let LayoutInput {
         known_dimensions,
         parent_size,
@@ -333,101 +462,22 @@ fn preliminary<S: NodeStyle, L: Measure>(
         return (empty_container_layout(inputs, constants), None);
     }
 
-    // 9.1. Initial Setup
-    let mut items = generate_anonymous_flex_items(view, &constants);
-
-    // 9.2. Line Length Determination
     let available_space = determine_available_space(known_dimensions, available_space, &constants);
-    // A single column's intrinsic width is its widest outer item. If
-    // no item reads height for width, resolving main sizes would ask
-    // for complete baseline answers whose proposals are never used.
-    if run_mode == RunMode::ComputeSize
-        && inputs.axis == RequestedAxis::Horizontal
-        && constants.is_column
-        && !constants.is_wrap
-        && !reports
-        && !view.node.content_width_reads_height
-    {
-        let mut lines = [FlexLine::new(0, items.len())];
-        determine_hypothetical_cross_size(view, &mut items, &constants, known_dimensions, available_space);
-        calculate_cross_size(&mut lines, &items, known_dimensions, &constants);
-        handle_align_content_stretch(&mut lines, known_dimensions, &constants);
-        determine_container_cross_size(&lines, known_dimensions, &mut constants);
-        return (LayoutOutput::from_outer_size(constants.container_size), None);
-    }
-    determine_flex_base_size(view, &constants, available_space, &mut items);
-
-    // 9.3. Main Size Determination
-    let mut lines = if constants.is_balance {
-        collect_balanced_flex_lines(&constants, available_space, &items)
-    } else {
-        collect_flex_lines(&constants, available_space, &items)
-    };
-
-    // What a column's content takes: its longest line.
-    let mut content = (reports && constants.is_column).then(|| {
-        let longest = lines
-            .iter()
-            .map(|line| {
-                let items = line_items(&items, line);
-                items
-                    .iter()
-                    .map(|item| item.hypothetical_outer_size.main(dir))
-                    .sum::<f32>()
-                    + sum_axis_gaps(constants.gap.main(dir), items.len())
-            })
-            .fold(0.0_f32, f32::max);
-        longest + main_sum(constants.content_box_inset, dir)
-    });
-
-    if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
-        let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
-        constants.inner_container_size.set_main(dir, inner_main_size);
-        constants.container_size.set_main(dir, outer_main_size);
-    } else {
-        determine_container_main_size(view, available_space, &lines, &mut items, &mut constants);
-        constants
-            .node_inner_size
-            .set_main(dir, Some(constants.inner_container_size.main(dir)));
-        constants
-            .node_outer_size
-            .set_main(dir, Some(constants.container_size.main(dir)));
-
-        // Re-resolve percentage gaps
-        let inner_container_size = constants.inner_container_size.main(dir);
-        let new_gap = view
-            .node
-            .style
-            .view()
-            .gap()
-            .main(dir)
-            .maybe_resolve(inner_container_size, S::calc)
-            .unwrap_or(0.0);
-        constants.gap.set_main(dir, new_gap);
-    }
+    let (mut items, mut lines, mut content) = form_lines(view, &mut constants, available_space, reports);
 
     if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis) {
         let size = Size::ZERO.with_main(dir, constants.container_size.main(dir));
         return (LayoutOutput::from_outer_size(size), content);
     }
 
-    // 6. Resolve the flexible lengths
-    for line in &lines {
-        resolve_flexible_lengths(line_items_mut(&mut items, line), &constants);
-    }
-
-    // 9.4. Cross Size Determination
-    for line in &lines {
-        determine_hypothetical_cross_size(
-            view,
-            line_items_mut(&mut items, line),
-            &constants,
-            known_dimensions,
-            available_space,
-        );
-    }
-    calculate_children_base_lines(view, known_dimensions, available_space, &lines, &mut items, &constants);
-    calculate_cross_size(&mut lines, &items, known_dimensions, &constants);
+    size_lines(
+        view,
+        &constants,
+        known_dimensions,
+        available_space,
+        &mut items,
+        &mut lines,
+    );
 
     // What a row's content takes: its lines, or a single line's items.
     if reports && constants.is_row {
@@ -758,15 +808,18 @@ fn resolve_relative_inset(inset: Rect<Option<f32>>, constants: &Constants) -> Si
 }
 
 /// Taffy's `generate_anonymous_flex_items`.
-fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, constants: &Constants) -> Vec<Item> {
+fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
+    children: &[super::Node<S, L>],
+    constants: &Constants,
+) -> Vec<Item> {
     let calc = S::calc;
     let percent_resolution_size = if constants.known_main_size_is_definite {
         constants.percentage_size()
     } else {
         constants.percentage_size().with_main(constants.dir, None)
     };
-    let mut items = Vec::with_capacity(view.node.children.len());
-    for (index, node) in view.node.children.iter().enumerate() {
+    let mut items = Vec::with_capacity(children.len());
+    for (index, node) in children.iter().enumerate() {
         let child_style = node.style.view();
         if child_style.position().is_out_of_flow() || child_style.box_generation_mode() == BoxGenerationMode::None {
             continue;
@@ -778,11 +831,7 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>
         let border = child_style
             .border()
             .resolve_or_zero(constants.node_inner_size.width, calc);
-        let box_sizing = if child_style.box_sizing() == BoxSizing::ContentBox {
-            rect_add(padding, border).sum_axes()
-        } else {
-            Size::ZERO
-        };
+        let box_sizing = flex_item::adjustment(child_style.box_sizing(), padding, border);
         let size_style = child_style.size();
         let raw_min = child_style.min_size().maybe_resolve(percent_resolution_size, calc);
         let raw_max = child_style.max_size().maybe_resolve(percent_resolution_size, calc);
@@ -918,11 +967,11 @@ fn size_probe(
 )]
 #[inline]
 fn base_probes<S: NodeStyle, L: Measure>(
-    view: &View<'_, S, L>,
+    children: &[super::Node<S, L>],
     constants: &Constants,
     available_space: Size<AvailableSpace>,
     child: &mut Item,
-) -> [Option<LayoutInput>; 2] {
+) -> ([Option<LayoutInput>; 2], Option<f32>) {
     let dir = constants.dir;
     let calc = S::calc;
     let cross_axis_parent_size = constants.percentage_size().cross(dir);
@@ -949,6 +998,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
         },
     };
 
+    let cross_axis_available_space = child.cross_limit(dir, cross_axis_available_space, cross_axis_parent_size, calc);
     let mut child_cross_size_is_definite = child.size.cross(dir).is_some();
     let child_known_dimensions = {
         let mut ckd = child.size.with_main(dir, None);
@@ -957,12 +1007,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
             ckd.cross(dir)
                 .maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
         );
-        if child.align_self == AlignSelf::STRETCH
-            && !child.margin_is_auto.cross_start(dir)
-            && !child.margin_is_auto.cross_end(dir)
-            && ckd.cross(dir).is_none()
-            && (child.preferred.is_none() || child.size_style.cross(dir).is_auto())
-        {
+        if child.is_stretched(dir) && ckd.cross(dir).is_none() {
             let definite = !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
             // An item with a ratio is not given a stretched size its
             // line may not have: its ratio would turn it into its main
@@ -981,18 +1026,18 @@ fn base_probes<S: NodeStyle, L: Measure>(
     } else {
         None
     };
-    let flex_basis_style = view
-        .node
-        .children
+    let flex_basis_style = children
         .get(child.child)
         .map_or(Dimension::auto(), |n| n.style.view().flex_basis());
-    let flex_basis = flex_basis_style
-        .maybe_resolve(percent_resolution_main_size, calc)
-        .maybe_add(box_sizing_adjustment);
+    let flex_basis = flex_item::adjusted_basis(
+        flex_basis_style.maybe_resolve(percent_resolution_main_size, calc),
+        box_sizing_adjustment,
+        flex_basis_style.is_auto(),
+        child.size.main(dir),
+    );
 
     let mut basis = None;
     child.flex_basis = 'flex_basis: {
-        let main_size = child.size.main(dir);
         let main_stretch_size = percent_resolution_main_size
             .maybe_sub(main_sum(child.margin, dir))
             .maybe_max(0.0);
@@ -1009,7 +1054,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
                 None => None,
             }
         } else {
-            if let Some(flex_basis) = flex_basis.or(main_size.filter(|_| flex_basis_style.is_auto())) {
+            if let Some(flex_basis) = flex_basis {
                 child.flex_basis_is_definite = true;
                 break 'flex_basis flex_basis;
             }
@@ -1060,56 +1105,212 @@ fn base_probes<S: NodeStyle, L: Measure>(
         ));
         0.0
     };
-    let style_min_main_size = child
-        .min_size
-        .or(child.overflow.map(automatic_min_size).into())
-        .main(dir);
+    let style_min_main_size = flex_item::minimum(child.min_size.main(dir), point_main(child.overflow, dir));
     let min = style_min_main_size.is_none().then(|| {
+        let space = Size::MIN_CONTENT;
         size_probe(
             child_known_dimensions,
             child_parent_size,
-            Size::MIN_CONTENT.with_cross(dir, cross_axis_available_space),
+            space.with_cross(dir, cross_axis_available_space),
             dir,
         )
     });
-    [basis, min]
+    ([basis, min], child_known_dimensions.height)
 }
 
-/// Taffy's `determine_flex_base_size`.
-fn determine_flex_base_size<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    constants: &Constants,
-    available_space: Size<AvailableSpace>,
-    items: &mut [Item],
-) {
-    let dir = constants.dir;
-    // Where a batch runs, the probes are worked out once into plans, put
-    // ahead in parallel (ADR-0039) and then asked in turn from the same
-    // plans; elsewhere each item's are worked out in its turn. Kept apart
-    // from the items, which every later step walks.
-    let ahead = view.parallel();
-    let mut plans = Vec::new();
-    if ahead {
-        plans = take_plans();
+/// Flexbox §9.1–9.2. The context's type determines which questions
+/// can supply the basis and the automatic minimum. No per-item dispatch.
+trait Asks<S: NodeStyle, L: Measure> {
+    type Summary: Default;
+    fn children(&self) -> &[super::Node<S, L>];
+    fn prepare(&mut self, _items: &mut [Item], _constants: &Constants, _space: Size<AvailableSpace>) -> Vec<Plan> {
+        Vec::new()
+    }
+    fn answers(
+        &mut self,
+        index: usize,
+        dir: FlexDirection,
+        probes: [Option<LayoutInput>; 2],
+        height: Option<f32>,
+    ) -> (Option<f32>, f32, Widths);
+    fn collect(_summary: &mut Self::Summary, _constants: &Constants, _child: &Item, _widths: Widths) {}
+}
+
+impl<S: NodeStyle, L: Measure> Asks<S, L> for View<'_, S, L> {
+    type Summary = ();
+    fn children(&self) -> &[super::Node<S, L>] {
+        &self.node.children
+    }
+    fn prepare(&mut self, items: &mut [Item], constants: &Constants, space: Size<AvailableSpace>) -> Vec<Plan> {
+        if !self.parallel() {
+            return Vec::new();
+        }
+        let mut plans = take_plans();
         for child in items.iter_mut() {
             plans.push(Plan {
-                asks: base_probes(view, constants, available_space, child),
+                asks: base_probes(self.children(), constants, space, child).0,
                 place: None,
             });
         }
-        view.batch(
+        self.batch(
             items
                 .iter()
                 .zip(&plans)
                 .flat_map(|(item, plan)| plan.asks.iter().flatten().map(|q| (item.child, *q))),
         );
+        plans
     }
-    for (at, child) in items.iter_mut().enumerate() {
-        let [basis, min] = if ahead {
-            plans.get(at).map_or([None; 2], |p| p.asks)
-        } else {
-            base_probes(view, constants, available_space, child)
+    fn answers(
+        &mut self,
+        index: usize,
+        dir: FlexDirection,
+        [basis, min]: [Option<LayoutInput>; 2],
+        _: Option<f32>,
+    ) -> (Option<f32>, f32, Widths) {
+        let mut ask = |probe| self.child_layout(id(index), probe, None).size.main(dir);
+        (basis.map(&mut ask), min.map_or(0., ask), Widths::default())
+    }
+}
+
+#[derive(Default)]
+struct Contributions {
+    pair: Widths,
+    between: f32,
+    balanced: Vec<f32>,
+}
+
+impl<S: NodeStyle, L: Measure> Asks<S, L> for IntrinsicCx<'_, S, L> {
+    type Summary = Contributions;
+
+    fn children(&self) -> &[super::Node<S, L>] {
+        self.children()
+    }
+
+    fn answers(
+        &mut self,
+        index: usize,
+        dir: FlexDirection,
+        [basis, minimum]: [Option<LayoutInput>; 2],
+        height: Option<f32>,
+    ) -> (Option<f32>, f32, Widths) {
+        let w = self.contribution(index, height);
+        // A column's main size is immaterial for the inline maximum.
+        // Only a wrapping column proceeds to line formation.
+        let base = basis.filter(|_| is_row(dir)).map(|p| w.select(p.available_space.width));
+        // A definite basis can make the hypothetical size decisive.
+        // Its automatic minimum reads content, before the preferred
+        // width or keyword caps the contribution.
+        let content = minimum
+            .filter(|_| {
+                is_row(dir)
+                    && basis.is_none()
+                    && self.children().get(index).is_some_and(|n| {
+                        let s = n.style.view();
+                        !s.size().width.is_auto() && !s.flex_basis().is_auto()
+                    })
+            })
+            .map_or(w.min, |p| self.pair(index, p).min);
+        (base, content, w)
+    }
+
+    fn collect(out: &mut Contributions, c: &Constants, item: &Item, mut w: Widths) {
+        let mx = item.margin.horizontal_axis_sum();
+        if c.is_column {
+            out.pair.min = out.pair.min.max(w.min + mx);
+            out.pair.max = out.pair.max.max(w.max + mx);
+            return;
+        }
+        // Blink flex_layout_algorithm.cc:2967-3038. Compare to the
+        // border-box base, substitute the clamped hypothetical size.
+        let contribution = |v| {
+            let cannot_move =
+                v > item.flex_basis && item.flex_grow == 0. || v < item.flex_basis && item.flex_shrink == 0.;
+            if cannot_move && item.flex_basis_is_definite {
+                item.hypothetical_inner_size.width
+            } else {
+                v
+            }
         };
+        w.max = contribution(w.max);
+        out.pair.min = if c.is_wrap {
+            out.pair.min.max(w.min + mx)
+        } else {
+            out.pair.min + out.between + contribution(w.min) + mx
+        };
+        out.pair.max += out.between + w.max + mx;
+        if c.is_balance && c.line_count.unwrap_or(1) > 1 {
+            out.balanced.push(w.max + mx);
+        }
+        out.between = c.gap.width;
+    }
+}
+
+pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
+    cx: &mut IntrinsicCx<'_, S, L>,
+    style: &super::StyleView<S::Ref<'_>>,
+    block: Option<f32>,
+) -> Widths {
+    let mut c = constants::<S>(
+        style,
+        Size::NONE,
+        Size {
+            width: true,
+            height: true,
+        },
+        None,
+        Size::NONE,
+        Size::MAX_CONTENT,
+    );
+    let height = block.map(|h| h + c.content_box_inset.vertical_axis_sum());
+    if height.is_some() {
+        c = constants::<S>(
+            style,
+            Size { width: None, height },
+            Size {
+                width: true,
+                height: true,
+            },
+            None,
+            Size::NONE,
+            Size::MAX_CONTENT,
+        );
+    }
+    let space = determine_available_space(c.node_outer_size, Size::MAX_CONTENT, &c);
+    let (_, Contributions { mut pair, balanced, .. }) = construct_items(cx, &c, space);
+    if !balanced.is_empty() {
+        let gap = c.gap.width;
+        let counts = balanced_line_item_counts(
+            balanced.iter().copied(),
+            f32::INFINITY,
+            gap,
+            usize::from(c.line_count.unwrap_or(1)),
+        );
+        let mut widths = balanced.into_iter();
+        pair.max = counts
+            .into_iter()
+            .map(|n| widths.by_ref().take(n).sum::<f32>() + sum_axis_gaps(gap, n))
+            .fold(0., f32::max);
+    }
+    pair.min = pair.min.max(0.);
+    pair.max = pair.max.max(pair.min);
+    pair
+}
+
+fn construct_items<S: NodeStyle, L: Measure, A: Asks<S, L>>(
+    cx: &mut A,
+    constants: &Constants,
+    available_space: Size<AvailableSpace>,
+) -> (Vec<Item>, A::Summary) {
+    let dir = constants.dir;
+    let mut items = generate_anonymous_flex_items(cx.children(), constants);
+    let mut summary = A::Summary::default();
+    let plans = cx.prepare(&mut items, constants, available_space);
+    for (at, child) in items.iter_mut().enumerate() {
+        let (probes, height) = plans.get(at).map_or_else(
+            || base_probes(cx.children(), constants, available_space, child),
+            |plan| (plan.asks, None),
+        );
+        let (basis, min_content_main_size, widths) = cx.answers(child.child, dir, probes, height);
         let content = |size| {
             column_content(
                 size,
@@ -1119,43 +1320,38 @@ fn determine_flex_base_size<S: NodeStyle, L: Measure>(
                 child.box_sizing,
             )
         };
-        if let Some(basis) = basis {
-            child.flex_basis = content(view.child_layout(id(child.child), basis, None).size.main(dir));
-        }
-        let padding_border_sum = main_sum(child.padding, dir) + main_sum(child.border, dir);
-        child.flex_basis = child.flex_basis.max(padding_border_sum);
-        child.inner_flex_basis = child.flex_basis - padding_border_sum;
-
-        let padding_border_axes_sums = rect_add(child.padding, child.border).sum_axes().map(Some);
-        let (transferred_min_size, transferred_max_size) = (child.transferred_min, child.transferred_max);
-
-        let style_min_main_size = child
-            .min_size
-            .or(child.overflow.map(automatic_min_size).into())
-            .main(dir);
-
-        child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
-            let min_content_main_size =
-                min.map_or(0.0, |min| view.child_layout(id(child.child), min, None).size.main(dir));
-            let clamped_min_content_size = content(min_content_main_size)
-                .maybe_min(child.size.main(dir))
-                .maybe_min(transferred_max_size.main(dir));
-            clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
-        });
-
-        let hypothetical_inner_min_main = child
-            .resolved_minimum_main_size
-            .maybe_max(transferred_min_size.main(dir))
-            .maybe_max(padding_border_axes_sums.main(dir));
-        let hypothetical_inner_size = child
-            .flex_basis
-            .maybe_clamp(Some(hypothetical_inner_min_main), transferred_max_size.main(dir));
-        let hypothetical_outer_size = hypothetical_inner_size + main_sum(child.margin, dir);
-
-        child.hypothetical_inner_size.set_main(dir, hypothetical_inner_size);
-        child.hypothetical_outer_size.set_main(dir, hypothetical_outer_size);
+        (child.flex_basis, child.inner_flex_basis) = flex_item::flex_basis(
+            basis.map_or(child.flex_basis, content),
+            main_sum(child.padding, dir),
+            main_sum(child.border, dir),
+        );
+        let floor = main_sum(rect_add(child.padding, child.border), dir);
+        let max = child.transferred_max.main(dir);
+        child.resolved_minimum_main_size = flex_item::resolved_minimum(
+            flex_item::minimum(child.min_size.main(dir), point_main(child.overflow, dir)),
+            content(min_content_main_size),
+            child.size.main(dir),
+            max,
+            floor,
+        );
+        let (inner, outer) = flex_item::hypothetical(
+            child.flex_basis,
+            child.resolved_minimum_main_size,
+            child.transferred_min.main(dir),
+            max,
+            floor,
+            main_sum(child.margin, dir),
+            #[cfg(any(test, feature = "testing"))]
+            cx.children()
+                .get(child.child)
+                .map_or(super::TraceVariant::Normal, |n| n.trace.variant),
+        );
+        child.hypothetical_inner_size.set_main(dir, inner);
+        child.hypothetical_outer_size.set_main(dir, outer);
+        A::collect(&mut summary, constants, child, widths);
     }
     give_plans(plans);
+    (items, summary)
 }
 
 /// The main space a multi-line container's items wrap against (Taffy's,
@@ -1260,10 +1456,7 @@ fn collect_balanced_flex_lines(
 fn item_known_dimension_definiteness(constants: &Constants, item: &Item) -> Size<bool> {
     let dir = constants.dir;
     let main_is_definite = constants.has_definite_main_size || item.flex_basis_is_definite;
-    let has_cross_auto_margins = item.margin_is_auto.cross_start(dir) || item.margin_is_auto.cross_end(dir);
-    let cross_size = item.size_style.cross(dir);
-    let is_stretched = !has_cross_auto_margins
-        && (cross_size.is_stretch() || (item.align_self == AlignSelf::STRETCH && cross_size.is_auto()));
+    let is_stretched = item.is_stretched(dir);
     let cross_is_definite = is_stretched
         || item.size.cross(dir).is_some()
         || (!is_row(dir) && constants.cross_axis_available_space_is_definite);
@@ -1281,7 +1474,12 @@ fn item_main_length(child: &Item, dir: FlexDirection) -> f32 {
         return child.hypothetical_outer_size.main(dir);
     }
     let padding_border_sum = main_sum(rect_add(child.padding, child.border), dir);
-    (child.flex_basis.maybe_max(child.min_size.main(dir)) + main_sum(child.margin, dir)).max(padding_border_sum)
+    flex_item::line_length(
+        child.flex_basis,
+        child.min_size.main(dir),
+        main_sum(child.margin, dir),
+        padding_border_sum,
+    )
 }
 
 /// Taffy's `determine_container_main_size`.
@@ -1430,100 +1628,71 @@ fn content_contribution<S: NodeStyle, L: Measure>(
     constants: &Constants,
 ) -> f32 {
     let dir = constants.dir;
-    let style_min = item.min_size.main(dir);
-    let margin_sum = main_sum(item.margin, dir);
-    let style_preferred = item.size.main(dir);
-    let style_max = item.max_size.main(dir);
-
-    let clamping_basis = if constants.is_row {
-        Some(item.flex_basis).maybe_max(style_preferred)
-    } else {
-        Some(item.flex_basis)
+    let contribution = flex_item::Contribution {
+        row: constants.is_row,
+        basis: item.flex_basis,
+        preferred: item.size.main(dir),
+        min: item.min_size.main(dir),
+        max: item.max_size.main(dir),
+        margin: main_sum(item.margin, dir),
     };
-    let flex_basis_min = clamping_basis.filter(|_| item.flex_shrink == 0.0);
-    let flex_basis_max = clamping_basis.filter(|_| item.flex_grow == 0.0);
-
-    let min_main_size = style_min
-        .maybe_max(flex_basis_min)
-        .or(flex_basis_min)
-        .unwrap_or(item.resolved_minimum_main_size)
-        .max(item.resolved_minimum_main_size);
-    let max_main_size = style_max
-        .maybe_min(flex_basis_max)
-        .or(flex_basis_max)
-        .unwrap_or(f32::INFINITY);
-
-    match (min_main_size, style_preferred, max_main_size) {
-        (min, Some(pref), max) if max <= min || max <= pref => pref.min(max).max(min) + margin_sum,
-        (min, _, max) if max <= min => min + margin_sum,
-        _ if item.is_scroll_container() => item.flex_basis + margin_sum,
-        (_, Some(pref), _) => {
-            let item_pb_main = main_sum(item.padding, dir) + main_sum(item.border, dir);
-            let inner_main_size = pref.max(item_pb_main);
-            if constants.is_row {
-                (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
-            } else {
-                (inner_main_size.max(item.flex_basis) + margin_sum).maybe_clamp(style_min, style_max)
-            }
-        }
-        _ => {
-            let cross_axis_parent_size = constants.percentage_size().cross(dir);
-            let child_min_cross = item.min_size.cross(dir);
-            let child_max_cross = item.max_size.cross(dir);
-            let cross_axis_available_space = available_space
-                .cross(dir)
-                .map_definite_value(|val| {
-                    (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val)) - cross_sum(item.margin, dir))
-                        .max(0.0)
-                })
-                .maybe_clamp(child_min_cross, child_max_cross);
-            let child_available_space = available_space.with_cross(dir, cross_axis_available_space);
-
-            let child_known_dimensions = {
-                let mut ckd = item.size.with_main(dir, None);
-                ckd.set_cross(
-                    dir,
-                    ckd.cross(dir)
-                        .maybe_clamp(item.transferred_min.cross(dir), item.transferred_max.cross(dir)),
-                );
-                if item.align_self == AlignSelf::STRETCH
-                    && ckd.cross(dir).is_none()
-                    && (item.preferred.is_none() || item.size_style.cross(dir).is_auto())
-                {
-                    let definite =
-                        !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
-                    if item.preferred.is_none() || definite {
-                        ckd.set_cross(dir, cross_axis_available_space.into_option());
-                    }
-                }
-                ckd
-            };
-
-            let measured_main_size = view
-                .child_layout(
-                    id(item.child),
-                    size_probe(
-                        child_known_dimensions,
-                        constants.percentage_size(),
-                        child_available_space,
-                        dir,
-                    ),
-                    None,
-                )
-                .size
-                .main(dir);
-            let transferred_main_size = item
-                .preferred
-                .zip(child_known_dimensions.cross(dir))
-                .map(|(ratio, cross)| transfer(main_axis(dir), cross, ratio, item.box_sizing));
-            let inner_main_size = measured_main_size.maybe_max(transferred_main_size);
-            if constants.is_row {
-                (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
-            } else {
-                (inner_main_size.max(item.flex_basis) + margin_sum).maybe_clamp(style_min, style_max)
-            }
-        }
+    if let Some(size) = contribution.definite(
+        item.resolved_minimum_main_size,
+        item.flex_shrink,
+        item.flex_grow,
+        item.is_scroll_container(),
+        main_sum(item.padding, dir) + main_sum(item.border, dir),
+    ) {
+        return size;
     }
+    let cross_axis_parent_size = constants.percentage_size().cross(dir);
+    let child_min_cross = item.min_size.cross(dir);
+    let child_max_cross = item.max_size.cross(dir);
+    let cross_axis_available_space = available_space
+        .cross(dir)
+        .map_definite_value(|val| {
+            (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val)) - cross_sum(item.margin, dir))
+                .max(0.0)
+        })
+        .maybe_clamp(child_min_cross, child_max_cross);
+    let cross_axis_available_space = item.cross_limit(dir, cross_axis_available_space, cross_axis_parent_size, S::calc);
+    let child_available_space = available_space.with_cross(dir, cross_axis_available_space);
+
+    let child_known_dimensions = {
+        let mut ckd = item.size.with_main(dir, None);
+        ckd.set_cross(
+            dir,
+            ckd.cross(dir)
+                .maybe_clamp(item.transferred_min.cross(dir), item.transferred_max.cross(dir)),
+        );
+        if item.is_stretched(dir) && ckd.cross(dir).is_none() {
+            let definite = !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
+            if item.preferred.is_none() || definite {
+                ckd.set_cross(dir, cross_axis_available_space.into_option());
+            }
+        }
+        ckd
+    };
+
+    let measured_main_size = view
+        .child_layout(
+            id(item.child),
+            size_probe(
+                child_known_dimensions,
+                constants.percentage_size(),
+                child_available_space,
+                dir,
+            ),
+            None,
+        )
+        .size
+        .main(dir);
+    let transferred_main_size = item
+        .preferred
+        .zip(child_known_dimensions.cross(dir))
+        .map(|(ratio, cross)| transfer(main_axis(dir), cross, ratio, item.box_sizing));
+    let inner_main_size = measured_main_size.maybe_max(transferred_main_size);
+    contribution.clamp(inner_main_size)
 }
 
 /// Taffy's `resolve_flexible_lengths`, for one line's items.
@@ -1630,13 +1799,11 @@ fn resolve_flexible_lengths(items: &mut [Item], constants: &Constants) {
             .iter_mut()
             .filter(|child| !child.frozen)
             .fold(0.0, |acc, child| -> f32 {
-                let resolved_min_main: Option<f32> = child.resolved_minimum_main_size.into();
-                let max_main = child.max_size.main(dir);
-                let clamped = child
-                    .target_size
-                    .main(dir)
-                    .maybe_clamp(resolved_min_main, max_main)
-                    .max(0.0);
+                let clamped = flex_item::clamp_target(
+                    child.target_size.main(dir),
+                    child.resolved_minimum_main_size,
+                    child.max_size.main(dir),
+                );
                 child.violation = clamped - child.target_size.main(dir);
                 child.target_size.set_main(dir, clamped);
                 child

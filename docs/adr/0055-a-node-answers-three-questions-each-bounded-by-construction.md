@@ -153,6 +153,18 @@ multipliers in that protocol produce every finding:
 | Flex | Blink's `ComputeMinMaxSizes`: a row sums its item contributions; a single-line column takes the largest; column-wrap is the declared exception. A width-alone question never runs `preliminary` | Taffy port, with the baseline from measures |
 | Grid | Taffy 0.15.1 column sizing, pinned. Its width-alone item probes are answered from the pair by the adapter in `View::child_layout` | Rows measured at the resolved column widths. The CSS Grid §12.1 re-resolution and the estimate step only for `depends_on_block` items |
 
+**One rule, one definition (D437, after IMA-INTRINSIC r1, class 58).** `Intrinsic` re-derives no rule that layout
+already computes.
+- **What each context shares** (following Blink):
+  - flex shares item construction (`ConstructAndAppendFlexItems(Phase::kRowIntrinsicSize)`);
+  - grid shares track sizing;
+  - block keeps its own min/max loop, but calls the same rule helpers as layout: clearance, new formatting
+    context, and margins.
+- **The phase is the type of the asking context.** `IntrinsicCx` offers only `Intrinsic`, so §1's bound stays a
+  compile-time fact.
+- **The pair's cold referee** is the node laid out under `MinContent` and `MaxContent` widths, never
+  `intrinsic.rs`. Chrome's goldens decide where it and Chrome disagree.
+
 ### 5. Gates (D417, D420)
 
 **By construction**, checked by engine debug asserts and compile-fail tests:

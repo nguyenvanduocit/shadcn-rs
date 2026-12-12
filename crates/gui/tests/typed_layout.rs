@@ -54,6 +54,8 @@ use taffy::{Layout, Point};
 mod baseline_edits;
 #[path = "typed_layout/ima.rs"]
 mod ima;
+#[path = "typed_layout/intrinsic_chrome.rs"]
+mod intrinsic_chrome;
 use gui::layout::engine::{Question, QuestionKind, TraceVariant, cold_answer, same_request, trace_ask};
 type Style = taffy::Style<String>;
 
@@ -4306,7 +4308,7 @@ fn run_traced(
         if report_ima {
             let mut bounds = Vec::new();
             ima::bounds(desc, 0, &mut bounds);
-            let mut counts = [0; 4];
+            let mut counts = [0; 6];
             ima_report_node(&fresh, desc, &mut bounds.into_iter(), &mut counts);
             eprintln!("IMA {seed} {what} {schedule:?} {counts:?}");
         }
@@ -6352,6 +6354,324 @@ fn ima_trace_review_sound_width_probe() {
     assert_eq!(result.merges, 0, "{result:?}");
 }
 
+fn intrinsic_input(width: AvailableSpace, height: f32) -> taffy::LayoutInput {
+    taffy::LayoutInput {
+        axis: taffy::RequestedAxis::Horizontal,
+        known_dimensions: Size::NONE,
+        available_space: Size {
+            width,
+            height: AvailableSpace::Definite(height),
+        },
+        ..probe(0., height)
+    }
+}
+
+fn intrinsic_runs(n: &N) -> (usize, usize) {
+    let mut pairs = 0_usize;
+    let mut others = 0;
+    for q in n.questions().iter().filter(|q| q.ran) {
+        if q.raw.axis == taffy::RequestedAxis::Horizontal && q.raw.run_mode == taffy::RunMode::ComputeSize {
+            pairs += 1;
+        } else {
+            others += 1;
+        }
+    }
+    let mut extra = pairs.saturating_sub(1);
+    for child in &n.children {
+        let (duplicates, sizes) = intrinsic_runs(child);
+        extra += duplicates;
+        others += sizes;
+    }
+    (extra, others)
+}
+
+// Vary keyword order, available height and fit width independently. A
+// fresh subtree would have the same wrong cost, so count executions too.
+fn intrinsic_generator(variant: TraceVariant) -> (usize, usize) {
+    use AvailableSpace::{Definite, MaxContent, MinContent};
+    let mut faults = (0, 0);
+    for seed in 1..=12 {
+        let mut rng = Rng(seed);
+        let floor = rng.below(10) as f32;
+        let mut tree = css_box(
+            Style {
+                display: Display::Block,
+                ..padded(2.)
+            },
+            vec![
+                N::row(Style::default(), |r| {
+                    r.hug(text("ab cd"));
+                    r.fit(1., text("one two")).min(floor);
+                }),
+                sized(15., 20.),
+            ],
+        );
+        tree.recount();
+        tree.trace_questions();
+        tree.trace_variant(variant);
+        let mut probes = [(MinContent, 39. + floor), (MaxContent, 88.), (Definite(60.), 60.)];
+        probes.rotate_left(rng.below(3));
+        tree.question_pass(&mut |n| {
+            for (i, (space, expected)) in probes.into_iter().enumerate() {
+                let p = intrinsic_input(space, 20. * i as f32);
+                assert_eq!(trace_ask(n, p, &mut Count::default()).size.width, expected);
+            }
+        });
+        assert!(tree.questions().iter().any(|q| q.ran));
+        let (extra, sizes) = intrinsic_runs(&tree);
+        faults.0 += extra;
+        faults.1 += sizes;
+    }
+    faults
+}
+
+#[test]
+fn intrinsic_pair_runs_once_across_keywords_and_heights() {
+    assert_eq!(intrinsic_generator(TraceVariant::Normal), (0, 0));
+}
+
+#[test]
+fn intrinsic_generator_catches_layout_and_height_key() {
+    assert!(intrinsic_generator(TraceVariant::IntrinsicHeight).0 > 0);
+    assert!(intrinsic_generator(TraceVariant::IntrinsicLayout).1 > 0);
+}
+
+#[test]
+fn intrinsic_keyword_is_exact_before_measure_lookup() {
+    let mut n = typed_part();
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        let p = taffy::LayoutInput {
+            axis: taffy::RequestedAxis::Both,
+            ..intrinsic_input(AvailableSpace::MinContent, 80.)
+        };
+        let first = trace_ask(n, p, &mut Count::default());
+        let second = trace_ask(n, probe(35., 80.), &mut Count::default());
+        assert_eq!(first.size, second.size);
+        assert_eq!(first.baselines, second.baselines);
+        assert!(!n.questions().last().expect("exact delivery").ran);
+    });
+}
+
+#[test]
+fn intrinsic_pair_invalidates_on_a_descendant_edit() {
+    let mut n = typed_part();
+    n.recount();
+    let ask = |n: &mut N| {
+        n.trace_questions();
+        n.question_pass(&mut |n| {
+            for space in [AvailableSpace::MaxContent, AvailableSpace::MinContent] {
+                trace_ask(n, intrinsic_input(space, 0.), &mut Count::default());
+            }
+        });
+        assert_eq!(intrinsic_runs(n), (0, 0));
+        n.questions()
+            .iter()
+            .map(|q| f32::from_bits(q.answer.size[0]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ask(&mut n), [126., 35.]);
+    n.children[0].leaf = Some(Leaf::Text("x".into()));
+    let change = n.children[0].settle(false, true, Change::None);
+    n.settle_child(0, change);
+    assert_eq!(ask(&mut n), [98., 7.]);
+}
+
+#[test]
+fn intrinsic_flex_contributions_resolve_before_placement() {
+    for wrap in [FlexWrap::NoWrap, FlexWrap::Wrap] {
+        let mut n = css_box(
+            Style {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                flex_wrap: wrap,
+                gap: Size {
+                    width: length(5.),
+                    height: length(0.),
+                },
+                ..Style::default()
+            },
+            vec![text("ab cd"), text("abc def")],
+        );
+        n.trace_questions();
+        n.question_pass(&mut |n| {
+            let min = if wrap == FlexWrap::Wrap { 21. } else { 40. };
+            for (space, expected) in [(AvailableSpace::MinContent, min), (AvailableSpace::MaxContent, 89.)] {
+                assert_eq!(
+                    trace_ask(n, intrinsic_input(space, 30.), &mut Count::default())
+                        .size
+                        .width,
+                    expected
+                );
+            }
+            assert_eq!(intrinsic_runs(n), (0, 0));
+            let place = taffy::LayoutInput {
+                axis: taffy::RequestedAxis::Both,
+                run_mode: taffy::RunMode::PerformLayout,
+                ..intrinsic_input(AvailableSpace::MaxContent, 30.)
+            };
+            assert_eq!(trace_ask(n, place, &mut Count::default()).size.width, 89.);
+            assert_eq!(
+                n.questions().last().expect("placed").projected.known_dimensions.width,
+                Some(89.)
+            );
+        });
+    }
+}
+
+#[test]
+fn intrinsic_width_never_asks_for_a_line_height() {
+    let mut n = flex_column(vec![typed_part(), text("ab cd")]);
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        let p = intrinsic_input(AvailableSpace::MaxContent, 100.);
+        assert_eq!(trace_ask(n, p, &mut Count::default()).size.width, 126.);
+    });
+    assert_eq!(intrinsic_runs(&n), (0, 0));
+}
+
+#[test]
+fn intrinsic_wrapping_column_sums_line_widths_at_its_own_height() {
+    let mut n = css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            flex_wrap: FlexWrap::Wrap,
+            gap: Size {
+                width: length(4.),
+                height: length(0.),
+            },
+            ..Style::default()
+        },
+        vec![sized(20., 20.), sized(30., 20.)],
+    );
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        for (height, widest) in [(25., 54.), (40., 30.), (25., 54.)] {
+            for (space, expected) in [(AvailableSpace::MinContent, 30.), (AvailableSpace::MaxContent, widest)] {
+                let mut p = intrinsic_input(space, 100.);
+                p.known_dimensions.height = Some(height);
+                assert_eq!(trace_ask(n, p, &mut Count::default()).size.width, expected);
+            }
+        }
+        assert_eq!(n.questions().iter().filter(|q| q.ran).count(), 2);
+        for child in &n.children {
+            assert!(child.questions().iter().all(|q| q.kind() != QuestionKind::Layout));
+        }
+    });
+}
+
+#[test]
+fn intrinsic_inline_uses_the_corresponding_atomic_contribution() {
+    struct Inline;
+    impl Measure for Inline {
+        type Cx = Count;
+        fn measure(&self, _: &mut Count, _: Size<Option<f32>>, space: Size<AvailableSpace>) -> Measured {
+            text_size("abc def", space.width).into()
+        }
+        fn measure_inline(
+            &self,
+            _: &mut Count,
+            _: Size<Option<f32>>,
+            _: Size<AvailableSpace>,
+            boxes: &[gui::layout::engine::InlineBox],
+        ) -> Measured {
+            Size {
+                width: boxes[0].width,
+                height: 20.,
+            }
+            .into()
+        }
+    }
+    let mut n = Node::<Style, _>::new(Style::default(), Some(Inline));
+    n.children.push(Node::new(Style::default(), Some(Inline)));
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        for (space, expected) in [(AvailableSpace::MinContent, 21.), (AvailableSpace::MaxContent, 49.)] {
+            assert_eq!(
+                trace_ask(n, intrinsic_input(space, 0.), &mut Count::default())
+                    .size
+                    .width,
+                expected
+            );
+        }
+        assert_eq!(n.children[0].questions().iter().filter(|q| q.ran).count(), 1);
+        assert!(
+            n.children[0]
+                .questions()
+                .iter()
+                .all(|q| q.kind() == QuestionKind::Intrinsic)
+        );
+    });
+}
+
+#[test]
+fn intrinsic_grid_columns_skip_baseline_placement() {
+    let mut n = css_box(
+        Style {
+            display: Display::Grid,
+            align_items: AlignItems::BASELINE,
+            grid_template_columns: vec![auto(), auto()],
+            ..Style::default()
+        },
+        vec![text("abc def"), text("ab")],
+    );
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        for (space, expected) in [(AvailableSpace::MinContent, 35.), (AvailableSpace::MaxContent, 63.)] {
+            assert_eq!(
+                trace_ask(n, intrinsic_input(space, 0.), &mut Count::default())
+                    .size
+                    .width,
+                expected
+            );
+        }
+    });
+    assert_eq!(intrinsic_runs(&n), (0, 0));
+}
+
+#[test]
+fn intrinsic_block_uses_height_only_when_a_child_consumes_it() {
+    for tall in [false, true] {
+        let leaf = if tall {
+            Leaf::Tall("ab cd ef gh".into())
+        } else {
+            Leaf::Text("ab cd ef gh".into())
+        };
+        let mut n = css_box(
+            Style {
+                display: Display::Block,
+                ..Style::default()
+            },
+            vec![N::new(
+                Style {
+                    size: Size {
+                        width: auto(),
+                        height: percent(1.),
+                    },
+                    ..Style::default()
+                },
+                Some(leaf),
+            )],
+        );
+        n.recount();
+        n.trace_questions();
+        n.question_pass(&mut |n| {
+            for h in [20., 80., 20.] {
+                let mut p = intrinsic_input(AvailableSpace::MaxContent, h);
+                p.known_dimensions.height = Some(h);
+                let expected = if tall { if h == 20. { 84. } else { 21. } } else { 77. };
+                assert_eq!(trace_ask(n, p, &mut Count::default()).size.width, expected);
+            }
+        });
+        assert_eq!(n.questions().iter().filter(|q| q.ran).count(), if tall { 2 } else { 1 });
+    }
+}
+
 #[test]
 fn ima_trace_review_observer_modes() {
     let mut n = text("word");
@@ -6382,14 +6702,18 @@ fn ima_trace_review_distinct_available_widths() {
     let a = probe(40.0, 100.0);
     let mut b = a;
     b.available_space.width = AvailableSpace::Definite(80.0);
-    n.question_pass(&mut |n| {
-        for p in [a, b] {
-            trace_ask(n, p, &mut Count::default());
-        }
-        assert_eq!(n.passes().measures(), 2);
-        assert!(!n.passes().repeated());
-        trace_ask(n, a, &mut Count::default());
-        assert!(n.passes().repeated());
+    // D430: the cold observer judges raw identities. The live D397
+    // cell deliberately merges available widths under a known width.
+    with_precision(Precision::Off, || {
+        n.question_pass(&mut |n| {
+            for p in [a, b] {
+                trace_ask(n, p, &mut Count::default());
+            }
+            assert_eq!(n.passes().measures(), 2);
+            assert!(!n.passes().repeated());
+            trace_ask(n, a, &mut Count::default());
+            assert!(n.passes().repeated());
+        })
     });
 }
 
@@ -6804,10 +7128,12 @@ fn ima_trace_review_lint_super_imports() {
     }
 }
 
-fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, counts: &mut [usize; 4]) {
+fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, counts: &mut [usize; 6]) {
     let f = ima::inspect(n.questions(), |p| ima_answer(build(d), p));
     let bound = bounds.next().expect("every node has a bound");
     counts[0] += usize::from(f.measures > bound);
+    counts[4] += usize::from(f.measures > bound && f.intrinsic_measures != 0);
+    counts[5] += usize::from(f.measures > bound && d.css && matches!(d.css_kind, Css::RowWrap | Css::FlowRoot));
     if std::env::var_os("IMA_REPORT").is_some()
         && let Some(q) = n.questions().first()
         && (f.measures > bound || f.layouts > 1 || f.merges > 0)
@@ -6826,8 +7152,41 @@ fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, co
 }
 
 #[test]
+fn intrinsic_row_wrap_and_flow_root_stay_within_two_measures() {
+    fn check(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, kind: Css) -> usize {
+        let bound = bounds.next().expect("model covers each node");
+        let hit = d.css && d.css_kind == kind && bound == 2 && !n.questions().is_empty();
+        if hit {
+            let f = ima::inspect(n.questions(), |p| ima_answer(build(d), p));
+            assert!(f.measures <= bound && f.intrinsic_measures == 0, "{kind:?}: {f:?}");
+        }
+        usize::from(hit)
+            + n.children
+                .iter()
+                .zip(&d.children)
+                .map(|(child, desc)| check(child, desc, bounds, kind))
+                .sum::<usize>()
+    }
+    for (seed, kind) in [(1, Css::RowWrap), (1_000_000, Css::FlowRoot)] {
+        let (d, space) = seeded(seed);
+        let mut bounds = Vec::new();
+        ima::bounds(&d, 0, &mut bounds);
+        for s in FOUR {
+            let mut n = build(&d);
+            n.recount();
+            n.trace_questions();
+            n.compute_root(space, &mut Count::default(), s);
+            assert!(
+                check(&n, &d, &mut bounds.iter().copied(), kind) > 0,
+                "{seed} lost {kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn ima_trace_seeded_model_report() {
-    let mut counts = [0; 4];
+    let mut counts = [0; 6];
     for seed in generator_seeds(8) {
         let (desc, space) = seeded(seed);
         let mut bounds = Vec::new();
@@ -6843,8 +7202,10 @@ fn ima_trace_seeded_model_report() {
     assert_eq!(counts[1], 0, "a node ran layout twice");
     assert_eq!(counts[3], 0, "an answer differs from fresh replay");
     eprintln!(
-        "IMA report above structural bound / M2 layouts / M3 repeats and equal splits / unequal merges: {counts:?}"
+        "IMA report over bound / M2 layouts / M3 repeats and equal splits / unequal merges / over with M1 / over row-wrap or flow-root: {counts:?}"
     );
+    assert_eq!(counts[4], 0, "intrinsic-origin measures exceeded the structural bound");
+    assert_eq!(counts[5], 0, "row-wrap or flow-root exceeded the structural bound");
 }
 
 fn ima_space() -> Size<AvailableSpace> {
@@ -6876,6 +7237,12 @@ fn ima_trace_ratio_chain_diagnosis() {
                 (0, "M1")
             } else if p.run_mode == taffy::RunMode::PerformLayout
                 || p.known_dimensions.width == Some(n.layout().size.width)
+                // A measure with a keyword can resolve to the final width.
+                // Judge that from the delivered answer and the final box.
+                || (p.axis == taffy::RequestedAxis::Both
+                    && p.known_dimensions.width.is_none()
+                    && !matches!(p.available_space.width, AvailableSpace::Definite(_))
+                    && q.answer.size[0] == n.layout().size.width.to_bits())
             {
                 (3, "actual")
             } else {

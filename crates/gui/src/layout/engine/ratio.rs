@@ -206,6 +206,27 @@ pub(super) fn block_definite(input: &LayoutInput) -> bool {
                 && input.sizing_mode == SizingMode::ContentSize))
 }
 
+/// A column's content-size suggestion for a ratio container uses
+/// the same indefinite block basis as its flex basis (D425). The
+/// transfer supplies the height. Only the inline limit can change it.
+pub(super) fn project_block_limit<S: super::NodeStyle, L: super::Measure>(
+    node: &super::Node<S, L>,
+    input: &mut LayoutInput,
+) {
+    if input.run_mode == RunMode::ComputeSize
+        && input.axis == RequestedAxis::Vertical
+        && input.sizing_mode == SizingMode::ContentSize
+        && !block_definite(input)
+        && input.known_dimensions.height.is_none()
+        && node.leaf.is_none()
+        && node.typed.is_none()
+        && !node.children.is_empty()
+        && of(&node.style.view()).is_some()
+    {
+        input.available_space.height = AvailableSpace::MaxContent;
+    }
+}
+
 /// The children's percentage basis, before applying the automatic minimum.
 /// An imposed height (e.g. flexed main size or stretched cross size)
 /// already occupies the axis and precludes a vertical transfer.
@@ -367,8 +388,23 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
     {
         imposed.height = None;
     }
+    let Some(r) = preferred else {
+        // A parent-supplied flex target has already been resolved. The
+        // padding floor applies to styled sizes, as in row and stack.
+        let known = imposed.or(fixed.or(styled).maybe_max(floor));
+        return (
+            if !matches!(
+                view.node.style.display(),
+                taffy::Display::Block | taffy::Display::FlowRoot
+            ) {
+                known
+            } else {
+                known.maybe_max(floor)
+            },
+            None,
+        );
+    };
     let mut known = imposed.or(fixed).or(styled).maybe_max(floor);
-    let Some(r) = preferred else { return (known, None) };
     drop(style);
     if known == Size::NONE && !(input.run_mode == RunMode::ComputeSize && input.axis == RequestedAxis::Horizontal) {
         let width = measure_width(
