@@ -119,6 +119,22 @@ impl<T: Item> Node<T> {
         self.totals().count
     }
 
+    /// This node's `Arc` allocation (its two counts, then the node, as
+    /// `ArcInner` lays them out), its vector's capacity and its children's.
+    #[cfg(any(test, feature = "testing"))]
+    fn heap_bytes(&self) -> usize {
+        let arc = std::alloc::Layout::new::<[usize; 2]>()
+            .extend(std::alloc::Layout::new::<Self>())
+            .map_or(0, |(layout, _)| layout.pad_to_align().size());
+        match self {
+            Self::Leaf { items, .. } => arc.saturating_add(items.capacity().saturating_mul(size_of::<T>())),
+            Self::Inner { children, .. } => children.iter().fold(
+                arc.saturating_add(children.capacity().saturating_mul(size_of::<Arc<Self>>())),
+                |sum, child| sum.saturating_add(child.heap_bytes()),
+            ),
+        }
+    }
+
     /// Items in a leaf, children in an inner node.
     fn entries(&self) -> usize {
         match self {
@@ -363,6 +379,15 @@ impl<T: Item> SumTree<T> {
     #[must_use]
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// The heap bytes its nodes hold, as the allocator was asked for them:
+    /// each node's `Arc` allocation and its vector's capacity. A node a
+    /// snapshot shares is counted in each tree that holds it.
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.0.heap_bytes()
     }
 
     /// Borrow the item at zero-based index `i`, if it exists.

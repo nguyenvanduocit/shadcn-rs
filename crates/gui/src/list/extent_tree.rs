@@ -167,6 +167,15 @@ impl ExtentTree {
         self.runs.len()
     }
 
+    /// The heap bytes its runs hold, as the allocator was asked for them
+    /// (a heap referee's allowance for the tree, issue 34).
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.runs.heap_bytes()
+    }
+
     /// The height unmeasured rows take, in units: the mean of the rows
     /// measured (rounded to the nearest unit), the one it was made with
     /// while none is. O(1).

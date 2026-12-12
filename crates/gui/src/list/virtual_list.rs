@@ -2148,6 +2148,14 @@ impl ListState {
         self.read(|s| s.extents.runs()).unwrap_or(0)
     }
 
+    /// The heap bytes its height tree holds ([`ExtentTree::heap_bytes`]).
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn extent_heap_bytes(&self) -> usize {
+        self.read(|s| s.extents.heap_bytes()).unwrap_or(0)
+    }
+
     /// Build `px` pixels of rows beyond the viewport on each side (one
     /// viewport by default).
     pub fn set_prefetch(&self, px: f32) {

@@ -6577,3 +6577,55 @@ fn a_retired_mailbox_lets_go_of_its_handler_at_once() {
         "the retired handler's capture is gone"
     );
 }
+
+/// Issue 34 (class 13): on a clock that stands still, as a scripted or
+/// replayed one does, the time windows let go of no step. A container's
+/// speed steps, a gesture's lift steps and the motion handed to the UI
+/// keep their newest few all the same: from the thousandth event on, wheel
+/// and trackpad events at one instant allocate nothing. The referee is the
+/// allocator's count; with every step kept (the broken variant) it counts
+/// each vector's doubling.
+#[test]
+fn class13_steps_at_one_instant_keep_a_bounded_history() {
+    // Which history the events feed: a wheel's container, a trackpad
+    // gesture, the motion the UI keeps of one.
+    let run = |unbounded: bool, which: u8| -> u64 {
+        let was = super::scroll::set_unbounded_steps(unbounded);
+        let nodes = vec![node(1, 0.0, 1.0e7)];
+        let mut s = Scrolls::default();
+        let mut motion = GestureMotion::default();
+        let to = HitTarget {
+            key: NodeKey(1),
+            slot: None,
+            owner: None,
+        };
+        let events = |s: &mut Scrolls, motion: &mut GestureMotion| {
+            for _ in 0..1000 {
+                match which {
+                    0 => {
+                        s.scroll(&nodes, WheelTarget(0, None), y(1.0), 0);
+                    }
+                    1 => {
+                        s.gesture(&nodes, Some(WheelTarget(0, None)), y(1.0), (0_u64, 7), false);
+                    }
+                    _ => motion.record(7, 0, y(1.0), false, to),
+                }
+            }
+        };
+        events(&mut s, &mut motion);
+        let ((), allocations) = crate::heap::allocations(|| events(&mut s, &mut motion));
+        super::scroll::set_unbounded_steps(was);
+        allocations
+    };
+    for which in 0..3 {
+        assert_eq!(
+            run(false, which),
+            0,
+            "{which}: events past the thousandth allocate nothing"
+        );
+        assert!(
+            run(true, which) > 0,
+            "{which}: the referee counts a history kept without end"
+        );
+    }
+}

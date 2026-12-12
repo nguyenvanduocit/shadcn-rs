@@ -60,6 +60,44 @@ const SPEED_WINDOW: f32 = 0.1;
 /// that stopped before lifting fling slower, and not at all past it.
 const FLING_WINDOW: f32 = 0.15;
 
+/// The most steps a container's speed ([`SPEED_WINDOW`]) or a gesture's
+/// lift ([`FLING_WINDOW`]) is measured over: the newest, as Flutter's
+/// `VelocityTracker` keeps its last 20 samples within its 100 ms horizon
+/// (`velocity_tracker.dart` `_historySize`). The windows bound the steps
+/// only while time passes; a scripted or replayed clock that stands still
+/// would keep every step (issue 34: 24 bytes a wheel step, without end).
+/// With events evenly spaced, 64 keeps every step of the lift window up to
+/// 426 events a second (64 steps span 150 ms at 426⅔) and of the speed
+/// window up to 640, so a live device's speed is what the window alone
+/// gives.
+const RECENT_STEPS: usize = 64;
+
+/// `steps` to the newest [`RECENT_STEPS`], after a push.
+fn keep_newest<T>(steps: &mut Vec<T>) {
+    #[cfg(any(test, feature = "testing"))]
+    if UNBOUNDED_STEPS.get() {
+        return;
+    }
+    if let Some(over) = steps.len().checked_sub(RECENT_STEPS)
+        && over > 0
+    {
+        steps.drain(..over);
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static UNBOUNDED_STEPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Keep every step of a speed or a lift on this thread, as before issue
+/// 34 (a deliberately broken variant for the heap referees that must catch
+/// it); the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_unbounded_steps(on: bool) -> bool {
+    UNBOUNDED_STEPS.replace(on)
+}
+
 /// How long an overlay scrollbar stays shown after the user last scrolled
 /// its container, then how long it takes to fade out, seconds (cc's
 /// overlay scrollbar fade delay and duration, `ScrollbarAnimationController`).
@@ -410,7 +448,8 @@ struct Gesture {
     /// The platform gesture's identity ([`super::latch::Went::began`]).
     began: u64,
     predictor: ScrollPredictor,
-    /// Its events of the last [`FLING_WINDOW`]: (when, delta).
+    /// Its events of the last [`FLING_WINDOW`], the newest
+    /// [`RECENT_STEPS`] of them: (when, delta).
     recent: Vec<(u64, Exact)>,
     /// How much of its events' motion (resampled) moved the container:
     /// exactly what it moved it by, an edge's stop taken out.
@@ -421,8 +460,8 @@ struct Gesture {
 
 impl Gesture {
     /// Its speed when the fingers lifted at `at`, pixels a second: what it
-    /// moved from its first event within [`FLING_WINDOW`] of `at`, over the
-    /// time from that event to `at`.
+    /// moved from its first event kept within [`FLING_WINDOW`] of `at` (of
+    /// the newest [`RECENT_STEPS`]), over the time from that event to `at`.
     fn lift_velocity(&self, at: u64) -> (f32, f32) {
         let mut recent = self
             .recent
@@ -462,10 +501,11 @@ pub(super) struct Flinging {
 }
 
 /// A precise gesture's motion so far, as whichever side routes it keeps
-/// it: its events of the last [`FLING_WINDOW`] and when its fingers
-/// lifted. It goes with the gesture's latch between the compositor and
-/// the UI (ADR-0033, "One owner of a gesture's latch"), so the fling at
-/// its lift is the same whichever side took its events or its lift.
+/// it: its events of the last [`FLING_WINDOW`] (the newest
+/// [`RECENT_STEPS`] of them) and when its fingers lifted. It goes with the
+/// gesture's latch between the compositor and the UI (ADR-0033, "One owner
+/// of a gesture's latch"), so the fling at its lift is the same whichever
+/// side took its events or its lift.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GestureMotion {
     /// The gesture's identity ([`super::latch::Went::began`]).
@@ -497,6 +537,7 @@ impl GestureMotion {
         if delta != (0, 0) && self.lifted.is_none() {
             self.recent.retain(|(t, _)| span(*t, at) <= FLING_WINDOW);
             self.recent.push((at, delta));
+            keep_newest(&mut self.recent);
         }
         if lifted && self.lifted.is_none() {
             self.lifted = Some(at);
@@ -532,6 +573,7 @@ pub(super) struct Scrolls {
     /// not ask for a main frame. Input, flings and completed glides do.
     wake: bool,
     /// What the compositor moved each container by lately, when: its speed.
+    /// The steps of the last [`SPEED_WINDOW`], the newest [`RECENT_STEPS`].
     moves: Map<ScrollerId, Vec<Step>>,
     /// Whether a trackpad gesture is flung on after the fingers lift: the
     /// platform sends no momentum of its own.
@@ -811,6 +853,7 @@ impl Scrolls {
         let m = self.moves.entry(id).or_default();
         m.retain(|(t, _)| span(*t, at) < SPEED_WINDOW);
         m.push((at, moved));
+        keep_newest(m);
         Some(moved)
     }
 
@@ -836,7 +879,8 @@ impl Scrolls {
 
     /// How fast the compositor scrolls `id` at `at`, offset pixels a
     /// second: a fling's own speed, else what it moved over the last
-    /// [`SPEED_WINDOW`], from its first event there to its last.
+    /// [`SPEED_WINDOW`] (its newest [`RECENT_STEPS`] steps there), from its
+    /// first event kept to its last.
     fn speed(&self, id: ScrollerId, at: u64) -> (f32, f32) {
         if let Some(g) = &self.gesture
             && id_of(&g.node) == id
@@ -921,6 +965,7 @@ impl Scrolls {
             g.predictor.push(at, delta);
             g.recent.retain(|(t, _)| span(*t, at) <= FLING_WINDOW);
             g.recent.push((at, delta));
+            keep_newest(&mut g.recent);
         }
         // Flung from this gesture's own samples: its container took it.
         // The fling goes on from where its events put the content, all of

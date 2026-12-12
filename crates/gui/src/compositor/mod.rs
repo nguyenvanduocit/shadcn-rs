@@ -45,7 +45,7 @@ pub use outbox::{Outbox, Pulled};
 pub(crate) use scroll::{GestureMotion, wheel_moves, wheel_takes};
 
 #[cfg(any(test, feature = "testing"))]
-pub use self::scroll::{Fling, ScrollPredictor};
+pub use self::scroll::{Fling, ScrollPredictor, set_unbounded_steps};
 use self::scroll::{Scrolls, WheelTarget};
 pub use self::thread::FrameStat;
 use crate::geometry::Bounds;
