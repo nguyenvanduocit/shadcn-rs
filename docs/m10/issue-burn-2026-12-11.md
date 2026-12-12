@@ -76,6 +76,21 @@ Progress (updated as tasks land):
   - **Layout bridge counts:** docs/research-2026-12-12-layout-bridge-root.md, ADR-0055 IMA (proposed), D416–D421.
     Intrinsic pair, measures carry baselines, one layout per child per parent run, keys by projection, a derived
     measure model replaces calibrated constants. L2F-RATIO-DEPTH parked (D419; #1085 → IMA-KEYS). Filed 1097, 1098.
+- STEADY-LIST-HOOK: merged 83c31cc1 (923 fixed; 922 → LIST-OUTPUTS; r2 anchor fix under D413, Codex r2 PASS).
+- DOCS-ROOT-RESEARCH: merged 30dffad2 (ADR-0054, ADR-0055, three root notes, D405–D422, loop-breaking procedure).
+- SCROLL-OVERFLOW-RANGE: merged e3f8bfea (148, 1099). r2 Codex found class 35 again (leaf overflow from gui), so it went to
+  the architect: D423, the referee measures leaves from the test's own data. That exposed #1099 (leaf overflow before the
+  clamp); EM D424 granted r4; r4 PASS on both reviews.
+- LIST-OUTPUTS: merged 69f2ffd6 (35, 879, 1100; class 57; r1 Codex FAIL on held end space, r2 PASS both). 922 →
+  HANDLE-WORKLIST.
+- LIST-OUTPUTS-PORT: stopped on engine gap #1107 (ListView lacks end space). D427 adds `end_space`. Task
+  LIST-OUTPUTS-END (engine) runs first, then the port resumes.
+- L2F-FIX r1: FAIL. Claude F1: the content minimum is applied under `min-height: 0` (an r1 regression). Codex: the
+  ratio percentage basis is lost in definite-height rows. Loop check (D422): ratio rules are spread over 46 sites in 5
+  files. D426 creates RATIO (one `ratio.rs`, a Chrome golden matrix, class 58), which takes 1102, 1103, 1104 and 1108.
+  L2F-FIX r2 shrinks to 1034, 1040 and F1.
+- Order now: LIST-OUTPUTS-END → L2F-FIX r2 → LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → IMA-TRACE →
+  L2F-BASELINE → RATIO → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → L2F-ITEMS-*.
 - Next L2F order: L2F-FIX (1034, 1040) → IMA-TRACE → L2F-BASELINE (6.3-astra) → IMA-INTRINSIC (6.3-astra) →
   IMA-KEYS (6.3-astra) → IMA-GATES → L2F-ITEMS-ENGINE → ports.
 - Next: the L2F split, then the rest of tier 3 (LIST-THREAD-SPAWN,

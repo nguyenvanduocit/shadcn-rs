@@ -1,6 +1,6 @@
 //! ADR-0054. The referee observes the presented tree and owns the data model.
 use super::*;
-use crate::list::{Edge, Hold, ListView, RowLayout, Stick};
+use crate::list::{Edge, Hold, RowLayout, Stick};
 use crate::reactive::{Effect, Scope, watch};
 
 #[test]
@@ -236,6 +236,153 @@ fn class3_dispose_a_queued_owner() {
         assert_eq!(calls.get(), 0);
     }
     first.dispose();
+}
+
+fn sibling_requests(row: u64, room: f32, cold: bool) {
+    let [a, b, c] = std::array::from_fn(|_| ListState::new(20.0));
+    let mut scene = scenario(move || {
+        let list = |state: ListState| virtual_each(&state, || 8, |i| i, |_| div().height(20.0)).height(100.0);
+        div()
+            .width(300.0)
+            .child(list(a))
+            .child(list(b))
+            .child(list(c))
+            .into_element()
+    });
+    scene.check_cold(cold);
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let scope = Scope::new();
+    scope.run(|| {
+        for (sender, value) in [(a, room), (c, 0.0)] {
+            let log = writes.clone();
+            watch(
+                move || sender.view().top,
+                move |_, _| {
+                    log.borrow_mut().push(value);
+                    b.set_end_space(value);
+                },
+            );
+        }
+        let log = observed.clone();
+        Effect::new(move || log.borrow_mut().push(b.view().end_space));
+    });
+    // A requests and C cancels during one walk of an already laid-out
+    // frame. B never builds a spacer, even though its hook runs between them.
+    scene.act("sibling requests", || {
+        a.scroll_to_row(row);
+        c.scroll_to_row(row);
+    });
+    scene.frame("walk siblings").unwrap();
+    assert_eq!(*writes.borrow(), [room, 0.0]);
+    let middle = scene
+        .last()
+        .walk()
+        .filter(|n| n.name == Some("virtual-list-viewport"))
+        .nth(1)
+        .unwrap();
+    assert_eq!(middle.scroll(OUTSIDE).unwrap().max.1, 60.0);
+    assert_eq!(*observed.borrow(), [0.0]);
+    scope.dispose();
+}
+
+#[test]
+fn publish_only_the_room_that_was_laid_out() {
+    sibling_requests(1, 40.0, crate::app::cold_check_asked());
+}
+
+// The virtual scrollbar in primitives/tests/structure.rs uses a 140 px
+// track and an 18 px minimum thumb, even in a rebased million-row list.
+fn distant_window() -> (Scenario, ListState) {
+    let list = ListState::new(28.0);
+    list.set_prefetch(12.0 * 28.0);
+    list.hide_scrollbar(true);
+    let mut scene = Scenario::measuring(
+        move || {
+            virtual_each(&list, || 1_000_000, |i| i, |_| div().height(28.0))
+                .height(140.0)
+                .into_element()
+        },
+        200,
+        140,
+        1.0,
+    )
+    .unwrap();
+    scene.settle().unwrap();
+    scene.act("far", || list.scroll_to_row(700_000));
+    scene.settle().unwrap();
+    (scene, list)
+}
+
+fn frame_max(scene: &Scenario) -> f64 {
+    let viewport = scene
+        .last()
+        .walk()
+        .find(|n| n.name == Some("virtual-list-viewport"))
+        .unwrap();
+    f64::from(viewport.scroll(OUTSIDE).unwrap().max.1)
+}
+
+#[test]
+fn published_manual_room_matches_the_change_to_the_settled_range() {
+    let (mut scene, list) = distant_window();
+    let before = frame_max(&scene);
+    scene.act("beyond the spacer limit", || list.set_end_space(134_217_728.0));
+    scene.frame("settled range").unwrap();
+    let view = list.view();
+    let delta = frame_max(&scene) - before;
+    assert_eq!(view.top, 19_600_000.0);
+    assert!(
+        (view.end_space - delta).abs() < 16.0,
+        "published={} range_delta={delta}",
+        view.end_space
+    );
+    assert_eq!(view.end_space, 67_108_864.0 - 1.0 / 64.0);
+}
+
+#[test]
+fn class9_34_57_derived_thumb_follows_end_space_alone() {
+    let (mut scene, list) = distant_window();
+    let thumb = list.derive(move |view, _| {
+        let total = view.extent + view.end_space;
+        let track = f64::from(view.viewport);
+        let length = (track * track / total).max(18.0);
+        (track - length) * view.top / (total - track)
+    });
+    let observed = Rc::new(Cell::new(0.0));
+    let out = observed.clone();
+    let owner = Effect::new(move || out.set(thumb.get()));
+    let before = observed.get();
+    assert!((before - 85.40043).abs() < 0.001, "{before}");
+    scene.act("extend just the end", || list.set_end_space(28_000_000.0));
+    scene.frame("same-frame thumb").unwrap();
+    let after = observed.get();
+    assert!((after - 42.70011).abs() < 0.001, "thumb offset {before} -> {after}");
+    owner.dispose();
+}
+
+#[test]
+fn class9_57_end_space_reads_the_settled_publication() {
+    let list = ListState::new(20.0);
+    let mut scene = simple(list);
+    let scope = Scope::new();
+    let runs = scope.run(|| counter(move || list.end_space()));
+    scene.act("request space", || {
+        list.set_end_space(40.0);
+        assert_eq!(list.end_space(), 0.0);
+    });
+    scene.frame("applied").unwrap();
+    assert_eq!((list.end_space(), runs.get()), (40.0, 2));
+    scene.act("same settled space", || {
+        list.set_end_space(20.0);
+        list.set_end_space(40.0);
+    });
+    scene.frame("unchanged").unwrap();
+    assert_eq!((list.end_space(), runs.get()), (40.0, 2));
+    scene.act("remove space", || list.set_end_space(0.0));
+    scene.frame("natural end").unwrap();
+    assert_eq!((list.end_space(), runs.get()), (0.0, 3));
+    scope.dispose();
 }
 
 #[test]
@@ -497,9 +644,19 @@ fn class37_plain_scroll_follows_releases_and_rearms() {
     assert_eq!(h.offset().1, 300.0);
 }
 
+// Keep equality independent of ListView's publication guard.
+#[derive(Debug, PartialEq, Clone)]
+struct Geometry {
+    width: f32,
+    viewport: f32,
+    top: f64,
+    extent: f64,
+    end_space: f64,
+}
+
 #[derive(Debug, PartialEq, Clone)]
 struct Snapshot {
-    view: ListView,
+    view: Geometry,
     rows: Rc<[RowLayout]>,
     focus: Option<u64>,
     stick: Stick,
@@ -507,8 +664,15 @@ struct Snapshot {
 }
 
 fn read(list: ListState) -> Snapshot {
+    let view = list.view();
     Snapshot {
-        view: list.view(),
+        view: Geometry {
+            width: view.width,
+            viewport: view.viewport,
+            top: view.top,
+            extent: view.extent,
+            end_space: view.end_space,
+        },
         rows: list.rows(),
         focus: list.focused_row(),
         stick: list.stick(),
@@ -612,11 +776,12 @@ fn expected(scene: &mut Scenario, model: &Model) -> (Snapshot, Anchor) {
     );
     assert_eq!(focused.is_some(), focus.is_some());
     assert_eq!(bounds.height, model.viewport);
-    let view = ListView {
+    let view = Geometry {
         width: bounds.width,
         viewport: bounds.height,
         top: f64::from(model.top),
         extent: f64::from(model.extent()),
+        end_space: model.end_space(),
     };
     (
         Snapshot {
@@ -638,6 +803,7 @@ struct Model {
     active: Option<u64>,
     pitch: f32,
     last_height: f32,
+    manual_space: f64,
     viewport: f32,
     top: f32,
     count: u64,
@@ -657,6 +823,11 @@ impl Model {
 
     fn prefix(&self, row: u64) -> f32 {
         self.pitch * f32::from(u16::try_from(row).unwrap())
+    }
+
+    fn end_space(&self) -> f64 {
+        self.manual_space
+            .max(f64::from(self.top + self.viewport - self.extent()))
     }
 
     fn extent(&self) -> f32 {
@@ -713,6 +884,7 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
             )
         })
     });
+    let range = scope.run(|| list.derive(move |view, _| view.extent + view.end_space - f64::from(view.viewport)));
     let counters = scope.run(|| {
         [
             counter(move || list.view()),
@@ -722,14 +894,17 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
             counter(move || list.wheels()),
             counter(move || read(list)),
             counter(move || flags.get()),
+            counter(move || range.get()),
         ]
     });
-    let mut runs = [1_u32; 7];
+    let mut runs = [1_u32; 8];
     let mut last_flags = None;
+    let mut last_range = None;
     let mut model = Model {
         active: None,
         pitch: 24.0,
         last_height: 24.0,
+        manual_space: 0.0,
         viewport: 400.0,
         top: 0.0,
         count: 1000,
@@ -740,7 +915,12 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
     let mut trace = Vec::new();
     let later = 3_u64.saturating_add(rng.below(8));
     let mut last: Option<Snapshot> = None;
-    for step in 0..31 {
+    let extra = px(later);
+    // Independent expectations in logical pixels. The nearest f32 at
+    // the limit is 2^26, one 1/64 px step beyond the largest spacer.
+    let limit = 67_108_864.0 - 1.0 / 64.0;
+    let mut unpadded = 0.0;
+    for step in 0..40 {
         let label = format!("seed {seed} step {step}");
         scene.act(&label, || match step {
             0 => (),
@@ -764,6 +944,24 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
                 list.set_active(model.active);
                 model.duplicate = None;
                 duplicate.set(None);
+            }
+            31 => {
+                model.stick = Stick::Free;
+                model.top = px(500);
+                list.scroll_to_row(500);
+            }
+            32..=39 => {
+                // Two distinct oversize requests must count as a single change.
+                let (request, applied) = match step {
+                    32 | 33 => (extra, f64::from(extra)),
+                    35 => (67_108_860.0, 67_108_860.0),
+                    36 => (67_108_864.0, limit),
+                    37 => (134_217_728.0 + extra, limit),
+                    38 => (0.01, 1.0 / 64.0),
+                    _ => (0.0, 0.0),
+                };
+                model.manual_space = applied;
+                list.set_end_space(request);
             }
             10 | 20 => {
                 mark = (step == 10).then(|| model.count.saturating_sub(1));
@@ -852,6 +1050,14 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
             mark.is_some_and(|row| px(row) < model.top + 400.0 && px(row) + 24.0 > model.top),
         );
         assert_eq!(flags.get(), want_flags, "{label}");
+        if step == 31 {
+            unpadded = frame_max(&scene);
+        } else if step > 31 {
+            let delta = frame_max(&scene) - unpadded;
+            assert!((delta - model.end_space()).abs() < 8.0, "{label} frame delta {delta}");
+        }
+        let want_range = f64::from(model.extent() - model.viewport) + model.end_space();
+        assert_eq!(range.get(), want_range, "{label}");
         if let Some(prev) = last.as_ref() {
             let changed = [
                 prev.view != want.view,
@@ -861,6 +1067,7 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
                 prev.wheels != want.wheels,
                 *prev != want,
                 last_flags != Some(want_flags),
+                last_range != Some(want_range),
             ];
             for (n, change) in runs.iter_mut().zip(changed) {
                 *n = n.saturating_add(u32::from(change));
@@ -871,6 +1078,7 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
         assert_eq!(counters.each_ref().map(|n| n.get()), runs, "{label}");
         trace.push((anchor, want.focus));
         last_flags = Some(want_flags);
+        last_range = Some(want_range);
         last = Some(want);
     }
     scope.dispose();
@@ -880,7 +1088,14 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
 #[test]
 fn class9_11_13_seeded_list_window_outputs_and_duplicate_focus() {
     crate::testing::run_seeded(4, &[35], |seed| {
-        let live = replay(seed, crate::app::cold_check_asked());
+        let cold = crate::app::cold_check_asked();
+        if seed % 2 == 1 {
+            let mut rng = crate::testing::Rng::new(seed);
+            let row = 1_u64.saturating_add(rng.below(3));
+            let room = px(1_u64.saturating_add(rng.below(10)));
+            sibling_requests(row, room, cold);
+        }
+        let live = replay(seed, cold);
         assert_eq!(live, replay(seed, true), "focus and anchor replay for {seed}");
     });
 }
@@ -914,6 +1129,7 @@ fn replay_tail(seed: u64, cold: bool, grow: bool) {
         count,
         pitch,
         last_height: pitch,
+        manual_space: 0.0,
         viewport: 100.0,
         top: 0.0,
         duplicate: None,
@@ -974,14 +1190,14 @@ fn replay_tail(seed: u64, cold: bool, grow: bool) {
         });
         scene.frame(&label).unwrap();
         let (want, anchor) = expected(&mut scene, &model);
-        let space = (model.top + model.viewport - model.extent()).max(0.0);
+        let space = model.end_space();
         let spacer = scene
             .last()
             .walk()
             .find(|n| n.name == Some("virtual-list-end"))
             .map_or(0.0, |n| n.bounds(OUTSIDE).height);
-        assert_eq!(spacer, space, "{label}");
-        assert_eq!(list.end_space(), space, "{label}");
+        assert_eq!(f64::from(spacer), space, "{label}");
+        assert_eq!(f64::from(list.end_space()), space, "{label}");
         assert_eq!(list.anchor(), anchor, "{label}");
         assert_eq!(read(list), want, "{label}");
         changes = changes.saturating_add(u32::from(previous.as_ref() != Some(&want)));

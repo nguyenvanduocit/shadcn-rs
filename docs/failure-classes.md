@@ -309,3 +309,12 @@ Each class names the question to ask and where it bit us.
     before reconciliation. LIST-OUTPUTS exercises the missed metadata edit in
     `class9_57_metadata_changes_without_geometry` and unnecessary wakeups in
     `class11_13_57_referee_rejects_forced_publication_and_missed_wheel`.*
+59. **A read-after-write moved to a published snapshot.** Does a caller write a request and then
+    read a settled value to decide whether the write crossed a boundary? Both reads can see the
+    previous pass. Compare the prior publication with the request the caller just computed, or
+    observe the next publication if the decision needs the applied result. Test the crossing and
+    one more update. A request cancelled before layout must never reach a reader.
+    *LIST-OUTPUTS-END r1 (#1109) left an anchored reply at 136 px when its growing tail should
+    have moved it to −100 px. `class59_a_growing_anchored_reply_hands_off_to_auto_scroll` checks
+    the handoff and the next growth. `publish_only_the_room_that_was_laid_out` checks a request
+    made and cancelled by two sibling watchers during one post-layout walk.*

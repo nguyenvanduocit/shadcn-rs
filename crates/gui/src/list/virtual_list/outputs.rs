@@ -15,6 +15,8 @@ pub struct ListView {
     pub top: f64,
     /// Total row height including estimates, excluding end space.
     pub extent: f64,
+    /// Room below the last row applied by the settled layout, in logical pixels.
+    pub end_space: f64,
 }
 
 /// Which edge of the row to align with the viewport.
@@ -64,29 +66,33 @@ pub enum Stick {
 
 /// The room below the data belongs to a placement. A zero-sized hold
 /// records an exact fit. Only a natural end beyond the target can take
-/// over from a growing row. Legacy explicit space belongs to the content.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// over from a growing row. Like a row height, both forms of room are
+/// stored in the bounded extent units that the plan can actually use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum EndSpace {
     #[default]
     Natural,
-    Held(u64),
-    Manual(f32),
+    Held(u32),
+    Manual(u32),
 }
 
 impl EndSpace {
     pub(super) fn at(top: u64, viewport: u64, extent: u64) -> Self {
         match top.saturating_add(viewport).checked_sub(extent) {
-            Some(room) => Self::Held(room),
+            Some(room) => Self::Held(u32::try_from(room).unwrap_or(u32::MAX)),
             None => Self::Natural,
         }
     }
 
-    pub(super) fn height(self) -> f32 {
+    pub(super) fn units(self) -> u64 {
         match self {
-            Self::Natural => 0.0,
-            Self::Held(room) => crate::convert::f64_to_f32(pixels(room)),
-            Self::Manual(px) => px,
+            Self::Natural => 0,
+            Self::Held(room) | Self::Manual(room) => u64::from(room),
         }
+    }
+
+    pub(super) fn height(self) -> f32 {
+        crate::convert::f64_to_f32(pixels(self.units()))
     }
 
     /// A new jump leaves behind the previous anchor's support.

@@ -1318,7 +1318,7 @@ fn viewport_height(s: &State) -> f32 {
 
 /// The rows' extent and the end space, in units.
 fn total(s: &State, ext: &ExtentTree) -> u64 {
-    ext.extent().saturating_add(u64::from(units(s.end_space.height())))
+    ext.extent().saturating_add(s.end_space.units())
 }
 
 /// Jumps choose a new place. Releasing a hold instead keeps the room
@@ -1353,7 +1353,7 @@ fn resolve_space(s: &mut State) -> bool {
         _ => previous.without_hold(),
     };
     s.end_space = next;
-    previous.height() != next.height()
+    previous.units() != next.units()
 }
 
 /// Whether the view is to show the end, wherever the rows' measured
@@ -2418,10 +2418,10 @@ impl ListState {
     /// Leave `px` pixels of room below the last row (so the last rows can
     /// scroll up to the top); 0 by default.
     pub fn set_end_space(&self, px: f32) {
-        let px = px.max(0.0);
+        let room = units(px);
         if self.write(|s| {
-            let space = if px > 0.0 {
-                EndSpace::Manual(px)
+            let space = if room > 0 {
+                EndSpace::Manual(room)
             } else {
                 EndSpace::Natural
             };
@@ -2432,10 +2432,10 @@ impl ListState {
         }
     }
 
-    /// The room below the last row, in pixels.
+    /// Room below the last row in the last settled [`ListView`], in logical pixels.
     #[must_use]
     pub fn end_space(&self) -> f32 {
-        self.read(|s| s.end_space.height()).unwrap_or(0.0)
+        crate::convert::f64_to_f32(self.view().end_space)
     }
 
     /// Size the list by its rows (measured, the rows not built estimated),
@@ -3269,6 +3269,11 @@ impl ListState {
                 viewport: height,
                 top,
                 extent: pixels(s.extents.extent()),
+                // A sibling may have changed the request since this plan was laid out.
+                end_space: s
+                    .planned
+                    .as_ref()
+                    .map_or(0.0, |(_, plan)| pixels(plan.end_space.units())),
             };
             let laid_out: Rc<[RowLayout]> = l
                 .children
@@ -3424,7 +3429,7 @@ impl ListState {
                 let end_space = stick.space(ext, viewport_height(s)).unwrap_or(s.end_space);
                 (
                     window,
-                    ext.extent().saturating_add(u64::from(units(end_space.height()))),
+                    ext.extent().saturating_add(end_space.units()),
                     s.pins.focus_row(),
                     s.requests,
                     s.shape,
@@ -3767,7 +3772,7 @@ impl ScrollOwner for ListState {
                     above: above + f64::from(part.in_row),
                     below: below + f64::from(part.row_height) - f64::from(part.in_row)
                         + if down == Reach::End {
-                            f64::from(s.end_space.height())
+                            pixels(plan.end_space.units())
                         } else {
                             0.0
                         },

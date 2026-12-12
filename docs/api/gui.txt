@@ -19169,6 +19169,7 @@ pub gui::list::ListLayout::top: f64
 pub gui::list::ListLayout::viewport: f32
 pub gui::list::ListLayout::wheeled: bool
 pub gui::list::ListLayout::width: f32
+pub gui::list::ListView::end_space: f64
 pub gui::list::ListView::extent: f64
 pub gui::list::ListView::top: f64
 pub gui::list::ListView::viewport: f32
@@ -19209,6 +19210,7 @@ pub gui::list::virtual_list::ListLayout::top: f64
 pub gui::list::virtual_list::ListLayout::viewport: f32
 pub gui::list::virtual_list::ListLayout::wheeled: bool
 pub gui::list::virtual_list::ListLayout::width: f32
+pub gui::list::virtual_list::ListView::end_space: f64
 pub gui::list::virtual_list::ListView::extent: f64
 pub gui::list::virtual_list::ListView::top: f64
 pub gui::list::virtual_list::ListView::viewport: f32

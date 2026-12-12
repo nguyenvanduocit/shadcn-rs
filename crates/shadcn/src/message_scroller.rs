@@ -476,9 +476,10 @@ impl Engine {
             return;
         }
         let before = self.list.end_space();
-        let placed = self.place(s);
+        let (placed, room) = self.place(s);
         if s.hold {
-            if self.props.auto_scroll && before > 0.0 && self.list.end_space() == 0.0 {
+            // The list publishes the new room only after the next layout.
+            if self.props.auto_scroll && before > 0.0 && room == 0.0 {
                 // The reply outgrew the room below: follow it from here.
                 self.scroll_to_end();
             }
@@ -603,17 +604,18 @@ impl Engine {
         }
     }
 
-    fn set_end_space(&mut self, height: f32) {
+    fn set_end_space(&mut self, height: f32) -> f32 {
         let next = height.ceil().max(0.0);
         if self.list.end_space() != next {
             self.list.set_end_space(next);
             self.dirty = true;
         }
+        next
     }
 
-    /// Put `s.row` at its edge with what is measured now, the end space
-    /// letting it get there; whether the viewport shows it there already.
-    fn place(&mut self, s: Settle) -> bool {
+    /// Place the row at its edge. Return whether it was already there
+    /// and how much room this placement requests below the last row.
+    fn place(&mut self, s: Settle) -> (bool, f32) {
         let vp = f64::from(self.list.viewport_height());
         let top = self.list.offset_of(s.row);
         let h = f64::from(self.visual_height_of(s.row, self.list.row_height(s.row)));
@@ -624,14 +626,14 @@ impl Engine {
             Edge::End => top + h - vp + m,
         }
         .max(0.0);
-        self.set_end_space(local(target + vp - self.list.extent()));
-        if (self.list.view_top() - target).abs() <= SCROLL_EPSILON {
-            return true;
+        let room = self.set_end_space(local(target + vp - self.list.extent()));
+        let placed = (self.list.view_top() - target).abs() <= SCROLL_EPSILON;
+        if !placed {
+            self.list
+                .scroll_to(Anchor::default().row(s.row).key(None).offset(local(target - top)));
+            self.dirty = true;
         }
-        self.list
-            .scroll_to(Anchor::default().row(s.row).key(None).offset(local(target - top)));
-        self.dirty = true;
-        false
+        (placed, room)
     }
 
     fn scroll_to_start(&mut self) -> bool {
@@ -1529,6 +1531,36 @@ mod tests {
         s.act("stream", || msgs.update(|m| m.last_mut().unwrap().height = 1100.0));
         s.settle().unwrap();
         assert_eq!(top_of(&s, "m30"), Some(HEIGHT - 1100.0));
+    }
+
+    #[test]
+    fn class59_a_growing_anchored_reply_hands_off_to_auto_scroll() {
+        let msgs = Signal::new(thread_of(20));
+        let (mut s, state) = scenario(
+            MessageScrollerProps {
+                auto_scroll: true,
+                ..MessageScrollerProps::default()
+            },
+            msgs,
+        );
+        s.act("send one anchored turn", || {
+            msgs.update(|m| {
+                m.push(msg(20));
+                m.push(Msg {
+                    height: 30.0,
+                    ..msg(21)
+                });
+            });
+        });
+        s.settle().unwrap();
+        assert_eq!(top_of(&s, "m20"), Some(64.0));
+        // The reply begins below the 64 px peek, 40 px message and 32 px gap.
+        for height in [100.0, 300.0, 700.0, 900.0] {
+            s.act("stream", || msgs.update(|m| m.last_mut().unwrap().height = height));
+            s.settle().unwrap();
+            assert_eq!(top_of(&s, "m21"), Some((HEIGHT - height).min(136.0)), "at {height}");
+            assert!(!state.scrollable().end);
+        }
     }
 
     #[test]
