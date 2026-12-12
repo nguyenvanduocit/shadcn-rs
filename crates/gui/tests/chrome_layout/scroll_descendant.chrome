@@ -1,0 +1,29 @@
+# Chrome's boxes for scroll_descendant.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 600 800
+  div 0 0 200 100 scroll 110 0
+    div 10 10 100 20
+      div 10 10 300 10
+  div 0 100 200 100 scroll 0 210
+    div 10 110 100 20
+      div 10 110 50 300
+  div 0 200 200 100 scroll 110 210
+    div 10 210 100 20
+      div 10 210 300 300
+  div 0 300 200 100 scroll 0 0
+    div 10 310 100 20
+      div 10 310 175 85
+  div 0 400 200 100 scroll 70 30
+    div 10 410 100 20
+  div 0 500 200 100 scroll 0 0
+    div 0 500 100 50 scroll 300 350
+      div 0 500 400 400
+    div 0 550 100 20
+      div 0 550 400 400
+  div 0 600 200 100 scroll 70 70
+    div 0 600 100 20
+      div 250 750 20 20
+  div 0 700 200 100 scroll 113 107
+    div 0 700 100 40
+      div 13 707 300 200

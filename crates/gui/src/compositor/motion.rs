@@ -34,6 +34,25 @@ pub(crate) struct Range {
 }
 
 impl Range {
+    /// A denied axis holds its current position, including a programmatic offset.
+    pub(crate) fn for_user(mut self, pos: Exact, axes: (bool, bool)) -> Self {
+        if !axes.0 {
+            (self.start.0, self.end.0) = (pos.0, pos.0);
+        }
+        if !axes.1 {
+            (self.start.1, self.end.1) = (pos.1, pos.1);
+        }
+        self
+    }
+
+    /// Components of input that can participate in a gesture on this range.
+    pub(crate) fn admitted(self, delta: Exact) -> Exact {
+        (
+            if self.end.0 > self.start.0 { delta.0 } else { 0 },
+            if self.end.1 > self.start.1 { delta.1 } else { 0 },
+        )
+    }
+
     pub(crate) fn clamp(self, p: Exact) -> Exact {
         (
             p.0.clamp(self.start.0, self.end.0.max(self.start.0)),

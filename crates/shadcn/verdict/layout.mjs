@@ -10,7 +10,9 @@
 // every box positioned, no margins or padding of its own, overlay
 // scrollbars that take no room), and writes `<name>.chrome`: every
 // element's border box (getBoundingClientRect, logical px), in document
-// order, indented by depth. The files are committed: the test needs no
+// order, indented by depth, and after `scroll` the range of a box whose
+// overflow is scroll or auto (scrollWidth - clientWidth, scrollHeight -
+// clientHeight). The files are committed: the test needs no
 // browser. The browser is $AGENT_BROWSER_EXECUTABLE_PATH when set, else the
 // newest CloakBrowser Chromium in ~/.cloakbrowser when there is one, else
 // agent-browser's own, as shoot.mjs picks it. CloakBrowser's fingerprint
@@ -34,8 +36,10 @@ const font = readFileSync(join(gui, "assets/Inter.ttf"))
 const WIDTH = 800
 const HEIGHT = 600
 
-const names = process.argv.slice(2).length
-  ? process.argv.slice(2)
+const stdout = process.argv.includes("--stdout")
+const requested = process.argv.slice(2).filter(arg => arg !== "--stdout")
+const names = requested.length
+  ? requested
   : readdirSync(fixtures).filter(f => f.endsWith(".html")).map(f => f.replace(/\.html$/, "")).sort()
 
 const page = markup => `<!doctype html>
@@ -62,11 +66,35 @@ const page = markup => `<!doctype html>
     const out = []
     const walk = (el, depth) => {
       const r = el.getBoundingClientRect()
-      out.push([depth, el.tagName.toLowerCase(), r.x, r.y, r.width, r.height])
+      const box = [depth, el.tagName.toLowerCase(), r.x, r.y, r.width, r.height]
+      // A box gui scrolls (overflow scroll or auto) keeps its range, the
+      // largest offset on each axis, in whole pixels as Chrome reports it.
+      const cs = getComputedStyle(el)
+      const scrolls = [cs.overflowX, cs.overflowY].some(o => o === "scroll" || o === "auto")
+      out.push(scrolls ? [...box, [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]] : box)
       for (const c of el.children) walk(c, depth + 1)
     }
     for (const c of document.getElementById("window").children) walk(c, 0)
-    window.boxes = { boxes: out, fonts: [...document.fonts].map(f => f.status), agent: navigator.userAgent }
+    const permissions = []
+    if (document.querySelector("[data-permission-table]")) {
+      const port = document.createElement("div")
+      const content = document.createElement("div")
+      port.style.cssText = "width:50px;height:50px"
+      content.style.cssText = "width:100px;height:100px"
+      port.append(content)
+      document.body.append(port)
+      for (const x of ["visible", "clip", "hidden", "scroll"]) {
+        for (const y of ["visible", "clip", "hidden", "scroll"]) {
+          port.style.overflowX = x
+          port.style.overflowY = y
+          port.scrollTo(100, 100)
+          const computed = getComputedStyle(port)
+          permissions.push([x, y, computed.overflowX, computed.overflowY, port.scrollLeft, port.scrollTop].join("/"))
+        }
+      }
+      port.remove()
+    }
+    window.boxes = { permissions, boxes: out, fonts: [...document.fonts].map(f => f.status), agent: navigator.userAgent }
     document.body.dataset.ready = "1"
   })
 </script>
@@ -80,7 +108,7 @@ const server = createServer((req, res) => {
     res.end(font)
     return
   }
-  const name = url.pathname.match(/^\/fixture\/([a-z0-9_]+)$/)?.[1]
+  const name = url.pathname.match(/^\/fixture\/((?:engine\/)?[a-z0-9_]+)$/)?.[1]
   if (name && existsSync(join(fixtures, `${name}.html`))) {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
     res.end(page(readFileSync(join(fixtures, `${name}.html`), "utf8")))
@@ -129,10 +157,15 @@ try {
         `# Chrome's boxes for ${name}.html, written by crates/shadcn/verdict/layout.mjs: border boxes`,
         `# (x y width height, logical px) in document order, indented by depth; Chrome ${chrome},`,
         `# a ${WIDTH}x${HEIGHT} window at 1x, gui's Inter.`,
-        ...found.boxes.map(([depth, tag, ...box]) => `${"  ".repeat(depth)}${tag} ${box.map(snap).join(" ")}`),
+        ...found.boxes.map(([depth, tag, x, y, w, h, scroll]) =>
+          `${"  ".repeat(depth)}${tag} ${[x, y, w, h].map(snap).join(" ")}${scroll ? ` scroll ${scroll.join(" ")}` : ""}`),
+        ...found.permissions.map(row => "# permission " + row),
       ]
-      writeFileSync(join(fixtures, `${name}.chrome`), `${lines.join("\n")}\n`)
-      console.log(`laid  ${name}`)
+      if (stdout) console.log(lines.join("\n"))
+      else {
+        writeFileSync(join(fixtures, `${name}.chrome`), `${lines.join("\n")}\n`)
+        console.log(`laid  ${name}`)
+      }
     }
     catch (e) {
       failed++

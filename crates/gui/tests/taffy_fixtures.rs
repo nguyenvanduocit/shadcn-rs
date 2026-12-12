@@ -1,7 +1,7 @@
 //! Taffy's own layout fixtures (`references/taffy/tests/xml`, 1 689 cases
 //! in four variants each), laid out on the retained tree (ADR-0014) and on
-//! `TaffyTree`, which must agree: every box (place, size, scrollable
-//! overflow), bit for bit, cold, laid out
+//! `TaffyTree`. Every box must agree in place and size. Its scrollable
+//! overflow must agree with the model built from those boxes, cold, laid out
 //! again after a change, in parallel and with jobs in reverse order.
 //!
 //! The fixtures live in the reference checkout, which CI does not have: the
@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use gui::layout::engine::{Measure, MeasureReads, Measured, Node, Schedule};
 use taffy::prelude::*;
 use taffy::{
-    AlignContent, AlignItems, BoxSizing, Clear, Float, GridTemplateComponent, GridTemplateRepetition, Layout,
-    LayoutInput, LayoutOutput, MinMax, Overflow, Point, RepetitionCount, ResolveOrZero, TaffyTree,
+    AlignContent, AlignItems, BoxSizing, Clear, Float, GridTemplateComponent, GridTemplateRepetition, LayoutInput,
+    LayoutOutput, MinMax, Overflow, Point, RepetitionCount, ResolveOrZero, TaffyTree,
 };
 
 type Style = taffy::Style<String>;
@@ -39,6 +39,10 @@ struct Ahem {
 }
 
 impl Ahem {
+    fn content(&self, space: Size<f32>) -> Size<f32> {
+        self.size(Size::NONE, space.map(AvailableSpace::Definite))
+    }
+
     fn size(&self, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<f32> {
         if let Size {
             width: Some(width),
@@ -395,7 +399,10 @@ fn placement(v: &str) -> Option<GridPlacement<String>> {
 
 /// A fixture node's style, as the XML gives it.
 fn style(x: roxmltree::Node<'_, '_>) -> Style {
-    let a = |name: &str| x.attribute(name);
+    parsed_style(|name| x.attribute(name))
+}
+
+fn parsed_style<'a>(a: impl Fn(&str) -> Option<&'a str>) -> Style {
     let lpa = |name: &str, d: LengthPercentageAuto| a(name).and_then(length_percentage_auto).unwrap_or(d);
     let lp = |name: &str| a(name).and_then(length_percentage).unwrap_or(LengthPercentage::ZERO);
     let dim = |name: &str| a(name).and_then(dimension).unwrap_or(Dimension::auto());
@@ -578,16 +585,45 @@ fn build_taffy(x: roxmltree::Node<'_, '_>, tree: &mut TaffyTree<Ahem>) -> NodeId
     tree.new_with_children(style(x), &ids).expect("node")
 }
 
-fn same(a: &Layout, b: &Layout) -> bool {
-    a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
+#[path = "common/scrollable_overflow.rs"]
+mod scrollable_overflow;
+
+fn content(tree: &TaffyTree<Ahem>, id: NodeId, space: Size<f32>) -> Size<f32> {
+    tree.get_node_context(id).map_or(Size::ZERO, |a| a.content(space))
 }
 
 /// Where `ours` and Taffy's tree first differ, if they do.
-fn compare(ours: &Ours, tree: &TaffyTree<Ahem>, id: NodeId, at: &str) -> Option<String> {
+fn compare(
+    ours: &Ours,
+    tree: &TaffyTree<Ahem>,
+    normal: &TaffyTree<Ahem>,
+    id: NodeId,
+    at: &str,
+    hidden: bool,
+) -> Option<String> {
+    let hidden = hidden || tree.style(id).ok()?.display == Display::None;
     let theirs = tree.layout(id).ok()?;
-    if !same(ours.layout(), theirs) {
+    let expected = if hidden {
+        Rect::ZERO
+    } else {
+        scrollable_overflow::model(
+            tree,
+            id,
+            |t, n| {
+                (
+                    t.style(n).expect("style"),
+                    t.layout(n).expect("box"),
+                    t.detailed_layout_info(n),
+                )
+            },
+            |n| normal.layout(n).expect("flow").location,
+            |n, space| content(tree, n, space),
+        )
+    };
+    let actual = ours.layout().scrollable_overflow_rect;
+    if ours.layout().location != theirs.location || ours.layout().size != theirs.size || actual != expected {
         return Some(format!(
-            "{at}: ours {:?} {:?}, Taffy's {:?} {:?}",
+            "{at}: ours {:?} {:?} {actual:?}, expected {:?} {:?} {expected:?}",
             ours.layout().location,
             ours.layout().size,
             theirs.location,
@@ -602,7 +638,7 @@ fn compare(ours: &Ours, tree: &TaffyTree<Ahem>, id: NodeId, at: &str) -> Option<
         .iter()
         .zip(kids)
         .enumerate()
-        .find_map(|(i, (c, k))| compare(c, tree, k, &format!("{at}/{i}")))
+        .find_map(|(i, (c, k))| compare(c, tree, normal, k, &format!("{at}/{i}"), hidden))
 }
 
 /// Every node of `n`'s subtree, depth first, with `f`.
@@ -651,6 +687,7 @@ fn run(path: &Path) -> Option<String> {
     let mut tree = TaffyTree::<Ahem>::new();
     tree.disable_rounding();
     let id = build_taffy(input, &mut tree);
+    let normal = normal_flow(&tree, id, space);
     tree.compute_layout_with_measure(id, space, taffy_measure).ok()?;
 
     let schedules = [
@@ -668,7 +705,7 @@ fn run(path: &Path) -> Option<String> {
         let mut ours = build_ours(input);
         ours.recount();
         ours.compute_root(space, &mut (), schedule);
-        if let Some(d) = compare(&ours, &tree, id, "") {
+        if let Some(d) = compare(&ours, &tree, &normal, id, "", false) {
             return Some(format!("cold {schedule:?}{d}"));
         }
         // Nothing changed: one call, answered from the cache.
@@ -688,12 +725,251 @@ fn run(path: &Path) -> Option<String> {
             let mut i = 0_usize;
             settle(&mut ours, target, &mut i);
             ours.compute_root(space, &mut (), schedule);
-            if let Some(d) = compare(&ours, &tree, id, "") {
+            if let Some(d) = compare(&ours, &tree, &normal, id, "", false) {
                 return Some(format!("after node {target} changed {schedule:?}{d}"));
             }
         }
     }
     None
+}
+
+fn normal_flow(tree: &TaffyTree<Ahem>, root: NodeId, space: Size<AvailableSpace>) -> TaffyTree<Ahem> {
+    let mut normal = tree.clone();
+    let mut todo = vec![root];
+    while let Some(id) = todo.pop() {
+        let mut style = tree.style(id).expect("style").clone();
+        if style.position == Position::Relative {
+            style.inset = Rect::auto();
+            normal.set_style(id, style).expect("normal flow");
+        }
+        todo.extend(tree.children(id).expect("children"));
+    }
+    normal
+        .compute_layout_with_measure(root, space, taffy_measure)
+        .expect("normal flow layout");
+    normal
+}
+
+/// Read the browser fixture into the two independent layout trees. Expand
+/// only the shorthands used there, with the browser harness's block default.
+fn browser_box(x: roxmltree::Node<'_, '_>, direction: taffy::Direction, tree: &mut TaffyTree<Ahem>) -> (Ours, NodeId) {
+    let attrs: std::collections::BTreeMap<_, _> = x
+        .attribute("style")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|a| a.split_once(':'))
+        .map(|(k, v)| (k.trim(), v.trim()))
+        .collect();
+    let mut s = parsed_style(|name| {
+        attrs.get(name).copied().or_else(|| match name {
+            "display" => Some("block"),
+            "border-left" => attrs.get("border-left-width").copied(),
+            "border-top" => attrs.get("border-top-width").copied(),
+            "overflow-x" | "overflow-y" => attrs.get("overflow").copied(),
+            "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => attrs.get("padding").copied(),
+            _ => None,
+        })
+    });
+    if attrs.get("position") == Some(&"static") {
+        s.position = Position::Static;
+    }
+    if !attrs.contains_key("direction") {
+        s.direction = direction;
+    }
+    let (children, ids): (Vec<_>, Vec<_>) = x
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .map(|c| browser_box(c, s.direction, tree))
+        .unzip();
+    let id = tree.new_with_children(s.clone(), &ids).expect("browser box");
+    let mut n = Node::new(s, None);
+    n.children = children;
+    (n, id)
+}
+
+#[test]
+fn scroll_inflow_model_matches_chrome_and_judges_seeded_edits() {
+    use scrollable_overflow::Omit::*;
+    let mut survivors = vec![
+        PreInset,
+        EndStrut,
+        Tracks,
+        MainReverse,
+        WrapReverse,
+        InflowPadding,
+        NegativeLimit,
+        ScrollerCut,
+        AxisClip,
+        ContainingBlock,
+        EmptyFragment,
+        BorderTranslation,
+        Reflection,
+        Descendants,
+        SelfCollapse,
+    ];
+    for (html, golden) in [
+        (
+            include_str!("chrome_layout/scroll_inflow.html"),
+            include_str!("chrome_layout/scroll_inflow.chrome"),
+        ),
+        (
+            include_str!("chrome_layout/engine/scroll_inflow.html"),
+            include_str!("chrome_layout/engine/scroll_inflow.chrome"),
+        ),
+    ] {
+        judge_scroll_shapes(html, golden, &mut survivors);
+    }
+    assert!(survivors.is_empty(), "no Chrome golden rejected {survivors:?}");
+}
+
+fn judge_scroll_shapes(html: &str, golden: &str, survivors: &mut Vec<scrollable_overflow::Omit>) {
+    let html = roxmltree::Document::parse(html).expect("fixture");
+    let ranges: Vec<_> = golden
+        .lines()
+        .filter_map(|s| {
+            let (x, y) = s.split_once(" scroll ")?.1.split_once(' ')?;
+            Some((number(x)?, number(y)?))
+        })
+        .collect();
+    let shapes: Vec<_> = html
+        .root_element()
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
+    assert_eq!(shapes.len(), ranges.len());
+    let mut caught = 0;
+    let mut seed = 148u16;
+    for (shape, chrome) in shapes.into_iter().zip(ranges) {
+        let mut tree = TaffyTree::new();
+        tree.disable_rounding();
+        let (mut live, id) = browser_box(shape, taffy::Direction::Ltr, &mut tree);
+        live.recount();
+        let space = Size::MAX_CONTENT;
+        let direction = live.style.flex_direction;
+        let wrapping = live.style.flex_wrap;
+        for step in 0..17 {
+            if step != 0 {
+                // Move the padded end, vary relative positioning and margins,
+                // and resize the same in-flow box across the scrollport edge.
+                seed = seed.wrapping_mul(25173).wrapping_add(13849);
+                let d = f32::from(seed % 81);
+                let child = live.children.first_mut().expect("item");
+                child.style.size.height = length(40. + d);
+                child.style.margin.bottom = length(d - 40.);
+                child.style.inset.top = length(d - 20.);
+                tree.set_style(tree.get_child_id(id, 0), child.style.clone())
+                    .expect("item edit");
+                let changed = child.settle(true, false, gui::layout::engine::Change::None);
+                live.style.padding.bottom = length(d / 2.);
+                if live.style.display == Display::Flex {
+                    live.style.flex_direction = if step % 4 < 2 {
+                        direction
+                    } else {
+                        match direction {
+                            FlexDirection::Row => FlexDirection::RowReverse,
+                            FlexDirection::RowReverse => FlexDirection::Row,
+                            FlexDirection::Column => FlexDirection::ColumnReverse,
+                            FlexDirection::ColumnReverse => FlexDirection::Column,
+                        }
+                    };
+                    if wrapping == FlexWrap::WrapReverse {
+                        live.style.flex_wrap = if step % 3 == 0 { FlexWrap::Wrap } else { wrapping };
+                    }
+                }
+                tree.set_style(id, live.style.clone()).expect("padding edit");
+                live.settle(true, false, changed);
+            }
+            live.compute_root(space, &mut (), Schedule::default());
+            // Taffy 0.15.1 applies implicit safe alignment to overflowing stretch.
+            // CSS Align §5.1 falls back to flex-start. Ask the independent tree
+            // for that position only when its unshifted lines exceed the port.
+            if live.style.flex_wrap == FlexWrap::WrapReverse {
+                let mut independent = live.style.clone();
+                independent.align_content = AlignContent::FLEX_START;
+                tree.set_style(id, independent).expect("cross start");
+                let probe = normal_flow(&tree, id, space);
+                let port = probe.layout(id).expect("port");
+                let overflow = probe.child_ids(id).any(|n| {
+                    let b = probe.layout(n).expect("wrapped line");
+                    if matches!(
+                        live.style.flex_direction,
+                        FlexDirection::Row | FlexDirection::RowReverse
+                    ) {
+                        b.location.y < port.padding.top
+                    } else if live.style.direction.is_rtl() {
+                        b.location.x + b.size.width > port.size.width - port.padding.right
+                    } else {
+                        b.location.x < port.padding.left
+                    }
+                });
+                if !overflow {
+                    tree.set_style(id, live.style.clone()).expect("stretch");
+                }
+            }
+            let normal = normal_flow(&tree, id, space);
+            tree.compute_layout_with_measure(id, space, taffy_measure)
+                .expect("placed layout");
+            assert_eq!(
+                live.scroll_reversed(),
+                scrollable_overflow::reversed(tree.style(id).expect("style"), scrollable_overflow::Omit::Nothing),
+                "signed origin after edit {step}"
+            );
+            if step == 0 {
+                let size = tree.layout(id).expect("client").size;
+                let style = tree.style(id).expect("style");
+                let travel = |r: Rect<f32>, (x, y): (bool, bool)| {
+                    (
+                        (if x { -r.left } else { r.right - size.width }).max(0.),
+                        (if y { -r.top } else { r.bottom - size.height }).max(0.),
+                    )
+                };
+                let model = |omit| {
+                    let r = scrollable_overflow::without(
+                        &tree,
+                        id,
+                        |t, n| {
+                            (
+                                t.style(n).expect("style"),
+                                t.layout(n).expect("box"),
+                                t.detailed_layout_info(n),
+                            )
+                        },
+                        |n| normal.layout(n).expect("flow").location,
+                        |n, space| content(&tree, n, space),
+                        omit,
+                    );
+                    travel(r, scrollable_overflow::reversed(style, omit))
+                };
+                assert_eq!(
+                    model(scrollable_overflow::Omit::Nothing),
+                    chrome,
+                    "independent model, {:?}",
+                    shape.attribute("style")
+                );
+                survivors.retain(|&term| model(term) == chrome);
+                assert_eq!(
+                    travel(live.layout().scrollable_overflow_rect, live.scroll_reversed()),
+                    chrome,
+                    "algorithm's signed origin, {:?}",
+                    shape.attribute("style")
+                );
+                // Broken variant: a range built from just the final direct child.
+                let c = tree.layout(tree.get_child_id(id, 0)).expect("item");
+                let broken = (
+                    (c.location.x + c.size.width - size.width).max(0.),
+                    (c.location.y + c.size.height - size.height).max(0.),
+                );
+                caught += usize::from(broken != chrome);
+            }
+            assert_eq!(
+                compare(&live, &tree, &normal, id, "", false),
+                None,
+                "shape {:?}, step {step}",
+                shape.attribute("style")
+            );
+        }
+    }
+    assert!(caught >= 5, "only {caught} shapes rejected the child-only range");
 }
 
 /// Settle the tree with node `target` (in depth-first order) changed in

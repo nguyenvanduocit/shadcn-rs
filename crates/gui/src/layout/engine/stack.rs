@@ -134,6 +134,7 @@ struct Constants {
     max_size: Size<Option<f32>>,
     border: Rect<f32>,
     content_box_inset: Rect<f32>,
+    padding: Rect<f32>,
     scrollbar_gutter: Point<f32>,
     is_scroll_container: bool,
     gap: Size<f32>,
@@ -433,6 +434,7 @@ fn constants<S: NodeStyle>(
             .maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
+        padding,
         scrollbar_gutter,
         is_scroll_container,
         gap,
@@ -1067,13 +1069,13 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                 (out.size, out.scrollable_overflow_rect, out.baselines.first, oof)
             }
         };
-        let offset_main = total_offset_main + f.offset_main + item.margin.top + item.inset.height;
-        let offset_cross = total_offset_cross + 0.0 + line_offset_cross + item.margin.left + item.inset.width;
+        let flow_y = total_offset_main + f.offset_main + item.margin.top;
+        let flow_x = total_offset_cross + 0.0 + line_offset_cross + item.margin.left;
         let inner_baseline = child_first_baseline(first_baseline, size.height, item.overflow.y).unwrap_or(size.height);
         f.baseline = (total_offset_main + f.offset_main + item.margin.top) + inner_baseline;
         let location = Point {
-            x: offset_cross,
-            y: offset_main,
+            x: flow_x + item.inset.width,
+            y: flow_y + item.inset.height,
         };
         let layout = Layout {
             order: u32::try_from(i).unwrap_or(u32::MAX),
@@ -1118,18 +1120,23 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                 size,
                 overflow: item.overflow,
                 contain: item.contain,
-                scroll: c.is_scroll_container,
+                scroll: c.is_scroll_container.into(),
+                child: view.node.child_space(i, false, item.border),
             },
             scrollable,
+            true,
         ));
-    }
-    if c.is_scroll_container {
-        view.node.overflow_union.padding = Size {
-            width: c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x,
-            height: c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y,
-        };
-        overflow_rect.right += view.node.overflow_union.padding.width;
-        overflow_rect.bottom += view.node.overflow_union.padding.height;
+        // Left to right only (the case this path takes): the end is the
+        // right.
+        if c.is_scroll_container {
+            let flow = Point {
+                x: flow_x - c.border.left,
+                y: flow_y - c.border.top,
+            };
+            let bounds =
+                super::overflow::inflow_bounds(flow, size, item.margin, None, c.padding, false, (false, false));
+            overflow_rect = overflow_rect.union(view.node.overflow_union.record_inflow(bounds));
+        }
     }
     let inset = rect_add(
         c.border,

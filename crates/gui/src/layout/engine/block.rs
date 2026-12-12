@@ -260,6 +260,8 @@ struct Item {
     static_position: Point<f32>,
     can_be_collapsed_through: bool,
     final_layout: Option<Layout>,
+    inflow_position: Point<f32>,
+    inflow_end_margin: f32,
     oof_candidates: OofCandidates,
 }
 
@@ -627,6 +629,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         content_box_inset,
         resolved_content_box_inset,
         resolved_border,
+        resolved_padding,
         text_align,
         justify_items,
         direction,
@@ -669,6 +672,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         for item in &mut items {
             if let Some(layout) = item.final_layout.as_mut() {
                 layout.location.y += group_offset;
+                item.inflow_position.y += group_offset;
             }
             if item.position.is_out_of_flow() {
                 item.static_position.y += group_offset;
@@ -784,18 +788,6 @@ fn compute_inner<S: NodeStyle, L: Measure>(
         offset: absolute_position_offset,
     });
 
-    if is_scroll_container {
-        view.node.overflow_union.padding = Size {
-            width: if direction.is_rtl() {
-                resolved_padding.left
-            } else {
-                resolved_padding.right
-            },
-            height: resolved_padding.bottom,
-        };
-        inflow_overflow_rect.right += view.node.overflow_union.padding.width;
-        inflow_overflow_rect.bottom += view.node.overflow_union.padding.height;
-    }
     output.scrollable_overflow_rect = inflow_overflow_rect;
 
     // 5. Perform hidden layout on hidden children
@@ -905,6 +897,8 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
                 static_position: Point::zero(),
                 can_be_collapsed_through: false,
                 final_layout: None,
+                inflow_position: Point::ZERO,
+                inflow_end_margin: 0.0,
                 oof_candidates: OofCandidates::new(),
             }
         })
@@ -1008,6 +1002,7 @@ struct Flow {
     content_box_inset: Rect<f32>,
     resolved_content_box_inset: Rect<f32>,
     resolved_border: Rect<f32>,
+    resolved_padding: Rect<f32>,
     text_align: TextAlign,
     justify_items: AlignItems,
     direction: Direction,
@@ -1026,28 +1021,38 @@ fn contribution<S: NodeStyle, L: Measure>(
     rect: Rect<f32>,
     item: &Item,
 ) -> Rect<f32> {
-    let contribution_location = if f.direction.is_rtl() {
-        Point {
-            x: f.container_outer_width - (location.x + size.width) - f.resolved_border.right,
-            y: location.y - f.resolved_border.top,
-        }
-    } else {
-        Point {
-            x: location.x - f.resolved_border.left,
-            y: location.y - f.resolved_border.top,
-        }
-    };
+    let margin = item.final_layout.as_ref().map_or(Rect::ZERO, |layout| layout.margin);
+    let rtl = f.direction.is_rtl();
+    let origin = |at| super::overflow::padding_origin(at, size.width, f.container_outer_width, f.resolved_border, rtl);
     let frame = super::overflow::Frame {
-        origin: contribution_location,
+        origin: origin(location),
         size,
         overflow: item.overflow,
         contain: item.contain,
-        scroll: f.is_scroll_container,
+        scroll: f.is_scroll_container.into(),
+        child: super::overflow::ChildSpace::new(item.border, rtl, item.direction.is_rtl()),
     };
-    if f.run_mode == RunMode::PerformLayout {
-        view.node.record_overflow(item.child, frame, rect)
+    let full = if f.run_mode == RunMode::PerformLayout {
+        view.node.record_overflow(item.child, frame, rect, true)
     } else {
         frame.contribution(rect)
+    };
+    if f.is_scroll_container {
+        let bounds = super::overflow::inflow_bounds(
+            origin(item.inflow_position),
+            size,
+            margin,
+            Some(item.inflow_end_margin),
+            f.resolved_padding,
+            rtl,
+            (false, false),
+        );
+        if f.run_mode == RunMode::PerformLayout {
+            view.node.overflow_union.record_inflow(bounds);
+        }
+        full.union(bounds)
+    } else {
+        full
     }
 }
 
@@ -1182,6 +1187,8 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
             location.y += item_non_auto_margin.top;
             location.x += item_non_auto_margin.left;
             let inset_offset = resolve_relative_offset::<S>(item, parent_size, direction);
+            item.inflow_position = location;
+            item.inflow_end_margin = item_non_auto_margin.bottom;
             location.x += inset_offset.x;
             location.y += inset_offset.y;
             item.final_layout = Some(Layout {
@@ -1418,6 +1425,12 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
 
         item.computed_size = item_layout.size;
         item.can_be_collapsed_through = item_layout.margins_can_collapse_through && !has_clearance;
+        item.inflow_end_margin = if item.can_be_collapsed_through {
+            let at = active_collapsible_margin_set.collapse_with_set(top_margin_set);
+            at.collapse_with_set(bottom_margin_set).resolve() - at.resolve()
+        } else {
+            bottom_margin_set.resolve()
+        };
         item.static_position = if item.is_in_same_bfc {
             let uncleared_y = committed_y_offset + active_collapsible_margin_set.resolve();
             Point {
@@ -1436,89 +1449,97 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                 y: float_avoiding_position.y,
             }
         };
-        let mut location = if item.is_in_same_bfc {
-            Point {
-                x: match direction {
-                    Direction::Ltr => resolved_content_box_inset.left + inset_offset.x + resolved_margin.left,
-                    Direction::Rtl => {
-                        container_outer_width
-                            - resolved_content_box_inset.right
-                            - final_size.width
-                            - resolved_margin.right
-                            + inset_offset.x
-                    }
-                },
-                y: committed_y_offset + y_margin_offset + inset_offset.y,
-            }
-        } else {
-            let (extra_margin_left, extra_margin_right) = if item_avoids_floats {
-                (
-                    resolved_margin.left - item_non_auto_margin.left,
-                    resolved_margin.right - item_non_auto_margin.right,
-                )
+        let position = |inset_offset: Point<f32>| {
+            let mut location = if item.is_in_same_bfc {
+                Point {
+                    x: match direction {
+                        Direction::Ltr => resolved_content_box_inset.left + inset_offset.x + resolved_margin.left,
+                        Direction::Rtl => {
+                            container_outer_width
+                                - resolved_content_box_inset.right
+                                - final_size.width
+                                - resolved_margin.right
+                                + inset_offset.x
+                        }
+                    },
+                    y: committed_y_offset + y_margin_offset + inset_offset.y,
+                }
             } else {
-                (resolved_margin.left, resolved_margin.right)
+                let (extra_margin_left, extra_margin_right) = if item_avoids_floats {
+                    (
+                        resolved_margin.left - item_non_auto_margin.left,
+                        resolved_margin.right - item_non_auto_margin.right,
+                    )
+                } else {
+                    (resolved_margin.left, resolved_margin.right)
+                };
+                Point {
+                    x: match direction {
+                        Direction::Ltr => float_avoiding_position.x + extra_margin_left + inset_offset.x,
+                        Direction::Rtl => {
+                            float_avoiding_position.x + float_avoiding_width - final_size.width - extra_margin_right
+                                + inset_offset.x
+                        }
+                    },
+                    y: float_avoiding_position.y + inset_offset.y,
+                }
             };
-            Point {
-                x: match direction {
-                    Direction::Ltr => float_avoiding_position.x + extra_margin_left + inset_offset.x,
-                    Direction::Rtl => {
-                        float_avoiding_position.x + float_avoiding_width - final_size.width - extra_margin_right
-                            + inset_offset.x
-                    }
-                },
-                y: float_avoiding_position.y + inset_offset.y,
-            }
-        };
 
+            let has_auto_x_margin = item_margin.left.is_none() || item_margin.right.is_none();
+            let item_outer_width = item_layout.size.width + resolved_margin.horizontal_axis_sum();
+            if let (Some(justify_self), false) = (non_stretch_justify_self, has_auto_x_margin) {
+                let (container_start, free_x_space) = if item_avoids_floats {
+                    (
+                        float_avoiding_position.x - resolved_margin.left,
+                        float_avoiding_width - item_layout.size.width,
+                    )
+                } else {
+                    (
+                        resolved_content_box_inset.left,
+                        container_inner_width - item_outer_width,
+                    )
+                };
+                let keyword = if matches!(justify_self.safety, AlignmentSafety::Safe) && free_x_space < 0.0 {
+                    AlignItemsKeyword::Start
+                } else {
+                    justify_self.keyword
+                };
+                let align_to_end = match keyword {
+                    AlignItemsKeyword::Center => None,
+                    AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::SelfEnd => Some(true),
+                    _ => Some(false),
+                };
+                let offset = match align_to_end {
+                    None => free_x_space / 2.0,
+                    Some(end) if end != direction.is_rtl() => free_x_space,
+                    Some(_) => 0.0,
+                };
+                location.x = container_start + resolved_margin.left + inset_offset.x + offset;
+            } else if non_stretch_justify_self.is_none() && item_outer_width < container_inner_width {
+                let free_x_space = container_inner_width - item_outer_width;
+                match (f.text_align, direction) {
+                    (TextAlign::Auto, _)
+                    | (TextAlign::LegacyLeft, Direction::Ltr)
+                    | (TextAlign::LegacyRight, Direction::Rtl) => {}
+                    (TextAlign::LegacyLeft, Direction::Rtl) => location.x -= free_x_space,
+                    (TextAlign::LegacyRight, Direction::Ltr) => location.x += free_x_space,
+                    (TextAlign::LegacyCenter, Direction::Ltr) => location.x += free_x_space / 2.0,
+                    (TextAlign::LegacyCenter, Direction::Rtl) => location.x -= free_x_space / 2.0,
+                }
+            }
+
+            location
+        };
+        let location = position(inset_offset);
+        item.inflow_position = if f.is_scroll_container && inset_offset != Point::ZERO {
+            position(Point::ZERO)
+        } else {
+            location
+        };
         if item.is_in_same_bfc {
             block_ctx
                 .add_child_floated_content_height_contribution(location.y - inset_offset.y + child_float_contribution);
         }
-
-        let has_auto_x_margin = item_margin.left.is_none() || item_margin.right.is_none();
-        let item_outer_width = item_layout.size.width + resolved_margin.horizontal_axis_sum();
-        if let (Some(justify_self), false) = (non_stretch_justify_self, has_auto_x_margin) {
-            let (container_start, free_x_space) = if item_avoids_floats {
-                (
-                    float_avoiding_position.x - resolved_margin.left,
-                    float_avoiding_width - item_layout.size.width,
-                )
-            } else {
-                (
-                    resolved_content_box_inset.left,
-                    container_inner_width - item_outer_width,
-                )
-            };
-            let keyword = if matches!(justify_self.safety, AlignmentSafety::Safe) && free_x_space < 0.0 {
-                AlignItemsKeyword::Start
-            } else {
-                justify_self.keyword
-            };
-            let align_to_end = match keyword {
-                AlignItemsKeyword::Center => None,
-                AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::SelfEnd => Some(true),
-                _ => Some(false),
-            };
-            let offset = match align_to_end {
-                None => free_x_space / 2.0,
-                Some(end) if end != direction.is_rtl() => free_x_space,
-                Some(_) => 0.0,
-            };
-            location.x = container_start + resolved_margin.left + inset_offset.x + offset;
-        } else if non_stretch_justify_self.is_none() && item_outer_width < container_inner_width {
-            let free_x_space = container_inner_width - item_outer_width;
-            match (f.text_align, direction) {
-                (TextAlign::Auto, _)
-                | (TextAlign::LegacyLeft, Direction::Ltr)
-                | (TextAlign::LegacyRight, Direction::Rtl) => {}
-                (TextAlign::LegacyLeft, Direction::Rtl) => location.x -= free_x_space,
-                (TextAlign::LegacyRight, Direction::Ltr) => location.x += free_x_space,
-                (TextAlign::LegacyCenter, Direction::Ltr) => location.x += free_x_space / 2.0,
-                (TextAlign::LegacyCenter, Direction::Rtl) => location.x -= free_x_space / 2.0,
-            }
-        }
-
         if first_baseline.is_none() {
             let child_baseline =
                 child_first_baseline(item_layout.baselines.first, item_layout.size.height, item.overflow.y);

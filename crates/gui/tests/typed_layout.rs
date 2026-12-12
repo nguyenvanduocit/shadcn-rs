@@ -291,6 +291,27 @@ fn an_in_box_rename_costs_the_same_at_any_row_count() {
 }
 
 #[test]
+fn stretched_leaf_overflow_uses_the_placed_padding_box() {
+    let mut label = text("x");
+    label.style.padding.bottom = length(10.);
+    let mut row = N::row(Style::default(), |items| {
+        items.fixed(50., label);
+        items.fixed(10., sized(10., 40.));
+    });
+    row.recount();
+    // Visible content ends at 20 px. Stretch can move the padding edge
+    // to either side of it, including below the natural 30 px box.
+    for (cap, edge) in [(40., 40.), (15., 20.), (35., 35.)] {
+        row.style.max_size.height = length(cap);
+        row.settle(true, false, Change::None);
+        row.compute_root(Size::MAX_CONTENT, &mut Count::default(), SEQUENTIAL);
+        let placed = row.children[0].layout();
+        assert_eq!(placed.size.height, cap);
+        assert_eq!(placed.scrollable_overflow_rect.bottom, edge);
+    }
+}
+
+#[test]
 fn one_axis_clip_in_a_cold_layout() {
     use taffy::Overflow;
     for (clip, bottom) in [(Overflow::Clip, 90.0), (Overflow::Hidden, 20.0)] {
@@ -3263,13 +3284,56 @@ fn model_overflow(n: &N, d: &Desc) -> Result<Rect<f32>, String> {
             rect.right = size.width;
             rect.bottom = size.height;
         }
+        // The generator's leaves have no padding, borders or scrollbar gutters.
+        rect.right = rect.right.max(layout.size.width);
+        rect.bottom = rect.bottom.max(layout.size.height);
     } else {
+        let reverse_x = !d.css && d.reverse && d.kind == Some(Kind::Row);
+        let reverse_y = !d.css && d.reverse && d.kind == Some(Kind::Column);
         for (child, desc) in n.children.iter().zip(&d.children) {
             if desc.hidden {
                 continue;
             }
-            let inner = model_overflow(child, desc)?;
+            let mut inner = model_overflow(child, desc)?;
             let l = child.layout();
+            // Chrome's scroll_descendant_rtl: the left edge is the end in
+            // RTL. A child whose writing direction differs reaches toward
+            // the other end, even when its own box fits.
+            let x = if d.rtl {
+                layout.size.width - (l.location.x + l.size.width)
+            } else {
+                l.location.x
+            };
+            if d.rtl != desc.rtl {
+                (inner.left, inner.right) = (l.size.width - inner.right, l.size.width - inner.left);
+            }
+            let scroll = !matches!(d.overflow.x, Visible | Clip) || !matches!(d.overflow.y, Visible | Clip);
+            if scroll && !matches!(desc.item.slot, Slot::Overlay(_)) {
+                // CSS Overflow 3 §2.2: only the in-flow margin bounds get
+                // end padding. The generated boxes have uniform margins.
+                rect = rect.union(Rect {
+                    left: if reverse_x {
+                        x - desc.margin.max(-l.size.width) - d.padding
+                    } else {
+                        x - desc.margin.max(0.)
+                    },
+                    right: if reverse_x {
+                        x + l.size.width + desc.margin.max(0.)
+                    } else {
+                        x + (l.size.width + desc.margin).max(0.) + d.padding
+                    },
+                    top: if reverse_y {
+                        l.location.y - desc.margin.max(-l.size.height) - d.padding
+                    } else {
+                        l.location.y - desc.margin.max(0.)
+                    },
+                    bottom: if reverse_y {
+                        l.location.y + l.size.height + desc.margin.max(0.)
+                    } else {
+                        l.location.y + (l.size.height + desc.margin).max(0.) + d.padding
+                    },
+                });
+            }
             let passes = matches!(desc.overflow.x, Visible | Clip) && matches!(desc.overflow.y, Visible | Clip);
             let pass_x = passes && desc.overflow.x == Visible;
             let pass_y = passes && desc.overflow.y == Visible;
@@ -3286,15 +3350,22 @@ fn model_overflow(n: &N, d: &Desc) -> Result<Rect<f32>, String> {
             if width <= 0.0 || height <= 0.0 {
                 continue;
             }
-            let right = l.location.x + width;
+            let right = x + width;
             let bottom = l.location.y + height;
-            let scroll = !matches!(d.overflow.x, Visible | Clip) || !matches!(d.overflow.y, Visible | Clip);
-            if scroll && (right <= 0.0 || bottom <= 0.0) {
+            let unreachable_x = if reverse_x {
+                x + if pass_x { inner.left.min(0.) } else { 0. } >= layout.size.width
+            } else {
+                right <= 0.
+            };
+            let unreachable_y = if reverse_y {
+                l.location.y + if pass_y { inner.top.min(0.) } else { 0. } >= layout.size.height
+            } else {
+                bottom <= 0.
+            };
+            if scroll && (unreachable_x || unreachable_y) {
                 continue;
             }
-            rect.left = rect
-                .left
-                .min(l.location.x + if pass_x { inner.left.min(0.0) } else { 0.0 });
+            rect.left = rect.left.min(x + if pass_x { inner.left.min(0.0) } else { 0.0 });
             rect.top = rect
                 .top
                 .min(l.location.y + if pass_y { inner.top.min(0.0) } else { 0.0 });
@@ -3619,6 +3690,42 @@ const BATCH_NODES: usize = 128;
 /// edits; `extended`: with D091's kinds ([`exotic`], [`css_wide`]).
 fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    if seed >= SCROLL_SEEDS {
+        let label = Desc {
+            text: Some("w".repeat(45 + r.below(24))),
+            size: None,
+            minw: None,
+            maxw: None,
+            ..leaf(&mut r, Item::of(Slot::Hug))
+        };
+        let row = Desc {
+            kind: Some(Kind::Row),
+            text: None,
+            size: None,
+            minw: None,
+            maxw: None,
+            rtl: r.below(2) == 0,
+            children: vec![label],
+            ..leaf(&mut r, Item::of(Slot::Fixed(100.)))
+        };
+        let scroller = Desc {
+            kind: Some(Kind::Row),
+            text: None,
+            size: Some((200., 100.)),
+            minw: None,
+            maxw: None,
+            rtl: r.below(2) == 0,
+            padding: r.pick(&[3., 8., 10.]),
+            children: vec![row],
+            overflow: Point {
+                x: taffy::Overflow::Scroll,
+                y: taffy::Overflow::Hidden,
+            },
+            ..leaf(&mut r, Item::default())
+        };
+        let space = space(&mut r);
+        return (r, scroller, space);
+    }
     let item = Item::default();
     // One seed in five a tree above the parallel batch size (128 nodes) of
     // non-leaf fits, fills and hugs (round 1, A): the parallel schedule
@@ -3706,11 +3813,13 @@ fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
         .chain(BLOCK_SEEDS..BLOCK_SEEDS.saturating_add(n / 2))
         .chain(RATIO_SEEDS..RATIO_SEEDS.saturating_add(n / 4))
         .chain(BASELINE_SEEDS..BASELINE_SEEDS.saturating_add(n / 4))
+        .chain(SCROLL_SEEDS..SCROLL_SEEDS.saturating_add(n / 8))
 }
 
 /// The first seed of [`baseline_rows`]' range (D398, issue 1031), above the
 /// ratio seeds' range, so the seeds below it keep their trees.
 const BASELINE_SEEDS: u64 = 3_000_000;
+const SCROLL_SEEDS: u64 = 4_000_000;
 
 /// The shapes issue 1031 found and D398 allows, from a generator of their
 /// own: some CSS containers become rows that align their items on their

@@ -476,7 +476,7 @@ impl<'a> Shown<'a> {
         let i = scrollers.find(self.frame, node.key, node.owner)?;
         let laid = laid_scroll(self.frame.node(i)?)?;
         let in_band = motion::add2(drawn, motion::sub2(laid.start, node.start));
-        Some((i, laid.range().clamp(in_band), node.generation))
+        Some((i, laid.program_range().clamp(in_band), node.generation))
     }
 
     /// Node `i` as the frame showed it ([`Anchor::of`]); with none shown

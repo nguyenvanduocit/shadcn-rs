@@ -40,6 +40,10 @@ type Style = taffy::Style<String>;
 struct Text(String);
 
 impl Text {
+    fn content(&self, space: Size<f32>) -> Size<f32> {
+        self.size(Size::NONE, space.map(AvailableSpace::Definite))
+    }
+
     fn size(&self, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<f32> {
         let words: Vec<usize> = self.0.split(' ').map(str::len).collect();
         let longest = words.iter().copied().max().unwrap_or(0) as f32 * 7.0;
@@ -574,17 +578,24 @@ fn same(a: &Layout, b: &Layout) -> bool {
     a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
 }
 
-fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str) -> Option<String> {
-    let theirs = tree.layout(id).ok()?;
+fn compare<L: Measure>(
+    ours: &Node<Style, L>,
+    tree: &Oracle<Text>,
+    id: NodeId,
+    at: &str,
+    hidden: bool,
+) -> Option<String> {
+    let hidden = hidden || tree.style_of(id).display == Display::None;
+    let theirs = &tree.expected_layout(id, hidden, Text::content);
     if !same(ours.layout(), theirs) {
-        return Some(format!("{at}: ours {:?}, Taffy's {:?}", ours.layout(), theirs));
+        return Some(format!("{at}: ours {:?}, expected {:?}", ours.layout(), theirs));
     }
     let kids = tree.children(id).ok()?;
     ours.children
         .iter()
         .zip(kids)
         .enumerate()
-        .find_map(|(i, (c, k))| compare(c, tree, k, &format!("{at}/{i}")))
+        .find_map(|(i, (c, k))| compare(c, tree, k, &format!("{at}/{i}"), hidden))
 }
 
 /// The paths of every node below the root's body, leaves and containers apart.
@@ -642,6 +653,97 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
 }
 
 #[test]
+fn seeded_referee_rejects_a_fabricated_leaf_edge() {
+    struct Broken;
+    impl Measure for Broken {
+        type Cx = ();
+        fn measure(&self, (): &mut (), _: Size<Option<f32>>, _: Size<AvailableSpace>) -> Measured {
+            Size {
+                width: 777.,
+                height: 20.,
+            }
+            .into()
+        }
+    }
+
+    // The box tree shares the live leaf routine for sizing, just as the
+    // seeded adapter does. Corrupt that single routine on both layout paths.
+    fn broken_box(input: LayoutInput, _: NodeId, _: Option<&mut Text>, style: &Style) -> LayoutOutput {
+        gui::layout::engine::compute_leaf(
+            input,
+            style,
+            |_, _| 0.,
+            false,
+            |known, available| Broken.measure(&mut (), known, available),
+        )
+    }
+
+    let leaf_style = Style {
+        size: Size {
+            width: length(50.),
+            height: length(20.),
+        },
+        ..Style::default()
+    };
+    let desc = Desc {
+        style: Style {
+            size: Size {
+                width: length(100.),
+                height: length(20.),
+            },
+            overflow: Point {
+                x: Overflow::Scroll,
+                y: Overflow::Hidden,
+            },
+            ..Style::default()
+        },
+        text: None,
+        children: vec![Desc {
+            style: leaf_style.clone(),
+            text: Some(Text("seven!!".into())),
+            children: vec![],
+        }],
+    };
+    let mut live = build_ours(&desc);
+    live.recount();
+    live.compute_root(Size::MAX_CONTENT, &mut (), Schedule::default());
+    assert_eq!(compare_cold(&live, &desc, Size::MAX_CONTENT), None);
+
+    let mut broken = Node::new(desc.style.clone(), None);
+    broken.children.push(Node::new(leaf_style, Some(Broken)));
+    broken.recount();
+    broken.compute_root(Size::MAX_CONTENT, &mut (), Schedule::default());
+    let mut boxes = Oracle::new();
+    let root = build_taffy(&desc, &mut boxes);
+    boxes
+        .compute_layout_with_measure(root, Size::MAX_CONTENT, broken_box)
+        .expect("layout");
+    let leaf = boxes.children(root).expect("children")[0];
+    assert_eq!(broken.children[0].layout().size.width, 50.);
+    assert_eq!(boxes.layout(leaf).expect("placed leaf").size.width, 50.);
+    assert_eq!(
+        boxes.layout(leaf).expect("placed leaf").scrollable_overflow_rect.right,
+        777.
+    );
+    assert_eq!(broken.layout().scrollable_overflow_rect.right, 777.);
+    assert_eq!(
+        boxes
+            .expected_layout(leaf, false, Text::content)
+            .scrollable_overflow_rect
+            .right,
+        50.
+    );
+    assert_eq!(
+        boxes
+            .expected_layout(root, false, Text::content)
+            .scrollable_overflow_rect
+            .right,
+        50.
+    );
+    assert!(compare(&broken, &boxes, root, "", false).is_some());
+}
+
+#[test]
 fn oracle_regression_absolute_row_edit() {
     gui::layout::engine::set_memo_min(0);
     assert_eq!(run(1, Schedule::default(), 6..11, 1), None);
@@ -669,7 +771,7 @@ fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option
     if let Err(error) = tree.compute_layout_with_measure(id, space, measure) {
         return Some(format!("Taffy could not lay out the fixture: {error:?}"));
     }
-    compare(ours, &tree, id, "")
+    compare(ours, &tree, id, "", false)
 }
 
 fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>, wild: u8) -> Option<String> {

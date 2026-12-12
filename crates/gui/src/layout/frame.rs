@@ -600,17 +600,16 @@ pub struct Scroll {
     /// (ADR-0020): their paint space is the container's, this applied as a
     /// transform (ADR-0016), so scrolling records nothing again.
     pub applied: (f32, f32),
-    /// The largest offset on each axis.
+    /// Reachable distance on each axis. A reversed flex axis reaches it at a negative offset.
     pub max: (f32, f32),
     /// The offset exactly ([`crate::compositor::motion`]): what motion
     /// moves it from, on the UI's side and the compositor's.
     pub(crate) pos: crate::compositor::motion::Exact,
     /// Smallest logical offset on each axis.
     pub(crate) start: crate::compositor::motion::Exact,
-    /// The largest offset exactly: [`Self::max`] on the grid.
+    /// The upper signed endpoint in motion units.
     pub(crate) end: crate::compositor::motion::Exact,
-    /// The owned list's drawn range on y, in motion units.
-    pub(crate) built_y: Option<(i64, i64)>,
+    pub(crate) input: ScrollInput,
     /// Colour of the scrollbar thumb: the container's text colour, faded.
     pub thumb: Color,
     /// How many times the UI jumped the offset (`crate::scroll::Move`):
@@ -619,7 +618,46 @@ pub struct Scroll {
     pub generation: u64,
 }
 
+// Keep the permission bits alongside the optional list band's discriminant.
+// Publishing them costs no additional bytes per frame node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ScrollInput {
+    Ordinary((bool, bool)),
+    Windowed((bool, bool), (i64, i64)),
+}
+
+impl ScrollInput {
+    pub(super) fn new(axes: (bool, bool), band: Option<(i64, i64)>) -> Self {
+        band.map_or(Self::Ordinary(axes), |band| Self::Windowed(axes, band))
+    }
+}
+
 impl Scroll {
+    /// CSS Overflow 3 §3.1 computes visible to auto alongside a scroll container.
+    pub(crate) fn user_axes(overflow: taffy::Point<taffy::Overflow>) -> (bool, bool) {
+        use taffy::Overflow::{Hidden, Scroll, Visible};
+        let allows = |axis, other| axis == Scroll || (axis == Visible && matches!(other, Hidden | Scroll));
+        (allows(overflow.x, overflow.y), allows(overflow.y, overflow.x))
+    }
+
+    /// The axes on which this container permits user scrolling.
+    pub(crate) fn user_scroll(self) -> (bool, bool) {
+        match self.input {
+            ScrollInput::Ordinary(axes) | ScrollInput::Windowed(axes, _) => axes,
+        }
+    }
+
+    pub(crate) fn built_y(self) -> Option<(i64, i64)> {
+        match self.input {
+            ScrollInput::Ordinary(_) => None,
+            ScrollInput::Windowed(_, band) => Some(band),
+        }
+    }
+
+    pub(crate) fn with_built_y(mut self, band: Option<(i64, i64)>) -> Self {
+        self.input = ScrollInput::new(self.user_scroll(), band);
+        self
+    }
     /// The fields paint can keep while an offset changes.
     pub(crate) fn same_configuration(self, other: Self) -> bool {
         self == Self {
@@ -631,7 +669,11 @@ impl Scroll {
         }
     }
 
-    pub(crate) fn range(self) -> crate::compositor::motion::Range {
+    pub(crate) fn user_range(self) -> crate::compositor::motion::Range {
+        self.program_range().for_user(self.pos, self.user_scroll())
+    }
+
+    pub(crate) fn program_range(self) -> crate::compositor::motion::Range {
         crate::compositor::motion::Range {
             start: self.start,
             end: self.end,

@@ -1,5 +1,5 @@
 //! Taffy's algorithms as the seeded layout tests' oracle, on a tree of
-//! their own, with the two places where Chrome lays out otherwise put
+//! their own, with the places where Chrome lays out otherwise put
 //! right where a node is dispatched (ADR-0027, "Bugs L2 fixes"; the
 //! fixtures `chrome_one_pass/fill_in_hug_row` and `percent_indefinite`).
 //! gui's engine fixes them inside its algorithms (`engine/row.rs`,
@@ -12,7 +12,10 @@
 //!   when one of its items reads its width (a percentage): the item's
 //!   height is measured at the width it gets.
 //!
-//! Everything else is `TaffyTree` as it is: a flex node outside those two
+//! - Overflowing stretched wrap-reverse lines go to flex-start. The four Chrome
+//!   row/column and LTR/RTL cases are in `chrome_layout/engine/scroll_inflow`.
+//!
+//! Everything else is `TaffyTree` as it is: a flex node outside those
 //! cases is `compute_flexbox_layout` with its own input, and every other
 //! node is dispatched as `TaffyTree` dispatches it. ADR-0027:472-474 keeps
 //! the seeded tests bit-identical to Taffy "except where a listed Chrome
@@ -34,6 +37,9 @@ use taffy::{
 };
 
 type Style = taffy::Style<String>;
+
+#[path = "scrollable_overflow.rs"]
+pub mod scrollable_overflow;
 
 /// Whether a style reads its parent's width: a percentage in its width,
 /// minimum or maximum width, horizontal insets, margins, padding, borders
@@ -62,8 +68,10 @@ pub fn flexbox<T: LayoutFlexboxContainer>(
     id: NodeId,
     inputs: LayoutInput,
     style: fn(&T, NodeId) -> &Style,
+    style_mut: fn(&mut T, NodeId) -> &mut Style,
+    layout: fn(&T, NodeId) -> &Layout,
 ) -> LayoutOutput {
-    flexbox_counted(tree, id, inputs, style).0
+    flexbox_counted(tree, id, inputs, style, style_mut, layout).0
 }
 
 /// [`flexbox`], and whether one of the two exceptions applied.
@@ -72,7 +80,47 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
     id: NodeId,
     inputs: LayoutInput,
     style: fn(&T, NodeId) -> &Style,
+    style_mut: fn(&mut T, NodeId) -> &mut Style,
+    layout: fn(&T, NodeId) -> &Layout,
 ) -> (LayoutOutput, bool) {
+    let s = style(tree, id);
+    // Chrome's wrap-reverse goldens: overflowing stretch aligns to flex-start.
+    // Taffy 0.15.1 makes stretch implicitly safe. Compare the same line's
+    // two possible alignments to measure the actual signed free space.
+    if inputs.run_mode == RunMode::PerformLayout
+        && matches!(s.flex_wrap, FlexWrap::WrapReverse | FlexWrap::BalanceReverse)
+        && (s.overflow.x.is_scroll_container() || s.overflow.y.is_scroll_container())
+        && matches!(s.align_content, AlignContent::NORMAL | AlignContent::STRETCH)
+    {
+        let first = tree.child_ids(id).find(|&n| {
+            let c = style(tree, n);
+            c.display != Display::None && !c.position.is_out_of_flow()
+        });
+        if let Some(first) = first {
+            let align = s.align_content;
+            let row = matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+            let rtl = s.direction.is_rtl();
+            let cross = |tree: &T| {
+                let p = layout(tree, first).location;
+                if row {
+                    p.y
+                } else if rtl {
+                    -p.x
+                } else {
+                    p.x
+                }
+            };
+            style_mut(tree, id).align_content = AlignContent::FLEX_END;
+            compute_flexbox_layout(tree, id, inputs);
+            let end = cross(tree);
+            style_mut(tree, id).align_content = AlignContent::FLEX_START;
+            let start = compute_flexbox_layout(tree, id, inputs);
+            style_mut(tree, id).align_content = align;
+            if cross(tree) < end {
+                return (start, true);
+            }
+        }
+    }
     let s = style(tree, id);
     let row =
         matches!(s.flex_direction, FlexDirection::Row | FlexDirection::RowReverse) && s.flex_wrap == FlexWrap::NoWrap;
@@ -138,6 +186,7 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
 pub type MeasureFn<C> = fn(LayoutInput, NodeId, Option<&mut C>, &Style) -> LayoutOutput;
 
 /// `TaffyTree`'s API as the tests use it, over the oracle.
+#[derive(Clone)]
 pub struct Oracle<C> {
     nodes: Vec<OracleNode<C>>,
     /// Flex nodes laid out under one of the two exceptions since the last
@@ -147,12 +196,14 @@ pub struct Oracle<C> {
     measure: MeasureFn<C>,
 }
 
+#[derive(Clone)]
 struct OracleNode<C> {
     style: Style,
     context: Option<C>,
     children: Vec<NodeId>,
     cache: Cache,
     layout: Layout,
+    flow: taffy::Point<f32>,
     hoisted: Vec<NodeId>,
     info: DetailedLayoutInfo<String>,
 }
@@ -182,6 +233,7 @@ impl<C> Oracle<C> {
             children,
             cache: Cache::new(),
             layout: Layout::new(),
+            flow: taffy::Point::ZERO,
             hoisted: Vec::new(),
             info: DetailedLayoutInfo::None,
         });
@@ -206,14 +258,46 @@ impl<C> Oracle<C> {
         id: NodeId,
         space: Size<AvailableSpace>,
         measure: MeasureFn<C>,
-    ) -> Result<(), ()> {
+    ) -> Result<(), ()>
+    where
+        C: Clone,
+    {
         self.measure = measure;
+        let mut normal = self.clone();
+        for n in &mut normal.nodes {
+            n.cache.clear();
+            if n.style.position == Position::Relative {
+                n.style.inset = Rect::auto();
+            }
+        }
+        compute_root_layout(&mut normal, id, space);
+        for (node, laid) in self.nodes.iter_mut().zip(normal.nodes) {
+            node.flow = laid.layout.location;
+        }
         compute_root_layout(self, id, space);
         Ok(())
     }
 
     pub fn layout(&self, id: NodeId) -> Result<&Layout, ()> {
         Ok(&self.node(id).layout)
+    }
+
+    pub fn expected_layout(&self, id: NodeId, hidden: bool, content: fn(&C, Size<f32>) -> Size<f32>) -> Layout {
+        let rect = if hidden {
+            Rect::ZERO
+        } else {
+            scrollable_overflow::model(
+                self,
+                id,
+                |t, n| (&t.node(n).style, &t.node(n).layout, &t.node(n).info),
+                |n| self.node(n).flow,
+                |n, space| self.node(n).context.as_ref().map_or(Size::ZERO, |c| content(c, space)),
+            )
+        };
+        Layout {
+            scrollable_overflow_rect: rect,
+            ..self.node(id).layout
+        }
     }
 
     pub fn children(&self, id: NodeId) -> Result<Vec<NodeId>, ()> {
@@ -228,7 +312,7 @@ impl<C> Oracle<C> {
         &mut self.nodes[usize::from(id)]
     }
 
-    fn style_of(&self, id: NodeId) -> &Style {
+    pub fn style_of(&self, id: NodeId) -> &Style {
         &self.node(id).style
     }
 
@@ -244,7 +328,14 @@ impl<C> Oracle<C> {
                 (Display::Block, false) => compute_block_layout(tree, id, inputs, block),
                 (Display::FlowRoot, false) => compute_block_layout(tree, id, inputs, None),
                 (Display::Flex, false) => {
-                    let (output, excepted) = flexbox_counted(tree, id, inputs, Self::style_of);
+                    let (output, excepted) = flexbox_counted(
+                        tree,
+                        id,
+                        inputs,
+                        Self::style_of,
+                        |t, n| &mut t.node_mut(n).style,
+                        |t, n| &t.node(n).layout,
+                    );
                     tree.overrides += usize::from(excepted);
                     output
                 }

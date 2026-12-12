@@ -1127,6 +1127,12 @@ fn run<S: NodeStyle, L: Measure>(
         frame(&style, &input, S::calc)
     };
     let x = typed.kind != Kind::Column;
+    if q == Q::Layout {
+        view.node.scroll_reversed = (
+            typed.kind == Kind::Row && typed.reverse,
+            typed.kind == Kind::Column && typed.reverse,
+        );
+    }
     gather(view, x, &f, cells);
     if let Some((pivot, y)) = view.node.list_origin
         && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
@@ -2006,6 +2012,14 @@ fn finish<S: NodeStyle, L: Measure>(
     size: Size<f32>,
     cells: &mut [Member],
 ) -> LayoutOutput {
+    let clip = super::overflow::ScrollClip::flex(
+        f.scroll,
+        view.node.scroll_reversed,
+        Size {
+            width: size.width - f.border.horizontal_axis_sum(),
+            height: size.height - f.border.vertical_axis_sum(),
+        },
+    );
     let mut overflow = Rect::ZERO;
     let mut candidates = OofCandidates::new();
     let mut first = None;
@@ -2026,7 +2040,7 @@ fn finish<S: NodeStyle, L: Measure>(
         if !c.laid {
             continue;
         }
-        let layout = Layout {
+        let mut layout = Layout {
             order,
             location: c.pos,
             size: c.size,
@@ -2048,6 +2062,10 @@ fn finish<S: NodeStyle, L: Measure>(
             margin: c.margin,
         };
         if let Some(child) = view.node.children.get_mut(i) {
+            if c.free_cross && c.stretch {
+                c.out_overflow = child.leaf_overflow_at(&layout);
+                layout.scrollable_overflow_rect = c.out_overflow;
+            }
             write_child_box(child, layout);
         }
         if first.is_none() && c.in_line() && !c.is_spacer() {
@@ -2057,20 +2075,39 @@ fn finish<S: NodeStyle, L: Measure>(
                 view.node.baseline_read = super::BaselineRead::before(i.saturating_add(1));
             }
         }
+        let origin = Point {
+            x: if f.rtl {
+                size.width - (c.pos.x + c.size.width) - f.border.right
+            } else {
+                c.pos.x - f.border.left
+            },
+            y: c.pos.y - f.border.top,
+        };
         overflow = overflow.union(view.node.record_overflow(
             i,
             super::overflow::Frame {
-                origin: Point {
-                    x: c.pos.x - f.border.left,
-                    y: c.pos.y - f.border.top,
-                },
+                origin,
                 size: c.size,
                 overflow: c.overflow,
                 contain: c.contain,
-                scroll: f.scroll,
+                scroll: clip,
+                child: view.node.child_space(i, f.rtl, c.border),
             },
             c.out_overflow,
+            c.in_line(),
         ));
+        if f.scroll && c.in_line() {
+            let bounds = super::overflow::inflow_bounds(
+                origin,
+                c.size,
+                c.margin,
+                None,
+                f.padding,
+                f.rtl,
+                view.node.scroll_reversed,
+            );
+            overflow = overflow.union(view.node.overflow_union.record_inflow(bounds));
+        }
         if !c.oof.is_empty() {
             c.oof.translate(c.pos);
             candidates.append(&mut c.oof);

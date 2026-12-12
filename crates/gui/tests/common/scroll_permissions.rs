@@ -1,0 +1,20 @@
+// CSS Overflow 3 §3.1. Columns are specified x/y, user permissions x/y,
+// and whether scrollTo can move the box. Each test box overflows both axes.
+pub const PERMISSIONS: [(&str, &str, bool, bool, bool); 16] = [
+    ("visible", "visible", false, false, false),
+    ("visible", "clip", false, false, false),
+    ("visible", "hidden", true, false, true),
+    ("visible", "scroll", true, true, true),
+    ("clip", "visible", false, false, false),
+    ("clip", "clip", false, false, false),
+    ("clip", "hidden", false, false, true),
+    ("clip", "scroll", false, true, true),
+    ("hidden", "visible", false, true, true),
+    ("hidden", "clip", false, false, true),
+    ("hidden", "hidden", false, false, true),
+    ("hidden", "scroll", false, true, true),
+    ("scroll", "visible", true, true, true),
+    ("scroll", "clip", true, false, true),
+    ("scroll", "hidden", true, false, true),
+    ("scroll", "scroll", true, true, true),
+];

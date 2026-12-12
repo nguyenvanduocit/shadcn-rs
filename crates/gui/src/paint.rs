@@ -1196,7 +1196,7 @@ fn has_overlay(node: &FrameNode) -> bool {
 /// A scroll container that shows a thumb.
 fn has_thumb(node: &FrameNode) -> bool {
     node.scroll(SIGHT)
-        .is_some_and(|s| s.max.1 > 0.0 && !s.thumb.is_transparent())
+        .is_some_and(|s| s.user_scroll().1 && s.max.1 > 0.0 && !s.thumb.is_transparent())
 }
 
 /// Where the current recording covers the entire scrollport. Round the
@@ -1223,12 +1223,12 @@ fn recording_range(
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let ceil = |px: f32| (px * scale).ceil() / scale;
     let floor = |px: f32| (px * scale).floor() / scale;
-    let logical = scroll.range();
+    let logical = scroll.program_range();
     let mut recorded = Range {
         start: logical.clamp(units2((ceil(first_x), ceil(first_y)))),
         end: logical.clamp(units2((floor(last_x), floor(last_y)))),
     };
-    if scroll.built_y.is_some() {
+    if scroll.built_y().is_some() {
         // Paint records the full built vertical window. The list's exact
         // built bounds already limit the drawn offset on this axis.
         recorded.start.1 = logical.start.1;
@@ -1378,12 +1378,12 @@ impl Painter {
                 max: old.max,
                 start: old.start,
                 end: old.end,
-                built_y: old.built_y,
                 thumb: old.thumb_color,
                 generation: old.generation,
-                ..scroll
+                ..scroll.with_built_y(old.built_y)
             };
             if old.slot != Some(slot)
+                || old.user_scroll != scroll.user_scroll()
                 || !previous.same_configuration(scroll)
                 || matches!(node.content, Content::Input { .. })
                 || matches!(node.look.effects.mask, Some(crate::style::MaskImage::ScrollFade(_)))
@@ -2663,7 +2663,8 @@ impl Painter {
                     pos: sc.pos,
                     start: sc.start,
                     end: sc.end,
-                    built_y: sc.built_y,
+                    user_scroll: sc.user_scroll(),
+                    built_y: sc.built_y(),
                     recorded: recording_range(node, sc, scale),
                     rtl: node.look.text.direction == crate::style::Direction::Rtl,
                     generation: sc.generation,
@@ -3659,6 +3660,12 @@ impl Painter {
             let content_h = b.height + scroll.max.1;
             let thumb_h = (b.height * b.height / content_h).max(20.0);
             let travel = (b.height - thumb_h - 4.0).max(0.0);
+            let mut origin = node.offset(SIGHT);
+            if scroll.start.1 < 0 && scroll.end.1 == 0 && scroll.built_y().is_none() {
+                // Column-reverse starts at the bottom. Negative offsets
+                // carry its thumb up from the same origin.
+                origin.1 += travel;
+            }
             let along = travel * (scroll.offset.1 / scroll.max.1);
             let transform = self.transforms.id(key(node.id, Role::ThumbTransform), now);
             w.transform(
@@ -3666,7 +3673,7 @@ impl Painter {
                 TransformNode {
                     // Under the container's own transform: what moves it moves its thumb.
                     parent: p.transform,
-                    offset: (node.offset(SIGHT).0, node.offset(SIGHT).1 + along),
+                    offset: (origin.0, origin.1 + along),
                     scroll: (0.0, 0.0),
                     matrix: None,
                 },
@@ -3703,7 +3710,7 @@ impl Painter {
                 ThumbNode {
                     transform,
                     effect,
-                    top: node.offset(SIGHT),
+                    top: origin,
                     travel,
                 },
             );
@@ -4851,12 +4858,12 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
                     .published_entries()
                     .filter_map(|(_, n)| {
                         n.scroll(SIGHT)
-                            .filter(|s| s.built_y.is_some())
+                            .filter(|s| s.built_y().is_some())
                             .map(|s| (NodeKey::of(n.id), s))
                     })
                     .collect()
             });
-            let laid = lists.get(&x.key).map(|s| ((s.max, s.start, s.end), s.built_y));
+            let laid = lists.get(&x.key).map(|s| ((s.max, s.start, s.end), s.built_y()));
             if laid != Some((extents(x), x.built_y)) {
                 return Some(format!(
                     "virtual list {:?}'s extents differ from its live layout's {laid:?}:\n{x:?}",
@@ -4877,6 +4884,7 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
             && x.offset == y.offset
             && x.applied == y.applied
             && x.pos == y.pos
+            && x.user_scroll == y.user_scroll
             && x.built_y == y.built_y
             && x.rtl == y.rtl
             && x.generation == y.generation

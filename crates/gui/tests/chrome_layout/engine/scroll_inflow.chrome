@@ -1,0 +1,64 @@
+# Chrome's boxes for engine/scroll_inflow.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 600 1700
+  div 0 0 100 100 scroll 0 60
+    div 0 20 80 80
+    div 0 -60 80 80
+  div 0 100 100 100 scroll 0 60
+    div 20 120 80 80
+    div 20 40 80 80
+  div 0 200 100 100 scroll 60 0
+    div 20 200 80 80
+    div -60 200 80 80
+  div 0 300 100 100 scroll 60 0
+    div 0 300 80 80
+    div 80 300 80 80
+  div 0 400 100 100 scroll 100 0
+    div -100 400 200 30
+  div 0 500 100 100 scroll 0 100
+    div 0 400 30 200
+  div 0 600 100 100 scroll 0 40
+    div 0 600 100 100
+  div 0 700 100 100 scroll 0 115
+    div 0 610 100 20
+  div 0 800 100 100 scroll 0 20
+    div 0 800 100 75
+    div 0 895 100 0
+  div 0 900 100 100 scroll 0 50
+    div 0 1030 0 0
+  div 0 1000 100 100 scroll 0 70
+    div 0 1000 100 10
+      div 0 1150 20 20
+  div 0 1100 100 100 scroll 150 130
+    div 0 1100 250 230
+  div 0 1200 100 100 scroll 0 0
+    div 160 1200 10 10
+  div 0 1300 100 100 scroll 0 0
+    div 0 1300 80 20
+      div 0 1300 400 400
+  div 0 1400 100 100 scroll 0 100
+    div 0 1400 80 20
+      div 0 1400 400 200
+  div 0 1500 100 100 scroll 93 47
+    div 0 1500 80 30
+      div 13 1507 180 140
+  div 0 1600 100 100 scroll 0 0
+    div 0 1600 80 20
+      div -100 1600 180 20
+# permission visible/visible/visible/visible/0/0
+# permission visible/clip/visible/clip/0/0
+# permission visible/hidden/auto/hidden/50/50
+# permission visible/scroll/auto/scroll/50/50
+# permission clip/visible/clip/visible/0/0
+# permission clip/clip/clip/clip/0/0
+# permission clip/hidden/hidden/hidden/50/50
+# permission clip/scroll/hidden/scroll/50/50
+# permission hidden/visible/hidden/auto/50/50
+# permission hidden/clip/hidden/hidden/50/50
+# permission hidden/hidden/hidden/hidden/50/50
+# permission hidden/scroll/hidden/scroll/50/50
+# permission scroll/visible/scroll/auto/50/50
+# permission scroll/clip/scroll/hidden/50/50
+# permission scroll/hidden/scroll/hidden/50/50
+# permission scroll/scroll/scroll/scroll/50/50

@@ -191,6 +191,7 @@ struct Constants {
     max_size: Size<Option<f32>>,
     border: Rect<f32>,
     content_box_inset: Rect<f32>,
+    padding: Rect<f32>,
     scrollbar_gutter: Point<f32>,
     is_scroll_container: bool,
     gap: Size<f32>,
@@ -590,6 +591,7 @@ fn constants<S: NodeStyle>(
             .maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
+        padding,
         scrollbar_gutter,
         is_scroll_container,
         gap,
@@ -1249,6 +1251,9 @@ fn preliminary<S: NodeStyle, L: Measure>(
     if !generate(view, &c, items) {
         return None;
     }
+    if run_mode == RunMode::PerformLayout {
+        view.node.scroll_reversed = (c.reverse, false);
+    }
     // The base-size probes, worked out once: put ahead in parallel
     // (ADR-0039), then asked in turn.
     let ahead = view.parallel();
@@ -1453,20 +1458,24 @@ fn preliminary<S: NodeStyle, L: Measure>(
         let Some(input) = input else { continue };
         let mut out = view.child_layout(id(item.child), input, None);
         let size = out.size;
-        let offset_main = if c.rtl {
-            total_offset_main - item.offset_main - item.margin.right - item.relative_inset.width - size.width
+        let main = if c.rtl {
+            total_offset_main - item.offset_main - item.margin.right
         } else {
-            total_offset_main + item.offset_main + item.margin.left + item.relative_inset.width
+            total_offset_main + item.offset_main + item.margin.left
         };
-        let offset_cross =
-            total_offset_cross + item.offset_cross + line_offset_cross + item.margin.top + item.relative_inset.height;
+        let cross = total_offset_cross + item.offset_cross + line_offset_cross + item.margin.top;
+        let position = |inset: Size<f32>| Point {
+            x: if c.rtl {
+                main - inset.width - size.width
+            } else {
+                main + inset.width
+            },
+            y: cross + inset.height,
+        };
         let inner_baseline =
             child_first_baseline(out.baselines.first, size.height, item.overflow.y).unwrap_or(size.height);
         item.baseline = (total_offset_cross + item.offset_cross + line_offset_cross + item.margin.top) + inner_baseline;
-        let location = Point {
-            x: offset_main,
-            y: offset_cross,
-        };
+        let location = position(item.relative_inset);
         let layout = Layout {
             order: u32::try_from(item.child).unwrap_or(u32::MAX),
             size,
@@ -1521,22 +1530,37 @@ fn preliminary<S: NodeStyle, L: Measure>(
                 size,
                 overflow: item.overflow,
                 contain: item.contain,
-                scroll: c.is_scroll_container,
+                scroll: super::overflow::ScrollClip::flex(
+                    c.is_scroll_container,
+                    view.node.scroll_reversed,
+                    Size {
+                        width: c.container_size.width - c.border.horizontal_axis_sum() - c.scrollbar_gutter.x,
+                        height: c.container_size.height - c.border.vertical_axis_sum() - c.scrollbar_gutter.y,
+                    },
+                ),
+                child: view.node.child_space(item.child, c.rtl, item.border),
             },
             out.scrollable_overflow_rect,
+            true,
         ));
-    }
-    if c.is_scroll_container {
-        view.node.overflow_union.padding = Size {
-            width: if c.rtl {
-                c.content_box_inset.left - c.border.left - c.scrollbar_gutter.x
-            } else {
-                c.content_box_inset.right - c.border.right - c.scrollbar_gutter.x
-            },
-            height: c.content_box_inset.bottom - c.border.bottom - c.scrollbar_gutter.y,
-        };
-        overflow_rect.right += view.node.overflow_union.padding.width;
-        overflow_rect.bottom += view.node.overflow_union.padding.height;
+        if c.is_scroll_container {
+            let bounds = super::overflow::inflow_bounds(
+                super::overflow::padding_origin(
+                    position(Size::ZERO),
+                    size.width,
+                    c.container_size.width,
+                    c.border,
+                    c.rtl,
+                ),
+                size,
+                item.margin,
+                None,
+                c.padding,
+                c.rtl,
+                view.node.scroll_reversed,
+            );
+            overflow_rect = overflow_rect.union(view.node.overflow_union.record_inflow(bounds));
+        }
     }
 
     // The out-of-flow boxes inside the items, in document order.

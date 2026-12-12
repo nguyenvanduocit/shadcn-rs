@@ -330,6 +330,12 @@ fn declare(s: &mut Style, property: &str, v: &str) {
         }
         "font-weight" => s.content.text.weight = Some(number(v) as u16),
         "white-space" => s.content.text.nowrap = Some(v == "nowrap"),
+        "direction" => {
+            s.direction = Some(match v {
+                "rtl" => gui::style::Direction::Rtl,
+                _ => gui::style::Direction::Ltr,
+            });
+        }
         "letter-spacing" => {
             s.content.text.tracking = Some(number(v.strip_suffix("em").expect("letter-spacing in em")));
         }
@@ -394,7 +400,16 @@ struct Placed {
     depth: usize,
     tag: String,
     rect: [f32; 4],
+    /// A scroll container's range, the largest offset on each axis
+    /// (`scrollWidth - clientWidth`, `scrollHeight - clientHeight`): Chrome
+    /// writes it for a box whose `overflow` is `scroll` or `auto`, gui has it
+    /// for a node it scrolls.
+    scroll: Option<[f32; 2]>,
 }
+
+/// How far a scroll range may be from Chrome's: `scrollWidth` and
+/// `scrollHeight` are whole pixels, so up to one.
+const SCROLL_TOLERANCE: f32 = 1.0;
 
 fn chrome(path: &Path) -> Vec<Placed> {
     let text = std::fs::read_to_string(path)
@@ -404,13 +419,16 @@ fn chrome(path: &Path) -> Vec<Placed> {
         .map(|l| {
             let depth = (l.len() - l.trim_start().len()) / 2;
             let words: Vec<&str> = l.split_whitespace().collect();
-            let [tag, x, y, w, h] = words.as_slice() else {
-                panic!("{}: {l:?} is not `tag x y w h`", path.display());
+            let (tag, x, y, w, h, scroll) = match words.as_slice() {
+                [tag, x, y, w, h] => (tag, x, y, w, h, None),
+                [tag, x, y, w, h, "scroll", sx, sy] => (tag, x, y, w, h, Some([number(sx), number(sy)])),
+                _ => panic!("{}: {l:?} is not `tag x y w h [scroll sx sy]`", path.display()),
             };
             Placed {
                 depth,
                 tag: (*tag).to_owned(),
                 rect: [number(x), number(y), number(w), number(h)],
+                scroll,
             }
         })
         .collect()
@@ -435,6 +453,7 @@ fn ours(nodes: &[FrameNode]) -> Vec<Placed> {
                 let b = n.bounds(gui::inspect::OUTSIDE);
                 [b.x, b.y, b.width, b.height]
             },
+            scroll: n.scroll(gui::inspect::OUTSIDE).map(|s| [s.max.0, s.max.1]),
         });
     }
     out
@@ -524,6 +543,23 @@ fn compare_in(dir: &Path, name: &str, ts: &mut TextSystem) -> Result<(), (Vec<us
                 a.tag,
                 a.rect,
                 b.rect
+            )
+            .expect("a String takes text");
+        }
+        // Chrome's range, where it wrote one: gui's must reach as far.
+        if let Some(chrome) = b.scroll
+            && a.scroll
+                .is_none_or(|g| g.iter().zip(&chrome).any(|(x, y)| (x - y).abs() > SCROLL_TOLERANCE))
+        {
+            if differ.last() != Some(&i) {
+                differ.push(i);
+            }
+            writeln!(
+                out,
+                "  box {i} ({}{}): gui scrolls {:?}, Chrome {chrome:?}",
+                "  ".repeat(a.depth),
+                a.tag,
+                a.scroll
             )
             .expect("a String takes text");
         }
@@ -949,6 +985,7 @@ fn engine_boxes(root: &EngineNode) -> Vec<Placed> {
                 depth,
                 tag: if c.leaf.is_some() { "p" } else { "div" }.to_owned(),
                 rect: [x, y, l.size.width, l.size.height],
+                scroll: None,
             });
             go(c, (x, y), depth + 1, out);
         }

@@ -1255,7 +1255,13 @@ fn size_rows<S: NodeStyle, L: Measure>(
 }
 
 /// Taffy's `align_tracks`, left to right.
-fn align_tracks(size: f32, padding_start: f32, border_start: f32, tracks: &mut [Track], style: AlignContent) {
+fn align_tracks(
+    size: f32,
+    padding_start: f32,
+    border_start: f32,
+    tracks: &mut [Track],
+    style: AlignContent,
+) -> Line<f32> {
     let used: f32 = tracks.iter().map(|t| t.base).sum();
     let free_space = size - used;
     let origin = padding_start + border_start;
@@ -1267,6 +1273,10 @@ fn align_tracks(size: f32, padding_start: f32, border_start: f32, tracks: &mut [
         0.0
     };
     let mut total = origin + empty;
+    let mut bounds = Line {
+        start: f32::INFINITY,
+        end: f32::NEG_INFINITY,
+    };
     let mut seen = false;
     for (i, t) in tracks.iter_mut().enumerate() {
         let open = (i & 1) == 1 && !t.collapsed;
@@ -1278,9 +1288,21 @@ fn align_tracks(size: f32, padding_start: f32, border_start: f32, tracks: &mut [
         };
         t.offset = total + offset;
         total = total + offset + t.base;
+        if i % 2 == 1 {
+            bounds.start = bounds.start.min(t.offset.min(total));
+            bounds.end = bounds.end.max(t.offset.max(total));
+        }
         if open {
             seen = true;
         }
+    }
+    if bounds.start > bounds.end {
+        Line {
+            start: total,
+            end: total,
+        }
+    } else {
+        bounds
     }
 }
 
@@ -1551,20 +1573,25 @@ fn place<S: NodeStyle, L: Measure>(
     item.y = y;
     item.height = height;
     item.baseline = child_first_baseline(out.baselines.first, height, overflow.y);
-    Some(view.node.record_overflow(
+    let origin = Point {
+        x: location.x - c.border.left,
+        y: location.y - c.border.top,
+    };
+    let size = Size { width, height };
+    let full = view.node.record_overflow(
         item.child,
         super::overflow::Frame {
-            origin: Point {
-                x: location.x - c.border.left,
-                y: location.y - c.border.top,
-            },
-            size: Size { width, height },
+            origin,
+            size,
             overflow,
             contain,
-            scroll: c.is_scroll_container,
+            scroll: c.is_scroll_container.into(),
+            child: view.node.child_space(item.child, false, border),
         },
         out.scrollable_overflow_rect,
-    ))
+        true,
+    );
+    Some(full)
 }
 
 #[expect(clippy::too_many_lines, reason = "Taffy's algorithm, step by step, in its order")]
@@ -1618,14 +1645,14 @@ fn run<S: NodeStyle, L: Measure>(
 
     // 8. Track alignment.
     // (The scrollbar gutter Taffy works out here moves the end, which aligning reads not.)
-    align_tracks(
+    let columns = align_tracks(
         content_box.width,
         c.padding.left + 0.0,
         c.border.left,
         &mut s.columns,
         c.justify_content,
     );
-    align_tracks(
+    let rows = align_tracks(
         content_box.height,
         c.padding.top,
         c.border.top,
@@ -1635,6 +1662,16 @@ fn run<S: NodeStyle, L: Measure>(
 
     // 9. Size, align and position the items.
     let mut overflow_rect = Rect::ZERO;
+    if c.is_scroll_container {
+        // Track alignment includes the grid lines bounding empty cells.
+        let bounds = Rect {
+            left: columns.start - c.border.left,
+            right: columns.end - c.border.left + c.padding.right,
+            top: rows.start - c.border.top,
+            bottom: rows.end - c.border.top + c.padding.bottom,
+        };
+        overflow_rect = overflow_rect.union(view.node.overflow_union.record_inflow(bounds));
+    }
     let cell = |item: &Item, rows: &[Track], columns: &[Track]| {
         Some(Rect {
             top: rows.get(item.row)?.offset,
@@ -1727,14 +1764,6 @@ fn run<S: NodeStyle, L: Measure>(
         view.node.baseline_read = super::BaselineRead::one(first.child);
         Some(first.y + first.baseline.unwrap_or(first.height))
     };
-    if c.is_scroll_container {
-        view.node.overflow_union.padding = Size {
-            width: c.padding.right,
-            height: c.padding.bottom,
-        };
-        overflow_rect.right += view.node.overflow_union.padding.width;
-        overflow_rect.bottom += view.node.overflow_union.padding.height;
-    }
     let mut output = LayoutOutput::from_sizes_and_baselines(border_box, overflow_rect, Baselines::from_first(baseline));
     output.oof_candidates = OofCandidates::new();
     output.oof_positioning_area = Some(OofPositioningArea {
@@ -1754,7 +1783,7 @@ fn run<S: NodeStyle, L: Measure>(
 /// the preferred size the ratio is carried from), and then laid out at the
 /// larger.
 pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
-    let out = fallback_layout(view, inputs);
+    let mut out = fallback_layout(view, inputs);
     if inputs.run_mode == RunMode::PerformLayout {
         // Taffy owns the general grid algorithm. Read its final placements in
         // the same padding-box coordinates as grid/alignment.rs.
@@ -1765,11 +1794,32 @@ pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inpu
         let border = style.border().resolve_or_zero(inputs.parent_size.width, S::calc);
         let padding = style.padding().resolve_or_zero(inputs.parent_size.width, S::calc);
         drop(style);
-        if scroll {
-            view.node.overflow_union.padding = Size {
-                width: if rtl { padding.left } else { padding.right },
-                height: padding.bottom,
+        if scroll && let taffy::DetailedLayoutInfo::Grid(info) = &view.node.info {
+            let axis = |tracks: &taffy::DetailedGridTracksInfo<S::Ident>| {
+                let empty = tracks.empty_axis_line.unwrap_or_default();
+                tracks
+                    .positions
+                    .iter()
+                    .map(|t| (t.start.min(t.end), t.end.max(t.start)))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                    .unwrap_or((empty, empty))
             };
+            let (left, right) = axis(&info.columns);
+            let (top, bottom) = axis(&info.rows);
+            let (left, right) = if rtl {
+                (
+                    out.size.width - right - border.right,
+                    out.size.width - left - border.right + padding.left,
+                )
+            } else {
+                (left - border.left, right - border.left + padding.right)
+            };
+            view.node.overflow_union.record_inflow(Rect {
+                left,
+                right,
+                top: top - border.top,
+                bottom: bottom - border.top + padding.bottom,
+            });
         }
         for (i, c) in view.node.children.iter_mut().enumerate() {
             if c.style.display() == taffy::Display::None || c.out_of_flow() {
@@ -1790,11 +1840,15 @@ pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inpu
                 size: l.size,
                 overflow: style.overflow(),
                 contain: style.contain(),
-                scroll,
+                scroll: scroll.into(),
+                child: super::overflow::ChildSpace::new(l.border, rtl, style.direction().is_rtl()),
             };
             c.overflow_frame = Some((view.node.run, frame));
-            view.node.overflow_union.record(i, frame, l.scrollable_overflow_rect);
+            view.node
+                .overflow_union
+                .record(i, frame, l.scrollable_overflow_rect, true);
         }
+        out.scrollable_overflow_rect = view.node.overflow_union.rect();
     }
     out
 }

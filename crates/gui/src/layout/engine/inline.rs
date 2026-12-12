@@ -146,15 +146,29 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
                 margin,
             },
         );
+        let rtl = style.direction().is_rtl();
+        let origin = Point {
+            x: if rtl {
+                out.size.width - location.x - size.width - border.right
+            } else {
+                location.x - border.left
+            },
+            y: location.y - border.top,
+        };
         let frame = super::overflow::Frame {
-            origin: location,
+            origin,
             size,
             overflow: c_overflow,
             contain: c_contain,
-            scroll: scroll_container,
+            scroll: scroll_container.into(),
+            child: super::overflow::ChildSpace::new(c_border, rtl, c.style.view().direction().is_rtl()),
         };
         c.overflow_frame = Some((run, frame));
-        overflow = overflow.union(overflow_union.record(i, frame, scrollable));
+        overflow = overflow.union(overflow_union.record(i, frame, scrollable, true));
+        if scroll_container {
+            let bounds = super::overflow::inflow_bounds(origin, size, margin, None, padding, rtl, (false, false));
+            overflow = overflow.union(overflow_union.record_inflow(bounds));
+        }
     }
     out.scrollable_overflow_rect = overflow;
     if *inline != boxed {

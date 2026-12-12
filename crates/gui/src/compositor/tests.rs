@@ -70,6 +70,7 @@ fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
         pos: y(offset),
         start: (0, 0),
         end: y(max),
+        user_scroll: (true, true),
         built_y: None,
         recorded: None,
         rtl: false,
@@ -80,6 +81,131 @@ fn node(key: u64, offset: f32, max: f32) -> ScrollNode {
         wheel: false,
         wheel_above: false,
         below_modal: false,
+    }
+}
+
+#[path = "../../tests/common/scroll_permissions.rs"]
+mod scroll_permissions;
+
+#[test]
+fn scroll_permission_table_controls_wheel_resampling_and_fling() {
+    use taffy::Overflow::{Clip, Hidden, Scroll, Visible};
+    let keyword = |s| match s {
+        "clip" => Clip,
+        "hidden" => Hidden,
+        "scroll" => Scroll,
+        "visible" => Visible,
+        _ => panic!("unexpected overflow keyword {s}"),
+    };
+    let mut killed = 0;
+    for (x, y, ux, uy, program) in scroll_permissions::PERMISSIONS {
+        let (base, end) = if program { (25., 5000.) } else { (0., 0.) };
+        let mut n = node(1, base, end);
+        n.pos = motion::units2((base, base));
+        n.end = motion::units2((end, end));
+        n.user_scroll = crate::layout::Scroll::user_axes(taffy::Point {
+            x: keyword(x),
+            y: keyword(y),
+        });
+        assert_eq!(n.user_scroll, (ux, uy), "{x}/{y}");
+        let target = WheelTarget(0, None);
+        let wheel = |n: &ScrollNode, delta| {
+            let mut s = Scrolls::default();
+            let took = s.scroll(std::slice::from_ref(n), target, delta, 0);
+            (took, motion::sub2(s.pos(n, 0), n.pos))
+        };
+        for delta in [(32, 0), (0, 64), (32, 64)] {
+            let expected = (if ux { delta.0 } else { 0 }, if uy { delta.1 } else { 0 });
+            assert_eq!(wheel(&n, delta), (expected != (0, 0), expected), "{x}/{y}");
+        }
+        // Deliberately grant user input from programmatic travel, then run
+        // the same wheel through the consumer. Nine Chrome rows detect it.
+        let mut broken = n.clone();
+        broken.user_scroll = (n.end.0 > n.start.0, n.end.1 > n.start.1);
+        killed += usize::from(wheel(&broken, (32, 64)) != wheel(&n, (32, 64)));
+
+        let mut s = Scrolls::default();
+        s.set_flings(true);
+        let nodes = [n];
+        let tables = table(&nodes);
+        for at in [0.0_f32, 0.016, 0.032] {
+            s.gesture(&nodes, Some(target), motion::units2((20., 20.)), (at, 0), false);
+            s.tick(&tables, at + 0.008);
+            let pos = s.pos(&nodes[0], 0);
+            assert_eq!(
+                (pos.0 > nodes[0].pos.0, pos.1 > nodes[0].pos.1),
+                (ux, uy),
+                "sample {x}/{y}"
+            );
+        }
+        s.gesture(&nodes, Some(target), (0, 0), (0.048, 0), true);
+        let lift = s.pos(&nodes[0], 0);
+        s.tick(&tables, 0.2);
+        let end = s.pos(&nodes[0], 0);
+        assert_eq!((end.0 > lift.0, end.1 > lift.1), (ux, uy), "fling {x}/{y}");
+    }
+    assert_eq!(killed, 9, "class 49");
+}
+
+#[test]
+fn scroll_permission_change_chains_a_latched_wheel_to_the_parent() {
+    for compositor in [false, true] {
+        let inner = crate::ScrollHandle::new();
+        let outer = crate::ScrollHandle::new();
+        let style = Signal::new(Overflow::Scroll);
+        let mut scene = Scenario::measuring(
+            move || {
+                div()
+                    .width(100.)
+                    .height(100.)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&outer)
+                    .child(
+                        div()
+                            .width(100.)
+                            .height(100.)
+                            .overflow_x(Overflow::Hidden)
+                            .overflow_y(move || style.get())
+                            .track_scroll(&inner)
+                            .child(div().height(400.)),
+                    )
+                    .child(div().height(400.))
+                    .into_element()
+            },
+            100,
+            100,
+            1.,
+        )
+        .expect("nested scrollers");
+        scene.settle().expect("layout");
+        scene.hover(10., 10.);
+        let wheel = |s: &mut Scenario, time| {
+            if compositor {
+                let c = s.compositor();
+                let seen = c.present_last();
+                c.wheel_input(WheelInput {
+                    point: (10., 10.),
+                    delta: (0., 20.),
+                    time,
+                    precise: false,
+                    phase: WheelPhase::None,
+                    seen,
+                });
+            } else {
+                s.send(crate::window::Input::Wheel { dx: 0., dy: 20. });
+            }
+            s.frame("wheel").expect("frame");
+        };
+        wheel(&mut scene, 1_000_000);
+        assert_eq!((inner.offset().1, outer.offset().1), (20., 0.));
+        scene.act("revoke the inner axis", || style.set(Overflow::Hidden));
+        scene.settle().expect("permission changed");
+        wheel(&mut scene, 2_000_000);
+        assert_eq!(
+            (inner.offset().1, outer.offset().1),
+            (20., 20.),
+            "compositor={compositor}"
+        );
     }
 }
 

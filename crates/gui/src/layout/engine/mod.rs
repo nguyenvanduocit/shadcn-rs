@@ -822,6 +822,7 @@ pub struct Node<S: NodeStyle, L> {
     /// their capacity).
     cells: Vec<typed::Member>,
     overflow_union: overflow::Union,
+    scroll_reversed: (bool, bool),
     /// The parent run and coordinates in which this in-flow box was placed.
     overflow_frame: Option<(u64, overflow::Frame)>,
     /// A positioned box can contribute to a more distant ancestor.
@@ -1101,6 +1102,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         let rtl = style.direction().is_rtl();
         let overflow = style.overflow();
         let scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+        let clip = overflow::ScrollClip::flex(scroll, self.scroll_reversed, area.size);
         drop(style);
         let mut index = overflow::Union::default();
         let run = self.run;
@@ -1124,7 +1126,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 size: l.size,
                 overflow: style.overflow(),
                 contain: style.contain(),
-                scroll,
+                scroll: clip,
+                child: overflow::ChildSpace::new(l.border, rtl, style.direction().is_rtl()),
             };
             c.hoisted_frame = Some(overflow::Hoisted { owner, slot, frame });
             if let Some(p) = c.placement.as_mut() {
@@ -1141,11 +1144,26 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         index
     }
 
-    fn record_overflow(&mut self, index: usize, frame: overflow::Frame, rect: taffy::Rect<f32>) -> taffy::Rect<f32> {
+    fn child_space(&self, index: usize, rtl: bool, border: taffy::Rect<f32>) -> overflow::ChildSpace {
+        let child_rtl = self
+            .children
+            .get(index)
+            .is_some_and(|c| c.style.view().direction().is_rtl());
+        overflow::ChildSpace::new(border, rtl, child_rtl)
+    }
+
+    #[cfg_attr(any(debug_assertions, test), track_caller)]
+    fn record_overflow(
+        &mut self,
+        index: usize,
+        frame: overflow::Frame,
+        rect: taffy::Rect<f32>,
+        in_flow: bool,
+    ) -> taffy::Rect<f32> {
         if let Some(child) = self.children.get_mut(index) {
             child.overflow_frame = Some((self.run, frame));
         }
-        self.overflow_union.record(index, frame, rect)
+        self.overflow_union.record(index, frame, rect, in_flow)
     }
 
     /// Create a retained node with this style and optional leaf measurer, initially without children.
@@ -1162,6 +1180,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             item: Item::default(),
             cells: Vec::new(),
             overflow_union: overflow::Union::default(),
+            scroll_reversed: (false, false),
             overflow_frame: None,
             hoisted_frame: None,
             placement: None,
@@ -1500,6 +1519,33 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     #[must_use]
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    fn leaf_overflow_at(&self, layout: &Layout) -> taffy::Rect<f32> {
+        leaf::cover_padding_box(
+            self.overflow_union.base,
+            layout.size,
+            layout.border,
+            layout.scrollbar_size,
+        )
+    }
+
+    fn publish_overflow(&mut self, out: &LayoutOutput) {
+        // A typed line can stretch a leaf after its cached layout. Verification
+        // and local relayout must publish against that same placed box.
+        let rect = if self.children.is_empty() && self.layout.size != out.size {
+            self.leaf_overflow_at(&self.layout)
+        } else {
+            out.scrollable_overflow_rect
+        };
+        self.moved |= rect != self.layout.scrollable_overflow_rect;
+        self.layout.scrollable_overflow_rect = rect;
+    }
+
+    /// Reversed axes of the retained overflow rect, in inline-start coordinates.
+    #[must_use]
+    pub fn scroll_reversed(&self) -> (bool, bool) {
+        self.scroll_reversed
     }
 
     /// Its layout as [`Node::round`] snapped it.
@@ -2043,6 +2089,7 @@ fn replace_positioned<S: NodeStyle, L: Measure>(
         size: l.size,
         overflow: style.overflow(),
         contain: style.contain(),
+        child: overflow::ChildSpace::new(l.border, direction.is_rtl(), style.direction().is_rtl()),
         ..target.frame
     };
     drop(style);
@@ -2217,8 +2264,7 @@ fn relayout<S: NodeStyle, L: Measure>(
                 outer |= moved == cache::Moved::Answer;
                 node.baseline_moved = moved == cache::Moved::First;
             }
-            node.moved |= out.scrollable_overflow_rect != node.layout.scrollable_overflow_rect;
-            node.layout.scrollable_overflow_rect = out.scrollable_overflow_rect;
+            node.publish_overflow(&out);
         }
     }
     outer
@@ -2266,8 +2312,7 @@ fn verify<S: NodeStyle, L: Measure>(
             RunMode::ComputeSize => cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(&answer.output),
             _ => {
                 let mut previous = answer.output;
-                node.moved |= output.scrollable_overflow_rect != node.layout.scrollable_overflow_rect;
-                node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+                node.publish_overflow(&output);
                 if previous.oof_candidates != output.oof_candidates {
                     let before = previous.oof_candidates.as_mut_slice();
                     let after = output.oof_candidates.as_slice();
@@ -2476,6 +2521,7 @@ fn run_own<S: NodeStyle, L: Measure>(
     view.node.cache.record(&input);
     view.node.free_answer = false;
     let placements = view.stats.placements;
+    let old_origin = view.node.scroll_reversed;
     if input.run_mode == RunMode::PerformLayout {
         // The ids out-of-flow descendants get here are named afresh by each
         // final layout. A size probe keeps them: the final layout cached
@@ -2486,6 +2532,7 @@ fn run_own<S: NodeStyle, L: Measure>(
         view.node.initial_block = None;
         view.node.overflow_union = overflow::Union::default();
         view.node.positioned_union = None;
+        view.node.scroll_reversed = (false, false);
         view.node.relayout = false;
         view.node.run = next_run();
         // Its algorithm says which children's baselines it reads, or all.
@@ -2524,11 +2571,12 @@ fn run_own<S: NodeStyle, L: Measure>(
             let cache = &mut node.cache;
             let leaf = node.leaf.as_ref();
             let alone = leaf.is_some_and(|l| l.reads().width_alone);
-            leaf::compute(
+            leaf::compute_recording(
                 input,
                 &style,
                 S::calc,
                 leaf.is_some_and(Measure::replaced),
+                &mut node.overflow_union.base,
                 |known, available| match leaf {
                     Some(leaf) => {
                         let width = known.width.map_or(available.width, AvailableSpace::Definite);
@@ -2549,6 +2597,9 @@ fn run_own<S: NodeStyle, L: Measure>(
         }
     };
     if input.run_mode == RunMode::PerformLayout {
+        #[cfg(any(debug_assertions, test))]
+        view.node.overflow_union.finish();
+        view.node.moved |= old_origin != view.node.scroll_reversed;
         if output.oof_candidates.is_empty() {
             taffy::compute_oof_layout(view, me, &mut output);
         } else {
@@ -2566,7 +2617,10 @@ fn run_own<S: NodeStyle, L: Measure>(
             if let Some(area) = output.oof_positioning_area
                 && !view.node.hoisted.is_empty()
             {
-                view.node.positioned_union = Some(Box::new(view.node.index_hoisted(area, 0, view.node.run)));
+                let union = view.node.index_hoisted(area, 0, view.node.run);
+                output.scrollable_overflow_rect = union.rect();
+                view.node.overflow_union.positioned = output.scrollable_overflow_rect;
+                view.node.positioned_union = Some(Box::new(union));
             }
             for (i, c) in output.oof_candidates.as_slice().iter().enumerate() {
                 view.node.index_candidate(c.node, Some(i));

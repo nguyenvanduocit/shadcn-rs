@@ -1,0 +1,21 @@
+<!-- A right-to-left scroll container scrolls to what overflows a descendant on its left, never on its right; a child of the other direction overflows the way its own direction lays it out (CSS Overflow 3 §2.2, the scroll origin). -->
+<div style="width: 600px">
+  <div style="direction: rtl; overflow: scroll; width: 200px; height: 100px; padding: 10px">
+    <div style="width: 100px; height: 20px"><div style="width: 300px; height: 10px"></div></div>
+  </div>
+  <div style="overflow: scroll; width: 200px; height: 100px; padding: 10px">
+    <div style="direction: rtl; width: 100px; height: 20px"><div style="width: 300px; height: 10px"></div></div>
+  </div>
+  <div style="direction: rtl; overflow: scroll; width: 200px; height: 100px; padding: 10px">
+    <div style="direction: ltr; width: 100px; height: 20px"><div style="width: 300px; height: 10px"></div></div>
+  </div>
+  <div style="direction: rtl; display: flex; flex-direction: column; align-items: flex-start; overflow: scroll; width: 200px; height: 100px; padding: 10px 10px 10px 30px">
+    <div style="width: 100px; height: 20px; flex-shrink: 0"><div style="width: 300px; height: 10px"></div></div>
+  </div>
+  <div style="direction: rtl; display: flex; overflow: scroll; width: 200px; height: 100px; padding: 10px">
+    <div style="width: 100px; height: 20px; flex-shrink: 0; margin-left: 150px"></div>
+  </div>
+  <div style="direction: rtl; overflow: scroll; width: 200px; height: 100px; padding: 10px">
+    <div style="position: relative; right: 20px; width: 100px; height: 20px"><div style="width: 300px; height: 10px"></div></div>
+  </div>
+</div>

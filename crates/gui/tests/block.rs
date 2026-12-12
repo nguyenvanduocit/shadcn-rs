@@ -40,6 +40,10 @@ type Style = taffy::Style<String>;
 struct Text(String);
 
 impl Text {
+    fn content(&self, space: Size<f32>) -> Size<f32> {
+        self.size(Size::NONE, space.map(AvailableSpace::Definite))
+    }
+
     fn size(&self, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<f32> {
         let words: Vec<usize> = self.0.split(' ').map(str::len).collect();
         let longest = words.iter().copied().max().unwrap_or(0) as f32 * 7.0;
@@ -424,7 +428,14 @@ impl Oracle {
                 (Display::None, _) => compute_hidden_layout(tree, id),
                 (Display::Block, false) => compute_block_layout(tree, id, inputs, block),
                 (Display::FlowRoot, false) => compute_block_layout(tree, id, inputs, None),
-                (Display::Flex, false) => oracle::flexbox(tree, id, inputs, |t, id| &t.node(id).style),
+                (Display::Flex, false) => oracle::flexbox(
+                    tree,
+                    id,
+                    inputs,
+                    |t, id| &t.node(id).style,
+                    |t, n| &mut t.node_mut(n).style,
+                    |t, n| &t.node(n).layout,
+                ),
                 (Display::Grid, false) => compute_grid_layout(tree, id, inputs),
                 (_, true) => {
                     let node = tree.node_mut(id);
@@ -555,16 +566,36 @@ fn same(a: &Layout, b: &Layout) -> bool {
     a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
 }
 
-fn compare(ours: &Ours, tree: &Oracle, id: NodeId, at: &str) -> Option<String> {
-    let theirs = &tree.node(id).layout;
+fn compare(ours: &Ours, tree: &Oracle, normal: &Oracle, id: NodeId, at: &str, hidden: bool) -> Option<String> {
+    let hidden = hidden || tree.node(id).style.display == Display::None;
+    let rect = if hidden {
+        Rect::ZERO
+    } else {
+        oracle::scrollable_overflow::model(
+            tree,
+            id,
+            |t, n| (&t.node(n).style, &t.node(n).layout, &t.node(n).info),
+            |n| normal.node(n).layout.location,
+            |n, space| tree.node(n).text.as_ref().map_or(Size::ZERO, |t| t.content(space)),
+        )
+    };
+    let theirs = &Layout {
+        scrollable_overflow_rect: rect,
+        ..tree.node(id).layout
+    };
     if !same(ours.layout(), theirs) {
-        return Some(format!("{at}: ours {:?}, Taffy's {:?}", ours.layout(), theirs));
+        return Some(format!(
+            "{at}: text {:?}, ours {:?}, expected {:?}",
+            tree.node(id).text,
+            ours.layout(),
+            theirs
+        ));
     }
     ours.children
         .iter()
         .zip(&tree.node(id).children)
         .enumerate()
-        .find_map(|(i, (c, &k))| compare(c, tree, k, &format!("{at}/{i}")))
+        .find_map(|(i, (c, &k))| compare(c, tree, normal, k, &format!("{at}/{i}"), hidden))
 }
 
 fn paths(d: &Desc, at: &mut Vec<usize>, leaves: &mut Vec<Vec<usize>>, boxes: &mut Vec<Vec<usize>>) {
@@ -618,6 +649,33 @@ fn space(r: &mut Rng) -> Size<AvailableSpace> {
 }
 
 #[test]
+fn min_content_leaf_overflow_covers_its_clamped_width() {
+    let mut style = Style {
+        display: Display::Block,
+        ..Style::default()
+    };
+    style.size.width = Dimension::min_content();
+    style.min_size.width = length(60.);
+    style.size.height = length(30.);
+    let text = Text("xxxx xxx xxxxxxxx xxxxxxx".into());
+    let input = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        available_space: Size::MIN_CONTENT,
+        ..LayoutInput::HIDDEN
+    };
+    let leaf = gui::layout::engine::compute_leaf(
+        input,
+        &style,
+        |_, _| 0.,
+        false,
+        |known, available| text.size(known, available).into(),
+    );
+    assert_eq!(leaf.size.width, 60.);
+    assert_eq!(leaf.scrollable_overflow_rect.right, 60.);
+    assert_eq!(leaf.scrollable_overflow_rect.bottom, 60.);
+}
+
+#[test]
 fn oracle_regression_block_text_edit() {
     gui::layout::engine::set_memo_min(0);
     assert_eq!(run(13, Schedule::default(), 10..16), None);
@@ -634,8 +692,15 @@ fn positioned_fixture(seed: u64) -> (Rng, Desc) {
 
 fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option<String> {
     let (mut tree, id) = Oracle::build(desc);
+    let (mut normal, _) = Oracle::build(desc);
+    for n in &mut normal.nodes {
+        if n.style.position == Position::Relative {
+            n.style.inset = Rect::auto();
+        }
+    }
+    compute_root_layout(&mut normal, id, space);
     compute_root_layout(&mut tree, id, space);
-    compare(ours, &tree, id, "")
+    compare(ours, &tree, &normal, id, "", false)
 }
 
 fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>) -> Option<String> {

@@ -10,7 +10,7 @@ fn overflow_contribution(
     rect: Rect<f32>,
     overflow: Point<Overflow>,
     contain: Contain,
-    parent_is_scroll_container: bool,
+    clip: ScrollClip,
 ) -> Rect<f32> {
     let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
     let contained = contain.contains_scrollable_overflow();
@@ -43,8 +43,7 @@ fn overflow_contribution(
         top: location.y + start.y,
         bottom: location.y + end.height,
     };
-    let unreachable = contribution.right <= 0.0 || contribution.bottom <= 0.0;
-    if parent_is_scroll_container && unreachable {
+    if clip.unreachable(contribution) {
         Rect::ZERO
     } else {
         contribution
@@ -63,7 +62,65 @@ pub(super) struct Frame {
     pub size: Size<f32>,
     pub overflow: Point<Overflow>,
     pub contain: Contain,
-    pub scroll: bool,
+    pub scroll: ScrollClip,
+    pub child: ChildSpace,
+}
+
+/// Origin against which wholly unreachable children are excluded. The
+/// rectangle itself stays in the parent's inline-start coordinate system.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ScrollClip {
+    None,
+    Forward,
+    Reverse { x: Option<f32>, y: Option<f32> },
+}
+
+impl From<bool> for ScrollClip {
+    fn from(scroll: bool) -> Self {
+        if scroll { Self::Forward } else { Self::None }
+    }
+}
+
+impl ScrollClip {
+    pub fn flex(scroll: bool, reverse: (bool, bool), client: Size<f32>) -> Self {
+        if scroll && (reverse.0 || reverse.1) {
+            Self::Reverse {
+                x: reverse.0.then_some(client.width),
+                y: reverse.1.then_some(client.height),
+            }
+        } else {
+            scroll.into()
+        }
+    }
+
+    fn unreachable(self, r: Rect<f32>) -> bool {
+        match self {
+            Self::None => false,
+            Self::Forward => r.right <= 0.0 || r.bottom <= 0.0,
+            Self::Reverse { x, y } => {
+                x.map_or(r.right <= 0.0, |end| r.left >= end) || y.map_or(r.bottom <= 0.0, |end| r.top >= end)
+            }
+        }
+    }
+}
+
+/// Map a child's padding-box coordinates to its border box in the parent's direction.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChildSpace {
+    start: Point<f32>,
+    reversed: bool,
+}
+
+impl ChildSpace {
+    pub fn new(border: Rect<f32>, parent_rtl: bool, child_rtl: bool) -> Self {
+        Self {
+            start: Point {
+                x: if child_rtl { border.right } else { border.left },
+                y: border.top,
+            },
+            reversed: parent_rtl != child_rtl,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,7 +138,14 @@ pub(super) struct Delta {
 }
 
 impl Frame {
-    pub fn contribution(self, rect: Rect<f32>) -> Rect<f32> {
+    pub fn contribution(self, mut rect: Rect<f32>) -> Rect<f32> {
+        rect.left += self.child.start.x;
+        rect.right += self.child.start.x;
+        rect.top += self.child.start.y;
+        rect.bottom += self.child.start.y;
+        if self.child.reversed {
+            (rect.left, rect.right) = (self.size.width - rect.right, self.size.width - rect.left);
+        }
         overflow_contribution(self.origin, self.size, rect, self.overflow, self.contain, self.scroll)
     }
 }
@@ -105,12 +169,95 @@ impl Ord for Edge {
     }
 }
 
+pub(super) fn padding_origin(
+    at: Point<f32>,
+    width: f32,
+    parent_width: f32,
+    border: Rect<f32>,
+    rtl: bool,
+) -> Point<f32> {
+    Point {
+        x: if rtl {
+            parent_width - (at.x + width) - border.right
+        } else {
+            at.x - border.left
+        },
+        y: at.y - border.top,
+    }
+}
+
+pub(super) fn reverse_axes(dir: taffy::FlexDirection, wrap_reverse: bool) -> (bool, bool) {
+    if super::axes::is_row(dir) {
+        (super::axes::is_reverse(dir), wrap_reverse)
+    } else {
+        (wrap_reverse, super::axes::is_reverse(dir))
+    }
+}
+
+/// Blink's BoxFragmentBuilder::AddChild in the parent's inline-start frame.
+pub(super) fn inflow_bounds(
+    at: Point<f32>,
+    size: Size<f32>,
+    margin: Rect<f32>,
+    end_strut: Option<f32>,
+    padding: Rect<f32>,
+    rtl: bool,
+    reversed: (bool, bool),
+) -> Rect<f32> {
+    let axis = |at: f32, size: f32, start: f32, end: f32, before: f32, after: f32, reverse: bool| {
+        if reverse {
+            (at - start.max(-size) - before, at + size + end.max(0.))
+        } else {
+            (at - start.max(0.), at + (size + end).max(0.) + after)
+        }
+    };
+    let (left, right) = if rtl {
+        axis(
+            at.x,
+            size.width,
+            margin.right,
+            margin.left,
+            padding.right,
+            padding.left,
+            reversed.0,
+        )
+    } else {
+        axis(
+            at.x,
+            size.width,
+            margin.left,
+            margin.right,
+            padding.left,
+            padding.right,
+            reversed.0,
+        )
+    };
+    let (top, bottom) = axis(
+        at.y,
+        size.height,
+        margin.top,
+        end_strut.unwrap_or(margin.bottom),
+        padding.top,
+        padding.bottom,
+        reversed.1,
+    );
+    Rect {
+        left,
+        right,
+        top,
+        bottom,
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Union {
     pub base: Rect<f32>,
     edges: Option<Box<[BTreeSet<Edge>; 4]>>,
-    pub padding: Size<f32>,
     pub positioned: Rect<f32>,
+    #[cfg(any(debug_assertions, test))]
+    placed_by: Option<&'static std::panic::Location<'static>>,
+    #[cfg(any(debug_assertions, test))]
+    recorded_inflow: bool,
 }
 
 impl Union {
@@ -142,12 +289,32 @@ impl Union {
         }
     }
 
-    pub fn record(&mut self, index: usize, frame: Frame, rect: Rect<f32>) -> Rect<f32> {
+    #[cfg_attr(any(debug_assertions, test), track_caller)]
+    pub fn record(&mut self, index: usize, frame: Frame, rect: Rect<f32>, in_flow: bool) -> Rect<f32> {
+        #[cfg(any(debug_assertions, test))]
+        if in_flow && !matches!(frame.scroll, ScrollClip::None) {
+            self.placed_by = Some(std::panic::Location::caller());
+        }
+        #[cfg(not(any(debug_assertions, test)))]
+        let _ = in_flow;
         let base = frame.contribution(Rect::ZERO);
         self.base = self.base.union(base);
         let full = frame.contribution(rect);
         self.edit(index, base, full, true);
         full
+    }
+
+    /// A scroll container's in-flow child's padded margin box
+    /// ([`inflow_bounds`]), into the base: it holds until the container's
+    /// algorithm runs again, as the child's box does. The bounds back, for
+    /// the algorithm's own union.
+    pub fn record_inflow(&mut self, bounds: Rect<f32>) -> Rect<f32> {
+        #[cfg(any(debug_assertions, test))]
+        {
+            self.recorded_inflow = true;
+        }
+        self.base = self.base.union(bounds);
+        bounds
     }
 
     pub fn replace(&mut self, index: usize, frame: Frame, old: Rect<f32>, new: Rect<f32>) -> bool {
@@ -192,6 +359,22 @@ impl Union {
         changed
     }
 
+    #[cfg(any(debug_assertions, test))]
+    pub fn finish(&self) {
+        if let Some(algorithm) = self.missing_inflow() {
+            crate::field::fault("missing-inflow-bounds", algorithm.file(), "layout");
+            debug_assert!(
+                false,
+                "{algorithm}: placed an in-flow scroll child without recording in-flow bounds"
+            );
+        }
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn missing_inflow(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.placed_by.filter(|_| !self.recorded_inflow)
+    }
+
     pub fn rect(&self) -> Rect<f32> {
         let mut r = self.base;
         if let Some(sets) = self.edges.as_deref() {
@@ -209,8 +392,6 @@ impl Union {
                 r.bottom = r.bottom.max(key.0);
             }
         }
-        r.right += self.padding.width;
-        r.bottom += self.padding.height;
         r.union(self.positioned)
     }
 }
@@ -233,6 +414,68 @@ mod tests {
         }
     }
     type N = Node<taffy::Style<String>, Label>;
+
+    #[test]
+    fn scroll_inflow_contract_names_the_algorithm_that_omits_its_bounds() {
+        let mut union = super::Union::default();
+        let frame = super::Frame {
+            origin: taffy::Point::ZERO,
+            size: Size::ZERO,
+            contain: taffy::Contain::NONE,
+            overflow: taffy::Point {
+                x: taffy::Overflow::Visible,
+                y: taffy::Overflow::Visible,
+            },
+            scroll: super::ScrollClip::Forward,
+            child: super::ChildSpace::new(Rect::ZERO, false, false),
+        };
+        union.record(0, frame, Rect::ZERO, false);
+        assert!(union.missing_inflow().is_none(), "positioned child");
+        union.record(0, frame, Rect::ZERO, true);
+        assert_eq!(union.missing_inflow().map(std::panic::Location::file), Some(file!()));
+        union.record_inflow(Rect::ZERO);
+        assert!(union.missing_inflow().is_none(), "empty in-flow bounds are valid");
+    }
+
+    #[test]
+    fn typed_scroll_row_pads_its_in_flow_end_in_either_direction() {
+        for direction in [taffy::Direction::Ltr, taffy::Direction::Rtl] {
+            let mut root = N::row(
+                Style {
+                    direction,
+                    padding: Rect {
+                        left: length(20.),
+                        right: length(10.),
+                        ..Rect::zero()
+                    },
+                    overflow: taffy::Point {
+                        x: taffy::Overflow::Scroll,
+                        y: taffy::Overflow::Hidden,
+                    },
+                    size: Size {
+                        width: length(200.),
+                        height: length(40.),
+                    },
+                    ..Style::default()
+                },
+                |row| {
+                    row.fixed(
+                        230.,
+                        N::new(
+                            Style {
+                                direction,
+                                ..Style::default()
+                            },
+                            Some(Label(20.)),
+                        ),
+                    );
+                },
+            );
+            root.recount();
+            root.compute_root(Size::MAX_CONTENT, &mut (), Schedule::default());
+            assert_eq!(root.layout().scrollable_overflow_rect.right, 260., "{direction:?}");
+        }
+    }
     fn column(width: f32) -> N {
         let mut n = N::column(Style::default(), |slots| {
             for w in [width, 180.0] {

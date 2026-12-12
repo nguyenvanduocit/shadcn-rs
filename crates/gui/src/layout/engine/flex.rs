@@ -162,6 +162,7 @@ struct Constants {
     max_size: Size<Option<f32>>,
     border: Rect<f32>,
     content_box_inset: Rect<f32>,
+    padding: Rect<f32>,
     scrollbar_gutter: Point<f32>,
     is_scroll_container: bool,
     gap: Size<f32>,
@@ -399,6 +400,9 @@ fn preliminary<S: NodeStyle, L: Measure>(
         available_space,
     );
     let dir = constants.dir;
+    if run_mode == RunMode::PerformLayout {
+        view.node.scroll_reversed = super::overflow::reverse_axes(dir, constants.is_wrap_reverse);
+    }
 
     if view.node.children.is_empty() {
         return (empty_container_layout(inputs, constants), None);
@@ -743,6 +747,7 @@ fn constants<S: NodeStyle>(
         .maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
+        padding,
         scrollbar_gutter,
         is_scroll_container,
         gap,
@@ -2157,7 +2162,17 @@ fn align_flex_lines_per_align_content(lines: &mut [FlexLine], constants: &Consta
     let gap = constants.gap.cross(constants.dir);
     let total_cross_axis_gap = sum_axis_gaps(gap, num_lines);
     let free_space = constants.inner_container_size.cross(constants.dir) - total_cross_size - total_cross_axis_gap;
-    let align_content_mode = alignment_fallback(free_space, num_lines, constants.align_content);
+    // CSS Align §5.1. Stretch falls back to flex-start on overflow, including
+    // the reversed cross start. Only the space-distribution fallbacks gain implicit safety.
+    let align_content_mode = if constants.is_scroll_container
+        && constants.is_wrap_reverse
+        && free_space < 0.
+        && constants.align_content == AlignContent::STRETCH
+    {
+        AlignContentKeyword::FlexStart
+    } else {
+        alignment_fallback(free_space, num_lines, constants.align_content)
+    };
     let align_line = |(i, line): (usize, &mut FlexLine)| {
         line.offset_cross = alignment_offset(
             free_space,
@@ -2206,16 +2221,26 @@ fn calculate_flex_item<S: NodeStyle, L: Measure>(
     let cross_relative_inset = item.relative_inset.cross(direction);
     let effective_line_offset_cross = if is_rtl_column { 0.0 } else { line_offset_cross };
 
-    let offset_main = if is_rtl_row {
-        *total_offset_main - item.offset_main - item.margin.main_end(direction) - main_relative_inset - size.width
+    let main = if is_rtl_row {
+        *total_offset_main - item.offset_main - item.margin.main_end(direction)
     } else {
-        *total_offset_main + item.offset_main + item.margin.main_start(direction) + main_relative_inset
+        *total_offset_main + item.offset_main + item.margin.main_start(direction)
     };
-    let offset_cross = total_offset_cross
-        + item.offset_cross
-        + effective_line_offset_cross
-        + item.margin.cross_start(direction)
-        + cross_relative_inset;
+    let cross =
+        total_offset_cross + item.offset_cross + effective_line_offset_cross + item.margin.cross_start(direction);
+    let position = |main_inset, cross_inset| {
+        let m = if is_rtl_row {
+            main - main_inset - size.width
+        } else {
+            main + main_inset
+        };
+        let c = cross + cross_inset;
+        if is_row(direction) {
+            Point { x: m, y: c }
+        } else {
+            Point { x: c, y: m }
+        }
+    };
 
     let inner_baseline =
         child_first_baseline(layout_output.baselines.first, size.height, item.overflow.y).unwrap_or(size.height);
@@ -2228,17 +2253,7 @@ fn calculate_flex_item<S: NodeStyle, L: Measure>(
         item.baseline = baseline_offset_main + inner_baseline;
     }
 
-    let location = if is_row(direction) {
-        Point {
-            x: offset_main,
-            y: offset_cross,
-        }
-    } else {
-        Point {
-            x: offset_cross,
-            y: offset_main,
-        }
-    };
+    let location = position(main_relative_inset, cross_relative_inset);
     let scrollbar_size = Size {
         width: if item.overflow.y == Overflow::Scroll {
             item.scrollbar_width
@@ -2277,28 +2292,43 @@ fn calculate_flex_item<S: NodeStyle, L: Measure>(
         *total_offset_main += item.offset_main + main_sum(item.margin, direction) + size.main(direction);
     }
 
-    let contribution_location = if layout_direction.is_rtl() {
-        Point {
-            x: container_size.width - (location.x + size.width) - border.right,
-            y: location.y - border.top,
-        }
-    } else {
-        Point {
-            x: location.x - border.left,
-            y: location.y - border.top,
-        }
+    let origin =
+        |at| super::overflow::padding_origin(at, size.width, container_size.width, border, layout_direction.is_rtl());
+    let reverse = view.node.scroll_reversed;
+    let client = Size {
+        width: container_size.width - border.horizontal_axis_sum() - constants.scrollbar_gutter.x,
+        height: container_size.height - border.vertical_axis_sum() - constants.scrollbar_gutter.y,
     };
-    *total_overflow_rect = total_overflow_rect.union(view.node.record_overflow(
-        item.child,
-        super::overflow::Frame {
-            origin: contribution_location,
+    *total_overflow_rect = total_overflow_rect.union(
+        view.node.record_overflow(
+            item.child,
+            super::overflow::Frame {
+                origin: origin(location),
+                size,
+                overflow: item.overflow,
+                contain: item.contain,
+                scroll: super::overflow::ScrollClip::flex(constants.is_scroll_container, reverse, client),
+                child: view
+                    .node
+                    .child_space(item.child, layout_direction.is_rtl(), item.border),
+            },
+            scrollable_overflow_rect,
+            true,
+        ),
+    );
+    if constants.is_scroll_container {
+        let rtl = layout_direction.is_rtl();
+        let bounds = super::overflow::inflow_bounds(
+            origin(position(0., 0.)),
             size,
-            overflow: item.overflow,
-            contain: item.contain,
-            scroll: constants.is_scroll_container,
-        },
-        scrollable_overflow_rect,
-    ));
+            item.margin,
+            None,
+            constants.padding,
+            rtl,
+            reverse,
+        );
+        *total_overflow_rect = total_overflow_rect.union(view.node.overflow_union.record_inflow(bounds));
+    }
 }
 
 /// Taffy's `calculate_layout_line`.
@@ -2433,18 +2463,6 @@ fn final_layout_pass<S: NodeStyle, L: Measure>(
         }
     }
     give_plans(plans);
-    if constants.is_scroll_container {
-        view.node.overflow_union.padding = Size {
-            width: if constants.layout_direction.is_rtl() {
-                constants.content_box_inset.left - constants.border.left - constants.scrollbar_gutter.x
-            } else {
-                constants.content_box_inset.right - constants.border.right - constants.scrollbar_gutter.x
-            },
-            height: constants.content_box_inset.bottom - constants.border.bottom - constants.scrollbar_gutter.y,
-        };
-        overflow_rect.right += view.node.overflow_union.padding.width;
-        overflow_rect.bottom += view.node.overflow_union.padding.height;
-    }
     overflow_rect
 }
 

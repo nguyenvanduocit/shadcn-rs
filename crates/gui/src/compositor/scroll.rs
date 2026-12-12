@@ -356,10 +356,11 @@ fn stopped(node: &ScrollNode, step: Exact, moved: Exact, shows: Exact) -> Exact 
         }
     };
     let along = if node.rtl { step.0.saturating_neg() } else { step.0 };
-    let x = one(along, moved.0, shows.0, node.start.0, node.end.0);
+    let range = node.user_range(shows);
+    let x = one(along, moved.0, shows.0, range.start.0, range.end.0);
     (
         if node.rtl { x.saturating_neg() } else { x },
-        one(step.1, moved.1, shows.1, node.start.1, node.end.1),
+        one(step.1, moved.1, shows.1, range.start.1, range.end.1),
     )
 }
 
@@ -755,7 +756,7 @@ impl Scrolls {
     /// The committed base and what it owes, in exact scroll units.
     pub(super) fn pos(&self, node: &ScrollNode, _index: u32) -> Exact {
         let owed = self.owed.get(&id_of(node)).copied().unwrap_or_default();
-        node.range().clamp(motion::add2(node.pos, owed))
+        node.program_range().clamp(motion::add2(node.pos, owed))
     }
 
     /// Scroll `target` by `delta` (the wheel's: positive moves the content
@@ -784,7 +785,7 @@ impl Scrolls {
     /// fresh, no step of it waits for the UI yet.
     fn held(&mut self, node: &ScrollNode, delta: Exact, at: u64) -> Option<bool> {
         let along = if node.rtl { delta.0.saturating_neg() } else { delta.0 };
-        if !movable(node) || !wheel_takes(node.range(), (along, delta.1)) {
+        if !movable(node) || !wheel_takes(node.user_range(node.pos), (along, delta.1)) {
             return None;
         }
         visit();
@@ -825,10 +826,9 @@ impl Scrolls {
             }
         }
         let along = if node.rtl { delta.0.saturating_neg() } else { delta.0 };
-        let asked = (
-            if node.end.0 > node.start.0 { along } else { 0 },
-            if node.end.1 > node.start.1 { delta.1 } else { 0 },
-        );
+        let was = self.pos(node, 0);
+        let range = node.user_range(was);
+        let asked = range.admitted((along, delta.1));
         if asked == (0, 0) {
             return Some((0, 0));
         }
@@ -836,8 +836,7 @@ impl Scrolls {
         let id = id_of(node);
         // Exactly: what it moves is what goes to the UI, whatever the
         // depth (ADR-0033, "One exact motion account").
-        let was = self.pos(node, 0);
-        let next = node.range().clamp(motion::add2(was, asked));
+        let next = range.clamp(motion::add2(was, asked));
         let moved = motion::sub2(next, was);
         if moved == (0, 0) {
             return Some(moved);
@@ -937,7 +936,8 @@ impl Scrolls {
                 // start arriving. Later steps use its accumulated offset.
                 self.scroll_node(node, (0, 0), at, false, target.and_then(|t| t.1));
                 let along = if node.rtl { delta.0.saturating_neg() } else { delta.0 };
-                fresh || wheel_moves(self.pos(node, 0), node.range(), (along, delta.1))
+                let pos = self.pos(node, 0);
+                fresh || wheel_moves(pos, node.user_range(pos), (along, delta.1))
             })
         };
         let same = self
@@ -962,6 +962,7 @@ impl Scrolls {
         });
         g.node = node.clone();
         if taken.is_some() && delta != (0, 0) {
+            let delta = node.user_range(node.pos).admitted(delta);
             g.predictor.push(at, delta);
             g.recent.retain(|(t, _)| span(*t, at) <= FLING_WINDOW);
             g.recent.push((at, delta));
@@ -1230,7 +1231,7 @@ impl Scrolls {
             let velocity = running.map_or((0.0, 0.0), |g| {
                 let sample = g.curve.at(at);
                 let speed = g.curve.velocity_at(at);
-                let clipped = old.map_or(sample, |node| node.range().clamp(sample));
+                let clipped = old.map_or(sample, |node| node.program_range().clamp(sample));
                 let x = if sample.0 == clipped.0 { speed.0 } else { 0.0 };
                 let y = if sample.1 == clipped.1 { speed.1 } else { 0.0 };
                 (x, y)
@@ -1257,7 +1258,7 @@ impl Scrolls {
             let Some((_, node)) = tables.scroller(id).filter(|(_, n)| n.generation == g.generation) else {
                 return false;
             };
-            let to = node.range().clamp(g.curve.to);
+            let to = node.program_range().clamp(g.curve.to);
             g.sample = None;
             if reduced || to != g.curve.to {
                 g.curve.to = to;
@@ -1277,8 +1278,8 @@ impl Scrolls {
             else {
                 continue;
             };
-            let from = node.range().clamp(from);
-            let to = node.range().clamp(request.to);
+            let from = node.program_range().clamp(from);
+            let to = node.program_range().clamp(request.to);
             // The old generation's unpulled synthetic motion was
             // discarded by commit reconciliation. Keep its shown offset
             // under the new generation, including for input before draw.
@@ -1308,7 +1309,7 @@ impl Scrolls {
             let Some((_, node)) = tables.scroller(id) else { continue };
             g.curve.start.get_or_insert(at);
             let at = at.max(g.presented.map_or(0, |(shown, _)| shown));
-            g.sample = Some((at, node.range().clamp(g.curve.at(at))));
+            g.sample = Some((at, node.program_range().clamp(g.curve.at(at))));
         }
     }
 
@@ -1348,7 +1349,7 @@ impl Scrolls {
     }
 
     fn set_glide_pos(&mut self, node: &ScrollNode, to: Exact) {
-        let to = node.range().clamp(to);
+        let to = node.program_range().clamp(to);
         let moved = motion::sub2(to, self.pos(node, 0));
         if moved == (0, 0) {
             return;
@@ -1377,7 +1378,7 @@ impl Scrolls {
         if let Some((at, pos)) = shown
             && (self.glides.contains_key(&id) || self.finished_glides.get(&id).is_some_and(|(end, _)| at < *end))
         {
-            return node.range().clamp(pos);
+            return node.program_range().clamp(pos);
         }
         self.pos(node, 0)
     }
@@ -1490,7 +1491,9 @@ impl Scrolls {
             *aggs.entry(id).or_insert_with(|| {
                 visit();
                 Agg {
-                    node: tables.scroller(id).map(|(_, n)| (n.pos, n.range(), n.generation)),
+                    node: tables
+                        .scroller(id)
+                        .map(|(_, n)| (n.pos, n.program_range(), n.generation)),
                     pos: None,
                     jumped: false,
                 }
@@ -1656,14 +1659,14 @@ pub(crate) fn wheel_moves(pos: Exact, range: motion::Range, delta: Exact) -> boo
 /// for the UI's route and the compositor's. Exactly, as positions are
 /// ([`super::motion`]).
 pub(crate) fn wheel_takes(range: motion::Range, delta: Exact) -> bool {
-    (delta.0 != 0 && range.end.0 > range.start.0) || (delta.1 != 0 && range.end.1 > range.start.1)
+    range.admitted(delta) != (0, 0)
 }
 
 /// Whether the compositor may move `node`: never while a modal layer is
 /// over it, whatever path the move comes by (a wheel, a gesture's
 /// resampling, a fling).
 fn movable(node: &ScrollNode) -> bool {
-    !node.below_modal
+    !node.below_modal && node.user_scroll != (false, false)
 }
 
 /// Whether the platform does not fling a trackpad gesture itself (macOS

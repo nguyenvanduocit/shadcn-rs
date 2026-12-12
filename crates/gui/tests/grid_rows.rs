@@ -36,6 +36,10 @@ type Style = taffy::Style<String>;
 struct Text(String);
 
 impl Text {
+    fn content(&self, space: Size<f32>) -> Size<f32> {
+        self.size(Size::NONE, space.map(AvailableSpace::Definite))
+    }
+
     fn size(&self, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> Size<f32> {
         let words: Vec<usize> = self.0.split(' ').map(str::len).collect();
         let longest = words.iter().copied().max().unwrap_or(0) as f32 * 7.0;
@@ -539,8 +543,9 @@ fn same(a: &Layout, b: &Layout) -> bool {
     a.location == b.location && a.size == b.size && a.scrollable_overflow_rect == b.scrollable_overflow_rect
 }
 
-fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str) -> Option<String> {
-    let theirs = tree.layout(id).ok()?;
+fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str, hidden: bool) -> Option<String> {
+    let hidden = hidden || tree.style_of(id).display == Display::None;
+    let theirs = &tree.expected_layout(id, hidden, Text::content);
     if !same(ours.layout(), theirs) {
         return Some(format!("{at}: ours {:?}, Taffy's {:?}", ours.layout(), theirs));
     }
@@ -549,7 +554,7 @@ fn compare(ours: &Ours, tree: &Oracle<Text>, id: NodeId, at: &str) -> Option<Str
         .iter()
         .zip(kids)
         .enumerate()
-        .find_map(|(i, (c, k))| compare(c, tree, k, &format!("{at}/{i}")))
+        .find_map(|(i, (c, k))| compare(c, tree, k, &format!("{at}/{i}"), hidden))
 }
 
 /// The paths of every node below the root's body, leaves and containers apart.
@@ -634,7 +639,7 @@ fn compare_cold(ours: &Ours, desc: &Desc, space: Size<AvailableSpace>) -> Option
     if let Err(error) = tree.compute_layout_with_measure(id, space, measure) {
         return Some(format!("Taffy could not lay out the fixture: {error:?}"));
     }
-    compare(ours, &tree, id, "")
+    compare(ours, &tree, id, "", false)
 }
 
 fn run(seed: u64, schedule: Schedule, steps: std::ops::Range<usize>, wild: u8) -> Option<String> {
@@ -825,6 +830,6 @@ fn a_probe_that_lays_out_a_baseline_cell_does_not_leave_its_children_stale() {
         tree.disable_rounding();
         let id = build_taffy(&desc, &mut tree);
         tree.compute_layout_with_measure(id, space, measure).expect("layout");
-        assert_eq!(compare(&ours, &tree, id, ""), None, "in {space:?}");
+        assert_eq!(compare(&ours, &tree, id, "", false), None, "in {space:?}");
     }
 }

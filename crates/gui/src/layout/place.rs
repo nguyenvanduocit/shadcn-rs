@@ -1,13 +1,11 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use taffy::Layout;
-
 use crate::color::Color;
 use crate::geometry::Bounds;
 use crate::motion::Motion;
 use crate::scroll::{ScrollChild, ScrollLayout};
-use crate::style::{Corners, Direction, Display, Edges, Overflow, Position, ResolvedText};
+use crate::style::{Corners, Direction, Edges, Overflow, Position, ResolvedText};
 use crate::text::{InlineSlot, Paragraph, PlacedMarks, RangeGeometry, Run, TextMount, TextSystem};
 
 use super::write::Write;
@@ -32,43 +30,10 @@ pub(super) struct ChildPlacement {
     clip_radius: Corners,
     clip_curve: f32,
     clipper: Option<usize>,
-    /// It lays its children out in block flow, right to left: the content
-    /// box's right edge its in-flow children keep their margin to.
-    rtl_block: Option<f32>,
     /// It or an ancestor is an atomic inline its paragraph's clamp or cut
     /// hides ([`engine::Node::inline_hidden`](super::engine::Node::inline_hidden)): its children paint nothing
     /// and take no hit.
     hidden: bool,
-}
-
-/// How far a node's children reach from its border box's top-left corner.
-#[derive(Clone, Copy)]
-struct Reach {
-    left: f32,
-    right: f32,
-    down: f32,
-}
-
-impl Default for Reach {
-    /// No children: nothing reaches anywhere.
-    fn default() -> Self {
-        Self {
-            left: f32::INFINITY,
-            right: 0.0,
-            down: 0.0,
-        }
-    }
-}
-
-/// Where a node's border box sits in its parent's: Taffy's place for it,
-/// mirrored in a right-to-left block container (Taffy lays block children
-/// out from the left whatever the `direction`), where an in-flow child keeps
-/// its right margin to the content box's right edge, as CSS places it.
-fn location(rtl_block: Option<f32>, position: Position, l: &Layout) -> (f32, f32) {
-    match rtl_block {
-        Some(right) if position == Position::Relative => (right - l.margin.right - l.size.width, l.location.y),
-        _ => (l.location.x, l.location.y),
-    }
 }
 
 /// Where a node is placed from: its parent's placing, or the layer's origin.
@@ -695,7 +660,7 @@ impl LayoutTree {
         let hidden = parent.is_some_and(|p| p.hidden)
             || node.inline_hidden()
             || span.as_ref().is_some_and(|(_, s)| s.fragments.is_empty());
-        let (x, y) = location(parent.and_then(|p| p.rtl_block), ex.style.position, l);
+        let (x, y) = (l.location.x, l.location.y);
         let (base, above, clip, clip_radius, clip_curve, clipper) = parent
             .map_or((from.origin, (0.0, 0.0), None, Corners::default(), 1.0, None), |p| {
                 (p.origin, p.offset, p.clip, p.clip_radius, p.clip_curve, p.clipper)
@@ -735,17 +700,18 @@ impl LayoutTree {
             .inset(l.border.top, l.border.right, l.border.bottom, l.border.left)
             .inset(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
         let rtl = ex.text.direction == Direction::Rtl;
-        // A paragraph's children are where its lines put them.
-        let rtl_block =
-            (ex.style.display == Display::Block && rtl && node.leaf.is_none() && node.list_origin.is_none())
-                .then_some(l.size.width - l.padding.right - l.border.right);
 
-        let scrolls = ex.style.overflow_x == Overflow::Scroll || ex.style.overflow_y == Overflow::Scroll;
+        let user_scroll = Scroll::user_axes(node.style.overflow);
+        let tracked_hidden = ex.behaviour.scroll.is_some()
+            && (ex.style.overflow_x == Overflow::Hidden || ex.style.overflow_y == Overflow::Hidden);
+        let scrolls =
+            ex.style.overflow_x == Overflow::Scroll || ex.style.overflow_y == Overflow::Scroll || tracked_hidden;
         let mut scroll: Option<Scroll> = None;
         if let Some(mut last) = native_scroll.filter(|_| scrolls) {
             use crate::compositor::motion;
             let wanted = state.scroll.get(&ex.id).copied().unwrap_or_default();
-            last.pos = last.range().clamp(wanted);
+            last.pos = last.program_range().clamp(wanted);
+            last.input = super::frame::ScrollInput::new(user_scroll, last.built_y());
             last.offset = motion::px2(last.pos);
             last.generation = state.scroll_generation.get(&ex.id).copied().unwrap_or_default();
             last.thumb = if ex.style.scrollbar_hidden {
@@ -755,21 +721,18 @@ impl LayoutTree {
             };
             scroll = Some(last);
         } else if scrolls || ex.behaviour.scroll.is_some() {
-            // How far the children reach (left, right, down), for scroll
-            // limits, and where they lie for a scroll handle.
-            let mut e = Reach::default();
+            // Where the children lie, for a scroll handle and a list's
+            // first row; the range is the engine's (below).
             let mut tracked = Vec::new();
             let mut first_list_row = None;
-            for c in &node.children {
+            let walk = ex.behaviour.scroll.is_some() || node.list_origin.is_some();
+            for c in if walk { node.children.as_slice() } else { &[] } {
                 let Some(ce) = self.extra(c.user) else { continue };
                 let cl = c.layout();
-                let (cx, cy) = location(rtl_block, ce.style.position, cl);
+                let (cx, cy) = (cl.location.x, cl.location.y);
                 if node.list_origin.is_some() && !matches!(c.item.slot, super::engine::Slot::Overlay(_)) {
                     first_list_row.get_or_insert(cy);
                 }
-                e.left = e.left.min(cx - cl.margin.left);
-                e.right = e.right.max(cx + cl.size.width + cl.margin.right);
-                e.down = e.down.max(cy + cl.size.height + cl.margin.bottom);
                 if ex.behaviour.scroll.is_some() {
                     tracked.push(ScrollChild {
                         key: ce.seg().element_key(),
@@ -787,16 +750,22 @@ impl LayoutTree {
                 }
             }
             scroll = scrolls.then(|| {
-                // Offsets run from the inline start: right to left content
-                // overflows to the left, and scrolls that way from 0.
-                let built_bottom = e.down + l.padding.bottom + l.border.bottom - l.size.height;
+                // The range is how far its scrollable overflow reaches past
+                // its padding box (CSS Overflow 3 §2.2): the engine's own
+                // rect, which holds its descendants' overflow and its in-flow
+                // children's margin boxes padded at the end (ADR-0042, as
+                // Blink's `ScrollableOverflowCalculator`). Its x runs from the
+                // inline start: right to left content reaches to the left,
+                // and scrolls that way from 0. A reversed flex axis starts
+                // at the opposite edge and has negative logical offsets.
+                let own = l.scrollable_overflow_rect;
+                let client_width = (padding_box.width - l.scrollbar_size.width).max(0.0);
+                let client_height = (padding_box.height - l.scrollbar_size.height).max(0.0);
+                let built_bottom = own.bottom - client_height;
+                let (reverse_x, reverse_y) = node.scroll_reversed();
                 let max = (
-                    if rtl {
-                        (l.border.left + l.padding.left - e.left).max(0.0)
-                    } else {
-                        (e.right + l.padding.right + l.border.right - l.size.width).max(0.0)
-                    },
-                    built_bottom.max(0.0),
+                    if reverse_x { -own.left } else { own.right - client_width }.max(0.0),
+                    if reverse_y { -own.top } else { built_bottom }.max(0.0),
                 );
                 let id = || ex.id;
                 // Exactly ([`crate::compositor::motion`]): the place held,
@@ -809,6 +778,14 @@ impl LayoutTree {
                 use crate::compositor::{motion, scroll_within_built};
                 let mut start = (0, 0);
                 let mut end = motion::units2(max);
+                if reverse_x {
+                    start.0 = end.0.saturating_neg();
+                    end.0 = 0;
+                }
+                if reverse_y {
+                    start.1 = end.1.saturating_neg();
+                    end.1 = 0;
+                }
                 let built_y = ex
                     .behaviour
                     .scroll_built
@@ -829,6 +806,7 @@ impl LayoutTree {
                     None => state.scroll_generation.get(&id()).copied().unwrap_or_default(),
                 };
                 Scroll {
+                    input: super::frame::ScrollInput::new(user_scroll, built_y),
                     interest: Bounds::default(),
                     offset: motion::px2(scroll_within_built(pos, built_y)),
                     applied: (0.0, 0.0),
@@ -836,7 +814,6 @@ impl LayoutTree {
                     pos,
                     start,
                     end,
-                    built_y,
                     generation,
                     thumb: if ex.style.scrollbar_hidden {
                         Color::TRANSPARENT
@@ -846,6 +823,7 @@ impl LayoutTree {
                 }
             });
             if let (Some(h), Some(s)) = (&ex.behaviour.scroll, scroll) {
+                let range = s.program_range();
                 let laid = ScrollLayout {
                     id: ex.id,
                     path: ex.path.clone(),
@@ -860,8 +838,8 @@ impl LayoutTree {
                     max: s.max,
                     children: tracked,
                     pos: s.pos,
-                    start: s.start,
-                    end: s.end,
+                    start: range.start,
+                    end: range.end,
                 };
                 if !self.detached {
                     let _publication = crate::profile::wire::enter(ex.site, self.placing);
@@ -929,6 +907,13 @@ impl LayoutTree {
                 });
             }
             scroll = Some(Scroll {
+                input: super::frame::ScrollInput::Ordinary(
+                    if ex.style.overflow_x == Overflow::Visible && ex.style.overflow_y == Overflow::Visible {
+                        (true, input.multiline)
+                    } else {
+                        user_scroll
+                    },
+                ),
                 interest: Bounds::default(),
                 offset,
                 applied: (0.0, 0.0),
@@ -936,7 +921,6 @@ impl LayoutTree {
                 pos,
                 start: (0, 0),
                 end,
-                built_y: None,
                 // Its view's own: what the UI wrote, each write a new one.
                 generation,
                 thumb: Color::TRANSPARENT,
@@ -950,7 +934,7 @@ impl LayoutTree {
             // The list already budgeted and built these rows for motion
             // before the next commit. The recording has to cover their
             // whole displayed range even at the edge of an old band.
-            let needed = s.built_y.map_or(viewport, |(first, last)| {
+            let needed = s.built_y().map_or(viewport, |(first, last)| {
                 use crate::compositor::motion::px;
                 let snap = |pos| crate::geometry::device_snapped((0.0, px(pos)), state.scale).1;
                 let x = -applied.0;
@@ -1109,7 +1093,6 @@ impl LayoutTree {
             clip_radius: child_radius,
             clip_curve: child_curve,
             clipper: child_clipper,
-            rtl_block,
             hidden,
         };
         (fresh, kids)
@@ -1285,6 +1268,28 @@ mod tests {
     use crate::inspect::OUTSIDE;
     use crate::prelude::*;
     use crate::scroll::ScrollHandle;
+
+    #[test]
+    fn scroll_inflow_publishes_hidden_axis_range_and_user_permission() {
+        let mut scene = Scenario::measuring(
+            || {
+                div()
+                    .width(200.)
+                    .height(100.)
+                    .overflow_x(Overflow::Hidden)
+                    .overflow_y(Overflow::Scroll)
+                    .child(div().width(100.).height(300.).child(div().width(500.).height(20.)))
+            },
+            200,
+            100,
+            1.,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let scroll = scene.last().walk().find_map(|n| n.scroll(OUTSIDE)).unwrap();
+        assert_eq!(scroll.max, (300., 200.));
+        assert_eq!(scroll.user_scroll(), (false, true));
+    }
 
     #[test]
     fn pin_measure_scroll_snapshot_follows_a_resized_absolute_child() {

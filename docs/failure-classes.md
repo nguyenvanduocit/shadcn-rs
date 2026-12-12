@@ -298,3 +298,7 @@ Each class names the question to ask and where it bit us.
     behind today, so a ledger a forward clock jump dated a year ahead was charged by every worker of the install,
     and once full it dropped every log as volume for a year. The day is now kept only up to one day ahead
     (`class48_a_ledger_dated_past_tomorrow_resets`).*
+49. **Permission read from a magnitude.** Can a consumer mistake a nonzero range for permission to act?
+    Give two axes equal travel and different input permissions. Exercise a wheel on each axis, a diagonal
+    wheel and a programmatic jump. In issue 148 a vertical ScrollArea exposed 300 px of horizontal travel
+    for a wide label. Its hidden axis accepted a 120 px sideways wheel because routing checked the range.

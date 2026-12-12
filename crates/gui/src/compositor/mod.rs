@@ -114,6 +114,8 @@ pub struct ScrollNode {
     pub(crate) start: motion::Exact,
     /// The largest offset exactly: [`Self::max`] on the grid.
     pub(crate) end: motion::Exact,
+    /// Computed overflow permits user input on these axes.
+    pub(crate) user_scroll: (bool, bool),
     /// The vertical offsets that the current commit can draw without
     /// exposing unbuilt list content. The input target can pass this edge.
     pub(crate) built_y: Option<(i64, i64)>,
@@ -142,7 +144,11 @@ pub struct ScrollNode {
 }
 
 impl ScrollNode {
-    pub(crate) fn range(&self) -> motion::Range {
+    pub(crate) fn user_range(&self, pos: motion::Exact) -> motion::Range {
+        self.program_range().for_user(pos, self.user_scroll)
+    }
+
+    pub(crate) fn program_range(&self) -> motion::Range {
         motion::Range {
             start: self.start,
             end: self.end,
@@ -2356,7 +2362,9 @@ impl Compositor {
             .filter(|to| match to {
                 Latched::Empty | Latched::Ui(None) => true,
                 Latched::Ui(Some(target)) => compositing.reaches(*target),
-                Latched::Scroll(instance) => compositing.scroller(*instance).is_some_and(|(_, s)| !s.below_modal),
+                Latched::Scroll(instance) => compositing
+                    .scroller(*instance)
+                    .is_some_and(|(_, s)| !s.below_modal && s.user_scroll != (false, false)),
             });
         let (to, under) = match held.filter(|to| !matches!(to, Latched::Empty)) {
             Some(to) => (Some(to), None),
@@ -2455,18 +2463,15 @@ impl Compositor {
 
     fn wheel_moves(&self, node: &ScrollNode, delta: (f32, f32), stamp: Option<scroll::ScrollStamp>) -> bool {
         let along = if node.rtl { -delta.0 } else { delta.0 };
-        scroll::wheel_moves(
-            self.scrolls.wheel_origin(node, stamp),
-            node.range(),
-            motion::units2((along, delta.1)),
-        )
+        let pos = self.scrolls.wheel_origin(node, stamp);
+        scroll::wheel_moves(pos, node.user_range(pos), motion::units2((along, delta.1)))
     }
 
     /// Whether `node` takes a wheel moving `delta` at all, moved or held
     /// against its edge ([`scroll::wheel_takes`]).
     fn takes_wheel(node: &ScrollNode, delta: (f32, f32)) -> bool {
         let along = if node.rtl { -delta.0 } else { delta.0 };
-        scroll::wheel_takes(node.range(), motion::units2((along, delta.1)))
+        scroll::wheel_takes(node.user_range(node.pos), motion::units2((along, delta.1)))
     }
 
     /// Where a wheel at `at` moving `delta` that starts a gesture goes, in
@@ -2481,9 +2486,9 @@ impl Compositor {
         // property trees and the layers it was drawn with.
         let view = crate::clip::HitView::of(&c, Some(&self.chain_walks));
         let hit = view.hit(at, |_| true)?;
-        let under = hit
-            .scroller
-            .and_then(|i| c.scrollers.get(usize::try_from(i).ok()?))
+        let at_index = |i: u32| c.scrollers.get(usize::try_from(i).ok()?);
+        let under = std::iter::successors(hit.scroller.and_then(at_index), |n| n.parent.and_then(at_index))
+            .find(|n| n.user_scroll != (false, false))
             .map(|n| n.instance);
         let routed = |to: Option<Latched>| Some(Routed { to, under });
         if hit.wheel {
@@ -2507,7 +2512,12 @@ impl Compositor {
         // the UI's route has it ([`crate::interact`]'s `scroll_from`).
         let mut s = hit.scroller;
         while let Some(node) = s.and_then(|i| c.scrollers.get(usize::try_from(i).ok()?)) {
-            if Self::takes_wheel(node, delta) && !node.below_modal {
+            if self
+                .scene
+                .compositing
+                .scroller(node.instance)
+                .is_some_and(|(_, now)| !now.below_modal && Self::takes_wheel(now, delta))
+            {
                 return routed(Some(Latched::Scroll(node.instance)));
             }
             s = node.parent;

@@ -57,15 +57,26 @@ impl From<Size<f32>> for Measured {
 /// the space available to the content box, as Taffy's measure function
 /// does; `replaced` says it is a replaced element (an image), whose size in
 /// an axis its aspect ratio decides has no content-based minimum.
-#[expect(
-    clippy::arithmetic_side_effects,
-    reason = "f32 layout arithmetic, as in Taffy's own leaf layout"
-)]
 pub fn compute(
     inputs: LayoutInput,
     style: &impl CoreStyle,
     calc: impl Fn(*const (), f32) -> f32,
     replaced: bool,
+    measure: impl FnMut(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
+) -> LayoutOutput {
+    let mut content = Rect::ZERO;
+    compute_recording(inputs, style, calc, replaced, &mut content, measure)
+}
+
+/// A typed line can stretch a placed leaf without another measure. Keep its
+/// content edges separate so the line can union them with the final padding box.
+#[expect(clippy::arithmetic_side_effects, reason = "f32 layout arithmetic")]
+pub(super) fn compute_recording(
+    inputs: LayoutInput,
+    style: &impl CoreStyle,
+    calc: impl Fn(*const (), f32) -> f32,
+    replaced: bool,
+    content: &mut Rect<f32>,
     mut measure: impl FnMut(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
 ) -> LayoutOutput {
     let LayoutInput {
@@ -282,19 +293,33 @@ pub fn compute(
     }
     .maybe_max(padding_border.sum_axes().map(Some));
 
+    // Intrinsic space can size the box before its min/max constraints apply.
+    // Measure overflow at the width and height the placed content actually gets.
+    let final_space = (size - content_box_inset.sum_axes()).map(|v| AvailableSpace::Definite(v.max(0.0)));
+    let overflow_size = if run_mode == RunMode::PerformLayout && available_space != final_space {
+        measure(Size::NONE, final_space).size
+    } else {
+        measured_size
+    };
+
     // A scroll container's own end padding is part of its scrollable
     // overflow; another box's is not.
-    let scrollable_overflow_rect = {
+    let content_rect = {
         let is_rtl = style.direction().is_rtl();
         let start_padding = if is_rtl { padding.right } else { padding.left };
         let end_padding = if is_rtl { padding.left } else { padding.right };
         Rect {
             left: 0.0,
-            right: start_padding + measured_size.width + if is_scroll_container { end_padding } else { 0.0 },
+            right: start_padding + overflow_size.width + if is_scroll_container { end_padding } else { 0.0 },
             top: 0.0,
-            bottom: padding.top + measured_size.height + if is_scroll_container { padding.bottom } else { 0.0 },
+            bottom: padding.top + overflow_size.height + if is_scroll_container { padding.bottom } else { 0.0 },
         }
     };
+
+    if run_mode == RunMode::PerformLayout {
+        *content = content_rect;
+    }
+    let scrollable_overflow_rect = cover_padding_box(content_rect, size, border, scrollbar_gutter.into());
 
     // Baselines from the top of the border box.
     let top = padding_border.top;
@@ -315,6 +340,19 @@ pub fn compute(
         oof_candidates: taffy::OofCandidates::NONE,
         oof_positioning_area: None,
     }
+}
+
+#[expect(clippy::arithmetic_side_effects, reason = "f32 layout arithmetic")]
+pub(super) fn cover_padding_box(
+    mut content: Rect<f32>,
+    size: Size<f32>,
+    border: Rect<f32>,
+    gutter: Size<f32>,
+) -> Rect<f32> {
+    let port = size - border.sum_axes() - gutter;
+    content.right = content.right.max(port.width);
+    content.bottom = content.bottom.max(port.height);
+    content
 }
 
 #[cfg(test)]
