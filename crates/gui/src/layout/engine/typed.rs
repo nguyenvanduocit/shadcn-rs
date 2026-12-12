@@ -512,9 +512,10 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 
 // ── The pass bound, checked per node ─────────────────────────────────────────
 
-/// ADR-0027's bound, per node, in typed limits ("Counts (L2)", amended by
-/// D084 and corrected by D086). Each question run once and one layout
-/// everywhere; and
+/// ADR-0027's bound, per node, in typed limits ("Counts (L2)", D095 as
+/// D397 amends it, D398's one exception). Each question run once, and one
+/// layout for every node below the tree's root (two for a node
+/// [`relaid_by_baseline`] names); and
 /// - a node with a typed parent and no CSS container above it: at most
 ///   [`super::cache::STRICT_MEASURES`] distinct measures, no min-content
 ///   probe ([`Bound::Strict`]);
@@ -522,7 +523,10 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 ///   container): [`Bound::RegionRoot`];
 /// - a node below it in its region (down to the next CSS container): one
 ///   measure per question the root was asked and its own width alone
-///   ([`Bound::Below`]), one probe.
+///   ([`Bound::Below`]), one probe per height;
+/// - at the root and below it, one width alone and one both-sizes measure
+///   per (width, height) cell, and the
+///   [`super::cache::ROOT_FINITE_CEILING`] tripwire (D397).
 ///
 /// The faults, one per node, with the node's path of child indexes, its
 /// questions, and for a node below a root the root's. Counted in debug
@@ -530,24 +534,34 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 #[must_use]
 #[cfg(any(test, feature = "testing"))]
 pub fn check_passes<S: NodeStyle, L>(root: &Node<S, L>) -> Vec<String> {
+    check_passes_waiving(root, &|_| false)
+}
+
+/// [`check_passes`] with the nodes whose path `waived` names judged as laid
+/// out again ([`Passes::fault_relaid`]: no layout count, nor D397 (a) and
+/// (b), the questions a second layout asks again); the counts, the tripwire
+/// and the strict bounds hold on them, and every rule on every other node.
+/// For a known finding only (issue 1084: an item of a baseline row and its
+/// subtree, until L2F-BASELINE lays every node out once).
+#[must_use]
+#[cfg(any(test, feature = "testing"))]
+pub fn check_passes_waiving<S: NodeStyle, L>(root: &Node<S, L>, waived: &dyn Fn(&[usize]) -> bool) -> Vec<String> {
     let mut faults = Vec::new();
     let mut path = Vec::new();
-    walk(root, None, None, false, &mut path, &mut faults);
+    walk(root, None, None, 1, waived, &mut path, &mut faults);
     faults.into_iter().map(|(_, f)| f).collect()
 }
 
-/// [`check_passes`] split in two (D105): the faults of pure typed subtrees
-/// ([`Bound::Strict`], the exact two measures and one layout, a gate), and
-/// those of the bridge region ([`Bound::RegionRoot`], [`Bound::Below`]),
-/// reported only: there the scaling test (`tests/typed_layout.rs`,
-/// `the_bridge_region_scales_by_a_constant_factor`) judges, not the
-/// per-node constants of D084-D087 and D095.
+/// [`check_passes`] split in two, a diagnostic (D399: the gate is
+/// [`check_passes`] whole): the faults of pure typed subtrees and of the
+/// nodes no bound counts but by their layouts, and those of the bridge
+/// region ([`Bound::RegionRoot`], [`Bound::Below`]).
 #[must_use]
 #[cfg(any(test, feature = "testing"))]
 pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, Vec<String>) {
     let mut faults = Vec::new();
     let mut path = Vec::new();
-    walk(root, None, None, false, &mut path, &mut faults);
+    walk(root, None, None, 1, &|_| false, &mut path, &mut faults);
     let (bridge, strict): (Vec<_>, Vec<_>) = faults.into_iter().partition(|(bridge, _)| *bridge);
     (
         strict.into_iter().map(|(_, f)| f).collect(),
@@ -555,30 +569,99 @@ pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, V
     )
 }
 
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static WIDE_BASELINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Exempt every item of a CSS flex row that aligns any item on its
+/// baseline from the one-layout rule, on this thread: D398's exception
+/// widened past the items whose layout reads the row's height (a
+/// deliberately broken variant of [`check_passes`], for the referee proof
+/// that must catch it); the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_wide_baseline_exemption(on: bool) -> bool {
+    WIDE_BASELINE.replace(on)
+}
+
+/// D398: whether `child`, an item of `parent`, may be laid out twice in one
+/// pass, once by the row's baseline pass at its provisional height and once
+/// at its final one. Named by its structure, and nothing else is: `parent`
+/// is a CSS flex row (`display: flex`, a row direction, wrapping or not),
+/// `child` is one of its in-flow items, aligned on its baseline (its `align-self`, else the row's
+/// `align-items`, with no `auto` margin across), and its layout reads the
+/// row's height (a percentage `height`, or an aspect ratio). D402 supersedes
+/// D398's bound of two (issue 1084: nested baseline rows lay an item out
+/// more often); this exemption stays until L2F-BASELINE gives every node
+/// one layout per pass and removes it.
+#[cfg(any(test, feature = "testing"))]
+fn relaid_by_baseline<S: NodeStyle, L>(parent: &Node<S, L>, child: &Node<S, L>) -> bool {
+    if parent.typed.is_some() || parent.style.display() != taffy::Display::Flex {
+        return false;
+    }
+    let row = parent.style.view();
+    if !matches!(
+        FlexboxContainerStyle::flex_direction(&row),
+        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+    ) {
+        return false;
+    }
+    let on_baseline = |c: &Node<S, L>| {
+        let item = c.style.view();
+        let align =
+            taffy::FlexboxItemStyle::align_self(&item).unwrap_or_else(|| FlexboxContainerStyle::align_items(&row));
+        let margin = CoreStyle::margin(&item);
+        align.keyword == AlignItemsKeyword::Baseline && !margin.top.is_auto() && !margin.bottom.is_auto()
+    };
+    if WIDE_BASELINE.get() {
+        return parent.children.iter().any(on_baseline);
+    }
+    let item = child.style.view();
+    // Flex drops an out-of-flow or `display: none` child from its items
+    // before the baseline pass (`flex::generate_anonymous_flex_items`), so
+    // only an in-flow item is laid out by it.
+    let in_flow = !CoreStyle::position(&item).is_out_of_flow()
+        && CoreStyle::box_generation_mode(&item) != BoxGenerationMode::None;
+    let reads_height =
+        CoreStyle::size(&item).height.into_raw().uses_percentage() || CoreStyle::aspect_ratio(&item).is_some();
+    in_flow && on_baseline(child) && reads_height
+}
+
 /// `parent`: whether the parent is typed (`None` at the root); `region`:
 /// the root of the bridge region it is in, if any, as its counters;
-/// `ratio`: whether a CSS container with an aspect ratio is in the CSS
-/// chain directly above it (from its parent up to the nearest typed node).
+/// `layouts`: the final layouts it may run (two where
+/// [`relaid_by_baseline`], else one), any where `waived` names its path
+/// ([`check_passes_waiving`]).
 #[cfg(any(test, feature = "testing"))]
 fn walk<S: NodeStyle, L>(
     node: &Node<S, L>,
     parent: Option<bool>,
     region: Option<Passes>,
-    ratio: bool,
+    layouts: u8,
+    waived: &dyn Fn(&[usize]) -> bool,
     path: &mut Vec<usize>,
     faults: &mut Vec<(bool, String)>,
 ) {
+    let relaid = waived(path);
+    let layouts = if relaid { u8::MAX } else { layouts };
     let typed = node.typed.is_some();
     let p = node.cache.passes();
     // Counted per height where its width reads its height (D094).
     let reads = node.width_reads_height;
+    let judge = |bound| {
+        if relaid {
+            p.fault_relaid(bound, reads)
+        } else {
+            p.fault_within(bound, reads, layouts)
+        }
+    };
     // The root of a region: a typed node whose parent is a CSS container.
     let root = typed && parent == Some(false);
     let fault = if root {
-        p.fault(Bound::RegionRoot { ratio }, reads)
+        judge(Bound::RegionRoot)
     } else if parent == Some(true) {
         match region {
-            Some(r) => p.fault(Bound::Below(r.region()), reads).map(|f| {
+            Some(r) => judge(Bound::Below(r.region())).map(|f| {
                 format!(
                     "{f}; its region's root asked {} ({} measures, {} probes, {} layouts): {}",
                     r.region(),
@@ -588,8 +671,17 @@ fn walk<S: NodeStyle, L>(
                     r.questions()
                 )
             }),
-            None => p.fault(Bound::Strict, reads),
+            None => judge(Bound::Strict),
         }
+    } else if parent.is_some() {
+        // A CSS node under a CSS parent: no measure bound, one layout
+        // (ADR-0027's rule everywhere, issue 98). D397 (a) is not held
+        // here: its count merges what a CSS algorithm asks apart (a height
+        // at max- and at min-content available, a probe at `<= h` and at
+        // `= h`). The tree's root is laid out by each pass its caller runs,
+        // so it is not held to one here (the generator holds a cold pass's
+        // root to one).
+        (p.layouts > layouts).then(|| format!("{} layouts ({layouts} allowed): {}", p.layouts, p.questions()))
     } else {
         None
     };
@@ -605,11 +697,10 @@ fn walk<S: NodeStyle, L>(
         (true, false) => region,
         (false, _) => None,
     };
-    // A typed node starts the chain afresh; a CSS one adds its ratio.
-    let chain = !typed && (ratio || node.style.view().aspect_ratio().is_some());
     for (i, c) in node.children.iter().enumerate() {
         path.push(i);
-        walk(c, Some(typed), below, chain, path, faults);
+        let twice = if relaid_by_baseline(node, c) { 2 } else { 1 };
+        walk(c, Some(typed), below, twice, waived, path, faults);
         path.pop();
     }
 }

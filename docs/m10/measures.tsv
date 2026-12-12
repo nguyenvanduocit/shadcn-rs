@@ -60970,3 +60970,7 @@ date	commit	case	key	value	note
 2026-12-11 23:05	00b6144d	field-delta/Idle	bytes_per_min	89174	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug reads the clock at other points and differs)
 2026-12-11 23:05	00b6144d	field-delta/Scrolling	bytes_per_min	386361	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug: 385652)
 2026-12-11 23:05	00b6144d	field-delta/AppData	bytes_per_min	469082	D388 scripted model {4, 256}, seed 925; 7200/7200 sent; release build (debug reads the clock at other points and differs)
+2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows parallel	leaf_measures	60000	

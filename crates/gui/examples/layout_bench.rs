@@ -8,7 +8,9 @@
 //! `cargo run --release -p gui --example layout_bench [rows]`
 //!
 //! `[rows] cold|cold1|grow N` repeats one case `N` times instead, to profile
-//! it (`cold1` on the calling thread alone).
+//! it (`cold1` on the calling thread alone). `[rows] measure` prints the
+//! cold table's misses on both schedules as `LAYOUT-BENCH-MEASURE` lines
+//! and fails past G1(a)'s ratchet (D399, `tools/measures.txt`).
 //!
 //! Cold layouts also report retired instructions ([`gui::instructions`],
 //! the whole process on macOS) and the process's CPU time (user and system,
@@ -455,6 +457,9 @@ fn main() {
         reverse: false,
     };
     let serial = Schedule::default();
+    if std::env::args().nth(2).as_deref() == Some("measure") {
+        std::process::exit(measure(rows, [("sequential", serial), ("parallel", parallel)]));
+    }
     if let Some(case) = std::env::args().nth(2) {
         let n: usize = std::env::args().nth(3).and_then(|a| a.parse().ok()).unwrap_or(100);
         profile(&case, rows, n, if case == "cold1" { serial } else { parallel });
@@ -511,6 +516,44 @@ fn main() {
         },
     );
     report("one row 20 px taller (or back)", d, s);
+}
+
+/// G1(a) as a ratchet (D399): the misses of the cold table on 5 000 rows,
+/// at most what D099 and D372 recorded on both schedules.
+const COLD_MISSES: u64 = 170_007;
+
+/// `[rows] measure`: one cold layout of the table on each schedule, printed
+/// as `LAYOUT-BENCH-MEASURE` lines for `score.py --measure`, whose
+/// `layout_misses` never rise (`tools/measures.txt`). The process's exit
+/// code: 1 when the schedules' misses differ (ADR-0039) or, at 5 000 rows,
+/// past [`COLD_MISSES`]; else 0.
+fn measure(rows: usize, schedules: [(&str, Schedule); 2]) -> i32 {
+    let mut code = 0;
+    let mut first = None;
+    for (name, schedule) in schedules {
+        let mut t = table(rows);
+        let (_, s) = lay_out(&mut t, schedule);
+        println!(
+            "LAYOUT-BENCH-MEASURE cold {rows} rows {name}: layout_misses {} leaf_measures {}",
+            s.misses, s.measures
+        );
+        if rows == 5000 && s.misses > COLD_MISSES {
+            eprintln!(
+                "{name}: {} misses, past the ratchet of {COLD_MISSES} (D399 G1a)",
+                s.misses
+            );
+            code = 1;
+        }
+        if first.is_some_and(|m| m != s.misses) {
+            eprintln!(
+                "{name}: {} misses, other than the sequential pass's {first:?} (ADR-0039)",
+                s.misses
+            );
+            code = 1;
+        }
+        first = first.or(Some(s.misses));
+    }
+    code
 }
 
 /// Repeat one case `n` times, for a profiler to sample.

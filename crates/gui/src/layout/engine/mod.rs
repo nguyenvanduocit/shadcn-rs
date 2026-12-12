@@ -53,8 +53,8 @@ pub mod typed;
 pub use cache::Passes;
 #[cfg(any(test, feature = "testing"))]
 pub use cache::{
-    Bound, Precision, ROOT_WIDTHS, STRICT_MEASURES, set_boundary_size_only, set_boundary_whole_answer,
-    set_drop_margin_answers, set_precision,
+    Bound, Precision, ROOT_FINITE_CEILING, ROOT_WIDTHS, STRICT_MEASURES, set_boundary_size_only,
+    set_boundary_whole_answer, set_drop_margin_answers, set_precision,
 };
 pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
@@ -67,7 +67,7 @@ pub use stack::set_memo_min;
 pub use typed::{Align, Anchor, Child, Edge, Lay, LineKind, MAX_WEIGHT, Offset, Place, Slot, SlotMut, weight};
 pub use typed::{Item, Typed};
 #[cfg(any(test, feature = "testing"))]
-pub use typed::{check_passes, check_passes_split};
+pub use typed::{check_passes, check_passes_split, check_passes_waiving, set_wide_baseline_exemption};
 
 use taffy::{
     AvailableSpace, BlockContainerStyle, BlockItemStyle, CacheTree, CheapCloneStr, CoreStyle, Display,

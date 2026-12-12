@@ -508,6 +508,67 @@ asked once.
       keeps their defaults and can neither override nor call them; skipping a group or a chunk is no longer
       something a style can do.
     - Gates and measurements: [the handoff](../m10/l2-counts-c-handoff.md).
+  - **Amended (L2F-GATES; D397, D398, D399; issues 1027, 1031, 101). Supersedes D095's fixed width and height
+    counts.** D095's counts changed six times (D084-D087, D094, D095) without converging. They tried to predict how
+    many distinct widths CSS's nested intrinsic sizing asks above a typed root. That number is set by the CSS
+    algorithms (Taffy's grid track sizing, flex intrinsic sizing) and grows with the CSS chain above the root, not
+    with our engine: seed 18295 gets five with one CSS level directly above it
+    ([seed scan](../m10/l2-counts-c-seedscan.txt)). The guarantee is constant work per node, independent of the
+    sibling count and depth, with every question asked once. The rule now reads:
+    - *Kept:* strict 2 / once / 1 / 0 (D095 rule 1), whatever the flag; `Below(R)` anchored to the root
+      (`max(STRICT_MEASURES, R + 1) + F` where the width reads the height, D085, D086); `KEPT` (rule 5).
+    - *At a region root and below it* (`Passes::bridge_fault`): (a) no question repeats within a pass, measures
+      and probes, one height in two kinds one question (issue 96); (b) each (width, height) cell holds at most one
+      width alone and one both-sizes measure, the height part of the cell where the width reads the height;
+      (c) a tripwire, `ROOT_FINITE_CEILING = 8` distinct finite widths and, apart, 8 distinct finite heights among
+      the measures and probes (a known or at-most size; a min- or max-content height is a keyword and not counted). The tripwire is above the worst of 24,000 seeds (5); a node past it is the
+      architect's finding with its questions, and it is not raised. The finite-width count by kind, the CSS-ratio
+      `A`, the total `2 * (ROOT_WIDTHS + A)` and rule 4's `FINITE_WIDTHS` heights are gone. No cache rule is added
+      (the Blink-style answer of a height at any width at or above max-content is D397's revisit candidate).
+    - *(d) The scaling gate* (`the_bridge_region_scales_by_a_constant_factor`, x1.5 per node from 10 to 1,000
+      siblings; its depth half amended by D403, below) gains the seed scan's chain shapes: a grid with `auto` or
+      `fr` tracks over flex chains, flex-only chains three deep, a CSS ratio above, and wraps, as wide shapes and
+      as CSS levels of the depth chains.
+    - *D398: one bounded exception to one layout a node; its bound of two superseded by D402, below.* An in-flow
+      child of a CSS flex row (wrapping or not; not absolutely positioned and not `display: none`, which flex
+      drops before its baseline pass) that is
+      aligned on its baseline (its `align-self`, else the row's `align-items`, no `auto` margin across) and whose
+      layout reads the row's height (a percentage `height`, or an aspect ratio) may be laid out twice in a pass:
+      once by the baseline pass at the row's provisional height, once at the final height. `check_passes`
+      (`typed::relaid_by_baseline`) names it by its structure; every other node keeps one, and `check_passes` now
+      holds one layout for every node below the tree's root, CSS under CSS too (the generator's old separate
+      check). The root is laid out again by each pass its caller runs, so `check_passes` leaves it to the caller;
+      the generator holds a cold pass's root to one. D397 (a) is not held on a CSS node under a CSS parent: its
+      count merges questions a CSS algorithm asks apart (a height at max- and at min-content available, a probe
+      at `<= h` and at `= h`), so it fails plain seeds the engine answers right. A
+      baseline question in the measure protocol is not built: 0 uses of baseline alignment in gui, primitives and
+      shadcn. The generator gains the two missing shapes (`baseline_rows`, seeds from 3,000,000): a wrap with two
+      baseline items or more on a line, and the one-line row of 1031's repro with no ratio and no block around it.
+    - *D399: the deterministic gates are gates again.* `check_passes` faults fail the typed-layout generator;
+      `check_passes_split` is a diagnostic. G4: every generated tree and every edit step has the same misses and
+      the same per-node `Passes` on the four schedules (`four_schedules`). G1(a) is a ratchet: the `layout_bench`
+      cold 5,000-row table runs at most 170,007 misses on both schedules (`layout_bench 5000 measure`, a
+      `LAYOUT-BENCH-MEASURE` harness in `tools/measures.txt`, whose `layout_misses` `score.py --measure` keeps from
+      rising). The timing gates (G1(b)-(e), G2, G3) go to performance-dx-lead.
+    - *D402 supersedes D398's bound of two (issue 1084).* The new `baseline_rows` seeds lay a baseline item out
+      more than twice in a pass (nested baseline rows, 2^k), and ask the items' subtrees questions again: 31
+      seeds, listed in `ISSUE_1084_SEEDS` and run whole by the ignored
+      `issue_1084_baseline_rows_lay_each_node_out_once`. The generator runs them with every check; only on the
+      nodes of a baseline row's items (`in_a_baseline_item`, `check_passes_waiving`, `Passes::fault_relaid`) the
+      layout count and the questions a second layout repeats (D397 (a) and (b)) are waived. Every other seed passes
+      every gate. The fix is a first baseline in the both-sizes answer (`SizeAnswer::first_baseline`),
+      which the CSS baseline pass reads instead of laying the item out, built by L2F-BASELINE. Until it lands the
+      structural exemption (`typed::relaid_by_baseline`, two layouts) stays in `check_passes`; L2F-BASELINE
+      replaces it with one layout per pass for every node.
+    - *D403 amends (d)'s depth half.* A depth chain is judged in its tail: misses per node and measures per node at
+      depth 24 are at most 1.05 times those at depth 12 (`depth_tail`); both depths are multiples of every chain's
+      period, so like phases are compared. The 2-to-20 ratio is recorded, not gated (a shallow tree spreads the
+      fixed top cost over few nodes, issue 97's dilution). The wide half (10 vs 1,000 siblings, x1.5) is unchanged.
+      The chain "flex column with aspect-ratio > flex column" grows with depth CSS level first (6.05 misses a node
+      at depth 8, 7.30 at 24): issue 1085, the ignored
+      `issue_1085_a_css_ratio_chain_keeps_constant_work_per_node_in_depth`, owned by L2F-RATIO-DEPTH. Typed level
+      first it passes and stays in the gate.
+    - Gates and measurements: [the handoff](../m10/l2f-gates-handoff.md).
 - **The totals stay** (`Stats::asked` and `Stats::ran`, by kind): calls, cache hits (asked less ran) and placements
   are reported, not gated. For the trees in L0's table a typed port asks no min-content at all.
 - **What L0's counters must gain** (`engine/mod.rs`; L2 adds it before it uses them):
@@ -614,7 +675,7 @@ the stored location.
 | `aspect_ratio` on a container, and on a leaf in the combination above | `flex()`, `css_grid()` | A ratio feeds the automatic minimum (`min_auto_aspect_ratio`, `min_auto_replaced`) |
 | A percentage of a size that is not known | `flex()`, `css_grid()`, block | `pct(100)` (81 of 89 uses) becomes `Stretch` or `fill`. The rest keep CSS's rule: of an unknown size it is `auto` (`percent_indefinite`) |
 | The automatic minimum itself | `flex()` | A site that needs it says so by its container |
-| Baseline alignment | `flex()`, `css_grid()` | 0 uses today |
+| Baseline alignment | `flex()`, `css_grid()` | 0 uses today. A baseline-aligned item of a flex row whose layout reads the row's height (a percentage height or a ratio) may be laid out twice in a pass, by the baseline pass and at the final height (D398); every other node once. D402 supersedes D398's bound (nested baseline rows lay an item out more often, issue 1084): L2F-BASELINE carries a first baseline in the size answer and lays every node out once; until then the structural exemption stays. Revisit when a component or field data puts it on a hot path: then a size-plus-baseline measure answer |
 | Block and inline | `block.rs`, `inline.rs` | Text |
 
 **The unit that falls back is the container.** A row or column in which any item needs CSS on its own account (a
