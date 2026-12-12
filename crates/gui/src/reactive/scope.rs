@@ -96,6 +96,7 @@ impl Scope {
     }
 
     /// Whether it is frozen.
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn is_frozen(&self) -> bool {
         runtime::is_frozen(self.id)
     }

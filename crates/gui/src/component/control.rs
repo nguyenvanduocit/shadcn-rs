@@ -35,7 +35,7 @@
 //! mounts the ones the live tree lacks inside the fork (ADR-0026, "What a cold
 //! frame runs"). The cold tree is built beside the live one (ADR-0028), so the
 //! commit keeps no undo log of the retained tree. **The structural referee**
-//! ([`referee`]) lists every control node's source and compares it with the
+//! lists every control node's source and compares it with the
 //! range the node gave its parent and with each row's signals. It shares no
 //! code with the diff, the LIS or the commit: its mapping from identity to
 //! record is its own.
@@ -328,6 +328,7 @@ pub(super) trait Control {
 /// Taken out of the tree while its user code runs, put back after.
 pub(super) trait State {
     /// A copy, for a cold frame's log of the instance.
+    #[cfg(debug_assertions)]
     fn clone_box(&self) -> Box<dyn State>;
     /// Read the source (the caller tracks it), kept for the commit.
     fn read(&mut self);
@@ -348,6 +349,7 @@ pub(super) trait State {
     fn leaving(&self) -> Vec<Id>;
     /// The referee's findings for node `me` against `tree`, what the live
     /// root last gave layout ([`referee`]).
+    #[cfg(debug_assertions)]
     fn referee(&self, me: Id, tree: &Physical) -> Vec<String>;
 }
 
@@ -386,7 +388,7 @@ where
             reported: Vec::new(),
             left: Vec::new(),
             leaving_by_key: LeavingIndex::default(),
-            core: Core::new(self.site, self.name),
+            core: Core::default(),
         })
     }
 }
@@ -554,10 +556,8 @@ type Ended = (Vec<Exit<Id, Leave>>, Map<Id, usize>);
 
 /// What a keyed node keeps that no item or key type touches: the rows'
 /// order, their exits and the referee's record. Compiled once (GUI-MONO 2b).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Core {
-    site: &'static Location<'static>,
-    name: &'static str,
     /// Mount order within this control. The keyed diff keeps each placement through moves and revival.
     next_row: u64,
     /// The rows that left with an exit to play, frozen, by instance, each
@@ -617,6 +617,7 @@ impl Diff {
 
 /// A record as the referee reads it (non-generic): what [`Core::referee`]
 /// checks against the tree and the source listing.
+#[cfg(debug_assertions)]
 struct Record {
     inst: Id,
     ident: ElementKey,
@@ -628,6 +629,7 @@ struct Record {
 }
 
 /// A place of the source as the referee lists it (non-generic).
+#[cfg(debug_assertions)]
 struct Listed {
     /// Its place in the source (for its key's text).
     at: usize,
@@ -641,8 +643,10 @@ struct Listed {
 }
 
 /// A text made only when it is printed (a finding's key).
+#[cfg(debug_assertions)]
 struct Lazy<F>(F);
 
+#[cfg(debug_assertions)]
 impl<F: Fn() -> String> fmt::Display for Lazy<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&(self.0)())
@@ -651,6 +655,7 @@ impl<F: Fn() -> String> fmt::Display for Lazy<F> {
 
 /// Whose key [`Core::referee`] says in a finding.
 #[derive(Clone, Copy)]
+#[cfg(debug_assertions)]
 enum KeyOf {
     Record(usize),
     Exit(usize),
@@ -923,20 +928,6 @@ where
 }
 
 impl Core {
-    fn new(site: &'static Location<'static>, name: &'static str) -> Self {
-        Self {
-            site,
-            name,
-            next_row: 0,
-            exits: Exits::default(),
-            slots: 0,
-            free: Vec::new(),
-            #[cfg(debug_assertions)]
-            shown: None,
-            merged: Vec::new(),
-        }
-    }
-
     /// The key the next row under node `me` is placed by. A structural
     /// placement can be reproduced in another window or thread; the
     /// generational instance and scope remain the identities for callbacks.
@@ -1190,13 +1181,12 @@ impl Core {
     /// torn down at once.
     fn placement(
         &self,
+        (name, site): (&str, &Location<'_>),
         records: &[Record],
         before: &Shown,
         tree: &Physical,
         key: &dyn Fn(KeyOf) -> String,
     ) -> Vec<String> {
-        let site = self.site;
-        let name = self.name;
         let mut wrong = Vec::new();
         let present: Set<Id> = records.iter().map(|r| r.inst).collect();
         let leaving: Map<Id, usize> = self.exits.iter().map(|e| (e.id, e.row.slot)).collect();
@@ -1247,6 +1237,7 @@ impl Core {
     }
 }
 
+#[cfg(debug_assertions)]
 impl Core {
     /// The referee's checks for node `me` (see [`referee`]): each record
     /// against the instance it names, each leaving row, the rows mounted
@@ -1255,14 +1246,13 @@ impl Core {
     /// key's text for a finding.
     fn referee(
         &self,
+        (name, site): (&str, &Location<'_>),
         me: Id,
         tree: &Physical,
         records: &[Record],
         listed: &[Listed],
         key: &dyn Fn(KeyOf) -> String,
     ) -> Vec<String> {
-        let site = self.site;
-        let name = self.name;
         let mut wrong = Vec::new();
         // The live row instances: what the instance tree holds under the
         // node, whatever its records say.
@@ -1333,9 +1323,8 @@ impl Core {
                 ));
             }
         }
-        #[cfg(debug_assertions)]
         if let Some(before) = &self.shown {
-            wrong.extend(self.placement(records, before, tree, key));
+            wrong.extend(self.placement((name, site), records, before, tree, key));
         }
         let leaving_ids: Set<Id> = self.exits.iter().map(|e| e.id).collect();
         for id in &live {
@@ -1453,6 +1442,7 @@ where
     T: Clone + Eq + 'static,
     K: Clone + Eq + Hash + Debug + 'static,
 {
+    #[cfg(debug_assertions)]
     fn clone_box(&self) -> Box<dyn State> {
         Box::new(self.clone())
     }
@@ -1606,6 +1596,7 @@ where
         self.core.report_exits(reports)
     }
 
+    #[cfg(debug_assertions)]
     fn referee(&self, me: Id, tree: &Physical) -> Vec<String> {
         let (items, keys): (Vec<T>, Vec<K>) = crate::reactive::untracked(|| {
             let items = (self.desc.items)();
@@ -1668,13 +1659,14 @@ where
             };
             key.map_or_else(|| "(no record)".to_owned(), |k| format!("{k:?}"))
         };
-        let mut wrong = self.core.referee(me, tree, &records, &listed, &text);
+        let node = (self.desc.name, self.desc.site);
+        let mut wrong = self.core.referee(node, me, tree, &records, &listed, &text);
         // Each leaving row's record is at the slot its exit names.
         for e in self.core.exits.iter() {
             if self.left.get(e.row.slot).and_then(Option::as_ref).map(|r| r.inst) != Some(e.id) {
                 wrong.push(format!(
                     "{} at {}: a leaving row has no record of its key",
-                    self.core.name, self.core.site
+                    self.desc.name, self.desc.site
                 ));
             }
         }
@@ -1879,12 +1871,14 @@ fn remove_row(control: Id, id: Id, ident: ElementKey) {
 /// The tree the live root last gave layout, as the referee reads it: each
 /// node placed by a key, at its place in document order and under its
 /// parent's place. Built from the elements alone.
+#[cfg(debug_assertions)]
 pub(super) struct Physical {
     placed: Map<ElementKey, (usize, usize)>,
     /// Keys placed on more than one node.
     twice: Vec<ElementKey>,
 }
 
+#[cfg(debug_assertions)]
 impl Physical {
     pub(super) fn of(root: Option<&Element>) -> Self {
         let mut tree = Self {
@@ -1930,6 +1924,7 @@ impl Physical {
 /// Whether instance `id`'s output is one node of its own, placed by its
 /// key: a row whose view gave a node (not nothing, not a list, not a
 /// component, which places its root by its own key).
+#[cfg(debug_assertions)]
 fn places_node(id: Id) -> bool {
     with_tree(|t| {
         t.get(id)
@@ -1940,6 +1935,7 @@ fn places_node(id: Id) -> bool {
 
 /// Where instance `id` first shows in `tree`: its own node, else the first
 /// of what the instances below it placed.
+#[cfg(debug_assertions)]
 fn anchor(id: Id, tree: &Physical) -> Option<(usize, usize)> {
     let (key, below): (Option<ElementKey>, Vec<Id>) =
         with_tree(|t| t.get(id).map(|i| (i.key, i.children.values().copied().collect())))?;
@@ -1949,6 +1945,7 @@ fn anchor(id: Id, tree: &Physical) -> Option<(usize, usize)> {
     below.into_iter().filter_map(|c| anchor(c, tree)).min()
 }
 
+#[cfg(debug_assertions)]
 fn declaration_splices(raw: &Element, desc: &Rc<ComponentElement>) -> Option<bool> {
     if let Element::Deferred(layer) = raw {
         if matches!(&layer.child, Element::Instance(c) if Rc::ptr_eq(c, desc)) {
@@ -1971,6 +1968,7 @@ fn declaration_splices(raw: &Element, desc: &Rc<ComponentElement>) -> Option<boo
 /// parent is no control node, which would splice it): the box must be at
 /// the place the instance is assigned (its key), holding the range's rows.
 /// Read from the instance tree and the elements, not from the box's making.
+#[cfg(debug_assertions)]
 fn unplaced(id: Id, tree: &Physical) -> Option<String> {
     let (key, name, ctl) = with_tree(|t| {
         let i = t.get(id)?;
@@ -2183,6 +2181,7 @@ fn put_back(id: Id, state: Box<dyn State>) {
 /// tree holds under the node, and each record's instance, key, item and
 /// index. It shares no code with the diff, the LIS, the commit's order or
 /// the ranges it cached. What differs, said.
+#[cfg(debug_assertions)]
 pub(super) fn referee(root: Id) -> Vec<String> {
     let mut wrong = Vec::new();
     #[cfg(test)]
@@ -2334,8 +2333,10 @@ pub(crate) fn merge_allocations(n: usize) -> u64 {
             place: Signal::new(Place { key: k, index: k }),
         })
         .collect();
-    let mut core = Core::new(desc.site, desc.name);
-    core.next_row = u64::try_from(n).unwrap_or_default();
+    let core = Core {
+        next_row: u64::try_from(n).unwrap_or_default(),
+        ..Core::default()
+    };
     let mut state = Rows {
         desc,
         rows,

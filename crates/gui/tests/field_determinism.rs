@@ -5,9 +5,10 @@
 use std::path::Path;
 
 const REVIEWED: &[&str] = &[
-    "engine.rs", // Negative examples for Parts.
-    "hash.rs",   // The alias definitions supply Fixed explicitly.
-    "random.rs", // Entropy for the recorded seed.
+    "devtools.rs", // Non-Unix authentication token hashes two counters. No collection or replayed draws.
+    "engine.rs",   // Negative examples for Parts.
+    "hash.rs",     // The alias definitions supply Fixed explicitly.
+    "random.rs",   // Entropy for the recorded seed.
 ];
 
 #[expect(clippy::expect_used, reason = "an unreadable source tree is a failed audit")]

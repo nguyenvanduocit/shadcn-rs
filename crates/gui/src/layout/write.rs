@@ -251,6 +251,7 @@ impl LayoutTree {
                 .cloned()
                 .unwrap_or_else(|| div().child(root.clone().nested_deferred()).into_element())
         });
+        #[cfg(debug_assertions)]
         let placed_root = anchor.as_ref().unwrap_or(root);
         // The referee sees every pass's elements, a pass inside a frame too
         // (it judges only the frame): what one pass removed is gone.

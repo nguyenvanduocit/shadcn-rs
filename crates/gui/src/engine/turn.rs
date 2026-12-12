@@ -1111,6 +1111,7 @@ impl<F> Stored<F> {
     }
 
     /// What owns it.
+    #[cfg(debug_assertions)]
     pub(crate) fn owner(&self) -> Option<crate::reactive::OwnerId> {
         self.owner
     }

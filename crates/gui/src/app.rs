@@ -175,6 +175,7 @@ pub struct Pipeline {
     #[cfg(all(debug_assertions, any(test, feature = "testing")))]
     painted_at: u64,
     /// How many checks in a row were skipped (`SKIP_FLOOR`).
+    #[cfg(debug_assertions)]
     skips: u32,
     /// The layout tree kept across frames (ADR-0014).
     tree: LayoutTree,
@@ -353,6 +354,7 @@ impl Pipeline {
             paint_epoch: 0,
             #[cfg(all(debug_assertions, any(test, feature = "testing")))]
             painted_at: 0,
+            #[cfg(debug_assertions)]
             skips: 0,
             tree: LayoutTree::new(),
             access: access::Accessibility::default(),
@@ -2866,8 +2868,20 @@ where
 
 #[cfg(any(test, feature = "testing"))]
 pub(crate) fn measure_live_frames(frames: usize) -> Option<crate::heap::ThreadHeap> {
-    let mut handler = live(|| || crate::div().into_element(), RunOptions::default());
-    window::measure_live_frames(handler.as_mut(), frames)
+    let window = || live(|| || crate::div().into_element(), RunOptions::default());
+    let mut measured = window();
+    let check = measured.pipeline.cold_check;
+    measured.pipeline.cold_check = false;
+    #[cfg(debug_assertions)]
+    measured.pipeline.tree.referee_follows(false);
+    let live_heap = window::measure_live_frames(measured.as_mut(), frames);
+    drop(measured);
+    // Opening a cold fork snapshots every registered clock cell. The field
+    // recorder registers WALL_FROM, so run the checked workload separately.
+    if check {
+        window::measure_live_frames(window().as_mut(), frames);
+    }
+    live_heap
 }
 
 /// Listen for devtools commands; `None` (and a line on stderr) when the
