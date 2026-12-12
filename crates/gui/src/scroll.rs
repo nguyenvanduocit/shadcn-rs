@@ -235,6 +235,9 @@ struct State {
     /// Held at its end on each axis ([`ScrollHandle::keep_at`]): each
     /// layout puts it at that layout's end, until it is moved.
     end: (bool, EndHold),
+    /// A plain scroller re-arms the vertical hold on reaching its end.
+    /// Virtual lists own their policy in data coordinates.
+    follow_end: bool,
     /// The container as last laid out, its children with it: replaced
     /// whole by a layout that differs (in place while live holds it alone),
     /// never written in part, so a check's copy shares it.
@@ -299,6 +302,7 @@ impl crate::engine::Parts for State {
             edge_request,
             pos,
             end,
+            follow_end,
             laid,
             window,
             attachment,
@@ -329,6 +333,7 @@ impl crate::engine::Parts for State {
             edge_request,
             pos,
             end,
+            follow_end,
             window,
             attachment,
             glide,
@@ -355,6 +360,7 @@ impl crate::engine::ForkClone for State {
             edge_request,
             pos,
             end,
+            follow_end,
             laid,
             window,
             attachment,
@@ -378,6 +384,7 @@ impl crate::engine::ForkClone for State {
             edge_request: *edge_request,
             pos: *pos,
             end: *end,
+            follow_end: *follow_end,
             laid: laid.as_ref().map(Rc::clone),
             window: *window,
             attachment: *attachment,
@@ -438,6 +445,7 @@ impl ScrollHandle {
             edge_request: false,
             pos: (0, 0),
             end: (false, EndHold::Released),
+            follow_end: false,
             laid: None,
             window: crate::focus::window_id(),
             attachment: Attachment::New,
@@ -488,9 +496,9 @@ impl ScrollHandle {
     /// scrolls as it opens): a jump (`Move::Jump`). What one handle,
     /// kept by its owner, does in place of a new one made for each opening.
     ///
-    /// Reset: the offset (to the top), the ends reached, the last layout,
+    /// Clears [`Self::follow_end`]. Also resets the offset to the top, the ends reached, the last layout,
     /// whether the reader scrolled it, the reach the compositor may scroll
-    /// (none), and the generation (a new one). Kept: its hooks (the layout
+    /// (none), and the generation (a new one). It keeps its hooks (the layout
     /// hook and `Self::on_wheel`), a take or reveal asked for and not yet
     /// laid out, and the scrolls counted ([`Self::wheels`]), which never go
     /// back. Both signals it bumps are told.
@@ -504,6 +512,7 @@ impl ScrollHandle {
             Self::jumped(s);
             s.pos = (0, 0);
             s.end = (false, EndHold::Released);
+            s.follow_end = false;
             s.laid = None;
             s.scroll_pending = false;
             s.wheeled = false;
@@ -548,6 +557,30 @@ impl ScrollHandle {
         };
         version.with(|_| ());
         offset
+    }
+
+    /// Follow the vertical end, starting with the next layout. Scrolling
+    /// away suspends following until the reader reaches the end again.
+    /// Turning it off keeps the current offset.
+    pub fn follow_end(&self, follow: bool) {
+        if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::follow_end") {
+            return;
+        }
+        let changed = self.write(|s| {
+            if std::mem::replace(&mut s.follow_end, follow) == follow {
+                return false;
+            }
+            if follow {
+                Self::jumped(s);
+                s.end.1 = EndHold::Persistent;
+            } else {
+                s.end.1 = EndHold::Released;
+            }
+            follow
+        });
+        if changed == Some(true) {
+            self.moved();
+        }
     }
 
     /// Scroll to `offset`; the next layout clamps it to what the content
@@ -840,7 +873,14 @@ impl ScrollHandle {
             }
             s.pos = to;
             s.edge_request = false;
-            s.end = (false, EndHold::Released);
+            s.end = (
+                false,
+                if s.follow_end && to.1 == range.end.1 {
+                    EndHold::Persistent
+                } else {
+                    EndHold::Released
+                },
+            );
             true
         });
         if moved == Some(true) {
@@ -1060,7 +1100,11 @@ impl ScrollHandle {
             s.scroll_pending |= scrolled;
             s.edge_request = false;
             s.pos = layout.pos;
-            s.end.1 = s.end.1.current();
+            s.end.1 = if s.follow_end && layout.pos.1 == layout.end.1 {
+                EndHold::Persistent
+            } else {
+                s.end.1.current()
+            };
             s.window = window;
             s.attachment = attachment;
             s.site = wire::site();

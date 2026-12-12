@@ -108,9 +108,11 @@
 #[non_exhaustive] pub struct gui::layout::engine::Stats
 #[non_exhaustive] pub struct gui::list::Anchor
 #[non_exhaustive] pub struct gui::list::ListLayout
+#[non_exhaustive] pub struct gui::list::ListView
 #[non_exhaustive] pub struct gui::list::RowLayout
 #[non_exhaustive] pub struct gui::list::virtual_list::Anchor
 #[non_exhaustive] pub struct gui::list::virtual_list::ListLayout
+#[non_exhaustive] pub struct gui::list::virtual_list::ListView
 #[non_exhaustive] pub struct gui::list::virtual_list::RowLayout
 #[non_exhaustive] pub struct gui::mailbox::Closed
 #[non_exhaustive] pub struct gui::motion::Animation
@@ -748,8 +750,16 @@ impl core::clone::Clone for gui::layout::engine::Place
 impl core::clone::Clone for gui::layout::engine::Slot
 impl core::clone::Clone for gui::layout::engine::Slot
 impl core::clone::Clone for gui::layout::lay::Entry
+impl core::clone::Clone for gui::list::Edge
+impl core::clone::Clone for gui::list::Edge
+impl core::clone::Clone for gui::list::Hold
+impl core::clone::Clone for gui::list::Hold
 impl core::clone::Clone for gui::list::ListRow
 impl core::clone::Clone for gui::list::ListRow
+impl core::clone::Clone for gui::list::ListView
+impl core::clone::Clone for gui::list::ListView
+impl core::clone::Clone for gui::list::Stick
+impl core::clone::Clone for gui::list::Stick
 impl core::clone::Clone for gui::list::columns::Columns
 impl core::clone::Clone for gui::list::columns::Columns
 impl core::clone::Clone for gui::list::columns::Width
@@ -1175,8 +1185,16 @@ impl core::clone::TrivialClone for gui::layout::engine::Place
 impl core::clone::TrivialClone for gui::layout::engine::Place
 impl core::clone::TrivialClone for gui::layout::engine::Slot
 impl core::clone::TrivialClone for gui::layout::engine::Slot
+impl core::clone::TrivialClone for gui::list::Edge
+impl core::clone::TrivialClone for gui::list::Edge
+impl core::clone::TrivialClone for gui::list::Hold
+impl core::clone::TrivialClone for gui::list::Hold
 impl core::clone::TrivialClone for gui::list::ListRow
 impl core::clone::TrivialClone for gui::list::ListRow
+impl core::clone::TrivialClone for gui::list::ListView
+impl core::clone::TrivialClone for gui::list::ListView
+impl core::clone::TrivialClone for gui::list::Stick
+impl core::clone::TrivialClone for gui::list::Stick
 impl core::clone::TrivialClone for gui::list::columns::Columns
 impl core::clone::TrivialClone for gui::list::columns::Columns
 impl core::clone::TrivialClone for gui::list::columns::Width
@@ -1520,6 +1538,10 @@ impl core::cmp::Eq for gui::layout::engine::Align
 impl core::cmp::Eq for gui::layout::engine::Align
 impl core::cmp::Eq for gui::layout::engine::Place
 impl core::cmp::Eq for gui::layout::engine::Place
+impl core::cmp::Eq for gui::list::Edge
+impl core::cmp::Eq for gui::list::Edge
+impl core::cmp::Eq for gui::list::Hold
+impl core::cmp::Eq for gui::list::Hold
 impl core::cmp::Eq for gui::list::columns::Columns
 impl core::cmp::Eq for gui::list::columns::Columns
 impl core::cmp::Eq for gui::list::view::Selection
@@ -1891,6 +1913,14 @@ impl core::cmp::PartialEq for gui::layout::engine::Place
 impl core::cmp::PartialEq for gui::layout::engine::Place
 impl core::cmp::PartialEq for gui::layout::engine::Slot
 impl core::cmp::PartialEq for gui::layout::engine::Slot
+impl core::cmp::PartialEq for gui::list::Edge
+impl core::cmp::PartialEq for gui::list::Edge
+impl core::cmp::PartialEq for gui::list::Hold
+impl core::cmp::PartialEq for gui::list::Hold
+impl core::cmp::PartialEq for gui::list::ListView
+impl core::cmp::PartialEq for gui::list::ListView
+impl core::cmp::PartialEq for gui::list::Stick
+impl core::cmp::PartialEq for gui::list::Stick
 impl core::cmp::PartialEq for gui::list::columns::Columns
 impl core::cmp::PartialEq for gui::list::columns::Columns
 impl core::cmp::PartialEq for gui::list::columns::Width
@@ -2266,6 +2296,10 @@ impl core::default::Default for gui::layout::engine::Align
 impl core::default::Default for gui::layout::engine::Align
 impl core::default::Default for gui::layout::engine::Offset
 impl core::default::Default for gui::layout::engine::Offset
+impl core::default::Default for gui::list::ListView
+impl core::default::Default for gui::list::ListView
+impl core::default::Default for gui::list::Stick
+impl core::default::Default for gui::list::Stick
 impl core::default::Default for gui::list::extent_tree::ExtentTree
 impl core::default::Default for gui::list::extent_tree::ExtentTree
 impl core::default::Default for gui::list::view::Selection
@@ -2670,8 +2704,16 @@ impl core::fmt::Debug for gui::layout::engine::typed::Row
 impl core::fmt::Debug for gui::layout::engine::typed::Row
 impl core::fmt::Debug for gui::layout::engine::typed::Stack
 impl core::fmt::Debug for gui::layout::engine::typed::Stack
+impl core::fmt::Debug for gui::list::Edge
+impl core::fmt::Debug for gui::list::Edge
+impl core::fmt::Debug for gui::list::Hold
+impl core::fmt::Debug for gui::list::Hold
 impl core::fmt::Debug for gui::list::ListRow
 impl core::fmt::Debug for gui::list::ListRow
+impl core::fmt::Debug for gui::list::ListView
+impl core::fmt::Debug for gui::list::ListView
+impl core::fmt::Debug for gui::list::Stick
+impl core::fmt::Debug for gui::list::Stick
 impl core::fmt::Debug for gui::list::columns::Columns
 impl core::fmt::Debug for gui::list::columns::Columns
 impl core::fmt::Debug for gui::list::columns::Width
@@ -3222,8 +3264,16 @@ impl core::marker::Copy for gui::layout::engine::Place
 impl core::marker::Copy for gui::layout::engine::Place
 impl core::marker::Copy for gui::layout::engine::Slot
 impl core::marker::Copy for gui::layout::engine::Slot
+impl core::marker::Copy for gui::list::Edge
+impl core::marker::Copy for gui::list::Edge
+impl core::marker::Copy for gui::list::Hold
+impl core::marker::Copy for gui::list::Hold
 impl core::marker::Copy for gui::list::ListRow
 impl core::marker::Copy for gui::list::ListRow
+impl core::marker::Copy for gui::list::ListView
+impl core::marker::Copy for gui::list::ListView
+impl core::marker::Copy for gui::list::Stick
+impl core::marker::Copy for gui::list::Stick
 impl core::marker::Copy for gui::list::columns::Columns
 impl core::marker::Copy for gui::list::columns::Columns
 impl core::marker::Copy for gui::list::columns::Width
@@ -3715,8 +3765,16 @@ impl core::marker::Freeze for gui::layout::engine::typed::Row
 impl core::marker::Freeze for gui::layout::engine::typed::Stack
 impl core::marker::Freeze for gui::layout::engine::typed::Stack
 impl core::marker::Freeze for gui::layout::lay::Entry
+impl core::marker::Freeze for gui::list::Edge
+impl core::marker::Freeze for gui::list::Edge
+impl core::marker::Freeze for gui::list::Hold
+impl core::marker::Freeze for gui::list::Hold
 impl core::marker::Freeze for gui::list::ListRow
 impl core::marker::Freeze for gui::list::ListRow
+impl core::marker::Freeze for gui::list::ListView
+impl core::marker::Freeze for gui::list::ListView
+impl core::marker::Freeze for gui::list::Stick
+impl core::marker::Freeze for gui::list::Stick
 impl core::marker::Freeze for gui::list::columns::Columns
 impl core::marker::Freeze for gui::list::columns::Columns
 impl core::marker::Freeze for gui::list::columns::Width
@@ -4244,6 +4302,14 @@ impl core::marker::Send for gui::layout::engine::typed::Row
 impl core::marker::Send for gui::layout::engine::typed::Row
 impl core::marker::Send for gui::layout::engine::typed::Stack
 impl core::marker::Send for gui::layout::engine::typed::Stack
+impl core::marker::Send for gui::list::Edge
+impl core::marker::Send for gui::list::Edge
+impl core::marker::Send for gui::list::Hold
+impl core::marker::Send for gui::list::Hold
+impl core::marker::Send for gui::list::ListView
+impl core::marker::Send for gui::list::ListView
+impl core::marker::Send for gui::list::Stick
+impl core::marker::Send for gui::list::Stick
 impl core::marker::Send for gui::list::columns::Width
 impl core::marker::Send for gui::list::columns::Width
 impl core::marker::Send for gui::list::extent_tree::ExtentTree
@@ -4709,6 +4775,14 @@ impl core::marker::StructuralPartialEq for gui::layout::engine::Place
 impl core::marker::StructuralPartialEq for gui::layout::engine::Place
 impl core::marker::StructuralPartialEq for gui::layout::engine::Slot
 impl core::marker::StructuralPartialEq for gui::layout::engine::Slot
+impl core::marker::StructuralPartialEq for gui::list::Edge
+impl core::marker::StructuralPartialEq for gui::list::Edge
+impl core::marker::StructuralPartialEq for gui::list::Hold
+impl core::marker::StructuralPartialEq for gui::list::Hold
+impl core::marker::StructuralPartialEq for gui::list::ListView
+impl core::marker::StructuralPartialEq for gui::list::ListView
+impl core::marker::StructuralPartialEq for gui::list::Stick
+impl core::marker::StructuralPartialEq for gui::list::Stick
 impl core::marker::StructuralPartialEq for gui::list::columns::Columns
 impl core::marker::StructuralPartialEq for gui::list::columns::Columns
 impl core::marker::StructuralPartialEq for gui::list::columns::Width
@@ -5204,6 +5278,14 @@ impl core::marker::Sync for gui::layout::engine::typed::Row
 impl core::marker::Sync for gui::layout::engine::typed::Row
 impl core::marker::Sync for gui::layout::engine::typed::Stack
 impl core::marker::Sync for gui::layout::engine::typed::Stack
+impl core::marker::Sync for gui::list::Edge
+impl core::marker::Sync for gui::list::Edge
+impl core::marker::Sync for gui::list::Hold
+impl core::marker::Sync for gui::list::Hold
+impl core::marker::Sync for gui::list::ListView
+impl core::marker::Sync for gui::list::ListView
+impl core::marker::Sync for gui::list::Stick
+impl core::marker::Sync for gui::list::Stick
 impl core::marker::Sync for gui::list::columns::Width
 impl core::marker::Sync for gui::list::columns::Width
 impl core::marker::Sync for gui::list::extent_tree::ExtentTree
@@ -5763,8 +5845,16 @@ impl core::marker::Unpin for gui::layout::engine::typed::Row
 impl core::marker::Unpin for gui::layout::engine::typed::Stack
 impl core::marker::Unpin for gui::layout::engine::typed::Stack
 impl core::marker::Unpin for gui::layout::lay::Entry
+impl core::marker::Unpin for gui::list::Edge
+impl core::marker::Unpin for gui::list::Edge
+impl core::marker::Unpin for gui::list::Hold
+impl core::marker::Unpin for gui::list::Hold
 impl core::marker::Unpin for gui::list::ListRow
 impl core::marker::Unpin for gui::list::ListRow
+impl core::marker::Unpin for gui::list::ListView
+impl core::marker::Unpin for gui::list::ListView
+impl core::marker::Unpin for gui::list::Stick
+impl core::marker::Unpin for gui::list::Stick
 impl core::marker::Unpin for gui::list::columns::Columns
 impl core::marker::Unpin for gui::list::columns::Columns
 impl core::marker::Unpin for gui::list::columns::Width
@@ -6348,8 +6438,16 @@ impl core::marker::UnsafeUnpin for gui::layout::engine::typed::Row
 impl core::marker::UnsafeUnpin for gui::layout::engine::typed::Stack
 impl core::marker::UnsafeUnpin for gui::layout::engine::typed::Stack
 impl core::marker::UnsafeUnpin for gui::layout::lay::Entry
+impl core::marker::UnsafeUnpin for gui::list::Edge
+impl core::marker::UnsafeUnpin for gui::list::Edge
+impl core::marker::UnsafeUnpin for gui::list::Hold
+impl core::marker::UnsafeUnpin for gui::list::Hold
 impl core::marker::UnsafeUnpin for gui::list::ListRow
 impl core::marker::UnsafeUnpin for gui::list::ListRow
+impl core::marker::UnsafeUnpin for gui::list::ListView
+impl core::marker::UnsafeUnpin for gui::list::ListView
+impl core::marker::UnsafeUnpin for gui::list::Stick
+impl core::marker::UnsafeUnpin for gui::list::Stick
 impl core::marker::UnsafeUnpin for gui::list::columns::Columns
 impl core::marker::UnsafeUnpin for gui::list::columns::Columns
 impl core::marker::UnsafeUnpin for gui::list::columns::Width
@@ -6894,8 +6992,16 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::typed::Row
 impl core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::typed::Row
 impl core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::typed::Stack
 impl core::panic::unwind_safe::RefUnwindSafe for gui::layout::engine::typed::Stack
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Edge
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Edge
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Hold
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Hold
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::ListRow
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::ListRow
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::ListView
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::ListView
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Stick
+impl core::panic::unwind_safe::RefUnwindSafe for gui::list::Stick
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::columns::Columns
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::columns::Columns
 impl core::panic::unwind_safe::RefUnwindSafe for gui::list::columns::Width
@@ -7418,8 +7524,16 @@ impl core::panic::unwind_safe::UnwindSafe for gui::layout::engine::typed::Row
 impl core::panic::unwind_safe::UnwindSafe for gui::layout::engine::typed::Row
 impl core::panic::unwind_safe::UnwindSafe for gui::layout::engine::typed::Stack
 impl core::panic::unwind_safe::UnwindSafe for gui::layout::engine::typed::Stack
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Edge
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Edge
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Hold
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Hold
 impl core::panic::unwind_safe::UnwindSafe for gui::list::ListRow
 impl core::panic::unwind_safe::UnwindSafe for gui::list::ListRow
+impl core::panic::unwind_safe::UnwindSafe for gui::list::ListView
+impl core::panic::unwind_safe::UnwindSafe for gui::list::ListView
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Stick
+impl core::panic::unwind_safe::UnwindSafe for gui::list::Stick
 impl core::panic::unwind_safe::UnwindSafe for gui::list::columns::Columns
 impl core::panic::unwind_safe::UnwindSafe for gui::list::columns::Columns
 impl core::panic::unwind_safe::UnwindSafe for gui::list::columns::Width
@@ -8062,6 +8176,9 @@ impl gui::list::virtual_list::Anchor
 impl gui::list::virtual_list::Anchor
 impl gui::list::virtual_list::Heights
 impl gui::list::virtual_list::Heights
+impl gui::list::virtual_list::ListState
+impl gui::list::virtual_list::ListState
+impl gui::list::virtual_list::ListState
 impl gui::list::virtual_list::ListState
 impl gui::list::virtual_list::ListState
 impl gui::list::virtual_list::ListState
@@ -10027,8 +10144,14 @@ pub enum gui::layout::engine::typed::Align
 pub enum gui::layout::engine::typed::Edge
 pub enum gui::layout::engine::typed::Slot
 pub enum gui::layout::lay::Entry
+pub enum gui::list::Edge
+pub enum gui::list::Hold
+pub enum gui::list::Stick
 pub enum gui::list::Width
 pub enum gui::list::columns::Width
+pub enum gui::list::virtual_list::Edge
+pub enum gui::list::virtual_list::Hold
+pub enum gui::list::virtual_list::Stick
 pub enum gui::motion::Easing
 pub enum gui::motion::Extent
 pub enum gui::motion::Slide
@@ -14528,6 +14651,22 @@ pub fn gui::layout::layout(&gui::element::Element, f32, f32, &gui::layout::UiSta
 pub fn gui::layout::row(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Row>)) -> gui::element::Div
 pub fn gui::layout::stack(impl core::ops::function::FnOnce(&mut gui::layout::lay::Lay<gui::layout::engine::typed::Stack>)) -> gui::element::Div
 pub fn gui::layout::text_width(&gui::style::ResolvedText, &gui::geometry::Bounds) -> core::option::Option<f32>
+pub fn gui::list::Edge::assert_fields_are_eq(&self)
+pub fn gui::list::Edge::assert_fields_are_eq(&self)
+pub fn gui::list::Edge::clone(&self) -> gui::list::Edge
+pub fn gui::list::Edge::clone(&self) -> gui::list::Edge
+pub fn gui::list::Edge::eq(&self, &gui::list::Edge) -> bool
+pub fn gui::list::Edge::eq(&self, &gui::list::Edge) -> bool
+pub fn gui::list::Edge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::Edge::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::Hold::assert_fields_are_eq(&self)
+pub fn gui::list::Hold::assert_fields_are_eq(&self)
+pub fn gui::list::Hold::clone(&self) -> gui::list::Hold
+pub fn gui::list::Hold::clone(&self) -> gui::list::Hold
+pub fn gui::list::Hold::eq(&self, &gui::list::Hold) -> bool
+pub fn gui::list::Hold::eq(&self, &gui::list::Hold) -> bool
+pub fn gui::list::Hold::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::Hold::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::list::ListRow::clone(&self) -> gui::list::ListRow
 pub fn gui::list::ListRow::clone(&self) -> gui::list::ListRow
 pub fn gui::list::ListRow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -14544,6 +14683,22 @@ pub fn gui::list::ListRows::group_heading(&self, u64) -> core::option::Option<u6
 pub fn gui::list::ListRows::item_count(&self) -> usize
 pub fn gui::list::ListRows::item_position(&self, usize) -> core::option::Option<usize>
 pub fn gui::list::ListRows::row_count(&self) -> u64
+pub fn gui::list::ListView::clone(&self) -> gui::list::ListView
+pub fn gui::list::ListView::clone(&self) -> gui::list::ListView
+pub fn gui::list::ListView::default() -> gui::list::ListView
+pub fn gui::list::ListView::default() -> gui::list::ListView
+pub fn gui::list::ListView::eq(&self, &gui::list::ListView) -> bool
+pub fn gui::list::ListView::eq(&self, &gui::list::ListView) -> bool
+pub fn gui::list::ListView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::ListView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::Stick::clone(&self) -> gui::list::Stick
+pub fn gui::list::Stick::clone(&self) -> gui::list::Stick
+pub fn gui::list::Stick::default() -> gui::list::Stick
+pub fn gui::list::Stick::default() -> gui::list::Stick
+pub fn gui::list::Stick::eq(&self, &gui::list::Stick) -> bool
+pub fn gui::list::Stick::eq(&self, &gui::list::Stick) -> bool
+pub fn gui::list::Stick::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::list::Stick::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::list::columns::Columns::assert_fields_are_eq(&self)
 pub fn gui::list::columns::Columns::assert_fields_are_eq(&self)
 pub fn gui::list::columns::Columns::cells<E: gui::element::IntoElement>(&self, impl core::iter::traits::collect::IntoIterator<Item = E>) -> alloc::vec::Vec<gui::element::Element>
@@ -14730,6 +14885,9 @@ pub fn gui::list::virtual_list::ListState::clone(&self) -> gui::list::virtual_li
 pub fn gui::list::virtual_list::ListState::default() -> Self
 pub fn gui::list::virtual_list::ListState::default() -> Self
 pub fn gui::list::virtual_list::ListState::default() -> Self
+pub fn gui::list::virtual_list::ListState::derive<T: core::cmp::PartialEq + 'static>(&self, impl core::ops::function::Fn(&gui::list::ListView, &[gui::list::virtual_list::RowLayout]) -> T + 'static) -> gui::Computed<T>
+pub fn gui::list::virtual_list::ListState::derive<T: core::cmp::PartialEq + 'static>(&self, impl core::ops::function::Fn(&gui::list::ListView, &[gui::list::virtual_list::RowLayout]) -> T + 'static) -> gui::Computed<T>
+pub fn gui::list::virtual_list::ListState::derive<T: core::cmp::PartialEq + 'static>(&self, impl core::ops::function::Fn(&gui::list::ListView, &[gui::list::virtual_list::RowLayout]) -> T + 'static) -> gui::Computed<T>
 pub fn gui::list::virtual_list::ListState::dispose(self)
 pub fn gui::list::virtual_list::ListState::dispose(self)
 pub fn gui::list::virtual_list::ListState::dispose(self)
@@ -14805,6 +14963,9 @@ pub fn gui::list::virtual_list::ListState::reorder_with(&self, gui::list::virtua
 pub fn gui::list::virtual_list::ListState::row_height(&self, u64) -> f32
 pub fn gui::list::virtual_list::ListState::row_height(&self, u64) -> f32
 pub fn gui::list::virtual_list::ListState::row_height(&self, u64) -> f32
+pub fn gui::list::virtual_list::ListState::rows(&self) -> alloc::rc::Rc<[gui::list::virtual_list::RowLayout]>
+pub fn gui::list::virtual_list::ListState::rows(&self) -> alloc::rc::Rc<[gui::list::virtual_list::RowLayout]>
+pub fn gui::list::virtual_list::ListState::rows(&self) -> alloc::rc::Rc<[gui::list::virtual_list::RowLayout]>
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
@@ -14841,15 +15002,27 @@ pub fn gui::list::virtual_list::ListState::set_end_space(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
+pub fn gui::list::virtual_list::ListState::set_stick(&self, gui::list::Stick)
+pub fn gui::list::virtual_list::ListState::set_stick(&self, gui::list::Stick)
+pub fn gui::list::virtual_list::ListState::set_stick(&self, gui::list::Stick)
 pub fn gui::list::virtual_list::ListState::splice(&self, u64, u64, u64)
 pub fn gui::list::virtual_list::ListState::splice(&self, u64, u64, u64)
 pub fn gui::list::virtual_list::ListState::splice(&self, u64, u64, u64)
+pub fn gui::list::virtual_list::ListState::stick(&self) -> gui::list::Stick
+pub fn gui::list::virtual_list::ListState::stick(&self) -> gui::list::Stick
+pub fn gui::list::virtual_list::ListState::stick(&self) -> gui::list::Stick
+pub fn gui::list::virtual_list::ListState::view(&self) -> gui::list::ListView
+pub fn gui::list::virtual_list::ListState::view(&self) -> gui::list::ListView
+pub fn gui::list::virtual_list::ListState::view(&self) -> gui::list::ListView
 pub fn gui::list::virtual_list::ListState::view_top(&self) -> f64
 pub fn gui::list::virtual_list::ListState::view_top(&self) -> f64
 pub fn gui::list::virtual_list::ListState::view_top(&self) -> f64
 pub fn gui::list::virtual_list::ListState::viewport_height(&self) -> f32
 pub fn gui::list::virtual_list::ListState::viewport_height(&self) -> f32
 pub fn gui::list::virtual_list::ListState::viewport_height(&self) -> f32
+pub fn gui::list::virtual_list::ListState::wheels(&self) -> u64
+pub fn gui::list::virtual_list::ListState::wheels(&self) -> u64
+pub fn gui::list::virtual_list::ListState::wheels(&self) -> u64
 pub fn gui::list::virtual_list::ListState::window(&self) -> core::ops::range::Range<u64>
 pub fn gui::list::virtual_list::ListState::window(&self) -> core::ops::range::Range<u64>
 pub fn gui::list::virtual_list::ListState::window(&self) -> core::ops::range::Range<u64>
@@ -15513,6 +15686,8 @@ pub fn gui::scroll::ScrollHandle::eq(&self, &gui::scroll::ScrollHandle) -> bool
 pub fn gui::scroll::ScrollHandle::eq(&self, &gui::scroll::ScrollHandle) -> bool
 pub fn gui::scroll::ScrollHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scroll::ScrollHandle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::scroll::ScrollHandle::follow_end(&self, bool)
+pub fn gui::scroll::ScrollHandle::follow_end(&self, bool)
 pub fn gui::scroll::ScrollHandle::glide_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::glide_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::hash<__H: core::hash::Hasher>(&self, &mut __H)
@@ -18983,15 +19158,33 @@ pub gui::layout::lay::Entry::Slotted(gui::element::Element)
 pub gui::list::Anchor::key: core::option::Option<gui::element::ElementKey>
 pub gui::list::Anchor::offset: f32
 pub gui::list::Anchor::row: u64
+pub gui::list::Edge::Center
+pub gui::list::Edge::End
+pub gui::list::Edge::Start
+pub gui::list::Hold::UntilPlaced
+pub gui::list::Hold::WhileGrowing
 pub gui::list::ListLayout::extent: f64
 pub gui::list::ListLayout::rows: alloc::vec::Vec<gui::list::virtual_list::RowLayout>
 pub gui::list::ListLayout::top: f64
 pub gui::list::ListLayout::viewport: f32
 pub gui::list::ListLayout::wheeled: bool
 pub gui::list::ListLayout::width: f32
+pub gui::list::ListView::extent: f64
+pub gui::list::ListView::top: f64
+pub gui::list::ListView::viewport: f32
+pub gui::list::ListView::width: f32
 pub gui::list::RowLayout::height: f32
 pub gui::list::RowLayout::row: u64
 pub gui::list::RowLayout::top: f32
+pub gui::list::Stick::End
+pub gui::list::Stick::Free
+pub gui::list::Stick::Row
+pub gui::list::Stick::Row::edge: gui::list::Edge
+pub gui::list::Stick::Row::hold: gui::list::Hold
+pub gui::list::Stick::Row::key: core::option::Option<gui::element::ElementKey>
+pub gui::list::Stick::Row::margin: f32
+pub gui::list::Stick::Row::row: u64
+pub gui::list::Stick::Row::then_end: bool
 pub gui::list::Width::Auto
 pub gui::list::Width::Auto::max: f32
 pub gui::list::Width::Auto::min: f32
@@ -19005,15 +19198,33 @@ pub gui::list::columns::Width::Px(f32)
 pub gui::list::virtual_list::Anchor::key: core::option::Option<gui::element::ElementKey>
 pub gui::list::virtual_list::Anchor::offset: f32
 pub gui::list::virtual_list::Anchor::row: u64
+pub gui::list::virtual_list::Edge::Center
+pub gui::list::virtual_list::Edge::End
+pub gui::list::virtual_list::Edge::Start
+pub gui::list::virtual_list::Hold::UntilPlaced
+pub gui::list::virtual_list::Hold::WhileGrowing
 pub gui::list::virtual_list::ListLayout::extent: f64
 pub gui::list::virtual_list::ListLayout::rows: alloc::vec::Vec<gui::list::virtual_list::RowLayout>
 pub gui::list::virtual_list::ListLayout::top: f64
 pub gui::list::virtual_list::ListLayout::viewport: f32
 pub gui::list::virtual_list::ListLayout::wheeled: bool
 pub gui::list::virtual_list::ListLayout::width: f32
+pub gui::list::virtual_list::ListView::extent: f64
+pub gui::list::virtual_list::ListView::top: f64
+pub gui::list::virtual_list::ListView::viewport: f32
+pub gui::list::virtual_list::ListView::width: f32
 pub gui::list::virtual_list::RowLayout::height: f32
 pub gui::list::virtual_list::RowLayout::row: u64
 pub gui::list::virtual_list::RowLayout::top: f32
+pub gui::list::virtual_list::Stick::End
+pub gui::list::virtual_list::Stick::Free
+pub gui::list::virtual_list::Stick::Row
+pub gui::list::virtual_list::Stick::Row::edge: gui::list::Edge
+pub gui::list::virtual_list::Stick::Row::hold: gui::list::Hold
+pub gui::list::virtual_list::Stick::Row::key: core::option::Option<gui::element::ElementKey>
+pub gui::list::virtual_list::Stick::Row::margin: f32
+pub gui::list::virtual_list::Stick::Row::row: u64
+pub gui::list::virtual_list::Stick::Row::then_end: bool
 pub gui::motion::Animation::after_mount: bool
 pub gui::motion::Animation::delay: f32
 pub gui::motion::Animation::duration: f32
@@ -20588,6 +20799,9 @@ shape enum gui::layout::engine::typed::Align exhaustive
 shape enum gui::layout::engine::typed::Edge exhaustive
 shape enum gui::layout::engine::typed::Slot exhaustive
 shape enum gui::layout::lay::Entry exhaustive
+shape enum gui::list::Edge exhaustive
+shape enum gui::list::Hold exhaustive
+shape enum gui::list::Stick exhaustive
 shape enum gui::list::columns::Width exhaustive
 shape enum gui::motion::Easing exhaustive
 shape enum gui::motion::Extent exhaustive
@@ -20849,6 +21063,7 @@ shape struct gui::layout::engine::typed::SlotMut opaque private_fields
 shape struct gui::layout::engine::typed::Stack opaque private_fields
 shape struct gui::layout::lay::ShowSlots opaque private_fields
 shape struct gui::list::ListRow opaque private_fields
+shape struct gui::list::ListView non_exhaustive
 shape struct gui::list::columns::Columns opaque private_fields
 shape struct gui::list::extent_tree::ExtentTree opaque private_fields
 shape struct gui::list::view::Selection opaque private_fields
@@ -21335,6 +21550,14 @@ shape variant gui::layout::engine::typed::Slot::Overlay exhaustive tuple 0:publi
 shape variant gui::layout::engine::typed::Slot::Spacer exhaustive plain
 shape variant gui::layout::lay::Entry::Rows exhaustive tuple 0:public
 shape variant gui::layout::lay::Entry::Slotted exhaustive tuple 0:public
+shape variant gui::list::Edge::Center exhaustive plain
+shape variant gui::list::Edge::End exhaustive plain
+shape variant gui::list::Edge::Start exhaustive plain
+shape variant gui::list::Hold::UntilPlaced exhaustive plain
+shape variant gui::list::Hold::WhileGrowing exhaustive plain
+shape variant gui::list::Stick::End exhaustive plain
+shape variant gui::list::Stick::Free exhaustive plain
+shape variant gui::list::Stick::Row exhaustive struct row:public key:public edge:public margin:public hold:public then_end:public
 shape variant gui::list::columns::Width::Auto exhaustive struct min:public max:public
 shape variant gui::list::columns::Width::Fr exhaustive tuple 0:public
 shape variant gui::list::columns::Width::Px exhaustive tuple 0:public

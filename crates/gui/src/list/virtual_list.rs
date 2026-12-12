@@ -61,8 +61,12 @@ use crate::reactive::{Signal, detached};
 use crate::scroll::{EndHold, Fill, Move, OverOpening, PartAt, Reach, Room, ScrollHandle, ScrollLayout, ScrollOwner};
 use crate::style::{BackgroundImage, Calc, LinearGradient, Stop, StopColor};
 
+mod outputs;
 mod pins;
 mod windowed;
+
+pub use outputs::{Edge, Hold, ListView, Stick};
+use outputs::{EndSpace, Outputs};
 
 pub(crate) use windowed::Windowed;
 pub use windowed::{ListRow, ListRows, virtual_each, virtual_each_in};
@@ -318,6 +322,10 @@ impl Position {
 /// The rows a render built, taken into the list when that render is laid out.
 #[derive(Debug, PartialEq)]
 struct Plan {
+    /// A keyed hold resolved against this source, independently of the
+    /// first visible row (which may have a different key).
+    stick: Stick,
+    end_space: EndSpace,
     /// The rows the data holds.
     rows: u64,
     /// The anchor moved to its key's row, the data having moved under it;
@@ -562,14 +570,16 @@ struct State {
     scroll: ScrollHandle,
     /// Pixels built beyond the viewport, above and below; `None`: one viewport.
     prefetch: Option<f32>,
-    /// Keep the end in view as rows are added.
+    outputs: Outputs,
+    /// The active policy. Follow permission survives a reader's release.
+    stick: Stick,
     follow: bool,
     /// The view is at the end (where a following list stays).
     pinned: bool,
     /// An end command remains active through the frame that reaches it.
     to_end: EndJump,
-    /// Room below the last row, in pixels.
-    end_space: f32,
+    /// Placement support, or explicit room supplied by a legacy owner.
+    end_space: EndSpace,
     /// As tall as its rows, up to this many pixels; `None`: sized by its parent.
     fit: Option<f32>,
     /// Its height when sized by its rows, as last laid out; `None` before.
@@ -677,6 +687,17 @@ fn spliced_row(row: u64, at: u64, removed: u64, inserted: u64) -> Option<u64> {
     }
 }
 
+/// Keep identity at the same position first (also deterministic for
+/// duplicates). Large edits have explicit splice and reorder maps.
+fn locate(row: u64, wanted: ElementKey, len: u64, key: &dyn Fn(u64) -> ElementKey) -> Option<u64> {
+    if row < len && key(row) == wanted {
+        return Some(row);
+    }
+    let from = row.saturating_sub(KEY_SEARCH);
+    let to = row.saturating_add(KEY_SEARCH).min(len);
+    (from..to).find(|&r| key(r) == wanted)
+}
+
 /// The rows built, and those pinned, were found by position and no longer
 /// are (a splice, a reorder): the window is decided anew and a plan with
 /// pinned boxes is discarded. Focus is where `focus`, found before and
@@ -782,6 +803,8 @@ impl crate::engine::Parts for State {
             top,
             scroll,
             prefetch,
+            outputs,
+            stick,
             follow,
             pinned,
             to_end,
@@ -834,6 +857,8 @@ impl crate::engine::Parts for State {
             top,
             scroll,
             prefetch,
+            outputs,
+            stick,
             follow,
             pinned,
             to_end,
@@ -890,6 +915,8 @@ impl crate::engine::ForkClone for State {
             top,
             scroll,
             prefetch,
+            outputs,
+            stick,
             follow,
             pinned,
             to_end,
@@ -935,6 +962,8 @@ impl crate::engine::ForkClone for State {
             top: *top,
             scroll: *scroll,
             prefetch: *prefetch,
+            outputs: *outputs,
+            stick: *stick,
             follow: *follow,
             pinned: *pinned,
             to_end: *to_end,
@@ -1179,6 +1208,7 @@ impl fmt::Debug for Noted {
 /// Where a reorder puts the anchor and the focused row, worked out before
 /// the write that applies it ([`ListState::follow_reorder`]).
 struct Follow {
+    stick: Stick,
     anchor: Anchor,
     opening_row: Option<u64>,
     focus_row: FocusNow,
@@ -1186,6 +1216,7 @@ struct Follow {
 
 impl Follow {
     fn apply(self, s: &mut State) {
+        s.stick = self.stick;
         *s.position.anchor_mut() = self.anchor;
         s.alignment = s
             .alignment
@@ -1219,6 +1250,7 @@ enum Read {
 /// refused, the change standing.
 #[derive(PartialEq)]
 struct Seen {
+    stick: Stick,
     position: Position,
     opening_row: Option<u64>,
     requests: u64,
@@ -1242,6 +1274,7 @@ struct ReadSet {
 impl Seen {
     fn of(s: &State) -> Self {
         Self {
+            stick: s.stick,
             position: s.position,
             opening_row: s.alignment.map(|a| a.row),
             requests: s.requests,
@@ -1285,13 +1318,48 @@ fn viewport_height(s: &State) -> f32 {
 
 /// The rows' extent and the end space, in units.
 fn total(s: &State, ext: &ExtentTree) -> u64 {
-    ext.extent().saturating_add(u64::from(units(s.end_space)))
+    ext.extent().saturating_add(u64::from(units(s.end_space.height())))
+}
+
+/// Jumps choose a new place. Releasing a hold instead keeps the room
+/// supporting the existing presented anchor.
+fn replace_stick(s: &mut State, stick: Stick) {
+    s.stick = stick;
+    s.end_space = s.end_space.without_hold();
+}
+
+/// Resolve the placement against measured data before selecting a new
+/// window. A free reader may consume the previous hold by moving up, or
+/// by letting incoming content fill it. The old room bounds that movement.
+fn resolve_space(s: &mut State) -> bool {
+    let previous = s.end_space;
+    let vp = viewport_height(s);
+    let next = match s.stick {
+        Stick::Row {
+            row, hold, then_end, ..
+        } => {
+            let Some(room) = s.stick.space(&s.extents, vp) else {
+                return false;
+            };
+            if room == EndSpace::Natural && hold == Hold::WhileGrowing && then_end && s.extents.is_measured(row) {
+                s.stick = Stick::End;
+            }
+            room
+        }
+        Stick::Free if matches!(previous, EndSpace::Held(_)) && !s.extents.is_empty() => {
+            let top = top_units_at(s, &s.extents, s.position.anchor());
+            EndSpace::at(top, u64::from(units(vp)), s.extents.extent())
+        }
+        _ => previous.without_hold(),
+    };
+    s.end_space = next;
+    previous.height() != next.height()
 }
 
 /// Whether the view is to show the end, wherever the rows' measured
 /// heights put it.
 fn wants_end(s: &State) -> bool {
-    (s.follow && s.pinned) || s.to_end.active()
+    s.stick == Stick::End || s.to_end.active()
 }
 
 /// Release the placed offset and the prepared rows. The measured room
@@ -1315,6 +1383,9 @@ fn absorb(s: &mut State, added: f32) {
         return;
     }
     let at_end = wants_end(s);
+    if matches!(s.stick, Stick::Row { .. }) {
+        s.stick = Stick::Free;
+    }
     if !at_end && let Position::Asked(r) = &mut s.position {
         match &mut r.bottom {
             Some(b) => *b += added,
@@ -1334,6 +1405,7 @@ fn absorb(s: &mut State, added: f32) {
     let up = crate::convert::f64_to_u64(signed_units(f64::from(-added)));
     let (row, into) = s.extents.row_at(room.saturating_sub(up));
     s.pinned = false;
+    s.stick = Stick::Free;
     s.to_end = EndJump::Idle;
     *s.position.anchor_mut() = Anchor {
         row,
@@ -1344,6 +1416,10 @@ fn absorb(s: &mut State, added: f32) {
 
 /// The viewport's top in units with the anchor at `a`, within the extent.
 fn top_units_at(s: &State, ext: &ExtentTree, a: Anchor) -> u64 {
+    top_for(s, ext, a, s.stick)
+}
+
+fn top_for(s: &State, ext: &ExtentTree, a: Anchor, stick: Stick) -> u64 {
     let len = ext.len();
     if len == 0 {
         return 0;
@@ -1352,6 +1428,9 @@ fn top_units_at(s: &State, ext: &ExtentTree, a: Anchor) -> u64 {
     let room = total(s, ext).saturating_sub(vp);
     if wants_end(s) {
         return room;
+    }
+    if let Some(target) = stick.target(ext, vp) {
+        return target;
     }
     let row = a.row.min(len.saturating_sub(1));
     let base = crate::convert::u64_to_f64(ext.offset_of(row));
@@ -1378,7 +1457,7 @@ fn request_offset(request: Option<Request>, ext: &ExtentTree, a: Anchor, row: u6
 /// The window over heights `ext`, the anchor at `anchor`, the compositor
 /// able to scroll `reach` pixels before the next commit shows
 /// ([`ListState::compute`]).
-fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window {
+fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: Stick) -> Window {
     let len = ext.len();
     if len == 0 {
         return Window::default();
@@ -1386,7 +1465,7 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     let vp_px = viewport_height(s);
     let vp = u64::from(units(vp_px));
     let rows_end = ext.extent();
-    let top = top_units_at(s, ext, anchor);
+    let top = top_for(s, ext, anchor, stick);
     let over = u64::from(units(s.prefetch.unwrap_or(vp_px)));
     if let Some((mut window, _)) = s.alignment.and_then(|a| a.extension)
         && window.last <= len
@@ -1614,6 +1693,7 @@ type Thumb = (f32, f32);
 /// What a layout settled once its rows were measured
 /// ([`ListState::laid_out`]): read in one step, applied outside it.
 struct Settled {
+    space_changed: bool,
     /// The thumb's signal and where it goes.
     thumb: Option<(Signal<Option<Thumb>>, Option<Thumb>)>,
     /// A list sized by its rows: its height's signal and that height.
@@ -1687,10 +1767,12 @@ impl ListState {
             top: 0.0,
             scroll,
             prefetch: None,
+            outputs: Outputs::new(),
+            stick: Stick::Free,
             follow: false,
             pinned: false,
             to_end: EndJump::Idle,
-            end_space: 0.0,
+            end_space: EndSpace::Natural,
             fit: None,
             height: detached(|| Signal::labeled("virtual list height", None)),
             initial_fit: 0.0,
@@ -1726,10 +1808,10 @@ impl ListState {
     /// when teardown can wake the readers of the list.
     pub fn dispose(self) {
         // At thread teardown the list slab may already be gone.
-        let Ok(Some((version, thumb, thumb_shown, height, no_scrollbar))) = LISTS.try_with(|lists| {
+        let Ok(Some((version, thumb, thumb_shown, height, no_scrollbar, outputs))) = LISTS.try_with(|lists| {
             lists.with(|lists| {
                 lists.read(self.0, |s| {
-                    (s.version, s.thumb, s.thumb_shown, s.height, s.no_scrollbar)
+                    (s.version, s.thumb, s.thumb_shown, s.height, s.no_scrollbar, s.outputs)
                 })
             })
         }) else {
@@ -1750,6 +1832,7 @@ impl ListState {
                     thumb_shown.with(|_| ());
                     height.with(|_| ());
                     no_scrollbar.with(|_| ());
+                    outputs.wake();
                 });
             });
             if let Err(failure) = wake {
@@ -1765,6 +1848,7 @@ impl ListState {
             s.thumb_shown.dispose_quietly();
             s.height.dispose_quietly();
             s.no_scrollbar.dispose_quietly();
+            s.outputs.dispose();
             s.active_from.dispose_quietly();
             s.scroll.dispose();
         });
@@ -2253,6 +2337,42 @@ impl ListState {
         }
     }
 
+    /// Replace the current scroll command. A row may be requested in the
+    /// same turn that adds it to the data. Its key is checked by the source.
+    pub fn set_stick(&self, stick: Stick) {
+        if matches!(stick, Stick::Row { margin, .. } if !margin.is_finite()) {
+            crate::field::fault("nonfinite-list-margin", "ListState::set_stick", "scroll");
+            return;
+        }
+        if self
+            .poke(|s| {
+                end_alignment(s);
+                s.to_end = EndJump::Idle;
+                s.stick = stick;
+                match stick {
+                    Stick::Free => s.follow = false,
+                    Stick::End => {
+                        s.follow = true;
+                        s.end_space = s.end_space.without_hold();
+                    }
+                    Stick::Row { hold, then_end, .. } => {
+                        if hold == Hold::WhileGrowing {
+                            s.follow = then_end;
+                        }
+                        s.end_space = stick.space(&s.extents, viewport_height(s)).unwrap_or_default();
+                    }
+                }
+                ask(s, None, false);
+                if let Stick::Row { row, key, .. } = stick {
+                    *s.position.anchor_mut() = Anchor { row, key, offset: 0.0 };
+                }
+            })
+            .is_some()
+        {
+            self.moved(Move::Jump);
+        }
+    }
+
     /// Keep the last row in view as rows are added while the view is at the end.
     pub fn follow_tail(&self, follow: bool) {
         let changed = self.write(|s| {
@@ -2260,7 +2380,10 @@ impl ListState {
                 return None;
             }
             if follow {
+                replace_stick(s, Stick::End);
                 s.pinned = true;
+            } else if s.stick == Stick::End {
+                s.stick = Stick::Free;
             }
             Some((s.scroll, s.to_end))
         });
@@ -2296,7 +2419,15 @@ impl ListState {
     /// scroll up to the top); 0 by default.
     pub fn set_end_space(&self, px: f32) {
         let px = px.max(0.0);
-        if self.write(|s| std::mem::replace(&mut s.end_space, px) != px) == Some(true) {
+        if self.write(|s| {
+            let space = if px > 0.0 {
+                EndSpace::Manual(px)
+            } else {
+                EndSpace::Natural
+            };
+            std::mem::replace(&mut s.end_space, space) != space
+        }) == Some(true)
+        {
             self.moved(Move::Rebase);
         }
     }
@@ -2304,7 +2435,7 @@ impl ListState {
     /// The room below the last row, in pixels.
     #[must_use]
     pub fn end_space(&self) -> f32 {
-        self.read(|s| s.end_space).unwrap_or(0.0)
+        self.read(|s| s.end_space.height()).unwrap_or(0.0)
     }
 
     /// Size the list by its rows (measured, the rows not built estimated),
@@ -2364,12 +2495,6 @@ impl ListState {
     /// again.
     pub fn keep_around_focus(&self, rows: u64) {
         self.write(|s| s.pins.set_around(rows));
-    }
-
-    /// The row holding focus, as last laid out.
-    #[must_use]
-    pub fn focused_row(&self) -> Option<u64> {
-        self.read(|s| s.pins.focus_row()).flatten().map(|(row, _)| row)
     }
 
     /// The rows built outside the window, kept for focus, the active row
@@ -2457,14 +2582,7 @@ impl ListState {
         source: &dyn ListRows,
         key: &dyn Fn(u64) -> ElementKey,
     ) -> (Option<KeyedRow>, Vec<KeyedRow>, Signalled) {
-        let focus = focus.and_then(|(row, k)| {
-            if row < rows && key(row) == k {
-                return Some((row, k));
-            }
-            let from = row.saturating_sub(KEY_SEARCH);
-            let to = row.saturating_add(KEY_SEARCH).min(rows);
-            (from..to).find(|&r| key(r) == k).map(|r| (r, k))
-        });
+        let focus = focus.and_then(|(row, k)| locate(row, k, rows, key).map(|r| (r, k)));
         let Some((active, from_signal)) = self.active_read() else {
             return (None, Vec::new(), Signalled::default());
         };
@@ -2532,6 +2650,7 @@ impl ListState {
             } else {
                 Window::default()
             };
+            replace_stick(s, Stick::Free);
             s.pinned = false;
             s.to_end = EndJump::Idle;
             *s.position.anchor_mut() = Anchor {
@@ -2591,6 +2710,7 @@ impl ListState {
     fn jump_to(&self, anchor: Anchor, above: Option<f32>) {
         self.write(|s| {
             end_alignment(s);
+            replace_stick(s, Stick::Free);
             s.pinned = false;
             s.to_end = EndJump::Idle;
             ask(s, above, false);
@@ -2633,6 +2753,7 @@ impl ListState {
         self.write(|s| {
             end_alignment(s);
             ask(s, None, false);
+            replace_stick(s, if s.follow { Stick::End } else { Stick::Free });
             s.pinned = true;
             s.to_end = EndJump::Pending;
         });
@@ -2642,6 +2763,14 @@ impl ListState {
     /// Scroll so a `fraction` of the whole extent lies above the viewport.
     pub fn scroll_to_fraction(&self, fraction: f64) {
         self.write(|s| {
+            replace_stick(
+                s,
+                if fraction >= 1.0 && s.follow {
+                    Stick::End
+                } else {
+                    Stick::Free
+                },
+            );
             let vp = u64::from(units(viewport_height(s)));
             let room = total(s, &s.extents).saturating_sub(vp);
             let top = crate::convert::f64_to_u64(fraction.clamp(0.0, 1.0) * crate::convert::u64_to_f64(room));
@@ -2688,6 +2817,7 @@ impl ListState {
                 }
             });
             s.extents.splice(at, removed, inserted);
+            s.stick = s.stick.map(|row| spliced_row(row, at, removed, inserted));
             s.alignment = s
                 .alignment
                 .and_then(|a| spliced_row(a.row, at, removed, inserted).map(|row| Alignment { row, ..a }));
@@ -2779,6 +2909,7 @@ impl ListState {
         let focus_row = focus.map(|r| to(r).filter(|&r| r < rows));
         let opening_row = read.seen.opening_row.and_then(|r| to(r).filter(|&r| r < rows));
         Follow {
+            stick: read.seen.stick.map(|r| to(r).filter(|&r| r < rows)),
             anchor,
             opening_row,
             focus_row,
@@ -2876,7 +3007,7 @@ impl ListState {
     /// margin; this one is sized by the scroll's speed and the UI's latency.
     fn compute(&self) -> Window {
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        self.read(|s| compute_at(s, &s.extents, s.position.anchor(), reach))
+        self.read(|s| compute_at(s, &s.extents, s.position.anchor(), reach, s.stick))
             .unwrap_or_default()
     }
 
@@ -2901,7 +3032,7 @@ impl ListState {
                     && cached.plans == s.plans
                     && cached.version == s.version.get_untracked()
                     && cached.no_scrollbar == s.no_scrollbar.get_untracked())
-                .then(|| (s.hook.clone().zip(cached.owner_layout.clone()), s.follow && s.pinned))
+                .then(|| (s.hook.clone().zip(cached.owner_layout.clone()), s.stick == Stick::End))
             })
             .flatten()
         {
@@ -3020,19 +3151,31 @@ impl ListState {
         // One step for what the layout settles: run every layout pass of
         // every list, it reads the state once.
         let Some(settled) = self.write(|s| {
+            let space_changed = resolve_space(s);
             let at_end = l.max.1 - l.offset.1 <= 0.5 && w.last >= s.extents.len();
+            // Manual space is part of the scrollable end. A positive
+            // anchor hold is only a temporary limit on the reader's range.
+            if at_end
+                && s.follow
+                && s.stick == Stick::Free
+                && !space_changed
+                && !matches!(s.end_space, EndSpace::Held(room) if room > 0)
+            {
+                s.stick = Stick::End;
+            }
             let wants_end = wants_end(s);
             s.to_end = match (s.to_end.active(), at_end) {
                 (true, true) => EndJump::Reached(crate::reactive::frame_number()),
                 (true, false) => EndJump::Pending,
                 (false, _) => EndJump::Idle,
             };
-            let hold_end = match (at_end, s.follow, s.to_end) {
+            let hold_end = match (at_end, s.stick == Stick::End, s.to_end) {
                 (true, true, _) => Some(EndHold::Persistent),
                 (true, false, EndJump::Reached(frame)) => Some(EndHold::ThroughFrame(frame)),
                 _ => None,
             };
             let settled = Settled {
+                space_changed,
                 thumb: (!s.no_scrollbar.get_untracked()).then(|| (s.thumb, thumb_geometry(s, l.offset.1, height))),
                 fit: s.fit.map(|max| {
                     let rows = crate::convert::f64_to_f32(pixels(total(s, &s.extents))).min(max);
@@ -3044,7 +3187,7 @@ impl ListState {
                 next: Window::default(),
             };
             s.pinned = at_end;
-            let mut next = compute_at(s, &s.extents, s.position.anchor(), reach);
+            let mut next = compute_at(s, &s.extents, s.position.anchor(), reach, s.stick);
             if let Some(coords) = &s.coordinates {
                 next.top = coords.pivot.at(&s.extents, next.first);
             }
@@ -3079,7 +3222,7 @@ impl ListState {
                     && !fits_list_band(next, &s.extents)
                     && next.top != rebased_top(&s.extents, next.first)
             }) == Some(true);
-            if rewindow || needs_origin {
+            if rewindow || needs_origin || settled.space_changed {
                 self.bump();
                 return true;
             }
@@ -3101,68 +3244,91 @@ impl ListState {
         }
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_hook");
-        let owner = self
-            .write(|s| {
-                s.window = next;
-                let visible_top = l.offset.1 + l.padding.top;
-                let applied = (s.requests == revision)
-                    .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
-                    .flatten();
-                if let Some(anchor) = applied {
-                    s.position = Position::Held(anchor);
-                }
-                let owner = s.hook.clone().map(|f| {
-                    let top =
-                        pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1) - f64::from(list_pixels(w.top));
-                    let laid_out = l
-                        .children
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(j, child)| {
-                            let (row, _) = row_of_child(w.first, &s.built, j)?;
-                            let row_top = if rows.contains(&j) {
-                                child.bounds.y - y
-                            } else {
-                                crate::convert::f64_to_f32(pixels(s.extents.offset_of(row)) - top)
-                            };
-                            Some(RowLayout {
-                                row,
-                                top: row_top,
-                                height: child.bounds.height,
-                            })
-                        })
-                        .collect();
-                    (
-                        f,
-                        Rc::new(ListLayout {
-                            width,
-                            viewport: height,
-                            top,
-                            extent: pixels(s.extents.extent()),
-                            rows: laid_out,
-                            wheeled: false,
-                        }),
-                    )
+        let Some((owner, outputs, view, laid_out, stick, focus)) = self.write(|s| {
+            s.window = next;
+            let visible_top = l.offset.1 + l.padding.top;
+            let applied = (s.requests == revision)
+                .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
+                .flatten();
+            if let Some(anchor) = applied {
+                s.position = Position::Held(anchor);
+            }
+            if let Stick::Row {
+                row,
+                hold: Hold::UntilPlaced,
+                ..
+            } = s.stick
+                && applied.is_some()
+                && s.extents.is_measured(row)
+            {
+                s.stick = Stick::Free;
+            }
+            let top = pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1) - f64::from(list_pixels(w.top));
+            let view = ListView {
+                width,
+                viewport: height,
+                top,
+                extent: pixels(s.extents.extent()),
+            };
+            let laid_out: Rc<[RowLayout]> = l
+                .children
+                .iter()
+                .enumerate()
+                .filter_map(|(j, child)| {
+                    let (row, _) = row_of_child(w.first, &s.built, j)?;
+                    let row_top = if rows.contains(&j) {
+                        child.bounds.y - visible_top
+                    } else {
+                        crate::convert::f64_to_f32(pixels(s.extents.offset_of(row)) - top)
+                    };
+                    Some(RowLayout {
+                        row,
+                        top: row_top,
+                        height: child.bounds.height,
+                    })
+                })
+                .collect();
+            let owner = s.hook.clone().map(|f| {
+                (
+                    f,
+                    Rc::new(ListLayout {
+                        width,
+                        viewport: height,
+                        top,
+                        extent: view.extent,
+                        rows: laid_out.to_vec(),
+                        wheeled: false,
+                    }),
+                )
+            });
+            if !thumb_moved
+                && !fitted
+                && !refocused
+                && s.to_end == EndJump::Idle
+                && applied.is_some()
+                && let Some(stamp) = stamp
+            {
+                s.settled_layout = Some(SettledLayout {
+                    stamp,
+                    version: s.version.get_untracked(),
+                    plans: s.plans,
+                    no_scrollbar: s.no_scrollbar.get_untracked(),
+                    owner_layout: owner.as_ref().map(|(_, layout)| Rc::clone(layout)),
                 });
-                if !thumb_moved
-                    && !fitted
-                    && !refocused
-                    && s.to_end == EndJump::Idle
-                    && applied.is_some()
-                    && let Some(stamp) = stamp
-                {
-                    s.settled_layout = Some(SettledLayout {
-                        stamp,
-                        version: s.version.get_untracked(),
-                        plans: s.plans,
-                        no_scrollbar: s.no_scrollbar.get_untracked(),
-                        owner_layout: owner.as_ref().map(|(_, layout)| Rc::clone(layout)),
-                    });
-                }
-                owner
-            })
-            .flatten();
-        let owner = call_layout_owner(owner, scroll);
+            }
+            (
+                owner,
+                s.outputs,
+                view,
+                laid_out,
+                s.stick,
+                s.pins.focus_row().map(|(row, _)| row),
+            )
+        }) else {
+            return false;
+        };
+        outputs.publish(view, laid_out, stick, scroll.wheels(), focus);
+        let owner = self.is_alive() && call_layout_owner(owner, scroll);
         thumb_moved | fitted | owner | refocused
     }
 
@@ -3215,12 +3381,8 @@ impl ListState {
     fn followed(&self, len: u64, key: &dyn Fn(u64) -> ElementKey) -> Option<Anchor> {
         let a = self.read(|s| s.position.anchor())?;
         let k = a.key?;
-        if a.row < len && key(a.row) == k {
-            return None;
-        }
-        let from = a.row.saturating_sub(KEY_SEARCH);
-        let to = a.row.saturating_add(KEY_SEARCH).min(len);
-        (from..to).find(|&r| key(r) == k).map(|row| Anchor { row, ..a })
+        let row = locate(a.row, k, len, key)?;
+        (row != a.row).then_some(Anchor { row, ..a })
     }
 
     /// Match the heights to `rows` rows: rows added or removed at the end.
@@ -3243,8 +3405,13 @@ impl ListState {
     fn plan(&self, source: &dyn ListRows, key: &dyn Fn(u64) -> ElementKey) -> Plan {
         let rows = source.row_count();
         let followed = self.followed(rows, key);
+        let policy = self.peek(|s| s.stick).unwrap_or_default();
+        let stick = match policy {
+            Stick::Row { key: Some(k), .. } => policy.map(|row| locate(row, k, rows, key)),
+            _ => policy.map(|row| (row < rows).then_some(row)),
+        };
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        let (mut window, total, focus_row, rev, shape, ext, coordinates, anchor) = self
+        let (mut window, total, focus_row, rev, shape, ext, coordinates, anchor, end_space) = self
             .read(|s| {
                 // The heights as the data has them: rows added or removed at the end.
                 let resized = (s.extents.len() != rows).then(|| {
@@ -3253,16 +3420,18 @@ impl ListState {
                     ext
                 });
                 let ext = resized.as_ref().unwrap_or(&s.extents);
-                let window = compute_at(s, ext, followed.unwrap_or(s.position.anchor()), reach);
+                let window = compute_at(s, ext, followed.unwrap_or(s.position.anchor()), reach, stick);
+                let end_space = stick.space(ext, viewport_height(s)).unwrap_or(s.end_space);
                 (
                     window,
-                    total(s, ext),
+                    ext.extent().saturating_add(u64::from(units(end_space.height()))),
                     s.pins.focus_row(),
                     s.requests,
                     s.shape,
                     Some(ext.clone()),
                     s.coordinates.clone(),
                     followed.unwrap_or(s.position.anchor()),
+                    end_space,
                 )
             })
             .unwrap_or_default();
@@ -3279,6 +3448,8 @@ impl ListState {
             .map_or(0, |ext| total.saturating_sub(ext.offset_of(window.last)));
         let head = ext.as_ref().map_or(0, |ext| ext.offset_of(window.first));
         Plan {
+            stick,
+            end_space,
             rows,
             followed,
             window,
@@ -3324,6 +3495,11 @@ impl ListState {
         }
         let kind = self.poke(|s| {
             s.taken = Some(number);
+            // A wheel may have released the policy since the source ran.
+            if matches!(s.stick, Stick::Row { .. }) {
+                s.stick = p.stick;
+                s.end_space = p.end_space;
+            }
             if let Some(a) = p.followed {
                 *s.position.anchor_mut() = a;
                 ask(s, None, false);
@@ -3336,7 +3512,11 @@ impl ListState {
             });
             Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read.clone());
             s.pins.adopt_focus_row(p.focus);
-            p.rebased || p.followed.is_some() || s.position.request().is_some() || wants_end(s)
+            p.rebased
+                || p.followed.is_some()
+                || s.position.request().is_some()
+                || s.to_end.active()
+                || s.stick != Stick::Free
         })?;
         if kind {
             // Scroll requests already in the old coordinate band were
@@ -3355,6 +3535,9 @@ impl ListState {
         let Some((shown, out, released_rows)) = self.write(|s| {
             // A wheel against an edge takes over even if it added no pixels.
             let released_rows = end_alignment(s);
+            if matches!(s.stick, Stick::Row { .. }) {
+                s.stick = Stick::Free;
+            }
             s.hide_at = deadline;
             (s.thumb_shown, std::mem::replace(&mut s.hiding, true), released_rows)
         }) else {
@@ -3584,7 +3767,7 @@ impl ScrollOwner for ListState {
                     above: above + f64::from(part.in_row),
                     below: below + f64::from(part.row_height) - f64::from(part.in_row)
                         + if down == Reach::End {
-                            f64::from(s.end_space)
+                            f64::from(s.end_space.height())
                         } else {
                             0.0
                         },

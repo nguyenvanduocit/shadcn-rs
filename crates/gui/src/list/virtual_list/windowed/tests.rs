@@ -23,6 +23,8 @@ use crate::window::Input;
 
 const MILLIONS: u64 = 10_000_000;
 
+mod list_outputs;
+
 /// These fixtures key rows by data index. Compare their modeled heights and
 /// frame boxes against the viewport's content edge and logical scroll offset.
 fn frame_anchor(scene: &Scenario, count: u64, height: impl Fn(u64) -> f32) -> Anchor {

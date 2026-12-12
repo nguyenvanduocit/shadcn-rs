@@ -49,7 +49,7 @@ fn reader_keeps_position_while_reply_grows_then_returns_to_tail() -> Result<(), 
     let y = |s: &Scenario, text: &str| {
         s.last().walk().find_map(|node| match &node.content {
             gui::layout::Content::Text { content, .. } if content.as_ref() == text => {
-                Some(node.bounds(gui::inspect::OUTSIDE).y)
+                Some(gui::testing::window_bounds(s.last(), node).y)
             }
             _ => None,
         })

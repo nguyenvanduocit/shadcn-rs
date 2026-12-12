@@ -127,7 +127,7 @@ impl ListState {
     /// for the layout hook.
     fn slots(self, rows: &dyn ListRows, key: &dyn Fn(u64) -> ElementKey) -> Vec<Slot> {
         // Its owner ended: it holds no rows.
-        let Some((version, end_space)) = self.peek(|s| (s.version, s.end_space)) else {
+        let Some(version) = self.peek(|s| s.version) else {
             return Vec::new();
         };
         let at = version.with(|v| *v);
@@ -146,6 +146,7 @@ impl ListState {
             pinned: false,
         }));
         out.extend(after.iter().map(pin));
+        let end_space = plan.end_space.height();
         if w.last >= plan.rows && end_space > 0.0 {
             out.push(Slot::End {
                 height: end_space.to_bits(),

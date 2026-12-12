@@ -67,7 +67,7 @@ Rules for publishing and reacting:
 - The runtime flushes effects at the write, so an effect runs inside the hook step and under the gate. If it writes
   anything, the step returns `true` and the frame lays out again under `LAYOUT_PASSES`. Feedback therefore shows in
   the same frame, as it does today.
-- A loop that reaches the pass cap is reported with the site of the effect.
+- A loop that reaches the pass cap reports the sites of the effects that wrote during the cycle.
 
 `ListState::on_layout` and `ScrollHandle::on_layout` are deleted. `ScrollHandle::layout()`, which is already tracked,
 is the only way to read a scroller's geometry. The one-shot `component::after_layout(f)` remains as the escape hatch.
@@ -84,15 +84,22 @@ enum Stick {
 
 The list resolves `Stick` in its own step, on passes where its geometry or its `Stick` changed. That step does four
 things:
-1. It computes the end space, `max(0, target + viewport - extent)`.
+1. It holds the room required by the placement, `target + viewport - extent`, while that difference is nonnegative.
+   Zero is an exact fit. A negative difference means the content has outgrown the room.
 2. It computes the anchor.
 3. It releases `UntilPlaced` once the row is measured and shown where it was asked.
 4. It turns `WhileGrowing` into `End` when `then_end` is set and the row outgrows the room below it.
 
 Transitions:
-- A wheel, drag or keyboard scroll by the reader sets `Free`.
-- Reaching the end while following is on sets `End` again.
-- A programmatic command replaces the current `Stick`.
+- A wheel, drag or keyboard scroll by the reader releases the current hold to `Free`. The presented
+  anchor keeps the room needed to support it. Moving up or adding data consumes that room.
+- Returning to the end while following is enabled sets `End` again. During migration, explicit
+  `set_end_space` padding counts toward this end. Temporary room supporting an anchor does not.
+- A programmatic one-shot replaces the current placement and preserves permission to follow.
+  This applies equally to jumps, centred requests and `Row { hold: UntilPlaced, .. }`. Reaching the
+  end after a one-shot therefore resumes a previously enabled follow.
+- A standing policy sets the permission. `End` enables it, `WhileGrowing` uses `then_end`, and
+  `set_stick(Free)` or `follow_tail(false)` disables it.
 
 `ScrollHandle::follow_end(bool)` gives the same release and re-arm rules to scrollers that are not virtual lists.
 

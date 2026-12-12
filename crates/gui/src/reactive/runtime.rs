@@ -535,6 +535,8 @@ pub(crate) struct Runtime {
     pub(crate) phase: Phase,
     pub(crate) settles: bool,
     pub(crate) late: Vec<LateWrite>,
+    /// The enclosing frame collects writers across its layout passes.
+    feedback: Option<LayoutWriters>,
     /// While a cold frame runs: its undo log ([`ColdLog`]).
     #[cfg(debug_assertions)]
     cold: Option<Box<ColdLog>>,
@@ -2195,7 +2197,19 @@ impl Runtime {
     /// Signal `i` was written (ADR-0051 §3.2): counted for the frame, and
     /// the cause its readers are marked with: the write's own, or what the
     /// code that wrote it runs for, when that is caused.
-    fn wrote_cause(&self, i: usize, wakes: bool) -> crate::profile::Cause {
+    fn wrote_cause(&mut self, i: usize, wakes: bool) -> crate::profile::Cause {
+        if self.feedback.is_some()
+            && self.flushing
+            && let Some(site) = self
+                .active_owner
+                .and_then(|id| self.live(id))
+                .filter(|owner| owner.kind == Kind::Effect)
+                .map(|owner| owner.created_at)
+            && let Some(writers) = &mut self.feedback
+            && writers.last() != Some(&site)
+        {
+            writers.push(site);
+        }
         let own = self.node(i).map_or(crate::profile::Cause::UNKNOWN, |n| n.cause);
         crate::profile::wire::wrote(own, wakes)
     }
@@ -3147,6 +3161,28 @@ fn refresh_once(i: usize, flags: u8) {
     } else if flags == flag::NONE {
         // First read: compute without comparing.
         update_computed(i);
+    }
+}
+
+type LayoutWriters = smallvec::SmallVec<[&'static Location<'static>; 4]>;
+
+/// Observe only the synchronous flush. Restore an outer frame's
+/// observation on re-entry or unwind.
+pub(crate) struct LayoutFeedback(Option<LayoutWriters>);
+
+impl LayoutFeedback {
+    pub(crate) fn begin() -> Self {
+        Self(with(|rt| rt.feedback.replace(LayoutWriters::new())))
+    }
+
+    pub(crate) fn finish(self) -> LayoutWriters {
+        with(|rt| rt.feedback.take().unwrap_or_default())
+    }
+}
+
+impl Drop for LayoutFeedback {
+    fn drop(&mut self) {
+        try_with(|rt| rt.feedback = self.0.take());
     }
 }
 

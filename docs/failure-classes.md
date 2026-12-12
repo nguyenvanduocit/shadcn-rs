@@ -302,3 +302,10 @@ Each class names the question to ask and where it bit us.
     Give two axes equal travel and different input permissions. Exercise a wheel on each axis, a diagonal
     wheel and a programmatic jump. In issue 148 a vertical ScrollArea exposed 300 px of horizontal travel
     for a wide label. Its hidden axis accepted a 120 px sideways wheel because routing checked the range.
+57. **A skip certified by inputs the engine cannot observe.** Can a callback read a captured cell, an
+    untracked value or another object's state outside the inputs a cache compares? If so, the engine
+    cannot safely skip it. Publish observable values on change and let readers track their own inputs.
+    *STEADY-LIST-HOOK r1 saw a captured cell change under identical geometry and certified a stale anchor
+    before reconciliation. LIST-OUTPUTS exercises the missed metadata edit in
+    `class9_57_metadata_changes_without_geometry` and unnecessary wakeups in
+    `class11_13_57_referee_rejects_forced_publication_and_missed_wheel`.*

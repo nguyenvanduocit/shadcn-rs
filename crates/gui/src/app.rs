@@ -103,6 +103,11 @@ impl Drop for Routing<'_> {
 
 /// Turns a component into frames and routes input back into it.
 pub struct Pipeline {
+    /// Tests of state outside the layout diff can inspect the actual rebuild.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) cold_referee: Option<fn(&Frame, &Frame)>,
+    #[cfg(test)]
+    feedback_faults: Vec<&'static std::panic::Location<'static>>,
     /// Its window's close as it ends (`Closing`): first, so before the
     /// rest of it drops.
     _closing: crate::engine::Ends<Closing>,
@@ -304,6 +309,10 @@ impl Pipeline {
             None => Root::of_pipeline(|| Element::Empty),
         };
         Self {
+            #[cfg(test)]
+            feedback_faults: Vec::new(),
+            #[cfg(all(test, debug_assertions))]
+            cold_referee: None,
             _closing: crate::engine::Ends::new(Closing {
                 window: Rc::clone(&focus),
                 root: Box::new(root.closer()),
@@ -1098,10 +1107,12 @@ impl Pipeline {
         let mut timings = Timings::default();
         #[cfg(test)]
         {
+            self.feedback_faults.clear();
             self.tree.over_alignment_rebuilds = 0;
             self.tree.over_alignment_round_fault = None;
         }
         let mut again = self.pass_aligned(&mut timings, 0);
+        let mut writers = smallvec::SmallVec::<[_; 4]>::new();
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
@@ -1128,7 +1139,26 @@ impl Pipeline {
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("hook_scroll");
             let hooks = frame.with_current(|| {
+                let feedback = reactive::LayoutFeedback::begin();
                 let scrolled = after_layout(frame);
+                let sites = feedback.finish();
+                let wrote = !sites.is_empty();
+                writers.extend(sites);
+                // A passive watcher can write before the one changing
+                // layout. Report all participants, including earlier passes.
+                if wrote && pass.saturating_add(1) == LAYOUT_PASSES {
+                    writers.sort_unstable();
+                    writers.dedup();
+                    for &site in &writers {
+                        eprintln!(
+                            "gui: post-layout writer at {site} in a frame reaching the {LAYOUT_PASSES}-pass limit"
+                        );
+                        crate::field::fault("layout-feedback", site.file(), "layout");
+                        #[cfg(test)]
+                        self.feedback_faults.push(site);
+                    }
+                }
+                let scrolled = scrolled || wrote;
                 #[cfg(feature = "testing")]
                 crate::testing::phase::mark("hook_post");
                 let posted = crate::component::run_post();
@@ -1760,6 +1790,10 @@ impl Pipeline {
                     let scene = painter.cold(&cold, text, size, scale, background);
                     crate::engine::cancel_point();
                     let live = tree.frame();
+                    #[cfg(test)]
+                    if let Some(compare) = self.cold_referee {
+                        compare(live, &cold);
+                    }
                     (
                         inspect::cold_diff(live, &cold),
                         live.len() == cold.len(),
@@ -3303,6 +3337,11 @@ impl Scenario {
         self.trace.push_str(&format!("── {stem}\n{report}\n\n"));
         std::fs::write(dir.join("trace.txt"), &self.trace)?;
         Ok(report)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feedback_faults(&self) -> &[&'static std::panic::Location<'static>] {
+        &self.pipeline.feedback_faults
     }
 
     #[cfg(test)]

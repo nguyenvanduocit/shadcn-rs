@@ -1,0 +1,227 @@
+//! A settled list publishes one atomic snapshot, with separate dependencies
+//! for each projection. No user code runs under the list's slab borrow.
+use super::{ElementKey, ExtentTree, ListState, Rc, RowLayout, Signal, pixels, signed_units, units};
+use crate::reactive::{Computed, detached};
+
+/// The settled viewport in logical pixels, in data coordinates.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ListView {
+    /// Width of the scroll container.
+    pub width: f32,
+    /// Visible height inside the padding.
+    pub viewport: f32,
+    /// Distance from the first data row to the viewport top.
+    pub top: f64,
+    /// Total row height including estimates, excluding end space.
+    pub extent: f64,
+}
+
+/// Which edge of the row to align with the viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// The row starts below the top margin.
+    Start,
+    /// The row is centred, shifted down by the margin.
+    Center,
+    /// The row ends above the bottom margin.
+    End,
+}
+
+/// How long a list keeps placing a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// Release once the measured row has been placed.
+    UntilPlaced,
+    /// Keep aligning as the rows or viewport change size.
+    WhileGrowing,
+}
+
+/// The list's vertical scroll policy. Reader input takes over from a hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Stick {
+    /// Keep the reader's place by the presented anchor.
+    #[default]
+    Free,
+    /// Follow the tail, resuming when the reader returns to it.
+    End,
+    /// Place a data row, creating room below the last row as needed.
+    Row {
+        /// Current data index.
+        row: u64,
+        /// Optional stable identity across edits.
+        key: Option<ElementKey>,
+        /// Alignment in the viewport.
+        edge: Edge,
+        /// Inset in logical pixels.
+        margin: f32,
+        /// Whether measurement completes the request.
+        hold: Hold,
+        /// Follow the end when growing content exceeds the room below.
+        then_end: bool,
+    },
+}
+
+/// The room below the data belongs to a placement. A zero-sized hold
+/// records an exact fit. Only a natural end beyond the target can take
+/// over from a growing row. Legacy explicit space belongs to the content.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum EndSpace {
+    #[default]
+    Natural,
+    Held(u64),
+    Manual(f32),
+}
+
+impl EndSpace {
+    pub(super) fn at(top: u64, viewport: u64, extent: u64) -> Self {
+        match top.saturating_add(viewport).checked_sub(extent) {
+            Some(room) => Self::Held(room),
+            None => Self::Natural,
+        }
+    }
+
+    pub(super) fn height(self) -> f32 {
+        match self {
+            Self::Natural => 0.0,
+            Self::Held(room) => crate::convert::f64_to_f32(pixels(room)),
+            Self::Manual(px) => px,
+        }
+    }
+
+    /// A new jump leaves behind the previous anchor's support.
+    pub(super) fn without_hold(self) -> Self {
+        match self {
+            Self::Held(_) => Self::Natural,
+            other => other,
+        }
+    }
+}
+
+impl Stick {
+    pub(super) fn map(self, to: impl FnOnce(u64) -> Option<u64>) -> Self {
+        let mut next = self;
+        if let Self::Row { row, .. } = &mut next {
+            let Some(mapped) = to(*row) else { return Self::Free };
+            *row = mapped;
+        }
+        next
+    }
+
+    /// Unclamped target in extent units. Only the difference between
+    /// viewport and row is local. Never round the prefix to f32.
+    pub(super) fn target(self, ext: &ExtentTree, viewport: u64) -> Option<u64> {
+        let Self::Row { row, edge, margin, .. } = self else {
+            return None;
+        };
+        let height = f64::from(ext.height(row)?);
+        let delta = height - crate::convert::u64_to_f64(viewport);
+        let inset = signed_units(f64::from(margin));
+        let offset = match edge {
+            Edge::Start => -inset,
+            Edge::Center => delta * 0.5 - inset,
+            Edge::End => delta + inset,
+        };
+        Some(
+            ext.offset_of(row)
+                .saturating_add_signed(crate::convert::f64_to_i64(offset.round())),
+        )
+    }
+
+    pub(super) fn space(self, ext: &ExtentTree, viewport: f32) -> Option<EndSpace> {
+        let vp = u64::from(units(viewport));
+        self.target(ext, vp).map(|top| EndSpace::at(top, vp, ext.extent()))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Outputs {
+    view: Signal<ListView>,
+    rows: Signal<Rc<[RowLayout]>>,
+    stick: Signal<Stick>,
+    wheels: Signal<u64>,
+    focus: Signal<Option<u64>>,
+}
+
+impl Outputs {
+    pub(super) fn new() -> Self {
+        detached(|| Self {
+            view: Signal::labeled("list view", ListView::default()),
+            rows: Signal::labeled("list rows", Rc::default()),
+            stick: Signal::labeled("list stick", Stick::Free),
+            wheels: Signal::labeled("list wheels", 0),
+            focus: Signal::labeled("list focus", None),
+        })
+    }
+
+    pub(super) fn wake(self) {
+        self.view.with(|_| ());
+        self.rows.with(|_| ());
+        self.stick.with(|_| ());
+        self.wheels.with(|_| ());
+        self.focus.with(|_| ());
+    }
+
+    pub(super) fn dispose(self) {
+        self.view.dispose_quietly();
+        self.rows.dispose_quietly();
+        self.stick.dispose_quietly();
+        self.wheels.dispose_quietly();
+        self.focus.dispose_quietly();
+    }
+
+    pub(super) fn publish(self, view: ListView, rows: Rc<[RowLayout]>, stick: Stick, wheels: u64, focus: Option<u64>) {
+        // Signal::set compares structurally before writing. Batching also
+        // deduplicates an owner subscribed to more than one output.
+        crate::reactive::batch(|| {
+            self.view.set(view);
+            self.rows.set(rows);
+            self.stick.set(stick);
+            self.wheels.set(wheels);
+            self.focus.set(focus);
+        });
+    }
+}
+
+impl ListState {
+    /// The last settled viewport, tracked independently of the row window.
+    #[must_use]
+    pub fn view(&self) -> ListView {
+        self.peek(|s| s.outputs.view).map(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Rows laid out in data order, including offscreen pins.
+    #[must_use]
+    pub fn rows(&self) -> Rc<[RowLayout]> {
+        self.peek(|s| s.outputs.rows).map(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Policy at the last settled layout.
+    #[must_use]
+    pub fn stick(&self) -> Stick {
+        self.peek(|s| s.outputs.stick).map(|v| v.get()).unwrap_or_default()
+    }
+
+    /// Reader wheel steps through the last layout, including edge gestures.
+    #[must_use]
+    pub fn wheels(&self) -> u64 {
+        self.peek(|s| s.outputs.wheels).map_or(0, |v| v.get())
+    }
+
+    /// The focused data row at the last settled layout.
+    #[must_use]
+    pub fn focused_row(&self) -> Option<u64> {
+        self.peek(|s| s.outputs.focus).and_then(|v| v.get())
+    }
+
+    /// Lazily project geometry and any other signals read by the closure.
+    /// An equal result leaves this computation's readers asleep.
+    #[track_caller]
+    pub fn derive<T: PartialEq + 'static>(&self, f: impl Fn(&ListView, &[RowLayout]) -> T + 'static) -> Computed<T> {
+        Computed::new(self.projection(f))
+    }
+
+    fn projection<T>(self, f: impl Fn(&ListView, &[RowLayout]) -> T) -> impl Fn() -> T {
+        move || f(&self.view(), &self.rows())
+    }
+}

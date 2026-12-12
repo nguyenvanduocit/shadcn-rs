@@ -12,5 +12,6 @@ pub use columns::{Columns, Width};
 pub use extent_tree::ExtentTree;
 pub use view::{Selection, View, Views};
 pub use virtual_list::{
-    Anchor, Heights, ListLayout, ListRow, ListRows, ListState, RowLayout, virtual_each, virtual_each_in,
+    Anchor, Edge, Heights, Hold, ListLayout, ListRow, ListRows, ListState, ListView, RowLayout, Stick, virtual_each,
+    virtual_each_in,
 };
