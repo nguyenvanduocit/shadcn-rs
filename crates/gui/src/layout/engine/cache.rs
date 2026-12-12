@@ -134,6 +134,24 @@ struct Key {
 
 const _: () = assert!(size_of::<Key>() == 24, "a key is in every cache entry");
 
+/// Opaque store identity, for explaining an observed answer.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TraceKey(Key, u8);
+
+#[cfg(any(test, feature = "testing"))]
+impl TraceKey {
+    pub(super) fn observed(input: &LayoutInput) -> Self {
+        Self(Key::of(input), mode_of(input))
+    }
+}
+
+pub(super) struct Hit {
+    pub output: LayoutOutput,
+    #[cfg(any(test, feature = "testing"))]
+    pub source: LayoutInput,
+}
+
 impl Key {
     fn of(input: &LayoutInput) -> Self {
         let k = input.known_dimensions;
@@ -459,9 +477,6 @@ pub struct NodeCache {
     /// a text is measured at its max- and min-content widths, then at the
     /// width it is given, which its final layout asks again.
     measures: [Option<(u64, Measured)>; 2],
-    /// What its own algorithm ran since the last clear (ADR-0027, "Counts
-    /// (L2)"): debug builds only.
-    passes: Passes,
 }
 
 /// Distinct measures a node with a typed parent may run in a pass: two
@@ -476,6 +491,7 @@ pub const STRICT_MEASURES: usize = 2;
 /// widths CSS asks above a typed root is set by the CSS algorithms and the
 /// chain above it); it sizes [`KEPT`], the measures a node's counters keep
 /// apart (D095, rule 5).
+#[cfg(any(test, feature = "testing"))]
 pub const ROOT_WIDTHS: usize = 4;
 
 /// The tripwire on a node at a region root or below it (D397 (c)): at most
@@ -488,7 +504,7 @@ pub const ROOT_WIDTHS: usize = 4;
 pub const ROOT_FINITE_CEILING: usize = CEILING;
 
 /// [`ROOT_FINITE_CEILING`]'s value, where the counters are kept.
-#[cfg(any(debug_assertions, test, feature = "testing"))]
+#[cfg(any(test, feature = "testing"))]
 const CEILING: usize = 8;
 
 /// The distinct measures a node keeps apart (D095, rule 5): as many as a
@@ -496,13 +512,13 @@ const CEILING: usize = 8;
 /// a node past its bound is seen with each question kept, run twice or not.
 /// A node that runs more is a fault of its own ("more measures than its
 /// counters keep").
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
 const KEPT: usize = 4 * ROOT_WIDTHS + 4;
 
 /// The distinct heights a node's min-content probes are kept apart at:
 /// `Unbounded`, the [`ROOT_FINITE_CEILING`] finite ones, and one more, so a
 /// node past the tripwire is seen with its probes kept.
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
 const PROBES: usize = CEILING + 2;
 
 /// How many times a node's own algorithm ran since its cache was last
@@ -515,10 +531,15 @@ const PROBES: usize = CEILING + 2;
 /// told apart (ADR-0039 rule 3). The budget and the repeat rule count one
 /// question per height: a known and an at-most height of one value are
 /// one, probes alike (issue 96).
+#[cfg(any(test, feature = "testing"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Passes {
     #[cfg(debug_assertions)]
-    keys: [Option<Key>; KEPT],
+    keys: [Option<BudgetQuestion>; KEPT],
+    /// Exact raw-run verdict for a live pass. Manually populated D397
+    /// summaries retain the legacy one-question-per-height rule.
+    #[cfg(debug_assertions)]
+    observed: Option<ObservedRuns>,
     #[cfg(debug_assertions)]
     runs: [u8; KEPT],
     /// The height each kept measure answered, shown with its question.
@@ -540,6 +561,13 @@ pub struct Passes {
     /// Size probes of its width at its min-content ("The bridge"), at
     /// every height.
     pub min_content: u8,
+}
+
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ObservedRuns {
+    measures: usize,
+    repeated: bool,
 }
 
 /// The bound a node is held to ([`Passes::fault`], D095 rules 1 and 3 as
@@ -574,6 +602,7 @@ pub enum Bound {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg(any(test, feature = "testing"))]
 struct Cell {
+    mode: SizingMode,
     width: Option<Option<u32>>,
     height: Option<(Kind, u32)>,
 }
@@ -589,6 +618,43 @@ fn height_of(k: (Kind, u32)) -> (Kind, u32) {
     }
 }
 
+// D397 cells describe a projected width and height. Their budgets survive
+// until IMA-GATES. Exact request repetition is observed separately.
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+struct BudgetQuestion {
+    mode: SizingMode,
+    kind: [Kind; 2],
+    space: [u32; 2],
+    axis: u8,
+    parent: [Option<u32>; 2],
+    definite: [bool; 2],
+}
+
+#[cfg(all(debug_assertions, any(test, feature = "testing")))]
+impl BudgetQuestion {
+    fn from_limits(p: &LayoutInput) -> Self {
+        let width = axis_key(p.known_dimensions.width, p.available_space.width);
+        let height = axis_key(p.known_dimensions.height, p.available_space.height);
+        Self {
+            mode: p.sizing_mode,
+            kind: [width.0, height.0],
+            space: [width.1, height.1],
+            axis: match p.axis {
+                RequestedAxis::Horizontal => 1,
+                RequestedAxis::Vertical => 2,
+                RequestedAxis::Both => 3,
+            },
+            parent: [p.parent_size.width, p.parent_size.height].map(|v| v.map(f32::to_bits)),
+            definite: [
+                p.known_dimensions.width.is_none() || p.known_dimensions_are_definite.width,
+                p.known_dimensions_are_definite.height
+                    || (p.known_dimensions.height.is_none() && !super::sizing::indefinite_block_probe(p)),
+            ],
+        }
+    }
+}
+
 /// A kept question as the budget and the repeat rule count it: its height
 /// as [`height_of`] has it, so they read one question per height, as
 /// [`Passes::finite_heights`] does (issue 96: an `AtMost(10)` and an
@@ -597,13 +663,14 @@ fn height_of(k: (Kind, u32)) -> (Kind, u32) {
 /// height in two kinds are told apart (ADR-0039 rule 3).
 #[cfg(debug_assertions)]
 #[cfg(any(test, feature = "testing"))]
-fn counted(key: Key) -> Key {
+fn counted(key: BudgetQuestion) -> BudgetQuestion {
     let mut key = key;
     let (kind, _) = height_of((key.kind[1], key.space[1]));
     key.kind[1] = kind;
     key
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Passes {
     /// Count a run of the node's algorithm for `input`.
     pub fn record(&mut self, input: &LayoutInput) {
@@ -633,7 +700,7 @@ impl Passes {
                 }
             }
             RunMode::ComputeSize => {
-                let key = Key::of(input);
+                let key = BudgetQuestion::from_limits(input);
                 if let Some(at) = self.keys.iter().position(|k| *k == Some(key)) {
                     if let Some(n) = self.runs.get_mut(at) {
                         *n = n.saturating_add(1);
@@ -660,7 +727,7 @@ impl Passes {
         if input.run_mode == RunMode::ComputeSize
             && !(input.known_dimensions.width.is_none() && input.available_space.width == AvailableSpace::MinContent)
         {
-            let key = Key::of(input);
+            let key = BudgetQuestion::from_limits(input);
             if let Some(at) = self.keys.iter().position(|k| *k == Some(key))
                 && let Some(a) = self.answers.get_mut(at)
             {
@@ -701,6 +768,7 @@ impl Passes {
         for k in self.keys.iter().flatten() {
             let w = (k.kind[0] != Kind::MaxContent).then_some(k.space[0]);
             let cell = Cell {
+                mode: k.mode,
                 width: widths.then_some(w),
                 height: heights.then(|| height_of((k.kind[1], k.space[1]))),
             };
@@ -748,8 +816,8 @@ impl Passes {
     /// Its kept questions by [`counted`] key, each with its runs: the
     /// questions at one height in two kinds are one.
     #[cfg(debug_assertions)]
-    fn counted_runs(&self) -> Vec<(Key, usize)> {
-        let mut out: Vec<(Key, usize)> = Vec::new();
+    fn counted_runs(&self) -> Vec<(BudgetQuestion, usize)> {
+        let mut out: Vec<(BudgetQuestion, usize)> = Vec::new();
         for (k, n) in self.keys.iter().zip(self.runs) {
             let Some(k) = k.map(counted) else { continue };
             match out.iter_mut().find(|(c, _)| *c == k) {
@@ -774,9 +842,29 @@ impl Passes {
         seen.iter().any(|&(_, n)| n > 1)
     }
 
-    /// Distinct measures that ran, one per height (issue 96).
+    #[cfg(debug_assertions)]
+    pub(super) fn observe_measure(&mut self, raw: &LayoutInput, repeated: bool) {
+        let runs = self.observed.get_or_insert_with(ObservedRuns::default);
+        runs.repeated |= repeated;
+        let min_content =
+            raw.known_dimensions.width.is_none() && raw.available_space.width == AvailableSpace::MinContent;
+        if !repeated && !min_content {
+            runs.measures = runs.measures.saturating_add(1);
+        }
+    }
+
+    /// Distinct executed measure requests. Min-content probes are counted separately.
     #[must_use]
     pub fn measures(&self) -> usize {
+        #[cfg(debug_assertions)]
+        if let Some(runs) = self.observed {
+            return runs.measures;
+        }
+        self.budget_measures()
+    }
+
+    // D397 charges one per height in a projected cell (issue 96).
+    fn budget_measures(&self) -> usize {
         #[cfg(debug_assertions)]
         return self.counted_runs().len().saturating_add(usize::from(self.more));
         #[cfg(not(debug_assertions))]
@@ -788,7 +876,9 @@ impl Passes {
     #[must_use]
     pub fn repeated(&self) -> bool {
         #[cfg(debug_assertions)]
-        return self.counted_runs().iter().any(|&(_, n)| n > 1);
+        return self
+            .observed
+            .map_or_else(|| self.counted_runs().iter().any(|&(_, n)| n > 1), |runs| runs.repeated);
         #[cfg(not(debug_assertions))]
         false
     }
@@ -799,7 +889,7 @@ impl Passes {
     /// asked, and a stretch carries it down).
     #[must_use]
     pub fn region(&self) -> usize {
-        self.measures()
+        self.budget_measures()
             .saturating_add(usize::from(self.min_content))
             .saturating_add(usize::from(self.layouts))
     }
@@ -970,7 +1060,7 @@ impl Passes {
                 Bound::Below(region) => {
                     let extra = if reads_height { heights } else { 0 };
                     let most = STRICT_MEASURES.max(region.saturating_add(1)).saturating_add(extra);
-                    if self.measures() > most {
+                    if self.budget_measures() > most {
                         Some(format!("{most} allowed"))
                     } else {
                         self.bridge_fault(reads_height, repeats)
@@ -998,7 +1088,7 @@ impl Passes {
             if self.probes_more > 0 {
                 return Some("more probe heights than its counters keep".to_owned());
             }
-            (repeats && self.probed_twice()).then(|| "one height probed twice".to_owned())
+            (repeats && self.observed.is_none() && self.probed_twice()).then(|| "one height probed twice".to_owned())
         }
         #[cfg(not(debug_assertions))]
         {
@@ -1083,6 +1173,13 @@ impl NodeCache {
         self.serial
     }
 
+    #[cfg(any(test, feature = "testing"))]
+    pub(super) fn evict_sizes(&mut self) {
+        self.sizes.clear();
+        self.used = 0;
+        self.hand = 0;
+    }
+
     /// What its leaf measured at `width` since the last clear.
     pub fn measured(&self, width: AvailableSpace, exact: bool) -> Option<Measured> {
         let key = width_key(width, exact);
@@ -1095,25 +1192,8 @@ impl NodeCache {
         self.measures = [newer, Some((width_key(width, exact), m))];
     }
 
-    /// What its own algorithm ran since the last clear.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn passes(&self) -> Passes {
-        self.passes
-    }
-
-    /// Count a run of its own algorithm ([`Passes::record`]).
-    pub fn record(&mut self, input: &LayoutInput) {
-        self.passes.record(input);
-    }
-
-    /// Note the height a run for `input` answered ([`Passes::answered`]).
-    pub fn answered(&mut self, input: &LayoutInput, height: f32) {
-        self.passes.answered(input, height);
-    }
-
-    /// Discard saved layouts, measurements and pass counts and advance the cache generation.
+    /// Discard saved layouts and measurements and advance the cache generation.
     pub fn clear(&mut self) {
-        self.passes = Passes::default();
         self.measures = [None, None];
         self.generation = self.generation.wrapping_add(1);
         self.layout_valid = false;
@@ -1261,13 +1341,20 @@ impl NodeCache {
     /// run's answer would be: the answers checked after a change are every
     /// one it gave.
     #[inline]
-    fn answer_at_known_height(&mut self, input: &LayoutInput, want: &Key, reads: Reads) -> Option<LayoutOutput> {
+    fn answer_at_known_height(&mut self, input: &LayoutInput, want: &Key, reads: Reads) -> Option<Hit> {
         let (at, size) = self.at_known_height(want, reads)?;
-        let in_flow = self.sizes.get(at)?.1.in_flow;
+        let entry = &self.sizes.get(at)?.1;
+        let in_flow = entry.in_flow;
+        #[cfg(any(test, feature = "testing"))]
+        let source = entry.input;
         self.mark(at);
         let output = LayoutOutput::from_outer_size(size);
         self.store(input, &output, in_flow, false);
-        Some(output)
+        Some(Hit {
+            output,
+            #[cfg(any(test, feature = "testing"))]
+            source,
+        })
     }
 
     /// Whether the result cached for `input` was found to read no available
@@ -1289,7 +1376,7 @@ impl NodeCache {
     }
 
     /// The result cached for `input`, for a node whose answers read what `reads` says.
-    pub fn get(&mut self, input: &LayoutInput, reads: Reads) -> Option<LayoutOutput> {
+    pub(super) fn get(&mut self, input: &LayoutInput, reads: Reads) -> Option<Hit> {
         if mode_of(input) != self.mode {
             return None;
         }
@@ -1299,7 +1386,11 @@ impl NodeCache {
                 .layout
                 .as_ref()
                 .filter(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height))
-                .map(|(_, a)| a.output.clone()),
+                .map(|(_, a)| Hit {
+                    output: a.output.clone(),
+                    #[cfg(any(test, feature = "testing"))]
+                    source: a.input,
+                }),
             RunMode::ComputeSize => {
                 if let Some(found) = self
                     .sizes
@@ -1307,7 +1398,11 @@ impl NodeCache {
                     .position(|(k, a)| k.answers(&want, reads, a.free_height))
                 {
                     self.mark(found);
-                    return self.sizes.get(found).map(|(_, a)| a.output.output());
+                    return self.sizes.get(found).map(|(_, a)| Hit {
+                        output: a.output.output(),
+                        #[cfg(any(test, feature = "testing"))]
+                        source: a.input,
+                    });
                 }
                 // Only on a miss, before a run (D372): a hit pays nothing.
                 self.answer_at_known_height(input, &want, reads)
@@ -1328,9 +1423,9 @@ impl NodeCache {
             // What its leaf measured does not depend on the sizing mode
             // (the same content, the same width): the answers a parent's
             // pair measure kept stand.
-            let (measures, passes) = (self.measures, self.passes);
+            let measures = self.measures;
             self.clear();
-            (self.measures, self.passes) = (measures, passes);
+            self.measures = measures;
             self.lost = had;
             self.mode = mode;
         }

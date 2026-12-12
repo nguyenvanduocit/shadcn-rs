@@ -47,15 +47,19 @@ mod position_tests;
 mod row;
 mod sizing;
 mod stack;
+#[cfg(any(test, feature = "testing"))]
+mod trace;
+#[cfg(any(test, feature = "testing"))]
+pub use trace::{Question, QuestionKind, TraceVariant, cold_answer, same_request, trace_ask};
 pub mod typed;
 
-#[cfg(any(test, feature = "testing"))]
-pub use cache::Passes;
 #[cfg(any(test, feature = "testing"))]
 pub use cache::{
     Bound, Precision, ROOT_FINITE_CEILING, ROOT_WIDTHS, STRICT_MEASURES, set_boundary_size_only,
     set_boundary_whole_answer, set_drop_margin_answers, set_precision,
 };
+#[cfg(any(test, feature = "testing"))]
+pub use cache::{Passes, TraceKey};
 pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
 pub use leaf::compute as compute_leaf;
@@ -840,6 +844,8 @@ pub struct Node<S: NodeStyle, L> {
     /// A changed positioned box's placement must be computed again.
     reposition: bool,
     cache: NodeCache,
+    #[cfg(any(test, feature = "testing"))]
+    trace: trace::Trace,
     layout: Layout,
     #[cfg(any(test, feature = "testing"))]
     rounded: Layout,
@@ -1192,6 +1198,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             overflow_deltas: Vec::new(),
             reposition: false,
             cache: NodeCache::default(),
+            #[cfg(any(test, feature = "testing"))]
+            trace: trace::Trace::default(),
             layout: Layout::with_order(0),
             #[cfg(any(test, feature = "testing"))]
             rounded: Layout::with_order(0),
@@ -1275,6 +1283,11 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// content-based width question the same width before either path.
     #[inline(always)]
     fn asked(&self, mut input: LayoutInput) -> LayoutInput {
+        #[cfg(any(test, feature = "testing"))]
+        if self.trace.variant == TraceVariant::DropWidth && input.run_mode == RunMode::ComputeSize {
+            input.known_dimensions.width = Some(1.0);
+            input.available_space.width = AvailableSpace::Definite(1.0);
+        }
         if input.known_dimensions.width.is_none()
             && self.style.width_ignores_content()
             && self.style.display() != Display::None
@@ -1326,7 +1339,29 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         typed::limits(&style, input, S::calc)
     }
 
-    /// Whether its cache holds the answer to `input` as it is asked.
+    /// Read the cached answer, observing the selected entry when tracing.
+    fn cached(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            self.trace.sync();
+            if self.trace.variant == TraceVariant::Uncached {
+                return None;
+            }
+        }
+        let hit = self.cache.get(input, self.reads(input.sizing_mode))?;
+        #[cfg(any(test, feature = "testing"))]
+        {
+            if self.trace.variant == TraceVariant::KeyHeight
+                && hit.source.available_space.height != input.available_space.height
+            {
+                return None;
+            }
+            self.trace.served = Some(hit.source);
+        }
+        Some(hit.output)
+    }
+
+    /// Whether the cache can answer the projected input.
     fn has_answer(&self, input: LayoutInput) -> bool {
         let input = self.asked(input);
         self.cache.has(&input, self.reads(input.sizing_mode))
@@ -1587,12 +1622,16 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         self.count
     }
 
-    /// What its own algorithm ran since its cache was last cleared
+    /// What its own algorithm ran in the latest root pass
     /// ([`Passes`]; zeros in a release build).
     #[must_use]
     #[cfg(any(test, feature = "testing"))]
     pub fn passes(&self) -> Passes {
-        self.cache.passes()
+        if self.trace.valid() {
+            self.trace.summary
+        } else {
+            Passes::default()
+        }
     }
 
     /// Whether its width reads the height it is given in a question of its
@@ -1887,6 +1926,12 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// against their old answers), then from the root down whatever that
     /// left without a cached result.
     pub fn compute_root(&mut self, available: Size<AvailableSpace>, cx: &mut L::Cx, schedule: Schedule) -> Stats {
+        #[cfg(any(test, feature = "testing"))]
+        let _scope = self.trace.begin();
+        self.compute_pass(available, cx, schedule)
+    }
+
+    fn compute_pass(&mut self, available: Size<AvailableSpace>, cx: &mut L::Cx, schedule: Schedule) -> Stats {
         let mut stats = Stats {
             scanned: std::mem::take(&mut self.discovery_scans),
             ..Stats::default()
@@ -1941,6 +1986,11 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     /// Drop everything a pass keeps, in the whole subtree: after one that
     /// unwound, its next pass is a cold one.
     fn unwind(&mut self) {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            self.trace.raw = None;
+            self.trace.served = None;
+        }
         for c in &mut self.children {
             c.unwind();
         }
@@ -2139,6 +2189,10 @@ fn relayout<S: NodeStyle, L: Measure>(
             };
             remaining = rest;
             child.queued = false;
+            #[cfg(any(test, feature = "testing"))]
+            {
+                child.trace.intrinsic_parent = false;
+            }
             offset = i.saturating_add(1);
             stats.scanned = stats.scanned.saturating_add(1);
             if child.relayout || child.verify || child.pending || child.reposition {
@@ -2380,6 +2434,13 @@ fn jobs_run<'a, S: NodeStyle, L: Measure>(
     if !current.is_empty() {
         groups.push(current);
     }
+    #[cfg(any(test, feature = "testing"))]
+    let pass = trace::current();
+    #[cfg(any(test, feature = "testing"))]
+    let run = &|node: &mut Node<S, L>, cx: &mut L::Cx| {
+        let _scope = trace::enter(pass.clone());
+        run(node, cx)
+    };
     let mut stats = S::run_jobs(&mut groups, cx, run, TOKEN);
     stats.jobs = stats
         .jobs
@@ -2408,6 +2469,12 @@ fn compute_against<S: NodeStyle, L: Measure>(
     stats: &mut Stats,
     previous: Option<&LayoutOutput>,
 ) -> LayoutOutput {
+    #[cfg(any(test, feature = "testing"))]
+    let raw = {
+        let raw = node.trace.raw.take().unwrap_or(input);
+        node.trace.intrinsic_run = node.trace.intrinsic_parent || trace::intrinsic(raw);
+        raw
+    };
     stats.calls = stats.calls.saturating_add(1);
     let input = node.asked(input);
     let mut view = View {
@@ -2418,7 +2485,10 @@ fn compute_against<S: NodeStyle, L: Measure>(
         placing_root: false,
     };
     if input.run_mode == RunMode::PerformHiddenLayout {
-        return taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
+        let out = taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
+        #[cfg(any(test, feature = "testing"))]
+        view.node.trace.observe(&view.node.children, raw, input, true, &out);
+        return out;
     }
     // In a block formatting context with floats, a box's layout reads where
     // they are, and one with floats in it places them for its siblings:
@@ -2431,11 +2501,23 @@ fn compute_against<S: NodeStyle, L: Measure>(
         if input.run_mode == RunMode::PerformLayout {
             view.node.cache.unplace();
         }
-        return run(&mut view, input, block, previous);
+        let out = run(&mut view, input, block, previous);
+        #[cfg(any(test, feature = "testing"))]
+        view.node.trace.observe(&view.node.children, raw, input, true, &out);
+        return out;
     }
-    taffy::compute_cached_layout(&mut view, NodeId::new(SELF), input, |view, _, input| {
+    #[cfg(any(test, feature = "testing"))]
+    let mut ran = false;
+    let out = taffy::compute_cached_layout(&mut view, NodeId::new(SELF), input, |view, _, input| {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            ran = true;
+        }
         run(view, input, block, previous)
-    })
+    });
+    #[cfg(any(test, feature = "testing"))]
+    view.node.trace.observe(&view.node.children, raw, input, ran, &out);
+    out
 }
 
 /// Lay `node` out for `input`, outside any block formatting context, its
@@ -2448,6 +2530,12 @@ fn compute_missed<S: NodeStyle, L: Measure>(
     schedule: Schedule,
     stats: &mut Stats,
 ) -> LayoutOutput {
+    #[cfg(any(test, feature = "testing"))]
+    let raw = {
+        let raw = node.trace.raw.take().unwrap_or(input);
+        node.trace.intrinsic_run = node.trace.intrinsic_parent || trace::intrinsic(raw);
+        raw
+    };
     stats.calls = stats.calls.saturating_add(1);
     let input = node.asked(input);
     let mut view = View {
@@ -2459,6 +2547,8 @@ fn compute_missed<S: NodeStyle, L: Measure>(
     };
     view.node.in_flow = false;
     let output = run(&mut view, input, None, None);
+    #[cfg(any(test, feature = "testing"))]
+    view.node.trace.observe(&view.node.children, raw, input, true, &output);
     view.cache_store(NodeId::new(SELF), &input, output.clone());
     output
 }
@@ -2517,7 +2607,6 @@ fn run_own<S: NodeStyle, L: Measure>(
     block: Option<&mut BlockContext<'_>>,
 ) -> LayoutOutput {
     view.stats.ran.count(&input);
-    view.node.cache.record(&input);
     view.node.free_answer = false;
     let placements = view.stats.placements;
     let old_origin = view.node.scroll_reversed;
@@ -2570,6 +2659,8 @@ fn run_own<S: NodeStyle, L: Measure>(
             let cache = &mut node.cache;
             let leaf = node.leaf.as_ref();
             let alone = leaf.is_some_and(|l| l.reads().width_alone);
+            #[cfg(any(test, feature = "testing"))]
+            let alone = alone && node.trace.variant != TraceVariant::Uncached;
             leaf::compute_recording(
                 input,
                 &style,
@@ -2634,7 +2725,6 @@ fn run_own<S: NodeStyle, L: Measure>(
         // is no longer what the subtree shows.
         view.node.cache.unplace();
     }
-    view.node.cache.answered(&input, output.size.height);
     output
 }
 
@@ -2739,6 +2829,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let Some(c) = node.children.get_mut(child) else {
             return;
         };
+        #[cfg(any(test, feature = "testing"))]
+        if c.trace.variant == TraceVariant::Uncached {
+            return;
+        }
         let Some(leaf) = c.leaf.as_ref() else {
             return;
         };
@@ -2773,6 +2867,8 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         mut input: LayoutInput,
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
+        #[cfg(any(test, feature = "testing"))]
+        let sent = input;
         let raw = u64::from(id);
         if raw == SELF {
             // Taffy's in-flow block root pre-resolves the aspect ratio. Let
@@ -2792,6 +2888,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             // The root's own question: asked as any other (ADR-0027, "one
             // population for `asked` and `ran`").
             self.stats.asked.count(&input);
+            #[cfg(any(test, feature = "testing"))]
+            {
+                self.node.trace.raw = Some(sent);
+            }
             let output = compute(self.node, input, block, self.cx, self.schedule, self.stats);
             if self.placing_root && input.run_mode == RunMode::PerformLayout {
                 self.node
@@ -2834,6 +2934,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         if input.run_mode == RunMode::PerformLayout && c.style.display() == Display::None {
             input = LayoutInput::HIDDEN;
         }
+        #[cfg(any(test, feature = "testing"))]
+        {
+            c.trace.intrinsic_parent = self.node.trace.intrinsic_run;
+        }
         let parent_input = input;
         let input = c.asked(parent_input);
         // A CSS parent's min-content question to a typed child (ADR-0027,
@@ -2869,14 +2973,19 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         // (and nothing has laid it out since): it is not looked up again.
         let mut missed = false;
         if block.is_none() && input.run_mode != RunMode::PerformHiddenLayout {
-            let reads = c.reads(input.sizing_mode);
-            if let Some(mut out) = c.cache.get(&input, reads) {
+            if let Some(mut out) = c.cached(&input) {
+                #[cfg(any(test, feature = "testing"))]
+                c.trace.observe(&c.children, sent, input, false, &out);
                 c.in_flow = false;
                 self.stats.calls = self.stats.calls.saturating_add(1);
                 self.adopt(i, &mut out);
                 return out;
             }
             missed = true;
+        }
+        #[cfg(any(test, feature = "testing"))]
+        {
+            c.trace.raw = Some(sent);
         }
         let mut out = if missed {
             compute_missed(c, input, self.cx, self.schedule, self.stats)
@@ -2944,6 +3053,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
                 continue;
             };
             *slot = Some(input);
+            #[cfg(any(test, feature = "testing"))]
+            {
+                c.trace.intrinsic_parent = self.node.trace.intrinsic_run;
+            }
             if first {
                 n = n.saturating_add(1);
                 total = total.saturating_add(c.count);
@@ -3084,12 +3197,15 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
             return None;
         }
         let n = self.node.resolve_mut(u64::from(id))?;
-        let reads = n.reads(input.sizing_mode);
-        n.cache.get(input, reads)
+        n.cached(input)
     }
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
         if let Some(n) = self.node.resolve_mut(u64::from(id)) {
+            #[cfg(any(test, feature = "testing"))]
+            if n.trace.variant == TraceVariant::Evict && input.run_mode == RunMode::ComputeSize {
+                n.cache.evict_sizes();
+            }
             let in_flow = n.in_flow;
             let free = std::mem::take(&mut n.free_answer);
             n.cache.store(input, &output, in_flow, free);

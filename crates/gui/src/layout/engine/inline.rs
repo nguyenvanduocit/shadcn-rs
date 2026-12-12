@@ -40,6 +40,8 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         ..
     } = view;
     let schedule = *schedule;
+    #[cfg(any(test, feature = "testing"))]
+    let intrinsic_parent = node.trace.intrinsic_run;
     let Node {
         style,
         leaf,
@@ -49,6 +51,10 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         overflow_union,
         ..
     } = &mut **node;
+    #[cfg(any(test, feature = "testing"))]
+    for c in &mut *children {
+        c.trace.intrinsic_parent = intrinsic_parent;
+    }
     let run = *run;
     let Some(leaf) = leaf.as_ref() else {
         return LayoutOutput::HIDDEN;
@@ -331,11 +337,17 @@ fn lay<S: NodeStyle, L: Measure>(
         c.input = Some(input);
         c.placed_in = run;
     }
-    let input = c.asked(input);
-    if let Some(out) = c.cache.get(&input, c.reads(input.sizing_mode)) {
+    let projected = c.asked(input);
+    if let Some(out) = c.cached(&projected) {
+        #[cfg(any(test, feature = "testing"))]
+        c.trace.observe(&c.children, input, projected, false, &out);
         c.in_flow = false;
         stats.calls = stats.calls.saturating_add(1);
         return out;
     }
-    compute_missed(c, input, cx, schedule, stats)
+    #[cfg(any(test, feature = "testing"))]
+    {
+        c.trace.raw = Some(input);
+    }
+    compute_missed(c, projected, cx, schedule, stats)
 }

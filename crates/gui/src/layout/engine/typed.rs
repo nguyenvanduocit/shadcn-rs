@@ -645,7 +645,11 @@ fn walk<S: NodeStyle, L>(
     let relaid = waived(path);
     let layouts = if relaid { u8::MAX } else { layouts };
     let typed = node.typed.is_some();
-    let p = node.cache.passes();
+    let p = if node.trace.valid() {
+        node.trace.summary
+    } else {
+        Passes::default()
+    };
     // Counted per height where its width reads its height (D094).
     let reads = node.width_reads_height;
     let judge = |bound| {

@@ -52,6 +52,9 @@ use gui::layout::engine::{
 use taffy::prelude::*;
 use taffy::{Layout, Point};
 
+#[path = "typed_layout/ima.rs"]
+mod ima;
+use gui::layout::engine::{Question, QuestionKind, TraceVariant, cold_answer, same_request, trace_ask};
 type Style = taffy::Style<String>;
 
 // ── Leaves ───────────────────────────────────────────────────────────────────
@@ -1376,32 +1379,24 @@ impl InvalidateAll for N {
     }
 }
 
-/// The gate's referee proof: a tree laid out at two widths with nothing
-/// cleared between has children laid out twice, and the gate says so.
+/// A diagnostic parent places its child twice within the same pass.
 #[test]
 fn the_pass_gate_catches_a_second_layout() {
     let mut n = N::row(Style::default(), |r| {
         r.fill(1.0, text("a b"));
-        r.fill(1.0, text("c d"));
     });
-    exact(&mut n, 100.0, 20.0);
-    assert!(check_passes(&n).is_empty());
-    // Laid out again at another width, nothing cleared: each fill's
-    // counters hold both layouts.
-    n.style.size.width = length(140.0);
-    n.compute_root(
-        Size {
-            width: AvailableSpace::Definite(140.0),
-            height: AvailableSpace::Definite(20.0),
-        },
-        &mut Count::default(),
-        SEQUENTIAL,
-    );
-    // The root's own cache was cleared by nothing either: its run at 140 is
-    // a new final layout, and its children's caches still hold 100's.
-    let faults = check_passes(&n);
+    n.recount();
+    n.question_pass(&mut |n| {
+        for width in [100.0, 140.0] {
+            let p = taffy::LayoutInput {
+                run_mode: taffy::RunMode::PerformLayout,
+                ..probe(width, 20.0)
+            };
+            trace_ask(n, p, &mut Count::default());
+        }
+    });
     if cfg!(debug_assertions) {
-        assert_eq!(faults.len(), 2, "{faults:?}");
+        assert!(check_passes(&n).iter().any(|f| f.contains("2 layouts")));
     }
 }
 
@@ -1696,10 +1691,7 @@ fn a_bridge_regions_count_does_not_grow_with_depth() {
     }
 }
 
-/// The gate's proof on a tree: a node below a region's root that ran
-/// questions the root was not asked this pass (its counters kept from a
-/// pass at another width, the root's cleared) is caught, and a node past
-/// its bound at the root is too.
+/// The observer keeps a region's runs through in-pass cache clears.
 #[test]
 fn the_gate_catches_a_node_that_ran_more_than_its_root_was_asked() {
     if !cfg!(debug_assertions) {
@@ -1707,26 +1699,24 @@ fn the_gate_catches_a_node_that_ran_more_than_its_root_was_asked() {
     }
     let mut n = auto_grid(vec![flex_column(vec![typed_chain(3)])]);
     n.recount();
-    lay_out(&mut n, AvailableSpace::Definite(300.0), AvailableSpace::MaxContent);
-    assert!(check_passes(&n).is_empty(), "{:?}", check_passes(&n));
-    // Passes at other widths, counted on: the root past its own bound.
-    for w in [60.0, 25.0] {
-        lay_out(&mut n, AvailableSpace::Definite(w), AvailableSpace::MaxContent);
-    }
+    n.question_pass(&mut |n| {
+        let root = &mut n.children[0].children[0];
+        for width in 1u16..=12 {
+            root.invalidate();
+            trace_ask(root, probe(f32::from(width), 100.0), &mut Count::default());
+        }
+    });
     let faults = check_passes(&n);
     assert!(faults.iter().any(|f| f.starts_with("[0, 0]: ")), "{faults:?}");
-    // The root's counters (and its CSS parents') start again; the nodes
-    // below keep theirs: they ran more than this root was asked.
-    n.children[0].children[0].invalidate();
-    n.children[0].invalidate();
-    n.invalidate();
-    lay_out(&mut n, AvailableSpace::Definite(140.0), AvailableSpace::MaxContent);
+    n.question_pass(&mut |n| {
+        let below = &mut n.children[0].children[0].children[0];
+        for width in 101u16..=112 {
+            trace_ask(below, probe(f32::from(width), 100.0), &mut Count::default());
+        }
+    });
     let faults = check_passes(&n);
-    assert!(!faults.iter().any(|f| f.starts_with("[0, 0]: ")), "{faults:?}");
     assert!(
-        faults
-            .iter()
-            .any(|f| f.starts_with("[0, 0, 0") && f.contains("its region's root asked")),
+        faults.iter().any(|f| f.contains("its region's root asked")),
         "{faults:?}"
     );
 }
@@ -4248,11 +4238,22 @@ fn run_traced(
             return Some(format!("seed {seed} {what}: slots outside their bounds: {faults:?}"));
         }
         // The bound on a cold pass, sequential and in this schedule (a
-        // parallel batch is only questions the parent asks). The counts
-        // run from a node's last change, so a live tree's span passes.
+        // parallel batch is only questions the parent asks). Both traces
+        // describe one complete pass of the same tree.
         let mut fresh = build(desc);
+        let report_ima = std::env::var_os("IMA_REPORT").is_some();
+        if report_ima {
+            fresh.trace_questions();
+        }
         fresh.recount();
         fresh.compute_root(space, &mut Count::default(), schedule);
+        if report_ima {
+            let mut bounds = Vec::new();
+            ima::bounds(desc, 0, &mut bounds);
+            let mut counts = [0; 4];
+            ima_report_node(&fresh, desc, &mut bounds.into_iter(), &mut counts);
+            eprintln!("IMA {seed} {what} {schedule:?} {counts:?}");
+        }
         if let Some(i) = differ(&engine_boxes(&fresh), &engine_boxes(&cold)) {
             return Some(format!("seed {seed} {what}: box {i} differs between schedules"));
         }
@@ -6047,6 +6048,10 @@ fn wide_shapes() -> Vec<Shape> {
 /// `typed_first`, each level holding a text beside the next; each CSS level is
 /// built by `css` from the level below and a side text.
 fn chain_of(depth: usize, typed_first: bool, css: fn(Vec<N>) -> N) -> N {
+    labelled_chain(depth, typed_first, css, label)
+}
+
+fn labelled_chain(depth: usize, typed_first: bool, css: fn(Vec<N>) -> N, label: fn(usize) -> String) -> N {
     let mut n = text(&label(depth));
     for level in 0..depth {
         let typed = (level % 2 == 0) == typed_first;
@@ -6128,6 +6133,559 @@ fn scan_chains() -> Vec<CssLevel> {
 const RATIO_CHAIN: CssLevel = ("flex column with aspect-ratio > flex column", |kids| {
     ratio_column(vec![flex_column(kids)])
 });
+
+#[test]
+fn ima_trace_steady_pass_has_no_questions() {
+    let mut tree = chain_of(8, false, RATIO_CHAIN.1);
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    tree.recount();
+    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert_eq!(tree.passes().layouts, 1);
+    tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+    assert_eq!(tree.passes().layouts, 0);
+}
+
+fn probe(w: f32, h: f32) -> taffy::LayoutInput {
+    taffy::LayoutInput {
+        run_mode: taffy::RunMode::ComputeSize,
+        axis: taffy::RequestedAxis::Both,
+        sizing_mode: taffy::SizingMode::InherentSize,
+        known_dimensions: Size {
+            width: Some(w),
+            height: None,
+        },
+        available_space: Size {
+            width: AvailableSpace::Definite(w),
+            height: AvailableSpace::Definite(h),
+        },
+        ..taffy::LayoutInput::HIDDEN
+    }
+}
+
+fn ima_answer(mut node: N, p: taffy::LayoutInput) -> ima::Cold {
+    let output = cold_answer(&mut node, p, &mut Count::default());
+    fn placements(node: &N, out: &mut Vec<u32>) {
+        for child in &node.children {
+            let l = child.layout();
+            out.push(l.order);
+            out.extend(
+                [
+                    l.location.x,
+                    l.location.y,
+                    l.size.width,
+                    l.size.height,
+                    l.scrollbar_size.width,
+                    l.scrollbar_size.height,
+                ]
+                .map(f32::to_bits),
+            );
+            for r in [l.margin, l.border, l.padding, l.scrollable_overflow_rect] {
+                out.extend([r.left, r.right, r.top, r.bottom].map(f32::to_bits));
+            }
+            let (x, y) = child.scroll_reversed();
+            out.extend([u32::from(x), u32::from(y)]);
+            placements(child, out);
+        }
+    }
+    let mut boxes = Vec::new();
+    if p.run_mode != taffy::RunMode::ComputeSize {
+        placements(&node, &mut boxes);
+    }
+    ima::Cold { output, boxes }
+}
+
+fn ima_leaf(variant: TraceVariant, asks: &[taffy::LayoutInput]) -> ima::Findings {
+    let make = || text("one two three four");
+    let mut n = make();
+    n.recount();
+    n.trace_questions();
+    n.trace_variant(variant);
+    n.question_pass(&mut |n| {
+        for &p in asks {
+            trace_ask(n, p, &mut Count::default());
+        }
+    });
+    ima::inspect(n.questions(), |p| ima_answer(make(), p))
+}
+
+fn review_answers(make: impl Fn() -> N, asks: &[taffy::LayoutInput]) -> ima::Findings {
+    let mut n = make();
+    n.recount();
+    n.trace_questions();
+    n.question_pass(&mut |n| {
+        for &p in asks {
+            trace_ask(n, p, &mut Count::default());
+        }
+    });
+    ima::inspect(n.questions(), |p| ima_answer(make(), p))
+}
+
+#[test]
+fn ima_trace_review_hidden_placement() {
+    let make = || flex_column(vec![sized(50.0, 10.0)]);
+    let result = review_answers(make, &[taffy::LayoutInput::HIDDEN]);
+    assert_eq!(result.merges, 0, "{result:?}");
+}
+
+#[test]
+fn ima_trace_review_derived_hit() {
+    let base = taffy::LayoutInput {
+        known_dimensions: Size {
+            width: None,
+            height: None,
+        },
+        available_space: Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        ..probe(400.0, 100.0)
+    };
+    let mut fixed = base;
+    fixed.known_dimensions.height = Some(20.0);
+    for (mode, expected) in [(Precision::On, 0), (Precision::Broken, 1)] {
+        let make = || N::new(Style::default(), Some(Leaf::Tall("ab cd ef gh".into())));
+        with_precision(mode, || {
+            let result = review_answers(make, &[base, fixed]);
+            assert_eq!(result.merges, expected, "{result:?}");
+
+            // Seed 250 introduces the same derived hit after a horizontal
+            // question and a both-axis probe with zero available width.
+            let horizontal = taffy::LayoutInput {
+                axis: taffy::RequestedAxis::Horizontal,
+                ..base
+            };
+            let mut at_zero = base;
+            at_zero.available_space.width = AvailableSpace::Definite(0.0);
+            let at_height = taffy::LayoutInput {
+                known_dimensions: fixed.known_dimensions,
+                ..at_zero
+            };
+            let result = review_answers(make, &[horizontal, at_zero, at_height]);
+            assert_eq!(result.merges, expected, "seed 250: {result:?}");
+
+            // The entry may have been populated before tracing this pass.
+            let mut n = make();
+            n.recount();
+            n.question_pass(&mut |n| {
+                trace_ask(n, base, &mut Count::default());
+            });
+            n.trace_questions();
+            n.question_pass(&mut |n| {
+                trace_ask(n, fixed, &mut Count::default());
+            });
+            let [hit] = n.questions() else { panic!("one delivery") };
+            assert_eq!(hit.ran, expected == 0);
+            if !hit.ran {
+                assert!(same_request(&hit.source, &base));
+                assert_eq!(f32::from_bits(hit.answer.size[0]), 21.0);
+            }
+            let result = ima::inspect(n.questions(), |p| ima_answer(make(), p));
+            assert_eq!(result.merges, expected, "{result:?}");
+        });
+    }
+}
+
+#[test]
+fn ima_trace_review_sound_width_probe() {
+    let width = |h| taffy::LayoutInput {
+        axis: taffy::RequestedAxis::Horizontal,
+        known_dimensions: Size {
+            width: None,
+            height: Some(h),
+        },
+        ..probe(50.0, h)
+    };
+    let result = review_answers(|| sized(50.0, 10.0), &[width(100.0), width(200.0)]);
+    assert_eq!(result.merges, 0, "{result:?}");
+}
+
+#[test]
+fn ima_trace_review_observer_modes() {
+    let mut n = text("word");
+    n.recount();
+    n.trace_questions();
+    let a = probe(400.0, 100.0);
+    let b = taffy::LayoutInput {
+        sizing_mode: taffy::SizingMode::ContentSize,
+        ..a
+    };
+    n.question_pass(&mut |n| {
+        for p in [a, b] {
+            trace_ask(n, p, &mut Count::default());
+        }
+        assert!(n.questions().iter().all(|q| q.ran));
+        assert_eq!(n.passes().measures(), 2);
+        assert_eq!(n.passes().fault(gui::layout::engine::Bound::Strict, false), None);
+        trace_ask(n, a, &mut Count::default());
+        assert!(n.passes().repeated());
+    });
+}
+
+#[test]
+fn ima_trace_review_distinct_available_widths() {
+    let mut n = text("word");
+    n.recount();
+    n.trace_variant(TraceVariant::Uncached);
+    let a = probe(40.0, 100.0);
+    let mut b = a;
+    b.available_space.width = AvailableSpace::Definite(80.0);
+    n.question_pass(&mut |n| {
+        for p in [a, b] {
+            trace_ask(n, p, &mut Count::default());
+        }
+        assert_eq!(n.passes().measures(), 2);
+        assert!(!n.passes().repeated());
+        trace_ask(n, a, &mut Count::default());
+        assert!(n.passes().repeated());
+    });
+}
+
+#[test]
+fn ima_trace_review_integer_resolution() {
+    for noisy in [8, 16, 32, 64] {
+        let samples = [8, 16, 32, 64].map(|d| (d, d as u32, 5 + 30 * d + usize::from(d == noisy)));
+        let (_, per_node, marginal) = ima::complexity(&samples);
+        assert!(per_node <= 0.0 && marginal <= 0.0, "{samples:?} {per_node} {marginal}");
+    }
+}
+
+#[test]
+fn ima_trace_variant_drop_read_width() {
+    let asks = [probe(35.0, 100.0), probe(175.0, 100.0)];
+    assert_eq!(ima_leaf(TraceVariant::Normal, &asks).merges, 0);
+    assert_eq!(ima_leaf(TraceVariant::DropWidth, &asks).merges, 2);
+}
+
+#[test]
+fn ima_trace_variant_eviction() {
+    let asks = [probe(35.0, 100.0), probe(175.0, 100.0), probe(35.0, 100.0)];
+    assert_eq!(ima_leaf(TraceVariant::Normal, &asks).repeats, 0);
+    assert_eq!(ima_leaf(TraceVariant::Evict, &asks).repeats, 1);
+}
+
+#[test]
+fn ima_trace_variant_unused_height() {
+    let asks = [probe(35.0, 100.0), probe(35.0, 200.0)];
+    assert_eq!(ima_leaf(TraceVariant::Normal, &asks).splits, 0);
+    assert_eq!(ima_leaf(TraceVariant::KeyHeight, &asks).splits, 1);
+}
+
+#[test]
+fn ima_trace_variant_baseline_layout() {
+    // Today's baseline pass is ADR-0055 variant 1 verbatim.
+    let [(_, mut n), _] = baseline_repros(true);
+    n.trace_questions();
+    n.recount();
+    n.compute_root(ima_space(), &mut Count::default(), SEQUENTIAL);
+    fn max_layouts(n: &N) -> usize {
+        let layouts = n
+            .questions()
+            .iter()
+            .filter(|q| q.ran && q.raw.run_mode == taffy::RunMode::PerformLayout)
+            .count();
+        n.children.iter().map(max_layouts).fold(layouts, usize::max)
+    }
+    assert!(max_layouts(&n) > 1);
+}
+
+fn ima_sample(mut n: N, depth: usize, extra: bool, schedule: Schedule) -> (usize, u32, usize) {
+    fn work(n: &mut N, extra: usize) -> usize {
+        if let Some(raw) = n.questions().last().map(|q| q.raw) {
+            for _ in 0..extra {
+                trace_ask(n, raw, &mut Count::default());
+            }
+        }
+        n.questions().len() + n.children.iter_mut().map(|c| work(c, extra)).sum::<usize>()
+    }
+    n.recount();
+    n.trace_questions();
+    let mut questions = 0;
+    n.question_pass(&mut |n| {
+        n.trace_root(ima_space(), &mut Count::default(), schedule);
+        questions = work(n, if extra { depth / 16 } else { 0 });
+    });
+    (depth, n.count(), questions)
+}
+
+#[test]
+fn ima_trace_fixed_columns_keep_the_same_marginal_work() {
+    let column = |kids| {
+        css_box(
+            Style {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                size: Size {
+                    width: length(400.0),
+                    height: length(48.0),
+                },
+                ..Style::default()
+            },
+            kids,
+        )
+    };
+    let samples = ima_depth_samples(column, true, false, SEQUENTIAL);
+    let (total, per_node, marginal) = ima::complexity(&samples);
+    assert!(
+        per_node == 0.0 && marginal == 0.0,
+        "fixed columns {samples:?}: {total}, {per_node}, {marginal}"
+    );
+}
+
+#[test]
+fn ima_trace_sibling_slope() {
+    let samples = [10, 100, 1000].map(|width| {
+        let n = flex_column((0..width).map(|_| text("word")).collect());
+        ima_sample(n, width, false, SEQUENTIAL)
+    });
+    let (slope, per_node, growth) = ima::complexity(&samples);
+    eprintln!(
+        "siblings {samples:?}, questions per added node {slope}, per-node slope {per_node}, marginal growth {growth}"
+    );
+    assert!(per_node == 0.0 && growth == 0.0);
+}
+
+fn ima_depth_samples(level: fn(Vec<N>) -> N, typed_first: bool, extra: bool, s: Schedule) -> [(usize, u32, usize); 4] {
+    [8, 16, 32, 64].map(|d| {
+        ima_sample(
+            labelled_chain(d, typed_first, level, |_| "word".to_owned()),
+            d,
+            extra,
+            s,
+        )
+    })
+}
+
+#[test]
+#[ignore = "1085: report marginal growth until IMA-KEYS"]
+fn ima_trace_1085_marginal_slope() {
+    let samples = ima_depth_samples(RATIO_CHAIN.1, false, false, SEQUENTIAL);
+    let (slope, per_node, growth) = ima::complexity(&samples);
+    eprintln!(
+        "1085 {samples:?}, questions per added node {slope}, per-node slope {per_node}, marginal growth {growth}"
+    );
+    assert!(per_node <= 0.0 && growth <= 0.0);
+}
+
+#[test]
+fn ima_trace_variant_extra_question_per_sixteen_levels() {
+    for extra in [false, true] {
+        let samples = ima_depth_samples(flex_column, true, extra, SEQUENTIAL);
+        let (total, per_node, growth) = ima::complexity(&samples);
+        eprintln!("samples {samples:?}, total slope {total}, per-node slope {per_node}, marginal growth {growth}");
+        assert_eq!(per_node > 0.0 || growth > 0.0, extra);
+    }
+}
+
+#[test]
+fn ima_trace_model_resets_at_a_fixed_ancestor() {
+    let mut child = leaf(&mut Rng(91), Item::default());
+    child.tall = true;
+    child.size = None;
+    let mut fixed = child.clone();
+    fixed.tall = false;
+    fixed.size = Some((100.0, 20.0));
+    fixed.children = vec![child.clone()];
+    let mut grid = child.clone();
+    grid.tall = false;
+    grid.css = true;
+    grid.css_kind = Css::AutoFrGrid;
+    grid.children = vec![child, fixed];
+    let mut bounds = Vec::new();
+    ima::bounds(&grid, 0, &mut bounds);
+    assert_eq!(bounds, [2, 4, 4, 2]);
+}
+
+#[test]
+fn ima_trace_observes_worker_questions_and_steady_children() {
+    for schedule in FOUR {
+        let mut n = flex_column(typed_rows(100));
+        n.trace_questions();
+        n.recount();
+        let stats = n.compute_root(ima_space(), &mut Count::default(), schedule);
+        let pass = n.questions()[0].pass;
+        fn observe(n: &N, pass: u64, ids: &mut std::collections::BTreeSet<u64>) -> (usize, usize) {
+            let events = n.questions();
+            if let Some(first) = events.first() {
+                assert!(ids.insert(first.node));
+                assert!(events.iter().all(|q| q.node == first.node && q.pass == pass));
+            }
+            n.children.iter().map(|c| observe(c, pass, ids)).fold(
+                (events.len(), events.iter().filter(|q| q.ran).count()),
+                |(calls, runs), (c, r)| (calls + c, runs + r),
+            )
+        }
+        assert_eq!(
+            observe(&n, pass, &mut Default::default()),
+            (stats.calls as usize, stats.misses as usize)
+        );
+        n.compute_root(ima_space(), &mut Count::default(), schedule);
+        assert_eq!(observe(&n, pass, &mut Default::default()), (0, 0));
+    }
+}
+
+fn assert_ima_imports(source: &str) {
+    // Any path to the private engine modules (including an aliased import)
+    // has one of these identifiers. Comments and strings are not paths.
+    struct Imports;
+    impl<'ast> syn::visit::Visit<'ast> for Imports {
+        fn visit_ident(&mut self, name: &'ast syn::Ident) {
+            assert!(
+                !matches!(
+                    name.to_string().as_str(),
+                    "cache"
+                        | "typed"
+                        | "gui"
+                        | "Key"
+                        | "TraceKey"
+                        | "Passes"
+                        | "Stats"
+                        | "Asks"
+                        | "Count"
+                        | "Counters"
+                        | "key"
+                        | "ROOT_FINITE_CEILING"
+                ) && !name.to_string().starts_with("check_passes"),
+                "referee dependency {name}"
+            );
+        }
+    }
+    syn::visit::Visit::visit_file(&mut Imports, &syn::parse_file(source).expect("referee module"));
+}
+
+#[test]
+fn ima_trace_referee_imports() {
+    assert_ima_imports(include_str!("typed_layout/ima.rs"));
+}
+
+#[test]
+fn ima_trace_review_lint_super_imports() {
+    for item in [
+        "Key",
+        "TraceKey",
+        "Passes",
+        "check_passes",
+        "Stats",
+        "Asks",
+        "Count",
+        "ROOT_FINITE_CEILING",
+    ] {
+        let source = format!("use super::{{{item} as Alias}};");
+        assert!(
+            std::panic::catch_unwind(|| assert_ima_imports(&source)).is_err(),
+            "{source}"
+        );
+    }
+}
+
+fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, counts: &mut [usize; 4]) {
+    let f = ima::inspect(n.questions(), |p| ima_answer(build(d), p));
+    let bound = bounds.next().expect("every node has a bound");
+    counts[0] += usize::from(f.measures > bound);
+    if std::env::var_os("IMA_REPORT").is_some()
+        && let Some(q) = n.questions().first()
+        && (f.measures > bound || f.layouts > 1 || f.merges > 0)
+    {
+        eprintln!(
+            "IMA pass {} node {} bound {bound} distinct {} (M1 origin {}), layouts {}, repeats {}, equal splits {}, unequal merges {}, first unequal raw pair {:?}",
+            q.pass, q.node, f.measures, f.intrinsic_measures, f.layouts, f.repeats, f.splits, f.merges, f.first_unequal
+        );
+    }
+    counts[1] += usize::from(f.layouts > 1);
+    counts[2] += f.repeats + f.splits;
+    counts[3] += f.merges;
+    for (c, desc) in n.children.iter().zip(&d.children) {
+        ima_report_node(c, desc, bounds, counts);
+    }
+}
+
+#[test]
+fn ima_trace_seeded_model_report() {
+    let mut counts = [0; 4];
+    for seed in generator_seeds(8) {
+        let (desc, space) = seeded(seed);
+        let mut bounds = Vec::new();
+        ima::bounds(&desc, 0, &mut bounds);
+        for s in FOUR {
+            let mut n = build(&desc);
+            n.recount();
+            n.trace_questions();
+            n.compute_root(space, &mut Count::default(), s);
+            ima_report_node(&n, &desc, &mut bounds.iter().copied(), &mut counts);
+        }
+    }
+    eprintln!(
+        "IMA report above structural bound / M2 layouts / M3 repeats and equal splits / unequal merges: {counts:?}"
+    );
+}
+
+fn ima_space() -> Size<AvailableSpace> {
+    Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    }
+}
+
+#[test]
+fn ima_trace_ratio_chain_diagnosis() {
+    fn dump(n: &N, depth: usize, level: usize, side: bool) {
+        let mut counts = [0; 4];
+        let mut actual_requests = 0;
+        let mut seen = Vec::new();
+        for q in n.questions() {
+            let p = q.raw;
+            let split = seen.iter().any(|earlier: &&Question| {
+                let mut other = earlier.raw;
+                if other.available_space.height == p.available_space.height {
+                    return false;
+                }
+                other.available_space.height = p.available_space.height;
+                other == p && earlier.answer == q.answer
+            });
+            let (class, origin) = if split {
+                (2, "M3")
+            } else if q.intrinsic_origin {
+                (0, "M1")
+            } else if p.run_mode == taffy::RunMode::PerformLayout
+                || p.known_dimensions.width == Some(n.layout().size.width)
+            {
+                (3, "actual")
+            } else {
+                panic!("unclassified {depth} {level} {q:?} final {}", n.layout().size.width);
+            };
+            // A hit at the final proposal is still a real final-width
+            // request. Keep it when comparing the two sides of the crossover.
+            actual_requests += usize::from(!q.intrinsic_origin);
+            if q.ran {
+                counts[class] += 1;
+                seen.push(q);
+            }
+            eprintln!("ASK {depth} {level} {origin} ran={} side={side} {p:?}", q.ran);
+        }
+        eprintln!(
+            "DIAG {depth} {level} final {} {counts:?} final-context asks {actual_requests} side={side}",
+            n.layout().size.width
+        );
+        let spine = n
+            .children
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, c)| c.count())
+            .map(|(i, _)| i);
+        for (i, c) in n.children.iter().enumerate() {
+            dump(c, depth, level + 1, side || Some(i) != spine);
+        }
+    }
+    for depth in [8, 12, 16, 20, 24] {
+        let mut n = labelled_chain(depth, false, RATIO_CHAIN.1, |_| "word".to_owned());
+        n.recount();
+        n.trace_questions();
+        n.compute_root(ima_space(), &mut Count::default(), SEQUENTIAL);
+        dump(&n, depth, 0, false);
+    }
+}
 
 /// The seed scan's shapes `n` siblings wide (D397 (d)): typed rows under
 /// each of [`scan_chains`]' CSS chains.
@@ -6660,11 +7218,8 @@ fn baseline_row_with_an_absolute_item(wrap: bool) -> N {
 /// An absolutely positioned `50%` child of a baseline row takes no part in
 /// the baseline pass, so [`check_passes`] holds it to one layout. In one
 /// pass the engine as built lays it out once, on the four schedules. Over
-/// two passes at two widths its counters run on (flex clears its in-flow
-/// items' caches for their new input, the containing block lays the
-/// absolute one out again without a clear), so it reads two layouts: the
-/// gate names it, where the exemption before this fix let it pass (the
-/// shape of Codex's `poc_absolute_child`).
+/// two passes at different widths, the absolute child runs once per pass
+/// even though its cache survives both (issue 1087).
 #[test]
 fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
     if !LAYOUTS_COUNTED {
@@ -6676,11 +7231,7 @@ fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
         height: AvailableSpace::MaxContent,
     };
     for wrap in [false, true] {
-        // Two passes over one tree, at two widths: an unsized baseline row
-        // at its root, so each item is laid out once a pass and twice in
-        // all (the counters run from a node's last change). The `50%`
-        // in-flow baseline item is what D398 exempts; the absolute one is
-        // not, and the gate names it.
+        // A new width changes the absolute item without clearing its cache.
         let mut row = css_box(
             Style {
                 align_items: AlignItems::BASELINE,
@@ -6701,17 +7252,15 @@ fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
             row.compute_root(at, &mut Count::default(), SEQUENTIAL);
         }
         let layouts: Vec<u8> = row.children.iter().map(|c| c.passes().layouts).collect();
-        assert_eq!(layouts, [1, 1, 2], "wrap {wrap}: layouts since each item's last clear");
+        assert_eq!(layouts[2], 1, "wrap {wrap}: absolute layouts in the second pass");
         let faults = check_passes(&row);
         assert!(
             !faults.iter().any(|f| f.starts_with("[0]: ")),
             "wrap {wrap}: D398's in-flow item was not exempt: {faults:?}"
         );
         assert!(
-            faults
-                .iter()
-                .any(|f| f.starts_with("[2]: ") && f.contains("2 layouts (1 allowed)")),
-            "wrap {wrap}: the gate exempted an out-of-flow item laid out twice: {faults:?}"
+            faults.is_empty(),
+            "wrap {wrap}: a previous pass leaked into this one: {faults:?}"
         );
         for s in FOUR {
             let mut n = baseline_row_with_an_absolute_item(wrap);
@@ -7229,6 +7778,13 @@ fn the_bridge_region_scales_by_a_constant_factor() {
             .flat_map(|level| [(level, true), (level, false)])
             .chain(std::iter::once((RATIO_CHAIN, true)));
         for ((css, level), typed_first) in levels {
+            if std::env::var_os("IMA_REPORT").is_some() {
+                let samples = ima_depth_samples(level, typed_first, false, s);
+                eprintln!(
+                    "IMA {css} typed-first={typed_first} {s:?} {samples:?} slopes {:?}",
+                    ima::complexity(&samples)
+                );
+            }
             let (line, past) = depth_tail(css, level, typed_first, s);
             if past {
                 fail.push(line.clone());
@@ -7285,8 +7841,10 @@ fn issue_1085_a_css_ratio_chain_keeps_constant_work_per_node_in_depth() {
     let mut fail = Vec::new();
     for s in FOUR {
         let (line, past) = depth_tail(RATIO_CHAIN.0, RATIO_CHAIN.1, false, s);
-        eprintln!("{line}");
-        if past {
+        let samples = ima_depth_samples(RATIO_CHAIN.1, false, false, s);
+        let (total, per_node, marginal) = ima::complexity(&samples);
+        eprintln!("{line}; IMA {samples:?}, slopes {total} {per_node} {marginal}");
+        if past || per_node > 0.0 || marginal > 0.0 {
             fail.push(line);
         }
     }
