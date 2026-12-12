@@ -2418,7 +2418,6 @@ fn compute_against<S: NodeStyle, L: Measure>(
         placing_root: false,
     };
     if input.run_mode == RunMode::PerformHiddenLayout {
-        view.node.layout = Layout::with_order(0);
         return taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
     }
     // In a block formatting context with floats, a box's layout reads where
@@ -2768,9 +2767,28 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         c.cache.keep_measured(AvailableSpace::MinContent, false, b);
     }
 
-    fn child_layout(&mut self, id: NodeId, input: LayoutInput, block: Option<&mut BlockContext<'_>>) -> LayoutOutput {
+    fn child_layout(
+        &mut self,
+        id: NodeId,
+        mut input: LayoutInput,
+        block: Option<&mut BlockContext<'_>>,
+    ) -> LayoutOutput {
         let raw = u64::from(id);
         if raw == SELF {
+            // Taffy's in-flow block root pre-resolves the aspect ratio. Let
+            // the block algorithm settle the dependent axis against content.
+            if self.placing_root && self.node.style.display() == Display::Block && !self.node.out_of_flow() {
+                let style = self.node.style.view();
+                if sizing::ratio_of(&style).is_some() {
+                    use taffy::MaybeResolve;
+                    let preferred = style.size().maybe_resolve(input.parent_size, S::calc);
+                    match (preferred.width, preferred.height) {
+                        (Some(_), None) => input.known_dimensions.height = None,
+                        (None, Some(_)) => input.known_dimensions.width = None,
+                        _ => {}
+                    }
+                }
+            }
             // The root's own question: asked as any other (ADR-0027, "one
             // population for `asked` and `ran`").
             self.stats.asked.count(&input);
@@ -2811,6 +2829,11 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let Some(c) = self.node.children.get_mut(i) else {
             return LayoutOutput::HIDDEN;
         };
+        // Hidden placement writes every descendant's Layout, including order.
+        // A cached size/output cannot replay those writes.
+        if input.run_mode == RunMode::PerformLayout && c.style.display() == Display::None {
+            input = LayoutInput::HIDDEN;
+        }
         let parent_input = input;
         let input = c.asked(parent_input);
         // A CSS parent's min-content question to a typed child (ADR-0027,

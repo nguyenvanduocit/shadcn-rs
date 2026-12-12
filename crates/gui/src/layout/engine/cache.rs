@@ -124,7 +124,7 @@ struct Key {
     /// The parent size's bits, 0 where it has none ([`Key::has_parent`]).
     parent: [u32; 2],
     has_parent: [bool; 2],
-    /// Whether each known dimension is definite (normalized to `true` where none is known).
+    /// Dimension definiteness, including the initial block basis of a content probe.
     definite: [bool; 2],
     /// 1 horizontal, 2 vertical, 3 both.
     axis: u8,
@@ -147,7 +147,8 @@ impl Key {
             has_parent: [p.width.is_some(), p.height.is_some()],
             definite: [
                 input.known_dimensions_are_definite.width || k.width.is_none(),
-                input.known_dimensions_are_definite.height || k.height.is_none(),
+                input.known_dimensions_are_definite.height
+                    || (k.height.is_none() && !super::sizing::indefinite_block_probe(input)),
             ],
             axis: match input.axis {
                 RequestedAxis::Horizontal => 1,

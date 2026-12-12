@@ -1,0 +1,23 @@
+# Chrome's boxes for engine/ratio_block.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 400 270
+  div 0 0 60 75
+    div 0 0 20 15
+    div 0 15 20 60
+  div 0 75 400 60
+    div 0 75 60 60
+      div 0 75 20 30
+      div 0 105 20 60
+  div 0 135 400 75
+    div 0 135 60 75
+      div 0 135 20 15
+      div 0 150 20 60
+  div 0 210 400 30
+    div 0 210 60 30
+      div 0 210 20 15
+      div 0 225 20 60
+  div 0 240 400 30
+    div 0 240 60 30
+      div 0 240 20 15
+      div 0 255 20 60

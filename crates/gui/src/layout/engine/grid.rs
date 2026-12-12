@@ -1706,41 +1706,13 @@ fn run<S: NodeStyle, L: Measure>(
         let contribution = place(view, item, u32::try_from(order).ok()?, area, c, p)?;
         overflow_rect = overflow_rect.union(contribution);
     }
-    // Hidden children, after the items in order.
-    let mut order = u32::try_from(s.items.len()).ok()?;
+    // Hidden children and their descendants receive whole, zeroed layouts.
     let mut next = s.items.iter().map(|i| i.child).peekable();
     for child in 0..view.node.children.len() {
         if next.next_if_eq(&child).is_some() {
             continue;
         }
-        let hidden = Layout::with_order(order);
-        if let Some(n) = view.node.children.get_mut(child)
-            && n.layout != hidden
-        {
-            n.layout = hidden;
-            n.moved = true;
-        }
-        view.child_layout(
-            id(child),
-            LayoutInput {
-                known_dimensions: Size::NONE,
-                known_dimensions_are_definite: Size {
-                    width: true,
-                    height: true,
-                },
-                parent_size: Size::NONE,
-                available_space: Size {
-                    width: AvailableSpace::MaxContent,
-                    height: AvailableSpace::MaxContent,
-                },
-                sizing_mode: SizingMode::InherentSize,
-                axis: RequestedAxis::Both,
-                run_mode: RunMode::PerformLayout,
-                vertical_margins_are_collapsible: Line::FALSE,
-            },
-            None,
-        );
-        order = order.saturating_add(1);
+        view.child_layout(id(child), LayoutInput::HIDDEN, None);
     }
     // What out-of-flow children would read: none is inside it.
     view.node.info = taffy::DetailedLayoutInfo::None;
@@ -1886,7 +1858,7 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
         let styled = inputs.known_dimensions.or(preferred);
         let overflow = style.overflow();
         let ratio = Ratio::find(
-            aspect_ratio,
+            &style,
             styled,
             adjustment,
             raw_min,

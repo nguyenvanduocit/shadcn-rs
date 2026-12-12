@@ -594,3 +594,97 @@ and 45 (counters over different scopes). These are the instances:
    It is amended before P2 (PROTO-FAULT).
 7. **performance-dx-lead, budget.** The IMA hot-path margin (theirs to set): instructions at most x1.01 and misses
    at or below the before value on `layout_bench` 5000 cold, as D372 did.
+
+## 9. Aspect ratio has one owner (added 2026-12-12, the L2F-FIX loop check, D422; decided D426; issues 1102–1104 and 1108 owned by RATIO)
+
+**The loop.** L2F-FIX r1 fixed #1034. Its review then found five more ratio defects, one per formatting
+context:
+- **F1:** `min-height: 0` still took the content minimum.
+- **Codex:** the final percentage basis in a definite-height row was wrong.
+- **#1102:** a grid item took no content minimum.
+- **#1103:** a root's max-height was carried into its width.
+- **#1104:** a flex container shrank its percentage children.
+
+**The cause is structural, not five bugs.** The ratio's rules are computed at 46 sites across `mod.rs` (7),
+`block.rs` (12), `flex.rs` (10), `grid.rs` (12) and `leaf.rs` (5). That is `ratio_of`, `Ratio::find`, `transfer`,
+`percent_height` and Taffy's `maybe_apply_aspect_ratio`. Each context applies a subset of four rules, and each with
+a subset of their preconditions. A fix in one context therefore exposes the gap in the next.
+
+**How Blink does it.** Blink computes these four rules in one file, `length_utils.cc`, and every algorithm reads
+them through the box's initial geometry:
+- `InlineSizeFromAspectRatio` and `BlockSizeFromAspectRatio`: lines 283–310.
+- `ComputeTransferredMinMax{Inline,Block}Sizes`: lines 700–740.
+- The automatic minimum and its preconditions: lines 850–871 and 687–689.
+- `ComputeInitialBlockSizeForFragment`: lines 934–944.
+- `CalculateInitialFragmentGeometry`: line 1748.
+- `CalculateChildPercentageSize`: line 1819.
+
+**The owner.** A module, `layout/engine/ratio.rs`, absorbs `sizing.rs`'s `Ratio`, `transfer` and
+`width_without_content`, and `block.rs`'s `percent_height`. It is the only code that reads `aspect_ratio()`.
+
+**Its four functions.** Each states the full precondition list of the rule it computes.
+
+1. **`transfer(size, ratio, box_sizing)`.** It converts one axis to the other through the box that `box-sizing`
+   names (Blink 283–310). It is the only arithmetic on a ratio.
+2. **`transferred_min_max(axis, other_axis_min_max)`.** This is Blink 700–740: a positive min and a finite max of
+   the other axis move across; the min wins over the max.
+   - It applies only when the axis's own size is `auto` and the other axis is definite.
+   - The result clamps the ratio-derived size of that axis. It never becomes the other axis's preferred size
+     (#1103: `max-height: 20` limits the height and leaves the width at 60).
+3. **`automatic_minimum(style, axis) -> Option<Floor>`.** This is Blink 850–871 and 687, as CSS Sizing 4
+   §5.1 (`aspect-ratio-minimum`). It returns `Some` only when all of these hold:
+   - the ratio applies, meaning the other axis is definite;
+   - the axis's size is `auto`, or is a content or intrinsic keyword;
+   - the axis's min is `auto` (F1);
+   - the box is not a scroll container on that axis.
+   The floor is the min-content size, then clamped by the max.
+   Every context calls it: block, the root adapter, the flex item's own sizing, the grid item (#1102), and a flex or
+   grid container with a ratio.
+4. **`initial_block_size(input) -> Option<f32>`.** This is Blink 934–944 and 1748. It returns the box's block size
+   before content: the ratio's size (after `transferred_min_max`, before the automatic minimum).
+   - It is `None` when the parent marks the initial block size indefinite. That is the column flex item measure of
+     D425.
+   - The parent's fixed block size wins only when the parent imposes one: a stretched line cross size, or a column
+     item's flexed main size (Blink `flex_layout_algorithm.cc:760-790`).
+   - It is the percentage basis for the box's children, in every context (Blink 1819). The Codex finding:
+     flex-start items, a wrap line and a max equal to the natural height impose nothing, so the basis stays 30 and
+     the child is 15. #1104: a flex container with a ratio resolves its children's percentages against 30, not 75.
+
+**Invariant and owner.**
+- The ratio arithmetic and each rule's preconditions exist once, in `ratio.rs`. The layout engine owns it.
+- Contexts pass inputs and read answers; they never compute a ratio.
+- Check: a scan in `tools/check.sh` fails on `aspect_ratio()`, `maybe_apply_aspect_ratio` or `/ ratio`-style
+  arithmetic in `layout/engine/` outside `ratio.rs`, with the Taffy fork's own call sites routed through it.
+
+**The referee.** A Chrome golden matrix, measured once with `layout.mjs`, independent of the engine:
+- Contexts: the root, a block, a flex row (stretch, flex-start, wrap, definite height), a flex column (auto,
+  definite), and a grid item.
+- The box as a leaf container and as a flex container.
+- `min` on the ratio axis: `auto` or `0`. `max`: none, below or equal to the natural size.
+- A percentage child, and no percentage child.
+
+The matrix grows only from the CSS Sizing 4 §5 condition list, never from findings. A broken variant
+(`automatic_minimum` without its min-auto precondition) must turn the matrix red.
+
+**What it removes.**
+- The per-context ratio code.
+- `percent_height`.
+- `indefinite_block_probe`'s special case, which becomes `initial_block_size`'s `None`.
+
+**Cost.** One call per box with a ratio, and nothing for boxes without one. No hot-path change: the ratio branch is
+already taken today.
+
+**Relation to IMA.**
+- `initial_block_size` is the input that IMA-KEYS projects as `reads_percent_block`.
+- `automatic_minimum` is a measure-side rule, not part of the intrinsic pair. RATIO lands before IMA-INTRINSIC and
+  needs no IMA change.
+
+**Failure class.** Add class 58, "one spec rule computed per context, each with a subset of its preconditions".
+- **The question:** for every rule that CSS states once and several algorithms apply, is it computed in one place,
+  and does a golden matrix over the rule's conditions × the contexts that apply it pass?
+- **The instances:** F1, the Codex finding, and 1102–1104.
+- **When:** RATIO adds the class with its matrix. `docs/failure-classes.md` is claimed by SCROLL-OVERFLOW-RANGE
+  today.
+
+**Revisit when** a Chrome golden needs a context to treat a ratio in a way the four functions cannot express. Then
+the module grows by a spec citation; the context gets no local rule.

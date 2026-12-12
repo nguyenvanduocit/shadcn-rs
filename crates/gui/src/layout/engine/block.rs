@@ -327,7 +327,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .or(clamped_style_size)
             .maybe_max(padding_border_size);
         let ratio = Ratio::find(
-            aspect_ratio,
+            &style,
             styled,
             box_sizing_adjustment,
             raw_min.maybe_add(box_sizing_adjustment),
@@ -375,6 +375,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             // runs before it must place no float there.
             let joins = block_ctx.is_some() && !establishes_new_bfc;
             let mut block_ctx = block_ctx;
+            let percent_height = percent_height(ratio).filter(|_| !super::sizing::indefinite_block_probe(&inputs));
             with_ratio(
                 view,
                 LayoutInput {
@@ -394,7 +395,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                         if last { block_ctx.as_deref_mut() } else { None },
                         Ask {
                             content: true,
-                            percent_height: percent_height(ratio),
+                            percent_height,
                         },
                     );
                     Laid { output, content }

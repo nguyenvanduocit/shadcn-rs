@@ -38,6 +38,16 @@ use taffy::{
 
 use super::axes::rect_add;
 
+/// A block-axis content probe can keep its percentage basis indefinite
+/// even when a preferred aspect ratio supplies a tentative height (D425).
+pub(super) fn indefinite_block_probe(input: &LayoutInput) -> bool {
+    input.run_mode == RunMode::ComputeSize
+        && input.axis == RequestedAxis::Vertical
+        && input.sizing_mode == SizingMode::ContentSize
+        && input.known_dimensions.height.is_none()
+        && !input.known_dimensions_are_definite.height
+}
+
 /// What a sizing keyword resolves to (Taffy's `SizingKeywordResolution`).
 pub(super) enum Keyword {
     /// Measure the box under this constraint.
@@ -163,7 +173,7 @@ pub(super) fn transfer(v: Size<Option<f32>>, ratio: Option<f32>, size: Size<Dime
 pub(super) struct Ratio {
     pub axis: AbsoluteAxis,
     pub size: f32,
-    /// Its content can make it larger (not a scroll container).
+    /// An automatic minimum on the ratio axis can grow a non-scroll container.
     pub content_minimum: bool,
     pub min: Option<f32>,
     pub max: Option<f32>,
@@ -177,7 +187,7 @@ impl Ratio {
     /// them a ratio may start from, `adjustment` its `box-sizing` one (the
     /// ratio is of the box `box-sizing` names), `min` and `max` its own.
     pub(super) fn find(
-        ratio: Option<f32>,
+        style: &impl CoreStyle,
         known: Size<Option<f32>>,
         adjustment: Size<f32>,
         min: Size<Option<f32>>,
@@ -185,7 +195,7 @@ impl Ratio {
         floor: Size<f32>,
         scroll_container: bool,
     ) -> Option<Self> {
-        let r = ratio?;
+        let r = ratio_of(style)?;
         let (axis, size) = match (known.width, known.height) {
             (Some(width), None) => (
                 AbsoluteAxis::Vertical,
@@ -201,7 +211,7 @@ impl Ratio {
         Some(Self {
             axis,
             size: size.maybe_clamp(min, max).max(floor),
-            content_minimum: !scroll_container,
+            content_minimum: !scroll_container && style.min_size().get_abs(axis).is_auto(),
             min,
             max,
             floor,

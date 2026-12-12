@@ -2009,6 +2009,171 @@ fn panic_part_way(css: bool) {
     assert_eq!(overflow_geometry(&live), overflow_geometry(&cold), "css {css}");
 }
 
+#[test]
+fn l2f_ratio_block_matches_chrome_in_each_placement() {
+    check_ratio_block(
+        auto(),
+        &[
+            (None, 1),
+            (Some((Display::Flex, FlexDirection::Column)), 4),
+            (Some((Display::Flex, FlexDirection::Row)), 8),
+        ],
+    );
+}
+
+#[test]
+fn l2f_ratio_min_height_zero_matches_chrome() {
+    check_ratio_block(
+        length(0.0),
+        &[
+            (None, 13),
+            (Some((Display::Block, FlexDirection::Column)), 12),
+            (Some((Display::Flex, FlexDirection::Column)), 16),
+        ],
+    );
+}
+
+fn ratio_block(min_height: LengthPercentageAuto) -> N {
+    let kids = [percent(0.5), length(60.0)].map(|height| {
+        N::row(
+            Style {
+                size: Size {
+                    width: length(20.0),
+                    height,
+                },
+                ..Style::default()
+            },
+            |_| {},
+        )
+    });
+    css_box(
+        Style {
+            display: Display::Block,
+            flex_direction: FlexDirection::Column,
+            size: Size {
+                width: length(60.0),
+                height: auto(),
+            },
+            min_size: Size {
+                width: auto(),
+                height: min_height,
+            },
+            aspect_ratio: Some(2.0),
+            ..Style::default()
+        },
+        Vec::from(kids),
+    )
+}
+
+fn check_ratio_block(min_height: LengthPercentageAuto, placements: &[(Option<(Display, FlexDirection)>, usize)]) {
+    let golden = include_str!("chrome_layout/engine/ratio_block.chrome");
+    let rects: Vec<[f32; 4]> = golden
+        .lines()
+        .filter(|line| line.trim_start().starts_with("div "))
+        .map(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            std::array::from_fn(|_| fields.next().expect("Chrome coordinate").parse().expect("pixels"))
+        })
+        .collect();
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut faults = Vec::new();
+    for &(parent, first) in placements {
+        let block = ratio_block(min_height);
+        let mut root = match parent {
+            Some((display, flex_direction)) => {
+                let parent = css_box(
+                    Style {
+                        display,
+                        flex_direction,
+                        ..Style::default()
+                    },
+                    vec![block],
+                );
+                // The HTML fixture places each auto-width parent in a 400px block.
+                css_box(
+                    Style {
+                        display: Display::Block,
+                        size: Size {
+                            width: length(400.0),
+                            height: auto(),
+                        },
+                        ..Style::default()
+                    },
+                    vec![parent],
+                )
+            }
+            None => block,
+        };
+        root.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        let actual = boxes(if parent.is_some() { &root.children[0] } else { &root });
+        let expected = rects[first..first + 3 + usize::from(parent.is_some())]
+            .iter()
+            .map(|&[x, y, w, h]| [x - rects[first][0], y - rects[first][1], w, h])
+            .collect::<Vec<_>>();
+        if actual != expected {
+            faults.push(format!("fixture box {first}: {actual:?} versus Chrome {expected:?}"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn l2f_hidden_grid_edits_match_a_fresh_tree() {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut faults = Vec::new();
+    for schedule in FOUR {
+        let mut rng = Rng(1040);
+        let mut hidden = [false; 6];
+        let make = |hidden: &[bool; 6]| {
+            fixed_grid(
+                hidden
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &hide)| {
+                        let mut row = label_row(i);
+                        if hide {
+                            row.style.display = Display::None;
+                        }
+                        row
+                    })
+                    .collect(),
+            )
+        };
+        let mut live = make(&hidden);
+        live.compute_root(space, &mut Count::default(), schedule);
+        for step in 0..16 {
+            let i = rng.below(hidden.len());
+            hidden[i] = !hidden[i];
+            let row = &mut live.children[i];
+            row.style.display = if hidden[i] { Display::None } else { Display::Flex };
+            let change = row.settle(true, false, Change::None);
+            live.settle_child(i, change);
+            live.compute_root(space, &mut Count::default(), schedule);
+            let mut cold = make(&hidden);
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            for (j, &hide) in hidden.iter().enumerate() {
+                if hide {
+                    let (a, b) = (&live.children[j], &cold.children[j]);
+                    if a.layout() != b.layout() || a.children[0].layout() != b.children[0].layout() {
+                        faults.push(format!(
+                            "{schedule:?} edit {step} child {j}: live {}, cold {}",
+                            a.layout().order,
+                            b.layout().order
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
 fn boxes(n: &N) -> Vec<[f32; 4]> {
     fn go(n: &N, out: &mut Vec<[f32; 4]>) {
         let l: &Layout = n.layout();

@@ -266,7 +266,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             .maybe_max(padding_border_sum));
         let overflow = style.overflow();
         let ratio = Ratio::find(
-            aspect_ratio,
+            &style,
             styled,
             box_sizing_adjustment,
             raw_min.maybe_add(box_sizing_adjustment),
@@ -294,9 +294,12 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
 
     // The definiteness flags apply only to sizes the parent gave; those
     // from the node's own style are definite.
-    let known_dimensions_are_definite = inputs
+    let mut known_dimensions_are_definite = inputs
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |is_definite, known| is_definite || known.is_none());
+    if ratio.is_some() && super::sizing::indefinite_block_probe(&inputs) {
+        known_dimensions_are_definite.height = false;
+    }
     let mut inputs = LayoutInput {
         known_dimensions: styled,
         known_dimensions_are_definite,
@@ -923,9 +926,15 @@ fn size_probe(
         known_dimensions: known,
         known_dimensions_are_definite: Size {
             width: true,
-            height: true,
+            // A column item's base and content-size suggestion start at
+            // indefinite block size, including for percentage descendants.
+            height: is_row(dir),
         },
-        parent_size: parent,
+        parent_size: if is_row(dir) {
+            parent
+        } else {
+            Size { height: None, ..parent }
+        },
         available_space: available,
         sizing_mode: SizingMode::ContentSize,
         axis: main_axis(dir).into(),
@@ -1510,15 +1519,19 @@ fn content_contribution<S: NodeStyle, L: Measure>(
                 ckd
             };
 
-            let measured_main_size = view.measure_child_size(
-                id(item.child),
-                child_known_dimensions,
-                constants.node_inner_size,
-                child_available_space,
-                SizingMode::ContentSize,
-                main_axis(dir),
-                Line::FALSE,
-            );
+            let measured_main_size = view
+                .child_layout(
+                    id(item.child),
+                    size_probe(
+                        child_known_dimensions,
+                        constants.node_inner_size,
+                        child_available_space,
+                        dir,
+                    ),
+                    None,
+                )
+                .size
+                .main(dir);
             let transferred_main_size = item
                 .aspect_ratio
                 .zip(child_known_dimensions.cross(dir))
@@ -1732,7 +1745,15 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
                             child.target_size.height.into()
                         },
                     },
-                    known_dimensions_are_definite: item_known_dimension_definiteness(constants, child),
+                    known_dimensions_are_definite: {
+                        let mut definite = item_known_dimension_definiteness(constants, child);
+                        // The row asks for the natural cross size. A ratio
+                        // supplies a percentage basis in this measurement.
+                        if constants.is_row && child_cross.is_none() {
+                            definite.height = true;
+                        }
+                        definite
+                    },
                     parent_size: constants.node_inner_size,
                     available_space: Size {
                         width: if constants.is_row {
@@ -2395,11 +2416,31 @@ fn calculate_layout_line<S: NodeStyle, L: Measure>(
 
 /// An item's final layout's input.
 fn final_input(item: &Item, constants: &Constants) -> LayoutInput {
+    let mut known = item.target_size.map(Some);
+    // When the row used the item's natural ratio height, lay it out
+    // with that same percentage basis. Stretch to a different line
+    // height still supplies the item its actual imposed size.
+    if constants.is_row
+        && !constants.has_definite_cross_size
+        && item.aspect_ratio.is_some()
+        && item.size_style.height.is_auto()
+        && item
+            .transferred_min
+            .height
+            .is_none_or(|min| item.target_size.height > min)
+        && item
+            .transferred_max
+            .height
+            .is_none_or(|max| item.target_size.height < max)
+        && item.target_size.height == item.hypothetical_inner_size.height
+    {
+        known.height = None;
+    }
     LayoutInput {
         run_mode: RunMode::PerformLayout,
         sizing_mode: SizingMode::ContentSize,
         axis: RequestedAxis::Both,
-        known_dimensions: item.target_size.map(Some),
+        known_dimensions: known,
         known_dimensions_are_definite: item_known_dimension_definiteness(constants, item),
         parent_size: constants.node_inner_size,
         available_space: size_sub(constants.container_size, item.margin.sum_axes()).map(|s| s.max(0.0).into()),
