@@ -127,7 +127,22 @@ Progress (updated as tasks land):
   architect.
 - RATIO merged 8c4f5495 (1102, 1103, 1104, 1108, 1119, 1120). Enforcement is by an opaque `Ratio` type. The Chrome
   covering array has 2,789 rows. r2 PASS from both reviewers.
-- Order now: FOLLOW-WITHIN → HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
+- FOLLOW-WITHIN merged a3f9ba7b (1122). r1 failed both reviews. The architect ruled D436: enabling follow only arms
+  it, setters are judged against the last settled position, and there is one end tolerance per scroller (class 61).
+  r2 passed both reviews.
+- IMA-INTRINSIC r1 (6.3-astra xhigh; 1111, 1112, 1125): layout_bench 170,007 → 145,006 misses. Both reviews
+  failed: 9 Chrome-145 cases from Codex, plus class-58 flex cases and five red Taffy-oracle generators from Claude.
+  The architect ruled D437: intrinsic sizing shares item construction (flex) and track sizing (grid) with layout,
+  and the phase is a type. The cold referee lays out under MinContent/MaxContent and never calls intrinsic.rs. The
+  pair store is bounded at 16 per node. r2 is paused while HANDLE-WORKLIST r2 writes.
+- HANDLE-WORKLIST r1 (#922): steady instructions 188,045 → 151,062, with 0 owner runs at rest at 1k and 100k rows.
+  Codex FAIL with 3 IMPORTANT findings:
+  - a feedback mark does not make the frame busy;
+  - eligibility is tied to Mounted;
+  - a thumb press releases Row without marking.
+
+  Claude PASS with 3 NITs. r2 is the only writer.
+- Order now: HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
   L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).
 - Order now: L2F-BASELINE → SCROLL-OUTPUTS → ON-LAYOUT-REMOVE r2 → HANDLE-WORKLIST → RATIO → IMA-INTRINSIC → IMA-KEYS

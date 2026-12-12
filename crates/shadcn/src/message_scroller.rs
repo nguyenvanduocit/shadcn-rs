@@ -1225,6 +1225,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "instruction counters require a quiet machine and a single test thread"]
+    fn steady_message_scroller_worklist() {
+        use gui::testing::phase;
+        use std::time::Duration;
+
+        let mut samples = Vec::new();
+        for rows in [1_000, 100_000] {
+            let msgs = Signal::new(thread_of(rows));
+            let (mut scene, state) = scenario(MessageScrollerProps::default(), msgs);
+            scene.rest(Duration::from_secs(2)).unwrap();
+            let before = state.engine.with(|e| e.owner_runs);
+            assert!(before > 0);
+            phase::arm().unwrap();
+            for _ in 0..4 {
+                scene.wait(Duration::from_nanos(16_666_667));
+                scene.frame("steady thread").unwrap();
+            }
+            let spent = phase::take();
+            let runs = state.engine.with(|e| e.owner_runs).saturating_sub(before);
+            let visits = spent.marks_of("scroll_handle");
+            let takes = spent.marks_of("take_handle");
+            let plans = spent.marks_of("list_take");
+            println!(
+                "STEADY_LIST-MEASURE message_scroller_{rows}: owner_runs {runs} handle_visits {visits} list_steps {plans} plan_visits {takes}"
+            );
+            samples.push((runs, visits, plans, takes));
+        }
+        assert_eq!(samples, [(0, 0, 0, 0); 2]);
+    }
+
+    #[test]
     fn a_message_never_built_lands_exactly_at_its_edge() {
         let msgs = Signal::new(thread_of(100_000));
         let (mut s, state) = scenario(

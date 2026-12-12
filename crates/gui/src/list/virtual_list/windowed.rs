@@ -171,6 +171,7 @@ impl ListState {
             l.write(self.0, |s| {
                 s.planned_at = at;
                 if !kept {
+                    s.scroll.mark_feedback();
                     s.plans = s.plans.wrapping_add(1);
                     s.planned = Some((s.plans, Rc::new(plan)));
                 }
@@ -347,7 +348,7 @@ pub fn virtual_each_in<E: IntoElement>(
     };
     LISTS.with_borrow(|lists| {
         lists.write(s.0, |st| {
-            st.settled_layout = None;
+            st.scroll.mark_feedback();
             st.windowed = true;
         })
     });

@@ -235,12 +235,16 @@ fn steady_list_hook_counts() -> Result<(), ScenarioError> {
     let bindings = reports.iter().map(|r| r.bindings).sum::<u64>();
     let hover_at = spent.marks_of("hover_at");
     let list_measure = spent.marks_of("list_measure");
+    let visits = spent.marks_of("scroll_handle");
+    let takes = spent.marks_of("take_handle");
+    let plans = spent.marks_of("list_take");
     println!(
-        "STEADY_LIST_HOOK-MEASURE rest: setups {setups} unmounts {unmounts} bindings {bindings} hover_at {hover_at} list_measure {list_measure}"
+        "STEADY_LIST_HOOK-MEASURE rest: setups {setups} unmounts {unmounts} bindings {bindings} hover_at {hover_at} list_measure {list_measure} handle_visits {visits} list_steps {plans} plan_visits {takes}"
     );
     assert_eq!((setups, unmounts, bindings), (0, 0, 0));
     assert_eq!(hover_at, 0, "resting pointer");
     assert_eq!(list_measure, 0, "settled list");
+    assert_eq!((visits, plans, takes), (0, 0, 0));
     Ok(())
 }
 

@@ -64,6 +64,10 @@ impl Pins {
         self.focus_row = row;
     }
 
+    pub(super) fn changed(&self) -> bool {
+        self.changed
+    }
+
     /// Whether one changed since last asked.
     pub(super) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)

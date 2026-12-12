@@ -1,10 +1,12 @@
 //! ADR-0054. The referee observes the presented tree and owns the data model.
 use super::*;
+use crate::list::virtual_list::LIST_STEPS;
 use crate::list::{Edge, Hold, RowLayout, Stick};
 use crate::reactive::{Effect, Scope, watch};
 
 mod feedback;
 mod tolerance;
+pub(super) mod worklist;
 
 #[test]
 fn class2_feedback_loop_names_the_effect_at_the_pass_limit() {
@@ -1027,6 +1029,7 @@ fn replay_scroll_outputs(seed: u64, cold: bool) {
 #[test]
 fn class2_9_11_13_57_59_seeded_scroll_outputs() {
     crate::testing::run_seeded(6, &[1113, 1114, 1122], |seed| {
+        worklist::generated(seed);
         tolerance::generated(seed, crate::app::cold_check_asked());
         replay_scroll_outputs(seed, crate::app::cold_check_asked())
     });
@@ -1278,6 +1281,7 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
         last_flags = Some(want_flags);
         last_range = Some(want_range);
         last = Some(want);
+        assert_eq!(worklist::visits(&mut scene), 0, "idle after {label}");
     }
     scope.dispose();
     trace
@@ -1401,6 +1405,7 @@ fn replay_tail(seed: u64, cold: bool, grow: bool) {
         changes = changes.saturating_add(u32::from(previous.as_ref() != Some(&want)));
         assert_eq!(runs.get(), changes, "{label}");
         previous = Some(want);
+        assert_eq!(worklist::visits(&mut scene), 0, "idle after {label}");
     }
     scope.dispose();
 }
@@ -1431,11 +1436,15 @@ fn class11_13_57_referee_rejects_forced_publication_and_missed_wheel() {
         });
         let scope = Scope::new();
         let runs = scope.run(|| counter(move || read(list)));
+        let before_visits = crate::app::HANDLE_VISITS.with(Cell::get);
+        let before_steps = LIST_STEPS.with(Cell::get);
         for _ in 0..4 {
             scene.frame("idle").unwrap();
         }
         let steady = runs.get().saturating_sub(1);
-        assert_eq!(steady, 0);
+        let visits = crate::app::HANDLE_VISITS.with(Cell::get).saturating_sub(before_visits);
+        let steps = LIST_STEPS.with(Cell::get).saturating_sub(before_steps);
+        assert_eq!((steady, visits, steps), (0, 0, 0));
         let before = list.view();
         // A reader scheduled only by changes in geometry misses edge intent.
         let missed = scope.run(|| counter(move || (list.view(), crate::reactive::untracked(|| list.wheels()))));
@@ -1452,6 +1461,6 @@ fn class11_13_57_referee_rejects_forced_publication_and_missed_wheel() {
         });
         assert_ne!(runs.get(), 2);
         scope.dispose();
-        eprintln!("STEADY_LIST-MEASURE rows={n} owner_runs={steady}");
+        eprintln!("STEADY_LIST-MEASURE rows_{n}: owner_runs {steady} handle_visits {visits} list_steps {steps}");
     }
 }

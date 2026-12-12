@@ -862,7 +862,7 @@ impl LayoutTree {
             frame.report_duplicate_refs();
             crate::focus::publish(frame);
         }
-        publication_step(|| frame.order_subscriptions());
+        publication_step(|| frame.order_subscriptions(!self.detached));
         if !self.detached {
             // Every member has joined: lists watched see them whole.
             crate::reactive::untracked(|| self.lists.end_pass());

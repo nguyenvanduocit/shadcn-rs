@@ -1154,7 +1154,7 @@ impl Pipeline {
             let frame = self.tree.frame_for_callbacks();
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("hook_scroll");
-            let hooks = frame.with_current(|| {
+            let (hooks, requested) = frame.with_current(|| {
                 let feedback = reactive::LayoutFeedback::begin(pass < LAYOUT_PASSES);
                 let scrolled = after_layout(frame);
                 let requested = feedback.has_request();
@@ -1177,7 +1177,7 @@ impl Pipeline {
                     }
                 }
                 if pass == LAYOUT_PASSES {
-                    return true;
+                    return (true, requested);
                 }
                 // Ordinary writes count through the layout and structure
                 // marks they actually produced, never the writer log.
@@ -1190,7 +1190,10 @@ impl Pipeline {
                 let settled = self.input_state.settle(&self.tree);
                 #[cfg(feature = "testing")]
                 crate::testing::phase::mark("hook_exits");
-                scrolled | posted | settled | crate::component::end_hidden_exits()
+                (
+                    scrolled | posted | settled | crate::component::end_hidden_exits(),
+                    requested,
+                )
             });
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("take_due");
@@ -1209,7 +1212,9 @@ impl Pipeline {
                 self.input_state.sync_focus(&self.tree);
             }
             if pass == LAYOUT_PASSES {
-                if !self.deferred_scroll.is_empty() {
+                // A request such as revealing a child can survive the cap
+                // with no geometry change and hence no deferred publication.
+                if requested || !self.deferred_scroll.is_empty() {
                     crate::component::frame_due();
                 }
                 break;
@@ -2143,27 +2148,40 @@ fn input_kind(input: &Input) -> crate::profile::InputKind {
     }
 }
 
-/// Run the scroll handles' hooks on `frame`, each once; whether any changed
-/// what the frame is built from.
-/// What each scroll container's render built its children from, taken in
-/// by its owner after a layout pass laid them out (each pass, the last too).
-/// Whether one put its container elsewhere.
+/// Only dirty subscriptions, in the order the frame would have visited
+/// them. Missing handles have been detached since the mark.
+fn pending_scroll(frame: &Frame, drain: bool) -> smallvec::SmallVec<[(usize, ScrollHandle); 4]> {
+    let mut jobs: smallvec::SmallVec<[_; 4]> = crate::focus::scroll_work(drain)
+        .into_iter()
+        .filter_map(|h| Some((*frame.handle_order.get(&h)?, h)))
+        .collect();
+    jobs.sort_unstable_by_key(|&(rank, _)| std::cmp::Reverse(rank));
+    jobs
+}
+
+fn scroll_plan(frame: &Frame, rank: usize) -> Option<&crate::scroll::Built> {
+    let index = frame.at_address(*frame.handles.get(rank)?)?;
+    frame.behaviour(index)?.scroll_built.as_ref()
+}
+
+/// Let the owner apply its plan before a repeat placement, including on
+/// the last pass. Feedback still needs to publish the result.
 fn take_built(frame: &Frame) -> bool {
     let mut moved = false;
-    for (handle, built) in frame.handles.iter().filter_map(|&slot| {
-        let b = frame.behaviour(frame.at_address(slot)?)?;
-        Some((b.scroll.as_ref()?, b.scroll_built.as_ref()))
-    }) {
-        moved |= handle.take_built(built);
+    let mut jobs = pending_scroll(frame, false);
+    while let Some((rank, handle)) = jobs.pop() {
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("take_handle");
+        moved |= handle.take_built(scroll_plan(frame, rank));
     }
     moved
 }
 
 #[cfg(test)]
 crate::engine::engine_local! {
-    /// The handles `after_layout` looked up among those it ran (a cost
-    /// test, Opus r11).
-    [Fork] pub(crate) static HANDLE_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// A pass can now visit zero handles. Measure both independently.
+    [Fork] pub(crate) static FEEDBACK_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    [Fork] pub(crate) static HANDLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The broken variant of TIMER-SPAN-REDRAW D1 (tests): a composited
     /// motion's end is decided after the timer turn, not before it.
     [Fresh] static DECIDE_LATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2186,24 +2204,29 @@ const fn decides_late() -> bool {
     false
 }
 
-/// Run each tracked handle's hooks once: a handle tracked by more than
-/// one container runs at its first. The ones run are a set (Opus r11: a
-/// scan of those before each was 2.3 s a frame at 20,000 handles).
-fn after_layout(frame: &Frame) -> bool {
-    let mut ran: crate::hash::Set<ScrollHandle> = crate::hash::Set::default();
-    let mut changed = false;
-    for (handle, built) in frame.handles.iter().filter_map(|&slot| {
-        let b = frame.behaviour(frame.at_address(slot)?)?;
-        Some((b.scroll.as_ref()?, b.scroll_built.as_ref()))
-    }) {
-        #[cfg(test)]
-        HANDLE_COMPARES.with(|c| c.set(c.get().saturating_add(1)));
-        if !ran.insert(*handle) {
-            continue;
+/// Pending work belongs to the window again if a list step unwinds.
+struct ScrollBatch(smallvec::SmallVec<[(usize, ScrollHandle); 4]>);
+
+impl Drop for ScrollBatch {
+    fn drop(&mut self) {
+        for &(_, h) in &self.0 {
+            h.mark_feedback();
         }
+    }
+}
+
+fn after_layout(frame: &Frame) -> bool {
+    #[cfg(test)]
+    FEEDBACK_PASSES.with(|c| c.set(c.get().saturating_add(1)));
+    let mut batch = ScrollBatch(pending_scroll(frame, true));
+    let mut changed = false;
+    while let Some(&(rank, handle)) = batch.0.last() {
+        #[cfg(test)]
+        HANDLE_VISITS.with(|c| c.set(c.get().saturating_add(1)));
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("scroll_handle");
-        changed |= handle.after_layout(built);
+        changed |= handle.after_layout(scroll_plan(frame, rank));
+        batch.0.pop();
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("hook_scroll");
     }

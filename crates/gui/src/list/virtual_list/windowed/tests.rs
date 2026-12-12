@@ -144,7 +144,11 @@ fn steady_list_hook_seeded_geometry_and_owner_reads() {
                 _ => list.scroll_to_row_centred(999 - near_edge),
             });
             scene.settle().unwrap();
-            scene.frame("rest at the clamped position").unwrap();
+            assert_eq!(
+                list_outputs::worklist::visits(&mut scene),
+                0,
+                "idle after resize {step}"
+            );
             check_anchor(&scene);
         }
     });
@@ -1126,6 +1130,7 @@ fn list_anchor_seeded_splice_and_wake() {
                 options.iter().all(|option| oracle.contains(option)),
                 "seed {seed}, step {step}: {options:?}"
             );
+            assert_eq!(list_outputs::worklist::visits(&mut s), 0, "idle after splice {step}");
         }
     });
 }
@@ -3397,6 +3402,11 @@ fn pin_measure_seeded_against_cold_layout() {
                 prefix += height.unwrap_or(estimate);
             }
             assert_eq!(list.extent(), f64::from(prefix) / 64.0, "extent at step {step}");
+            assert_eq!(
+                list_outputs::worklist::visits(&mut s),
+                0,
+                "idle after pin resize {step}"
+            );
         }
         let row = 80_u64.saturating_add(rng.below(50));
         let old_height = 64.0 + f32::from(u16::try_from(rng.below(48)).unwrap());

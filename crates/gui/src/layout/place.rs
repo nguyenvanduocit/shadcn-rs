@@ -491,7 +491,7 @@ impl LayoutTree {
                     }
                     if fresh_behaviour {
                         let old_name = behaviour.semantics.node;
-                        let had_scroll = behaviour.scroll.is_some();
+                        let had_scroll = behaviour.scroll;
                         let had_window_key = behaviour.handlers.window_key.is_some();
                         let had_layer_policy = behaviour.handlers.layer.is_some();
                         *behaviour = Rc::clone(&ex.behaviour);
@@ -513,11 +513,11 @@ impl LayoutTree {
                             }
                         }
                         let window_key = ex.behaviour.handlers.window_key.is_some();
-                        let scroll = ex.behaviour.scroll.is_some();
+                        let scroll = ex.behaviour.scroll;
                         frame.change_subscriptions(
                             address,
                             (had_window_key != window_key).then_some(window_key),
-                            (had_scroll != scroll).then_some(scroll),
+                            (had_scroll != scroll).then_some(scroll.is_some()),
                         );
                         let layer_policy = ex.behaviour.handlers.layer.is_some();
                         if had_layer_policy != layer_policy {

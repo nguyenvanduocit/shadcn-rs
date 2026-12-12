@@ -366,6 +366,8 @@ struct WindowWork {
     owned: Vec<std::rc::Weak<dyn WindowOwned>>,
     /// Glide requests that a presented commit has not acknowledged.
     glide_requests: crate::scroll::GlideRequests,
+    /// Coalesce placement, input and list edits until post-layout feedback.
+    scroll_work: crate::hash::Set<crate::ScrollHandle>,
 }
 
 // A logged value (ADR-0034 S7, audited): `&WindowWork` changes nothing.
@@ -381,6 +383,7 @@ impl crate::engine::Parts for WindowWork {
             owned,
             speech,
             glide_requests,
+            scroll_work,
         } = self;
         speech.parts(out);
         for e in effects {
@@ -391,6 +394,7 @@ impl crate::engine::Parts for WindowWork {
         }
         crate::engine::whole(life, out);
         crate::engine::whole(glide_requests, out);
+        crate::engine::whole(scroll_work, out);
     }
 }
 impl crate::engine::sealed::Sealed for WindowWork {}
@@ -454,6 +458,31 @@ fn window_work<R>(salt: u64, f: impl FnOnce(&mut WindowWork) -> R) -> Option<R> 
         .ok()
         .flatten()
         .flatten()
+}
+
+pub(crate) fn mark_scroll(window: WindowId, handle: crate::ScrollHandle) {
+    if window_work(window.get(), |w| w.scroll_work.insert(handle)) == Some(true) {
+        // During feedback the current batch has already been taken. A new
+        // mark needs a pass even when no tracked layout input changed.
+        crate::reactive::LayoutFeedback::requested(window);
+    }
+}
+
+/// Take a snapshot before calling out. A mark made during feedback belongs
+/// to the next pass, even when its handle also occurs later in this batch.
+pub(crate) fn scroll_work(drain: bool) -> smallvec::SmallVec<[crate::ScrollHandle; 4]> {
+    let salt = window_id().get();
+    let pending: smallvec::SmallVec<[_; 4]> = WINDOW_WORK.with_borrow(|windows| {
+        windows
+            .get(&salt)
+            .into_iter()
+            .flat_map(|w| w.scroll_work.iter().copied())
+            .collect()
+    });
+    if drain && !pending.is_empty() {
+        window_work(salt, |w| w.scroll_work.clear());
+    }
+    pending
 }
 
 pub(crate) fn edit_glide_requests<R>(

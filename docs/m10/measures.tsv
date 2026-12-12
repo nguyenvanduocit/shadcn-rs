@@ -75111,3 +75111,71 @@ date	commit	case	key	value	note
 2026-12-13 02:27	8c4f5495	steady_list_hook/rest	bindings	0	
 2026-12-13 02:27	8c4f5495	steady_list_hook/rest	hover_at	0	
 2026-12-13 02:27	8c4f5495	steady_list_hook/rest	list_measure	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_1000	owner_runs	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_1000	handle_visits	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_1000	list_steps	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_1000	plan_visits	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_100000	owner_runs	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_100000	handle_visits	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_100000	list_steps	0	
+2026-12-13 03:31	a3f9ba7b	steady_list/message_scroller_100000	plan_visits	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	setups	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	unmounts	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	bindings	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	hover_at	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	list_measure	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	handle_visits	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	list_steps	0	
+2026-12-13 03:31	a3f9ba7b	steady_list_hook/rest	plan_visits	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/markdown	setups	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/markdown	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/markdown	bindings	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/markdown	layout_misses	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/markdown	nodes	481	
+2026-12-13 04:23	a3f9ba7b	gui-span/sentences	setups	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/sentences	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/sentences	bindings	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/sentences	layout_misses	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/sentences	nodes	102	
+2026-12-13 04:23	a3f9ba7b	gui-span/cursor_tokens	setups	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/cursor_tokens	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/cursor_tokens	bindings	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/cursor_tokens	layout_misses	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/cursor_tokens	nodes	2	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers steady	setups	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers steady	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers steady	bindings	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers steady	layout_misses	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers steady	span_anchor_visits	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers rebind	setups	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers rebind	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers rebind	bindings	10	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers rebind	layout_misses	10	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers rebind	span_anchor_visits	20	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers hover	setups	2	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers hover	unmounts	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers hover	bindings	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers hover	layout_misses	3	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers hover	span_anchor_visits	3	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	setups	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	unmounts	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	bindings	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	layout_misses	1	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	span_anchor_visits	0	
+2026-12-13 04:23	a3f9ba7b	gui-span/span_layers remove	misplaced_frames	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_1000	owner_runs	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_1000	handle_visits	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_1000	list_steps	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_1000	plan_visits	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_100000	owner_runs	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_100000	handle_visits	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_100000	list_steps	0	
+2026-12-13 04:23	a3f9ba7b	steady_list/message_scroller_100000	plan_visits	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	setups	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	unmounts	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	bindings	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	hover_at	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	list_measure	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	handle_visits	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	list_steps	0	
+2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	plan_visits	0	

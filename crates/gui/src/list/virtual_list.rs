@@ -138,6 +138,7 @@ const LIST_BAND: i64 = 1 << 22;
 crate::engine::engine_local! {
     [Shared("test instrumentation counts live list rebases on this thread")]
     pub(crate) static REBASES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    [Fork] static LIST_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn list_pixels(units: i64) -> f32 {
@@ -486,8 +487,6 @@ struct Lent {
 
 /// A list's state, in [`LISTS`].
 struct State {
-    /// Inputs that settled the last pass. Any list write drops the proof.
-    settled_layout: Option<SettledLayout>,
     /// Bumped when the window moves: the list renders again.
     version: Signal<u64>,
     /// The heights: a persistent tree, so the fork's copy of the state is
@@ -741,13 +740,6 @@ struct SettledEnd {
     data_max: u64,
 }
 
-struct SettledLayout {
-    stamp: (u64, f32),
-    no_scrollbar: bool,
-    version: u64,
-    plans: u64,
-}
-
 impl crate::engine::Parts for State {
     /// Each field that drops anything on its own box (S9, review r17): the
     /// shared ones let go of at once if live holds them too. Every field is
@@ -757,7 +749,6 @@ impl crate::engine::Parts for State {
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
         use crate::engine::whole;
         let Self {
-            settled_layout,
             version,
             extents,
             shape,
@@ -816,7 +807,6 @@ impl crate::engine::Parts for State {
         whole(viewport_path, out);
         // Data: nothing to drop.
         let _data = (
-            settled_layout,
             version,
             shape,
             lent,
@@ -872,7 +862,6 @@ impl crate::engine::ForkClone for State {
     /// states its cost.
     fn fork_clone(&self) -> Self {
         let Self {
-            settled_layout: _,
             version,
             extents,
             shape,
@@ -922,7 +911,6 @@ impl crate::engine::ForkClone for State {
             rewindow,
         } = self;
         Self {
-            settled_layout: None,
             version: *version,
             extents: extents.clone(),
             shape: *shape,
@@ -1748,7 +1736,6 @@ impl ListState {
     pub fn new(estimate: f32) -> Self {
         let scroll = ScrollHandle::new();
         let state = State {
-            settled_layout: None,
             version: detached(|| Signal::labeled("virtual list", 0)),
             extents: ExtentTree::new(0, units(estimate)),
             shape: 0,
@@ -1921,12 +1908,16 @@ impl ListState {
         let tell = crate::reactive::phase() != crate::reactive::Phase::Render;
         let wrote = LISTS.with_borrow(|l| {
             l.write(self.0, |s| {
-                s.settled_layout = None;
+                let stick = s.stick;
                 let released_rows = added != 0.0 && end_alignment(s);
                 absorb(s, added);
                 let out = f(s);
-                let changed = tell && (s.pins.take_changed() || released_rows);
-                (out, changed.then_some(s.version))
+                let changed = if tell { s.pins.take_changed() } else { s.pins.changed() } || released_rows;
+                // A policy can change without a new plan or any motion.
+                if changed || s.stick != stick {
+                    s.scroll.mark_feedback();
+                }
+                (out, (tell && changed).then_some(s.version))
             })
         });
         let (out, version) = wrote?;
@@ -2494,13 +2485,20 @@ impl ListState {
     /// does; `None`: it fills the height its parent gives it.
     pub fn fit_rows(&self, max: Option<f32>) {
         let _command = crate::reactive::LayoutFeedback::command("ListState::fit_rows");
-        self.write(|s| s.fit = max);
+        self.write(|s| {
+            if std::mem::replace(&mut s.fit, max) != max {
+                s.scroll.mark_feedback();
+            }
+        });
     }
 
     /// Draw no scrollbar (`scrollbar-width: none`), or draw it again.
     pub fn hide_scrollbar(&self, hide: bool) {
         let _command = crate::reactive::LayoutFeedback::command("ListState::hide_scrollbar");
-        if let Some(no_scrollbar) = self.read(|s| s.no_scrollbar) {
+        if let Some((no_scrollbar, scroll)) = self.read(|s| (s.no_scrollbar, s.scroll))
+            && no_scrollbar.get_untracked() != hide
+        {
+            scroll.mark_feedback();
             no_scrollbar.set(hide);
         }
     }
@@ -3063,8 +3061,8 @@ impl ListState {
     }
 
     fn bump(&self) {
-        crate::reactive::LayoutFeedback::requested();
-        if let Some(version) = self.read(|s| s.version) {
+        if let Some((version, scroll)) = self.read(|s| (s.version, s.scroll)) {
+            scroll.mark_feedback();
             version.update(|v| *v = v.wrapping_add(1));
         }
     }
@@ -3140,6 +3138,8 @@ impl ListState {
     /// viewport is, and whether the window must move (another pass).
     /// `scroll` is its scroll container's handle (its own for life).
     fn laid_out(&self, scroll: ScrollHandle, l: &ScrollLayout, built: Option<&crate::scroll::Built>) -> bool {
+        #[cfg(test)]
+        LIST_STEPS.with(|c| c.set(c.get().saturating_add(1)));
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_take");
         if let Some(b) = built
@@ -3147,23 +3147,6 @@ impl ListState {
         {
             // A structural edit discarded the plan and woke its source.
             // The *next* layout will report the new items' boxes.
-            return false;
-        }
-        let stamp = scroll.list_layout_stamp(l);
-        if let Some(hold) = self
-            .peek(|s| {
-                let cached = s.settled_layout.as_ref()?;
-                (Some(cached.stamp) == stamp
-                    && cached.plans == s.plans
-                    && cached.version == s.version.get_untracked()
-                    && cached.no_scrollbar == s.no_scrollbar.get_untracked())
-                .then_some(s.stick == Stick::End && s.near_end.is_none())
-            })
-            .flatten()
-        {
-            if hold {
-                scroll.hold_end_y(EndHold::Persistent);
-            }
             return false;
         }
         let width = l.bounds.width;
@@ -3432,21 +3415,6 @@ impl ListState {
                     })
                 })
                 .collect();
-            if !retry
-                && !thumb_moved
-                && !fitted
-                && !refocused
-                && s.to_end == EndJump::Idle
-                && applied.is_some()
-                && let Some(stamp) = stamp
-            {
-                s.settled_layout = Some(SettledLayout {
-                    stamp,
-                    version: s.version.get_untracked(),
-                    plans: s.plans,
-                    no_scrollbar: s.no_scrollbar.get_untracked(),
-                });
-            }
             (s.outputs, outputs::Publication::capture(s, view, laid_out))
         }) else {
             return false;

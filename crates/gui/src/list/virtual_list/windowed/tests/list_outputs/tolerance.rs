@@ -144,6 +144,7 @@ fn replay_band(pane: Pane, within: f32, edits: &[Edit], cold: bool) {
         assert_eq!(pane.at_end(), held, "{edit:?}, within {within}");
         assert_eq!(reads.get(), expected_runs, "{edit:?}, within {within}");
         assert_eq!(commands.get(), 1, "the command must not subscribe its effect");
+        assert_eq!(worklist::visits(&mut scene), 0, "idle after {edit:?}");
     }
     scope.dispose();
 }
@@ -440,6 +441,7 @@ fn policy_steps(pane: Pane, seed: u64) {
                 assert_eq!(list.stick() != Stick::Free, allowed && expected, "{step:?}");
             }
             assert_eq!(reads.get(), runs, "{step:?}");
+            assert_eq!(worklist::visits(&mut scene), 0, "idle after {step:?}");
             if matches!(step.as_slice(), [Rest]) {
                 assert_eq!(reads.get(), before);
             }

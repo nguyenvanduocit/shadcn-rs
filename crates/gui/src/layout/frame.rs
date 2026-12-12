@@ -1095,6 +1095,8 @@ pub struct Frame {
     pub(crate) focus_revision: usize,
     /// The nodes that hold a scroll handle.
     pub(crate) handles: Vec<Slot>,
+    /// First subscription in paint order. Rebuilt only with the subscriber order.
+    pub(crate) handle_order: crate::hash::Map<crate::ScrollHandle, usize>,
     /// The nodes with window key handlers, in paint order.
     pub(crate) window_keys: Vec<Slot>,
     subscriber_order_dirty: bool,
@@ -1656,6 +1658,7 @@ impl Frame {
                 }
                 if behaviour.scroll.is_some() {
                     self.handles.retain(|&i| i != slot);
+                    self.subscriber_order_dirty = true;
                 }
                 if behaviour.handlers.window_key.is_some() {
                     self.window_keys.retain(|&i| i != slot);
@@ -1706,28 +1709,51 @@ impl Frame {
             if let Some(present) = change {
                 entries.retain(|&i| i != slot);
                 entries.extend(present.then_some(slot));
-                self.subscriber_order_dirty |= present;
+                self.subscriber_order_dirty = true;
             }
         }
     }
 
-    pub(super) fn order_subscriptions(&mut self) {
-        if !std::mem::take(&mut self.subscriber_order_dirty) || (self.handles.len() <= 1 && self.window_keys.len() <= 1)
-        {
+    pub(super) fn order_subscriptions(&mut self, live: bool) {
+        if !std::mem::take(&mut self.subscriber_order_dirty) {
             return;
         }
-        let mut handles = std::mem::take(&mut self.handles);
-        let mut keys = std::mem::take(&mut self.window_keys);
-        handles.clear();
-        keys.clear();
-        for (i, _) in self.published_entries() {
-            if let Some((b, slot)) = self.behaviour(i).zip(self.address(i)) {
-                handles.extend(b.scroll.is_some().then_some(slot));
-                keys.extend(b.handlers.window_key.is_some().then_some(slot));
+        if self.handles.len() > 1 || self.window_keys.len() > 1 {
+            let mut handles = std::mem::take(&mut self.handles);
+            let mut keys = std::mem::take(&mut self.window_keys);
+            handles.clear();
+            keys.clear();
+            for (i, _) in self.published_entries() {
+                if let Some((b, slot)) = self.behaviour(i).zip(self.address(i)) {
+                    handles.extend(b.scroll.is_some().then_some(slot));
+                    keys.extend(b.handlers.window_key.is_some().then_some(slot));
+                }
+            }
+            self.handles = handles;
+            self.window_keys = keys;
+        }
+        // The index owns the route to feedback. A duplicated handle has
+        // one subscription until its last slot disappears.
+        let mut previous = std::mem::take(&mut self.handle_order);
+        let window = crate::focus::window_id();
+        for (rank, &slot) in self.handles.iter().enumerate() {
+            if let Some(handle) = self
+                .at_address(slot)
+                .and_then(|i| self.behaviour(i))
+                .and_then(|b| b.scroll)
+                && let std::collections::hash_map::Entry::Vacant(slot) = self.handle_order.entry(handle)
+            {
+                slot.insert(rank);
+                if live && previous.remove(&handle).is_none() {
+                    handle.subscribe(window);
+                }
             }
         }
-        self.handles = handles;
-        self.window_keys = keys;
+        if live {
+            for handle in previous.into_keys() {
+                handle.unsubscribe(window);
+            }
+        }
     }
 
     pub(super) fn track_layer_policy(&mut self, slot: Slot, present: bool) {

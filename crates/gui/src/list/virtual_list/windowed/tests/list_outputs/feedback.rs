@@ -86,7 +86,7 @@ fn class2_poc_unread() {
         let h = ScrollHandle::new();
         let height = Signal::new(280.0);
         let mut s = scroller(h, height);
-        let before = crate::app::HANDLE_COMPARES.with(Cell::get);
+        let before = crate::app::FEEDBACK_PASSES.with(Cell::get);
         let unread = Signal::new(0.0);
         let owner = watch(
             move || h.layout().unwrap(),
@@ -102,7 +102,7 @@ fn class2_poc_unread() {
         s.frame("one correction").unwrap();
         assert_eq!(s.presented().scroll.first().unwrap().offset.1, 40.0);
         assert_eq!(
-            crate::app::HANDLE_COMPARES.with(Cell::get) - before,
+            crate::app::FEEDBACK_PASSES.with(Cell::get) - before,
             2,
             "writes {writes}"
         );
@@ -308,7 +308,7 @@ fn class2_unread_list_telemetry_does_not_cost_a_pass() {
                 .height(100.0)
                 .into_element()
         });
-        let before = crate::app::HANDLE_COMPARES.with(Cell::get);
+        let before = crate::app::FEEDBACK_PASSES.with(Cell::get);
         let sink = Signal::new(0.0);
         let owner = Effect::new(move || {
             let top = l.view().top;
@@ -322,7 +322,7 @@ fn class2_unread_list_telemetry_does_not_cost_a_pass() {
             assert_eq!(l.view().top, f64::from(turn) * 40.0);
         }
         assert_eq!(
-            crate::app::HANDLE_COMPARES.with(Cell::get) - before,
+            crate::app::FEEDBACK_PASSES.with(Cell::get) - before,
             8,
             "writes {writes}"
         );

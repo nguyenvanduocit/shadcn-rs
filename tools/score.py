@@ -86,7 +86,10 @@ SKIP = ("crates/gui/src/component.rs", "crates/gui/src/component/", "crates/shad
 MEASURE_LINE = re.compile(r"^\.*([\w-]+)-MEASURE (.+?): (.*)$")
 # Structural counts: any rise is a REGRESS. The layout keys (ADR-0042, D125) are schedule-independent by
 # ADR-0039's invariant; a LAYOUT-MEASURE harness asserts that itself before it prints.
-EXACT = ("setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk", "ui_frames", "sticky_writes")
+EXACT = (
+    "setups", "unmounts", "bindings", "layout_calls", "layout_misses", "overflow_walk", "ui_frames", "sticky_writes",
+    "owner_runs", "handle_visits", "list_steps", "plan_visits",
+)
 FRAME_EXACT = (
     "placed", "hit_visits", "walk_visits", "insert_walk_visits",
     "offset_writes", "access_sent", "rebases",
@@ -228,7 +231,7 @@ def test_measure_ratchet() -> None:
     from io import StringIO
     from unittest.mock import Mock, patch
 
-    keys = ("setups", "unmounts", "bindings")
+    keys = ("setups", "unmounts", "bindings", "owner_runs", "handle_visits", "list_steps", "plan_visits")
     original = "date\tcommit\tcase\tkey\tvalue\tnote\n" + "".join(
         f"date\tcommit\tgui-span/steady\t{key}\t0\t\n" for key in keys
     )
@@ -239,7 +242,7 @@ def test_measure_ratchet() -> None:
         manifest.read_text.return_value = "SHADCN_RS_AGENT=GUI-SPAN cargo test --test span_measure\n"
         tsv = Mock()
         tsv.read_text.side_effect = baseline.getvalue
-        harness_result = (0, "GUI-SPAN-MEASURE steady: setups 1 unmounts 1 bindings 1")
+        harness_result = (0, "GUI-SPAN-MEASURE steady: " + " ".join(f"{key} 1" for key in keys))
 
         def command(*args):
             return harness_result if args[0] == "bash" else (0, "fixture")
@@ -252,6 +255,8 @@ def test_measure_ratchet() -> None:
                 patch(f"{__name__}.open", return_value=nullcontext(baseline), create=True), \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             assert main(["--measure", "--only", "GUI-SPAN", "--write"]) == 2
+            _, notes = measure(True, "fixture", "GUI-SPAN")
+            assert notes == [f"REGRESS measure gui-span/steady {key} 0 -> 1" for key in keys], notes
             assert (main(args), main(args)) == (1, 1), args
             assert baseline.getvalue() == original, args
             harness_result = (1, "GUI-SPAN-MEASURE new: setups 0")
@@ -488,10 +493,9 @@ def measure(run: bool, commit: str, only: str | None = None) -> tuple[dict, list
 
 
 def process() -> dict:
-    led = ROOT / ".claude" / "guard" / "ledger.json"
-    if not led.exists():
-        return {}
-    tasks = json.loads(led.read_text())["tasks"]
+    from guard_kanban import transaction
+    with transaction(ROOT) as state:
+        tasks, issues = state["tasks"], state["issues"]
     crit = {k: t for k, t in tasks.items() if t["lane"] == "critical" and t["status"] != "parked"}
     done = [t for t in crit.values() if t["status"] == "done"]
     last = sorted(done, key=lambda t: t.get("finished", ""))[-5:]
@@ -503,21 +507,16 @@ def process() -> dict:
             days.append((b - a) / 86400)
         except (KeyError, ValueError):
             pass
-    issues = ROOT / "docs" / "issues.tsv"
     blocking = engine_debt = 0
-    if issues.exists():
-        lines = issues.read_text().splitlines()
-        head = lines[0].split("\t")
-        for ln in lines[1:]:
-            r = dict(zip(head, ln.split("\t")))
-            if r.get("status") != "open":
-                continue
-            if r.get("owner_milestone") in crit and crit[r["owner_milestone"]]["status"] != "done":
-                blocking += 1
-            # Engine debt: systemic/architectural findings no port task will settle (a PORT-* owner fixes
-            # component API gaps as part of its family, which is port work, not engine debt).
-            if r.get("class") in ("systemic", "architectural") and not r.get("owner_milestone", "").startswith("PORT-"):
-                engine_debt += 1
+    for r in issues:
+        if r.get("status") != "open":
+            continue
+        if r.get("owner_milestone") in crit and crit[r["owner_milestone"]]["status"] != "done":
+            blocking += 1
+        # Engine debt: systemic/architectural findings no port task will settle (a PORT-* owner fixes
+        # component API gaps as part of its family, which is port work, not engine debt).
+        if r.get("class") in ("systemic", "architectural") and not r.get("owner_milestone", "").startswith("PORT-"):
+            engine_debt += 1
     return {"critical_done": f"{len(done)}/{len(crit)}",
             "critical_left": " ".join(k for k, t in crit.items() if t["status"] != "done"),
             "rounds_last5": f"{sum(t['round'] for t in last) / max(len(last), 1):.1f}",

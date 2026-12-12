@@ -1,7 +1,7 @@
 //! A scroll container whose offset code holds: [`ScrollHandle`] says where the
 //! container and its children were laid out and how far it scrolls, moves it,
-//! and runs a hook after each layout that may ask for the frame to be laid out
-//! again (the DOM's `scrollTop`, `getBoundingClientRect` and `ResizeObserver`
+//! and publishes changes during layout feedback (the DOM's `scrollTop`,
+//! `getBoundingClientRect` and `ResizeObserver`
 //! in one, as GPUI's `ScrollHandle`). A container without one keeps its offset
 //! in the frame's interaction state, moved only by the wheel.
 
@@ -374,9 +374,6 @@ impl State {
 
 /// A scroll handle's state, in [`HANDLES`].
 struct State {
-    /// Placement stamp for the list's steady-pass cache. Only the
-    /// post-layout step can wake readers of the outputs.
-    version: u64,
     outputs: Outputs,
     request: Request,
     /// Bumped when the offset is set other than by a layout: the layout
@@ -400,6 +397,9 @@ struct State {
     /// never written in part, so a check's copy shares it.
     laid: Option<Rc<ScrollLayout>>,
     window: WindowId,
+    /// The frame subscribes once per handle. It can keep that subscription
+    /// through a change of physical mount or the loss of the scroll box.
+    subscription: Option<WindowId>,
     attachment: Attachment,
     glide: Option<Exact>,
     /// Geometry or reader intent has not yet been published.
@@ -447,7 +447,6 @@ impl crate::engine::Parts for State {
     /// Every field is named (the drain lint): one added states how it drops.
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
         let Self {
-            version,
             outputs,
             request,
             moved,
@@ -459,6 +458,7 @@ impl crate::engine::Parts for State {
             within,
             laid,
             window,
+            subscription,
             attachment,
             glide,
             dirty,
@@ -479,7 +479,6 @@ impl crate::engine::Parts for State {
         on_wheel.parts(out);
         // Data: nothing to drop.
         let _data = (
-            version,
             outputs,
             request,
             moved,
@@ -490,6 +489,7 @@ impl crate::engine::Parts for State {
             follow_end,
             within,
             window,
+            subscription,
             attachment,
             glide,
             dirty,
@@ -507,7 +507,6 @@ impl crate::engine::ForkClone for State {
     /// rest is `Copy`. Every field is named, so one added states its cost.
     fn fork_clone(&self) -> Self {
         let Self {
-            version,
             outputs,
             request,
             moved,
@@ -519,6 +518,7 @@ impl crate::engine::ForkClone for State {
             within,
             laid,
             window,
+            subscription,
             attachment,
             glide,
             dirty,
@@ -532,7 +532,6 @@ impl crate::engine::ForkClone for State {
             reach,
         } = self;
         Self {
-            version: *version,
             outputs: *outputs,
             request: *request,
             moved: *moved,
@@ -544,6 +543,7 @@ impl crate::engine::ForkClone for State {
             within: *within,
             laid: laid.as_ref().map(Rc::clone),
             window: *window,
+            subscription: *subscription,
             attachment: *attachment,
             glide: *glide,
             dirty: *dirty,
@@ -594,7 +594,6 @@ impl ScrollHandle {
     #[must_use]
     pub fn new() -> Self {
         let state = State {
-            version: 0,
             outputs: Outputs::new(),
             request: Request::default(),
             moved: crate::reactive::detached(|| crate::Signal::labeled("scroll offset", 0)),
@@ -606,6 +605,7 @@ impl ScrollHandle {
             within: DEFAULT_END_TOLERANCE,
             laid: None,
             window: crate::focus::window_id(),
+            subscription: None,
             attachment: Attachment::New,
             glide: None,
             dirty: false,
@@ -835,21 +835,26 @@ impl ScrollHandle {
                     && s.reach == (0., 0.)
                     && s.end == (false, EndHold::Released);
                 let at_target = (s.target() == layout.pos || s.edge_request()) && range.clamp(pos) == layout.pos;
-                (idle && at_target).then_some((s.target(), layout.pos))
+                (idle && at_target).then_some((s.target(), layout.pos, s.window))
             })
             .flatten();
-        let Some((requested, shown)) = settled else {
+        let Some((requested, shown, window)) = settled else {
             self.put(offset, Move::Jump);
             return;
         };
         if requested != pos {
-            // A same-turn append can extend the range. Keep the raw target without waking layout.
+            // Before placement, an append can still extend the range. A
+            // feedback command has already seen this pass's clamp. Retire
+            // it at that position even if the next pass grows the range.
+            let target = if crate::reactive::LayoutFeedback::active_for(window) {
+                shown
+            } else {
+                pos
+            };
             self.write(|s| {
-                s.request.pending = (pos != shown).then_some(Pending::Offset {
-                    target: pos,
-                    edge: true,
-                });
+                s.request.pending = (pos != shown).then_some(Pending::Offset { target, edge: true });
             });
+            self.mark_feedback();
         }
     }
 
@@ -1162,6 +1167,7 @@ impl ScrollHandle {
         }) else {
             return;
         };
+        self.mark_feedback();
         crate::component::frame_due();
         if let Some(f) = told {
             let _scroll = self.scroll_scope();
@@ -1186,8 +1192,33 @@ impl ScrollHandle {
         wire::enter(site, Cause::scroll(site))
     }
 
+    pub(crate) fn subscribe(&self, window: WindowId) {
+        if self.write(|s| {
+            s.subscription = Some(window);
+            s.dirty
+        }) == Some(true)
+        {
+            crate::focus::mark_scroll(window, *self);
+        }
+    }
+
+    pub(crate) fn unsubscribe(&self, window: WindowId) {
+        self.write(|s| {
+            if s.subscription == Some(window) {
+                s.subscription = None;
+            }
+        });
+    }
+
+    /// A command can arrive outside its subscriber's window turn.
+    pub(crate) fn mark_feedback(&self) {
+        if let Some(window) = self.read(|s| s.subscription).flatten() {
+            crate::focus::mark_scroll(window, *self);
+        }
+    }
+
     fn moved(&self) {
-        crate::reactive::LayoutFeedback::requested();
+        self.mark_feedback();
         if let Some((moved, site)) = self.read(|s| (s.moved, s.site)) {
             let _scroll = wire::enter(site, Cause::scroll(site));
             moved.update(|m| *m = m.wrapping_add(1));
@@ -1327,7 +1358,8 @@ impl ScrollHandle {
             // Exactly where the layout put it: the clamp of an exact place,
             // never its pixels read back (a list deep down would round).
             let attachment = Attachment::Mounted(NodeKey::of(layout.id));
-            if s.window != window || s.attachment != attachment {
+            let attached = s.window != window || s.attachment != attachment;
+            if attached {
                 s.glide = None;
             }
             #[cfg(test)]
@@ -1355,7 +1387,7 @@ impl ScrollHandle {
             s.window = window;
             s.attachment = attachment;
             s.site = wire::site();
-            if s.laid.as_deref() == Some(&layout) {
+            if s.laid.as_deref() == Some(&layout) && !attached {
                 return;
             }
             // In place while it is live's alone (no allocation); a new one
@@ -1364,7 +1396,7 @@ impl ScrollHandle {
                 Some(laid) => *laid = layout,
                 None => s.laid = Some(Rc::new(layout)),
             }
-            s.version = s.version.wrapping_add(1);
+            crate::focus::mark_scroll(window, *self);
             s.dirty = true;
         });
     }
@@ -1401,19 +1433,9 @@ impl ScrollHandle {
     }
 
     pub(crate) fn set_reach(&self, reach: (f32, f32)) {
-        self.write(|s| s.reach = reach);
-    }
-
-    /// Identifies the complete published geometry, including child keys, focus
-    /// and bounds. Pending reader input still has to be consumed by the list.
-    pub(crate) fn list_layout_stamp(&self, layout: &ScrollLayout) -> Option<(u64, f32)> {
-        self.read(|s| {
-            (s.added == (0, 0)
-                && s.target() == layout.pos
-                && s.laid.as_deref().is_some_and(|l| std::ptr::eq(l, layout)))
-            .then_some((s.version, s.reach.1))
-        })
-        .flatten()
+        if self.write(|s| std::mem::replace(&mut s.reach, reach) != reach) == Some(true) {
+            self.mark_feedback();
+        }
     }
 
     /// Publish the plain scroller before advancing its virtual list, if any. All calls
@@ -1442,6 +1464,9 @@ impl ScrollHandle {
         }
         let _scroll = pending.then(|| offset_changed(site));
         let publish = crate::reactive::LayoutFeedback::can_relayout();
+        if !publish && child.is_some() {
+            self.mark_feedback();
+        }
         let corrected = child
             .filter(|_| publish)
             .zip(laid.as_deref())
@@ -2262,10 +2287,8 @@ mod tests {
         });
     }
 
-    /// Opus r11: a frame runs each tracked handle's hook once, finding
-    /// those it ran by a set, not by comparing each with every one before
-    /// it (2.3 s a frame at 20,000 handles). 20,000 tracked lists, one
-    /// handle shared by two of them: at most one comparison per list.
+    /// Opus r11. One handle occurs twice. The first frame dispatches each
+    /// handle once and the next dispatches only the dirty one.
     #[test]
     fn a_frame_of_twenty_thousand_tracked_lists_runs_each_hook_once_in_linear_time() {
         const N: usize = 20_000;
@@ -2290,29 +2313,23 @@ mod tests {
             }
         };
         let mut s = Scenario::measuring(page, 100, 100, 1.0).expect("a scenario");
-        let before = crate::app::HANDLE_COMPARES.with(std::cell::Cell::get);
+        let before = crate::app::HANDLE_VISITS.with(std::cell::Cell::get);
         let t = std::time::Instant::now();
         s.frame("first").expect("a frame");
         let took = t.elapsed();
-        let compares = crate::app::HANDLE_COMPARES.with(std::cell::Cell::get) - before;
-        eprintln!("{N} tracked handles: {compares} compared, frame {took:?}");
-        assert!(
-            compares <= 2 * (N + 1),
-            "{compares} handle comparisons in a frame of {N}"
-        );
+        let visits = crate::app::HANDLE_VISITS.with(std::cell::Cell::get) - before;
+        eprintln!("{N} tracked handles: {visits} visited, frame {took:?}");
+        assert_eq!(visits, N);
         assert!(handles.iter().all(|h| h.layout().is_some()), "every list laid out");
-        // A frame after one list scrolled: every hook runs again.
-        let before = crate::app::HANDLE_COMPARES.with(std::cell::Cell::get);
+        // Only the one dirty handle runs on a subsequent frame.
+        let before = crate::app::HANDLE_VISITS.with(std::cell::Cell::get);
         s.act("one scrolls", || handles[7].scroll_to((0.0, 0.5)));
         let t = std::time::Instant::now();
         s.frame("scrolled").expect("a frame");
         let took = t.elapsed();
-        let compares = crate::app::HANDLE_COMPARES.with(std::cell::Cell::get) - before;
-        eprintln!("then a frame after one scrolled: {compares} compared, {took:?}");
-        assert!(
-            compares <= 2 * (N + 1),
-            "{compares} handle comparisons in a later frame"
-        );
+        let visits = crate::app::HANDLE_VISITS.with(std::cell::Cell::get) - before;
+        eprintln!("then a frame after one scrolled: {visits} visited, {took:?}");
+        assert_eq!(visits, 1);
     }
 
     /// Opus r9 nit: scroll taken in past an edge adds to what the reader

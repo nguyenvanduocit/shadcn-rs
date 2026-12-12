@@ -3190,6 +3190,9 @@ impl Drop for Command {
 }
 
 struct FeedbackPass {
+    // A watcher may execute under a different ambient window from the
+    // one whose layout is being settled.
+    window: crate::focus::WindowId,
     writers: LayoutWriters,
     requested: bool,
     deferred: Vec<Box<dyn FnOnce()>>,
@@ -3217,9 +3220,11 @@ impl LayoutFeedback {
 
     /// A list or handle request can need a pass even when it does
     /// not change the viewport's tracked inputs.
-    pub(crate) fn requested() {
+    pub(crate) fn requested(window: crate::focus::WindowId) {
         with(|rt| {
-            if let Some(pass) = &mut rt.feedback {
+            if let Some(pass) = &mut rt.feedback
+                && pass.window == window
+            {
                 pass.requested = true;
             }
         });
@@ -3248,6 +3253,10 @@ impl LayoutFeedback {
         })
     }
 
+    pub(crate) fn active_for(window: crate::focus::WindowId) -> bool {
+        with(|rt| rt.feedback.as_ref().is_some_and(|pass| pass.window == window))
+    }
+
     /// Only publish while there is budget to lay out a dependent node.
     pub(crate) fn can_relayout() -> bool {
         with(|rt| rt.feedback.as_ref().is_none_or(|pass| pass.can_relayout))
@@ -3256,6 +3265,7 @@ impl LayoutFeedback {
     pub(crate) fn begin(can_relayout: bool) -> Self {
         Self(with(|rt| {
             rt.feedback.replace(FeedbackPass {
+                window: crate::focus::window_id(),
                 writers: LayoutWriters::new(),
                 requested: false,
                 deferred: Vec::new(),
