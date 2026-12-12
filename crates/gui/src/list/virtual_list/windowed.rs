@@ -344,7 +344,12 @@ pub fn virtual_each_in<E: IntoElement>(
         // Its owner ended: it holds no rows.
         return div().named("virtual-list");
     };
-    LISTS.with_borrow(|lists| lists.write(s.0, |st| st.windowed = true));
+    LISTS.with_borrow(|lists| {
+        lists.write(s.0, |st| {
+            st.settled_layout = None;
+            st.windowed = true;
+        })
+    });
     let rows: Rc<dyn ListRows> = Rc::new(rows);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(key);
     let row_source = crate::access::RowSource::of(&view);

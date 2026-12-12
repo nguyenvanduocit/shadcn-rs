@@ -890,12 +890,9 @@ impl Pipeline {
         let on = self.on_screen(shown);
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("rehover_show");
-        self.input_state.show(Some(on));
         let frame = self.tree.frame_for_callbacks();
-        #[cfg(feature = "testing")]
-        crate::testing::phase::mark("rehover_run");
         let redraw = frame
-            .with_current(|| self.input_state.rehover(frame, &mut self.text))
+            .with_current(|| self.input_state.rehover_presented(frame, &mut self.text, on))
             .redraw;
         self.dirty |= redraw;
         redraw

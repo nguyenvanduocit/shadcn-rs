@@ -1101,6 +1101,9 @@ gui_api! {
         pub texts: ShownTexts,
         /// Property trees sampled for this presentation.
         pub properties: crate::scene::Properties,
+        /// Compositor identity and first frame of this unchanged run of property trees.
+        /// Snapshots built directly from a scene have no incremental proof.
+        pub(crate) property_run: Option<PropertyRun>,
         /// Physical pixels per logical pixel.
         pub scale: f32,
         /// The window it was drawn for, logical: where a pointer can fall in
@@ -1120,7 +1123,35 @@ gui_api! {
     }
 }
 
+#[derive(Debug, PartialEq)]
+pub(crate) struct PropertyRun {
+    producer: Arc<()>,
+    first: u64,
+}
+
+impl Clone for PropertyRun {
+    /// A detached copy of a presentation owns independently mutable properties.
+    /// Only the compositor can propagate the identity across distinct frames.
+    fn clone(&self) -> Self {
+        Self {
+            producer: Arc::new(()),
+            first: self.first,
+        }
+    }
+}
+
 impl Presented {
+    pub(crate) fn same_hover_geometry(&self, other: &Self) -> bool {
+        matches!((&self.property_run, &other.property_run), (Some(a), Some(b)) if Arc::ptr_eq(&a.producer, &b.producer) && a.first == b.first)
+            && Arc::ptr_eq(&self.hits, &other.hits)
+            && Arc::ptr_eq(&self.texts, &other.texts)
+            && Arc::ptr_eq(&self.recipients, &other.recipients)
+            && Arc::ptr_eq(&self.drawings, &other.drawings)
+            && Arc::ptr_eq(&self.stages, &other.stages)
+            && self.scale == other.scale
+            && self.viewport == other.viewport
+    }
+
     /// The fallback before a render thread has published a presentation.
     pub(crate) fn of_layout(scene: &Scene, commit: u64) -> Self {
         let mut presented = Self::of(scene, commit);
@@ -1775,7 +1806,13 @@ impl Compositor {
             work: compose::Work::default(),
             cold_check: crate::app::cold_check_asked(),
             frame: 0,
-            presented: Arc::new(Presented::default()),
+            presented: Arc::new(Presented {
+                property_run: Some(PropertyRun {
+                    producer: Arc::new(()),
+                    first: 0,
+                }),
+                ..Presented::default()
+            }),
             timeline: OnScreen::new(),
             first: std::cell::OnceCell::new(),
             latch: WheelGesture::default(),

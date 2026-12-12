@@ -1116,6 +1116,16 @@ impl ScrollHandle {
         self.write(|s| s.reach = reach);
     }
 
+    /// Identifies the complete published geometry, including child keys, focus
+    /// and bounds. Pending reader input still has to be consumed by the list.
+    pub(crate) fn list_layout_stamp(&self, layout: &ScrollLayout) -> Option<(u64, f32)> {
+        self.read(|s| {
+            (s.added == (0, 0) && s.pos == layout.pos && s.laid.as_deref().is_some_and(|l| std::ptr::eq(l, layout)))
+                .then(|| (s.version.get_untracked(), s.reach.1))
+        })
+        .flatten()
+    }
+
     /// Run the hook on the last layout; whether the frame must be laid out again.
     pub(crate) fn after_layout(&self, built: Option<&Built>) -> bool {
         // Cloned out, so the hook may set a new one.

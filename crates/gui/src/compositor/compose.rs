@@ -1015,6 +1015,8 @@ impl Compositor {
         } else {
             self.compose_changed(&src, &mut delta);
         }
+        let properties_changed =
+            delta.all || !delta.transforms.is_empty() || !delta.clips.is_empty() || !delta.effects.is_empty();
         self.deltas.push_front(delta);
         let scene = &self.scene;
         self.shown.scale = scene.scale;
@@ -1085,6 +1087,10 @@ impl Compositor {
         let mut next = next;
         if let Some(p) = std::sync::Arc::get_mut(&mut next) {
             p.frame = frame;
+            p.property_run = self.presented.property_run.as_ref().map(|run| super::PropertyRun {
+                producer: std::sync::Arc::clone(&run.producer),
+                first: if properties_changed { frame } else { run.first },
+            });
             p.present_at = at;
             p.scroll.write(&self.scroll_shown.list, self.scroll_shown.version);
             std::mem::swap(&mut p.moved, &mut src.moved);

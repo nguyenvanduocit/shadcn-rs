@@ -1081,6 +1081,8 @@ pub struct InputState {
     pub(crate) state: UiState,
     /// Where the mouse is, while over the window.
     pointer: Option<(f32, f32)>,
+    /// Live tree that resolved hover in the presentation held by `shown`.
+    resting_tree: Option<RestingHover>,
     drawing_hover: Option<HoveredDrawing>,
     /// The pointers down, each with all it holds.
     pointers: Vec<Pointer>,
@@ -1160,6 +1162,13 @@ pub struct InputState {
 struct Marked {
     epoch: Option<u64>,
     nodes: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct RestingHover {
+    epoch: u64,
+    revision: usize,
+    pointer: Option<(f32, f32)>,
 }
 
 impl Marked {
@@ -1670,6 +1679,7 @@ impl InputState {
     /// node, and each frame after is compared against it, so a press, the
     /// frames after and the moves after all see a node at one place.
     pub fn show(&mut self, presented: Option<std::sync::Arc<crate::compositor::Presented>>) {
+        self.resting_tree = None;
         let same = match (&self.shown, &presented) {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -2057,8 +2067,37 @@ impl InputState {
     /// under a frame no longer kept): its place is taken, nothing is done,
     /// and the next hover check works it out there ([`Self::rehover`]).
     pub(crate) fn pointer_at(&mut self, x: f32, y: f32) {
+        self.resting_tree = None;
         self.pointer = Some((x, y));
         track_pointer(self.pointer);
+    }
+
+    /// Publish the latest frame for cursor and subsequent input even when
+    /// the live tree and the inputs to the presented hit test stayed equal.
+    pub(crate) fn rehover_presented(
+        &mut self,
+        frame: &Frame,
+        text: &mut TextSystem,
+        presented: std::sync::Arc<crate::compositor::Presented>,
+    ) -> Outcome {
+        let tree = RestingHover {
+            epoch: frame.epoch(),
+            revision: frame.focus_revision,
+            pointer: self.pointer,
+        };
+        let reuse = self.pointers.is_empty()
+            && self.resting_tree == Some(tree)
+            && self.shown.as_ref().is_some_and(|p| p.same_hover_geometry(&presented));
+        self.show(Some(presented));
+        let out = if reuse {
+            Outcome::default()
+        } else {
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("rehover_run");
+            self.rehover(frame, text)
+        };
+        self.resting_tree = Some(tree);
+        out
     }
 
     /// Re-run hover against a new frame (the pointer has not moved but the
@@ -2082,6 +2121,9 @@ impl InputState {
 
     /// Hover at `(x, y)`, where the mouse `moved` to or (a rehover) rests.
     fn hover_at(&mut self, frame: &Frame, text: &mut TextSystem, x: f32, y: f32, moved: bool) -> Outcome {
+        self.resting_tree = None;
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("hover_at");
         self.take_in(frame);
         let mut out = self.cancel_lost(frame);
         self.pointer = Some((x, y));
@@ -2250,6 +2292,7 @@ impl InputState {
 
     /// Clear the pointer position and deliver hover changes when the pointer leaves the window.
     pub fn pointer_left(&mut self, frame: &Frame) -> Outcome {
+        self.resting_tree = None;
         self.pointer = None;
         track_pointer(None);
         if self.state.hovered.is_empty() {

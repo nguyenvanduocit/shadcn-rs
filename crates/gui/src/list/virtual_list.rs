@@ -272,16 +272,10 @@ fn window_pivot(
     (Some(Pivot { key, row, y }), rebased)
 }
 
-/// What a render built the rows from: worked out from the list's state and
-/// the data the render was given, and handed with the scroll container to
-/// the layout hook, which takes it in (a render writes nothing, ADR-0013;
-/// a render the frame does not lay out, as the cold check's, leaves the
-/// state as it was).
 /// A scroll asked for, held until the viewport shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Request {
-    /// Which request it is: a layout clears only the one it saw.
-    rev: u64,
+    target: Anchor,
     /// It holds the anchored row's bottom this many pixels above the
     /// viewport's, whatever height the row is measured at; `None`: the
     /// anchor's own offset from its top.
@@ -290,6 +284,38 @@ struct Request {
     centred: bool,
 }
 
+/// An outstanding placement owns its target until a layout publishes the
+/// row that actually reached the viewport top (D413).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Position {
+    Asked(Request),
+    Held(Anchor),
+}
+
+impl Position {
+    fn anchor(self) -> Anchor {
+        match self {
+            Self::Asked(r) => r.target,
+            Self::Held(a) => a,
+        }
+    }
+
+    fn anchor_mut(&mut self) -> &mut Anchor {
+        match self {
+            Self::Asked(r) => &mut r.target,
+            Self::Held(a) => a,
+        }
+    }
+
+    fn request(self) -> Option<Request> {
+        match self {
+            Self::Asked(r) => Some(r),
+            Self::Held(_) => None,
+        }
+    }
+}
+
+/// The rows a render built, taken into the list when that render is laid out.
 #[derive(Debug, PartialEq)]
 struct Plan {
     /// The rows the data holds.
@@ -441,6 +467,23 @@ pub struct ListLayout {
 }
 
 type Hook = Rc<dyn Fn(&ListLayout) -> bool>;
+
+/// Geometry may be shared across passes. Wheel intent belongs to one call,
+/// and an arbitrary owner callback may also read state outside the engine.
+fn call_layout_owner(owner: Option<(Hook, Rc<ListLayout>)>, scroll: ScrollHandle) -> bool {
+    let changed = owner.is_some_and(|(f, mut layout)| {
+        if scroll.take_wheeled() {
+            Rc::make_mut(&mut layout).wheeled = true;
+        }
+        #[cfg(feature = "testing")]
+        crate::testing::phase::mark("list_user");
+        f(&layout)
+    });
+    #[cfg(feature = "testing")]
+    crate::testing::phase::mark("scroll_handle");
+    changed
+}
+
 /// What tells the row its owner treats as current ([`ListState::active_from`]).
 type ActiveFrom = Rc<dyn Fn() -> Option<u64>>;
 /// A row and its key.
@@ -474,6 +517,8 @@ struct Lent {
 
 /// A list's state, in [`LISTS`].
 struct State {
+    /// Inputs that settled the last pass. Any list write drops the proof.
+    settled_layout: Option<SettledLayout>,
     /// Bumped when the window moves: the list renders again.
     version: Signal<u64>,
     /// The heights: a persistent tree, so the fork's copy of the state is
@@ -498,11 +543,7 @@ struct State {
     /// The rows measured since the live loan, and at what height: what its
     /// heights lack. Kept, cleared, for the next loan.
     since_lent: Noted,
-    anchor: Anchor,
-    /// The scroll asked for, the viewport not showing it yet: the anchor is
-    /// held through the layouts that measure the rows around it. One slot:
-    /// each request replaces the one before, whole, so none comes back.
-    request: Option<Request>,
+    position: Position,
     /// The revision the next request takes.
     requests: u64,
     alignment: Option<Alignment>,
@@ -586,6 +627,7 @@ struct State {
 #[derive(Clone, Copy)]
 struct Alignment {
     revision: u64,
+    row: u64,
     extension: Option<(Window, f32)>,
     prepared: Window,
 }
@@ -593,6 +635,8 @@ struct Alignment {
 #[derive(Clone, Copy)]
 struct Aligned {
     room: Room,
+    /// The measured part stays aligned even when the held top is in another row.
+    part: Anchor,
     /// Hold the measured window until a new scroll takes over.
     window: Window,
     rev: Option<u64>,
@@ -700,6 +744,14 @@ impl Built {
 // A logged value (ADR-0034 S7, audited): `&State` changes nothing.
 crate::engine::fork_value_audited!(State);
 impl crate::engine::parts_seal::Sealed for State {}
+struct SettledLayout {
+    stamp: (u64, f32),
+    no_scrollbar: bool,
+    version: u64,
+    plans: u64,
+    owner_layout: Option<Rc<ListLayout>>,
+}
+
 impl crate::engine::Parts for State {
     /// Each field that drops anything on its own box (S9, review r17): the
     /// shared ones let go of at once if live holds them too. Every field is
@@ -709,6 +761,7 @@ impl crate::engine::Parts for State {
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
         use crate::engine::whole;
         let Self {
+            settled_layout,
             version,
             extents,
             shape,
@@ -716,8 +769,7 @@ impl crate::engine::Parts for State {
             holder,
             waiting,
             since_lent,
-            anchor,
-            request,
+            position,
             requests,
             alignment,
             aligned,
@@ -756,6 +808,7 @@ impl crate::engine::Parts for State {
         // The app's callback, its own box (or let go of at once, live
         // sharing it).
         hook.parts(out);
+        whole(settled_layout, out);
         waiting.parts(out);
         built.parts(out);
         planned.map(|(_, plan)| plan).parts(out);
@@ -770,8 +823,7 @@ impl crate::engine::Parts for State {
             shape,
             lent,
             holder,
-            anchor,
-            request,
+            position,
             requests,
             alignment,
             aligned,
@@ -817,6 +869,7 @@ impl crate::engine::ForkClone for State {
     /// states its cost.
     fn fork_clone(&self) -> Self {
         let Self {
+            settled_layout: _,
             version,
             extents,
             shape,
@@ -824,8 +877,7 @@ impl crate::engine::ForkClone for State {
             holder,
             waiting,
             since_lent,
-            anchor,
-            request,
+            position,
             requests,
             alignment,
             aligned,
@@ -862,6 +914,7 @@ impl crate::engine::ForkClone for State {
             planned_at,
         } = self;
         Self {
+            settled_layout: None,
             version: *version,
             extents: extents.clone(),
             shape: *shape,
@@ -869,8 +922,7 @@ impl crate::engine::ForkClone for State {
             holder: *holder,
             waiting: Rc::clone(waiting),
             since_lent: since_lent.clone(),
-            anchor: *anchor,
-            request: *request,
+            position: *position,
             requests: *requests,
             alignment: *alignment,
             aligned: *aligned,
@@ -945,7 +997,7 @@ pub struct ListState(SlabId);
 impl fmt::Debug for ListState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Quiet: a disposed list prints as one, it is no bug to print it.
-        match self.peek(|s| (s.extents.len(), s.anchor, s.window)) {
+        match self.peek(|s| (s.extents.len(), s.position.anchor(), s.window)) {
             Some((rows, anchor, window)) => f
                 .debug_struct("ListState")
                 .field("rows", &rows)
@@ -1128,12 +1180,17 @@ impl fmt::Debug for Noted {
 /// the write that applies it ([`ListState::follow_reorder`]).
 struct Follow {
     anchor: Anchor,
+    opening_row: Option<u64>,
     focus_row: FocusNow,
 }
 
 impl Follow {
     fn apply(self, s: &mut State) {
-        s.anchor = self.anchor;
+        *s.position.anchor_mut() = self.anchor;
+        s.alignment = s
+            .alignment
+            .zip(self.opening_row)
+            .map(|(opening, row)| Alignment { row, ..opening });
         // The rows built, and those pinned, were found by position: the
         // window is decided anew, and the plan taken in again.
         forget_built(s, self.focus_row);
@@ -1141,8 +1198,8 @@ impl Follow {
         // scrolled to does, until the viewport shows it measured, aligned
         // as a scroll still pending asked (its bottom, say).
         if !wants_end(s) {
-            let bottom = s.request.and_then(|r| r.bottom);
-            ask(s, bottom);
+            let request = s.position.request();
+            ask(s, request.and_then(|r| r.bottom), request.is_some_and(|r| r.centred));
         }
     }
 }
@@ -1162,8 +1219,8 @@ enum Read {
 /// refused, the change standing.
 #[derive(PartialEq)]
 struct Seen {
-    anchor: Anchor,
-    request: Option<Request>,
+    position: Position,
+    opening_row: Option<u64>,
     requests: u64,
     focus_row: Option<KeyedRow>,
     window: Window,
@@ -1185,8 +1242,8 @@ struct ReadSet {
 impl Seen {
     fn of(s: &State) -> Self {
         Self {
-            anchor: s.anchor,
-            request: s.request,
+            position: s.position,
+            opening_row: s.alignment.map(|a| a.row),
             requests: s.requests,
             focus_row: s.pins.focus_row(),
             window: s.window,
@@ -1209,13 +1266,12 @@ fn reshaped(s: &mut State) {
 }
 
 /// Ask for a scroll, in place of any asked before.
-fn ask(s: &mut State, bottom: Option<f32>) {
-    let rev = s.requests.wrapping_add(1);
-    s.requests = rev;
-    s.request = Some(Request {
-        rev,
+fn ask(s: &mut State, bottom: Option<f32>, centred: bool) {
+    s.requests = s.requests.wrapping_add(1);
+    s.position = Position::Asked(Request {
+        target: s.position.anchor(),
         bottom,
-        centred: false,
+        centred,
     });
 }
 
@@ -1258,27 +1314,28 @@ fn absorb(s: &mut State, added: f32) {
     if added == 0.0 {
         return;
     }
-    if let Some(r) = &mut s.request {
+    let at_end = wants_end(s);
+    if !at_end && let Position::Asked(r) = &mut s.position {
         match &mut r.bottom {
             Some(b) => *b += added,
-            None => s.anchor.offset += added,
+            None => r.target.offset += added,
         }
         return;
     }
-    if !wants_end(s) {
-        s.anchor.offset += added;
+    if !at_end {
+        s.position.anchor_mut().offset += added;
         return;
     }
     if added > 0.0 {
         // Held at its end, pushed on past it: still at its end.
         return;
     }
-    let room = top_units_at(s, &s.extents, s.anchor);
+    let room = top_units_at(s, &s.extents, s.position.anchor());
     let up = crate::convert::f64_to_u64(signed_units(f64::from(-added)));
     let (row, into) = s.extents.row_at(room.saturating_sub(up));
     s.pinned = false;
     s.to_end = EndJump::Idle;
-    s.anchor = Anchor {
+    *s.position.anchor_mut() = Anchor {
         row,
         key: None,
         offset: crate::convert::f64_to_f32(pixels(into)),
@@ -1298,7 +1355,7 @@ fn top_units_at(s: &State, ext: &ExtentTree, a: Anchor) -> u64 {
     }
     let row = a.row.min(len.saturating_sub(1));
     let base = crate::convert::u64_to_f64(ext.offset_of(row));
-    let offset = request_offset(s.request, ext, a, row, vp);
+    let offset = request_offset(s.position.request(), ext, a, row, vp);
     let top = (base + offset).max(0.0);
     crate::convert::f64_to_u64(top).min(room)
 }
@@ -1346,8 +1403,8 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
             // Alignment holds the measured part's offset from its row.
             // Recover the viewport in whatever coordinate band is used
             // after measuring or extending the window.
-            let relative = extent_delta(ext, aligned.window.first, anchor.row);
-            aligned.window.local = list_pixels(relative) + anchor.offset;
+            let relative = extent_delta(ext, aligned.window.first, aligned.part.row);
+            aligned.window.local = list_pixels(relative) + aligned.part.offset;
         }
         return aligned.window;
     }
@@ -1370,7 +1427,7 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32) -> Window
     let span = |above: u64, below: u64| range(top.saturating_sub(above), top.saturating_add(vp).saturating_add(below));
     let (need_first, need_last) = span((over / 2).saturating_add(up), (over / 2).saturating_add(down));
     let w = s.window;
-    let row = anchor.row.min(len.saturating_sub(1));
+    let row = s.alignment.map_or(anchor.row, |a| a.row).min(len.saturating_sub(1));
     let need_open_window = s.alignment.is_some_and(|a| {
         !(a.prepared.first..a.prepared.last).contains(&row)
             && s.planned.as_ref().is_none_or(|(_, p)| p.rev != s.requests)
@@ -1507,6 +1564,35 @@ fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32, pad
     anchor
 }
 
+/// The final placement uses this pass's actual boxes. Earlier measurement
+/// uses the old prefix to compensate for resizes; that prefix cannot say
+/// where a request ultimately landed.
+fn applied_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32) -> Option<Anchor> {
+    if s.extents.is_empty() {
+        return Some(Anchor::default());
+    }
+    let (j, child) = children
+        .iter()
+        .enumerate()
+        .find(|(_, child)| child.bounds.bottom() > y)
+        // End space may put the top beyond every row. Its offset belongs to the last row.
+        .or_else(|| {
+            (s.window.last == s.extents.len())
+                .then(|| children.iter().enumerate().next_back())
+                .flatten()
+        })?;
+    let key = *s.built.keys.get(j)?;
+    if s.windowed && child.key != Some(key) {
+        return None;
+    }
+    let row = s.window.first.checked_add(u64::try_from(j).ok()?)?;
+    Some(Anchor {
+        row,
+        key: Some(key),
+        offset: y - child.bounds.y,
+    })
+}
+
 /// What a layout found, measured into the state ([`ListState::laid_out`]).
 enum Measured {
     /// Focus left the row kept built for it: the list renders again.
@@ -1516,7 +1602,7 @@ enum Measured {
     /// to another row (the rows pinned for it are built next).
     Rows {
         w: Window,
-        asked: Option<Request>,
+        revision: u64,
         rows: std::ops::Range<usize>,
         refocused: bool,
     },
@@ -1580,6 +1666,7 @@ impl ListState {
     pub fn new(estimate: f32) -> Self {
         let scroll = ScrollHandle::new();
         let state = State {
+            settled_layout: None,
             version: detached(|| Signal::labeled("virtual list", 0)),
             extents: ExtentTree::new(0, units(estimate)),
             shape: 0,
@@ -1587,8 +1674,7 @@ impl ListState {
             holder: None,
             waiting: Rc::default(),
             since_lent: Noted::default(),
-            anchor: Anchor::default(),
-            request: None,
+            position: Position::Held(Anchor::default()),
             requests: 0,
             alignment: None,
             aligned: None,
@@ -1746,6 +1832,7 @@ impl ListState {
         let tell = crate::reactive::phase() != crate::reactive::Phase::Render;
         let wrote = LISTS.with_borrow(|l| {
             l.write(self.0, |s| {
+                s.settled_layout = None;
                 let released_rows = added != 0.0 && end_alignment(s);
                 absorb(s, added);
                 let out = f(s);
@@ -1781,7 +1868,7 @@ impl ListState {
     /// Where it is scrolled to.
     #[must_use]
     pub fn anchor(&self) -> Anchor {
-        let Some((version, anchor)) = self.read(|s| (s.version, s.anchor)) else {
+        let Some((version, anchor)) = self.read(|s| (s.version, s.position.anchor())) else {
             return Anchor::default();
         };
         version.with(|_| ());
@@ -2447,20 +2534,18 @@ impl ListState {
             };
             s.pinned = false;
             s.to_end = EndJump::Idle;
-            s.anchor = Anchor {
+            *s.position.anchor_mut() = Anchor {
                 row,
                 ..Anchor::default()
             };
             s.aligned = None;
-            ask(s, None);
+            ask(s, None, true);
             s.alignment = Some(Alignment {
                 revision: s.requests,
+                row,
                 extension: None,
                 prepared,
             });
-            if let Some(request) = &mut s.request {
-                request.centred = true;
-            }
         });
         self.moved(Move::Jump);
     }
@@ -2508,8 +2593,8 @@ impl ListState {
             end_alignment(s);
             s.pinned = false;
             s.to_end = EndJump::Idle;
-            ask(s, above);
-            s.anchor = Anchor {
+            ask(s, above, false);
+            *s.position.anchor_mut() = Anchor {
                 row: anchor.row.min(s.extents.len().saturating_sub(1)),
                 ..anchor
             };
@@ -2537,14 +2622,17 @@ impl ListState {
     /// The viewport's top in pixels from the first row's, as the anchor puts it.
     #[must_use]
     pub fn view_top(&self) -> f64 {
-        pixels(self.read(|s| top_units_at(s, &s.extents, s.anchor)).unwrap_or(0))
+        pixels(
+            self.read(|s| top_units_at(s, &s.extents, s.position.anchor()))
+                .unwrap_or(0),
+        )
     }
 
     /// Scroll to the end (and follow it if [`Self::follow_tail`] is on).
     pub fn scroll_to_end(&self) {
         self.write(|s| {
-            s.request = None;
             end_alignment(s);
+            ask(s, None, false);
             s.pinned = true;
             s.to_end = EndJump::Pending;
         });
@@ -2558,15 +2646,15 @@ impl ListState {
             let room = total(s, &s.extents).saturating_sub(vp);
             let top = crate::convert::f64_to_u64(fraction.clamp(0.0, 1.0) * crate::convert::u64_to_f64(room));
             let (row, into) = s.extents.row_at(top);
-            s.request = None;
             end_alignment(s);
+            ask(s, None, false);
             s.pinned = fraction >= 1.0 && s.follow;
             s.to_end = if fraction >= 1.0 {
                 EndJump::Pending
             } else {
                 EndJump::Idle
             };
-            s.anchor = Anchor {
+            *s.position.anchor_mut() = Anchor {
                 row,
                 key: None,
                 offset: crate::convert::f64_to_f32(pixels(into)),
@@ -2584,9 +2672,9 @@ impl ListState {
         let focus = self.focus_now().map(|row| spliced_row(row, at, removed, inserted));
         self.write(|s| {
             let end = at.saturating_add(removed);
-            let removed_anchor = (at..end).contains(&s.anchor.row);
+            let removed_anchor = (at..end).contains(&s.position.anchor().row);
             let successor = (removed_anchor && end < s.extents.len()).then(|| {
-                let top = top_units_at(s, &s.extents, s.anchor);
+                let top = top_units_at(s, &s.extents, s.position.anchor());
                 let start = s.extents.offset_of(end);
                 let offset = pixels(top.saturating_sub(start)) - pixels(start.saturating_sub(top));
                 let key = end
@@ -2600,15 +2688,17 @@ impl ListState {
                 }
             });
             s.extents.splice(at, removed, inserted);
+            s.alignment = s
+                .alignment
+                .and_then(|a| spliced_row(a.row, at, removed, inserted).map(|row| Alignment { row, ..a }));
             reshaped(s);
-            let a = &mut s.anchor;
+            let a = s.position.anchor_mut();
             let follows_splice = a.row >= end;
             if let Some(successor) = successor {
                 *a = successor;
                 // The removed row's pending alignment no longer has a target.
-                s.alignment = None;
                 if !wants_end(s) {
-                    ask(s, None);
+                    ask(s, None, false);
                 }
             } else if follows_splice {
                 a.row = a.row.saturating_sub(removed).saturating_add(inserted);
@@ -2617,16 +2707,15 @@ impl ListState {
                     row: at,
                     ..Anchor::default()
                 };
-                s.alignment = None;
             }
             let pinned_after = s.built.pins.iter().any(|&(r, _)| r >= at);
             if s.window.last > at || pinned_after {
                 // The rows built moved: the window is decided anew.
                 forget_built(s, focus);
-                if follows_splice && s.request.is_none() && !wants_end(s) {
+                if follows_splice && s.position.request().is_none() && !wants_end(s) {
                     // Keep the mapped row through the layout that measures
                     // the new window. Its estimated prefix can still move.
-                    ask(s, None);
+                    ask(s, None, false);
                 }
             } else {
                 // The focused row follows its row, wherever it is.
@@ -2678,7 +2767,7 @@ impl ListState {
     /// what it was worked out from: the caller's `to` runs here, before the
     /// one write that validates that and applies it.
     fn follow_reorder(rows: u64, to: &dyn Fn(u64) -> Option<u64>, read: &ReadSet) -> Follow {
-        let (a, focus) = (read.seen.anchor, read.focus);
+        let (a, focus) = (read.seen.position.anchor(), read.focus);
         let anchor = match to(a.row).filter(|&r| r < rows) {
             Some(row) => Anchor { row, ..a },
             None => Anchor {
@@ -2688,7 +2777,12 @@ impl ListState {
             },
         };
         let focus_row = focus.map(|r| to(r).filter(|&r| r < rows));
-        Follow { anchor, focus_row }
+        let opening_row = read.seen.opening_row.and_then(|r| to(r).filter(|&r| r < rows));
+        Follow {
+            anchor,
+            opening_row,
+            focus_row,
+        }
     }
 
     /// The row holding focus now, moved this turn or not: found by the
@@ -2782,7 +2876,7 @@ impl ListState {
     /// margin; this one is sized by the scroll's speed and the UI's latency.
     fn compute(&self) -> Window {
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        self.read(|s| compute_at(s, &s.extents, s.anchor, reach))
+        self.read(|s| compute_at(s, &s.extents, s.position.anchor(), reach))
             .unwrap_or_default()
     }
 
@@ -2798,6 +2892,23 @@ impl ListState {
             // A structural edit discarded the plan and woke its source.
             // The *next* layout will report the new items' boxes.
             return false;
+        }
+        let stamp = scroll.list_layout_stamp(l);
+        if let Some((owner, hold)) = self
+            .peek(|s| {
+                let cached = s.settled_layout.as_ref()?;
+                (Some(cached.stamp) == stamp
+                    && cached.plans == s.plans
+                    && cached.version == s.version.get_untracked()
+                    && cached.no_scrollbar == s.no_scrollbar.get_untracked())
+                .then(|| (s.hook.clone().zip(cached.owner_layout.clone()), s.follow && s.pinned))
+            })
+            .flatten()
+        {
+            if hold {
+                scroll.hold_end_y(EndHold::Persistent);
+            }
+            return call_layout_owner(owner, scroll);
         }
         let width = l.bounds.width;
         let height = (l.bounds.height - l.padding.top - l.padding.bottom).max(0.0);
@@ -2835,13 +2946,13 @@ impl ListState {
             // Through its setter: the window's source reads it, and runs
             // again for it (the rows kept around it, [`Pins`]).
             s.pins.set_focus_row(focus);
-            let asked = s.request;
+            let asked = s.position.request();
             if asked.is_none()
                 && !unpinned
                 && !s.aligned.is_some_and(|a| a.rev == Some(s.requests))
                 && let Some(anchor) = layout_anchor(s, children, y, l.padding.top)
             {
-                s.anchor = anchor;
+                s.position = Position::Held(anchor);
             }
             if old_width > 0.0 && old_width != width {
                 // Heights measured at another width: estimates again.
@@ -2884,12 +2995,12 @@ impl ListState {
             }
             Measured::Rows {
                 w: s.window,
-                asked,
+                revision: s.requests,
                 rows,
                 refocused: focus != held,
             }
         });
-        let (w, asked, rows, refocused) = match measured {
+        let (w, revision, rows, refocused) = match measured {
             None => return false,
             Some(Measured::Unpinned) => {
                 // Focus left the row kept built for it: it goes.
@@ -2898,10 +3009,10 @@ impl ListState {
             }
             Some(Measured::Rows {
                 w,
-                asked,
+                revision,
                 rows,
                 refocused,
-            }) => (w, asked, rows, refocused),
+            }) => (w, revision, rows, refocused),
         };
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_settle");
@@ -2933,7 +3044,7 @@ impl ListState {
                 next: Window::default(),
             };
             s.pinned = at_end;
-            let mut next = compute_at(s, &s.extents, s.anchor, reach);
+            let mut next = compute_at(s, &s.extents, s.position.anchor(), reach);
             if let Some(coords) = &s.coordinates {
                 next.top = coords.pivot.at(&s.extents, next.first);
             }
@@ -2990,56 +3101,68 @@ impl ListState {
         }
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_hook");
-        let hook = self
+        let owner = self
             .write(|s| {
                 s.window = next;
-                if s.request.map(|r| r.rev) == asked.map(|r| r.rev) {
-                    if asked.is_some_and(|r| r.centred || r.bottom.is_some()) {
-                        let row = s.anchor.row.min(s.extents.len().saturating_sub(1));
-                        let vp = u64::from(units(viewport_height(s)));
-                        let offset = request_offset(asked, &s.extents, s.anchor, row, vp);
-                        s.anchor.row = row;
-                        s.anchor.offset = crate::convert::f64_to_f32(offset.floor() / f64::from(UNITS));
-                    }
-                    s.request = None;
+                let visible_top = l.offset.1 + l.padding.top;
+                let applied = (s.requests == revision)
+                    .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
+                    .flatten();
+                if let Some(anchor) = applied {
+                    s.position = Position::Held(anchor);
                 }
-                let f = s.hook.clone()?;
-                let top = pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1) - f64::from(list_pixels(w.top));
-                let laid_out = l
-                    .children
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(j, child)| {
-                        let (row, _) = row_of_child(w.first, &s.built, j)?;
-                        let row_top = if rows.contains(&j) {
-                            child.bounds.y - y
-                        } else {
-                            crate::convert::f64_to_f32(pixels(s.extents.offset_of(row)) - top)
-                        };
-                        Some(RowLayout {
-                            row,
-                            top: row_top,
-                            height: child.bounds.height,
+                let owner = s.hook.clone().map(|f| {
+                    let top =
+                        pixels(s.extents.offset_of(w.first)) + f64::from(l.offset.1) - f64::from(list_pixels(w.top));
+                    let laid_out = l
+                        .children
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(j, child)| {
+                            let (row, _) = row_of_child(w.first, &s.built, j)?;
+                            let row_top = if rows.contains(&j) {
+                                child.bounds.y - y
+                            } else {
+                                crate::convert::f64_to_f32(pixels(s.extents.offset_of(row)) - top)
+                            };
+                            Some(RowLayout {
+                                row,
+                                top: row_top,
+                                height: child.bounds.height,
+                            })
                         })
-                    })
-                    .collect();
-                Some((f, top, pixels(s.extents.extent()), laid_out))
+                        .collect();
+                    (
+                        f,
+                        Rc::new(ListLayout {
+                            width,
+                            viewport: height,
+                            top,
+                            extent: pixels(s.extents.extent()),
+                            rows: laid_out,
+                            wheeled: false,
+                        }),
+                    )
+                });
+                if !thumb_moved
+                    && !fitted
+                    && !refocused
+                    && s.to_end == EndJump::Idle
+                    && applied.is_some()
+                    && let Some(stamp) = stamp
+                {
+                    s.settled_layout = Some(SettledLayout {
+                        stamp,
+                        version: s.version.get_untracked(),
+                        plans: s.plans,
+                        no_scrollbar: s.no_scrollbar.get_untracked(),
+                        owner_layout: owner.as_ref().map(|(_, layout)| Rc::clone(layout)),
+                    });
+                }
+                owner
             })
             .flatten();
-        #[cfg(feature = "testing")]
-        crate::testing::phase::mark("list_user");
-        let owner = hook.is_some_and(|(f, top, extent, rows)| {
-            f(&ListLayout {
-                width,
-                viewport: height,
-                top,
-                extent,
-                rows,
-                wheeled: scroll.take_wheeled(),
-            })
-        });
-        #[cfg(feature = "testing")]
-        crate::testing::phase::mark("scroll_handle");
+        let owner = call_layout_owner(owner, scroll);
         thumb_moved | fitted | owner | refocused
     }
 
@@ -3090,7 +3213,7 @@ impl ListState {
     /// The anchor kept on its key after the data moved under it, over
     /// `len` rows; `None` when it stays where it is.
     fn followed(&self, len: u64, key: &dyn Fn(u64) -> ElementKey) -> Option<Anchor> {
-        let a = self.read(|s| s.anchor)?;
+        let a = self.read(|s| s.position.anchor())?;
         let k = a.key?;
         if a.row < len && key(a.row) == k {
             return None;
@@ -3130,7 +3253,7 @@ impl ListState {
                     ext
                 });
                 let ext = resized.as_ref().unwrap_or(&s.extents);
-                let window = compute_at(s, ext, followed.unwrap_or(s.anchor), reach);
+                let window = compute_at(s, ext, followed.unwrap_or(s.position.anchor()), reach);
                 (
                     window,
                     total(s, ext),
@@ -3139,7 +3262,7 @@ impl ListState {
                     s.shape,
                     Some(ext.clone()),
                     s.coordinates.clone(),
-                    followed.unwrap_or(s.anchor),
+                    followed.unwrap_or(s.position.anchor()),
                 )
             })
             .unwrap_or_default();
@@ -3202,8 +3325,8 @@ impl ListState {
         let kind = self.poke(|s| {
             s.taken = Some(number);
             if let Some(a) = p.followed {
-                s.anchor = a;
-                ask(s, None);
+                *s.position.anchor_mut() = a;
+                ask(s, None, false);
             }
             s.window = p.window;
             s.coordinates = pivot.map(|pivot| Coordinates {
@@ -3213,7 +3336,7 @@ impl ListState {
             });
             Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read.clone());
             s.pins.adopt_focus_row(p.focus);
-            p.rebased || p.followed.is_some() || s.request.is_some() || wants_end(s)
+            p.rebased || p.followed.is_some() || s.position.request().is_some() || wants_end(s)
         })?;
         if kind {
             // Scroll requests already in the old coordinate band were
@@ -3426,11 +3549,11 @@ impl ScrollOwner for ListState {
         rebuilds: u8,
     ) -> Option<Fill> {
         self.peek(|s| {
-            s.alignment?;
+            let alignment = s.alignment?;
             let (plan, (row, _)) = planned_part(s, part)?;
             let w = plan.window;
             if plan.rev != s.requests
-                || row != s.anchor.row.min(plan.rows.saturating_sub(1))
+                || row != alignment.row.min(plan.rows.saturating_sub(1))
                 || !(w.first..w.last).contains(&row)
             {
                 return None;
@@ -3479,7 +3602,7 @@ impl ScrollOwner for ListState {
             .poke(|s| {
                 let (plan, (row, key)) = planned_part(s, part)?;
                 let alignment = s.alignment?;
-                if plan.rev != s.requests || row != s.anchor.row.min(plan.rows.saturating_sub(1)) {
+                if plan.rev != s.requests || row != alignment.row.min(plan.rows.saturating_sub(1)) {
                     return None;
                 }
                 let local = crate::convert::f64_to_f32(part.scroll_at(y).0);
@@ -3487,7 +3610,7 @@ impl ScrollOwner for ListState {
                     local: local - list_pixels(plan.window.top),
                     ..plan.window
                 };
-                s.anchor = Anchor {
+                *s.position.anchor_mut() = Anchor {
                     row,
                     key: Some(key),
                     offset: crate::convert::f64_to_f32(
@@ -3495,9 +3618,10 @@ impl ScrollOwner for ListState {
                     ),
                 };
                 s.alignment = None;
-                ask(s, None);
+                ask(s, None, false);
                 s.aligned = Some(Aligned {
                     room,
+                    part: s.position.anchor(),
                     window,
                     rev: Some(s.requests),
                     prepared: alignment.prepared,
@@ -3516,7 +3640,7 @@ impl ScrollOwner for ListState {
             .poke(|s| {
                 let (plan, (row, _)) = planned_part(s, part)?;
                 let alignment = s.alignment?;
-                if plan.rev != s.requests || row != s.anchor.row.min(plan.rows.saturating_sub(1)) {
+                if plan.rev != s.requests || row != alignment.row.min(plan.rows.saturating_sub(1)) {
                     return None;
                 }
                 let w = plan.window;
@@ -3660,7 +3784,7 @@ fn thumb(s: ListState, hidden: impl Fn() -> bool + 'static) -> Div {
     let shown = move || s.peek(|st| st.thumb_shown).is_some_and(|t| t.get());
     div()
         .named("virtual-list-thumb")
-        .position(Position::Absolute)
+        .position(crate::prelude::Position::Absolute)
         .right(THUMB_RIGHT)
         .width(THUMB_WIDTH)
         .radius(THUMB_WIDTH / 2.0)
@@ -5640,9 +5764,9 @@ mod tests {
             .read(|s| {
                 format!(
                     "{:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {:?} {:?} {:?} {}",
-                    s.anchor,
+                    s.position.anchor(),
                     s.window,
-                    s.request,
+                    s.position.request(),
                     s.built.keys,
                     s.viewport,
                     s.extents.extent(),

@@ -1,0 +1,11 @@
+# Steady list layout and hover
+
+Flutter's RenderObject.layout skips performLayout only when constraints compare equal and the object's layout dirty bit is clear (references/flutter/packages/flutter/lib/src/rendering/object.dart:2871). Its mouse tracker separately hit-tests stationary devices after layout (references/flutter/packages/flutter/lib/src/rendering/mouse_tracker.dart:358). GPUI hit-tests the saved mouse position against the next frame (references/gpui/crates/gpui/src/window.rs:4526) and tests a layout change under a stationary mouse (references/gpui/crates/gpui/src/elements/div.rs:4702).
+
+For hover, the compositor already records each changed transform, clip and effect in its property delta. Consecutive empty deltas certify a run of equal property trees across skipped presentations. The input path also needs identical hit, text, drawing, recipient and stage tables, scale, viewport, live tree revision and pointer. Held devices keep running drag and cancellation checks. GPUI's stationary-press test covers that distinction (references/gpui/crates/gpui/src/elements/div.rs:4849).
+
+For lists, the scroll handle already compares the complete child geometry before publishing its layout version (crates/gui/src/scroll.rs:1060). The list also consumes reach, pending moves, pins and wheel intent. EndJump::Reached expires at a frame boundary. These are class 9 (stale read) and class 37 (latch lifetime).
+
+The public list callback can read a Cell or an untracked signal. The message scroller actually does so through its holder and its user-supplied row metadata function (crates/shadcn/src/message_scroller.rs:543,1038). Subscribing to ordinary tracked signal reads alone cannot certify these inputs. A sleeping callback needs an owner contract that declares how all such reads invalidate it.
+
+The architect confirmed that the current public API permits those opaque reads. Preserving them requires invoking the owner on each settled pass. A change-driven message scroller would need observable metadata and notifications for owner changes, including same-key edits, props, commands and timers. That API decision remains with the architect and performance-DX lead. This round caches the engine's geometry and keeps the owner's observable behaviour.

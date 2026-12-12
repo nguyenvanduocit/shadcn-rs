@@ -1834,6 +1834,45 @@ fn hover_rows() -> crate::element::Element {
         .into_element()
 }
 
+#[test]
+fn hover_key_must_miss_when_scrolling_changes_the_row_under_the_pointer() {
+    let mut scene = Scenario::measuring(hover_rows, 400, 100, 1.0).expect("a scenario");
+    scene.frame("first").expect("a frame");
+    let c = scene.compositor();
+    let before = c.presented();
+    let point = (50.0, 45.0);
+    let time = clock::current_nanos() + 1_000_000_000;
+    let seen = c.present_last();
+    c.wheel_input(WheelInput {
+        point,
+        delta: (0.0, 20.0),
+        time,
+        precise: false,
+        phase: WheelPhase::None,
+        seen,
+    });
+    c.compose(time);
+    let after = c.presented();
+    assert!(
+        under(&before, point) != under(&after, point),
+        "a different row takes the pointer"
+    );
+    assert!(!before.same_hover_geometry(&after));
+
+    // Broken producer: publish the previous property revision despite the scroll.
+    let mut broken = (*after).clone();
+    let run = before.property_run.as_ref().expect("composed frame");
+    broken.property_run = Some(PropertyRun {
+        producer: Arc::clone(&run.producer),
+        first: run.first,
+    });
+    assert!(
+        before.same_hover_geometry(&broken),
+        "the omitted revision causes a false hit"
+    );
+    assert!(under(&before, point) != under(&broken, point));
+}
+
 /// Opus r7 I2: the compositor scrolls the list a frame at a time, 120
 /// frames at 120 Hz. With no pointer in the window the UI is woken for
 /// none of them; with the pointer at rest on the still box, for none; on
@@ -1862,6 +1901,16 @@ fn a_compositor_scroll_wakes_the_ui_only_when_what_is_under_the_pointer_changes(
                 seen,
             });
             c.compose(at);
+            if let Some(pointer) = pointer {
+                let previous = c.timeline().latest().expect("a presented frame");
+                let next = c.presented();
+                if previous.same_hover_geometry(&next) {
+                    assert!(
+                        under(&previous, pointer) == under(&next, pointer),
+                        "cached hover missed a scroll"
+                    );
+                }
+            }
             woke += usize::from(c.did_present());
         }
         woke

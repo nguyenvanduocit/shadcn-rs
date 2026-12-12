@@ -60974,3 +60974,11 @@ date	commit	case	key	value	note
 2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
 2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows parallel	layout_misses	170007	
 2026-12-12 10:32	542d0033	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 12:57	30a9c57e	steady_list_hook/rest	setups	0	
+2026-12-12 12:57	30a9c57e	steady_list_hook/rest	unmounts	0	
+2026-12-12 12:57	30a9c57e	steady_list_hook/rest	bindings	0	
+2026-12-12 14:58	30a9c57e	steady_list_hook/rest	setups	0	
+2026-12-12 14:58	30a9c57e	steady_list_hook/rest	unmounts	0	
+2026-12-12 14:58	30a9c57e	steady_list_hook/rest	bindings	0	
+2026-12-12 14:58	30a9c57e	steady_list_hook/rest	hover_at	0	
+2026-12-12 14:58	30a9c57e	steady_list_hook/rest	list_measure	0	

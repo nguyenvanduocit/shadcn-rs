@@ -219,6 +219,32 @@ fn measure(case: &str, s: &mut Scenario) -> Result<Case, ScenarioError> {
 }
 
 #[test]
+fn steady_list_hook_counts() -> Result<(), ScenarioError> {
+    let mut s = list_page(1_000, true, false)?;
+    frames(&mut s, WARM)?;
+    s.take_reports();
+    let before = gui::component::stats();
+    phase::arm().expect("an instruction counter");
+    frames(&mut s, 4)?;
+    let spent = phase::take();
+    let after = gui::component::stats();
+    let reports = s.take_reports();
+    assert!(reports.len() >= 4);
+    let setups = after.setups.saturating_sub(before.setups);
+    let unmounts = after.unmounts.saturating_sub(before.unmounts);
+    let bindings = reports.iter().map(|r| r.bindings).sum::<u64>();
+    let hover_at = spent.marks_of("hover_at");
+    let list_measure = spent.marks_of("list_measure");
+    println!(
+        "STEADY_LIST_HOOK-MEASURE rest: setups {setups} unmounts {unmounts} bindings {bindings} hover_at {hover_at} list_measure {list_measure}"
+    );
+    assert_eq!((setups, unmounts, bindings), (0, 0, 0));
+    assert_eq!(hover_at, 0, "resting pointer");
+    assert_eq!(list_measure, 0, "settled list");
+    Ok(())
+}
+
+#[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn steady_instr_measure() -> Result<(), ScenarioError> {
     let mut cases = Vec::new();

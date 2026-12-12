@@ -23,6 +23,141 @@ use crate::window::Input;
 
 const MILLIONS: u64 = 10_000_000;
 
+/// These fixtures key rows by data index. Compare their modeled heights and
+/// frame boxes against the viewport's content edge and logical scroll offset.
+fn frame_anchor(scene: &Scenario, count: u64, height: impl Fn(u64) -> f32) -> Anchor {
+    let frame = scene.last();
+    let (viewport, node) = frame
+        .entries()
+        .find(|(_, n)| n.name == Some("virtual-list-viewport"))
+        .unwrap();
+    let inset = node.content_box(OUTSIDE).y - node.bounds(OUTSIDE).y;
+    let top = node.scroll(OUTSIDE).unwrap().offset.1 + inset;
+    frame
+        .children(viewport)
+        .find_map(|(_, row)| {
+            let key = row.seg.element_key()?;
+            let bounds = row.bounds(OUTSIDE);
+            let y = bounds.y - node.bounds(OUTSIDE).y;
+            (key < count && y + height(key) > top && bounds.height == height(key)).then_some(Anchor {
+                row: key,
+                key: Some(key),
+                offset: top - y,
+            })
+        })
+        .expect("a visible data row")
+}
+
+#[test]
+fn resting_clamped_anchor() {
+    let list = ListState::new(20.0);
+    let mut scene = Scenario::measuring(
+        move || {
+            virtual_each(&list, || 100, |i| i, |_| div().height(20.0))
+                .height(200.0)
+                .into_element()
+        },
+        300,
+        200,
+        1.0,
+    )
+    .unwrap();
+    scene.settle().unwrap();
+    let mut request_target = Anchor::default();
+    for row in [99, 98] {
+        scene.act("request past the last viewport top", || {
+            list.scroll_to_row(row);
+            request_target = list.anchor();
+        });
+        scene.settle().unwrap();
+    }
+    scene.frame("steady").unwrap();
+    let expected = frame_anchor(&scene, 100, |_| 20.0);
+    assert_eq!(
+        expected,
+        Anchor {
+            row: 90,
+            key: Some(90),
+            offset: 0.0
+        }
+    );
+    // Broken retirement publishes the outstanding target as the held anchor.
+    assert_ne!(request_target, expected);
+    assert_eq!(list.anchor(), expected);
+}
+
+#[test]
+fn steady_list_hook_seeded_geometry_and_owner_reads() {
+    crate::testing::run_seeded(3, &[], |seed| {
+        let mut rng = crate::testing::Rng::new(seed);
+        let list = ListState::new(24.0);
+        let height = Signal::new(24.0);
+        let mut scene = scenario(move || {
+            virtual_each(&list, || 1_000, |i| i, move |_| div().height(move || height.get()))
+                .height(200.0)
+                .into_element()
+        });
+        let input = Rc::new(Cell::new(0));
+        let observed = Rc::new(RefCell::new(None));
+        let wheels = Rc::new(Cell::new(0));
+        let wheel_count = Rc::clone(&wheels);
+        let (owner, result) = (Rc::clone(&input), Rc::clone(&observed));
+        list.on_layout(move |l| {
+            if l.wheeled {
+                wheel_count.set(wheel_count.get() + 1);
+            }
+            result.replace(Some((owner.get(), l.clone())));
+            false
+        });
+        for step in 1..=6 {
+            let check_anchor = |scene: &Scenario| {
+                let h = height.get_untracked();
+                assert_eq!(
+                    list.anchor(),
+                    frame_anchor(scene, 1_000, |_| h),
+                    "seed {seed}, step {step}"
+                );
+            };
+            let h = 30.0 + f32::from(u16::try_from(rng.below(32)).unwrap());
+            let row = rng.below(800);
+            scene.act("move the window", || list.scroll_to_row(row));
+            scene.settle().unwrap();
+            scene.frame("idle").unwrap();
+            check_anchor(&scene);
+            scene.act("resize rows", || height.set(h));
+            scene.settle().unwrap();
+            input.set(step);
+            scene.frame("opaque owner input").unwrap();
+            check_anchor(&scene);
+            let received = observed.borrow();
+            let (value, l) = received.as_ref().unwrap();
+            assert_eq!(*value, step);
+            assert!(l.rows.iter().any(|r| r.row == row));
+            assert!(l.rows.iter().all(|r| r.height == h), "seed {seed}, step {step}");
+            assert_eq!(list.row_height(row), h);
+            let top = l.top;
+            drop(received);
+            scene.act("one pixel within the band", || {
+                assert!(list.scroll().unwrap().wheel((0, crate::compositor::motion::units(1.0))));
+            });
+            scene.settle().unwrap();
+            assert_eq!(observed.borrow().as_ref().unwrap().1.top, top + 1.0);
+            scene.frame("wheel intent consumed").unwrap();
+            check_anchor(&scene);
+            assert_eq!(wheels.get(), step);
+            let near_edge = rng.below(2);
+            scene.act("request beyond a viewport edge", || match step % 3 {
+                0 => list.scroll_to_row(999 - near_edge),
+                1 => list.scroll_to_row_bottom(near_edge, 0.0),
+                _ => list.scroll_to_row_centred(999 - near_edge),
+            });
+            scene.settle().unwrap();
+            scene.frame("rest at the clamped position").unwrap();
+            check_anchor(&scene);
+        }
+    });
+}
+
 #[test]
 fn list_anchor_splice_above_viewport_during_scroll() {
     let mut measured = None;
@@ -1559,7 +1694,7 @@ fn list_anchor_alignment_round_cap_recovers_from_a_broken_owner() {
         s.over_alignment_round_fault(),
         Some(state.scroll().unwrap().layout().unwrap().id)
     );
-    assert_eq!(state.anchor().row, 9_000);
+    assert_eq!(state.anchor(), frame_anchor(&s, 10_000, |_| 24.0));
     assert_aligned(&s, part);
 }
 
@@ -1706,17 +1841,9 @@ fn list_anchor_tall_row_beyond_the_short_run_aligns_on_frame_zero() {
 
 #[test]
 fn list_anchor_enough_room_after_a_very_tall_row_preserves_the_trigger_centre() {
-    let (_, state, _, _) = aligned_list_at(
-        10_000,
-        9_000,
-        |k| {
-            if k == 8_999 { 33_554_432.0 } else { 24.0 }
-        },
-        false,
-        None,
-        (139.0, 1.0),
-    );
-    assert_eq!(state.anchor().row, 9_000);
+    let height = |k| if k == 8_999 { 33_554_432.0 } else { 24.0 };
+    let (s, state, _, _) = aligned_list_at(10_000, 9_000, height, false, None, (139.0, 1.0));
+    assert_eq!(state.anchor(), frame_anchor(&s, 10_000, height));
     assert!(state.scroll().unwrap().offset().1 >= 33_554_432.0);
 }
 
