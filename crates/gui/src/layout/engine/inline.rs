@@ -61,12 +61,20 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     };
     let style = style.view();
     let calc = S::calc;
-    let mut out = leaf::compute(input, &style, calc, leaf.replaced(), |known, available| {
-        let laid = boxes(children, known, available, None, &mut **cx, schedule, stats);
-        let boxes: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
-        stats.measures = stats.measures.saturating_add(1);
-        leaf.measure_inline(&mut **cx, known, available, &boxes)
-    });
+    let mut content = taffy::Rect::ZERO;
+    let mut out = leaf::compute_recording(
+        input,
+        &style,
+        calc,
+        leaf.replaced(),
+        &mut content,
+        |known, available| {
+            let laid = boxes(children, known, available, None, &mut **cx, schedule, stats);
+            let boxes: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
+            stats.measures = stats.measures.saturating_add(1);
+            leaf.measure_inline(&mut **cx, known, available, &boxes)
+        },
+    );
     if input.run_mode != RunMode::PerformLayout {
         return out;
     }

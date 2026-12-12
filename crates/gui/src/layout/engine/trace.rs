@@ -358,6 +358,7 @@ pub fn cold_answer<S: NodeStyle, L: Measure>(
         stats: &mut Stats::default(),
         placing_root: false,
         grid_measure: None,
+        oof_area: taffy::Size::NONE,
     };
     if input.run_mode == taffy::RunMode::PerformHiddenLayout {
         return taffy::compute_hidden_layout(&mut view, taffy::NodeId::new(super::SELF));

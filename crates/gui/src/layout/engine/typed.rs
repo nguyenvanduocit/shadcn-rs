@@ -1170,7 +1170,7 @@ fn gather<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, x: bool, f: &Frame, c
         let cross_set = if x { size.height } else { size.width };
         let (pb_main, pb_cross) = axes(x, pb);
         let free_cross = c.children.is_empty()
-            && s.aspect_ratio().is_none()
+            && super::ratio::of(&s).is_none()
             && if x {
                 c.leaf.as_ref().is_none_or(|l| {
                     let r = l.reads();

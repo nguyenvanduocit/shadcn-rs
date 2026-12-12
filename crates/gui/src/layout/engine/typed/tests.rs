@@ -62,7 +62,7 @@ fn intrinsic_flags_resolve_ratio_transfers_and_leave_hidden_boxes_alone() {
 
     let mut node = Node::<_, Fixed>::new(
         BoxStyle {
-            aspect_ratio: Some(2.0),
+            preferred: crate::layout::engine::Ratio::new(2.0),
             width_ignores_content: true,
             ..BoxStyle::default()
         },
@@ -120,6 +120,7 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         stats: &mut stats,
         placing_root: false,
         grid_measure: None,
+        oof_area: taffy::Size::NONE,
     };
     view.prime_pair(0, &max, &min);
     assert_eq!(view.stats.measures, 0);
@@ -309,7 +310,7 @@ fn asked_is_idempotent_and_frame_reads_it_as_it_reads_the_input() {
             "seed {seed}: not idempotent"
         );
         let style = node.style.view();
-        let (a, b) = (frame(style, &given, calc), frame(style, &asked, calc));
+        let (a, b) = (frame(&style, &given, calc), frame(&style, &asked, calc));
         let alone = given.run_mode == RunMode::ComputeSize
             && given.axis == RequestedAxis::Horizontal
             && !node.width_reads_height;

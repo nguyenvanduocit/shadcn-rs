@@ -321,6 +321,17 @@ Each class names the question to ask and where it bit us.
     before reconciliation. LIST-OUTPUTS exercises the missed metadata edit in
     `class9_57_metadata_changes_without_geometry` and unnecessary wakeups in
     `class11_13_57_referee_rejects_forced_publication_and_missed_wheel`.*
+58. **One spec rule computed per context, each with a subset of its preconditions.** Does one
+    implementation own the rule and all its conditions? Cross the conditions with every context
+    that uses the rule and check actual boxes against an independent browser. Remove a condition
+    and show that the matrix fails.
+    *RATIO (D426) checks the automatic minimum including an explicit zero (F1), transferred limits
+    at the root (#1103), grid items (#1102), and the initial percentage basis inside a flex
+    container (#1104) and on flex lines (#1108) in `class58_ratio_matrix`. D433 adds
+    content-derived widths, percentage limits and explicit stretch (#1119) in
+    `class58_ratio_cases`. Check ownership by attempting to read the private scalar and
+    passing the property as a method reference (#1120). D434 tracks the general grid
+    separately in `grid_ratio_1121_general_grid_item_sizing`.*
 59. **A read-after-write moved to a published snapshot.** Does a caller write a request and then
     read a settled value to decide whether the write crossed a boundary? Both reads can see the
     previous pass. Compare the prior publication with the request the caller just computed, or

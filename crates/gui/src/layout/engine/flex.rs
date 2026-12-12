@@ -6,7 +6,7 @@
 //! bit-identical to Taffy's where nothing below says otherwise. `row.rs`
 //! and `stack.rs` take the common single-line cases first, memoised.
 //!
-//! `aspect-ratio` differs (`sizing.rs`):
+//! `aspect-ratio` differs (`ratio.rs`):
 //!
 //! - The container resolves its own ratio ([`with_ratio`]), at least as
 //!   large as its lines need in that axis.
@@ -38,8 +38,11 @@ use super::axes::{
 };
 use super::balance::balanced_line_item_counts;
 use super::grid::{alignment_fallback, child_first_baseline};
+use super::ratio::{
+    Ratio, column_content, geometry, initial_block_size, of, transfer, transferred_min_max, with_ratio,
+};
 use super::row::{Plan, alignment_offset, give_plans, resolve_normal_alignment, sum_axis_gaps, take_plans};
-use super::sizing::{Keyword, Ratio, keyword, ratio_of, transfer, with_ratio};
+use super::sizing::{Keyword, keyword};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -55,7 +58,7 @@ struct Item {
     /// Its min and max with what its ratio carries into an `auto` axis.
     transferred_min: Size<Option<f32>>,
     transferred_max: Size<Option<f32>>,
-    aspect_ratio: Option<f32>,
+    preferred: Option<Ratio>,
     /// Its `box-sizing` adjustment (padding and border for `content-box`).
     box_sizing: Size<f32>,
     align_self: AlignSelf,
@@ -102,17 +105,6 @@ impl Item {
         self.align_self == AlignSelf::BASELINE
             && !self.margin_is_auto.cross_start(dir)
             && !self.margin_is_auto.cross_end(dir)
-    }
-
-    /// Its main size through its ratio from `cross`, in the box
-    /// `box-sizing` names.
-    fn ratio_main(&self, ratio: f32, cross: f32, dir: FlexDirection) -> f32 {
-        let adj = self.box_sizing;
-        if is_row(dir) {
-            (cross - adj.height) * ratio + adj.width
-        } else {
-            (cross - adj.width) / ratio + adj.height
-        }
     }
 }
 
@@ -171,6 +163,8 @@ struct Constants {
     justify_content: JustifyContent,
     node_outer_size: Size<Option<f32>>,
     node_inner_size: Size<Option<f32>>,
+    /// Initial content height when the ratio, before growth, supplies the basis.
+    initial_height: Option<f32>,
     known_main_size_is_definite: bool,
     has_definite_main_size: bool,
     has_definite_cross_size: bool,
@@ -180,6 +174,21 @@ struct Constants {
 }
 
 impl Constants {
+    fn percentage_size(&self) -> Size<Option<f32>> {
+        Size {
+            height: self.initial_height.or(self.node_inner_size.height),
+            ..self.node_inner_size
+        }
+    }
+
+    fn item_parent(&self, item: &Item) -> Size<Option<f32>> {
+        let mut parent = self.percentage_size();
+        if self.is_column && !self.has_definite_main_size && item.preferred.is_some() {
+            parent.height = self.initial_height;
+        }
+        parent
+    }
+
     fn divided_cross_space(&self, cross_available_space: f32) -> f32 {
         if let Some(line_count) = self.line_count
             && line_count > 1
@@ -225,57 +234,12 @@ fn self_alignment_safety(alignment: AlignItems, overflows: bool) -> AlignItemsKe
 /// Lay `view`'s node out as a flex container for `inputs` (Taffy's
 /// `compute_flexbox_layout`).
 pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        run_mode,
-        ..
-    } = inputs;
-    let calc = S::calc;
-    let (styled, contain, ratio) = {
-        let style = view.node.style.view();
-        let contain = style.contain();
-        let aspect_ratio = ratio_of(&style);
-        let padding = style.padding().resolve_or_zero(parent_size.width, calc);
-        let border = style.border().resolve_or_zero(parent_size.width, calc);
-        let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
-        let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
-            padding_border_sum
-        } else {
-            Size::ZERO
-        };
-        let size_style = style.size();
-        let raw_min = style.min_size().maybe_resolve(parent_size, calc);
-        let raw_max = style.max_size().maybe_resolve(parent_size, calc);
-        let min_size = transfer(raw_min, aspect_ratio, size_style).maybe_add(box_sizing_adjustment);
-        let max_size = transfer(raw_max, aspect_ratio, size_style).maybe_add(box_sizing_adjustment);
-        let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
-            size_style
-                .maybe_resolve(parent_size, calc)
-                .maybe_add(box_sizing_adjustment)
-                .maybe_clamp(min_size, max_size)
-        } else {
-            Size::NONE
-        };
-        let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
-            (Some(min), Some(max)) if max <= min => Some(min),
-            _ => None,
-        });
-        let styled = known_dimensions.or(min_max_definite_size
-            .or(clamped_style_size)
-            .maybe_max(padding_border_sum));
-        let overflow = style.overflow();
-        let ratio = Ratio::find(
-            &style,
-            styled,
-            box_sizing_adjustment,
-            raw_min.maybe_add(box_sizing_adjustment),
-            raw_max.maybe_add(box_sizing_adjustment),
-            padding_border_sum,
-            overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
-        );
-        (styled, contain, ratio)
-    };
+    let run_mode = inputs.run_mode;
+    let known_dimensions = inputs.known_dimensions;
+    let contain = view.node.style.view().contain();
+    let (styled, ratio) = geometry(view, &inputs, |view, probe| {
+        preliminary(view, probe, false, None).0.size.width
+    });
 
     if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         if let Size {
@@ -297,8 +261,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let mut known_dimensions_are_definite = inputs
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |is_definite, known| is_definite || known.is_none());
-    if ratio.is_some() && super::sizing::indefinite_block_probe(&inputs) {
-        known_dimensions_are_definite.height = false;
+    let basis = ratio.and_then(|r| initial_block_size(&inputs, Some(r)));
+    if ratio.is_some() {
+        known_dimensions_are_definite.height = basis.is_some();
     }
     let mut inputs = LayoutInput {
         known_dimensions: styled,
@@ -315,7 +280,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     };
     if one_line_row && ratio.is_none() && styled.width.is_none() && !view.node.children.is_empty() {
         let reads = super::row::items_read_width(view);
-        if let Some(width) = super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, false).0) {
+        if let Some(width) = super::row::settled_width(inputs, reads, |probe| preliminary(view, probe, false, None).0) {
             if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
                 return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
             }
@@ -324,9 +289,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     }
 
     let mut output = match ratio {
-        None => preliminary(view, inputs, false).0,
-        Some(ratio) => with_ratio(view, inputs, ratio, |view, inputs, last| {
-            preliminary(view, inputs, !last && ratio.axis == AbsoluteAxis::Vertical)
+        None => preliminary(view, inputs, false, None).0,
+        Some(ratio) => with_ratio(view, inputs, ratio, &mut |view, inputs, last| {
+            preliminary(view, inputs, !last && ratio.axis == AbsoluteAxis::Vertical, basis)
         }),
     };
     if contain.suppresses_baseline() {
@@ -341,6 +306,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     inputs: LayoutInput,
     reports: bool,
+    basis: Option<f32>,
 ) -> (LayoutOutput, Option<f32>) {
     let LayoutInput {
         known_dimensions,
@@ -354,6 +320,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         &view.node.style.view(),
         known_dimensions,
         inputs.known_dimensions_are_definite,
+        basis,
         parent_size,
         available_space,
     );
@@ -651,9 +618,10 @@ fn set_main_size(outer_main_size: f32, main_content_box_inset: f32, constants: &
 
 /// Taffy's `compute_constants`.
 fn constants<S: NodeStyle>(
-    style: &S::Ref<'_>,
+    style: &super::ratio::StyleView<S::Ref<'_>>,
     known_dimensions: Size<Option<f32>>,
     known_dimensions_are_definite: Size<bool>,
+    basis: Option<f32>,
     parent_size: Size<Option<f32>>,
     available_space: Size<AvailableSpace>,
 ) -> Constants {
@@ -663,7 +631,7 @@ fn constants<S: NodeStyle>(
     let is_wrap = is_multi_line(flex_wrap);
     let line_count = is_wrap.then(|| style.flex_line_count().max(1));
 
-    let aspect_ratio = ratio_of(style);
+    let preferred = of(style);
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
@@ -712,9 +680,20 @@ fn constants<S: NodeStyle>(
     let has_definite_cross_size = known_dimensions_are_definite.cross(dir) && known_dimensions.cross(dir).is_some();
     let cross_axis_available_space_is_definite =
         has_definite_cross_size || matches!(available_space.cross(dir), AvailableSpace::Definite(_));
-    let gap = style.gap().resolve_or_zero(node_inner_size.or(Size::zero()), calc);
+    let initial_height = basis.map(|height| (height - content_box_inset.vertical_axis_sum()).max(0.0));
+    let percent = Size {
+        height: initial_height.or(node_inner_size.height),
+        ..node_inner_size
+    };
+    let gap = style.gap().resolve_or_zero(percent.or(Size::zero()), calc);
     let size_style = style.size();
 
+    let (min, max) = transferred_min_max(
+        style.min_size().maybe_resolve(parent_size, calc),
+        style.max_size().maybe_resolve(parent_size, calc),
+        preferred.filter(|_| known_dimensions.height.is_none()),
+        size_style,
+    );
     Constants {
         dir,
         layout_direction,
@@ -724,18 +703,8 @@ fn constants<S: NodeStyle>(
         is_wrap_reverse: is_wrap_reverse(flex_wrap),
         is_balance: is_balance(flex_wrap),
         line_count,
-        min_size: transfer(
-            style.min_size().maybe_resolve(parent_size, calc),
-            aspect_ratio,
-            size_style,
-        )
-        .maybe_add(box_sizing_adjustment),
-        max_size: transfer(
-            style.max_size().maybe_resolve(parent_size, calc),
-            aspect_ratio,
-            size_style,
-        )
-        .maybe_add(box_sizing_adjustment),
+        min_size: min.maybe_add(box_sizing_adjustment),
+        max_size: max.maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
         padding,
@@ -747,6 +716,7 @@ fn constants<S: NodeStyle>(
         justify_content,
         node_outer_size,
         node_inner_size,
+        initial_height,
         known_main_size_is_definite,
         has_definite_main_size,
         has_definite_cross_size,
@@ -791,9 +761,9 @@ fn resolve_relative_inset(inset: Rect<Option<f32>>, constants: &Constants) -> Si
 fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, constants: &Constants) -> Vec<Item> {
     let calc = S::calc;
     let percent_resolution_size = if constants.known_main_size_is_definite {
-        constants.node_inner_size
+        constants.percentage_size()
     } else {
-        constants.node_inner_size.with_main(constants.dir, None)
+        constants.percentage_size().with_main(constants.dir, None)
     };
     let mut items = Vec::with_capacity(view.node.children.len());
     for (index, node) in view.node.children.iter().enumerate() {
@@ -801,7 +771,7 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>
         if child_style.position().is_out_of_flow() || child_style.box_generation_mode() == BoxGenerationMode::None {
             continue;
         }
-        let aspect_ratio = ratio_of(&child_style);
+        let preferred = of(&child_style);
         let padding = child_style
             .padding()
             .resolve_or_zero(constants.node_inner_size.width, calc);
@@ -816,6 +786,12 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>
         let size_style = child_style.size();
         let raw_min = child_style.min_size().maybe_resolve(percent_resolution_size, calc);
         let raw_max = child_style.max_size().maybe_resolve(percent_resolution_size, calc);
+        // Flex main sizes ignore transferred limits. Flex stretch is explicit,
+        // including normal alignment (D433 L2).
+        let align =
+            resolve_normal_alignment(FlexboxItemStyle::align_self(&child_style).unwrap_or(constants.align_items));
+        let allow = constants.is_column && align != AlignSelf::STRETCH;
+        let (min, max) = transferred_min_max(raw_min, raw_max, preferred.filter(|_| allow), size_style);
         items.push(Item {
             child: index,
             order: order_of(index),
@@ -825,9 +801,9 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(view: &View<'_, S, L>
             size_style,
             min_size: raw_min.maybe_add(box_sizing),
             max_size: raw_max.maybe_add(box_sizing),
-            transferred_min: transfer(raw_min, aspect_ratio, size_style).maybe_add(box_sizing),
-            transferred_max: transfer(raw_max, aspect_ratio, size_style).maybe_add(box_sizing),
-            aspect_ratio,
+            transferred_min: min.maybe_add(box_sizing),
+            transferred_max: max.maybe_add(box_sizing),
+            preferred,
             box_sizing,
             relative_inset: if child_style.position() == Position::Relative {
                 let inset = zip_size(child_style.inset(), constants.node_inner_size, |p, s| {
@@ -949,7 +925,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
 ) -> [Option<LayoutInput>; 2] {
     let dir = constants.dir;
     let calc = S::calc;
-    let cross_axis_parent_size = constants.node_inner_size.cross(dir);
+    let cross_axis_parent_size = constants.percentage_size().cross(dir);
     let child_parent_size = Size::NONE.with_cross(dir, cross_axis_parent_size);
 
     let transferred_min_size = child.transferred_min;
@@ -985,12 +961,13 @@ fn base_probes<S: NodeStyle, L: Measure>(
             && !child.margin_is_auto.cross_start(dir)
             && !child.margin_is_auto.cross_end(dir)
             && ckd.cross(dir).is_none()
+            && (child.preferred.is_none() || child.size_style.cross(dir).is_auto())
         {
             let definite = !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
             // An item with a ratio is not given a stretched size its
             // line may not have: its ratio would turn it into its main
             // size.
-            if child.aspect_ratio.is_none() || definite {
+            if child.preferred.is_none() || definite {
                 ckd.set_cross(dir, cross_axis_available_space.into_option());
                 child_cross_size_is_definite = definite;
             }
@@ -1000,7 +977,7 @@ fn base_probes<S: NodeStyle, L: Measure>(
 
     let box_sizing_adjustment = child.box_sizing.main(dir);
     let percent_resolution_main_size = if constants.known_main_size_is_definite {
-        constants.node_inner_size.main(dir)
+        constants.percentage_size().main(dir)
     } else {
         None
     };
@@ -1057,10 +1034,10 @@ fn base_probes<S: NodeStyle, L: Measure>(
 
         // B. A ratio and a definite cross size.
         if child_cross_size_is_definite
-            && let (Some(ratio), Some(cross)) = (child.aspect_ratio, child_known_dimensions.cross(dir))
+            && let (Some(ratio), Some(cross)) = (child.preferred, child_known_dimensions.cross(dir))
         {
             child.flex_basis_is_definite = true;
-            break 'flex_basis child.ratio_main(ratio, cross, dir);
+            break 'flex_basis transfer(main_axis(dir), cross, ratio, child.box_sizing);
         }
 
         // E. Measure it.
@@ -1133,8 +1110,17 @@ fn determine_flex_base_size<S: NodeStyle, L: Measure>(
         } else {
             base_probes(view, constants, available_space, child)
         };
+        let content = |size| {
+            column_content(
+                size,
+                child.preferred.filter(|_| constants.is_column),
+                child.min_size,
+                child.max_size,
+                child.box_sizing,
+            )
+        };
         if let Some(basis) = basis {
-            child.flex_basis = view.child_layout(id(child.child), basis, None).size.main(dir);
+            child.flex_basis = content(view.child_layout(id(child.child), basis, None).size.main(dir));
         }
         let padding_border_sum = main_sum(child.padding, dir) + main_sum(child.border, dir);
         child.flex_basis = child.flex_basis.max(padding_border_sum);
@@ -1151,7 +1137,7 @@ fn determine_flex_base_size<S: NodeStyle, L: Measure>(
         child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
             let min_content_main_size =
                 min.map_or(0.0, |min| view.child_layout(id(child.child), min, None).size.main(dir));
-            let clamped_min_content_size = min_content_main_size
+            let clamped_min_content_size = content(min_content_main_size)
                 .maybe_min(child.size.main(dir))
                 .maybe_min(transferred_max_size.main(dir));
             clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
@@ -1291,6 +1277,9 @@ fn item_known_dimension_definiteness(constants: &Constants, item: &Item) -> Size
 
 /// An item's main length in a line, for the container's main size.
 fn item_main_length(child: &Item, dir: FlexDirection) -> f32 {
+    if child.preferred.is_some() {
+        return child.hypothetical_outer_size.main(dir);
+    }
     let padding_border_sum = main_sum(rect_add(child.padding, child.border), dir);
     (child.flex_basis.maybe_max(child.min_size.main(dir)) + main_sum(child.margin, dir)).max(padding_border_sum)
 }
@@ -1478,7 +1467,7 @@ fn content_contribution<S: NodeStyle, L: Measure>(
             }
         }
         _ => {
-            let cross_axis_parent_size = constants.node_inner_size.cross(dir);
+            let cross_axis_parent_size = constants.percentage_size().cross(dir);
             let child_min_cross = item.min_size.cross(dir);
             let child_max_cross = item.max_size.cross(dir);
             let cross_axis_available_space = available_space
@@ -1497,10 +1486,13 @@ fn content_contribution<S: NodeStyle, L: Measure>(
                     ckd.cross(dir)
                         .maybe_clamp(item.transferred_min.cross(dir), item.transferred_max.cross(dir)),
                 );
-                if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
+                if item.align_self == AlignSelf::STRETCH
+                    && ckd.cross(dir).is_none()
+                    && (item.preferred.is_none() || item.size_style.cross(dir).is_auto())
+                {
                     let definite =
                         !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
-                    if item.aspect_ratio.is_none() || definite {
+                    if item.preferred.is_none() || definite {
                         ckd.set_cross(dir, cross_axis_available_space.into_option());
                     }
                 }
@@ -1512,7 +1504,7 @@ fn content_contribution<S: NodeStyle, L: Measure>(
                     id(item.child),
                     size_probe(
                         child_known_dimensions,
-                        constants.node_inner_size,
+                        constants.percentage_size(),
                         child_available_space,
                         dir,
                     ),
@@ -1521,9 +1513,9 @@ fn content_contribution<S: NodeStyle, L: Measure>(
                 .size
                 .main(dir);
             let transferred_main_size = item
-                .aspect_ratio
+                .preferred
                 .zip(child_known_dimensions.cross(dir))
-                .map(|(ratio, cross)| item.ratio_main(ratio, cross, dir));
+                .map(|(ratio, cross)| transfer(main_axis(dir), cross, ratio, item.box_sizing));
             let inner_main_size = measured_main_size.maybe_max(transferred_main_size);
             if constants.is_row {
                 (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
@@ -1707,7 +1699,7 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
         let child_available_cross = match keyword(
             child.size_style.cross(dir),
             cross_stretch_size,
-            constants.node_inner_size.cross(dir),
+            constants.percentage_size().cross(dir),
             S::calc,
         ) {
             Some(Keyword::Measure(available)) => available,
@@ -1742,7 +1734,7 @@ fn determine_hypothetical_cross_size<S: NodeStyle, L: Measure>(
                         }
                         definite
                     },
-                    parent_size: constants.node_inner_size,
+                    parent_size: constants.item_parent(child),
                     available_space: Size {
                         width: if constants.is_row {
                             child_available_main
@@ -1848,7 +1840,7 @@ fn calculate_children_base_lines<S: NodeStyle, L: Measure>(
                         },
                     },
                     known_dimensions_are_definite: item_known_dimension_definiteness(constants, child),
-                    parent_size: constants.node_inner_size,
+                    parent_size: constants.percentage_size(),
                     available_space: Size {
                         width: if constants.is_row {
                             constants.container_size.width.into()
@@ -1957,16 +1949,16 @@ fn determine_used_cross_size<S: NodeStyle, L: Measure>(
         for child in line_items_mut(items, line) {
             let cross = if child.is_stretched(dir) {
                 // The max ignores the ratio here (Chrome and Firefox agree).
-                let max_size_ignoring_aspect_ratio = view.node.children.get(child.child).map_or(Size::NONE, |n| {
+                let max_size_ignoring_preferred = view.node.children.get(child.child).map_or(Size::NONE, |n| {
                     n.style
                         .view()
                         .max_size()
-                        .maybe_resolve(constants.node_inner_size, S::calc)
+                        .maybe_resolve(constants.percentage_size(), S::calc)
                         .maybe_add(child.box_sizing)
                 });
                 (line_cross_size - cross_sum(child.margin, dir))
                     .max(0.0)
-                    .maybe_clamp(child.min_size.cross(dir), max_size_ignoring_aspect_ratio.cross(dir))
+                    .maybe_clamp(child.min_size.cross(dir), max_size_ignoring_preferred.cross(dir))
             } else {
                 child.hypothetical_inner_size.cross(dir)
             };
@@ -2406,24 +2398,16 @@ fn calculate_layout_line<S: NodeStyle, L: Measure>(
     }
 }
 
-/// An item's final layout's input.
+/// An item's final layout input.
 fn final_input(item: &Item, constants: &Constants) -> LayoutInput {
     let mut known = item.target_size.map(Some);
     // When the row used the item's natural ratio height, lay it out
     // with that same percentage basis. Stretch to a different line
     // height still supplies the item its actual imposed size.
     if constants.is_row
-        && !constants.has_definite_cross_size
-        && item.aspect_ratio.is_some()
-        && item.size_style.height.is_auto()
-        && item
-            .transferred_min
-            .height
-            .is_none_or(|min| item.target_size.height > min)
-        && item
-            .transferred_max
-            .height
-            .is_none_or(|max| item.target_size.height < max)
+        && item.preferred.is_some()
+        && item.size.height.is_none()
+        && !(item.is_stretched(constants.dir) && !constants.is_wrap && constants.has_definite_cross_size)
         && item.target_size.height == item.hypothetical_inner_size.height
     {
         known.height = None;
@@ -2433,8 +2417,14 @@ fn final_input(item: &Item, constants: &Constants) -> LayoutInput {
         sizing_mode: SizingMode::ContentSize,
         axis: RequestedAxis::Both,
         known_dimensions: known,
-        known_dimensions_are_definite: item_known_dimension_definiteness(constants, item),
-        parent_size: constants.node_inner_size,
+        known_dimensions_are_definite: {
+            let mut definite = item_known_dimension_definiteness(constants, item);
+            if constants.is_column && item.preferred.is_some() {
+                definite.height = true;
+            }
+            definite
+        },
+        parent_size: constants.item_parent(item),
         available_space: size_sub(constants.container_size, item.margin.sum_axes()).map(|s| s.max(0.0).into()),
         vertical_margins_are_collapsible: Line::FALSE,
     }

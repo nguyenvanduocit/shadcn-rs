@@ -8,7 +8,7 @@
 //! float bookkeeping is Taffy's own `FloatContext`, but the margin-collapse
 //! strut state Taffy keeps beside it is private to Taffy.
 //!
-//! `aspect-ratio` differs (`sizing.rs`): the box resolves its own ratio,
+//! `aspect-ratio` differs (`ratio.rs`): the box resolves its own ratio,
 //! at least as tall (or wide) as its content needs, and a child's ratio is
 //! the child's to resolve: an item's size is passed down as its style has
 //! it, and its min and max carry through its ratio only into an `auto`
@@ -26,8 +26,9 @@ use taffy::{
 
 use super::axes::{rect_add, size_sub, zip_size};
 use super::grid::{alignment_fallback, child_first_baseline};
+use super::ratio::{geometry, initial_block_size, of, transferred_min_max, with_ratio};
 use super::row::alignment_offset;
-use super::sizing::{Keyword, Ratio, keyword, ratio_of, transfer, with_ratio};
+use super::sizing::{Keyword, keyword};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -281,14 +282,8 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     inputs: LayoutInput,
     block_ctx: Option<&mut BlockContext<'_>>,
 ) -> LayoutOutput {
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        run_mode,
-        ..
-    } = inputs;
-    let calc = S::calc;
-    let (styled, establishes_new_bfc, contain, ratio) = {
+    let run_mode = inputs.run_mode;
+    let (establishes_new_bfc, contain) = {
         let style = view.node.style.view();
         let overflow = style.overflow();
         let is_scroll_container = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
@@ -296,47 +291,11 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         let establishes_new_bfc = is_scroll_container
             || BlockContainerStyle::align_content(&style).keyword != AlignContentKeyword::Normal
             || contain.establishes_independent_formatting_context();
-        let aspect_ratio = ratio_of(&style);
-        let padding = style.padding().resolve_or_zero(parent_size.width, calc);
-        let border = style.border().resolve_or_zero(parent_size.width, calc);
-        let padding_border_size = rect_add(padding, border).sum_axes();
-        let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
-            padding_border_size
-        } else {
-            Size::ZERO
-        };
-        let size_style = style.size();
-        let raw_min = style.min_size().maybe_resolve(parent_size, calc);
-        let raw_max = style.max_size().maybe_resolve(parent_size, calc);
-        let min_size = transfer(raw_min, aspect_ratio, size_style).maybe_add(box_sizing_adjustment);
-        let max_size = transfer(raw_max, aspect_ratio, size_style).maybe_add(box_sizing_adjustment);
-        let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
-            size_style
-                .maybe_resolve(parent_size, calc)
-                .maybe_add(box_sizing_adjustment)
-                .maybe_clamp(min_size, max_size)
-        } else {
-            Size::NONE
-        };
-        let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
-            (Some(min), Some(max)) if max <= min => Some(min),
-            _ => None,
-        });
-        let styled = known_dimensions
-            .or(min_max_definite_size)
-            .or(clamped_style_size)
-            .maybe_max(padding_border_size);
-        let ratio = Ratio::find(
-            &style,
-            styled,
-            box_sizing_adjustment,
-            raw_min.maybe_add(box_sizing_adjustment),
-            raw_max.maybe_add(box_sizing_adjustment),
-            padding_border_size,
-            is_scroll_container,
-        );
-        (styled, establishes_new_bfc, contain, ratio)
+        (establishes_new_bfc, contain)
     };
+    let (styled, ratio) = geometry(view, &inputs, |view, probe| {
+        in_context(view, probe, true, None, Ask::LAYOUT).0.size.width
+    });
 
     // Short-circuit layout if the container's size is fully determined by
     // the container's size and the run mode is ComputeSize. (A ratio leaves
@@ -374,7 +333,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             // Only the last run joins the parent's formatting context: the
             // runs before it must place no float there.
             let mut block_ctx = block_ctx;
-            let percent_height = percent_height(ratio).filter(|_| !super::sizing::indefinite_block_probe(&inputs));
+            let basis = initial_block_size(&inputs, Some(ratio));
             with_ratio(
                 view,
                 LayoutInput {
@@ -382,16 +341,13 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                     ..inputs
                 },
                 ratio,
-                |view, inputs, last| {
+                &mut |view, inputs, last| {
                     in_context(
                         view,
                         inputs,
                         establishes_new_bfc,
                         if last { block_ctx.as_deref_mut() } else { None },
-                        Ask {
-                            content: true,
-                            percent_height,
-                        },
+                        Ask { content: true, basis },
                     )
                 },
             )
@@ -412,19 +368,14 @@ struct Ask {
     /// own: a ratio's height, which stays their basis when the content
     /// makes the box taller (Chrome: a `height: 150%` child of a box the
     /// ratio makes 80 tall is 120, and so is the box).
-    percent_height: Option<f32>,
+    basis: Option<f32>,
 }
 
 impl Ask {
     const LAYOUT: Self = Self {
         content: false,
-        percent_height: None,
+        basis: None,
     };
-}
-
-/// The basis a ratio gives its box's children's percentage heights.
-fn percent_height(ratio: Ratio) -> Option<f32> {
-    (ratio.axis == taffy::AbsoluteAxis::Vertical).then_some(ratio.size)
 }
 
 /// Lay the container out in its parent's formatting context, or in a new
@@ -470,7 +421,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     let raw_padding = style.padding();
     let raw_border = style.border();
     let raw_margin = style.margin();
-    let aspect_ratio = ratio_of(&style);
+    let preferred = of(&style);
     let padding = raw_padding.resolve_or_zero(parent_size.width, calc);
     let border = raw_border.resolve_or_zero(parent_size.width, calc);
     let direction = style.direction();
@@ -510,26 +461,20 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     let size = size_style
         .maybe_resolve(parent_size, calc)
         .maybe_add(box_sizing_adjustment);
-    let min_size = transfer(
+    let (min, max) = transferred_min_max(
         style.min_size().maybe_resolve(parent_size, calc),
-        aspect_ratio,
-        size_style,
-    )
-    .maybe_add(box_sizing_adjustment);
-    let max_size = transfer(
         style.max_size().maybe_resolve(parent_size, calc),
-        aspect_ratio,
+        preferred.filter(|_| known_dimensions.height.is_none()),
         size_style,
-    )
-    .maybe_add(box_sizing_adjustment);
+    );
+    let min_size = min.maybe_add(box_sizing_adjustment);
+    let max_size = max.maybe_add(box_sizing_adjustment);
     // Whether its height is set (by its style, or its ratio from a set width).
-    let height_is_set = size.height.is_some() || (aspect_ratio.is_some() && size.width.is_some());
+    let height_is_set = size.height.is_some() || (preferred.is_some() && size.width.is_some());
 
     let percentage_basis_dimensions = Size {
         width: known_dimensions.width,
-        height: ask.percent_height.or(known_dimensions
-            .height
-            .filter(|_| inputs.known_dimensions_are_definite.height)),
+        height: ask.basis.or_else(|| initial_block_size(&inputs, None)),
     };
     let container_content_box_size = percentage_basis_dimensions.maybe_sub(content_box_inset.sum_axes());
 
@@ -824,7 +769,7 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
         .enumerate()
         .map(|(order, (child, node))| {
             let child_style = node.style.view();
-            let aspect_ratio = ratio_of(&child_style);
+            let preferred = of(&child_style);
             let padding = child_style.padding().resolve_or_zero(node_inner_size.width, calc);
             let border = child_style.border().resolve_or_zero(node_inner_size.width, calc);
             let pb_sum = rect_add(padding, border).sum_axes();
@@ -853,18 +798,14 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
             let size = size_style
                 .maybe_resolve(node_inner_size, calc)
                 .maybe_add(box_sizing_adjustment);
-            let min_size = transfer(
+            let (min, max) = transferred_min_max(
                 child_style.min_size().maybe_resolve(node_inner_size, calc),
-                aspect_ratio,
-                size_style,
-            )
-            .maybe_add(box_sizing_adjustment);
-            let max_size = transfer(
                 child_style.max_size().maybe_resolve(node_inner_size, calc),
-                aspect_ratio,
+                preferred,
                 size_style,
-            )
-            .maybe_add(box_sizing_adjustment);
+            );
+            let min_size = min.maybe_add(box_sizing_adjustment);
+            let max_size = max.maybe_add(box_sizing_adjustment);
             Item {
                 child,
                 order: order_of(order),
@@ -877,7 +818,7 @@ fn generate_item_list<S: NodeStyle, L: Measure>(
                 size,
                 min_size,
                 max_size,
-                width_from_ratio: aspect_ratio.is_some() && size_style.width.is_auto(),
+                width_from_ratio: preferred.is_some() && size_style.width.is_auto(),
                 overflow,
                 contain,
                 scrollbar_width: child_style.scrollbar_width(),

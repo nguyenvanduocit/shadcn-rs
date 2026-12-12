@@ -698,11 +698,7 @@ fn intrinsic_flags_keep_the_width_transferred_from_a_definite_height() -> Result
         || {
             div().child(
                 text(" ").child(
-                    div()
-                        .named("contained")
-                        .width_ignores_content()
-                        .height(20.0)
-                        .aspect_ratio(2.0)
+                    super::engine::test_ratio(div().named("contained").width_ignores_content().height(20.0), 2.0)
                         .child(div().width(120.0)),
                 ),
             )
@@ -722,14 +718,16 @@ fn intrinsic_flags_keep_width_constraints_transferred_from_height_limits() -> Re
         || {
             div().child(
                 text(" ").child(
-                    div()
-                        .named("contained")
-                        .display(Display::Flex)
-                        .width_ignores_content()
-                        .min_height(20.0)
-                        .max_height(20.0)
-                        .aspect_ratio(2.0)
-                        .child(div().width(120.0)),
+                    super::engine::test_ratio(
+                        div()
+                            .named("contained")
+                            .display(Display::Flex)
+                            .width_ignores_content()
+                            .min_height(20.0)
+                            .max_height(20.0),
+                        2.0,
+                    )
+                    .child(div().width(120.0)),
                 ),
             )
         },
@@ -1574,7 +1572,7 @@ fn check_intrinsic_ratio_twins(content: Element, text_system: &mut TextSystem, s
     // A paragraph asks an atomic inline for width without assigning it a
     // height. A flex column could give the two twins different post-flex
     // heights, which would legitimately transfer into different widths.
-    let box_style = div().display(Display::Flex).padding_x(5.0).aspect_ratio(2.0);
+    let box_style = super::engine::test_ratio(div().display(Display::Flex).padding_x(5.0), 2.0);
     let empty = match step % 3 {
         0 => box_style.height(20.0),
         1 => box_style.min_height(20.0).max_height(20.0),

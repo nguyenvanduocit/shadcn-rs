@@ -975,9 +975,258 @@ fn engine_laid_out(dir: &Path, name: &str, build: Build, ts: &mut TextSystem) ->
     (root, made)
 }
 
+type CaseNode = engine::Node<taffy::Style<String>, Leaf>;
+
+/// Use the engine's Taffy input here so both sizing boxes, including
+/// content-box padding and borders, are represented without conversion.
+fn ratio_tree(e: roxmltree::Node<'_, '_>) -> CaseNode {
+    use taffy::CoreStyle;
+    let css = e.attribute("style").unwrap_or("");
+    let mut properties = Style::default();
+    properties.display = Display::Block;
+    let mut sizing = taffy::BoxSizing::BorderBox;
+    for declaration in css.split(';').filter(|s| !s.is_empty()) {
+        let (key, value) = declaration.split_once(':').expect("property");
+        match (key, value) {
+            ("box-sizing", "content-box") => sizing = taffy::BoxSizing::ContentBox,
+            ("box-sizing", "border-box") => {}
+            _ => declare(&mut properties, key, value),
+        }
+    }
+    let b = properties.box_style(gui::style::Direction::Ltr);
+    let leaf = match e.tag_name().name() {
+        "img" => {
+            let (w, h) = e
+                .attribute("data-natural")
+                .expect("natural size")
+                .split_once('x')
+                .expect("dimensions");
+            Some(Leaf::Image(gui::layout::ImageMeasure {
+                natural: (number(w), number(h)),
+                sized: (!b.size().width.is_auto(), !b.size().height.is_auto()),
+                compressible: false,
+            }))
+        }
+        "p" => {
+            engine_tree(
+                &Read {
+                    style: properties.clone(),
+                    text: Some(e.text().expect("text").to_owned()),
+                    children: vec![],
+                },
+                &ResolvedText::root(gui::Color::BLACK),
+                false,
+            )
+            .leaf
+        }
+        _ => None,
+    };
+    let mut s = taffy::Style::<String> {
+        display: b.display,
+        position: b.position,
+        inset: b.inset(),
+        size: b.size(),
+        min_size: b.min_size(),
+        max_size: b.max_size(),
+        aspect_ratio: properties.aspect_ratio,
+        box_sizing: sizing,
+        padding: b.padding(),
+        border: b.border(),
+        flex_direction: b.flex_direction,
+        flex_wrap: b.flex_wrap,
+        align_items: b.align_items,
+        align_self: b.align_self,
+        justify_items: b.justify_items,
+        justify_self: b.justify_self,
+        overflow: b.overflow,
+        // As in BoxStyle, the leaf itself supplies Measure::replaced().
+        ..Default::default()
+    };
+    if css.contains("grid-template-columns:400px") {
+        s.grid_template_columns.push(taffy::prelude::length(400.0));
+    }
+    if css.contains("grid-template-rows:100px") {
+        s.grid_template_rows.push(taffy::prelude::length(100.0));
+    }
+    let mut n = CaseNode::new(s, leaf);
+    n.children = e
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .map(ratio_tree)
+        .collect();
+    n
+}
+
+#[test]
+fn class58_covering_array() {
+    for (args, expected) in [
+        (&[][..], &include_bytes!("chrome_layout/engine/ratio_cases.html")[..]),
+        (
+            &["--general-grid"][..],
+            &include_bytes!("chrome_layout/engine/grid_ratio.html")[..],
+        ),
+    ] {
+        let generated = std::process::Command::new("python3")
+            .arg(dir().join("engine/ratio_cases.py"))
+            .args(args)
+            .output()
+            .expect("run the covering array generator");
+        assert!(
+            generated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        assert!(generated.stdout == expected, "regenerate the ratio matrix {args:?}");
+    }
+}
+
+#[test]
+fn class58_ratio_cases() {
+    check_ratio_cases(
+        include_str!("chrome_layout/engine/ratio_cases.html"),
+        "engine/ratio_cases.chrome",
+    );
+}
+
+#[test]
+#[ignore = "GRID-RATIO #1121: Taffy fixes both dimensions before the item answers (D434)"]
+fn grid_ratio_1121_general_grid_item_sizing() {
+    check_ratio_cases(
+        include_str!("chrome_layout/engine/grid_ratio.html"),
+        "engine/grid_ratio.chrome",
+    );
+}
+
+fn check_ratio_cases(html: &str, golden: &str) {
+    let doc = roxmltree::Document::parse(html).expect("ratio cases");
+    let chrome = chrome(&dir().join(golden));
+    let mut expected = chrome[1..].iter();
+    let mut ts = TextSystem::new();
+    let mut failures = Vec::new();
+    for row in doc.root_element().children().filter(roxmltree::Node::is_element) {
+        let name = row.attribute("id").expect("case name");
+        let mut root = ratio_tree(row);
+        root.recount();
+        root.compute_root(
+            taffy::Size {
+                width: taffy::AvailableSpace::Definite(WIDTH),
+                height: taffy::AvailableSpace::Definite(HEIGHT),
+            },
+            &mut ts,
+            engine::Schedule::default(),
+        );
+        let faults = engine::check_passes(&root);
+        assert!(faults.is_empty(), "{name}: {faults:?}");
+        let mut parent = CaseNode::new(taffy::Style::default(), None);
+        parent.children.push(root);
+        let mut origin = None;
+        for (i, actual) in engine_boxes(&parent).iter().enumerate() {
+            let target = expected.next().expect("golden box");
+            assert_eq!(actual.depth + 1, target.depth, "{name}");
+            let mut rect = target.rect;
+            rect[1] -= *origin.get_or_insert(rect[1]);
+            if !close(actual.rect, rect) {
+                failures.push(format!("{name} box {i} {:?} vs Chrome {rect:?}", actual.rect));
+            }
+        }
+    }
+    assert!(expected.next().is_none());
+    assert!(
+        failures.is_empty(),
+        "{} mismatches\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn class58_ownership_rejects_method_references() {
+    let script = include_str!("../../../tools/check.sh")
+        .split("# D426.")
+        .nth(1)
+        .expect("ownership scan");
+    let scan = script
+        .split_once("import re\n")
+        .expect("start")
+        .1
+        .split_once("\nPY\n")
+        .expect("end")
+        .0;
+    for source in [
+        "style.aspect_ratio()",
+        "let read = <S as taffy::CoreStyle>::aspect_ratio; let ar = read(&s).unwrap(); 60. * ar.recip()",
+        "style.and_then(CoreStyle::aspect_ratio)",
+    ] {
+        let py = format!(
+            "import re, pathlib\npathlib.Path.rglob=lambda p,g:[p/'stack.rs']\npathlib.Path.read_text=lambda self: {source:?}\n{scan}"
+        );
+        let out = std::process::Command::new("python3")
+            .args(["-c", &py])
+            .output()
+            .expect("scan");
+        assert!(
+            out.status.code() == Some(1) && String::from_utf8_lossy(&out.stdout).contains("stack.rs:1"),
+            "{source}"
+        );
+    }
+}
+
+/// D426, class 58. Chrome stacks the independent cases on one page. Give
+/// each one its own root question here so we also test the root adapter.
+#[test]
+fn class58_ratio_matrix() {
+    let html = include_str!("chrome_layout/engine/ratio_matrix.html");
+    let doc = roxmltree::Document::parse(html).expect("ratio cases");
+    let golden = chrome(&dir().join("engine/ratio_matrix.chrome"));
+    let mut expected = golden[1..].iter();
+    let mut ts = TextSystem::new();
+    let mut failures = Vec::new();
+    let window = ResolvedText::root(gui::Color::BLACK);
+    let mut cases = 0;
+    for case in doc.root_element().children().filter(roxmltree::Node::is_element) {
+        let name = case.attribute("id").expect("matrix row");
+        let mut root = engine_tree(&read(case), &window, true);
+        root.recount();
+        root.compute_root(
+            taffy::Size {
+                width: taffy::AvailableSpace::Definite(WIDTH),
+                height: taffy::AvailableSpace::Definite(HEIGHT),
+            },
+            &mut ts,
+            engine::Schedule {
+                parallel: false,
+                reverse: false,
+            },
+        );
+        let faults = engine::check_passes(&root);
+        assert!(faults.is_empty(), "{name}: {faults:?}");
+        let mut parent = EngineNode::new(div().style_mut().clone().box_style(window.direction), None);
+        parent.children.push(root);
+        let mut origin = None;
+        for (i, actual) in engine_boxes(&parent).iter().enumerate() {
+            let target = expected.next().expect("Chrome box");
+            assert_eq!(actual.depth + 1, target.depth, "{name}");
+            let mut rect = target.rect;
+            rect[1] -= *origin.get_or_insert(rect[1]);
+            if !close(actual.rect, rect) {
+                failures.push(format!("{name} box {i} {:?} vs Chrome {rect:?}", actual.rect));
+            }
+        }
+        cases += 1;
+    }
+    assert!(expected.next().is_none());
+    assert_eq!(cases, 13 * 3 * 16 + 2 + 5 * 5 + 6 + 4);
+    assert!(
+        failures.is_empty(),
+        "{} mismatches\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 /// The boxes below the root, absolute, in document order.
-fn engine_boxes(root: &EngineNode) -> Vec<Placed> {
-    fn go(n: &EngineNode, at: (f32, f32), depth: usize, out: &mut Vec<Placed>) {
+fn engine_boxes<S: engine::NodeStyle>(root: &engine::Node<S, Leaf>) -> Vec<Placed> {
+    fn go<S: engine::NodeStyle>(n: &engine::Node<S, Leaf>, at: (f32, f32), depth: usize, out: &mut Vec<Placed>) {
         for c in &n.children {
             let l = c.layout();
             let (x, y) = (at.0 + l.location.x, at.1 + l.location.y);

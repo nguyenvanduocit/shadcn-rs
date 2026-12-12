@@ -23,7 +23,7 @@ use taffy::{
     MaybeResolve, Overflow, Rect, ResolveOrZero, RunMode, Size, SizingMode,
 };
 
-use super::sizing::{ratio_of, transfer};
+use super::ratio::{Transfer, leaf_limits, of};
 
 /// What a leaf's measure found: its content size, and its baselines from
 /// the top of its content box.
@@ -57,6 +57,7 @@ impl From<Size<f32>> for Measured {
 /// the space available to the content box, as Taffy's measure function
 /// does; `replaced` says it is a replaced element (an image), whose size in
 /// an axis its aspect ratio decides has no content-based minimum.
+#[cfg(any(test, feature = "testing"))]
 pub fn compute(
     inputs: LayoutInput,
     style: &impl CoreStyle,
@@ -65,7 +66,14 @@ pub fn compute(
     measure: impl FnMut(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
 ) -> LayoutOutput {
     let mut content = Rect::ZERO;
-    compute_recording(inputs, style, calc, replaced, &mut content, measure)
+    compute_recording(
+        inputs,
+        &super::ratio::StyleView::taffy(style),
+        calc,
+        replaced,
+        &mut content,
+        measure,
+    )
 }
 
 /// A typed line can stretch a placed leaf without another measure. Keep its
@@ -73,7 +81,7 @@ pub fn compute(
 #[expect(clippy::arithmetic_side_effects, reason = "f32 layout arithmetic")]
 pub(super) fn compute_recording(
     inputs: LayoutInput,
-    style: &impl CoreStyle,
+    style: &super::ratio::StyleView<impl CoreStyle>,
     calc: impl Fn(*const (), f32) -> f32,
     replaced: bool,
     content: &mut Rect<f32>,
@@ -99,77 +107,47 @@ pub(super) fn compute_recording(
         Size::ZERO
     };
 
-    // The preferred, min and max sizes; a content-size probe ignores them.
-    // `set` is what is definite before the ratio: known, or the style's.
-    let (set, node_min_size, node_max_size, aspect_ratio) = match sizing_mode {
-        // A content-size probe with one axis known still sees the ratio
-        // carry it to the other: a box's min-content size in an axis its
-        // ratio sizes is the ratio's (css-sizing-4 §5.1).
-        SizingMode::ContentSize => (
-            known_dimensions,
-            Size::NONE,
-            Size::NONE,
-            style
-                .aspect_ratio()
-                .filter(|_| known_dimensions.width.is_some() != known_dimensions.height.is_some()),
-        ),
-        SizingMode::InherentSize => {
-            let aspect_ratio = style.aspect_ratio();
-            let style_size = style
-                .size()
-                .maybe_resolve(parent_size, &calc)
-                .maybe_add(box_sizing_adjustment);
-            // A min carries through the ratio only into an `auto` axis.
-            let style_min_size = transfer(
-                style.min_size().maybe_resolve(parent_size, &calc),
-                ratio_of(style),
-                style.size(),
-            )
-            .maybe_add(box_sizing_adjustment);
-            let style_max_size = style
-                .max_size()
-                .maybe_resolve(parent_size, &calc)
-                .maybe_add(box_sizing_adjustment);
-            (
-                known_dimensions.or(style_size),
-                style_min_size,
-                style_max_size,
-                aspect_ratio,
-            )
-        }
+    // A content probe ignores the preferred size. Only an intrinsic
+    // inline size accepts transferred limits. A known block size gives
+    // a preferred width whose automatic minimum can exceed that transfer.
+    let set = match sizing_mode {
+        SizingMode::ContentSize => known_dimensions,
+        SizingMode::InherentSize => known_dimensions.or(style
+            .size()
+            .maybe_resolve(parent_size, &calc)
+            .maybe_add(box_sizing_adjustment)),
     };
-    let ratio = aspect_ratio.filter(|r| r.is_finite() && *r > 0.0);
-    // The ratio in the box `box-sizing` names: one axis's border-box size
-    // to the other's.
-    let height_of = |r: f32, width: f32| (width - box_sizing_adjustment.width) / r + box_sizing_adjustment.height;
-    let width_of = |r: f32, height: f32| (height - box_sizing_adjustment.height) * r + box_sizing_adjustment.width;
-    // Each axis, definite or through the ratio from the other's size
-    // within its min and max.
-    let node_size = match (ratio, set.width, set.height) {
-        (Some(r), Some(width), None) => Size {
-            width: Some(width),
-            height: Some(height_of(
-                r,
-                width.maybe_clamp(node_min_size.width, node_max_size.width),
-            )),
-        },
-        (Some(r), None, Some(height)) => Size {
-            width: Some(width_of(
-                r,
-                height.maybe_clamp(node_min_size.height, node_max_size.height),
-            )),
-            height: Some(height),
-        },
-        _ => set,
+    let preferred = of(style);
+    let limits = if sizing_mode == SizingMode::InherentSize || preferred.is_some() {
+        leaf_limits(
+            style,
+            preferred.filter(|_| set == Size::NONE),
+            style.min_size().maybe_resolve(parent_size, &calc),
+            style.max_size().maybe_resolve(parent_size, &calc),
+            box_sizing_adjustment,
+        )
+    } else {
+        (Size::NONE, Size::NONE)
     };
-    // A size the ratio decides is at least the content's in that axis
-    // (its automatic minimum), unless it is a scroll container or replaced.
+    let (node_min_size, node_max_size) = if sizing_mode == SizingMode::InherentSize || set == Size::NONE {
+        limits
+    } else {
+        (Size::NONE, Size::NONE)
+    };
+    let resolve = |known| {
+        Transfer::find(
+            style,
+            preferred?,
+            (known, sizing_mode),
+            box_sizing_adjustment,
+            limits,
+            pb_sum,
+            replaced,
+        )
+    };
+    let ratio = resolve(set);
+    let node_size = ratio.map_or(set, |r| r.set(set, r.size));
     let is_scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
-    let has_content_minimum = !replaced && !is_scroll_container;
-    let from_ratio = Size {
-        width: ratio.is_some() && set.width.is_none() && set.height.is_some() && has_content_minimum,
-        height: ratio.is_some() && set.height.is_none(),
-    };
 
     // A box that scrolls on one axis reserves its scrollbar on the other.
     let scrollbar_gutter = style.overflow().transpose().map(|overflow| match overflow {
@@ -196,7 +174,7 @@ pub(super) fn compute_recording(
     if run_mode == RunMode::ComputeSize
         && inputs.axis != taffy::RequestedAxis::Both
         && has_styles_preventing_being_collapsed_through
-        && !(from_ratio.width || (from_ratio.height && has_content_minimum))
+        && !ratio.is_some_and(|r| r.content_minimum)
         && let Size {
             width: Some(width),
             height: Some(height),
@@ -222,7 +200,7 @@ pub(super) fn compute_recording(
         Size {
             width: Some(width),
             height: Some(height),
-        } if from_ratio.width => {
+        } if ratio.is_some_and(|r| r.axis == taffy::AbsoluteAxis::Horizontal && r.content_minimum) => {
             let height = height.maybe_clamp(node_min_size.height, node_max_size.height);
             let content_height = height - content_box_inset.vertical_axis_sum();
             let min_content = measure(
@@ -236,7 +214,9 @@ pub(super) fn compute_recording(
                 },
             );
             Size {
-                width: Some(width.max(min_content.size.width + content_box_inset.horizontal_axis_sum())),
+                width: Some(ratio.map_or(width, |r| {
+                    r.settle(min_content.size.width + content_box_inset.horizontal_axis_sum())
+                })),
                 height: Some(height),
             }
         }
@@ -277,12 +257,15 @@ pub(super) fn compute_recording(
         .maybe_clamp(node_min_size, node_max_size);
     // A height the ratio decides follows the width the box took; the
     // content may make it taller.
+    let ratio = ratio.or_else(|| resolve(super::ratio::from_content(set, clamped_size.width)));
     let height = match ratio {
-        Some(r) if from_ratio.height => {
-            let minimum = if has_content_minimum { content_size.height } else { 0.0 };
-            height_of(r, clamped_size.width)
-                .max(minimum)
-                .maybe_clamp(node_min_size.height, node_max_size.height)
+        Some(r) if r.axis == taffy::AbsoluteAxis::Vertical => {
+            // In a flex text box the anonymous item's cross size stretches
+            // to the line. Wrapped text still contributes to overflow.
+            let stretched = !style.is_block()
+                && style.size().width.is_auto()
+                && (sizing_mode == SizingMode::ContentSize || set.width.is_none());
+            r.settle(if stretched { 0.0 } else { content_size.height })
         }
         _ => clamped_size.height,
     };
@@ -448,8 +431,7 @@ mod tests {
                 width: length(120.0),
                 height: length(40.0),
             },
-            aspect_ratio: Some(1.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 1.0)
         };
         for mode in [RunMode::ComputeSize, RunMode::PerformLayout] {
             let out = lay_out(&style, mode, Size::NONE, 24.0);
@@ -465,8 +447,7 @@ mod tests {
         // Sized both ways by its container (a flex item, a stretched grid cell).
         let out = lay_out(
             &Style {
-                aspect_ratio: Some(1.0),
-                ..Style::default()
+                ..super::super::ratio::test_style(Style::default(), 1.0)
             },
             RunMode::PerformLayout,
             Size {
@@ -487,8 +468,7 @@ mod tests {
     #[test]
     fn a_ratio_height_is_at_least_the_content_unless_it_scrolls() {
         let mut style = Style {
-            aspect_ratio: Some(4.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 4.0)
         };
         let known = Size {
             width: Some(100.0),
@@ -507,8 +487,7 @@ mod tests {
         assert_eq!(lay_out(&style, RunMode::PerformLayout, known, 72.0).size.height, 25.0);
         // Nor a replaced element.
         let plain = Style {
-            aspect_ratio: Some(4.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 4.0)
         };
         let image = compute(
             input(RunMode::PerformLayout, known),
@@ -518,6 +497,30 @@ mod tests {
             content(72.0),
         );
         assert_eq!(image.size.height, 25.0);
+    }
+
+    #[test]
+    fn class58_leaf_explicit_minimum_disables_the_content_floor_on_either_axis() {
+        let style = Style {
+            min_size: Size {
+                width: length(0.0),
+                height: length(0.0),
+            },
+            ..super::super::ratio::test_style(Style::default(), 1.0)
+        };
+        for known in [
+            Size {
+                width: Some(20.0),
+                height: None,
+            },
+            Size {
+                width: None,
+                height: Some(20.0),
+            },
+        ] {
+            let size = lay_out(&style, RunMode::PerformLayout, known, 72.0).size;
+            assert_eq!((size.width, size.height), (20.0, 20.0));
+        }
     }
 
     #[test]
@@ -532,8 +535,7 @@ mod tests {
                 width: length(100.0),
                 height: taffy::LengthPercentageAuto::auto(),
             },
-            aspect_ratio: Some(1.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 1.0)
         };
         let out = lay_out(&style, RunMode::PerformLayout, Size::NONE, 0.0);
         assert_eq!(
@@ -553,8 +555,7 @@ mod tests {
                 width: taffy::LengthPercentageAuto::auto(),
                 height: length(30.0),
             },
-            aspect_ratio: Some(2.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 2.0)
         };
         let out = lay_out(&style, RunMode::PerformLayout, Size::NONE, 0.0);
         assert_eq!(
@@ -567,6 +568,17 @@ mod tests {
     }
 
     #[test]
+    fn class58_transferred_max_cannot_cap_a_words_minimum() {
+        let mut style = super::super::ratio::test_style(Style::default(), 1.0);
+        style.size.height = length(24.0);
+        style.max_size.height = length(24.0);
+        let width = |s: &Style| lay_out(s, RunMode::PerformLayout, Size::NONE, 24.0).size.width;
+        assert_eq!(width(&style), 30.0);
+        style.max_size.width = length(26.0);
+        assert_eq!(width(&style), 26.0);
+    }
+
+    #[test]
     fn a_ratio_width_is_at_least_the_min_content_width() {
         // `height: 24px; aspect-ratio: 1` around a 30 px word: 30 wide.
         let style = Style {
@@ -574,8 +586,7 @@ mod tests {
                 width: taffy::Dimension::auto(),
                 height: length(24.0),
             },
-            aspect_ratio: Some(1.0),
-            ..Style::default()
+            ..super::super::ratio::test_style(Style::default(), 1.0)
         };
         let out = lay_out(&style, RunMode::PerformLayout, Size::NONE, 24.0);
         assert_eq!(
@@ -586,8 +597,7 @@ mod tests {
             }
         );
         let wide = Style {
-            aspect_ratio: Some(2.0),
-            ..style
+            ..super::super::ratio::test_style(style, 2.0)
         };
         assert_eq!(
             lay_out(&wide, RunMode::PerformLayout, Size::NONE, 24.0).size.width,

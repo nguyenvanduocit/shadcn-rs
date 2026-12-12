@@ -193,6 +193,27 @@ else
   echo "no changed .rs files"
 fi
 
+# D426. D434 keeps the scalar private. Only ratio.rs (including its
+# general-grid adapter) may name Taffy's property, even by method path.
+if [ "$mode" = "--full" ] || touched gui || printf '%s\n' "$files" | grep -qx 'tools/check.sh'; then
+  step "aspect-ratio ownership (D426)"
+  python3 - <<'PY' || fail=1
+import re
+from pathlib import Path
+
+layout = Path("crates/gui/src/layout")
+failed = False
+for path in sorted(layout.rglob("*.rs")):
+    if path == layout / "engine/ratio.rs":
+        continue
+    for line, source in enumerate(path.read_text().splitlines(), 1):
+        if re.search(r"\baspect_ratio\b", source):
+            print(f"{path}:{line} access the ratio through layout/engine/ratio.rs")
+            failed = True
+raise SystemExit(failed)
+PY
+fi
+
 # D262, D269: a fn generic over a closure or element stays a shell. A standalone syn bin (no dependency of the
 # library crates), about half a second warm; its allowlist is tools/edgescan/allow.tsv.
 if [ "$mode" = "--full" ] || touched gui gui-tls primitives shadcn || printf '%s\n' "$files" | grep -q '^tools/edgescan/'; then

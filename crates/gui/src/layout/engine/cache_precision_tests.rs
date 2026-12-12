@@ -176,12 +176,11 @@ fn words(s: &'static str) -> N {
 fn ratio_with_width() -> N {
     N::new(
         Style {
-            aspect_ratio: Some(2.0),
             size: Size {
                 width: length(40.0),
                 height: auto(),
             },
-            ..Style::default()
+            ..super::ratio::test_style(Style::default(), 2.0)
         },
         Some(Leaf::Words("ab cd")),
     )
@@ -255,8 +254,7 @@ fn a_node_whose_width_reads_its_height_runs_each_question() {
         ("ratio leaf", || {
             N::new(
                 Style {
-                    aspect_ratio: Some(2.0),
-                    ..Style::default()
+                    ..super::ratio::test_style(Style::default(), 2.0)
                 },
                 Some(Leaf::Words("ab cd")),
             )
@@ -430,7 +428,7 @@ fn node(r: &mut Rng) -> N {
     };
     let mut style = Style::<String>::default();
     if r.below(2) == 0 {
-        style.aspect_ratio = Some(r.pick(&[0.5, 2.0]));
+        style = super::ratio::test_style(style, r.pick(&[0.5, 2.0]));
     }
     if r.below(2) == 0 {
         style.size.width = length(r.pick(&[0.0, 24.0, 40.0]));

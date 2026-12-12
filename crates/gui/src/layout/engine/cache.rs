@@ -168,8 +168,7 @@ impl Key {
             has_parent: [p.width.is_some(), p.height.is_some()],
             definite: [
                 input.known_dimensions_are_definite.width || k.width.is_none(),
-                input.known_dimensions_are_definite.height
-                    || (k.height.is_none() && !super::sizing::indefinite_block_probe(input)),
+                super::ratio::block_definite(input),
             ],
             axis: match input.axis {
                 RequestedAxis::Horizontal => 1,
@@ -659,8 +658,7 @@ impl BudgetQuestion {
             parent: [p.parent_size.width, p.parent_size.height].map(|v| v.map(f32::to_bits)),
             definite: [
                 p.known_dimensions.width.is_none() || p.known_dimensions_are_definite.width,
-                p.known_dimensions_are_definite.height
-                    || (p.known_dimensions.height.is_none() && !super::sizing::indefinite_block_probe(p)),
+                super::ratio::block_definite(p),
             ],
         }
     }

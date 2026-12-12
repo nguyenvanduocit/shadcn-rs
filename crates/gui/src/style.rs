@@ -2441,7 +2441,7 @@ impl Style {
                 width: len(self.max_width),
                 height: len(self.max_height),
             },
-            aspect_ratio: self.aspect_ratio,
+            preferred: self.aspect_ratio.and_then(crate::layout::engine::Ratio::new),
             margin: margin.map(len),
             padding: self.padding.map(|v| v),
             border: self.used_border_widths().map(|v| v),

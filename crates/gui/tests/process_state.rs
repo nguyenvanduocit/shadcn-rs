@@ -2092,6 +2092,7 @@ const CLOSURES: &[&str] = &[
     "crates/gui/src/layout/attrs.rs | Def.read | a bound attribute, read by the layout as its node resolves: pure",
     "crates/gui/src/layout/attrs.rs | HeldWrite | the engine's own write of a value held over a panic, in a cold build: no caller's closure, pure",
     "crates/gui/src/layout/engine/mod.rs | Job | a layout island's job, lent to the pool for one pass: the engine's own, pure",
+    "crates/gui/src/layout/engine/ratio.rs | LayoutRun | the engine borrows its own layout algorithm for one synchronous measurement and placement, with no caller closure",
     "crates/gui/src/list/virtual_list.rs | ActiveFrom | a derivation of the active row: pure",
     "crates/gui/src/list/virtual_list.rs | Waiter | views asked again: woken never in a fork",
     "crates/gui/src/list/view.rs | Job | a build on the views' worker thread: no fork runs there",

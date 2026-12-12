@@ -39,7 +39,7 @@
 //! equals its base size; the cache then matches it whatever the height
 //! ([`super::cache::Answer::free_height`]).
 //!
-//! An item's `aspect-ratio` is its own to resolve (`sizing.rs`), where
+//! An item's `aspect-ratio` is its own to resolve (`ratio.rs`), where
 //! Taffy's grid carries it through the item's size, min and max as definite
 //! sizes: the item is given its stretched width (within its min and max,
 //! which its ratio carries into an `auto` axis only), and its ratio gives
@@ -59,7 +59,7 @@ use taffy::{
     SizingMode,
 };
 
-use super::sizing::{Ratio, ratio_of, transfer, with_ratio};
+use super::ratio::{Ratio, geometry, initial_block_size, of, transferred_min_max, with_ratio};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -127,9 +127,9 @@ struct Item {
     padding: Rect<LengthPercentage>,
     border: Rect<LengthPercentage>,
     margin: Rect<LengthPercentageAuto>,
-    /// Its ratio: its own to resolve (`sizing.rs`); it carries its min and
+    /// Its ratio: its own to resolve (`ratio.rs`); it carries its min and
     /// max only into an `auto` axis.
-    aspect_ratio: Option<f32>,
+    preferred: Option<Ratio>,
     align_self: AlignSelf,
     justify_self: AlignSelf,
     crosses_flexible_column: bool,
@@ -432,7 +432,7 @@ struct Constants {
     inner_node_size: Size<Option<f32>>,
 }
 
-fn constants<S: NodeStyle>(style: &S::Ref<'_>, inputs: &LayoutInput) -> Constants {
+fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: &LayoutInput) -> Constants {
     let calc = S::calc;
     let LayoutInput {
         known_dimensions,
@@ -440,7 +440,6 @@ fn constants<S: NodeStyle>(style: &S::Ref<'_>, inputs: &LayoutInput) -> Constant
         available_space,
         ..
     } = *inputs;
-    let aspect_ratio = style.aspect_ratio();
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border = rect_add(padding, border);
@@ -453,18 +452,15 @@ fn constants<S: NodeStyle>(style: &S::Ref<'_>, inputs: &LayoutInput) -> Constant
     let min_size = style
         .min_size()
         .maybe_resolve(parent_size, calc)
-        .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
     let max_size = style
         .max_size()
         .maybe_resolve(parent_size, calc)
-        .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
     let preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
         style
             .size()
             .maybe_resolve(parent_size, calc)
-            .maybe_apply_aspect_ratio(aspect_ratio)
             .maybe_add(box_sizing_adjustment)
     } else {
         Size::NONE
@@ -640,15 +636,27 @@ fn accept<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, s: &mu
             || child.subtree_has_positioned()
             || cs.is_replaced()
             || cs.is_compressible_replaced()
-            || cs.size().width.is_sizing_keyword()
+            || (cs.size().width.is_sizing_keyword()
+                && !(of(&cs).is_some() && cs.size().width == Dimension::fit_content()))
             || cs.size().height.is_sizing_keyword()
             || !auto_span_one(&GridItemStyle::grid_row(&cs))
             || !auto_span_one(&GridItemStyle::grid_column(&cs))
         {
             return None;
         }
-        let align_self = GridItemStyle::align_self(&cs).unwrap_or(c.align_items);
-        let justify_self = GridItemStyle::justify_self(&cs).unwrap_or(c.justify_items);
+        let preferred = of(&cs);
+        let align_self = super::ratio::grid_alignment(
+            GridItemStyle::align_self(&cs).unwrap_or(c.align_items),
+            taffy::AbsoluteAxis::Vertical,
+            preferred,
+            cs.size(),
+        );
+        let justify_self = super::ratio::grid_alignment(
+            GridItemStyle::justify_self(&cs).unwrap_or(c.justify_items),
+            taffy::AbsoluteAxis::Horizontal,
+            preferred,
+            cs.size(),
+        );
         if is_baseline(align_self) || is_baseline(justify_self) {
             return None;
         }
@@ -669,7 +677,7 @@ fn accept<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, c: &Constants, s: &mu
             padding: cs.padding(),
             border: cs.border(),
             margin: cs.margin(),
-            aspect_ratio: ratio_of(&cs),
+            preferred,
             align_self,
             justify_self,
             crosses_flexible_column,
@@ -974,12 +982,17 @@ fn known(item: &mut Item, area: Size<Option<f32>>, calc: fn(*const (), f32) -> f
         Size::ZERO
     };
     let inherent = item.size.maybe_resolve(area, calc).maybe_add(box_sizing_adjustment);
-    let min_size = transfer(item.min_size.maybe_resolve(area, calc), item.aspect_ratio, item.size)
+    let (min, max) = transferred_min_max(
+        item.min_size.maybe_resolve(area, calc),
+        item.max_size.maybe_resolve(area, calc),
+        item.preferred,
+        item.size,
+    );
+    let min_size = min
         .maybe_add(box_sizing_adjustment)
         .or(padding_border_size.map(Some))
         .maybe_max(padding_border_size);
-    let max_size = transfer(item.max_size.maybe_resolve(area, calc), item.aspect_ratio, item.size)
-        .maybe_add(box_sizing_adjustment);
+    let max_size = max.maybe_add(box_sizing_adjustment);
     let minus_margins = area.maybe_sub(margins).maybe_max(Size::ZERO);
     let stretch = |a: AlignSelf| matches!(a.keyword, AlignItemsKeyword::Stretch | AlignItemsKeyword::Normal);
     let width = inherent.width.or_else(|| {
@@ -1105,11 +1118,13 @@ fn minimum<S: NodeStyle, L: Measure>(
         });
     let v = match preferred
         .or_else(|| {
-            transfer(
+            transferred_min_max(
                 item.min_size.maybe_resolve(area.map(|size| size.unwrap_or(0.0)), calc),
-                item.aspect_ratio,
+                item.max_size.maybe_resolve(area, calc),
+                item.preferred,
                 item.size,
             )
+            .0
             .maybe_add(box_sizing_adjustment)
             .height
         })
@@ -1377,12 +1392,7 @@ struct Placement {
 /// Taffy's `align_and_position_item` for item `item`, in flow, up to the
 /// question it asks: its style resolved in its grid area `area`.
 #[inline]
-fn placement<S: NodeStyle, L: Measure>(
-    view: &View<'_, S, L>,
-    item: &Item,
-    area: Rect<f32>,
-    c: &Constants,
-) -> Option<Placement> {
+fn placement<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, item: &Item, area: Rect<f32>) -> Option<Placement> {
     let calc = S::calc;
     let cb = Size {
         width: area.right - area.left,
@@ -1394,11 +1404,11 @@ fn placement<S: NodeStyle, L: Measure>(
     let contain = style.contain();
     let scrollbar_width = style.scrollbar_width();
     let item_direction = style.direction();
-    let justify_self = GridItemStyle::justify_self(&style)
-        .unwrap_or(c.justify_items)
+    let justify_self = item
+        .justify_self
         .resolve_self_relative(item_direction, Direction::Ltr, true);
-    let align_self = GridItemStyle::align_self(&style)
-        .unwrap_or(c.align_items)
+    let align_self = item
+        .align_self
         .resolve_self_relative(item_direction, Direction::Ltr, false);
     let position = style.position();
     let inset = style.inset();
@@ -1418,12 +1428,17 @@ fn placement<S: NodeStyle, L: Measure>(
     };
     let size_style = style.size();
     let inherent = size_style.maybe_resolve(cb, calc).maybe_add(box_sizing_adjustment);
-    let min_size = transfer(style.min_size().maybe_resolve(cb, calc), item.aspect_ratio, size_style)
+    let (min, max) = transferred_min_max(
+        style.min_size().maybe_resolve(cb, calc),
+        style.max_size().maybe_resolve(cb, calc),
+        item.preferred,
+        size_style,
+    );
+    let min_size = min
         .maybe_add(box_sizing_adjustment)
         .or(padding_border_size.map(Some))
         .maybe_max(padding_border_size);
-    let max_size = transfer(style.max_size().maybe_resolve(cb, calc), item.aspect_ratio, size_style)
-        .maybe_add(box_sizing_adjustment);
+    let max_size = max.maybe_add(box_sizing_adjustment);
     let horizontal = match justify_self.keyword {
         AlignItemsKeyword::Normal if inherent.width.is_some() => AlignSelf::START,
         AlignItemsKeyword::Normal => AlignSelf::STRETCH,
@@ -1432,7 +1447,7 @@ fn placement<S: NodeStyle, L: Measure>(
     // An item with a ratio is not stretched in the block axis by `normal`
     // (css-grid-1 §6.2): its ratio gives its height from its width.
     let vertical = match align_self.keyword {
-        AlignItemsKeyword::Normal if inherent.height.is_some() || item.aspect_ratio.is_some() => AlignSelf::START,
+        AlignItemsKeyword::Normal if inherent.height.is_some() => AlignSelf::START,
         AlignItemsKeyword::Normal => AlignSelf::STRETCH,
         _ => align_self,
     };
@@ -1450,7 +1465,21 @@ fn placement<S: NodeStyle, L: Measure>(
         (margin.top.is_some() && margin.bottom.is_some() && vertical == AlignSelf::STRETCH)
             .then_some(minus_margins.height)
     });
+    let width = width.or_else(|| {
+        if height.is_none() && item.min_size.height.is_auto() {
+            super::ratio::grid_intrinsic_width(item.preferred, item.minimum, box_sizing_adjustment, max_size.width)
+        } else {
+            None
+        }
+    });
     let size = Size { width, height }.maybe_clamp(min_size, max_size);
+    // Transfer constrains stretch. The item's own limits already
+    // constrain its answer, including its content-based minimum.
+    let max_size = if item.preferred.is_some() {
+        item.max_size.maybe_resolve(cb, calc).maybe_add(box_sizing_adjustment)
+    } else {
+        max_size
+    };
     Some(Placement {
         input: LayoutInput {
             known_dimensions: size,
@@ -1687,7 +1716,7 @@ fn run<S: NodeStyle, L: Measure>(
     s.places.clear();
     for item in s.items.iter().filter(|_| ahead) {
         let area = cell(item, &s.rows, &s.columns)?;
-        s.places.push(Some(placement(view, item, area, c)?));
+        s.places.push(Some(placement(view, item, area)?));
     }
     if ahead {
         view.batch(
@@ -1701,7 +1730,7 @@ fn run<S: NodeStyle, L: Measure>(
         let area = cell(item, &s.rows, &s.columns)?;
         let p = match s.places.get_mut(order).and_then(Option::take) {
             Some(p) => p,
-            None => placement(view, item, area, c)?,
+            None => placement(view, item, area)?,
         };
         let contribution = place(view, item, u32::try_from(order).ok()?, area, c, p)?;
         overflow_rect = overflow_rect.union(contribution);
@@ -1749,7 +1778,7 @@ fn run<S: NodeStyle, L: Measure>(
 }
 
 /// Taffy's own grid (`compute_grid_layout`), for what [`compute`] does not
-/// take, with the container's own ratio resolved as `sizing.rs` has it:
+/// take, with the container's own ratio resolved as `ratio.rs` has it:
 /// Taffy takes the ratio's size as definite, so it is asked first for the
 /// content's size without it (a content-size probe, which does not read
 /// the preferred size the ratio is carried from), and then laid out at the
@@ -1843,50 +1872,14 @@ fn grid_answer<S: NodeStyle, L: Measure>(
 }
 
 fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
-    let calc = S::calc;
-    let (styled, ratio, inset) = {
-        let style = view.node.style.view();
-        let aspect_ratio = ratio_of(&style);
-        if aspect_ratio.is_none() {
-            drop(style);
-            return grid_answer(view, inputs).0;
-        }
-        let parent_size = inputs.parent_size;
-        let padding = style.padding().resolve_or_zero(parent_size.width, calc);
-        let border = style.border().resolve_or_zero(parent_size.width, calc);
-        let padding_border_size = rect_add(padding, border).sum_axes();
-        let adjustment = if style.box_sizing() == BoxSizing::ContentBox {
-            padding_border_size
-        } else {
-            Size::ZERO
-        };
-        let raw_min = style.min_size().maybe_resolve(parent_size, calc).maybe_add(adjustment);
-        let raw_max = style.max_size().maybe_resolve(parent_size, calc).maybe_add(adjustment);
-        let preferred = if inputs.sizing_mode == SizingMode::InherentSize {
-            style
-                .size()
-                .maybe_resolve(parent_size, calc)
-                .maybe_add(adjustment)
-                .maybe_clamp(raw_min, raw_max)
-        } else {
-            Size::NONE
-        };
-        let styled = inputs.known_dimensions.or(preferred);
-        let overflow = style.overflow();
-        let ratio = Ratio::find(
-            &style,
-            styled,
-            adjustment,
-            raw_min,
-            raw_max,
-            padding_border_size,
-            overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
-        );
-        (styled, ratio, padding_border_size.height)
-    };
+    if of(&view.node.style.view()).is_none() {
+        return grid_answer(view, inputs).0;
+    }
+    let (styled, ratio) = geometry(view, &inputs, |view, probe| grid_answer(view, probe).0.size.width);
     let Some(ratio) = ratio else {
         return grid_answer(view, inputs).0;
     };
+    let basis = initial_block_size(&inputs, Some(ratio));
     with_ratio(
         view,
         LayoutInput {
@@ -1894,14 +1887,15 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
             ..inputs
         },
         ratio,
-        |view, mut inputs, last| {
+        &mut |view, mut inputs, last| {
             if !last && ratio.axis == taffy::AbsoluteAxis::Vertical {
                 inputs.axis = RequestedAxis::Both;
+                inputs.known_dimensions.height = basis;
             } else if !last {
                 inputs.sizing_mode = SizingMode::ContentSize;
             }
             let (out, rows) = grid_answer(view, inputs);
-            (out, rows.map(|h| h + inset))
+            (out, rows.map(|h| h + ratio.floor))
         },
     )
 }

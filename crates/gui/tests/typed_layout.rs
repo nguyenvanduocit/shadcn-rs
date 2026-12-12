@@ -2111,6 +2111,40 @@ fn check_ratio_block(min_height: LengthPercentageAuto, placements: &[(Option<(Di
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
+/// Retained CSS boxes with typed children. A cold copy alone shares a
+/// missing min:auto check, so judge each step against the two Chrome
+/// geometries as well (ratio_block.chrome, boxes 1 and 13).
+#[test]
+fn class58_ratio_minimum_edits() {
+    let space = Size {
+        width: AvailableSpace::Definite(800.0),
+        height: AvailableSpace::Definite(600.0),
+    };
+    for schedule in FOUR {
+        let mut rng = Rng(58);
+        let mut live = ratio_block(auto());
+        live.compute_root(space, &mut Count::default(), schedule);
+        for step in 0..64 {
+            let automatic = rng.below(2) == 0;
+            let minimum = if automatic { auto() } else { length(0.0) };
+            let display = rng.pick(&[Display::Block, Display::Flex]);
+            live.style.display = display;
+            live.style.min_size.height = minimum;
+            live.settle(true, false, Change::None);
+            live.compute_root(space, &mut Count::default(), schedule);
+            let mut cold = ratio_block(minimum);
+            cold.style.display = display;
+            cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            assert_eq!(boxes(&live), boxes(&cold), "{schedule:?} step {step}");
+            assert_eq!(live.layout().size.height, if automatic { 75.0 } else { 30.0 });
+            if automatic || display == Display::Block {
+                assert_eq!(live.children[0].layout().size.height, 15.0, "{display:?} step {step}");
+                assert_eq!(live.children[1].layout().location.y, 15.0);
+            }
+        }
+    }
+}
+
 #[test]
 fn l2f_hidden_grid_edits_match_a_fresh_tree() {
     let space = Size {
@@ -2343,6 +2377,8 @@ struct Desc {
     ratio: Option<f32>,
     /// Its own max height (its style's).
     maxh: Option<f32>,
+    zero_min_height: bool,
+    max_height_percent: Option<f32>,
     /// A text leaf whose width reads its height ([`Leaf::Tall`]).
     tall: bool,
     /// A CSS container aligning its items on their baselines
@@ -2569,6 +2605,8 @@ fn leaf(r: &mut Rng, item: Item) -> Desc {
         css_kind: Css::FlexColumn,
         ratio: None,
         maxh: None,
+        zero_min_height: false,
+        max_height_percent: None,
         tall: false,
         baseline: false,
         percent_height: None,
@@ -2710,11 +2748,13 @@ fn style_of(d: &Desc) -> Style {
         },
         min_size: Size {
             width: d.minw.map_or(auto(), length),
-            height: auto(),
+            height: if d.zero_min_height { length(0.) } else { auto() },
         },
         max_size: Size {
             width: d.maxw.map_or(auto(), length),
-            height: d.maxh.map_or(auto(), length),
+            height: d
+                .max_height_percent
+                .map_or_else(|| d.maxh.map_or(auto(), length), percent),
         },
         aspect_ratio: d.ratio,
         flex_wrap: match (d.css, d.css_kind) {
@@ -3848,6 +3888,35 @@ const BATCH_NODES: usize = 128;
 /// edits; `extended`: with D091's kinds ([`exotic`], [`css_wide`]).
 fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
     let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    if seed >= RATIO_EDITS {
+        let mut make = |size| Desc {
+            size: Some(size),
+            text: None,
+            minw: None,
+            maxw: None,
+            ..leaf(&mut r, Item::of(Slot::Hug))
+        };
+        let mut first = make((20., 10.));
+        first.percent_height = Some(0.5);
+        let second = make((60., 60.));
+        let mut item = make((60., 0.));
+        item.auto_height = true;
+        item.ratio = Some(2.);
+        item.kind = Some(Kind::Column);
+        item.css = true;
+        item.css_kind = Css::Block;
+        item.children = vec![first, second];
+        let mut parent = make((400., 100.));
+        parent.kind = Some(Kind::Row);
+        parent.css = true;
+        parent.css_kind = Css::Block;
+        parent.children = vec![item];
+        let space = Size {
+            width: AvailableSpace::Definite(800.),
+            height: AvailableSpace::Definite(600.),
+        };
+        return (r, parent, space);
+    }
     if seed >= SCROLL_SEEDS {
         let label = Desc {
             text: Some("w".repeat(45 + r.below(24))),
@@ -3948,6 +4017,18 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
 /// run asks for, so the seeds below it keep their trees.
 const BLOCK_SEEDS: u64 = 1_000_000;
 
+/// Context, ratio and limit edits for D433, separate from the original seeds.
+const RATIO_EDITS: u64 = 5_000_000;
+
+#[test]
+fn class58_generator_ratio_edits() {
+    for seed in RATIO_EDITS..RATIO_EDITS + 8 {
+        if let Some(fault) = four_schedules(seed, 64, Judge::All) {
+            panic!("{fault}");
+        }
+    }
+}
+
 /// Keep the original ratio and block trees stable. The baseline range
 /// adds wraps and rows stretched past their measured height (issue 1031).
 const RATIO_SEEDS: u64 = 2_000_000;
@@ -3962,6 +4043,7 @@ fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
         .chain(RATIO_SEEDS..RATIO_SEEDS.saturating_add(n / 4))
         .chain(BASELINE_SEEDS..BASELINE_SEEDS.saturating_add(n / 4))
         .chain(SCROLL_SEEDS..SCROLL_SEEDS.saturating_add(n / 8))
+        .chain(RATIO_EDITS..RATIO_EDITS.saturating_add(n / 8))
 }
 
 /// The first seed of [`baseline_rows`]' range (issue 1031), above the
@@ -4257,6 +4339,19 @@ fn run_traced(
         .collect();
     for step in 0..steps {
         let what = match r.below(if extended { 12 } else { 8 }) {
+            _ if seed >= RATIO_EDITS => {
+                desc.css_kind = r.pick(&[Css::Block, Css::FlexColumn, Css::FlexRow, Css::RowWrap, Css::Grid]);
+                let item = &mut desc.children[0];
+                item.css_kind = r.pick(&[Css::Block, Css::FlexColumn, Css::FlexRow, Css::Grid]);
+                item.ratio = r.pick(&[None, Some(2.), Some(4.)]);
+                item.zero_min_height = r.below(2) == 0;
+                item.maxw = r.pick(&[None, Some(60.), Some(40.)]);
+                item.maxh = r.pick(&[None, Some(20.), Some(75.)]);
+                item.max_height_percent = r.pick(&[None, Some(0.2), Some(0.75)]);
+                change(&mut ours, &[0], &desc, true);
+                change(&mut ours, &[], &desc, true);
+                format!("step {step} (ratio and context)")
+            }
             0 => {
                 space = self::space(&mut r);
                 format!("step {step} (space {space:?})")
@@ -7164,7 +7259,7 @@ fn baseline_ratio_row(wrap: bool, widths: f32, heights: &[Dimension]) -> N {
     )
 }
 
-/// Issue 98. A percentage child first measured at 15 is placed at 30.
+/// Issue 98. A percentage child keeps the initial basis through placement.
 /// Compare all four schedules against the two-placement variant.
 #[test]
 fn a_baseline_row_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
@@ -7383,6 +7478,15 @@ fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
     }
 }
 
+/// The initial basis now survives content growth. The second placement
+/// would hit the first placement's cache at precisely the same proposal.
+/// Make the broken variant execute both requests for the pass referee.
+fn expose_provisional_placement(row: &mut N) {
+    for item in &mut row.children {
+        item.trace_variant(TraceVariant::Uncached);
+    }
+}
+
 /// D418 holds both the aligned and unaligned child to one layout.
 #[test]
 fn the_gate_catches_both_items_of_a_baseline_row_laid_out_twice() {
@@ -7405,6 +7509,7 @@ fn the_gate_catches_both_items_of_a_baseline_row_laid_out_twice() {
         );
         let back = set_layout_ratio_probe(true);
         let mut n = baseline_row_with_a_start_item(wrap);
+        expose_provisional_placement(&mut n);
         n.recount();
         n.compute_root(space, &mut Count::default(), SEQUENTIAL);
         set_layout_ratio_probe(back);
@@ -7449,6 +7554,7 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
     // Both the aligned item and its start-aligned sibling expose
     // provisional placement on a ratio row.
     let mut baseline_row = baseline_row_with_a_start_item(false);
+    expose_provisional_placement(&mut baseline_row);
     baseline_row.recount();
     baseline_row.compute_root(
         Size {
@@ -7465,7 +7571,22 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
             kinds(&seeded(seed).0, &mut k);
             k[16] > 0 && k[15] == 0
         })
-        .find_map(|seed| run(seed, SEQUENTIAL, 0, false).filter(|f| laid_past(f)));
+        .find_map(|seed| {
+            fn expose(n: &mut N) {
+                if n.style.aspect_ratio.is_some() && n.style.align_items == AlignItems::BASELINE {
+                    expose_provisional_placement(n);
+                }
+                for child in &mut n.children {
+                    expose(child);
+                }
+            }
+            let (desc, space) = seeded(seed);
+            let mut tree = build(&desc);
+            expose(&mut tree);
+            tree.recount();
+            tree.compute_root(space, &mut Count::default(), SEQUENTIAL);
+            check_passes(&tree).into_iter().find(|f| laid_past(f))
+        });
     set_layout_ratio_probe(back);
     assert!(
         shapes.iter().any(|f| laid_past(f)),

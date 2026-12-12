@@ -211,14 +211,14 @@ impl ImageMeasure {
                 _ => None,
             })
         };
-        let (nw, nh) = (self.natural.0.max(1.0), self.natural.1.max(1.0));
+        let ratio = super::engine::Ratio::natural(self.natural.0, self.natural.1);
         match (
             set(known.width, self.sized.0, available.width),
             set(known.height, self.sized.1, available.height),
         ) {
             (Some(w), Some(h)) => (w, h),
-            (Some(w), None) => (w, w * nh / nw),
-            (None, Some(h)) => (h * nw / nh, h),
+            (Some(w), None) => (w, ratio.height(w)),
+            (None, Some(h)) => (ratio.width(h), h),
             (None, None) if self.compressible && available.width == AvailableSpace::MinContent => (0.0, 0.0),
             (None, None) => self.natural,
         }

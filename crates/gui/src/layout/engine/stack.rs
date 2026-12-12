@@ -296,7 +296,6 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             return None;
         }
         let contain = style.contain();
-        let aspect_ratio = style.aspect_ratio();
         let padding = style.padding().resolve_or_zero(parent_size.width, calc);
         let border = style.border().resolve_or_zero(parent_size.width, calc);
         let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
@@ -308,18 +307,15 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         let min_size = style
             .min_size()
             .maybe_resolve(parent_size, calc)
-            .maybe_apply_aspect_ratio(aspect_ratio)
             .maybe_add(box_sizing_adjustment);
         let max_size = style
             .max_size()
             .maybe_resolve(parent_size, calc)
-            .maybe_apply_aspect_ratio(aspect_ratio)
             .maybe_add(box_sizing_adjustment);
         let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
             style
                 .size()
                 .maybe_resolve(parent_size, calc)
-                .maybe_apply_aspect_ratio(aspect_ratio)
                 .maybe_add(box_sizing_adjustment)
                 .maybe_clamp(min_size, max_size)
         } else {
@@ -369,13 +365,12 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
 
 /// Taffy's `compute_constants`, the column case.
 fn constants<S: NodeStyle>(
-    style: &S::Ref<'_>,
+    style: &super::ratio::StyleView<S::Ref<'_>>,
     known_dimensions: Size<Option<f32>>,
     definite: Size<bool>,
     parent_size: Size<Option<f32>>,
 ) -> Constants {
     let calc = S::calc;
-    let aspect_ratio = style.aspect_ratio();
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
@@ -425,12 +420,10 @@ fn constants<S: NodeStyle>(
         min_size: style
             .min_size()
             .maybe_resolve(parent_size, calc)
-            .maybe_apply_aspect_ratio(aspect_ratio)
             .maybe_add(box_sizing_adjustment),
         max_size: style
             .max_size()
             .maybe_resolve(parent_size, calc)
-            .maybe_apply_aspect_ratio(aspect_ratio)
             .maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
@@ -452,11 +445,16 @@ fn constants<S: NodeStyle>(
 
 /// An item's style as Taffy's `generate_anonymous_flex_items` resolves it,
 /// or `None` when it is not an item this takes.
-fn item_style<S: NodeStyle>(style: &S::Ref<'_>, c: &Constants, reads: Size<bool>, baseline: bool) -> Option<Item> {
+fn item_style<S: NodeStyle>(
+    style: &super::ratio::StyleView<S::Ref<'_>>,
+    c: &Constants,
+    reads: Size<bool>,
+    baseline: bool,
+) -> Option<Item> {
     let calc = S::calc;
     if style.position().is_out_of_flow()
         || style.box_generation_mode() == BoxGenerationMode::None
-        || style.aspect_ratio().is_some()
+        || super::ratio::of(style).is_some()
     {
         return None;
     }
@@ -504,7 +502,6 @@ fn item_style<S: NodeStyle>(style: &S::Ref<'_>, c: &Constants, reads: Size<bool>
     let size = style
         .size()
         .maybe_resolve(percent, calc)
-        .maybe_apply_aspect_ratio(None)
         .maybe_add(box_sizing_adjustment);
     let inset = if style.position() == Position::Relative {
         let i = style.inset();

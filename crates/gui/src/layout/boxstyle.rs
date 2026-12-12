@@ -112,7 +112,7 @@ gui_api! {
         /// Upper bounds on the used dimensions.
         pub max_size: Size<Len>,
         /// Preferred width divided by height for aspect-dependent sizing.
-        pub aspect_ratio: Option<f32>,
+        pub(crate) preferred: Option<super::engine::Ratio>,
         /// Space outside the border edges.
         pub margin: Rect<Len>,
         /// Padding between the border and the content, in logical pixels.
@@ -199,8 +199,8 @@ impl NodeStyle for BoxStyle {
     type Ident = String;
     type Ref<'a> = &'a Self;
 
-    fn view(&self) -> &Self {
-        self
+    fn view(&self) -> super::engine::StyleView<&Self> {
+        super::engine::StyleView::new(self, self.preferred)
     }
 
     fn display(&self) -> ts::Display {
@@ -302,10 +302,6 @@ impl CoreStyle for BoxStyle {
             width: self.max_size.width.auto_or_length(),
             height: self.max_size.height.auto_or_length(),
         }
-    }
-    #[inline]
-    fn aspect_ratio(&self) -> Option<f32> {
-        self.aspect_ratio
     }
     #[inline(always)]
     fn margin(&self) -> Rect<LengthPercentageAuto> {

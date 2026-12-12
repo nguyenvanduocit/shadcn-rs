@@ -44,6 +44,7 @@ mod leaf;
 mod overflow;
 #[cfg(test)]
 mod position_tests;
+mod ratio;
 mod row;
 mod sizing;
 mod stack;
@@ -66,7 +67,10 @@ pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
 pub use leaf::compute as compute_leaf;
 #[cfg(any(test, feature = "testing"))]
-pub use sizing::set_layout_ratio_probe;
+pub use ratio::set_layout_ratio_probe;
+#[cfg(test)]
+pub(crate) use ratio::test_ratio;
+pub use ratio::{Ratio, StyleView};
 #[cfg(any(test, feature = "testing"))]
 pub use stack::set_memo_min;
 #[cfg(any(test, feature = "testing"))]
@@ -107,7 +111,7 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
         Self: 'a;
 
     /// Borrow this node's current layout properties.
-    fn view(&self) -> Self::Ref<'_>;
+    fn view(&self) -> StyleView<Self::Ref<'_>>;
     /// Which algorithm lays its children out.
     fn display(&self) -> Display;
     /// Whether an intrinsic width treats this node's content as empty.
@@ -138,7 +142,7 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     /// impl NodeStyle for Mine {
     ///     type Ident = String;
     ///     type Ref<'a> = &'a taffy::Style<String>;
-    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn view(&self) -> gui::layout::engine::StyleView<&taffy::Style<String>> { self.0.view() }
     ///     fn display(&self) -> taffy::Display { self.0.display }
     ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
     ///     fn baseline(&self) -> bool { false }
@@ -158,7 +162,7 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     /// impl NodeStyle for Mine {
     ///     type Ident = String;
     ///     type Ref<'a> = &'a taffy::Style<String>;
-    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn view(&self) -> gui::layout::engine::StyleView<&taffy::Style<String>> { self.0.view() }
     ///     fn display(&self) -> taffy::Display { self.0.display }
     ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
     ///     fn baseline(&self) -> bool { false }
@@ -195,7 +199,7 @@ pub trait NodeStyle: Sized + PartialEq + 'static {
     /// impl NodeStyle for Mine {
     ///     type Ident = String;
     ///     type Ref<'a> = &'a taffy::Style<String>;
-    ///     fn view(&self) -> &taffy::Style<String> { &self.0 }
+    ///     fn view(&self) -> gui::layout::engine::StyleView<&taffy::Style<String>> { self.0.view() }
     ///     fn display(&self) -> taffy::Display { self.0.display }
     ///     fn reads_parent(&self) -> taffy::Size<bool> { taffy::Size { width: false, height: false } }
     ///     fn baseline(&self) -> bool { false }
@@ -1305,7 +1309,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             && self.style.width_ignores_content()
             && self.style.display() != Display::None
         {
-            input.known_dimensions.width = Some(sizing::width_without_content(&self.style.view(), &input, S::calc));
+            input.known_dimensions.width = Some(ratio::width_without_content(&self.style.view(), &input, S::calc));
             input.known_dimensions_are_definite.width = true;
         }
         if self.typed.is_some() && !self.children.is_empty() && self.style.display() != Display::None {
@@ -1490,13 +1494,13 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         if self.children.is_empty() {
             let m = self.leaf.as_ref().map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
-            let ratio = style.aspect_ratio().is_some();
+            let ratio = ratio::of(&style).is_some();
             let content_width = m.width_reads_height || ratio;
             // Read only where the measure or the ratio reads the height.
             let set = || matches!(style.size().width.expand(), taffy::style::ExpandedDimension::Length(_));
             // Its answer at a known height is that height unless its own
-            // min or max height clamps it, a ratio carries its min width
-            // into one (`sizing::transfer`), or its padding and border floor
+            // min or max height clamps it, a ratio carries a width limit
+            // into one (`ratio::transferred_min_max`), or its padding and border floor
             // it (`leaf::compute`'s `clamped_size` and last `maybe_max`).
             // A zero length (one comparison; a zero percent, rare, counts
             // as not flat, so its answers run).
@@ -1504,7 +1508,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             let (padding, border) = (style.padding(), style.border());
             let known = style.min_size().height.is_auto()
                 && style.max_size().height.is_auto()
-                && !(ratio && !style.min_size().width.is_auto())
+                && !(ratio && (!style.min_size().width.is_auto() || !style.max_size().width.is_auto()))
                 && [padding.top, padding.bottom, border.top, border.bottom]
                     .into_iter()
                     .all(flat);
@@ -1538,7 +1542,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // given (Taffy's column re-run when a min-content contribution
         // changes, `compute/grid/mod.rs` 351-393), or through rows it
         // repeats to fill it (`auto-fill`, `auto-fit`), which place items.
-        if self.leaf.is_none() && self.style.display() == Display::Grid && style.aspect_ratio().is_none() {
+        if self.leaf.is_none() && self.style.display() == Display::Grid && ratio::of(&style).is_none() {
             use taffy::GridContainerStyle as _;
             let repeats = style
                 .grid_template_rows()
@@ -1554,7 +1558,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // is its height's: its width reads it.
         if self.leaf.is_some()
             || self.style.display() != Display::Flex
-            || style.aspect_ratio().is_some()
+            || ratio::of(&style).is_some()
             || (style.flex_wrap() != taffy::FlexWrap::NoWrap && !row)
         {
             return (true, true);
@@ -1564,7 +1568,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         // its width at a height: the line's available cross, which the
         // multi-line path makes the known height of a stretched item
         // without a ratio (`flex.rs`, `determine_flex_base_size`, the
-        // `ckd.set_cross` under `child.aspect_ratio.is_none() || definite`)
+        // `ckd.set_cross` under `child.preferred.is_none() || definite`)
         // and leaves the available height of any other. Either way the
         // width reads a height only through an item whose width reads one:
         // the single-line row's rule (D091, rule 5). Its own height (the
@@ -1790,7 +1794,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 if c.style.display() == Display::None || matches!(c.item.slot, Slot::Overlay(_)) {
                     return false;
                 }
-                if c.style.reads_parent().height || item.aspect_ratio().is_some() {
+                if c.style.reads_parent().height || ratio::of(&item).is_some() {
                     return true;
                 }
                 match t.kind {
@@ -2051,7 +2055,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             stats: &mut stats,
             placing_root: true,
             grid_measure: None,
+            oof_area: taffy::Size::NONE,
         };
+        view.oof_area = available.into_options();
         taffy::compute_root_layout(&mut view, NodeId::new(SELF), available);
         self.in_pass = false;
         stats
@@ -2193,7 +2199,9 @@ fn replace_positioned<S: NodeStyle, L: Measure>(
         stats,
         placing_root: false,
         grid_measure: None,
+        oof_area: taffy::Size::NONE,
     };
+    view.oof_area = area.size.map(Some);
     let out = taffy::compute_oof_layout_for_area(&mut view, NodeId::new(SELF), &[candidate], area, direction, claims);
     if out.hoisted != [id] || !out.unclaimed.is_empty() {
         return None;
@@ -2612,6 +2620,7 @@ fn compute_against<S: NodeStyle, L: Measure>(
         stats,
         placing_root: false,
         grid_measure: None,
+        oof_area: taffy::Size::NONE,
     };
     if input.run_mode == RunMode::PerformHiddenLayout {
         let out = taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
@@ -2674,6 +2683,7 @@ fn compute_missed<S: NodeStyle, L: Measure>(
         stats,
         placing_root: false,
         grid_measure: None,
+        oof_area: taffy::Size::NONE,
     };
     view.node.in_flow = false;
     let output = run(&mut view, input, None, None);
@@ -2772,8 +2782,8 @@ fn run_own<S: NodeStyle, L: Measure>(
         (Display::Block, false) => block::compute(view, input, block),
         (Display::FlowRoot, false) => block::compute(view, input, None),
         // A container with its own ratio is the general algorithms' (its
-        // size depends on its content: `sizing.rs`).
-        (Display::Flex, false) if sizing::ratio_of(&view.node.style.view()).is_some() => flex::compute(view, input),
+        // size depends on its content: `ratio.rs`).
+        (Display::Flex, false) if ratio::of(&view.node.style.view()).is_some() => flex::compute(view, input),
         (Display::Flex, false) => match row::compute(view, input) {
             Some(out) => out,
             None => match stack::compute(view, input) {
@@ -2781,9 +2791,7 @@ fn run_own<S: NodeStyle, L: Measure>(
                 None => flex::compute(view, input),
             },
         },
-        (Display::Grid, false) if guides || sizing::ratio_of(&view.node.style.view()).is_some() => {
-            grid::fallback(view, input)
-        }
+        (Display::Grid, false) if guides || ratio::of(&view.node.style.view()).is_some() => grid::fallback(view, input),
         (Display::Grid, false) => match grid::compute(view, input) {
             Some(out) => out,
             None => grid::fallback(view, input),
@@ -2837,6 +2845,9 @@ fn run_own<S: NodeStyle, L: Measure>(
             }
             // Positioned descendants are unioned after the in-flow end padding.
             let inflow = std::mem::replace(&mut output.scrollable_overflow_rect, taffy::Rect::ZERO);
+            view.oof_area = output
+                .oof_positioning_area
+                .map_or(Size::NONE, |area| area.size.map(Some));
             taffy::compute_oof_layout(view, me, &mut output);
             view.node.overflow_union.positioned = output.scrollable_overflow_rect;
             if let Some(area) = output.oof_positioning_area
@@ -2873,6 +2884,7 @@ struct View<'a, S: NodeStyle, L: Measure> {
     placing_root: bool,
     /// In a dry Taffy grid pass capture the row span instead of publishing tracks.
     grid_measure: Option<f32>,
+    oof_area: Size<Option<f32>>,
 }
 
 impl<S: NodeStyle, L: Measure> View<'_, S, L> {
@@ -2979,7 +2991,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
             || !leaf.reads().width_alone
             || c.style.width_ignores_content()
             || c.style.display() == Display::None
-            || sizing::ratio_of(&style).is_some()
+            || ratio::of(&style).is_some()
             || width(max) != Some(AvailableSpace::MaxContent)
             || width(min) != Some(AvailableSpace::MinContent)
         {
@@ -3008,19 +3020,10 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         let sent = input;
         let raw = u64::from(id);
         if raw == SELF {
-            // Taffy's in-flow block root pre-resolves the aspect ratio. Let
-            // the block algorithm settle the dependent axis against content.
-            if self.placing_root && self.node.style.display() == Display::Block && !self.node.out_of_flow() {
-                let style = self.node.style.view();
-                if sizing::ratio_of(&style).is_some() {
-                    use taffy::MaybeResolve;
-                    let preferred = style.size().maybe_resolve(input.parent_size, S::calc);
-                    match (preferred.width, preferred.height) {
-                        (Some(_), None) => input.known_dimensions.height = None,
-                        (None, Some(_)) => input.known_dimensions.width = None,
-                        _ => {}
-                    }
-                }
+            // Taffy stretches an auto block root to the viewport. When
+            // height determines width, leave that width to the box.
+            if self.placing_root && !self.node.out_of_flow() {
+                ratio::root_input(self.node, &mut input);
             }
             // The root's own question: asked as any other (ADR-0027, "one
             // population for `asked` and `ran`").
@@ -3053,6 +3056,7 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
                 stats: &mut *self.stats,
                 placing_root: false,
                 grid_measure: None,
+                oof_area: taffy::Size::NONE,
             };
             let mut out = view.child_layout(NodeId::new(inner), input, block);
             self.adopt(child, &mut out);
@@ -3266,12 +3270,12 @@ impl<S: NodeStyle, L: Measure> TraversePartialTree for View<'_, S, L> {
 
 impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
     type CoreContainerStyle<'a>
-        = S::Ref<'a>
+        = StyleView<S::Ref<'a>>
     where
         Self: 'a;
     type CustomIdent = S::Ident;
 
-    fn get_core_container_style(&self, id: NodeId) -> S::Ref<'_> {
+    fn get_core_container_style(&self, id: NodeId) -> StyleView<S::Ref<'_>> {
         self.get(id).style.view()
     }
 
@@ -3318,12 +3322,12 @@ impl<S: NodeStyle, L: Measure> LayoutPartialTree for View<'_, S, L> {
 
 impl<S: NodeStyle, L: Measure> LayoutContainingBlock for View<'_, S, L> {
     type OofItemStyle<'a>
-        = S::Ref<'a>
+        = StyleView<S::Ref<'a>>
     where
         Self: 'a;
 
-    fn get_oof_item_style(&self, id: NodeId) -> S::Ref<'_> {
-        self.get(id).style.view()
+    fn get_oof_item_style(&self, id: NodeId) -> StyleView<S::Ref<'_>> {
+        ratio::positioned(self.get(id).style.view(), self.oof_area, S::calc)
     }
 
     fn clear_hoisted_children(&mut self, id: NodeId) {
@@ -3399,20 +3403,21 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
 
 impl<S: NodeStyle, L: Measure> LayoutGridContainer for View<'_, S, L> {
     type GridContainerStyle<'a>
-        = S::Ref<'a>
+        = StyleView<S::Ref<'a>>
     where
         Self: 'a;
     type GridItemStyle<'a>
-        = S::Ref<'a>
+        = StyleView<S::Ref<'a>, true>
     where
         Self: 'a;
 
-    fn get_grid_container_style(&self, id: NodeId) -> S::Ref<'_> {
+    fn get_grid_container_style(&self, id: NodeId) -> StyleView<S::Ref<'_>> {
         self.get(id).style.view()
     }
 
-    fn get_grid_child_style(&self, id: NodeId) -> S::Ref<'_> {
-        self.get(id).style.view()
+    fn get_grid_child_style(&self, id: NodeId) -> StyleView<S::Ref<'_>, true> {
+        // D434, GRID-RATIO #1121. Only Taffy knows the final grid area.
+        self.get(id).style.view().general_grid()
     }
 
     fn set_detailed_grid_info(&mut self, id: NodeId, info: taffy::DetailedGridInfo<S::Ident>) {
@@ -3431,8 +3436,8 @@ impl NodeStyle for taffy::Style<String> {
     type Ident = String;
     type Ref<'a> = &'a Self;
 
-    fn view(&self) -> &Self {
-        self
+    fn view(&self) -> StyleView<&Self> {
+        StyleView::taffy(self)
     }
 
     fn display(&self) -> Display {
