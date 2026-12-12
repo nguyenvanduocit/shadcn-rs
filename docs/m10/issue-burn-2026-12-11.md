@@ -21,7 +21,65 @@ Progress (updated as tasks land):
   wobble is 852; 1010 filed).
 - L2-COUNTS split into L2-COUNTS-A (91, 92; D372), -B (95, 96, 99), -C (97, 98, 100).
 - L2-COUNTS-A: merged 005869f7 (91, 92; D387 baseline).
-- NOVA-CODE-WRAP: engineer running (314: Chromium line-break override in parley). Then L2-COUNTS-B, -C.
+- NOVA-CODE-WRAP: merged 81d6f3e0 (314; 1011, 1012 and a tab-break issue filed).
+- L2-COUNTS-B: merged 00b6144d (95, 96, 99).
+- FIELD-DELTA-MEASURE (925, 927, 928; D388, D389): r1 Codex FAIL / Claude FAIL (F1–F4); r2 fixes done, r2 verify
+  running (Codex 0c439b15, Claude a1b676f0f542142d1).
+- PLOT-MARK-RADIUS: merged caf29b19 (362; D390; #1024 filed).
+- FIELD-DELTA-MEASURE: merged 7a80ddd4 (925, 927, 928; D388, D389; r3 PASS; 1018 filed).
+- SHAPE6-FLOORS: merged 1f2d7e3b (467; D391 keeps 7 RTL floors against #1025; #1026 filed).
+- L2-COUNTS-C: merged b8f1ce6d (97 closed, 98, 100; filed 1027, 1031, 1033, 1034).
+- FIELD-QUALIFIED-NAMES: merged 6c8a708a (118, 1030; D392 → D393 → D394 → D395 final: static code identity, no
+  mount order; failure class 47; filed 1028, 1029, 1035, 1036). Guard: inline-script writes now blocked (1038).
+- BASELINE-STALE (#1033, systemic): r1 Claude PASS / Codex FAIL (cost: resize miss, unread baseline propagates);
+  r2 PASS both (shared answers_final, per-child baseline-read set; 1037 fixed, 1039 filed). Merged 7c36def9.
+- LIST-HEAP-GROWTH: merged 44108bcb (34; scroll histories capped at 64 steps; the heap referee is byte-exact;
+  1076 ExtentTree budget → performance-dx-lead, 1077 field replay Shown map filed; r3 PASS).
+- L2F (78, 101, 1027, 1031, 1034, 1040): architect D396-D400. D397 drops D095's fixed width counts for
+  no-repeat rules plus a tripwire at 8. D398 accepts 1031 with a bounded exception. D399 brings the deterministic
+  gates back. D400 sends 1034 and 1040 to an engineer. D396 moves item fields into container slots: CSS
+  `flex()`/`css_grid()` builders and a ratchet at 0; deleting the Style fields waits on #1062 (chatcn: migrate or
+  remove, owner PM + user). #1063 is display/flex_direction/flex_wrap. Split, run in this order: L2F-GATES (101,
+  1027, 1031) → L2F-FIX (1034, 1040) → L2F-ITEMS-ENGINE (78a) → L2F-ITEMS-GUI-PRIM → -SHADCN-A → -SHADCN-B →
+  -DOCS (port) → L2F-ITEMS-CHATCN (port, by batch; D401, the owner: "migrate hết") → L2F-ITEMS-DROP.
+- TELEMETRY-DATA-LOSS: merged 542d0033 (901, 900, 902, 903, 1078; class 48; 1079-1083 filed; r3 PASS).
+- Owner D401 (2026-12-12, "migrate hết"): chatcn's Style item fields are migrated too (#1062).
+- L2F-GATES (101, 1027, 1031; D397-D399): r1 done. The strict gates are red on HEAD's engine: #1084 (D398's 2 is
+  exceeded: an exempt item's subtree, nested baseline rows 2^k, a repeat at a 50% child) and #1085 (the scaling gate:
+  a ratio column chain grows with depth, x2.19). Architect: D402 supersedes D398 (a size-plus-baseline measure, task
+  L2F-BASELINE); D403 sets a tail scaling rule (24 vs 12, x1.05), and the ratio chain is a real finding (task
+  L2F-RATIO-DEPTH). L2F-GATES merged bd217e5d (101, 1027 fixed; 1031 superseded by D402; review r1 Codex FAIL /
+  Claude PASS, r2 PASS; 1086 to the architect, 1087 and a wording NIT to L2F-BASELINE). Uncommitted:
+  docs/m10/review-l2f-gates-r2-claude.md, which goes in with the next L2F commit.
+- SCROLL-OVERFLOW-RANGE (148): engineer r1 running, now a Codex engineer (cb3101d5) after the Claude engineer hit its
+  5-hour limit. Scope now includes end padding on in-flow bounds only, and one RTL overflow frame. r1 fix done:
+  Chrome goldens pass, ScrollAreaDemo scores 100. r1 review running (Codex 219dbedd, Claude).
+- SCROLL-OVERFLOW-RANGE r1 review: both FAIL. Claude F1: a Hidden axis takes wheel scroll (permission read from a
+  magnitude). Blink in-flow geometry (pre-inset offset, margin strut, grid tracks), column-reverse start side, and a
+  referee that repeats the engine's rule (class 35). r2 running (same Codex engineer).
+- STEADY-LIST-HOOK (922, 923): r1 done. 923 fixed (0 re-hover). 922 partly fixed: list measure 0, but the owner
+  callback still runs; the remainder went to the architect as a new issue. Steady message-scroller 335,720 → 270,342
+  instructions. r1 review running (Codex 7e73811e, Claude). L2F-FIX waits until SCROLL-OVERFLOW-RANGE merges,
+  because they share block.rs, grid.rs, chrome_layout.rs and typed_layout.rs.
+- 2026-12-12 root-cause research on the three looping areas (the user: "dùng mental model, và các references để tìm
+  giải pháp triệt để"):
+  - **Scroll range:** docs/research-2026-12-12-scroll-range-root.md, D405–D409. In-flow bounds come from the placing
+    algorithm through one function; the origin is the algorithm's output; extent and permission are separate
+    (`user_range`/`program_range`); the referee is Chrome-first with a meta-test. All of it lands in
+    SCROLL-OVERFLOW-RANGE r2 (split rule: SCROLL-USER-AXES). Filed 1091–1094. The compositor half waits for
+    STEADY-LIST-HOOK to release compositor/{mod,tests}.rs and interact.rs.
+  - **Steady list:** docs/research-2026-12-12-steady-list-root.md, ADR-0054 (proposed), D411–D415. The on_layout hooks
+    go; lists publish tracked outputs; `Stick` is engine-owned; a request retires only into its placement's anchor;
+    a dirty handle worklist. #33 closed (superseded). Filed 1095, 1096. Tasks: STEADY-LIST-HOOK r2 (anchor fix) →
+    LIST-OUTPUTS (6.3-astra) → LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE (chatcn edits allowed, D410) → HANDLE-WORKLIST
+    (6.3-astra).
+  - **Layout bridge counts:** docs/research-2026-12-12-layout-bridge-root.md, ADR-0055 IMA (proposed), D416–D421.
+    Intrinsic pair, measures carry baselines, one layout per child per parent run, keys by projection, a derived
+    measure model replaces calibrated constants. L2F-RATIO-DEPTH parked (D419; #1085 → IMA-KEYS). Filed 1097, 1098.
+- Next L2F order: L2F-FIX (1034, 1040) → IMA-TRACE → L2F-BASELINE (6.3-astra) → IMA-INTRINSIC (6.3-astra) →
+  IMA-KEYS (6.3-astra) → IMA-GATES → L2F-ITEMS-ENGINE → ports.
+- Next: the L2F split, then the rest of tier 3 (LIST-THREAD-SPAWN,
+  SCROLL-OVERFLOW-RANGE, SCROLLBAR-GUTTER, ...), then tier 4.
 - Perf-dx D379–D382: 827 baseline moved (measures.tsv, D283 named); 989 → 1001 APPEND-ALLOC (engine, next after
   TREE-GREEN-3: append allocations rise with n, suspect 3a476797) and 1002 FIELD-OBS-OPS (after it).
 - Section 1: 26 issues resolved 2026-12-11 (269 waits on HEAD-SCROLL-FAILS).
