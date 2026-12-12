@@ -994,9 +994,7 @@ fn scroll_area_a_bar_follows_the_finger_that_took_it_and_no_other() {
     finger(&mut s, 1, Ended, x, grab + 40.0);
 }
 
-#[test]
-fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() {
-    const ROWS: u64 = 1_000_000;
+fn million_row_area() -> (Scenario, ScrollArea, ListState) {
     #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
     let held: Rc<RefCell<Option<(ScrollArea, ListState)>>> = Rc::default();
     let h = Rc::clone(&held);
@@ -1010,7 +1008,7 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
                 let thumb = area.thumb(div().named("thumb").width(8.0), Axis::Vertical);
                 let rows = area
                     .virtual_viewport(
-                        || ROWS,
+                        || 1_000_000,
                         |i| i,
                         |row| {
                             let i = row.key();
@@ -1033,6 +1031,13 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
     });
     let (area, list) = held.borrow().expect("made");
     s.settle().expect("settled");
+    (s, area, list)
+}
+
+#[test]
+fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() {
+    const ROWS: u64 = 1_000_000;
+    let (mut s, area, list) = million_row_area();
     let built = |s: &Scenario, i: u64| s.locate(&format!("row {i}")).is_ok();
     // 140 px shows five rows; twelve rows' worth (28 px each) beyond it.
     assert!(built(&s, 0) && built(&s, 4), "the rows in view");
@@ -1089,6 +1094,31 @@ fn scroll_area_virtualizer_builds_the_rows_in_view_and_keeps_the_focused_ones() 
     s.act("top", || area.scroll_top());
     s.settle().expect("settled");
     assert!(list.view_top() < 0.5);
+}
+
+#[test]
+fn poc_frozen_thumb() {
+    let (mut s, _, list) = million_row_area();
+    s.act("far", || list.scroll_to_row(700_000));
+    for end_space in [0.0, 28_000_000.0] {
+        s.act("set scrollable end", || list.set_end_space(end_space));
+        s.settle().expect("settled");
+        let frame = s.last();
+        let position = |name| {
+            let node = frame
+                .walk()
+                .find(|node| node.name == Some(name))
+                .expect("rendered part");
+            gui::testing::window_bounds(frame, node).y
+        };
+        let offset = position("thumb") - position("bar");
+        // The fixture has a 140 px track, an 18 px minimum thumb and 28 px rows.
+        let expected = (140.0 - 18.0) * (700_000.0 * 28.0) / (1_000_000.0 * 28.0 + end_space - 140.0);
+        assert!(
+            (offset - expected).abs() < 1.0,
+            "committed offset {offset}, expected {expected}"
+        );
+    }
 }
 
 #[test]

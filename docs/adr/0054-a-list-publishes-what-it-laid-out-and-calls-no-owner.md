@@ -51,13 +51,23 @@ per-layout callback.
 `ListState` publishes the following tracked outputs:
 
 ```text
-view()        -> ListView { width, viewport, top: f64, extent: f64 }
+view()        -> ListView { width, viewport, top: f64, extent: f64, end_space: f64 }
 rows()        -> Rc<[RowLayout]>        // laid out, pins included, data order
 stick()       -> Stick
 wheels()      -> u64                    // the reader's scroll gestures
 focused_row() -> Option<u64>            // now tracked
 derive(f: Fn(&ListView, &[RowLayout]) -> T) -> Computed<T>
 ```
+
+**`ListView` carries facts, not derived ranges** (D427, issue #1107):
+- `extent` is the rows only, measured and estimated.
+- `end_space` is the room below the last row that the settled pass applied. It is a resolved value, whether manual,
+  natural, or computed by a `Stick`.
+- Every range is derived from these fields. The scrollable range is `extent + end_space - viewport`. Message-scroller's
+  `end` flag reads `extent` without the end space. No derived duplicate is published.
+- `ListState::end_space()` reads the published value, so there is one source.
+- A virtual list's `ScrollHandle` range is not used for this. It is window-local in the relocatable band, so a clamp
+  read from it is wrong at scale (class 34).
 
 Rules for publishing and reacting:
 - The list's engine step writes each output only when the new value differs from the old one, by structural

@@ -266,7 +266,7 @@ fn select_open_reads_only_the_window() {
 fn select_first_open_keeps_its_binding_budget() {
     let bindings =
         [1000, 10000].map(|n| [true, false].map(|disabled_prefix| counted_select_open(n, disabled_prefix).0.bindings));
-    assert_eq!(bindings, [[474, 475], [474, 475]]);
+    assert_eq!(bindings, [[440, 441], [440, 441]]);
 }
 
 #[test]

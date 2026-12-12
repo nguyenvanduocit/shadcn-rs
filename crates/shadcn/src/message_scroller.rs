@@ -15,10 +15,8 @@
 //! (the viewport reports the rows inserted to the list). The list's end
 //! space lets the last turn scroll to the top.
 //!
-//! The engine reads the list after each layout ([`ListState::on_layout`](gui::list::ListState::on_layout)),
-//! where Vue reads the DOM in its observers: what it changes (the anchor, the
-//! end space) is laid out again before the frame is painted. The thread's
-//! gap is part of each row (room below every message but the last), so the
+//! The list owns placement and follow. Its settled view and rows describe what the reader sees.
+//! The thread's gap is part of each row (room below every message but the last), so the
 //! list's offsets are its rows' boxes exactly. Scrolls jump: `gui` animates
 //! no scroll, so `behavior: "smooth"` lands at once.
 
@@ -28,7 +26,7 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gui::list::{Anchor, ListLayout, ListState, virtual_each_in};
+use gui::list::{Edge, Hold, ListState, Stick, virtual_each_in};
 use gui::prelude::*;
 use gui::style::Calc;
 use gui::{
@@ -38,9 +36,6 @@ use gui::{
 use crate::button::{ButtonSize, ButtonVariant, button};
 use crate::focus::StateLook;
 use crate::theme::{ColorRole, use_theme};
-
-/// Whether a message of the thread, by index, is an anchor.
-type IsAnchor = Rc<dyn Fn(u64) -> bool>;
 
 const SCROLL_EPSILON: f64 = 0.5;
 const AUTOSCROLLING_TIMEOUT: Duration = Duration::from_millis(180);
@@ -174,54 +169,13 @@ impl Default for MessageScrollerProps {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    FollowingBottom,
-    FreeScrolling,
-    AnchoredToMessage,
-    SettlingJump,
-}
-
-/// An edge a message is placed at (`Nearest` decided).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Edge {
-    Start,
-    Center,
-    End,
-}
-
-/// A message being placed: held there while its turn grows (`hold`), or
-/// until it is measured where asked.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Settle {
-    row: u64,
-    edge: Edge,
-    margin: f32,
-    hold: bool,
-}
-
-/// What the data changed since the last layout.
-#[derive(Clone, Debug, Default)]
-struct Change {
-    /// Messages before it.
-    previous: u64,
-    /// Messages inserted above the first.
-    prepended: u64,
-    /// Anchored messages appended at the end: index and key.
-    added_anchors: Vec<(u64, ElementKey)>,
-    /// The last message replaced by an anchored one, the count unchanged.
-    replaced_anchor: Option<(u64, ElementKey)>,
-}
-
 /// Vue's `createEngine`: the scroller's state between layouts.
 struct Engine {
-    props: MessageScrollerProps,
+    props: Signal<MessageScrollerProps>,
     list: ListState,
     me: Weak<WorldRefCell<Engine>>,
     /// Owns the engine's timers: they are cancelled with the provider.
     owner: gui::Scope,
-    scrollable: Signal<MessageScrollerScrollable>,
-    visibility: Signal<MessageScrollerVisibility>,
     autoscrolling: Signal<bool>,
     /// The gap below every message but the last, in pixels.
     gap: f32,
@@ -229,30 +183,17 @@ struct Engine {
     len: u64,
     first: Option<ElementKey>,
     last: Option<ElementKey>,
-    /// Whether a message of the data the viewport has is an anchor, read
-    /// after layout for the rows laid out; held by the viewport while it is
-    /// mounted.
-    anchor_of: gui::Holder<IsAnchor>,
-    /// The last anchor of the thread (for `LastAnchor`, until it is applied).
     last_anchor: Option<u64>,
-    /// "The last anchor at or before `from` is `found`", for the data as it is.
-    anchor_cache: Option<(u64, Option<u64>)>,
-    change: Option<Change>,
-    laid: bool,
-    /// The viewport's width and height and the rows' extent, as last laid out.
-    size: (f32, f32, f64),
-    shown_top: f64,
-    last_scroll_top: f64,
-    mode: Mode,
-    settle: Option<Settle>,
     default_applied: bool,
     pending: Option<(u64, MessageScrollerScrollOptions)>,
+    /// A command issued since the last settled output, visible to later actions in the same batch.
+    requested_stick: Option<Stick>,
     handled_anchors: Set<ElementKey>,
     /// Bumped by each programmatic scroll; the timer that ends autoscrolling
     /// acts only for the last.
     autoscroll_run: u64,
-    /// The frame must be laid out again.
-    dirty: bool,
+    #[cfg(test)]
+    owner_runs: usize,
 }
 
 impl Engine {
@@ -276,7 +217,9 @@ impl Engine {
             };
             if prepended > 0 {
                 self.list.splice(0, 0, prepended);
-                self.shift(prepended);
+                if let Some((row, _)) = &mut self.pending {
+                    *row = row.saturating_add(prepended);
+                }
             }
             let was_last = previous.checked_sub(1).map(|r| r.saturating_add(prepended));
             // The old last message gains the gap as messages come after it,
@@ -290,7 +233,7 @@ impl Engine {
                 }
                 _ => {}
             }
-            let added_anchors = if previous > 0 {
+            let added_anchors: Vec<_> = if previous > 0 {
                 (previous.saturating_add(prepended)..len)
                     .filter(|&r| anchor(r))
                     .map(|r| (r, key(r)))
@@ -305,295 +248,76 @@ impl Engine {
                     .map(|r| (r, k)),
                 _ => None,
             };
-            let change = match self.change.take() {
-                Some(mut c) => {
-                    c.prepended = c.prepended.saturating_add(prepended);
-                    for a in &mut c.added_anchors {
-                        a.0 = a.0.saturating_add(prepended);
-                    }
-                    c.added_anchors.extend(added_anchors);
-                    c.replaced_anchor = replaced_anchor.or(c.replaced_anchor);
-                    c
-                }
-                None => Change {
-                    previous,
-                    prepended,
-                    added_anchors,
-                    replaced_anchor,
-                },
-            };
-            self.change = Some(change);
-            self.anchor_cache = None;
             (self.len, self.first, self.last) = (len, first, last);
+            if self.pending.is_none() && prepended == 0 {
+                if added_anchors.len() > 1 && self.current_stick() == Stick::End {
+                    self.scroll_to_end();
+                } else if let Some(&(row, key)) = added_anchors.first().or(replaced_anchor.as_ref()) {
+                    self.place_turn(row, Some(key));
+                    self.handled_anchors.insert(key);
+                }
+            }
         }
         if !self.default_applied
-            && self.props.default_scroll_position == MessageScrollerDefaultScrollPosition::LastAnchor
+            && self.props.get_untracked().default_scroll_position == MessageScrollerDefaultScrollPosition::LastAnchor
         {
-            self.last_anchor = len.checked_sub(1).and_then(|q| self.anchor_at_or_before(q, anchor));
+            self.last_anchor = (0..len).rev().find(|&row| anchor(row));
         }
     }
 
-    /// The last anchor at or before row `q`, scanning only what the last
-    /// answer does not cover.
-    fn anchor_at_or_before(&mut self, q: u64, anchor: &dyn Fn(u64) -> bool) -> Option<u64> {
-        match self.anchor_cache {
-            Some((from, found)) if from <= q => {
-                let hit = (from.saturating_add(1)..=q).rev().find(|&r| anchor(r)).or(found);
-                self.anchor_cache = Some((q, hit));
-                hit
-            }
-            // No anchor between `found` and `from`, so none after it up to `q`.
-            Some((_, Some(found))) if found <= q => Some(found),
-            _ => {
-                let hit = (0..=q).rev().find(|&r| anchor(r));
-                self.anchor_cache = Some((q, hit));
-                hit
-            }
-        }
-    }
-
-    /// Rows `k` were inserted above every row the engine holds on to.
-    fn shift(&mut self, k: u64) {
-        if let Some(s) = &mut self.settle {
-            s.row = s.row.saturating_add(k);
-        }
-        if let Some((row, _)) = &mut self.pending {
-            *row = row.saturating_add(k);
-        }
-    }
-
-    // ── After layout ────────────────────────────────────────────────────────
-
-    /// What the observers and the scroll events of Vue's viewport react to.
-    fn laid_out(&mut self, l: &ListLayout) -> bool {
-        self.dirty = false;
-        if l.wheeled {
-            self.user_scroll_intent();
-        }
-        let first = !self.laid;
-        self.laid = true;
-        let size = (l.width, l.viewport, l.extent);
-        let moved = l.top - self.shown_top;
-        self.shown_top = l.top;
-        if !first && !l.wheeled && moved > SCROLL_EPSILON && self.following() {
-            // The list followed the end down as the thread grew: Vue's autoscroll.
-            self.set_autoscrolling(true);
-        }
-        if let Some(change) = self.change.take() {
-            self.size = size;
-            self.apply_content_change(&change);
-        } else if size != self.size {
-            self.size = size;
-            self.handle_resize();
-        }
-        if moved.abs() > SCROLL_EPSILON {
-            self.commit_scroll_state();
-        }
-        if first {
-            // Vue's provider, once mounted.
+    fn ready(&mut self) {
+        if self.list.view().viewport > 0.0 && !self.flush_pending_scroll_to_message() {
             self.apply_default_scroll_position();
-            self.commit_scroll_state();
-        }
-        if self.pending.is_some() {
-            self.flush_pending_scroll_to_message();
-        }
-        self.hold_settle();
-        self.sync_visibility(l);
-        self.sync_follow();
-        self.dirty
-    }
-
-    fn following(&self) -> bool {
-        self.props.auto_scroll && self.mode == Mode::FollowingBottom
-    }
-
-    fn apply_content_change(&mut self, c: &Change) {
-        if self.flush_pending_scroll_to_message() {
-            return;
-        }
-        let auto = self.props.auto_scroll;
-        if c.previous == 0 {
-            if self.apply_default_scroll_position() || (self.len > 0 && auto && self.scroll_to_end()) {
-                return;
-            }
-            self.commit_scroll_state();
-            return;
-        }
-        if c.prepended > 0 {
-            // The list's anchor followed its message down: the reader's place is kept.
-            self.commit_scroll_state();
-            return;
-        }
-        if self.len > c.previous
-            && let Some(&(row, key)) = c.added_anchors.first()
-        {
-            if self.following() && c.added_anchors.len() > 1 {
-                self.scroll_to_end();
-                return;
-            }
-            self.scroll_to_element(row, MessageScrollerScrollOptions::default(), true);
-            self.handled_anchors.insert(key);
-            return;
-        }
-        if self.len == c.previous
-            && let Some((row, key)) = c.replaced_anchor
-        {
-            self.scroll_to_element(row, MessageScrollerScrollOptions::default(), true);
-            self.handled_anchors.insert(key);
-            return;
-        }
-        if self.following() {
-            self.scroll_to_end();
-        } else {
-            self.commit_scroll_state();
         }
     }
 
-    fn handle_resize(&mut self) {
-        if self.following() {
-            self.scroll_to_end();
-            return;
-        }
-        // A held turn is placed again below (`hold_settle`).
-        if !self.settle.is_some_and(|s| s.hold) {
-            self.commit_scroll_state();
-        }
-    }
-
-    fn user_scroll_intent(&mut self) {
-        self.settle = None;
-        if self.mode != Mode::FreeScrolling {
-            self.mode = Mode::FreeScrolling;
-        }
-    }
-
-    /// Place the message being settled again with what is measured now: a
-    /// held turn while its reply grows, a jump until its row is measured.
-    fn hold_settle(&mut self) {
-        let Some(s) = self.settle else { return };
-        if s.row >= self.list.len() {
-            self.settle = None;
-            return;
-        }
-        let before = self.list.end_space();
-        let (placed, room) = self.place(s);
-        if s.hold {
-            // The list publishes the new room only after the next layout.
-            if self.props.auto_scroll && before > 0.0 && room == 0.0 {
-                // The reply outgrew the room below: follow it from here.
-                self.scroll_to_end();
-            }
-        } else if placed && self.list.is_measured(s.row) {
-            self.settle = None;
-        }
-    }
-
-    // ── State the view reads ───────────────────────────────────────────────
-
-    fn commit_scroll_state(&mut self) {
-        let edge = f64::from(self.props.scroll_edge_threshold);
-        let top = self.list.view_top();
-        let measured = if self.laid {
-            MessageScrollerScrollable {
-                start: top > edge,
-                end: self.list.extent() - top - f64::from(self.list.viewport_height()) > edge,
-            }
-        } else {
-            MessageScrollerScrollable::EMPTY
-        };
-        self.update_mode_from_scroll(measured, top);
-        let next = if self.mode == Mode::FollowingBottom {
-            MessageScrollerScrollable { end: false, ..measured }
-        } else {
-            measured
-        };
-        if self.scrollable.get_untracked() != next {
-            self.scrollable.set(next);
-            self.dirty = true;
-        }
-        self.sync_follow();
-    }
-
-    fn update_mode_from_scroll(&mut self, next: MessageScrollerScrollable, top: f64) {
-        let scrolled_up = top < self.last_scroll_top - SCROLL_EPSILON;
-        self.last_scroll_top = top;
-        if self.props.auto_scroll
-            && !next.end
-            && self.mode != Mode::SettlingJump
-            && self.mode != Mode::AnchoredToMessage
-        {
-            self.mode = Mode::FollowingBottom;
-        } else if self.mode == Mode::FollowingBottom && next.end && scrolled_up && !self.autoscrolling.get_untracked() {
-            self.mode = Mode::FreeScrolling;
-        }
-    }
-
-    /// The list follows its tail exactly while the engine follows the bottom.
-    fn sync_follow(&mut self) {
-        let follow = self.following();
-        if self.list.follows_tail() != follow {
-            self.list.follow_tail(follow);
-            self.dirty = true;
-        }
-    }
-
-    /// Vue's `computeVisibility`: what shows below the line a new turn settles at.
-    fn sync_visibility(&mut self, l: &ListLayout) {
-        let line = self.props.scroll_margin + self.props.scroll_previous_item_peek;
-        let mut shown: Option<(u64, u64)> = None;
-        let anchor = self.anchor_of.get_untracked();
-        let is_anchor = |row: u64| anchor.as_ref().is_some_and(|f| f(row));
-        // The last anchor above the rows laid out, then the last of them at
-        // or above the line.
-        let mut current = match (l.rows.first(), &anchor) {
-            (Some(r), Some(f)) => r.row.checked_sub(1).and_then(|q| self.anchor_at_or_before(q, &**f)),
-            _ => None,
-        };
-        for r in &l.rows {
-            let bottom = r.top + self.visual_height_of(r.row, r.height);
-            if bottom > line && r.top < l.viewport {
-                shown = Some(shown.map_or((r.row, r.row), |(a, _)| (a, r.row)));
-            }
-            if r.top <= line + local(SCROLL_EPSILON) && is_anchor(r.row) {
-                current = Some(r.row);
-            }
-        }
-        let index = |r: u64| usize::try_from(r).unwrap_or(usize::MAX);
-        let next = MessageScrollerVisibility {
-            current_anchor: current.map(index),
-            visible: shown.map_or(0..0, |(a, b)| index(a)..index(b).saturating_add(1)),
-        };
-        if self.visibility.get_untracked() != next {
-            self.visibility.set(next);
-            self.dirty = true;
-        }
-    }
-
-    fn set_autoscrolling(&mut self, active: bool) {
+    fn mark_autoscrolling(&mut self) {
         self.autoscroll_run = self.autoscroll_run.wrapping_add(1);
-        if self.autoscrolling.get_untracked() != active {
-            self.autoscrolling.set(active);
-            self.dirty = true;
-            self.commit_scroll_state();
-        }
-        if active {
-            let (me, run) = (self.me.clone(), self.autoscroll_run);
-            self.owner.run(|| {
-                clock::after(AUTOSCROLLING_TIMEOUT, move || {
-                    if let Some(engine) = me.upgrade() {
-                        engine.try_with_mut(|e| {
-                            if e.autoscroll_run == run {
-                                e.autoscrolling.set(false);
-                                e.commit_scroll_state();
-                            }
-                        });
-                    }
-                })
-            });
-        }
+        self.autoscrolling.set(true);
+        let (me, run) = (self.me.clone(), self.autoscroll_run);
+        self.owner.run(|| {
+            clock::after(AUTOSCROLLING_TIMEOUT, move || {
+                if let Some(engine) = me.upgrade() {
+                    engine.try_with_mut(|e| {
+                        if e.autoscroll_run == run {
+                            e.autoscrolling.set(false);
+                        }
+                    });
+                }
+            })
+        });
     }
 
     // ── Moving the viewport ────────────────────────────────────────────────
+
+    fn current_stick(&self) -> Stick {
+        self.requested_stick.unwrap_or_else(|| self.list.stick())
+    }
+
+    fn request_stick(&mut self, stick: Stick) {
+        self.requested_stick = Some(stick);
+        self.list.set_stick(stick);
+    }
+
+    fn change_follow(&mut self, follow: bool) {
+        let mut stick = self.current_stick();
+        if let Stick::Row {
+            hold: Hold::WhileGrowing,
+            ref mut then_end,
+            ..
+        } = stick
+        {
+            *then_end = follow;
+            self.request_stick(stick);
+        } else if follow {
+            self.request_stick(Stick::End);
+        } else {
+            if stick == Stick::End {
+                self.requested_stick = Some(Stick::Free);
+            }
+            self.list.follow_tail(false);
+        }
+    }
 
     /// A row's height without the gap below it.
     fn visual_height_of(&self, row: u64, height: f32) -> f32 {
@@ -604,130 +328,95 @@ impl Engine {
         }
     }
 
-    fn set_end_space(&mut self, height: f32) -> f32 {
-        let next = height.ceil().max(0.0);
-        if self.list.end_space() != next {
-            self.list.set_end_space(next);
-            self.dirty = true;
-        }
-        next
-    }
-
-    /// Place the row at its edge. Return whether it was already there
-    /// and how much room this placement requests below the last row.
-    fn place(&mut self, s: Settle) -> (bool, f32) {
-        let vp = f64::from(self.list.viewport_height());
-        let top = self.list.offset_of(s.row);
-        let h = f64::from(self.visual_height_of(s.row, self.list.row_height(s.row)));
-        let m = f64::from(s.margin);
-        let target = match s.edge {
-            Edge::Start => top - m,
-            Edge::Center => top - (vp - h) / 2.0 - m,
-            Edge::End => top + h - vp + m,
-        }
-        .max(0.0);
-        let room = self.set_end_space(local(target + vp - self.list.extent()));
-        let placed = (self.list.view_top() - target).abs() <= SCROLL_EPSILON;
-        if !placed {
-            self.list
-                .scroll_to(Anchor::default().row(s.row).key(None).offset(local(target - top)));
-            self.dirty = true;
-        }
-        (placed, room)
-    }
-
     fn scroll_to_start(&mut self) -> bool {
-        if !self.laid {
+        if self.list.view().viewport <= 0.0 {
             return false;
         }
-        self.set_end_space(0.0);
-        self.settle = None;
-        self.mode = Mode::FreeScrolling;
-        if self.list.view_top() > SCROLL_EPSILON {
-            self.list.scroll_to_row(0);
-            self.dirty = true;
-        }
-        self.commit_scroll_state();
+        self.requested_stick = Some(Stick::Free);
+        self.list.scroll_to_row(0);
         true
     }
 
     fn scroll_to_end(&mut self) -> bool {
-        if !self.laid {
+        let view = self.list.view();
+        if view.viewport <= 0.0 {
             return false;
         }
-        self.set_end_space(0.0);
-        self.settle = None;
-        self.mode = if self.props.auto_scroll {
-            Mode::FollowingBottom
-        } else {
-            Mode::FreeScrolling
-        };
-        let end = (self.list.extent() - f64::from(self.list.viewport_height())).max(0.0);
-        if (self.list.view_top() - end).abs() > SCROLL_EPSILON {
-            self.set_autoscrolling(true);
-            self.list.scroll_to_end();
-            self.dirty = true;
+        if view.extent - f64::from(view.viewport) - view.top > SCROLL_EPSILON {
+            self.mark_autoscrolling();
         }
-        self.commit_scroll_state();
+        if self.props.get_untracked().auto_scroll {
+            self.request_stick(Stick::End);
+        } else {
+            self.requested_stick = Some(Stick::Free);
+            self.list.scroll_to_end();
+        }
         true
     }
 
-    /// Bring message `row` to `options.align`; with `keep_previous_peek`, as a
-    /// new turn, the one before it peeking in above and the turn held there
-    /// while it grows.
-    fn scroll_to_element(&mut self, row: u64, options: MessageScrollerScrollOptions, keep_previous_peek: bool) -> bool {
-        if !self.laid || row >= self.list.len() {
+    fn place_turn(&mut self, row: u64, key: Option<ElementKey>) {
+        let props = self.props.get_untracked();
+        self.request_stick(Stick::Row {
+            row,
+            key,
+            edge: Edge::Start,
+            margin: props.scroll_margin + props.scroll_previous_item_peek,
+            hold: Hold::WhileGrowing,
+            then_end: props.auto_scroll,
+        });
+    }
+
+    fn scroll_to_element(&mut self, row: u64, options: MessageScrollerScrollOptions) -> bool {
+        if self.list.view().viewport <= 0.0 || row >= self.list.len() {
             return false;
         }
-        let margin = options.scroll_margin.unwrap_or(self.props.scroll_margin);
-        let margin = if keep_previous_peek {
-            margin + self.props.scroll_previous_item_peek
-        } else {
-            margin
-        };
-        self.mode = if keep_previous_peek {
-            Mode::AnchoredToMessage
-        } else {
-            Mode::SettlingJump
-        };
         let edge = match options.align {
-            MessageScrollerScrollAlign::Start => Some(Edge::Start),
-            MessageScrollerScrollAlign::Center => Some(Edge::Center),
-            MessageScrollerScrollAlign::End => Some(Edge::End),
+            MessageScrollerScrollAlign::Start => Edge::Start,
+            MessageScrollerScrollAlign::Center => Edge::Center,
+            MessageScrollerScrollAlign::End => Edge::End,
             MessageScrollerScrollAlign::Nearest => {
-                let (view, vp) = (self.list.view_top(), f64::from(self.list.viewport_height()));
+                let view = self.list.view();
                 let top = self.list.offset_of(row);
                 let h = f64::from(self.visual_height_of(row, self.list.row_height(row)));
-                if top >= view && top + h <= view + vp {
-                    None
-                } else if top < view {
-                    Some(Edge::Start)
-                } else {
-                    Some(Edge::End)
+                if top >= view.top && top + h <= view.top + f64::from(view.viewport) {
+                    return true;
                 }
+                if top < view.top { Edge::Start } else { Edge::End }
             }
         };
-        self.settle = edge.map(|edge| Settle {
+        // Stick aligns the whole row, including the gap below the message.
+        let gap = if row.saturating_add(1) < self.len {
+            self.gap
+        } else {
+            0.0
+        };
+        let margin = options
+            .scroll_margin
+            .unwrap_or(self.props.get_untracked().scroll_margin);
+        let margin = match edge {
+            Edge::Start => margin,
+            Edge::Center => margin + gap * 0.5,
+            Edge::End => margin - gap,
+        };
+        self.request_stick(Stick::Row {
             row,
+            key: None,
             edge,
             margin,
-            hold: keep_previous_peek,
+            hold: Hold::UntilPlaced,
+            then_end: false,
         });
-        if let Some(s) = self.settle {
-            self.place(s);
-        }
-        self.commit_scroll_state();
         true
     }
 
     fn scroll_to_message(&mut self, row: u64, options: MessageScrollerScrollOptions) -> bool {
         self.default_applied = true;
-        if self.laid && self.len > 0 {
+        if self.list.view().viewport > 0.0 && self.len > 0 {
             if row >= self.len {
                 return false;
             }
             self.pending = None;
-            return self.scroll_to_element(row, options, false);
+            return self.scroll_to_element(row, options);
         }
         // Before the thread has a message laid out: placed once it has.
         self.pending = Some((row, options));
@@ -738,7 +427,7 @@ impl Engine {
         let Some((row, options)) = self.pending else {
             return false;
         };
-        if !self.scroll_to_element(row, options, false) {
+        if !self.scroll_to_element(row, options) {
             return false;
         }
         self.pending = None;
@@ -750,12 +439,13 @@ impl Engine {
         if self.default_applied || self.len == 0 {
             return false;
         }
-        let applied = match self.props.default_scroll_position {
+        let applied = match self.props.get_untracked().default_scroll_position {
             MessageScrollerDefaultScrollPosition::Start => self.scroll_to_start(),
             MessageScrollerDefaultScrollPosition::End => self.scroll_to_end(),
             MessageScrollerDefaultScrollPosition::LastAnchor => match self.last_anchor {
                 Some(a) if self.list.extent() - self.list.offset_of(a) > f64::from(self.list.viewport_height()) => {
-                    self.scroll_to_element(a, MessageScrollerScrollOptions::default(), true)
+                    self.place_turn(a, None);
+                    true
                 }
                 _ => self.scroll_to_end(),
             },
@@ -773,15 +463,13 @@ impl Engine {
 /// is mounted.
 ///
 /// Its engine is the world's that made the provider: a check writes none of
-/// a live one's (ADR-0034, S7). It is written only by its layout hook and by
-/// the scroll commands (`scroll_to_*`) parts run from their handlers, never
-/// by a setup or render.
+/// a live one's (ADR-0034, S7). Data edits and explicit commands issue list policies.
 #[derive(Clone)]
 pub struct MessageScroller {
     list: ListState,
     engine: Rc<WorldRefCell<Engine>>,
-    scrollable: Signal<MessageScrollerScrollable>,
-    visibility: Signal<MessageScrollerVisibility>,
+    scrollable: gui::Computed<MessageScrollerScrollable>,
+    visibility: gui::Holder<gui::Computed<MessageScrollerVisibility>>,
 }
 
 impl MessageScroller {
@@ -789,8 +477,15 @@ impl MessageScroller {
     fn new(props: MessageScrollerProps) -> Self {
         let list = ListState::new(ROW_ESTIMATE);
         list.follow_tail(props.auto_scroll);
-        let scrollable = Signal::labeled("message scroller scrollable", MessageScrollerScrollable::EMPTY);
-        let visibility = Signal::labeled("message scroller visibility", MessageScrollerVisibility::EMPTY);
+        let props = Signal::new(props);
+        let scrollable = list.derive(move |view, _| {
+            let threshold = f64::from(props.get().scroll_edge_threshold);
+            MessageScrollerScrollable {
+                start: view.top > threshold,
+                end: list.stick() != Stick::End && view.extent - view.top - f64::from(view.viewport) > threshold,
+            }
+        });
+        let visibility = gui::Holder::new();
         let autoscrolling = Signal::labeled("message scroller autoscrolling", false);
         let owner = gui::Scope::new();
         let engine = Rc::new_cyclic(|me| {
@@ -799,43 +494,58 @@ impl MessageScroller {
                 list,
                 me: me.clone(),
                 owner,
-                scrollable,
-                visibility,
                 autoscrolling,
                 gap: 0.0,
                 len: 0,
                 first: None,
                 last: None,
-                anchor_of: gui::Holder::new(),
                 last_anchor: None,
-                anchor_cache: None,
-                change: None,
-                laid: false,
-                size: (0.0, 0.0, 0.0),
-                shown_top: 0.0,
-                last_scroll_top: 0.0,
-                mode: if props.auto_scroll {
-                    Mode::FollowingBottom
-                } else {
-                    Mode::FreeScrolling
-                },
-                settle: None,
                 default_applied: false,
                 pending: None,
+                requested_stick: None,
                 handled_anchors: Set::default(),
                 autoscroll_run: 0,
-                dirty: false,
+                #[cfg(test)]
+                owner_runs: 0,
             };
             WorldRefCell::new("a message scroller's engine", engine)
         });
         // No scrollbar while the engine scrolls the thread itself.
         Effect::new(move || list.hide_scrollbar(autoscrolling.get()));
         let weak = Rc::downgrade(&engine);
-        list.on_layout(move |l| {
-            weak.upgrade()
-                .and_then(|e| e.try_with_mut(|e| e.laid_out(l)))
-                .unwrap_or(false)
-        });
+        watch(
+            move || (list.view(), list.wheels(), list.stick()),
+            move |(view, wheels, stick), (old, old_wheels, _)| {
+                if let Some(engine) = weak.upgrade() {
+                    engine.try_with_mut(|e| {
+                        #[cfg(test)]
+                        {
+                            e.owner_runs = e.owner_runs.saturating_add(1);
+                        }
+                        let requested = e.requested_stick.take();
+                        let props = e.props.get_untracked();
+                        let gap = view.extent - view.top - f64::from(view.viewport);
+                        let previous_gap = old.extent - old.top - f64::from(old.viewport);
+                        // Re-arm on the reader's return. A release moving away from the end,
+                        // or a programmatic one-shot inside the threshold, keeps its placement.
+                        if *stick == Stick::Free
+                            && props.auto_scroll
+                            && (requested.is_none() || wheels != old_wheels)
+                            && view.top > old.top
+                            && gap < previous_gap
+                            && view.end_space == 0.0
+                            && gap <= f64::from(props.scroll_edge_threshold)
+                        {
+                            e.request_stick(Stick::End);
+                        }
+                        e.ready();
+                        if wheels == old_wheels && *stick != Stick::Free && view.top - old.top > SCROLL_EPSILON {
+                            e.mark_autoscrolling();
+                        }
+                    });
+                }
+            },
+        );
         Self {
             list,
             engine,
@@ -863,8 +573,10 @@ impl MessageScroller {
     /// The messages in view and the anchored turn the reader is in (reactive).
     #[must_use]
     pub fn visibility(&self) -> MessageScrollerVisibility {
-        if self.visibility.is_alive() {
-            self.visibility.get()
+        if self.scrollable.is_alive() {
+            self.visibility
+                .get()
+                .map_or(MessageScrollerVisibility::EMPTY, |v| v.get())
         } else {
             MessageScrollerVisibility::EMPTY
         }
@@ -902,8 +614,11 @@ impl MessageScroller {
     /// Take the provider's new props: those read as the thread moves (the
     /// peek, the margin, the edge threshold, following the end).
     fn set_props(&self, props: MessageScrollerProps) {
-        self.list.follow_tail(props.auto_scroll);
-        self.engine.try_with_mut(|e| e.props = props);
+        let previous = self.engine.with(|e| e.props);
+        if previous.get_untracked().auto_scroll != props.auto_scroll {
+            self.engine.with_mut(|e| e.change_follow(props.auto_scroll));
+        }
+        previous.set(props);
     }
 }
 
@@ -1004,6 +719,50 @@ impl<T: Clone + PartialEq + 'static> IntoElement for MessageScrollerViewport<T> 
     }
 }
 
+/// The data source publishes whole vectors. Compare anchor flags at publication
+/// and splice only the edited interval into the sorted index. Streaming a
+/// reply with unchanged flags leaves the index and its readers asleep.
+fn anchor_index(flags: gui::Computed<Rc<[bool]>>) -> Signal<Vec<usize>> {
+    let indices = |flags: &[bool], start: usize| {
+        flags
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, &anchor)| anchor.then_some(start.saturating_add(i)))
+            .collect::<Vec<_>>()
+    };
+    let index = Signal::new(flags.with_untracked(|flags| indices(flags, 0)));
+    watch(
+        move || flags.get(),
+        move |new, old| {
+            let prefix = old.iter().zip(new.iter()).take_while(|(a, b)| a == b).count();
+            let common = old.len().min(new.len()).saturating_sub(prefix);
+            let suffix = old
+                .iter()
+                .rev()
+                .zip(new.iter().rev())
+                .take(common)
+                .take_while(|(a, b)| a == b)
+                .count();
+            let old_end = old.len().saturating_sub(suffix);
+            let new_end = new.len().saturating_sub(suffix);
+            let additions = indices(new.get(prefix..new_end).unwrap_or_default(), prefix);
+            index.update(|rows| {
+                let start = rows.partition_point(|&row| row < prefix);
+                let end = rows.partition_point(|&row| row < old_end);
+                if old_end != new_end
+                    && let Some(tail) = rows.get_mut(end..)
+                {
+                    for row in tail {
+                        *row = row.saturating_sub(old_end).saturating_add(new_end);
+                    }
+                }
+                rows.splice(start..end, additions);
+            });
+        },
+    );
+    index
+}
+
 impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
     fn mount(self) -> Div {
         let Self {
@@ -1021,6 +780,39 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
             gui::value::Value::Bound(f) => f(),
         });
         let count = gui::Computed::new(move || items.with(|rows| u64::try_from(rows.len()).unwrap_or(u64::MAX)));
+        let anchor_meta = meta.clone();
+        let anchors = anchor_index(gui::Computed::new(move || {
+            items.with(|rows| rows.iter().map(|item| anchor_meta(item).1).collect())
+        }));
+        let props = state.engine.with(|e| e.props);
+        state.visibility.hold(state.list.derive(move |view, rows| {
+            let props = props.get();
+            let line = props.scroll_margin + props.scroll_previous_item_peek;
+            let len = count.get();
+            let gap = row_gap();
+            let mut visible = None;
+            let mut at = rows.first().and_then(|r| r.row.checked_sub(1));
+            for row in rows {
+                if row.top <= line + local(SCROLL_EPSILON) {
+                    at = Some(row.row);
+                }
+                let gap = if row.row.saturating_add(1) < len { gap } else { 0.0 };
+                if row.top + (row.height - gap).max(0.0) > line && row.top < view.viewport {
+                    let i = usize::try_from(row.row).unwrap_or(usize::MAX);
+                    visible.get_or_insert(i..i).end = i.saturating_add(1);
+                }
+            }
+            let current_anchor = at.and_then(|at| {
+                anchors.with(|anchors| {
+                    let n = anchors.partition_point(|i| u64::try_from(*i).is_ok_and(|i| i <= at));
+                    n.checked_sub(1).and_then(|i| anchors.get(i)).copied()
+                })
+            });
+            MessageScrollerVisibility {
+                current_anchor,
+                visible: visible.unwrap_or(0..0),
+            }
+        }));
         let lookup = move |i| {
             items.with(|rows| {
                 usize::try_from(i)
@@ -1032,11 +824,6 @@ impl<T: Clone + PartialEq + 'static> MessageScrollerViewport<T> {
                     })
             })
         };
-        let anchor_of = lookup.clone();
-        state
-            .engine
-            .with(|e| e.anchor_of)
-            .hold(Rc::new(move |i| gui::untracked(|| anchor_of(i).1)));
         let engine = Rc::downgrade(&state.engine);
         let data = lookup.clone();
         Effect::new(move || {
@@ -1234,7 +1021,10 @@ mod tests {
 
     /// A 400×600 thread of `msgs` under a provider with `props`, settled,
     /// and the provider's scroller (as a control inside it reads it).
-    fn scenario(props: MessageScrollerProps, msgs: Signal<Vec<Msg>>) -> (Scenario, MessageScroller) {
+    fn scenario<M>(
+        props: impl gui::value::IntoValue<MessageScrollerProps, M> + Copy + 'static,
+        msgs: Signal<Vec<Msg>>,
+    ) -> (Scenario, MessageScroller) {
         #[expect(clippy::disallowed_types, reason = "test-local state read back by the fixture")]
         let got: Rc<RefCell<Option<MessageScroller>>> = Rc::default();
         let into = Rc::clone(&got);
@@ -1427,7 +1217,7 @@ mod tests {
     #[test]
     fn a_hundred_thousand_messages_build_only_the_rows_in_view() {
         let msgs = Signal::new(thread_of(100_000));
-        let (s, state) = scenario(MessageScrollerProps::default(), msgs);
+        let (mut s, state) = scenario(MessageScrollerProps::default(), msgs);
         let rows = built(&s);
         assert!(rows.len() < 40, "{} rows built", rows.len());
         // It opens at the end: the last message (a reply) ends at the viewport's.
@@ -1444,6 +1234,17 @@ mod tests {
         // Tops from the end: m99998 at 408, m99996 at 216, m99994 at -8, the
         // last user turn at or above the 64 px line.
         assert_eq!(v.current_anchor, Some(99_994));
+
+        let before = state.engine.with(|e| e.owner_runs);
+        assert!(before > 0);
+        for _ in 0..4 {
+            s.frame("resting thread").expect("frame");
+        }
+        assert_eq!(state.engine.with(|e| e.owner_runs), before);
+        // Editing only metadata must change visibility even with identical geometry and keys.
+        s.act("turn becomes a reply", || msgs.update(|rows| rows[99_994].user = false));
+        s.settle().unwrap();
+        assert_eq!(state.visibility().current_anchor, Some(99_992));
     }
 
     #[test]
@@ -1531,6 +1332,96 @@ mod tests {
         s.act("stream", || msgs.update(|m| m.last_mut().unwrap().height = 1100.0));
         s.settle().unwrap();
         assert_eq!(top_of(&s, "m30"), Some(HEIGHT - 1100.0));
+    }
+
+    #[test]
+    fn poc_append_after_return_to_tail() {
+        for settle_before_append in [false, true] {
+            let msgs = uniform_thread();
+            let (mut scene, state) = scenario(MessageScrollerProps::default().auto_scroll(true), msgs);
+            scene.hover(200.0, 300.0);
+            scene.wheel(-400.0);
+            scene.settle().unwrap();
+            assert!(state.scrollable().end);
+            let append = || {
+                msgs.update(|rows| {
+                    rows.extend((20..22).map(|i| Msg {
+                        user: true,
+                        height: 100.0,
+                        ..msg(i)
+                    }));
+                })
+            };
+            scene.act("return to tail", || {
+                assert!(state.scroll_to_end());
+                if !settle_before_append {
+                    append();
+                }
+            });
+            scene.settle().unwrap();
+            if settle_before_append {
+                scene.act("append after placement", append);
+                scene.settle().unwrap();
+            }
+            assert_eq!(top_of(&scene, "m21"), Some(500.0));
+        }
+    }
+
+    fn uniform_thread() -> Signal<Vec<Msg>> {
+        Signal::new(
+            (0..20)
+                .map(|i| Msg {
+                    height: 100.0,
+                    ..msg(i)
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn poc_disabling_follow_before_handoff() {
+        let msgs = uniform_thread();
+        let props = Signal::new(MessageScrollerProps::default().auto_scroll(true));
+        let (mut scene, _) = scenario(props, msgs);
+        scene.act("append anchored turn", || {
+            msgs.update(|rows| {
+                rows.extend([
+                    msg(20),
+                    Msg {
+                        height: 30.0,
+                        ..msg(21)
+                    },
+                ]);
+            })
+        });
+        scene.settle().unwrap();
+        assert_eq!(top_of(&scene, "m20"), Some(64.0));
+        scene.act("disable follow", || props.update(|p| p.auto_scroll = false));
+        scene.settle().unwrap();
+        for height in [700.0, 900.0] {
+            scene.act("reply grows", || msgs.update(|rows| rows[21].height = height));
+            scene.settle().unwrap();
+            assert_eq!(top_of(&scene, "m20"), Some(64.0));
+        }
+    }
+
+    #[test]
+    fn poc_rearm_within_edge_threshold() {
+        for (threshold, expected) in [(8.0, 400.0), (3.0, 504.0)] {
+            let msgs = uniform_thread();
+            let props = MessageScrollerProps::default()
+                .auto_scroll(true)
+                .scroll_edge_threshold(threshold);
+            let (mut scene, _) = scenario(props, msgs);
+            scene.hover(200.0, 300.0);
+            scene.wheel(-100.0);
+            scene.settle().unwrap();
+            scene.wheel(96.0);
+            scene.settle().unwrap();
+            scene.act("grow on return", || msgs.update(|rows| rows[19].height = 200.0));
+            scene.settle().unwrap();
+            assert_eq!(top_of(&scene, "m19"), Some(expected));
+        }
     }
 
     #[test]

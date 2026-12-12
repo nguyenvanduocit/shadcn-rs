@@ -78,14 +78,14 @@
 //!   hidden at once as kept-mounted content is ([`crate::presence`]; ADR-0025,
 //!   "Group 5: third review fixes", item 3).
 
-use gui::engine::{WorldCell, WorldRefCell};
+use gui::engine::WorldCell;
 use gui::hash::Map;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gui::clock::{self, TimerId};
 use gui::events::{DragEvent, DragPhase, KeyEvent, NamedKey};
-use gui::list::{ListRow, ListRows, ListState, RowLayout};
+use gui::list::{ListRow, ListRows, ListState};
 use gui::prelude::*;
 use gui::{
     AutoFocus, Computed, Direction, Dismiss, DismissPolicy, DismissReason, Div, FocusHandle, FocusScope, Layer,
@@ -157,7 +157,6 @@ struct Parts {
     viewport_box: WorldCell<Option<gui::Placed>>,
     scroll_up_box: WorldCell<Option<gui::Placed>>,
     scroll_down_box: WorldCell<Option<gui::Placed>>,
-    rows: WorldRefCell<Vec<RowLayout>>,
     pending_reveal: WorldCell<bool>,
     stepping: WorldCell<Option<TimerId>>,
     by_keyboard: WorldCell<bool>,
@@ -400,7 +399,6 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 viewport_box: WorldCell::new("a select's viewport", None),
                 scroll_up_box: WorldCell::new("a select's up button", None),
                 scroll_down_box: WorldCell::new("a select's down button", None),
-                rows: WorldRefCell::new("a select's visible rows", Vec::new()),
                 pending_reveal: WorldCell::new("a select's pending keyboard reveal", false),
                 stepping: WorldCell::new("a select's scroll step timer", None),
                 by_keyboard: WorldCell::new("whether a select opens from the keyboard", false),
@@ -468,7 +466,23 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
             })?;
             display_row(&*options, at)
         });
-        state.on_layout(move |layout| self.laid_out(state, layout, aligned));
+        let buttons =
+            state.derive(move |view, _| (view.top > 0.5, view.top + f64::from(view.viewport) < view.extent - 0.5));
+        gui::Effect::new(move || {
+            if !aligned || self.is_open() {
+                self.buttons.set(buttons.get());
+            }
+        });
+        gui::watch(
+            move || (state.view(), state.rows()),
+            move |(view, _), _| {
+                if self.parts().pending_reveal.take()
+                    && let Some(row) = self.highlighted_row()
+                {
+                    self.reveal_row(state, row, view.top, view.viewport);
+                }
+            },
+        );
         gui::watch(
             move || {
                 // Keep the anchor lookup current while the popup sleeps.
@@ -524,26 +538,6 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 }
             }
         });
-    }
-
-    fn laid_out(self, state: ListState, layout: &gui::list::ListLayout, aligned: bool) -> bool {
-        let shows = (
-            layout.top > 0.5,
-            layout.top + f64::from(layout.viewport) < layout.extent - 0.5,
-        );
-        let parts = self.parts();
-        parts.rows.with_mut(|rows| rows.clone_from(&layout.rows));
-        let changed = (!aligned || self.open.get_untracked()) && self.buttons.get_untracked() != shows;
-        if changed {
-            self.buttons.set(shows);
-            return true;
-        }
-        // An in-flow button can change the viewport height during the jump.
-        // Check the keyboard target once after the buttons and row heights settle.
-        parts.pending_reveal.take()
-            && self
-                .highlighted_row()
-                .is_some_and(|row| self.reveal_row(state, row, layout.top, layout.viewport))
     }
 
     /// Whether it can be used (its `disabled`; a field's).
@@ -926,9 +920,13 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
                 return;
             };
             let y = local - viewport.bounds.y;
-            let row = parts
-                .rows
-                .with(|rows| rows.iter().find(|r| r.top <= y && y < r.top + r.height).map(|r| r.row));
+            let row = self.state().and_then(|state| {
+                state
+                    .rows()
+                    .iter()
+                    .find(|r| r.top <= y && y < r.top + r.height)
+                    .map(|r| r.row)
+            });
             if let Some(i) = row.and_then(|r| item_at(&*o, r)) {
                 self.pick(&*o, i, false);
             }

@@ -114,7 +114,7 @@ use gui::engine::WorldCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gui::list::{ListLayout, ListRow, ListState, virtual_each_in};
+use gui::list::{ListRow, ListState, virtual_each_in};
 use gui::prelude::*;
 use gui::{
     Div, DragEvent, DragPhase, Element, ElementKey, KeyEvent, NamedKey, ScrollHandle, ScrollLayout, Signal, WheelEvent,
@@ -392,8 +392,6 @@ struct State {
     /// The virtualizer's rows, while the part that made them is mounted
     /// ([`ScrollArea::virtualizer`]): they scroll, not `handle`.
     list: gui::Holder<ListState>,
-    /// The row holding focus in the virtualizer, as last laid out.
-    focused_row: WorldCell<Option<u64>>,
 }
 
 /// A scroll area's state: made once in its root's setup, `Copy`. Its
@@ -440,11 +438,17 @@ impl ScrollArea {
                 focus: gui::FocusHandle::new(),
                 sized: WorldCell::new("a scroll area's sizes checked", ((-1.0, -1.0), (-1.0, -1.0))),
                 list: gui::Holder::new(),
-                focused_row: WorldCell::new("a scroll area's focused row", None),
             }),
         };
         let handle = me.handle();
-        handle.on_layout(move |layout| me.laid_out(layout));
+        gui::watch(
+            move || handle.layout().as_ref().map(Metrics::of),
+            move |now, _| {
+                if let Some(metrics) = *now {
+                    me.take_metrics(metrics);
+                }
+            },
+        );
         me
     }
 
@@ -503,7 +507,7 @@ impl ScrollArea {
     /// Make the viewport a virtualizer of `options` (reka's
     /// `ScrollAreaVirtualizer`): its rows are laid on the list this returns,
     /// which the caller scrolls to a row ([`ListState::scroll_to_row`],
-    /// reka's `scrollToIndex`) and whose layout hook is the scroll area's.
+    /// reka's `scrollToIndex`) and whose settled view supplies the scrollbar metrics.
     /// Called in setup, the list is the area's while the calling part is
     /// mounted (its leaving lets go of it); the render lays the rows out
     /// with [`ScrollArea::virtual_viewport`].
@@ -514,10 +518,30 @@ impl ScrollArea {
         list.set_prefetch(f32::from(options.overscan) * options.estimate);
         list.hide_scrollbar(true);
         list.keep_around_focus(1);
-        // The list is read from the state, not held by its own hook.
-        let me = self;
-        list.on_layout(move |l| me.metrics.is_alive() && me.list().is_some_and(|list| me.list_laid_out(&list, l)));
         self.state.with_untracked(|s| s.list).hold(list);
+        let metrics = list.derive(|view, _| {
+            let total = view.extent + view.end_space;
+            Metrics {
+                viewport: (view.width, view.viewport),
+                content: (view.width, narrow(total)),
+                offset: (0.0, narrow(view.top)),
+                max: (0.0, narrow((total - f64::from(view.viewport)).max(0.0))),
+            }
+        });
+        gui::watch(
+            move || metrics.get(),
+            move |now, _| {
+                self.take_metrics(*now);
+            },
+        );
+        gui::watch(
+            move || list.focused_row(),
+            move |focused, _| {
+                if let Some(row) = *focused {
+                    list.scroll_into_view(row);
+                }
+            },
+        );
         list
     }
 
@@ -554,39 +578,14 @@ impl ScrollArea {
             ))
     }
 
-    /// The virtualizer was laid out: the bars read its offset over its
-    /// whole extent, and a row that took focus out of view comes into it.
-    fn list_laid_out(self, list: &ListState, l: &ListLayout) -> bool {
-        if !self.metrics.is_alive() {
-            return false;
-        }
-        let focused = list.focused_row();
-        let moved_focus = self.state.with_untracked(|s| s.focused_row.replace(focused)) != focused;
-        let mut again = false;
-        if moved_focus && let Some(row) = focused {
-            let top = list.offset_of(row) - l.top;
-            let bottom = top + f64::from(list.row_height(row));
-            if top < 0.0 || bottom > f64::from(l.viewport) {
-                list.scroll_into_view(row);
-                again = true;
-            }
-        }
-        let total = l.extent + f64::from(list.end_space());
-        let max = (total - f64::from(l.viewport)).max(0.0);
-        let now = Metrics {
-            viewport: (l.width, l.viewport),
-            content: (l.width, narrow(total)),
-            offset: (0.0, narrow(l.top)),
-            max: (0.0, narrow(max)),
-        };
-        self.take_metrics(now) || again
-    }
-
     /// The virtualizer's offset from its top and how far it goes, in
     /// pixels, exact over any extent.
     fn list_range(list: &ListState) -> (f64, f64) {
-        let total = list.extent() + f64::from(list.end_space());
-        (list.view_top(), (total - f64::from(list.viewport_height())).max(0.0))
+        let view = list.view();
+        (
+            list.view_top(),
+            (view.extent + view.end_space - f64::from(view.viewport)).max(0.0),
+        )
     }
 
     /// Put the virtualizer's top `to` pixels below its first row's.
@@ -625,21 +624,11 @@ impl ScrollArea {
         self.state.with_untracked(|s| s.direction).tracked() == Direction::Rtl
     }
 
-    /// The viewport was laid out: what the bars read follows, and a scroll
-    /// or a change of size is told to them. Whether the frame must be laid
-    /// out again (the thumbs are bound to what changed).
-    fn laid_out(self, layout: &ScrollLayout) -> bool {
-        if !self.metrics.is_alive() {
-            return false;
-        }
-        self.take_metrics(Metrics::of(layout))
-    }
-
     /// The viewport now measures `now`.
-    fn take_metrics(self, now: Metrics) -> bool {
+    fn take_metrics(self, now: Metrics) {
         let was = self.metrics.get_untracked();
         if was == now {
-            return false;
+            return;
         }
         let policy = gui::untracked(|| self.options()).policy;
         if matches!(policy, Policy::Scroll | Policy::Glimpse) {
@@ -671,7 +660,6 @@ impl ScrollArea {
             }
         }
         self.metrics.set(now);
-        true
     }
 
     fn scrolled(self, axis: Axis) {

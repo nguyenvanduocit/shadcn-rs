@@ -89,7 +89,16 @@ Progress (updated as tasks land):
   ratio percentage basis is lost in definite-height rows. Loop check (D422): ratio rules are spread over 46 sites in 5
   files. D426 creates RATIO (one `ratio.rs`, a Chrome golden matrix, class 58), which takes 1102, 1103, 1104 and 1108.
   L2F-FIX r2 shrinks to 1034, 1040 and F1.
-- Order now: LIST-OUTPUTS-END → L2F-FIX r2 → LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → IMA-TRACE →
+- L2F-FIX: merged 09ba0124 (1034, 1040; D425 the flex column follows Chrome's 60; r2 PASS both).
+- LIST-OUTPUTS-END: merged d17b382f (1107, 1109; D427; class 59 "read-after-write moved to a published snapshot").
+- IMA-TRACE: merged 6a899f9c (1086, 1087). R3 had repeated class 35 in r1 (grouping by the engine's key), fixed in r2
+  with the referee's own question identity. The 1085 diagnosis: M1 + M3 only, so ADR-0055 stands and IMA-KEYS owns it.
+- LIST-OUTPUTS-PORT: r1 Codex FAIL (4 IMPORTANT: class 59 batched append, the auto_scroll-off hand-off, re-arm within
+  the edge threshold, frozen thumb class 35); r2 fixed all four port-side, Codex verify PASS. Merge queued.
+  Next: ON-LAYOUT-REMOVE (brief `docs/m10/on-layout-remove-brief.md`).
+- Order now: LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → L2F-BASELINE → RATIO → IMA-INTRINSIC → IMA-KEYS
+  → IMA-GATES → L2F-ITEMS-*.
+- (older) Order: LIST-OUTPUTS-END → L2F-FIX r2 → LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → IMA-TRACE →
   L2F-BASELINE → RATIO → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → L2F-ITEMS-*.
 - Next L2F order: L2F-FIX (1034, 1040) → IMA-TRACE → L2F-BASELINE (6.3-astra) → IMA-INTRINSIC (6.3-astra) →
   IMA-KEYS (6.3-astra) → IMA-GATES → L2F-ITEMS-ENGINE → ports.
