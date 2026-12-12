@@ -481,25 +481,11 @@ asked once.
       exact outer width is that width itself, not the inner width plus padding added back in f32.
     - Gates and measurements: [the handoff](../m10/l2-counts-a-handoff.md).
   - **Amended (L2-COUNTS-C; issues 97, 98, 100).**
-    - *Issue 98: a ratio's first run lays out nothing it drops.* A flex container whose ratio sizes its height
-      runs at the ratio's height and, when its content needs more, again at the content's (`sizing::with_ratio`).
-      In a final layout the first run laid the children out at lines that do not stand, so a typed root under a
-      wrap was laid out twice. A flex run knows its content before it lays a child out (a column after its
-      lines, a row after its cross sizes), so the run at the ratio's height stops there when the height does not
-      stand (`Ratio::stands`, the one judgement `with_ratio` keeps a run by). Boxes are unchanged. One layout a
-      node is now a generator gate in the bridge region too: not one of D095's per-node constants, ADR-0027's
-      rule everywhere (a block with a ratio was probed and lays each child out once).
-    - *Issue 98, a row's baseline pass (review r1).* A row aligning its items on their baselines lays them out
-      in that pass, so the run at the ratio's height stops before it when its content is known without
-      baselines: a single line, or a wrap with at most one baseline item on each line. A wrap with two on a
-      line needs their baselines for its line heights, and a baseline row stretched or filled past the height
-      it measured lays a `50%` child out again in that pass, with a ratio or without: only a layout answers a
-      baseline today. A baseline question in the measure protocol (size and first baseline, cached like a
-      measure) is issue 1031, for the architect. The generator holds a `50%` child only in a one-line baseline
-      row under a block. Such a tree was judged as built, without edits, until BASELINE-STALE (issue 1033,
-      2026-12-12) fixed the stale baseline its edits left: a relayout boundary below laid out alone with a new
-      first baseline, which its parent's answer was built on (ADR-0014, "Boundaries are decided per change",
-      amended). Its seeds now get their edits.
+    - *Issue 98, superseded by D402 and D418.* A ratio used to stop its preliminary run before
+      placement when content outgrew the ratio. This worked only when line sizes were known before
+      baseline alignment. Measuring the line at the ratio height now covers wraps with multiple
+      baseline items and children with percentage heights. The baseline edit tests also cover a
+      first line moving across a fixed-size boundary (issue 1033).
     - *Issue 97* no longer reproduces on its stated shape (`grid(auto 1fr) > row-wrap > typed root`); a
       regression test holds the bound there. Roots under deeper CSS chains still reach a fourth or fifth finite
       width (Taffy's grid track-size estimates among them): D095's revisit clause, issue 1027, architect.
@@ -529,37 +515,22 @@ asked once.
       siblings; its depth half amended by D403, below) gains the seed scan's chain shapes: a grid with `auto` or
       `fr` tracks over flex chains, flex-only chains three deep, a CSS ratio above, and wraps, as wide shapes and
       as CSS levels of the depth chains.
-    - *D398: one bounded exception to one layout a node; its bound of two superseded by D402, below.* An in-flow
-      child of a CSS flex row (wrapping or not; not absolutely positioned and not `display: none`, which flex
-      drops before its baseline pass) that is
-      aligned on its baseline (its `align-self`, else the row's `align-items`, no `auto` margin across) and whose
-      layout reads the row's height (a percentage `height`, or an aspect ratio) may be laid out twice in a pass:
-      once by the baseline pass at the row's provisional height, once at the final height. `check_passes`
-      (`typed::relaid_by_baseline`) names it by its structure; every other node keeps one, and `check_passes` now
-      holds one layout for every node below the tree's root, CSS under CSS too (the generator's old separate
-      check). The root is laid out again by each pass its caller runs, so `check_passes` leaves it to the caller;
-      the generator holds a cold pass's root to one. D397 (a) is not held on a CSS node under a CSS parent: its
-      count merges questions a CSS algorithm asks apart (a height at max- and at min-content available, a probe
-      at `<= h` and at `= h`), so it fails plain seeds the engine answers right. A
-      baseline question in the measure protocol is not built: 0 uses of baseline alignment in gui, primitives and
-      shadcn. The generator gains the two missing shapes (`baseline_rows`, seeds from 3,000,000): a wrap with two
-      baseline items or more on a line, and the one-line row of 1031's repro with no ratio and no block around it.
+    - *D398 withdrawn by D402.* A provisional placement could multiply across nested rows (issue
+      1084). Every node, including the root and out-of-flow children, has at most one layout in a pass.
+      A CSS child of a CSS parent has no typed measure budget. For example, H(U × U) and H(U × min)
+      are distinct under rule (a). Rule (b)'s width-only cell would merge them (issue 1088).
     - *D399: the deterministic gates are gates again.* `check_passes` faults fail the typed-layout generator;
       `check_passes_split` is a diagnostic. G4: every generated tree and every edit step has the same misses and
       the same per-node `Passes` on the four schedules (`four_schedules`). G1(a) is a ratchet: the `layout_bench`
       cold 5,000-row table runs at most 170,007 misses on both schedules (`layout_bench 5000 measure`, a
       `LAYOUT-BENCH-MEASURE` harness in `tools/measures.txt`, whose `layout_misses` `score.py --measure` keeps from
       rising). The timing gates (G1(b)-(e), G2, G3) go to performance-dx-lead.
-    - *D402 supersedes D398's bound of two (issue 1084).* The new `baseline_rows` seeds lay a baseline item out
-      more than twice in a pass (nested baseline rows, 2^k), and ask the items' subtrees questions again: 31
-      seeds, listed in `ISSUE_1084_SEEDS` and run whole by the ignored
-      `issue_1084_baseline_rows_lay_each_node_out_once`. The generator runs them with every check; only on the
-      nodes of a baseline row's items (`in_a_baseline_item`, `check_passes_waiving`, `Passes::fault_relaid`) the
-      layout count and the questions a second layout repeats (D397 (a) and (b)) are waived. Every other seed passes
-      every gate. The fix is a first baseline in the both-sizes answer (`SizeAnswer::first_baseline`),
-      which the CSS baseline pass reads instead of laying the item out, built by L2F-BASELINE. Until it lands the
-      structural exemption (`typed::relaid_by_baseline`, two layouts) stays in `check_passes`; L2F-BASELINE
-      replaces it with one layout per pass for every node.
+    - *D402 and D418 (issue 1084).* Flex and grid measure at each provisional baseline proposal.
+      A ratio measures content at its tentative height and places once at the settled height.
+      Both baselines travel with the size answer. The ordinary generator and
+      `issue_1084_baseline_rows_lay_each_node_out_once` enforce the same bound on nested rows and
+      their entire subtrees. A parent whose proposal is stale or can change through a pending
+      sibling defers placement. The dirty paths still forward their positioning and overflow work.
     - *D403 amends (d)'s depth half.* A depth chain is judged in its tail: misses per node and measures per node at
       depth 24 are at most 1.05 times those at depth 12 (`depth_tail`); both depths are multiples of every chain's
       period, so like phases are compared. The 2-to-20 ratio is recorded, not gated (a shallow tree spreads the
@@ -569,6 +540,16 @@ asked once.
       `issue_1085_a_css_ratio_chain_keeps_constant_work_per_node_in_depth`, owned by L2F-RATIO-DEPTH. Typed level
       first it passes and stays in the gate.
     - Gates and measurements: [the handoff](../m10/l2f-gates-handoff.md).
+  - **Amended (L2F-BASELINE; D430, under D418 and ADR-0055 §2).** A both-sizes answer carries the first and last
+    baselines, and a baseline can read the block size.
+    - **The cell.** (b)'s cell is the cache's projected key. The height part is dropped only where neither
+      `width_reads_height` nor `baseline_reads_height` is set. That makes (b) the same rule as (a): no repeat on
+      the projected key. Both-sizes measures at new heights are new cells and count toward the 8-height tripwire.
+    - **`Below(R)`.** Its height-reading branch applies when either flag is set.
+    - **D372's known-height answer.** It is taken only where both flags are clear.
+    - **The cold `Precision::Off` referee.** It is held to no-repeat on its own unprojected key, one layout per
+      node, strict mode and the tripwire. It is not judged against the cell limit or `Below(R)`, and it keeps its
+      own counters.
 - **The totals stay** (`Stats::asked` and `Stats::ran`, by kind): calls, cache hits (asked less ran) and placements
   are reported, not gated. For the trees in L0's table a typed port asks no min-content at all.
 - **What L0's counters must gain** (`engine/mod.rs`; L2 adds it before it uses them):
@@ -675,7 +656,7 @@ the stored location.
 | `aspect_ratio` on a container, and on a leaf in the combination above | `flex()`, `css_grid()` | A ratio feeds the automatic minimum (`min_auto_aspect_ratio`, `min_auto_replaced`) |
 | A percentage of a size that is not known | `flex()`, `css_grid()`, block | `pct(100)` (81 of 89 uses) becomes `Stretch` or `fill`. The rest keep CSS's rule: of an unknown size it is `auto` (`percent_indefinite`) |
 | The automatic minimum itself | `flex()` | A site that needs it says so by its container |
-| Baseline alignment | `flex()`, `css_grid()` | 0 uses today. A baseline-aligned item of a flex row whose layout reads the row's height (a percentage height or a ratio) may be laid out twice in a pass, by the baseline pass and at the final height (D398); every other node once. D402 supersedes D398's bound (nested baseline rows lay an item out more often, issue 1084): L2F-BASELINE carries a first baseline in the size answer and lays every node out once; until then the structural exemption stays. Revisit when a component or field data puts it on a hot path: then a size-plus-baseline measure answer |
+| Baseline alignment | `flex()`, `css_grid()` | The baseline pass reads the measured lines. One layout per node per pass holds through nested rows (D402, D418, D430). |
 | Block and inline | `block.rs`, `inline.rs` | Text |
 
 **The unit that falls back is the container.** A row or column in which any item needs CSS on its own account (a

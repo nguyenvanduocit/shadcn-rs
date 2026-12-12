@@ -119,6 +119,7 @@ fn intrinsic_flags_skip_the_leaf_pair_shortcut() {
         schedule: Schedule::default(),
         stats: &mut stats,
         placing_root: false,
+        grid_measure: None,
     };
     view.prime_pair(0, &max, &min);
     assert_eq!(view.stats.measures, 0);

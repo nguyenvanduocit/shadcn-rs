@@ -198,6 +198,12 @@ Each class names the question to ask and where it bit us.
     independently from layout inputs. Exercise padding, margins and boxes larger than the
     space between opposing insets. Check the assembled constraint against the peer rule as
     well as the final presented displacement.
+    *L2F-BASELINE checks the first line against padding and the resolved line height. An 8 px
+    child centered in 20 and 40 px with a 5 px first line must report 11 and 21 px. Rebuild
+    each proposal with a fresh cache and compare both lines, even when the boxes agree.*
+    *L2F-BASELINE r2 checks text in both question orders. With 30 px padding in an 80 px
+    box, a fresh measure and a placement must both wrap at 50 px. Check a fixed-height
+    box too, where only the last line moves.*
     *GUI-STICKY r1: both paths used the border-inset scrollport and unreduced opposing insets.*
 36. **A frame composited at the wrong size.** Does each composite carry pixels laid out for the
     window's size, and do late pixels keep their own scale and top-left origin?
@@ -240,6 +246,9 @@ Each class names the question to ask and where it bit us.
     facts it produced (inputs, counts, timings) reach their owner on retry? A timed-out draw carried its
     inputs forward but lost its render counts. Check both on the first showing present and check that a
     later renewal cannot charge the same commit again.
+    *L2F-BASELINE r2 changes a hug and a fill in one frame. A pending job placed before its
+    sibling settles can run twice. When placement waits, all pending positioning and
+    overflow work must still reach its owner.*
 43. **A time re-aimed on a refined or fresh estimate that undercuts one already recorded.** When the estimate a time
     is aimed from changes between two reads of the same event (a vsync phase refined by a tick or fit, a timing made
     afresh by a mode change), does every consumer that already recorded the first read floor the second to the
@@ -305,6 +314,9 @@ Each class names the question to ask and where it bit us.
 57. **A skip certified by inputs the engine cannot observe.** Can a callback read a captured cell, an
     untracked value or another object's state outside the inputs a cache compares? If so, the engine
     cannot safely skip it. Publish observable values on change and let readers track their own inputs.
+    *L2F-BASELINE r2 changes an absolute inset beside an equal-size text edit. A matching
+    flow answer cannot certify the position. A leaf's fixed width likewise says nothing
+    about whether its baselines read height.*
     *STEADY-LIST-HOOK r1 saw a captured cell change under identical geometry and certified a stale anchor
     before reconciliation. LIST-OUTPUTS exercises the missed metadata edit in
     `class9_57_metadata_changes_without_geometry` and unnecessary wakeups in
@@ -318,3 +330,12 @@ Each class names the question to ask and where it bit us.
     have moved it to −100 px. `class59_a_growing_anchored_reply_hands_off_to_auto_scroll` checks
     the handoff and the next growth. `publish_only_the_room_that_was_laid_out` checks a request
     made and cancelled by two sibling watchers during one post-layout walk.*
+60. **A command that subscribes its caller.** Does an imperative request (a scroll, a reveal, a splice) read through
+    tracked getters, so that an effect calling it re-runs on every publication and issues the request again against
+    the reader? Does it decide from the published snapshot instead of the live model, so that a change made earlier in
+    the same callback is invisible to it? A command runs untracked and reads live state only (D431). Test: an effect
+    issues a one-shot command, then the reader scrolls. The effect must not run again. Also append, then reveal, in one
+    callback. Add a debug fault when a command adds a dependency.
+    *SCROLL-OUTPUTS r1 (Codex 2, 3; Claude 1): a reveal effect re-ran 4 times and a 60 px wheel ended at 120. An
+    append then a reveal in one callback stayed at top 20 instead of 1,920, because the command saw the previous
+    length.*

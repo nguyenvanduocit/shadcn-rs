@@ -11,15 +11,13 @@
 //!   reading of the ADR's rules: a recursive function with no cache, no
 //!   `LayoutInput`, no relayout boundary, that reads the description and
 //!   not the engine's tree. Every step also checks that each slot's size
-//!   lies within its [min, max] and, on the cold tree, the pass bound
+//!   lies within its [min, max] and checks the live and cold pass bounds
 //!   (`check_passes`, a gate again by D399): two measures and one layout per
 //!   node of a pure typed subtree; under CSS containers each question once,
 //!   one width alone and one both-sizes measure per (width, height) cell,
 //!   the root-relative count below a region's root and the tripwire of
 //!   `ROOT_FINITE_CEILING` finite widths and heights (D397); one layout a
-//!   node everywhere, the root included, but where D398 allows two (D402
-//!   supersedes its bound; issue 1084's seeds waive it in baseline rows'
-//!   items). Every step's counters and misses are the same on the four
+//!   node everywhere. Every step's counters and misses are the same on the four
 //!   schedules (G4, D399), and the scaling test
 //!   (`the_bridge_region_scales_by_a_constant_factor`) holds the bridge
 //!   region's work per node constant in siblings and in a chain's tail
@@ -45,13 +43,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
     Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision,
-    ROOT_FINITE_CEILING, Schedule, Slot, Typed, Worker, check_passes, check_passes_split, check_passes_waiving,
-    set_boundary_size_only, set_boundary_whole_answer, set_drop_margin_answers, set_precision, set_whole_ratio_runs,
-    set_wide_baseline_exemption,
+    ROOT_FINITE_CEILING, Schedule, Slot, Typed, Worker, check_passes, check_passes_split, set_boundary_size_only,
+    set_boundary_whole_answer, set_drop_margin_answers, set_layout_baseline_probe, set_layout_ratio_probe,
+    set_precision,
 };
 use taffy::prelude::*;
 use taffy::{Layout, Point};
 
+#[path = "typed_layout/baseline_edits.rs"]
+mod baseline_edits;
 #[path = "typed_layout/ima.rs"]
 mod ima;
 use gui::layout::engine::{Question, QuestionKind, TraceVariant, cold_answer, same_request, trace_ask};
@@ -139,6 +139,7 @@ impl Measure for Leaf {
             Self::Tall(_) => MeasureReads {
                 available_height: true,
                 width_reads_height: true,
+                baseline_reads_height: false,
                 width_alone: false,
             },
             _ => MeasureReads::TEXT,
@@ -2228,8 +2229,8 @@ fn layout_allocates_nothing_steady_and_a_constant_on_change() {
 }
 
 /// L2-COUNTS-A r1 L3: the first layout of a fresh tree in which D372's
-/// path answers questions (typed rows whose style sets both sizes, ratio
-/// leaves with a length width, under hugging rows and columns) allocates no
+/// path answers questions (a CSS column measures a start-aligned row
+/// first at open height and again at its flexed height) allocates no
 /// more with the path on than off, runs fewer, and measures no more.
 #[test]
 fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
@@ -2258,6 +2259,14 @@ fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
                     r.hug(ratio);
                     r.fit(1.0, text("tail"));
                 }));
+                // A width-only answer has no lines. Exercise D372 with
+                // a full measure available before the known-height ask.
+                c.fit(
+                    1.0,
+                    flex_column(vec![N::row(Style::default(), |r| {
+                        r.hug(text("stable"));
+                    })]),
+                );
             }
         });
         n.style.size.width = length(300.0);
@@ -3792,11 +3801,8 @@ fn ratio_wraps(q: &mut Rng, d: &mut Desc) {
     d.ratio = Some(q.pick(&[2.0, 4.0]));
     d.size = Some((q.pick(&[40.0, 60.0, 120.0]), 0.0));
     d.auto_height = true;
-    // A single-line row aligning its items on their baselines, some of
-    // them `50%` tall (review r1, Codex): its baseline pass lays them out
-    // at the height it runs at. Only a single line: a wrap with two
-    // baseline items on a line needs their baselines for its content,
-    // which only a layout gives (issue 1031, not built).
+    // Keep the original ratio seeds stable. The separate baseline
+    // range also puts multiple baseline-aligned children on one line.
     // One child at least is `50%` tall, beside a box 40 or 80 tall that
     // outgrows most of the ratio's heights (10 to 60).
     if d.css_kind == Css::FlexRow && q.below(2) == 0 {
@@ -3814,10 +3820,7 @@ fn ratio_wraps(q: &mut Rng, d: &mut Desc) {
         tall.maxw = None;
         let at = q.below(d.children.len() + 1);
         d.children.insert(at, tall);
-        // Under a block, which lays the row out at the height it measured:
-        // a parent that stretches or fills it to another height lays its
-        // items out again in the baseline pass of that layout, with a ratio
-        // or without (issue 1031's second repro), which no rule here fixes.
+        // A block gives the row the height it measured.
         let mut row = d.clone();
         row.item = Item::default();
         d.css_kind = Css::Block;
@@ -3945,18 +3948,8 @@ fn seeded_with(seed: u64, extended: bool) -> (Rng, Desc, Size<AvailableSpace>) {
 /// run asks for, so the seeds below it keep their trees.
 const BLOCK_SEEDS: u64 = 1_000_000;
 
-/// The first seed of [`ratio_wraps`]' range (issue 98), above the block
-/// seeds' range, so the seeds below it keep their trees. Its limits: a
-/// `50%` tall child goes only into a baseline row of one line, never into
-/// a wrap whose line holds two baseline items, and that row sits under a
-/// block, never under a parent that stretches or fills it to a height
-/// other than the one it measured, since a baseline pass there lays such a
-/// child out twice, with a ratio or without (issue 1031, accepted by D398:
-/// such a child may be laid out twice; [`baseline_rows`] holds those
-/// shapes, from [`BASELINE_SEEDS`]). A tree holding
-/// such a row gets its edits as every other seed does (issue 1033: a
-/// relayout boundary below it whose baseline moved now lays its parent out,
-/// [`the_referees_catch_a_boundary_judged_by_its_size_only`]).
+/// Keep the original ratio and block trees stable. The baseline range
+/// adds wraps and rows stretched past their measured height (issue 1031).
 const RATIO_SEEDS: u64 = 2_000_000;
 
 /// The seeds a generator test runs for a count of `n`: the first `n`,
@@ -3971,12 +3964,12 @@ fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
         .chain(SCROLL_SEEDS..SCROLL_SEEDS.saturating_add(n / 8))
 }
 
-/// The first seed of [`baseline_rows`]' range (D398, issue 1031), above the
+/// The first seed of [`baseline_rows`]' range (issue 1031), above the
 /// ratio seeds' range, so the seeds below it keep their trees.
 const BASELINE_SEEDS: u64 = 3_000_000;
 const SCROLL_SEEDS: u64 = 4_000_000;
 
-/// The shapes issue 1031 found and D398 allows, from a generator of their
+/// The shapes from issues 1031 and 1084 have a generator of their
 /// own: some CSS containers become rows that align their items on their
 /// baselines, with some `50%` tall children beside a box 40 or 80 tall.
 /// Either a wrap 60 or 120 wide (at times sized by a ratio of 2) whose
@@ -3984,8 +3977,7 @@ const SCROLL_SEEDS: u64 = 4_000_000;
 /// line heights need their baselines (Codex's repro); or a row of one line
 /// with no ratio and no block around it, which a parent that stretches or
 /// fills it lays out at a height other than the one it measured (the
-/// no-ratio repro). Each `50%` child may be laid out twice in a pass;
-/// every other node once ([`check_passes`]).
+/// no-ratio repro). Every node may be laid out once per pass ([`check_passes`]).
 fn baseline_rows(q: &mut Rng, d: &mut Desc) {
     for c in &mut d.children {
         baseline_rows(q, c);
@@ -4040,7 +4032,7 @@ const KINDS: usize = 19;
 /// threshold, and grids of the engine's own above it; and
 /// ([`ratio_wraps`], issue 98) a wrap whose ratio sizes its height from the
 /// width its style sets, and a single-line row so sized aligning on
-/// baselines with a `50%` tall child; and ([`baseline_rows`], D398) a
+/// baselines with a `50%` tall child; and ([`baseline_rows`]) a
 /// baseline wrap with two items or more and a `50%` one, and a one-line
 /// baseline row with no ratio and a `50%` child.
 fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
@@ -4072,7 +4064,7 @@ fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
             && d.auto_height
             && !d.children.is_empty(),
         d.css && d.baseline && d.ratio.is_some() && d.children.iter().any(|c| c.percent_height.is_some()),
-        // D398 ([`baseline_rows`]): a baseline wrap whose narrow items put
+        // D402 ([`baseline_rows`]): a baseline wrap whose narrow items put
         // two on a line, one `50%` tall; and a one-line baseline row with no
         // ratio and no block around it, one `50%` tall.
         d.css
@@ -4099,11 +4091,9 @@ fn kinds(d: &Desc, out: &mut [usize; KINDS]) {
 /// one-layout gate are skipped, and say so (review r1, N2).
 const LAYOUTS_COUNTED: bool = cfg!(debug_assertions);
 
-/// Whether a [`check_passes`] fault (or a generator failure holding one)
-/// is of a node laid out more times than it may be (one, or two where D398
-/// allows it).
+/// Recognize a second layout in either the pass or generator diagnostic.
 fn laid_past(fault: &str) -> bool {
-    fault.contains("layouts (1 allowed)") || fault.contains("layouts (2 allowed)")
+    fault.contains("layouts (1 allowed)")
 }
 
 /// This thread's [`Precision`] put back when dropped.
@@ -4141,25 +4131,6 @@ enum Judge {
     Off,
     /// Every check, the whole pass bound.
     All,
-    /// Every check, the pass bound with the layout count waived on the
-    /// nodes of an item of a baseline flex row ([`in_a_baseline_item`]):
-    /// issue 1084's seeds, until L2F-BASELINE.
-    Waive1084,
-}
-
-/// Whether `path` is an item of a CSS flex row (wrapping or not) aligned
-/// on its baselines, or below one: the nodes a row's baseline pass lays
-/// out with the item, nested baseline rows multiplying it (issue 1084).
-fn in_a_baseline_item(desc: &Desc, path: &[usize]) -> bool {
-    let mut d = desc;
-    for &i in path {
-        if d.css && d.baseline && matches!(d.css_kind, Css::FlexRow | Css::RowWrap) {
-            return true;
-        }
-        let Some(c) = d.children.get(i) else { return false };
-        d = c;
-    }
-    false
 }
 
 /// `seed` on `schedule` for `steps` edits, every step judged as `judge`
@@ -4179,6 +4150,9 @@ fn run_traced(
     let mut ours = build(&desc);
     ours.recount();
     let check = |ours: &N, desc: &Desc, space: Size<AvailableSpace>, what: &str| -> Option<String> {
+        if let Some(fault) = check_passes(ours).first() {
+            return Some(format!("seed {seed} {what}: live {fault} ({})", along(desc, fault)));
+        }
         let live = engine_boxes(ours);
         let mut cold = build(desc);
         cold.recount();
@@ -4257,20 +4231,8 @@ fn run_traced(
         if let Some(i) = differ(&engine_boxes(&fresh), &engine_boxes(&cold)) {
             return Some(format!("seed {seed} {what}: box {i} differs between schedules"));
         }
-        for (n, which) in [(&cold, "cold"), (&fresh, "cold, this schedule")] {
-            // The whole bound judges (D399): the strict counts, the bridge
-            // region's as D397 rules them, and one layout a node everywhere
-            // (ADR-0027's rule, issue 98) but where D398 allows two.
-            let mut passes = if judge == Judge::Waive1084 {
-                check_passes_waiving(n, &|path| in_a_baseline_item(desc, path))
-            } else {
-                check_passes(n)
-            };
-            // The root, which `check_passes` leaves to its caller: one pass
-            // here, so one layout.
-            if n.passes().layouts > 1 {
-                passes.push(format!("[]: {} layouts (1 allowed): the root", n.passes().layouts));
-            }
+        for (n, which) in [(&fresh, "cold, this schedule"), (&cold, "cold")] {
+            let passes = check_passes(n);
             if !passes.is_empty() {
                 let along: Vec<String> = passes.iter().map(|p| along(desc, p)).collect();
                 return Some(format!(
@@ -4505,26 +4467,12 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
     } else {
         generator_seeds(seeds).filter(|&s| s >= from).collect()
     };
-    let waived = run_seeds.iter().filter(|s| ISSUE_1084_SEEDS.contains(s)).count();
-    eprintln!(
-        "{} seeds on 4 schedules, {steps} steps, every check; {waived} of issue 1084's with the layout count and \
-         the questions a second layout repeats waived in baseline rows' items",
-        run_seeds.len()
-    );
+    eprintln!("{} seeds on 4 schedules, {steps} steps, every check", run_seeds.len());
     // `TYPED_ALL=1` lists every seed that fails, not only the first.
     let all = std::env::var_os("TYPED_ALL").is_some();
     let failed: Vec<String> = run_seeds
         .into_iter()
-        .filter_map(|seed| {
-            // Issue 1084's seeds keep every check but the layout count in
-            // baseline rows' items, which their own ignored test judges.
-            let judge = if ISSUE_1084_SEEDS.contains(&seed) {
-                Judge::Waive1084
-            } else {
-                Judge::All
-            };
-            four_schedules(seed, steps, judge)
-        })
+        .filter_map(|seed| four_schedules(seed, steps, Judge::All))
         .inspect(|f| {
             if all {
                 eprintln!("FAILED {}", f.lines().take(2).collect::<Vec<_>>().join(" | "));
@@ -4541,62 +4489,22 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
 }
 
-/// The generator seeds that break the pass bound on the engine as built
-/// (L2F-GATES r1, `docs/m10/l2f-gates-r1-generator.log`): baseline rows,
-/// where an exempt item's subtree is laid out with it, nested baseline rows
-/// multiply its layouts, and a `50%` child is asked one question twice
-/// (issue 1084). D402 withdraws D398's bound of two; L2F-BASELINE carries a
-/// first baseline in the measure answer and lays every node out once.
-/// [`typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit`]
-/// runs these with every check but the layout count on the nodes of a
-/// baseline row's items ([`Judge::Waive1084`], review r1: Codex 1);
-/// [`issue_1084_baseline_rows_lay_each_node_out_once`] runs them whole.
-const ISSUE_1084_SEEDS: [u64; 31] = [
-    2_000_009, 3_000_000, 3_000_001, 3_000_002, 3_000_008, 3_000_009, 3_000_010, 3_000_011, 3_000_012, 3_000_013,
-    3_000_014, 3_000_021, 3_000_025, 3_000_028, 3_000_030, 3_000_035, 3_000_040, 3_000_042, 3_000_043, 3_000_047,
-    3_000_049, 3_000_050, 3_000_052, 3_000_055, 3_000_056, 3_000_057, 3_000_058, 3_000_061, 3_000_063, 3_000_064,
-    3_000_070,
-];
-
-/// The waiver's proof (review r1, Codex 1): issue 1084's seeds keep the
-/// cold rebuild. With a boundary judged by its size only
-/// ([`set_boundary_size_only`], a deliberately broken engine, sequential:
-/// it is set on this thread), a waived seed fails on a live-against-cold
-/// difference, not the pass bound; on the engine as built every one passes.
+/// Inject placement into provisional baseline requests on the original
+/// seeds. The observer must see the extra work even with identical boxes.
 #[test]
-fn issue_1084s_seeds_keep_every_check_but_the_waived_count() {
-    let trace = &mut Vec::new();
-    for seed in ISSUE_1084_SEEDS {
-        let f = run_traced(seed, SEQUENTIAL, 24, false, true, Judge::Waive1084, trace);
-        assert_eq!(f, None, "seed {seed}, the engine as built");
-    }
-    let back = set_boundary_size_only(true);
-    let caught: Vec<String> = ISSUE_1084_SEEDS
-        .into_iter()
-        .filter_map(|seed| run_traced(seed, SEQUENTIAL, 24, false, true, Judge::Waive1084, trace))
-        .filter(|f| !f.contains("the pass bound"))
-        .collect();
-    set_boundary_size_only(back);
-    eprintln!(
-        "{} of {} waived seeds caught: {:?}",
-        caught.len(),
-        ISSUE_1084_SEEDS.len(),
-        caught.first()
-    );
-    assert!(
-        !caught.is_empty(),
-        "a boundary judged by its size passed every waived seed"
-    );
+fn baseline_generator_catches_provisional_placement() {
+    let old = set_layout_baseline_probe(true);
+    let caught =
+        (BASELINE_SEEDS..BASELINE_SEEDS + 75).find_map(|seed| run(seed, SEQUENTIAL, 0, false).filter(|f| laid_past(f)));
+    set_layout_baseline_probe(old);
+    assert!(caught.is_some() || !LAYOUTS_COUNTED);
 }
 
-/// Issue 1084 (L2F-BASELINE's red test, D402): the generator's seeds that
-/// break the pass bound in baseline rows, on the four schedules with their
-/// edits, every gate on.
+/// Issue 1084, including the repeated 15 px proposal in the ratio range.
 #[test]
-#[ignore = "issue 1084: a baseline in the measure answer (L2F-BASELINE, D402), not built"]
 fn issue_1084_baseline_rows_lay_each_node_out_once() {
-    let failed: Vec<String> = ISSUE_1084_SEEDS
-        .into_iter()
+    let failed: Vec<String> = std::iter::once(2_000_009)
+        .chain(BASELINE_SEEDS..BASELINE_SEEDS + 75)
         .filter_map(|seed| four_schedules(seed, 24, Judge::All))
         .collect();
     assert!(
@@ -5507,6 +5415,53 @@ fn the_cell_limit_catches_a_second_question_of_one_kind_in_a_cell() {
     }
 }
 
+/// Issue 1088. The two H questions differ under (a). It is the
+/// width-only cell in (b) that merges them.
+#[test]
+fn baseline_height_probes_collide_only_under_rule_b() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut p = ask_at(None, false);
+    p.axis = taffy::RequestedAxis::Vertical;
+    let mut runs = Passes::default();
+    runs.record(&p);
+    p.available_space.height = AvailableSpace::MinContent;
+    runs.record(&p);
+    assert!(!runs.repeated());
+    assert!(
+        runs.fault(Bound::RegionRoot, false)
+            .is_some_and(|f| f.contains("a second question"))
+    );
+    assert_eq!(runs.fault(Bound::RegionRoot, true), None);
+}
+
+/// D430. The projected B key preserves the kind of width and every
+/// height a baseline reads. A repeated proposal still fails both gates.
+#[test]
+fn baseline_cells_use_the_projected_proposal() {
+    use gui::layout::engine::{Bound, Passes};
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let mut p = ask_at(Some(56.0), false);
+    let mut runs = Passes::default();
+    for h in [None, Some(76.0), Some(38.0)] {
+        p.known_dimensions.height = h;
+        runs.record(&p);
+    }
+    p.known_dimensions.width = None;
+    runs.record(&p);
+    for bound in [Bound::RegionRoot, Bound::Below(1)] {
+        assert_eq!(runs.fault(bound, true), None, "{}", runs.questions());
+        assert!(runs.fault(bound, false).is_some());
+    }
+    runs.record(&p);
+    assert!(runs.repeated());
+    baseline_edits::projected_repeat_is_live_only_when_raw_inputs_differ();
+}
+
 /// A leaf whose width is its ratio times the height it is given.
 fn ratio_leaf() -> N {
     N::new(
@@ -6374,8 +6329,181 @@ fn ima_trace_variant_unused_height() {
 }
 
 #[test]
+fn baseline_proposals_preserve_lines_without_placing_children() {
+    // Class 35. Distances from the border edge, computed without layout.
+    let lined = || N::new(Style::default(), Some(Leaf::Lined(7.0)));
+    let style = Style {
+        padding: Rect {
+            top: length(3.0),
+            ..Rect::zero()
+        },
+        ..Style::default()
+    };
+    let mut proposal = probe(80.0, 40.0);
+    proposal.known_dimensions.height = Some(40.0);
+    let mut faults = Vec::new();
+    for (name, mut node, first) in [
+        ("leaf", N::new(style.clone(), Some(Leaf::Lined(7.0))), 8.0),
+        (
+            "typed column",
+            N::column(style.clone(), |c| {
+                c.hug(lined());
+            }),
+            8.0,
+        ),
+        (
+            "typed row",
+            N::row(style.clone(), |r| {
+                r.hug(lined());
+            }),
+            8.0,
+        ),
+        (
+            "block",
+            css_box(
+                Style {
+                    display: Display::Block,
+                    ..style.clone()
+                },
+                vec![lined()],
+            ),
+            8.0,
+        ),
+        ("flex", css_box(style.clone(), vec![lined()]), 8.0),
+        (
+            "grid",
+            css_box(
+                Style {
+                    display: Display::Grid,
+                    ..style
+                },
+                vec![lined()],
+            ),
+            8.0,
+        ),
+    ] {
+        node.recount();
+        node.trace_questions();
+        node.question_pass(&mut |n| {
+            for _ in 0..2 {
+                let out = trace_ask(n, proposal, &mut Count::default());
+                if out.baselines.first != Some(first) || name == "leaf" && out.baselines.last != Some(10.0) {
+                    faults.push(format!("{name}: {:?}", out.baselines));
+                }
+            }
+        });
+        assert!(
+            node.children
+                .iter()
+                .all(|c| c.questions().iter().all(|q| q.kind() != QuestionKind::Layout))
+        );
+    }
+    assert!(faults.is_empty(), "{faults:?}");
+}
+
+/// A neighbour establishes the line height after the first measurement.
+/// Class 35 checks the resolved proposal independently of the dry pass.
+#[test]
+fn baseline_after_stretch_uses_the_resolved_line_height() {
+    let make = || {
+        N::row(Style::default(), |row| {
+            row.hug(N::column(
+                Style {
+                    justify_content: JustifyContent::CENTER,
+                    ..Style::default()
+                },
+                |col| {
+                    col.hug(N::new(Style::default(), Some(Leaf::Lined(7.0))));
+                },
+            ));
+            row.hug(sized(10.0, 40.0));
+        })
+    };
+    let mut p = probe(80.0, 40.0);
+    p.available_space.height = AvailableSpace::MaxContent;
+    let measured = ima_answer(make(), p).output;
+    p.run_mode = taffy::RunMode::PerformLayout;
+    let placed = ima_answer(make(), p).output;
+    assert_eq!(placed.baselines.first, Some(21.0));
+    assert_eq!(measured.baselines, placed.baselines);
+}
+
+/// The same width says nothing about the offset of a centred child.
+#[test]
+fn baseline_at_a_new_height_must_match_a_fresh_measure() {
+    let make = || {
+        N::column(
+            Style {
+                justify_content: JustifyContent::CENTER,
+                ..Style::default()
+            },
+            |c| {
+                c.hug(N::new(Style::default(), Some(Leaf::Lined(7.0))));
+            },
+        )
+    };
+    let mut a = probe(80.0, 40.0);
+    a.known_dimensions.height = Some(20.0);
+    let mut b = a;
+    b.known_dimensions.height = Some(40.0);
+    assert_eq!(ima_answer(make(), b).output.baselines.first, Some(21.0));
+    for (mode, expected) in [(Precision::On, 0), (Precision::Broken, 2)] {
+        let f = with_precision(mode, || review_answers(make, &[a, b, b]));
+        assert_eq!(f.merges, expected, "{mode:?}: {f:?}");
+        assert_eq!(f.splits, 0, "different lines are distinct answers: {f:?}");
+    }
+}
+
+#[test]
+fn baseline_generator_catches_a_dropped_answer() {
+    let mut rng = Rng(3_000_028);
+    for _ in 0..24 {
+        let last = rng.pick(&[6.0, 7.0, 8.0]);
+        let make = || N::new(Style::default(), Some(Leaf::Lined(last)));
+        let p = probe(rng.pick(&[8.0, 16.0, 24.0]), 20.0);
+        for (variant, expected) in [(TraceVariant::Normal, 0), (TraceVariant::DropBaseline, 1)] {
+            let mut n = make();
+            n.recount();
+            n.trace_questions();
+            n.trace_variant(variant);
+            n.question_pass(&mut |n| {
+                trace_ask(n, p, &mut Count::default());
+                trace_ask(n, p, &mut Count::default());
+            });
+            let f = ima::inspect(n.questions(), |p| ima_answer(make(), p));
+            assert_eq!(f.merges, expected, "{f:?}");
+        }
+    }
+}
+
+#[test]
+fn baseline_grid_shims_measure_items_before_placement() {
+    let mut grid = css_box(
+        Style {
+            display: Display::Grid,
+            grid_template_columns: vec![length(40.0), length(40.0)],
+            align_items: AlignItems::BASELINE,
+            ..Style::default()
+        },
+        vec![sized(20.0, 20.0), N::new(Style::default(), Some(Leaf::Lined(7.0)))],
+    );
+    grid.trace_questions();
+    exact(&mut grid, 80.0, 40.0);
+    assert_eq!(grid.children[1].layout().location.y + 5.0, 20.0);
+    for c in &grid.children {
+        assert_eq!(
+            c.questions()
+                .iter()
+                .filter(|q| q.kind() == QuestionKind::Layout)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn ima_trace_variant_baseline_layout() {
-    // Today's baseline pass is ADR-0055 variant 1 verbatim.
+    let back = set_layout_baseline_probe(true);
     let [(_, mut n), _] = baseline_repros(true);
     n.trace_questions();
     n.recount();
@@ -6388,6 +6516,7 @@ fn ima_trace_variant_baseline_layout() {
             .count();
         n.children.iter().map(max_layouts).fold(layouts, usize::max)
     }
+    set_layout_baseline_probe(back);
     assert!(max_layouts(&n) > 1);
 }
 
@@ -6616,6 +6745,8 @@ fn ima_trace_seeded_model_report() {
             ima_report_node(&n, &desc, &mut bounds.iter().copied(), &mut counts);
         }
     }
+    assert_eq!(counts[1], 0, "a node ran layout twice");
+    assert_eq!(counts[3], 0, "an answer differs from fresh replay");
     eprintln!(
         "IMA report above structural bound / M2 layouts / M3 repeats and equal splits / unequal merges: {counts:?}"
     );
@@ -6892,8 +7023,7 @@ fn ratio_wrap(direction: FlexDirection, width: f32, kids: &[(f32, f32)]) -> N {
 /// its algorithm at the ratio's height and again at its content's, and
 /// in a final layout the first run laid the children out at lines that do
 /// not stand: a typed root under it was laid out twice in one pass. The
-/// first run now stops once its content needs more than the ratio's size,
-/// before any child is laid out, so each child is laid out once, the
+/// first run measures at the ratio's height. Each child is placed once. The
 /// boxes are the ones the two runs gave (taken on HEAD before the fix),
 /// and the work is the same on every schedule.
 #[test]
@@ -6945,8 +7075,8 @@ type Wrap = fn(N) -> N;
 
 /// [`ratio_wrap`]'s shapes at widths 40, 60 and 100, each alone (its boxes
 /// `want`) and measured first under a flex column, a flex row and a typed
-/// column (its boxes those of the run before issue 98's stop,
-/// [`set_whole_ratio_runs`], which lays out more, not elsewhere), laid out
+/// column (compared against the two-placement variant,
+/// [`set_layout_ratio_probe`], which lays out more, not elsewhere), laid out
 /// cold on the four schedules: where a box differs, a node breaks the pass
 /// bound, or the schedules' work differs.
 fn ratio_wrap_faults(want: &dyn Fn(FlexDirection, f32) -> Vec<[f32; 4]>) -> Vec<String> {
@@ -6974,11 +7104,11 @@ fn ratio_wrap_faults(want: &dyn Fn(FlexDirection, f32) -> Vec<[f32; 4]>) -> Vec<
                 let expected = if parent == "alone" {
                     want(direction, width)
                 } else {
-                    let back = set_whole_ratio_runs(true);
+                    let back = set_layout_ratio_probe(true);
                     let mut n = make();
                     n.recount();
                     n.compute_root(space, &mut Count::default(), SEQUENTIAL);
-                    set_whole_ratio_runs(back);
+                    set_layout_ratio_probe(back);
                     boxes(&n)
                 };
                 for s in FOUR {
@@ -7034,15 +7164,8 @@ fn baseline_ratio_row(wrap: bool, widths: f32, heights: &[Dimension]) -> N {
     )
 }
 
-/// Issue 98, review r1 (Codex): a row aligning its items on their
-/// baselines lays them out in its baseline pass, and the run at the
-/// ratio's height stopped only after it, so a `50%` child was laid out at
-/// 15 and again at 30. A single line's content and a wrap's whose lines
-/// hold at most one baseline item each are now known before that pass, so
-/// the run stops first. Boxes equal the whole run's ([`set_whole_ratio_runs`])
-/// on the four schedules, alone and under three parents. A wrap with two
-/// baseline items on a line needs their baselines for its content, which
-/// only a layout gives: issue 1031.
+/// Issue 98. A percentage child first measured at 15 is placed at 30.
+/// Compare all four schedules against the two-placement variant.
 #[test]
 fn a_baseline_row_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
     let space = Size {
@@ -7070,11 +7193,11 @@ fn a_baseline_row_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
             for (parent, around) in parents {
                 let make = || around(baseline_ratio_row(wrap, widths, &heights));
                 let at = format!("{shape}, {order}, under {parent}");
-                let back = set_whole_ratio_runs(true);
+                let back = set_layout_ratio_probe(true);
                 let mut whole = make();
                 whole.recount();
                 whole.compute_root(space, &mut Count::default(), SEQUENTIAL);
-                set_whole_ratio_runs(back);
+                set_layout_ratio_probe(back);
                 for s in FOUR {
                     let mut n = make();
                     n.recount();
@@ -7097,11 +7220,8 @@ fn a_baseline_row_whose_content_outgrows_its_ratio_lays_each_child_out_once() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// Issue 1031's repros: a row's baseline pass lays a `50%` tall child out
-/// at the height it runs at, and again at the one that stands. Without a
-/// ratio (a CSS row measured under a flex column at an unknown height,
-/// laid out at a known one) and with one (Codex's wrap, two baseline items
-/// on a line). With `50%` first and last.
+/// Issue 1031. A percentage item under a stretched row and under a
+/// ratio wrap with two baseline items, in both sibling orders.
 fn baseline_repros(first: bool) -> [(&'static str, N); 2] {
     let heights = if first {
         [percent(0.5), length(60.0)]
@@ -7124,13 +7244,9 @@ fn baseline_repros(first: bool) -> [(&'static str, N); 2] {
     ]
 }
 
-/// D398 (issue 1031, accepted with a bounded exception): in 1031's repros
-/// the `50%` child, a baseline-aligned item of a CSS flex row whose layout
-/// reads the row's height, is laid out twice, which the gate allows it
-/// alone; its sibling 60 tall, which reads no height, is laid out once, as
-/// every other node is; boxes and work are the same on the four schedules.
+/// Both siblings are placed once even when the final height changes.
 #[test]
-fn a_baseline_item_that_reads_the_rows_height_is_laid_out_at_most_twice() {
+fn a_baseline_item_that_reads_the_rows_height_is_laid_out_once() {
     let space = Size {
         width: AvailableSpace::Definite(400.0),
         height: AvailableSpace::MaxContent,
@@ -7155,9 +7271,9 @@ fn a_baseline_item_that_reads_the_rows_height_is_laid_out_at_most_twice() {
                     // The first repro's row is under a flex column.
                     let row = if i == 0 { &n.children[0] } else { &n };
                     let layouts = [row.children[pct].passes().layouts, row.children[fixed].passes().layouts];
-                    if layouts != [2, 1] {
+                    if layouts != [1, 1] {
                         faults.push(format!(
-                            "{name} {s:?}: [50%, 60] laid out {layouts:?} times, want [2, 1]"
+                            "{name} {s:?}: [50%, 60] laid out {layouts:?} times, want [1, 1]"
                         ));
                     }
                 }
@@ -7173,7 +7289,7 @@ fn a_baseline_item_that_reads_the_rows_height_is_laid_out_at_most_twice() {
 /// [`baseline_ratio_row`]`(wrap, 20, [50%, 60])` with a third item, a
 /// typed row 20 wide and `50%` tall aligned to the start, not on its
 /// baseline: it reads the row's height, as the first does, but takes no
-/// part in the baseline pass, so D398 does not exempt it.
+/// part in the baseline pass.
 fn baseline_row_with_a_start_item(wrap: bool) -> N {
     let mut n = baseline_ratio_row(wrap, 20.0, &[percent(0.5), length(60.0)]);
     n.children.push(N::row(
@@ -7195,7 +7311,7 @@ fn baseline_row_with_a_start_item(wrap: bool) -> N {
 /// [`baseline_ratio_row`]`(wrap, 20, [50%, 60])` with a third item taken
 /// out of flow (`position: absolute`, `50%` tall, on the row's baseline by
 /// its `align-items`): flex drops it from its items before the baseline
-/// pass (Taffy's `generate_anonymous_flex_items`), so D398 never exempts it.
+/// pass (Taffy's `generate_anonymous_flex_items`).
 fn baseline_row_with_an_absolute_item(wrap: bool) -> N {
     let mut n = baseline_ratio_row(wrap, 20.0, &[percent(0.5), length(60.0)]);
     n.children.push(N::row(
@@ -7214,7 +7330,6 @@ fn baseline_row_with_an_absolute_item(wrap: bool) -> N {
     n
 }
 
-/// L2F-GATES r1 review, Codex 2: D398's exemption names in-flow items only.
 /// An absolutely positioned `50%` child of a baseline row takes no part in
 /// the baseline pass, so [`check_passes`] holds it to one layout. In one
 /// pass the engine as built lays it out once, on the four schedules. Over
@@ -7255,10 +7370,6 @@ fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
         assert_eq!(layouts[2], 1, "wrap {wrap}: absolute layouts in the second pass");
         let faults = check_passes(&row);
         assert!(
-            !faults.iter().any(|f| f.starts_with("[0]: ")),
-            "wrap {wrap}: D398's in-flow item was not exempt: {faults:?}"
-        );
-        assert!(
             faults.is_empty(),
             "wrap {wrap}: a previous pass leaked into this one: {faults:?}"
         );
@@ -7272,23 +7383,9 @@ fn an_out_of_flow_child_of_a_baseline_row_is_held_to_one_layout() {
     }
 }
 
-/// D398's referee proof. With the first run at a ratio's size run whole
-/// ([`set_whole_ratio_runs`], a deliberately broken engine), a row's items
-/// that read its height are laid out at the ratio's height and again at the
-/// content's. On [`baseline_row_with_a_start_item`] that is the `50%`
-/// baseline item (exempt) and the `50%` start item (not: it is not on its
-/// baseline). [`check_passes`] catches the start item; with the exemption
-/// widened to every item of a baseline row ([`set_wide_baseline_exemption`],
-/// a deliberately broken gate) the same tree passes. The engine as built
-/// lays each out once here (the `50%` baseline item of the wrap twice, as
-/// D398 allows). No broken variant found lays out twice an item on its
-/// baseline that reads no height (the 60 tall item, typed or CSS, keeps one
-/// layout under the whole run: its input does not change), so the proof is
-/// on the baseline clause of the exemption; the reads-height clause is held
-/// by [`a_baseline_item_that_reads_the_rows_height_is_laid_out_at_most_twice`],
-/// whose 60 tall item must be laid out once.
+/// D418 holds both the aligned and unaligned child to one layout.
 #[test]
-fn the_gate_catches_a_baseline_row_item_d398_does_not_exempt_laid_out_twice() {
+fn the_gate_catches_both_items_of_a_baseline_row_laid_out_twice() {
     if !LAYOUTS_COUNTED {
         eprintln!("skipped: a release build counts no layouts, so no referee here can see a second one");
         return;
@@ -7306,30 +7403,25 @@ fn the_gate_catches_a_baseline_row_item_d398_does_not_exempt_laid_out_twice() {
             Vec::<String>::new(),
             "wrap {wrap}, the engine as built"
         );
-        let back = set_whole_ratio_runs(true);
+        let back = set_layout_ratio_probe(true);
         let mut n = baseline_row_with_a_start_item(wrap);
         n.recount();
         n.compute_root(space, &mut Count::default(), SEQUENTIAL);
-        set_whole_ratio_runs(back);
-        let narrow = check_passes(&n);
-        let wide = set_wide_baseline_exemption(true);
-        let widened = check_passes(&n);
-        set_wide_baseline_exemption(wide);
-        assert!(
-            narrow
-                .iter()
-                .any(|f| f.starts_with("[2]: ") && f.contains("2 layouts (1 allowed)")),
-            "wrap {wrap}: the gate passed a second layout of an item off its baseline: {narrow:?}"
-        );
-        assert!(
-            widened.is_empty(),
-            "wrap {wrap}: the widened exemption caught it too, so it proves nothing: {widened:?}"
-        );
+        set_layout_ratio_probe(back);
+        let faults = check_passes(&n);
+        for index in [0, 2] {
+            assert!(
+                faults
+                    .iter()
+                    .any(|f| f.starts_with(&format!("[{index}]: ")) && laid_past(f)),
+                "wrap {wrap}: {faults:?}"
+            );
+        }
     }
 }
 
 /// The referees' proof: with the first run at a ratio's size run whole
-/// again ([`set_whole_ratio_runs`], a deliberately broken variant, on the
+/// again ([`set_layout_ratio_probe`], a deliberately broken variant, on the
 /// calling thread), the shape test finds a node laid out twice, and so
 /// does the generator on its ratio seeds.
 #[test]
@@ -7338,7 +7430,7 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
         eprintln!("skipped: a release build counts no layouts, so no referee here can see a second one");
         return;
     }
-    let back = set_whole_ratio_runs(true);
+    let back = set_layout_ratio_probe(true);
     let shapes = ratio_wrap_faults(&|direction, width| {
         let mut n = ratio_wrap(direction, width, &[(30.0, 20.0), (10.0, 20.0), (20.0, 60.0)]);
         n.recount();
@@ -7354,12 +7446,8 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
     });
     let generator =
         (RATIO_SEEDS..RATIO_SEEDS + 75).find_map(|seed| run(seed, SEQUENTIAL, 24, false).filter(|f| laid_past(f)));
-    // Review r1 (Codex): a baseline row's run at its ratio's height, the
-    // shape alone, and the generator's seeds whose only ratio is on such a
-    // row (no ratio wrap), judged on their first tree. Under D398 the `50%`
-    // item on its baseline may be laid out twice, so the shape holds a
-    // `50%` item off its baseline too, which may not
-    // ([`the_gate_catches_a_baseline_row_item_d398_does_not_exempt_laid_out_twice`]).
+    // Both the aligned item and its start-aligned sibling expose
+    // provisional placement on a ratio row.
     let mut baseline_row = baseline_row_with_a_start_item(false);
     baseline_row.recount();
     baseline_row.compute_root(
@@ -7378,7 +7466,7 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
             k[16] > 0 && k[15] == 0
         })
         .find_map(|seed| run(seed, SEQUENTIAL, 0, false).filter(|f| laid_past(f)));
-    set_whole_ratio_runs(back);
+    set_layout_ratio_probe(back);
     assert!(
         shapes.iter().any(|f| laid_past(f)),
         "a broken ratio run passed the shape test: {shapes:?}"
@@ -7396,8 +7484,7 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
 
 /// Issue 1033's generator seeds: edits under a row that aligns its items on
 /// their baselines left an item at a stale baseline (live != cold). Seed
-/// 2000032 failed at step 11, 2000062 at step 22, with the stop
-/// ([`set_whole_ratio_runs`]) on or off: a relayout boundary below laid out
+/// 2000032 failed at step 11 and 2000062 at step 22. A boundary was laid out
 /// alone with a new first baseline, and its parent's answer, built on the
 /// old one, stood ([`a_boundary_whose_baseline_moves_moves_what_aligns_on_it`]).
 #[test]
@@ -7549,10 +7636,7 @@ fn a_boundary_whose_baseline_moves_moves_what_aligns_on_it() {
 fn the_referees_catch_a_boundary_judged_by_its_size_only() {
     let back = set_boundary_size_only(true);
     let shape = boundary_baseline_edit(false, SEQUENTIAL).0;
-    // A live-against-cold miss, not the pass bound issue 1084's seeds break
-    // on the engine as built.
     let caught = (RATIO_SEEDS..RATIO_SEEDS + 100)
-        .filter(|seed| !ISSUE_1084_SEEDS.contains(seed))
         .find(|&seed| run(seed, SEQUENTIAL, 24, false).is_some_and(|f| !f.contains("the pass bound")));
     set_boundary_size_only(back);
     assert!(

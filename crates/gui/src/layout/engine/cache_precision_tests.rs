@@ -158,6 +158,9 @@ fn assert_fresh(make: &dyn Fn() -> N, questions: &[LayoutInput], got: &[(LayoutO
     for (q, (out, _)) in questions.iter().zip(got) {
         let want = fresh(make, *q);
         assert_eq!(out.size, want.size, "{what}: {q:?}");
+        if q.axis == RequestedAxis::Both {
+            assert_eq!(out.baselines, want.baselines, "{what}: {q:?}");
+        }
         assert_eq!(
             out.margins_can_collapse_through, want.margins_can_collapse_through,
             "{what}: {q:?}"
@@ -197,7 +200,7 @@ fn the_third_question_of_the_seed_250_shape_is_a_hit() {
         }),
         ("typed column of text", || {
             N::column(Style::default(), |c| {
-                c.fill(1.0, words("ab cd ef"));
+                c.hug(words("ab cd ef"));
             })
         }),
         ("text leaf", || words("ab cd")),
@@ -222,6 +225,23 @@ fn the_third_question_of_the_seed_250_shape_is_a_hit() {
             assert_eq!(n.passes().measures(), 2, "{name}: {}", n.passes().questions());
         }
     }
+}
+
+/// D430. In the original seed-250 column a fill takes its height from
+/// its parent. Only the hugging column above keeps the D372 shortcut.
+#[test]
+fn baseline_path_through_a_fill_keeps_the_proposed_height() {
+    let make: fn() -> N = || {
+        N::column(Style::default(), |c| {
+            c.fill(1.0, words("ab cd ef"));
+        })
+    };
+    let column = settled(make());
+    assert!(!column.width_reads_height && column.baseline_reads_height);
+    let questions = seed_250(30.0);
+    let got = put(&make, &questions);
+    assert_fresh(&make, &questions, &got, "fill");
+    assert!(got[2].1 > 0);
 }
 
 /// A node whose width reads its height never takes the path: each of the
@@ -526,7 +546,9 @@ fn questions_match_fresh(seeds: u64) -> Option<String> {
             let same = if q.axis == RequestedAxis::Horizontal {
                 got.size.width.to_bits() == want.size.width.to_bits()
             } else {
+                let lines = |o: &LayoutOutput| [o.baselines.first, o.baselines.last].map(|b| b.map(f32::to_bits));
                 bits(got.size) == bits(want.size)
+                    && lines(&got) == lines(&want)
                     && got.margins_can_collapse_through == want.margins_can_collapse_through
             };
             if !same {

@@ -236,82 +236,27 @@ impl Ratio {
     pub(super) fn settle(&self, content: f32) -> f32 {
         self.size.max(content).maybe_clamp(self.min, self.max).max(self.floor)
     }
-
-    /// Whether the ratio's size stands once the content needs `content`
-    /// in its axis: the one judgement [`with_ratio`] keeps a run by, and a
-    /// run asked to stop where it would not stand ([`Laid`]) stops by.
-    pub(super) fn stands(&self, content: f32) -> bool {
-        self.settle(content).to_bits() == self.size.to_bits()
-    }
-}
-
-/// One run of a container's algorithm with its own size already resolved:
-/// its output, and what its content took in the ratio's axis when the run
-/// can tell (else [`with_ratio`] asks a probe). A run that learns its
-/// content before it lays any child out may stop there when the ratio's
-/// size does not [`Ratio::stands`] (issue 98): its output is then not
-/// read, and the run at the content's size lays the children out once.
-pub(super) struct Laid {
-    pub output: LayoutOutput,
-    pub content: Option<f32>,
 }
 
 #[cfg(any(test, feature = "testing"))]
 crate::engine::engine_local! {
-    [Fresh] static WHOLE_RUNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    [Fresh] static LAYOUT_RATIO_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Run the first run at a ratio's size whole, laying its children out at
-/// lines that do not stand, as before issue 98, on this thread (a
-/// deliberately broken variant for the referees that must catch it); the
-/// setting it had.
+/// Broken variant for the pass referee. Place at the tentative height too.
 #[cfg(any(test, feature = "testing"))]
-pub fn set_whole_ratio_runs(on: bool) -> bool {
-    WHOLE_RUNS.replace(on)
+pub fn set_layout_ratio_probe(on: bool) -> bool {
+    LAYOUT_RATIO_PROBE.replace(on)
 }
 
-/// Whether a run may stop where its ratio's size does not stand ([`Laid`]):
-/// not under [`set_whole_ratio_runs`].
-#[inline]
-pub(super) fn runs_may_stop() -> bool {
-    #[cfg(any(test, feature = "testing"))]
-    return !WHOLE_RUNS.get();
-    #[cfg(not(any(test, feature = "testing")))]
-    true
-}
-
-/// What a container's run tells [`with_ratio`] of its content.
-#[derive(Clone, Copy)]
-pub(super) enum Reports {
-    /// What its content took in height ([`Laid::content`]); `rerun_last`:
-    /// the last run differs from the others (it joins the parent's block
-    /// formatting context), so a run whose size stands is run again as it.
-    Content { rerun_last: bool },
-    /// Nothing: a probe without the size finds it.
-    Nothing,
-}
-
-/// Lay a container out whose ratio sizes an axis (`ratio`), at least as
-/// large there as its content: `inputs` carries its sizes before the ratio
-/// (`known_dimensions`), and `run` its algorithm for given sizes, told
-/// whether the run is the last (the one whose layout stands).
-///
-/// - The height, when the run reports its content: run at the ratio's
-///   height, taken as definite (a percentage inside resolves against it,
-///   as Chrome has it: an image `height: 100%` fills the box, not grows
-///   it); if the content took more, run again at that. That first run is
-///   told it is not the last: one that knows its content before laying
-///   its children out stops there when the height will not stand.
-/// - The height otherwise: a probe without it gives the content's height;
-///   then run at the larger.
-/// - The width: the min-content width (a probe without the width) is the
-///   least it takes; then run at the larger.
+/// Measure content at the tentative height (the percentage basis), or
+/// min-content at an open width. Only the settled run may place children
+/// or join an inherited formatting context. The bool names that final run.
 pub(super) fn with_ratio<V>(
     view: &mut V,
     inputs: LayoutInput,
     ratio: Ratio,
-    reports: Reports,
-    mut run: impl FnMut(&mut V, LayoutInput, bool) -> Laid,
+    mut run: impl FnMut(&mut V, LayoutInput, bool) -> (LayoutOutput, Option<f32>),
 ) -> LayoutOutput {
     let known = inputs.known_dimensions;
     let at = |size: f32| LayoutInput {
@@ -319,32 +264,22 @@ pub(super) fn with_ratio<V>(
         ..inputs
     };
     if !ratio.content_minimum {
-        return run(view, at(ratio.size), true).output;
+        return run(view, at(ratio.size), true).0;
     }
     let content = match ratio.axis {
-        AbsoluteAxis::Vertical if let Reports::Content { rerun_last } = reports => {
-            // The first run stands when its content fits; it is told it is
-            // not the last, so it may stop once it cannot ([`Laid`]).
-            let laid = run(view, at(ratio.size), false);
-            let content = laid.content.unwrap_or(0.0);
-            if ratio.stands(content) && !rerun_last {
-                return laid.output;
-            }
-            return run(view, at(ratio.settle(content)), true).output;
-        }
         AbsoluteAxis::Vertical => {
-            run(
-                view,
-                LayoutInput {
-                    run_mode: RunMode::ComputeSize,
-                    axis: RequestedAxis::Vertical,
-                    ..inputs
-                },
-                false,
-            )
-            .output
-            .size
-            .height
+            let probe = LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                axis: RequestedAxis::Vertical,
+                ..at(ratio.size)
+            };
+            #[cfg(any(test, feature = "testing"))]
+            let probe = if LAYOUT_RATIO_PROBE.get() && inputs.run_mode == RunMode::PerformLayout {
+                at(ratio.size)
+            } else {
+                probe
+            };
+            run(view, probe, false).1.unwrap_or(0.0)
         }
         AbsoluteAxis::Horizontal => {
             run(
@@ -360,10 +295,10 @@ pub(super) fn with_ratio<V>(
                 },
                 false,
             )
-            .output
+            .0
             .size
             .width
         }
     };
-    run(view, at(ratio.settle(content)), true).output
+    run(view, at(ratio.settle(content)), true).0
 }

@@ -1,6 +1,6 @@
 # 0055. A node answers three questions, each bounded by construction
 
-Status: **proposed** 2026-12-12 (architect; D416–D421). Not built.
+Status: **proposed** 2026-12-12 (architect; D416–D421). Section 2 is implemented by [L2F-BASELINE](../m10/l2f-baseline-handoff.md).
 
 Consults before it is built:
 - **performance-dx-lead** owns the hot-path margin (issue 1097).
@@ -107,6 +107,20 @@ multipliers in that protocol produce every finding:
 
 - **The answer.** `SizeAnswer` carries the first and last baselines. They are compared by `verify`, the cold check
   and `cache::moved`.
+- **The key (D430).**
+  - A baseline-carrying answer is keyed on what the whole answer reads. Its height is dropped only when neither
+    the size nor the baselines read the block size. Example: a centred line's baseline is 11 at height 20 and 21
+    at height 40.
+  - `Reads::baseline_reads_height` is:
+    - false for Text, Input and Image. A custom leaf declares the dependency in
+      `MeasureReads`. Without a declaration the engine assumes it reads height.
+    - false for a typed container whose block-axis content is start-aligned and has no child on its baseline path
+      sized from its height;
+    - true for every CSS container, until IMA-KEYS declares it.
+  - D372's known-height answer applies only where both `width_reads_height` and `baseline_reads_height` are false.
+  - D397(b)'s cell is this projected key.
+  - The cold `Precision::Off` referee is judged by its own question identity: no repeat, one layout, strict mode
+    and the tripwire. It is not judged against the live cell or `Below(R)`.
 - **The flex and grid baseline passes** ask a `Measure` at the item's provisional proposal.
 - **A ratio.** `with_ratio` measures the node itself at the ratio's height, then lays it out once at the settled
   height.

@@ -40,24 +40,31 @@ pub(super) struct Cold {
     pub boxes: Vec<u32>,
 }
 
-/// Only the dimensions consumed by this request contribute to equality.
-fn asked_size(raw: LayoutInput, bits: [u32; 2]) -> [Option<u32>; 2] {
+/// Keep both lines in the equality used for hits and for equal splits.
+type Requested = [Option<u32>; 4];
+
+fn requested(raw: LayoutInput, size: [u32; 2], lines: [Option<u32>; 2]) -> Requested {
     use taffy::RequestedAxis::{Horizontal, Vertical};
     match (raw.run_mode, raw.axis) {
-        (RunMode::ComputeSize, Horizontal) => [Some(bits[0]), None],
-        (RunMode::ComputeSize, Vertical) => [None, Some(bits[1])],
-        _ => bits.map(Some),
+        (RunMode::ComputeSize, Horizontal) => [Some(size[0]), None, None, None],
+        (RunMode::ComputeSize, Vertical) => [None, Some(size[1]), None, None],
+        _ => [Some(size[0]), Some(size[1]), lines[0], lines[1]],
     }
 }
 
 pub(super) fn inspect(events: &[super::Question], cold: impl Fn(LayoutInput) -> Cold) -> Findings {
     let mut result = Findings::default();
-    let mut runs: Vec<(LayoutInput, [Option<u32>; 2], Vec<u32>)> = Vec::new();
+    let mut runs: Vec<(LayoutInput, Requested, Vec<u32>)> = Vec::new();
     for q in events {
         let answer = cold(q.raw);
         let size = [answer.output.size.width, answer.output.size.height].map(f32::to_bits);
-        let expected = asked_size(q.raw, size);
-        if asked_size(q.raw, q.answer.size) != expected || q.boxes != answer.boxes {
+        let lines = answer.output.baselines;
+        let expected = requested(
+            q.raw,
+            size,
+            [lines.first.map(f32::to_bits), lines.last.map(f32::to_bits)],
+        );
+        if requested(q.raw, q.answer.size, q.answer.baselines) != expected || q.boxes != answer.boxes {
             result.merges += 1;
             result.first_unequal.get_or_insert((q.source, q.raw));
         }

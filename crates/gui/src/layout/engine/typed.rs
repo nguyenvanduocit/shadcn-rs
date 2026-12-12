@@ -513,9 +513,7 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 // ── The pass bound, checked per node ─────────────────────────────────────────
 
 /// ADR-0027's bound, per node, in typed limits ("Counts (L2)", D095 as
-/// D397 amends it, D398's one exception). Each question run once, and one
-/// layout for every node below the tree's root (two for a node
-/// [`relaid_by_baseline`] names); and
+/// D397 amends it). Each question runs once and each node has one layout.
 /// - a node with a typed parent and no CSS container above it: at most
 ///   [`super::cache::STRICT_MEASURES`] distinct measures, no min-content
 ///   probe ([`Bound::Strict`]);
@@ -534,21 +532,9 @@ impl<S: NodeStyle + Default, L: Measure> Node<S, L> {
 #[must_use]
 #[cfg(any(test, feature = "testing"))]
 pub fn check_passes<S: NodeStyle, L>(root: &Node<S, L>) -> Vec<String> {
-    check_passes_waiving(root, &|_| false)
-}
-
-/// [`check_passes`] with the nodes whose path `waived` names judged as laid
-/// out again ([`Passes::fault_relaid`]: no layout count, nor D397 (a) and
-/// (b), the questions a second layout asks again); the counts, the tripwire
-/// and the strict bounds hold on them, and every rule on every other node.
-/// For a known finding only (issue 1084: an item of a baseline row and its
-/// subtree, until L2F-BASELINE lays every node out once).
-#[must_use]
-#[cfg(any(test, feature = "testing"))]
-pub fn check_passes_waiving<S: NodeStyle, L>(root: &Node<S, L>, waived: &dyn Fn(&[usize]) -> bool) -> Vec<String> {
     let mut faults = Vec::new();
     let mut path = Vec::new();
-    walk(root, None, None, 1, waived, &mut path, &mut faults);
+    walk(root, None, None, &mut path, &mut faults);
     faults.into_iter().map(|(_, f)| f).collect()
 }
 
@@ -561,7 +547,7 @@ pub fn check_passes_waiving<S: NodeStyle, L>(root: &Node<S, L>, waived: &dyn Fn(
 pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, Vec<String>) {
     let mut faults = Vec::new();
     let mut path = Vec::new();
-    walk(root, None, None, 1, &|_| false, &mut path, &mut faults);
+    walk(root, None, None, &mut path, &mut faults);
     let (bridge, strict): (Vec<_>, Vec<_>) = faults.into_iter().partition(|(bridge, _)| *bridge);
     (
         strict.into_iter().map(|(_, f)| f).collect(),
@@ -569,96 +555,25 @@ pub fn check_passes_split<S: NodeStyle, L>(root: &Node<S, L>) -> (Vec<String>, V
     )
 }
 
-#[cfg(any(test, feature = "testing"))]
-crate::engine::engine_local! {
-    [Fresh] static WIDE_BASELINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Exempt every item of a CSS flex row that aligns any item on its
-/// baseline from the one-layout rule, on this thread: D398's exception
-/// widened past the items whose layout reads the row's height (a
-/// deliberately broken variant of [`check_passes`], for the referee proof
-/// that must catch it); the setting it had.
-#[cfg(any(test, feature = "testing"))]
-pub fn set_wide_baseline_exemption(on: bool) -> bool {
-    WIDE_BASELINE.replace(on)
-}
-
-/// D398: whether `child`, an item of `parent`, may be laid out twice in one
-/// pass, once by the row's baseline pass at its provisional height and once
-/// at its final one. Named by its structure, and nothing else is: `parent`
-/// is a CSS flex row (`display: flex`, a row direction, wrapping or not),
-/// `child` is one of its in-flow items, aligned on its baseline (its `align-self`, else the row's
-/// `align-items`, with no `auto` margin across), and its layout reads the
-/// row's height (a percentage `height`, or an aspect ratio). D402 supersedes
-/// D398's bound of two (issue 1084: nested baseline rows lay an item out
-/// more often); this exemption stays until L2F-BASELINE gives every node
-/// one layout per pass and removes it.
-#[cfg(any(test, feature = "testing"))]
-fn relaid_by_baseline<S: NodeStyle, L>(parent: &Node<S, L>, child: &Node<S, L>) -> bool {
-    if parent.typed.is_some() || parent.style.display() != taffy::Display::Flex {
-        return false;
-    }
-    let row = parent.style.view();
-    if !matches!(
-        FlexboxContainerStyle::flex_direction(&row),
-        taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-    ) {
-        return false;
-    }
-    let on_baseline = |c: &Node<S, L>| {
-        let item = c.style.view();
-        let align =
-            taffy::FlexboxItemStyle::align_self(&item).unwrap_or_else(|| FlexboxContainerStyle::align_items(&row));
-        let margin = CoreStyle::margin(&item);
-        align.keyword == AlignItemsKeyword::Baseline && !margin.top.is_auto() && !margin.bottom.is_auto()
-    };
-    if WIDE_BASELINE.get() {
-        return parent.children.iter().any(on_baseline);
-    }
-    let item = child.style.view();
-    // Flex drops an out-of-flow or `display: none` child from its items
-    // before the baseline pass (`flex::generate_anonymous_flex_items`), so
-    // only an in-flow item is laid out by it.
-    let in_flow = !CoreStyle::position(&item).is_out_of_flow()
-        && CoreStyle::box_generation_mode(&item) != BoxGenerationMode::None;
-    let reads_height =
-        CoreStyle::size(&item).height.into_raw().uses_percentage() || CoreStyle::aspect_ratio(&item).is_some();
-    in_flow && on_baseline(child) && reads_height
-}
-
-/// `parent`: whether the parent is typed (`None` at the root); `region`:
-/// the root of the bridge region it is in, if any, as its counters;
-/// `layouts`: the final layouts it may run (two where
-/// [`relaid_by_baseline`], else one), any where `waived` names its path
-/// ([`check_passes_waiving`]).
+/// `parent` says whether the parent is typed. `region` carries the
+/// bridge root's counters down to the next CSS container.
 #[cfg(any(test, feature = "testing"))]
 fn walk<S: NodeStyle, L>(
     node: &Node<S, L>,
     parent: Option<bool>,
     region: Option<Passes>,
-    layouts: u8,
-    waived: &dyn Fn(&[usize]) -> bool,
     path: &mut Vec<usize>,
     faults: &mut Vec<(bool, String)>,
 ) {
-    let relaid = waived(path);
-    let layouts = if relaid { u8::MAX } else { layouts };
     let typed = node.typed.is_some();
     let p = if node.trace.valid() {
         node.trace.summary
     } else {
         Passes::default()
     };
-    // Counted per height where its width reads its height (D094).
-    let reads = node.width_reads_height;
-    let judge = |bound| {
-        if relaid {
-            p.fault_relaid(bound, reads)
-        } else {
-            p.fault_within(bound, reads, layouts)
-        }
-    };
+    // D430 counts B by all the inputs of its size and lines.
+    let reads = node.width_reads_height || node.baseline_reads_height;
+    let judge = |bound| p.fault(bound, reads);
     // The root of a region: a typed node whose parent is a CSS container.
     let root = typed && parent == Some(false);
     let fault = if root {
@@ -677,17 +592,10 @@ fn walk<S: NodeStyle, L>(
             }),
             None => judge(Bound::Strict),
         }
-    } else if parent.is_some() {
-        // A CSS node under a CSS parent: no measure bound, one layout
-        // (ADR-0027's rule everywhere, issue 98). D397 (a) is not held
-        // here: its count merges what a CSS algorithm asks apart (a height
-        // at max- and at min-content available, a probe at `<= h` and at
-        // `= h`). The tree's root is laid out by each pass its caller runs,
-        // so it is not held to one here (the generator holds a cold pass's
-        // root to one).
-        (p.layouts > layouts).then(|| format!("{} layouts ({layouts} allowed): {}", p.layouts, p.questions()))
     } else {
-        None
+        // CSS under CSS has no measure budget. D397(b)'s width-only
+        // cell would merge H(U x U) and H(U x min), distinct under (a).
+        (p.layouts > 1).then(|| format!("{} layouts (1 allowed): {}", p.layouts, p.questions()))
     };
     if let Some(f) = fault {
         // In the bridge region: its root, or below one.
@@ -703,8 +611,7 @@ fn walk<S: NodeStyle, L>(
     };
     for (i, c) in node.children.iter().enumerate() {
         path.push(i);
-        let twice = if relaid_by_baseline(node, c) { 2 } else { 1 };
-        walk(c, Some(typed), below, twice, waived, path, faults);
+        walk(c, Some(typed), below, path, faults);
         path.pop();
     }
 }
@@ -964,6 +871,15 @@ fn resolve<T: CoreStyle>(style: &T, input: &LayoutInput, calc: fn(*const (), f32
     }
 }
 
+pub(super) fn alignment(keyword: AlignItemsKeyword) -> Align {
+    match keyword {
+        AlignItemsKeyword::Center => Align::Center,
+        AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::SelfEnd => Align::End,
+        AlignItemsKeyword::Stretch | AlignItemsKeyword::Normal => Align::Stretch,
+        _ => Align::Start,
+    }
+}
+
 fn frame<T: CoreStyle + FlexboxContainerStyle>(
     style: &T,
     input: &LayoutInput,
@@ -978,12 +894,7 @@ fn frame<T: CoreStyle + FlexboxContainerStyle>(
         min,
         max,
     } = resolve(style, input, calc);
-    let align = match FlexboxContainerStyle::align_items(style).keyword {
-        AlignItemsKeyword::Center => Align::Center,
-        AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::SelfEnd => Align::End,
-        AlignItemsKeyword::Stretch | AlignItemsKeyword::Normal => Align::Stretch,
-        _ => Align::Start,
-    };
+    let align = alignment(FlexboxContainerStyle::align_items(style).keyword);
     let overflow = style.overflow();
     Frame {
         w,
@@ -1142,24 +1053,41 @@ fn run<S: NodeStyle, L: Measure>(
         && let (Some(width), Some(height)) = (f.w.known(), f.h.known())
     {
         let size = Size { width, height };
-        if q != Q::Layout {
+        if q == Q::Width {
             return LayoutOutput::from_outer_size(size);
         }
-        list_column(view, &f, size, cells, pivot, y);
+        list_column(view, &f, size, cells, pivot, y, q);
+        if q == Q::Both {
+            return measured(size, cells);
+        }
         return finish(view, &f, size, cells);
     }
     let size = match typed.kind {
         Kind::Stack => stack(view, &f, q, cells),
         Kind::Row | Kind::Column => line(view, x, typed.reverse, &f, q, cells),
     };
-    if q != Q::Layout {
+    if q == Q::Width {
         return LayoutOutput::from_outer_size(size);
     }
-    overlays(view, &f, size, cells);
+    if q == Q::Layout {
+        overlays(view, &f, size, cells);
+    }
     if let Some((pivot, y)) = view.node.list_origin {
         list_offsets(&f, cells, pivot, y);
     }
+    if q == Q::Both {
+        return measured(size, cells);
+    }
     finish(view, &f, size, cells)
+}
+
+fn measured(size: Size<f32>, cells: &[Member]) -> LayoutOutput {
+    let mut out = LayoutOutput::from_outer_size(size);
+    out.baselines.first = cells
+        .iter()
+        .filter(|c| c.in_line() && !c.is_spacer())
+        .find_map(|c| c.baseline.map(|b| b + c.pos.y));
+    out
 }
 
 /// Rows are laid out once at the final width. Then an integer prefix
@@ -1171,6 +1099,7 @@ fn list_column<S: NodeStyle, L: Measure>(
     cells: &mut [Member],
     pivot: usize,
     y: i64,
+    q: Q,
 ) {
     let width = (size.width - f.pb.width).max(0.0);
     let height = (size.height - f.pb.height).max(0.0);
@@ -1179,10 +1108,10 @@ fn list_column<S: NodeStyle, L: Measure>(
         height: Some(height),
     };
     let limits = |c: &Member| (Limit::Exact(c.clamp_cross(width)), Limit::Unbounded);
-    batch(view, cells, parent, |c| Some((limits(c), Q::Layout)));
+    batch(view, cells, parent, |c| Some((limits(c), q)));
     let left = f.border.left + f.padding.left;
     for (i, c) in cells.iter_mut().enumerate().filter(|(_, c)| !c.hidden) {
-        let mut out = ask(view, i, limits(c), parent, Q::Layout);
+        let mut out = ask(view, i, limits(c), parent, q);
         c.size = out.size;
         c.keep(&mut out);
         c.pos.x = left;
@@ -1245,7 +1174,7 @@ fn gather<S: NodeStyle, L: Measure>(view: &View<'_, S, L>, x: bool, f: &Frame, c
             && if x {
                 c.leaf.as_ref().is_none_or(|l| {
                     let r = l.reads();
-                    !r.available_height && !r.width_reads_height
+                    !r.available_height && !r.width_reads_height && !r.baseline_reads_height
                 })
             } else {
                 c.leaf.is_none()
@@ -1461,7 +1390,9 @@ fn line<S: NodeStyle, L: Measure>(
                 let needs = needs(c);
                 let Some((limits, aq)) = first(c) else { continue };
                 if needs {
-                    let s = ask(view, i, limits, parent, aq).size;
+                    let answer = ask(view, i, limits, parent, aq);
+                    c.baseline = answer.baselines.first;
+                    let s = answer.size;
                     c.content = c.clamp_main(axes(x, s).0);
                     c.main = c.content;
                     // A column's child measured both ways has its width:
@@ -1481,7 +1412,9 @@ fn line<S: NodeStyle, L: Measure>(
                     c.content = c.main;
                     c.keep(&mut out);
                 } else {
-                    let s = ask(view, i, limits, parent, aq).size;
+                    let answer = ask(view, i, limits, parent, aq);
+                    c.baseline = answer.baselines.first;
+                    let s = answer.size;
                     (c.main, c.cross) = axes(x, s);
                     c.content = c.main;
                     c.measured_cross = aq == Q::Both;
@@ -1525,15 +1458,6 @@ fn line<S: NodeStyle, L: Measure>(
         _ => line_sum(x, cells, gaps),
     };
     let outer_main = outer(om, inner_main, pbm, min_m, max_m);
-    // A size probe has no children to place. Once the main extent is
-    // settled, an exact cross extent leaves no answer to read from them.
-    // In particular, measuring the auto height of a positioned column of
-    // fixed rows must not make their parents depend on a redundant probe.
-    if q == Q::Both
-        && let Limit::Exact(v) = cross
-    {
-        return done(outer_main, outer(oc, v, pbc, min_c, max_c));
-    }
     if x && q == Q::Width {
         return Size {
             width: outer_main,
@@ -1580,7 +1504,9 @@ fn line<S: NodeStyle, L: Measure>(
         }
         match asked {
             Some((limits, Q::Both)) => {
-                c.cross = axes(x, ask(view, i, limits, parent, Q::Both).size).1;
+                let out = ask(view, i, limits, parent, Q::Both);
+                c.cross = axes(x, out.size).1;
+                c.baseline = out.baselines.first;
                 c.measured_cross = true;
             }
             Some((limits, aq)) => {
@@ -1602,9 +1528,6 @@ fn line<S: NodeStyle, L: Measure>(
     };
     let outer_cross = outer(oc, inner_cross, pbc, min_c, max_c);
     let inner_cross = outer_cross - pbc;
-    if q != Q::Layout {
-        return done(outer_main, outer_cross);
-    }
 
     // Stretched across a line its content sized: laid out at the line.
     let open_line = !matches!(cross, Limit::Exact(_));
@@ -1612,7 +1535,7 @@ fn line<S: NodeStyle, L: Measure>(
     // Its final layout, where it has none yet that holds: a stretched
     // child at the line's size, any other at its own limits.
     let last = |c: &Member| {
-        if c.is_spacer() {
+        if c.is_spacer() || q != Q::Layout {
             None
         } else if open_line && c.stretch {
             (!(c.laid && c.free_cross)).then_some((wh(x, c.main_limit(), Limit::Exact(target(c))), Q::Layout))
@@ -1623,10 +1546,34 @@ fn line<S: NodeStyle, L: Measure>(
         }
     };
     batch(view, cells, parent, last);
+    let mut need_line = q == Q::Both;
     for i in 0..cells.len() {
         let Some(c) = cells.get_mut(i) else { continue };
         if !c.in_line() || c.is_spacer() {
             continue;
+        }
+        if need_line && c.baseline.is_some() {
+            // An open row has only just learned its stretch height.
+            // A bounded column slot may likewise have changed height
+            // since the content probe that supplied its width.
+            let stretched = open_line && c.stretch;
+            let resized = !x && needs(c) && !c.hugged;
+            if (stretched || resized)
+                && view
+                    .node
+                    .children
+                    .get(i)
+                    .is_some_and(|n| !x && stretched || n.baseline_reads_height)
+            {
+                let cl = if stretched {
+                    Limit::Exact(target(c))
+                } else {
+                    child_cross(x, c, cross).0
+                };
+                let out = ask(view, i, wh(x, c.main_limit(), cl), parent, Q::Both);
+                c.baseline = out.baselines.first;
+            }
+            need_line = c.baseline.is_none();
         }
         if open_line && c.stretch && c.laid && c.free_cross {
             c.cross = target(c);
@@ -1868,6 +1815,7 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
         let my = c.margin.top + c.margin.bottom;
         let mut out = ask(view, i, limits, parent, aq);
         c.size = out.size;
+        c.baseline = out.baselines.first;
         if q == Q::Layout {
             c.keep(&mut out);
         }
@@ -1885,9 +1833,6 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
     }
     let inner_h = h.known().unwrap_or(tallest);
     let height = outer(f.h, inner_h, f.pb.height, f.min.height, f.max.height);
-    if q != Q::Layout {
-        return Size { width, height };
-    }
     let (inner_w, inner_h) = (width - f.pb.width, height - f.pb.height);
     let start = Point {
         x: f.padding.left + f.border.left,
@@ -1904,7 +1849,7 @@ fn stack<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, f: &Frame, q: Q, c
                 Limit::Exact((inner_w - mx).max(0.0)),
                 Limit::Exact((inner_h - my).max(0.0)),
             ),
-            Q::Layout,
+            q,
         ))
     };
     batch(view, cells, inner, matching);

@@ -27,7 +27,7 @@ use taffy::{
 use super::axes::{rect_add, size_sub, zip_size};
 use super::grid::{alignment_fallback, child_first_baseline};
 use super::row::alignment_offset;
-use super::sizing::{Keyword, Laid, Ratio, Reports, keyword, ratio_of, transfer, with_ratio};
+use super::sizing::{Keyword, Ratio, keyword, ratio_of, transfer, with_ratio};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -341,7 +341,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     // Short-circuit layout if the container's size is fully determined by
     // the container's size and the run mode is ComputeSize. (A ratio leaves
     // one axis unknown here: it decides it below, with the content.)
-    if run_mode == RunMode::ComputeSize {
+    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -373,7 +373,6 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         Some(ratio) => {
             // Only the last run joins the parent's formatting context: the
             // runs before it must place no float there.
-            let joins = block_ctx.is_some() && !establishes_new_bfc;
             let mut block_ctx = block_ctx;
             let percent_height = percent_height(ratio).filter(|_| !super::sizing::indefinite_block_probe(&inputs));
             with_ratio(
@@ -383,12 +382,8 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                     ..inputs
                 },
                 ratio,
-                Reports::Content { rerun_last: joins },
                 |view, inputs, last| {
-                    if inputs.run_mode == RunMode::PerformLayout {
-                        view.node.overflow_union = super::overflow::Union::default();
-                    }
-                    let (output, content) = in_context(
+                    in_context(
                         view,
                         inputs,
                         establishes_new_bfc,
@@ -397,8 +392,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
                             content: true,
                             percent_height,
                         },
-                    );
-                    Laid { output, content }
+                    )
                 },
             )
         }
@@ -590,7 +584,9 @@ fn compute_inner<S: NodeStyle, L: Measure>(
 
     // (Asked what its content takes, it lays the content out even at a
     // known height.)
-    if let (RunMode::ComputeSize, Some(container_outer_height), false) = (run_mode, known_dimensions.height, content) {
+    if let (RunMode::ComputeSize, Some(container_outer_height), false) = (run_mode, known_dimensions.height, content)
+        && inputs.axis != RequestedAxis::Both
+    {
         return (
             LayoutOutput::from_outer_size(Size {
                 width: container_outer_width,
@@ -1152,19 +1148,28 @@ fn perform_final_layout_on_in_flow_children<S: NodeStyle, L: Measure>(
                 item_non_auto_margin,
                 Line::FALSE,
             );
-            let mut item_layout = view.perform_child_layout(
+            let mut item_layout = view.child_layout(
                 id(item.child),
-                Size {
-                    width: item_known_width,
-                    height: item_known_height,
+                LayoutInput {
+                    run_mode: f.run_mode,
+                    known_dimensions: Size {
+                        width: item_known_width,
+                        height: item_known_height,
+                    },
+                    known_dimensions_are_definite: Size {
+                        width: true,
+                        height: true,
+                    },
+                    parent_size,
+                    available_space: Size {
+                        width: item_available_width,
+                        height: AvailableSpace::MaxContent,
+                    },
+                    sizing_mode: SizingMode::InherentSize,
+                    axis: RequestedAxis::Both,
+                    vertical_margins_are_collapsible: Line::FALSE,
                 },
-                parent_size,
-                Size {
-                    width: item_available_width,
-                    height: AvailableSpace::MaxContent,
-                },
-                SizingMode::InherentSize,
-                Line::FALSE,
+                None,
             );
             item.oof_candidates = item_layout.oof_candidates.take();
             let margin_box = Size {

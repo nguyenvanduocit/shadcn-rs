@@ -390,7 +390,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum));
         (styled, contain)
     };
-    if run_mode == RunMode::ComputeSize {
+    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -1409,7 +1409,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
         .max(cross_inset - c.scrollbar_gutter.y);
     c.container_size.height = outer_cross;
     c.inner_container_size.height = f32::max(outer_cross - cross_inset, 0.0);
-    if run_mode == RunMode::ComputeSize {
+    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         return Some(LayoutOutput::from_outer_size(c.container_size));
     }
     let line_offset_cross = {
@@ -1422,6 +1422,21 @@ fn preliminary<S: NodeStyle, L: Measure>(
     // The final layout pass.
     let mut overflow_rect = Rect::ZERO;
     let total_offset_cross = c.content_box_inset.top;
+    if run_mode == RunMode::ComputeSize {
+        let first = items.first().map(|item| {
+            let mut input = final_input(&c, item);
+            input.run_mode = RunMode::ComputeSize;
+            let out = view.child_layout(id(item.child), input, None);
+            let height = out.size.height;
+            let line = child_first_baseline(out.baselines.first, height, item.overflow.y).unwrap_or(height);
+            (total_offset_cross + item.offset_cross + line_offset_cross + item.margin.top) + line
+        });
+        return Some(LayoutOutput::from_sizes_and_baselines(
+            c.container_size,
+            Rect::ZERO,
+            Baselines::from_first(first),
+        ));
+    }
     let mut total_offset_main = if c.rtl {
         c.container_size.width - c.content_box_inset.right
     } else {

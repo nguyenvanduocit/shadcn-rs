@@ -334,7 +334,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum));
         (styled, contain)
     };
-    if run_mode == RunMode::ComputeSize {
+    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -998,11 +998,23 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
     c.inner_container_size.width = (outer_cross - cross_pb).max(0.0);
     if run_mode == RunMode::ComputeSize {
         let size = c.container_size;
+        let first = items.first().zip(flex.first()).map(|(item, f)| {
+            let (mut input, _) = final_plan(item, f, &c, None);
+            input.run_mode = RunMode::ComputeSize;
+            let out = view.child_layout(taffy::NodeId::new(0), input, None);
+            let height = out.size.height;
+            let line = child_first_baseline(out.baselines.first, height, item.overflow.y).unwrap_or(height);
+            (c.content_box_inset.top + f.offset_main + item.margin.top) + line
+        });
         memo.put(entry);
         if keep {
             view.node.stack = Some(memo);
         }
-        return Some(LayoutOutput::from_outer_size(size));
+        return Some(LayoutOutput::from_sizes_and_baselines(
+            size,
+            Rect::ZERO,
+            Baselines::from_first(first),
+        ));
     }
     let free_cross = c.inner_container_size.width - total_line_cross - sum_axis_gaps(c.gap.width, 1);
     let align = alignment_fallback(free_cross, 1, c.align_content);

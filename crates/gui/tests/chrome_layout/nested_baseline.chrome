@@ -1,0 +1,8 @@
+# Chrome's boxes for nested_baseline.html, written by crates/shadcn/verdict/layout.mjs: border boxes
+# (x y width height, logical px) in document order, indented by depth; Chrome 145,
+# a 800x600 window at 1x, gui's Inter.
+div 0 0 240 42
+  div 0 3 92.28125 39
+    p 0 22 30.765625 16
+    p 30.765625 10 61.515625 32
+  p 92.28125 16 36.953125 24

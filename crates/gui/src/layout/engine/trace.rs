@@ -39,7 +39,8 @@ static TRACE_IDS: crate::engine::IdKind = crate::engine::IdKind::new("layout tra
 pub struct ObservedAnswer {
     /// Width and height delivered to this caller, as bits.
     pub size: [u32; 2],
-    baselines: [Option<u32>; 2],
+    /// First and last offsets, in bits, from the border-box top.
+    pub baselines: [Option<u32>; 2],
     margins: [u32; 2],
     through: bool,
 }
@@ -115,6 +116,8 @@ pub enum TraceVariant {
     Evict,
     /// Project every measure to a single known width.
     DropWidth,
+    /// Drop both measured lines when keeping the answer.
+    DropBaseline,
     /// Refuse reuse across available heights.
     KeyHeight,
     /// Bypass the answer store during independent cold execution.
@@ -354,6 +357,7 @@ pub fn cold_answer<S: NodeStyle, L: Measure>(
         schedule: Schedule::default(),
         stats: &mut Stats::default(),
         placing_root: false,
+        grid_measure: None,
     };
     if input.run_mode == taffy::RunMode::PerformHiddenLayout {
         return taffy::compute_hidden_layout(&mut view, taffy::NodeId::new(super::SELF));

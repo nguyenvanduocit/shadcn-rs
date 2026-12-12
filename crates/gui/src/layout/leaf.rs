@@ -262,6 +262,7 @@ impl Measure for Leaf {
             Self::Image(image) => MeasureReads {
                 available_height: image.sized.1,
                 width_reads_height: true,
+                baseline_reads_height: false,
                 width_alone: false,
             },
         }

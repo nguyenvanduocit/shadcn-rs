@@ -59,7 +59,7 @@ use taffy::{
     SizingMode,
 };
 
-use super::sizing::{Laid, Ratio, Reports, ratio_of, transfer, with_ratio};
+use super::sizing::{Ratio, ratio_of, transfer, with_ratio};
 use super::{Measure, NodeStyle, View};
 use crate::convert::usize_to_f32;
 
@@ -1825,15 +1825,31 @@ pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inpu
     out
 }
 
-fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
+/// Taffy exposes the selected first-row baseline only after alignment.
+/// Run that arithmetic in a dry view: child proposals are measures, and
+/// neither cell placements nor detailed tracks reach the retained tree.
+fn grid_answer<S: NodeStyle, L: Measure>(
+    view: &mut View<'_, S, L>,
+    mut inputs: LayoutInput,
+) -> (LayoutOutput, Option<f32>) {
     let me = NodeId::new(super::SELF);
+    if inputs.run_mode != RunMode::ComputeSize || inputs.axis != RequestedAxis::Both {
+        return (taffy::compute_grid_layout(view, me, inputs), None);
+    }
+    view.grid_measure = Some(0.0);
+    inputs.run_mode = RunMode::PerformLayout;
+    let output = taffy::compute_grid_layout(view, me, inputs);
+    (super::cache::SizeAnswer::of(&output).output(), view.grid_measure.take())
+}
+
+fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
     let calc = S::calc;
-    let (styled, ratio) = {
+    let (styled, ratio, inset) = {
         let style = view.node.style.view();
         let aspect_ratio = ratio_of(&style);
         if aspect_ratio.is_none() {
             drop(style);
-            return taffy::compute_grid_layout(view, me, inputs);
+            return grid_answer(view, inputs).0;
         }
         let parent_size = inputs.parent_size;
         let padding = style.padding().resolve_or_zero(parent_size.width, calc);
@@ -1866,10 +1882,10 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
             padding_border_size,
             overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
         );
-        (styled, ratio)
+        (styled, ratio, padding_border_size.height)
     };
     let Some(ratio) = ratio else {
-        return taffy::compute_grid_layout(view, me, inputs);
+        return grid_answer(view, inputs).0;
     };
     with_ratio(
         view,
@@ -1878,21 +1894,14 @@ fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: 
             ..inputs
         },
         ratio,
-        Reports::Nothing,
-        |view, inputs, _| {
-            let probe = inputs.known_dimensions.width.is_none() || inputs.known_dimensions.height.is_none();
-            let inputs = if probe {
-                LayoutInput {
-                    sizing_mode: SizingMode::ContentSize,
-                    ..inputs
-                }
-            } else {
-                inputs
-            };
-            Laid {
-                output: taffy::compute_grid_layout(view, me, inputs),
-                content: None,
+        |view, mut inputs, last| {
+            if !last && ratio.axis == taffy::AbsoluteAxis::Vertical {
+                inputs.axis = RequestedAxis::Both;
+            } else if !last {
+                inputs.sizing_mode = SizingMode::ContentSize;
             }
+            let (out, rows) = grid_answer(view, inputs);
+            (out, rows.map(|h| h + inset))
         },
     )
 }

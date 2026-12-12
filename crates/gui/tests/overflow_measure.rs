@@ -208,6 +208,53 @@ fn initial_containing_block_repositions_a_resized_icon_and_tracks_viewport_size(
     }
 }
 
+/// Issue 1116. Vary the number of siblings and the replacement label.
+/// Only the changed label and its fixed row should miss, even when that
+/// label used to supply the hoisted column's rightmost edge.
+#[test]
+fn hoisted_shrink_keeps_the_fixed_row_budget() {
+    let mut seed = 1116_u32;
+    for i in 0..16 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let n = if i == 0 {
+            100
+        } else {
+            usize::try_from(seed % 100).expect("small fixture").saturating_add(2)
+        };
+        let new = if i == 0 || seed & 1 == 0 {
+            "short"
+        } else {
+            "replacement"
+        };
+        let mut live = positioned_list(n, "abcdefghijklmnopqrstuvwxyz0123456789", false);
+        let space = Size {
+            width: AvailableSpace::Definite(300.),
+            height: AvailableSpace::MaxContent,
+        };
+        let schedule = Schedule {
+            parallel: seed & 2 != 0,
+            reverse: seed & 4 != 0,
+        };
+        live.compute_root(space, &mut Context, schedule);
+        let wrapper = &mut live.children[0];
+        let column = &mut wrapper.children[0];
+        let row = &mut column.children[0];
+        let leaf = &mut row.children[0];
+        leaf.leaf = Some(Label(new));
+        let change = leaf.settle(false, true, Change::None);
+        let change = row.settle_child(0, change);
+        let change = column.settle_child(0, change);
+        let change = wrapper.settle_child(0, change);
+        live.settle_child(0, change);
+        let s = live.compute_root(space, &mut Context, schedule);
+        let mut cold = positioned_list(n, new, false);
+        cold.compute_root(space, &mut Context, Schedule::default());
+        assert_eq!(geometry(&live), geometry(&cold));
+        assert_eq!(live.layout().scrollable_overflow_rect.right, 182.);
+        assert!(s.calls <= 4 && s.misses <= 2, "{n} {schedule:?} {s:?}");
+    }
+}
+
 #[test]
 #[ignore = "score.py --measure"]
 fn initial_containing_block_edits() {

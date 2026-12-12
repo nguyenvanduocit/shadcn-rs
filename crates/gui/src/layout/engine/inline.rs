@@ -62,7 +62,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let style = style.view();
     let calc = S::calc;
     let mut out = leaf::compute(input, &style, calc, leaf.replaced(), |known, available| {
-        let laid = boxes(children, known, available, run, &mut **cx, schedule, stats);
+        let laid = boxes(children, known, available, None, &mut **cx, schedule, stats);
         let boxes: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
         stats.measures = stats.measures.saturating_add(1);
         leaf.measure_inline(&mut **cx, known, available, &boxes)
@@ -85,7 +85,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         width: AvailableSpace::Definite(width),
         height: input.available_space.height,
     };
-    let laid = boxes(children, known, space, run, &mut **cx, schedule, stats);
+    let laid = boxes(children, known, space, Some(run), &mut **cx, schedule, stats);
     let boxed: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
     let places = leaf.place_inline(&mut **cx, width, &boxed);
     let scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
@@ -214,11 +214,12 @@ fn boxes<S: NodeStyle, L: Measure>(
     children: &mut [Node<S, L>],
     known: Size<Option<f32>>,
     available: Size<AvailableSpace>,
-    run: u64,
+    placement: Option<u64>,
     cx: &mut L::Cx,
     schedule: Schedule,
     stats: &mut Stats,
 ) -> Vec<Laid> {
+    let run = placement.unwrap_or_default();
     let width = known.width.map_or(available.width, AvailableSpace::Definite);
     let parent_size = Size {
         width: known.width.or(match available.width {
@@ -282,7 +283,11 @@ fn boxes<S: NodeStyle, L: Measure>(
             let out = lay(
                 c,
                 LayoutInput {
-                    run_mode: RunMode::PerformLayout,
+                    run_mode: if placement.is_some() {
+                        RunMode::PerformLayout
+                    } else {
+                        RunMode::ComputeSize
+                    },
                     sizing_mode: SizingMode::InherentSize,
                     axis: RequestedAxis::Both,
                     known_dimensions: Size {

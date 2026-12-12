@@ -194,6 +194,7 @@ pub(super) fn compute_recording(
     // Both sizes known, and the content cannot make either larger: a size
     // probe needs no measure.
     if run_mode == RunMode::ComputeSize
+        && inputs.axis != taffy::RequestedAxis::Both
         && has_styles_preventing_being_collapsed_through
         && !(from_ratio.width || (from_ratio.height && has_content_minimum))
         && let Size {
@@ -264,13 +265,11 @@ pub(super) fn compute_recording(
             }),
     };
 
-    let measured = measure(
-        match run_mode {
-            RunMode::ComputeSize => known_dimensions,
-            RunMode::PerformLayout | RunMode::PerformHiddenLayout => Size::NONE,
-        },
-        available_space,
-    );
+    // Both questions shape the same content. A known dimension outside
+    // the leaf includes its insets. Inside it, the resolved space already
+    // accounts for those insets and the box's min/max constraints.
+    let known_content = known_dimensions.zip_map(available_space, |k, space| k.and(space.into_option()));
+    let measured = measure(known_content, available_space);
     let measured_size = measured.size;
     let content_size = measured_size + content_box_inset.sum_axes();
     let clamped_size = node_size
@@ -294,9 +293,15 @@ pub(super) fn compute_recording(
     .maybe_max(padding_border.sum_axes().map(Some));
 
     // Intrinsic space can size the box before its min/max constraints apply.
-    // Measure overflow at the width and height the placed content actually gets.
     let final_space = (size - content_box_inset.sum_axes()).map(|v| AvailableSpace::Definite(v.max(0.0)));
-    let overflow_size = if run_mode == RunMode::PerformLayout && available_space != final_space {
+    // A known dimension can force the reported size even when content
+    // extends past it. Both questions need the intrinsic content height
+    // for a zero-height block, where a line prevents margin collapse.
+    let can_collapse =
+        !has_styles_preventing_being_collapsed_through && size.height == 0.0 && measured_size.height == 0.0;
+    let overflow_size = if (run_mode == RunMode::PerformLayout || can_collapse)
+        && (known_content != Size::NONE || available_space != final_space)
+    {
         measure(Size::NONE, final_space).size
     } else {
         measured_size
@@ -334,9 +339,7 @@ pub(super) fn compute_recording(
         baselines,
         top_margin: CollapsibleMarginSet::ZERO,
         bottom_margin: CollapsibleMarginSet::ZERO,
-        margins_can_collapse_through: !has_styles_preventing_being_collapsed_through
-            && size.height == 0.0
-            && measured_size.height == 0.0,
+        margins_can_collapse_through: can_collapse && overflow_size.height == 0.0,
         oof_candidates: taffy::OofCandidates::NONE,
         oof_positioning_area: None,
     }
@@ -399,6 +402,42 @@ mod tests {
 
     fn lay_out(style: &Style, run_mode: RunMode, known: Size<Option<f32>>, height: f32) -> LayoutOutput {
         compute(input(run_mode, known), style, |_, _| 0.0, false, content(height))
+    }
+
+    // A measure can accept the assigned height even though its text
+    // extends below it. The content edges must include the excess.
+    #[test]
+    fn a_known_content_height_does_not_cap_scrollable_overflow() {
+        let style = Style {
+            display: taffy::Display::Block,
+            ..Style::default()
+        };
+        let ask = |mode, height| {
+            compute(
+                input(
+                    mode,
+                    Size {
+                        width: Some(50.0),
+                        height: Some(height),
+                    },
+                ),
+                &style,
+                |_, _| 0.0,
+                false,
+                |given, _| {
+                    Measured::size(Size {
+                        width: given.width.unwrap_or(50.0),
+                        height: given.height.unwrap_or(90.0),
+                    })
+                },
+            )
+        };
+        let out = ask(RunMode::PerformLayout, 20.0);
+        assert_eq!(out.size.height, 20.0);
+        assert_eq!(out.scrollable_overflow_rect.bottom, 90.0);
+        for mode in [RunMode::ComputeSize, RunMode::PerformLayout] {
+            assert!(!ask(mode, 0.0).margins_can_collapse_through);
+        }
     }
 
     #[test]
