@@ -165,6 +165,14 @@ impl Key {
         self.same_width(want, reads) && self.answers_at_width(want, reads, free)
     }
 
+    /// Whether a final layout kept under `self` answers a final layout
+    /// asked under `want`: the one judgement of "the same question" a hit,
+    /// [`NodeCache::has`] and [`NodeCache::final_answer`] share.
+    #[inline]
+    fn answers_final(&self, want: &Self, reads: Reads, free: bool) -> bool {
+        self.answers(want, reads, free) && self.axis == 3
+    }
+
     /// Whether an entry under `self` was asked at the width `want` is: its
     /// limit and kind, whether it is definite, and the parent's width where
     /// its percentages read it.
@@ -301,6 +309,102 @@ impl SizeAnswer {
 
 /// A size probe's answer ([`SizeAnswer`]).
 type Probe = Answer<SizeAnswer>;
+
+/// What differs between two final layouts of a node for one question,
+/// ordered by how much of it a parent may have read ([`moved`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Moved {
+    /// Nothing a parent reads.
+    Nothing,
+    /// Its last baseline only, which no container reads of a child (each
+    /// builds its own from a child's first: `Baselines::from_first`).
+    Last,
+    /// Its first baseline, and nothing but baselines: a parent read it
+    /// only if its own came from it ([`super::BaselineRead`]).
+    First,
+    /// Its size, margins or out-of-flow boxes: what any parent reads.
+    Answer,
+}
+
+/// What differs between `before` and `after`, a final layout run again for
+/// the question `before` answered, its scrollable overflow aside (that
+/// reaches the parent through the overflow union, not by a relayout). One
+/// judgement for a node's answers checked after a change inside (where any
+/// difference counts) and for a relayout boundary laid out alone (issue
+/// 1033), whose parent fixed its size but may have read its first baseline
+/// (docs/research-2026-12-12-baseline-cache.md). Every field is named, so
+/// one Taffy adds is a compile error here, not a field left unjudged.
+pub(super) fn moved(before: &LayoutOutput, after: &LayoutOutput) -> Moved {
+    let LayoutOutput {
+        size,
+        scrollable_overflow_rect: _,
+        baselines,
+        top_margin,
+        bottom_margin,
+        margins_can_collapse_through,
+        oof_candidates,
+        oof_positioning_area,
+    } = before;
+    let taffy::Baselines { first, last } = *baselines;
+    if *size != after.size
+        || *top_margin != after.top_margin
+        || *bottom_margin != after.bottom_margin
+        || *margins_can_collapse_through != after.margins_can_collapse_through
+        || *oof_candidates != after.oof_candidates
+        || *oof_positioning_area != after.oof_positioning_area
+    {
+        Moved::Answer
+    } else if first != after.baselines.first {
+        Moved::First
+    } else if last != after.baselines.last {
+        Moved::Last
+    } else {
+        Moved::Nothing
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+crate::engine::engine_local! {
+    [Fresh] static BOUNDARY_SIZE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    [Fresh] static BOUNDARY_WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Judge a relayout boundary laid out alone by the size its parent fixed
+/// only, as before issue 1033 (so its change never goes up), on this
+/// thread: a deliberately broken variant for the referees that must catch
+/// it; the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_boundary_size_only(on: bool) -> bool {
+    BOUNDARY_SIZE_ONLY.replace(on)
+}
+
+/// Whether [`set_boundary_size_only`] is on, on this thread.
+#[inline]
+pub(super) fn boundary_size_only() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    return BOUNDARY_SIZE_ONLY.get();
+    #[cfg(not(any(test, feature = "testing")))]
+    false
+}
+
+/// Judge a relayout boundary laid out alone as BASELINE-STALE r1 did: its
+/// change goes up whenever any part of its answer moved, read by its parent
+/// or not, and the answer it is compared with is found by its exact input
+/// only, on this thread: a deliberately broken variant for the cost tests
+/// that must catch it; the setting it had.
+#[cfg(any(test, feature = "testing"))]
+pub fn set_boundary_whole_answer(on: bool) -> bool {
+    BOUNDARY_WHOLE.replace(on)
+}
+
+/// Whether [`set_boundary_whole_answer`] is on, on this thread.
+#[inline]
+pub(super) fn boundary_whole_answer() -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    return BOUNDARY_WHOLE.get();
+    #[cfg(not(any(test, feature = "testing")))]
+    false
+}
 
 #[cfg(any(test, feature = "testing"))]
 crate::engine::engine_local! {
@@ -1016,6 +1120,27 @@ impl NodeCache {
         }
     }
 
+    /// The final layout it gave for `input` (as its own algorithm reads
+    /// it), kept past a clear: the answer its parent used, which a relayout
+    /// boundary laid out alone is judged against ([`moved`]). Found as a
+    /// hit is ([`Key::answers_final`]), so a question its parent asked again
+    /// in another form the entry answers (a resize it reads nothing of)
+    /// finds it (review r1, F1).
+    pub(super) fn final_answer(&self, input: &LayoutInput, reads: Reads) -> Option<&LayoutOutput> {
+        if mode_of(input) != self.mode {
+            return None;
+        }
+        let want = Key::of(input);
+        self.layout
+            .as_ref()
+            .filter(|(k, a)| {
+                k.answers_final(&want, reads, a.free_height)
+                    // r1's broken variant also found it by its exact input.
+                    && (!boundary_whole_answer() || a.input == *input)
+            })
+            .map(|(_, a)| &a.output)
+    }
+
     /// Compare a miss to the previous final layout or the matching size
     /// probe. Retired answers never take part in cache lookup.
     pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput, reads: Reads) -> bool {
@@ -1043,7 +1168,7 @@ impl NodeCache {
             RunMode::PerformLayout => self
                 .layout
                 .as_ref()
-                .is_some_and(|(k, a)| self.placed && k.answers(&want, reads, a.free_height) && k.axis == 3),
+                .is_some_and(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height)),
             RunMode::ComputeSize => {
                 self.sizes.iter().any(|(k, a)| k.answers(&want, reads, a.free_height))
                     || self.at_known_height(&want, reads).is_some()
@@ -1106,9 +1231,10 @@ impl NodeCache {
     pub fn is_free(&self, input: &LayoutInput, reads: Reads) -> bool {
         let want = Key::of(input);
         match input.run_mode {
-            RunMode::PerformLayout => self.layout.as_ref().is_some_and(|(k, a)| {
-                self.placed && k.answers(&want, reads, a.free_height) && k.axis == 3 && a.free_height
-            }),
+            RunMode::PerformLayout => self
+                .layout
+                .as_ref()
+                .is_some_and(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height) && a.free_height),
             RunMode::ComputeSize => self
                 .sizes
                 .iter()
@@ -1128,7 +1254,7 @@ impl NodeCache {
             RunMode::PerformLayout => self
                 .layout
                 .as_ref()
-                .filter(|(k, a)| self.placed && k.answers(&want, reads, a.free_height) && k.axis == 3)
+                .filter(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height))
                 .map(|(_, a)| a.output.clone()),
             RunMode::ComputeSize => {
                 if let Some(found) = self
@@ -1487,5 +1613,36 @@ mod tests {
         c.store(&other, &out(2.0), false, false);
         assert!(c.get(&measure(1.0, None), NONE).is_none());
         assert!(c.get(&other, NONE).is_some());
+    }
+
+    /// Issue 1033: what moved between two final layouts, from what any
+    /// parent reads (its size) to what none does (its scrollable overflow,
+    /// which goes up through the overflow union). The answer kept past a
+    /// clear is found as a hit is: for its question asked again in a form it
+    /// answers (another parent size, read by nothing), not for another
+    /// (review r1, F1).
+    #[test]
+    fn a_final_answer_moves_by_what_a_parent_reads_of_it() {
+        let before = out(10.0);
+        let mut overflow = before.clone();
+        overflow.scrollable_overflow_rect.bottom = 40.0;
+        assert_eq!(moved(&before, &overflow), Moved::Nothing);
+        let mut last = before.clone();
+        last.baselines.last = Some(9.0);
+        assert_eq!(moved(&before, &last), Moved::Last);
+        let mut first = last;
+        first.baselines.first = Some(7.0);
+        assert_eq!(moved(&before, &first), Moved::First);
+        assert_eq!(moved(&before, &out(11.0)), Moved::Answer);
+        let mut c = NodeCache::default();
+        let asked = perform(10.0, 10.0, (100.0, 100.0));
+        c.store(&asked, &before, false, false);
+        c.clear();
+        assert_eq!(c.final_answer(&asked, NONE), Some(&before));
+        assert_eq!(
+            c.final_answer(&perform(10.0, 10.0, (500.0, 100.0)), NONE),
+            Some(&before)
+        );
+        assert_eq!(c.final_answer(&perform(10.0, 12.0, (100.0, 100.0)), NONE), None);
     }
 }

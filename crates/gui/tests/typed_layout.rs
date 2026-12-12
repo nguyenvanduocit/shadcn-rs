@@ -37,8 +37,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gui::layout::engine::typed::{Kind, Row};
 use gui::layout::engine::{
     Align, Anchor, Change, Edge, Item, Lay, Measure, MeasureReads, Measured, Node, Offset, Place, Precision, Schedule,
-    Slot, Typed, Worker, check_passes, check_passes_split, set_drop_margin_answers, set_precision,
-    set_whole_ratio_runs,
+    Slot, Typed, Worker, check_passes, check_passes_split, set_boundary_size_only, set_boundary_whole_answer,
+    set_drop_margin_answers, set_precision, set_whole_ratio_runs,
 };
 
 /// Bridge-region faults the generator found and reported without failing
@@ -67,6 +67,9 @@ enum Leaf {
     /// as the height it is given holds, so its width reads its height
     /// (D091, rule 6).
     Tall(String),
+    /// A box 8 x 8 whose first baseline is 5 px down and whose last is
+    /// this far down (as text measures both: issue 1033, review r1).
+    Lined(f32),
 }
 
 /// [`Leaf::Tall`]'s size.
@@ -138,6 +141,16 @@ impl Measure for Leaf {
         match self {
             Self::Text(s) => text_size(s, known.width.map_or(available.width, AvailableSpace::Definite)).into(),
             Self::Tall(s) => tall_size(s, known, available).into(),
+            Self::Lined(last) => Measured {
+                size: Size {
+                    width: 8.0,
+                    height: 8.0,
+                },
+                baselines: taffy::Baselines {
+                    first: Some(5.0),
+                    last: Some(*last),
+                },
+            },
             Self::Panic => {
                 assert!(!PANIC.load(Ordering::Relaxed), "a measure panicked");
                 Size {
@@ -3674,10 +3687,10 @@ const BLOCK_SEEDS: u64 = 1_000_000;
 /// block, never under a parent that stretches or fills it to a height
 /// other than the one it measured, since a baseline pass there lays such a
 /// child out twice, with a ratio or without (issue 1031, for the
-/// architect: a baseline question in the measure protocol). And a tree
-/// holding such a row is judged as built, on the four schedules, without
-/// edits ([`generator_steps`]): edits under it leave an item at a stale
-/// baseline (issue 1033).
+/// architect: a baseline question in the measure protocol). A tree holding
+/// such a row gets its edits as every other seed does (issue 1033: a
+/// relayout boundary below it whose baseline moved now lays its parent out,
+/// [`the_referees_catch_a_boundary_judged_by_its_size_only`]).
 const RATIO_SEEDS: u64 = 2_000_000;
 
 /// The seeds a generator test runs for a count of `n`: the first `n`,
@@ -3688,19 +3701,6 @@ fn generator_seeds(n: u64) -> impl Iterator<Item = u64> + Clone {
     (0..n)
         .chain(BLOCK_SEEDS..BLOCK_SEEDS.saturating_add(n / 2))
         .chain(RATIO_SEEDS..RATIO_SEEDS.saturating_add(n / 4))
-}
-
-/// The edit steps the generator makes on `seed`: none on a tree holding a
-/// baseline row ([`ratio_wraps`]), whose first tree is judged on the four
-/// schedules but whose edits leave a stale baseline (issue 1033, repro
-/// `edits_under_a_baseline_row_match_a_cold_rebuild`); `steps` otherwise.
-fn generator_steps(seed: u64, steps: usize) -> usize {
-    if seed < RATIO_SEEDS {
-        return steps;
-    }
-    let mut k = [0; KINDS];
-    kinds(&seeded(seed).0, &mut k);
-    if k[16] > 0 { 0 } else { steps }
 }
 
 /// The kinds [`kinds`] counts.
@@ -4050,10 +4050,7 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
     };
     let failed: Vec<String> = run_seeds
         .into_iter()
-        .flat_map(|seed| {
-            let steps = generator_steps(seed, steps);
-            FOUR.iter().filter_map(move |&s| run(seed, s, steps, false))
-        })
+        .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, steps, false)))
         .take(1)
         .collect();
     eprintln!(
@@ -5928,19 +5925,332 @@ fn the_referees_catch_a_ratio_run_that_lays_out_what_it_drops() {
     );
 }
 
-/// Issue 1033's repro, ignored until it is fixed: edits under a row that
-/// aligns its items on their baselines leave an item at a stale baseline
-/// (live != cold), so [`generator_steps`] makes no edits on those seeds.
-/// Seed 2000032 fails at step 11, 2000062 at step 22, with the stop
-/// ([`set_whole_ratio_runs`]) on or off.
+/// Issue 1033's generator seeds: edits under a row that aligns its items on
+/// their baselines left an item at a stale baseline (live != cold). Seed
+/// 2000032 failed at step 11, 2000062 at step 22, with the stop
+/// ([`set_whole_ratio_runs`]) on or off: a relayout boundary below laid out
+/// alone with a new first baseline, and its parent's answer, built on the
+/// old one, stood ([`a_boundary_whose_baseline_moves_moves_what_aligns_on_it`]).
 #[test]
-#[ignore = "issue 1033: a baseline row keeps a stale baseline after edits"]
 fn edits_under_a_baseline_row_match_a_cold_rebuild() {
     let failed: Vec<String> = [2_000_032, 2_000_062]
         .into_iter()
         .flat_map(|seed| FOUR.iter().filter_map(move |&s| run(seed, s, 24, false)))
         .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n\n"));
+}
+
+/// A row aligning on baselines `[box 20 x 10, flex column 100 x 100]`, the
+/// flex column holding a typed column 100 x 100 that centres a flex column
+/// of a label padded `top` px above, or (`first`) starts a flex column of a
+/// box 10 x 10 and that one. The outer flex column fixes the typed column's
+/// size and asks it nothing else, so the typed column is a relayout
+/// boundary; its first baseline (its first child's bottom edge plus where
+/// it is placed) is the outer flex column's, which the row aligns the box
+/// on. With `first` a label that grows moves no baseline.
+fn baseline_over_a_boundary(top: f32, first: bool) -> N {
+    let square = Size {
+        width: length(100.0),
+        height: length(100.0),
+    };
+    let mut centred = N::column(
+        Style {
+            size: square,
+            min_size: Size {
+                width: length(0.0),
+                height: length(0.0),
+            },
+            ..Style::default()
+        },
+        |c| {
+            if first {
+                c.hug(flex_column(vec![sized(10.0, 10.0)]));
+            }
+            let mut label = flex_column(vec![text("aaaa")]);
+            label.style.padding.top = LengthPercentage::length(top);
+            c.hug(label);
+        },
+    );
+    centred.style.justify_content = if first {
+        JustifyContent::START
+    } else {
+        JustifyContent::CENTER
+    };
+    let block = css_box(
+        Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            size: square,
+            ..Style::default()
+        },
+        vec![centred],
+    );
+    let mut row = css_box(
+        Style {
+            display: Display::Flex,
+            align_items: AlignItems::BASELINE,
+            ..Style::default()
+        },
+        vec![sized(20.0, 10.0), block],
+    );
+    row.recount();
+    row
+}
+
+/// [`baseline_over_a_boundary`] laid out on `s`, its label's flex column
+/// then restyled from no padding to 20 px above (a style change reaches
+/// its parent, here the boundary, as `Change::Outer`): the faults (live
+/// against a cold rebuild, a steady pass that lays out), and the edit
+/// pass's misses.
+fn boundary_baseline_edit(first: bool, s: Schedule) -> (Vec<String>, u64) {
+    let space = Size {
+        width: AvailableSpace::Definite(400.0),
+        height: AvailableSpace::MaxContent,
+    };
+    let mut faults = Vec::new();
+    let mut live = baseline_over_a_boundary(0.0, first);
+    live.compute_root(space, &mut Count::default(), s);
+    let centred = &mut live.children[1].children[0];
+    if !centred.is_boundary() {
+        faults.push(format!(
+            "{s:?}: the typed column is no relayout boundary: {}",
+            centred.passes().questions()
+        ));
+    }
+    let at = centred.children.len() - 1;
+    let label = &mut centred.children[at];
+    label.style.padding.top = LengthPercentage::length(20.0);
+    let change = label.settle(true, false, Change::None);
+    let change = centred.settle_child(at, change);
+    let change = live.children[1].settle_child(0, change);
+    live.settle_child(1, change);
+    let misses = live.compute_root(space, &mut Count::default(), s).misses;
+    let mut cold = baseline_over_a_boundary(20.0, first);
+    cold.compute_root(space, &mut Count::default(), s);
+    if boxes(&live) != boxes(&cold) {
+        faults.push(format!(
+            "first {first}, {s:?}: live {:?}, cold {:?}",
+            boxes(&live),
+            boxes(&cold)
+        ));
+    }
+    if live.compute_root(space, &mut Count::default(), s).calls != 0 {
+        faults.push(format!("first {first}, {s:?}: a steady pass laid something out"));
+    }
+    (faults, misses)
+}
+
+/// Issue 1033, failure class 26 (a second path to one judgement): a node
+/// changed inside is laid out again and its answers compared with the old
+/// ones, and its parent lays out again when one differs, but a relayout
+/// boundary laid out alone compared nothing, as if its parent read only
+/// the size it fixed. Its parent reads its first baseline too (its own is
+/// its first child's), so a label padded 20 px above moved the boundary's
+/// baseline 60 -> 70 and left the box the row aligns on it 10 px high (y
+/// 50, cold 60). Live equals a cold rebuild on the four schedules. And
+/// where the label grows below a first child that sets the baseline, the boundary
+/// still stops the change: its edit costs what it cost before the fix
+/// (Flutter's rule, box.dart:2845-2856, sends every node whose baseline
+/// was read to its parent; here only a changed answer goes).
+#[test]
+fn a_boundary_whose_baseline_moves_moves_what_aligns_on_it() {
+    let mut faults = Vec::new();
+    for s in FOUR {
+        faults.extend(boundary_baseline_edit(false, s).0);
+        let (stays, misses) = boundary_baseline_edit(true, s);
+        faults.extend(stays);
+        let back = set_boundary_size_only(true);
+        let (_, alone) = boundary_baseline_edit(true, s);
+        set_boundary_size_only(back);
+        if misses != alone {
+            faults.push(format!(
+                "{s:?}: a baseline that stays went up: {misses} misses, {alone} laid out alone"
+            ));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The referee proof for issue 1033: the broken variant, a boundary judged
+/// by the size its parent fixed only ([`set_boundary_size_only`], the rule
+/// before the fix), is caught by the cold rebuild on the class test's shape
+/// and by the generator on a baseline-row seed. Sequential only: the
+/// variant is set on this thread, not on the pool's.
+#[test]
+fn the_referees_catch_a_boundary_judged_by_its_size_only() {
+    let back = set_boundary_size_only(true);
+    let shape = boundary_baseline_edit(false, SEQUENTIAL).0;
+    let caught = (RATIO_SEEDS..RATIO_SEEDS + 100).find(|&seed| run(seed, SEQUENTIAL, 24, false).is_some());
+    set_boundary_size_only(back);
+    assert!(
+        shape.iter().any(|f| f.contains("live")),
+        "a boundary judged by its size passed the shape: {shape:?}"
+    );
+    assert!(caught.is_some(), "a boundary judged by its size passed the generator");
+}
+
+/// Which rule judges a relayout boundary laid out alone, for the cost
+/// tests: what its parent read (the fix), the size alone (before issue
+/// 1033: what costs must equal where nothing read moved), or the whole
+/// answer (BASELINE-STALE r1, the broken variant they must catch).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rule {
+    Read,
+    SizeOnly,
+    Whole,
+}
+
+fn with_rule<R>(rule: Rule, f: impl FnOnce() -> R) -> R {
+    let size = set_boundary_size_only(rule == Rule::SizeOnly);
+    let whole = set_boundary_whole_answer(rule == Rule::Whole);
+    let out = f();
+    set_boundary_size_only(size);
+    set_boundary_whole_answer(whole);
+    out
+}
+
+/// Review r1 (Codex), F1 and F2: a typed row 20 tall of `n` leaves in
+/// fixed slots 10 wide (each a relayout boundary), laid out 400 wide, then
+/// `resize`d to 500 (a question its children answer as before, read by
+/// none of them), then leaf 1's last baseline set to `last` (6 is no
+/// change): the edit's (calls, misses), and whether live equals a cold
+/// rebuild.
+fn fixed_row_edit(rule: Rule, resize: bool, last: f32, n: usize) -> ((u64, u64), bool) {
+    with_rule(rule, || {
+        let make = |at: f32| {
+            let mut row = N::row(Style::default(), |r| {
+                for i in 0..n {
+                    r.fixed(
+                        10.0,
+                        N::new(Style::default(), Some(Leaf::Lined(if i == 1 { at } else { 6.0 }))),
+                    );
+                }
+            });
+            row.style.size.height = length(20.0);
+            row.recount();
+            row
+        };
+        let space = |width| Size {
+            width: AvailableSpace::Definite(width),
+            height: AvailableSpace::Definite(20.0),
+        };
+        let mut live = make(6.0);
+        live.compute_root(space(400.0), &mut Count::default(), SEQUENTIAL);
+        let width = if resize { 500.0 } else { 400.0 };
+        live.compute_root(space(width), &mut Count::default(), SEQUENTIAL);
+        assert!(live.children[1].is_boundary(), "leaf 1 is a relayout boundary");
+        live.children[1].leaf = Some(Leaf::Lined(last));
+        let change = live.children[1].settle(false, true, Change::None);
+        live.settle_child(1, change);
+        let stats = live.compute_root(space(width), &mut Count::default(), SEQUENTIAL);
+        let mut cold = make(last);
+        cold.compute_root(space(width), &mut Count::default(), SEQUENTIAL);
+        ((stats.calls, stats.misses), boxes(&live) == boxes(&cold))
+    })
+}
+
+/// Review r1 (Claude's NIT, the same root as F2): a CSS flex column of `n`
+/// typed rows 300 x 20, each a relayout boundary hugging a [`Leaf::Lined`]
+/// box, then row `at`'s box padded 2 px above (a style change, so the row
+/// lays out alone): its first baseline moves 5 -> 7 and its size stays.
+/// The column's own baseline is its first row's, so a middle row's move is
+/// read by nobody. The edit's (calls, misses), and whether live equals a
+/// cold rebuild.
+fn list_row_edit(rule: Rule, n: usize, at: usize) -> ((u64, u64), bool) {
+    with_rule(rule, || {
+        let make = |padded: Option<usize>| {
+            let rows = (0..n)
+                .map(|i| {
+                    let mut leaf = N::new(Style::default(), Some(Leaf::Lined(6.0)));
+                    if padded == Some(i) {
+                        leaf.style.padding.top = LengthPercentage::length(2.0);
+                    }
+                    N::row(
+                        Style {
+                            size: Size {
+                                width: length(300.0),
+                                height: length(20.0),
+                            },
+                            min_size: Size {
+                                width: length(0.0),
+                                height: length(0.0),
+                            },
+                            ..Style::default()
+                        },
+                        |r| {
+                            r.hug(leaf);
+                        },
+                    )
+                })
+                .collect();
+            let mut list = flex_column(rows);
+            list.recount();
+            list
+        };
+        let space = Size {
+            width: AvailableSpace::Definite(300.0),
+            height: AvailableSpace::MaxContent,
+        };
+        let mut live = make(None);
+        live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        assert!(live.children[at].is_boundary(), "row {at} is a relayout boundary");
+        let row = &mut live.children[at];
+        row.children[0].style.padding.top = LengthPercentage::length(2.0);
+        let change = row.children[0].settle(true, false, Change::None);
+        let change = row.settle_child(0, change);
+        live.settle_child(at, change);
+        let stats = live.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        let mut cold = make(Some(at));
+        cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
+        ((stats.calls, stats.misses), boxes(&live) == boxes(&cold))
+    })
+}
+
+/// Review r1, F1, F2 and Claude's NIT: a boundary's change goes up only as
+/// far as its parent read it. Where nothing read moved, the edit costs
+/// exactly what the rule before issue 1033 cost (which judged the size
+/// alone): after a resize its parent read nothing of (F1), a last baseline
+/// no container reads (F2), and a middle row's first baseline under a list
+/// that reads only its first row's (n 100 and 1000). Live equals a cold
+/// rebuild in each, and where the first row's baseline moves, the change
+/// goes up. The whole-answer rule (r1's) is caught by every cost case.
+#[test]
+fn a_boundary_change_goes_up_only_as_far_as_its_parent_read_it() {
+    let mut faults = Vec::new();
+    let mut judge = |what: String, run: &dyn Fn(Rule) -> ((u64, u64), bool)| {
+        let (read, right) = run(Rule::Read);
+        let (old, _) = run(Rule::SizeOnly);
+        let (whole, _) = run(Rule::Whole);
+        if !right {
+            faults.push(format!("{what}: live differs from a cold rebuild"));
+        }
+        if read != old {
+            faults.push(format!("{what}: (calls, misses) {read:?}, before issue 1033 {old:?}"));
+        }
+        if whole == read {
+            faults.push(format!(
+                "{what}: the whole-answer rule {whole:?} costs no more, so it is not caught"
+            ));
+        }
+    };
+    judge("F1, a resize, no change".into(), &|rule| {
+        fixed_row_edit(rule, true, 6.0, 1000)
+    });
+    judge("F2, a last baseline".into(), &|rule| {
+        fixed_row_edit(rule, false, 7.0, 1000)
+    });
+    for n in [100, 1000] {
+        judge(format!("a middle row of {n}"), &|rule| list_row_edit(rule, n, n / 2));
+    }
+    // The first row's baseline is the list's: read, so the change goes up.
+    let ((first, _), right) = list_row_edit(Rule::Read, 100, 0);
+    let ((alone, _), _) = list_row_edit(Rule::SizeOnly, 100, 0);
+    if !right || first <= alone {
+        faults.push(format!(
+            "the first row: live equals cold {right}, {first} calls against {alone} laid out alone"
+        ));
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
 /// The bridge region's per-node faults (D095, reported only under D105)

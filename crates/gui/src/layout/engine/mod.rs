@@ -16,7 +16,9 @@
 //!   cache was last cleared, asked a child only for a final layout at a size
 //!   it fixed (both known dimensions, no baseline) never used the child's
 //!   content. A change inside such a child then lays the child out alone
-//!   with that input, and goes no further up ([`Node::settle`]). Whether it
+//!   with that input, and goes no further up ([`Node::settle`]) unless its
+//!   answer differs from the one the parent used in a part the parent read
+//!   (its first baseline: issue 1033, `cache::moved`). Whether it
 //!   holds is decided from what the algorithms did, each layout, not from
 //!   style, so a wrong boundary cannot be declared.
 //! - **Parallel.** Dirty boundaries lay out as parallel jobs, shallowest
@@ -50,7 +52,10 @@ pub mod typed;
 #[cfg(any(test, feature = "testing"))]
 pub use cache::Passes;
 #[cfg(any(test, feature = "testing"))]
-pub use cache::{Bound, Precision, ROOT_WIDTHS, STRICT_MEASURES, set_drop_margin_answers, set_precision};
+pub use cache::{
+    Bound, Precision, ROOT_WIDTHS, STRICT_MEASURES, set_boundary_size_only, set_boundary_whole_answer,
+    set_drop_margin_answers, set_precision,
+};
 pub use leaf::Measured;
 #[cfg(any(test, feature = "testing"))]
 pub use leaf::compute as compute_leaf;
@@ -690,6 +695,52 @@ enum ParentUse {
     Other,
 }
 
+/// The children, by index, whose first baselines a container's last final
+/// layout read for its own first baseline (issue 1033), as [`ParentUse`]
+/// records what it read of their sizes. A container builds its baseline
+/// from one child's first baseline (Taffy's flexbox and grid rules, CSS
+/// Flexbox 1 §8.5, CSS Grid 2 §11.8) or from the first child that has one
+/// (a typed container, a block), and reads no child's last baseline.
+/// A baseline-aligned container reads every child's, but none of its
+/// children is then a relayout boundary (`View::child_layout`, `fixed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BaselineRead {
+    /// The first index read.
+    from: u32,
+    /// One past the last index read.
+    to: u32,
+}
+
+impl BaselineRead {
+    /// Every child's: what an algorithm that does not say reads.
+    const ALL: Self = Self { from: 0, to: u32::MAX };
+
+    /// No child's: a container with no child to take a baseline from.
+    const NONE: Self = Self { from: 0, to: 0 };
+
+    /// Child `i`'s alone.
+    fn one(i: usize) -> Self {
+        let from = u32::try_from(i).unwrap_or(u32::MAX);
+        Self {
+            from,
+            to: from.saturating_add(1),
+        }
+    }
+
+    /// The children before `end`.
+    fn before(end: usize) -> Self {
+        Self {
+            from: 0,
+            to: u32::try_from(end).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Whether child `i`'s first baseline was read.
+    fn reads(self, i: usize) -> bool {
+        u32::try_from(i).is_ok_and(|i| (self.from..self.to).contains(&i))
+    }
+}
+
 impl ParentUse {
     fn record(&mut self, fixed: bool) {
         if !fixed {
@@ -828,6 +879,13 @@ pub struct Node<S: NodeStyle, L> {
     check: Vec<cache::Answer>,
     /// Its check failed: its parent's results built on it are stale.
     failed: bool,
+    /// Laid out alone as a relayout boundary, its answer moved in its
+    /// first baseline only: its parent's results are stale if its last
+    /// final layout read that baseline ([`Node::baseline_read`]).
+    baseline_moved: bool,
+    /// Which children's first baselines its last final layout read for its
+    /// own (issue 1033): all, unless its algorithm says fewer.
+    baseline_read: BaselineRead,
     /// Its last layout was in its parent's block formatting context.
     in_flow: bool,
     /// The space it was last laid out in as a root.
@@ -1140,6 +1198,8 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             verify: false,
             check: Vec::new(),
             failed: false,
+            baseline_moved: false,
+            baseline_read: BaselineRead::ALL,
             in_flow: false,
             root_space: None,
             in_pass: false,
@@ -2049,7 +2109,10 @@ fn relayout<S: NodeStyle, L: Measure>(
         }));
         let mut overflow_self = false;
         for (i, old) in changed {
+            let read = node.baseline_read.reads(i);
             let Some(c) = node.children.get_mut(i) else { continue };
+            // A boundary's first baseline moved: stale only if read (issue 1033).
+            stale |= std::mem::take(&mut c.baseline_moved) && read;
             let mut moves = std::mem::take(&mut c.anchor_moves);
             for (old, new) in moves.drain(..) {
                 stale |= !node.move_anchor(i, old, new);
@@ -2141,7 +2204,19 @@ fn relayout<S: NodeStyle, L: Measure>(
         if let Some(input) = node.input {
             // A boundary's own job: its parent's question, asked again.
             stats.asked.count(&input);
+            // Its parent fixed its size, but may have read its first
+            // baseline: what moved goes up as far as the parent read it
+            // (issue 1033).
+            let asked = node.asked(input);
+            let before = node.cache.final_answer(&asked, node.reads(asked.sizing_mode)).cloned();
             let out = compute(node, input, None, cx, schedule, stats);
+            let moved = before.map_or(cache::Moved::Answer, |b| cache::moved(&b, &out));
+            if cache::boundary_whole_answer() {
+                outer |= moved != cache::Moved::Nothing;
+            } else if !cache::boundary_size_only() {
+                outer |= moved == cache::Moved::Answer;
+                node.baseline_moved = moved == cache::Moved::First;
+            }
             node.moved |= out.scrollable_overflow_rect != node.layout.scrollable_overflow_rect;
             node.layout.scrollable_overflow_rect = out.scrollable_overflow_rect;
         }
@@ -2191,7 +2266,6 @@ fn verify<S: NodeStyle, L: Measure>(
             RunMode::ComputeSize => cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(&answer.output),
             _ => {
                 let mut previous = answer.output;
-                previous.scrollable_overflow_rect = output.scrollable_overflow_rect;
                 node.moved |= output.scrollable_overflow_rect != node.layout.scrollable_overflow_rect;
                 node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
                 if previous.oof_candidates != output.oof_candidates {
@@ -2211,7 +2285,7 @@ fn verify<S: NodeStyle, L: Measure>(
                         }
                     }
                 }
-                output == previous
+                cache::moved(&previous, &output) == cache::Moved::Nothing
             }
         } && (!answer.free_height
             || node.cache.is_free(&answer.input, node.reads(answer.input.sizing_mode)));
@@ -2414,6 +2488,8 @@ fn run_own<S: NodeStyle, L: Measure>(
         view.node.positioned_union = None;
         view.node.relayout = false;
         view.node.run = next_run();
+        // Its algorithm says which children's baselines it reads, or all.
+        view.node.baseline_read = BaselineRead::ALL;
     }
     let me = NodeId::new(SELF);
     let inlines = view.node.children.iter().any(|child| !child.span_overlay);

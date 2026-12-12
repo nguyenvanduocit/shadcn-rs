@@ -1961,6 +1961,10 @@ fn finish<S: NodeStyle, L: Measure>(
         }
         if first.is_none() && c.in_line() && !c.is_spacer() {
             first = c.baseline.map(|b| b + c.pos.y);
+            if first.is_some() {
+                // Read: this child's baseline, and the none of each before it.
+                view.node.baseline_read = super::BaselineRead::before(i.saturating_add(1));
+            }
         }
         overflow = overflow.union(view.node.record_overflow(
             i,

@@ -1141,6 +1141,13 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
         },
     );
     let first = flex.first().map(|f| f.baseline);
+    // Its items are its children in order: the first child's baseline is
+    // the one it read (issue 1033).
+    view.node.baseline_read = if flex.is_empty() {
+        super::BaselineRead::NONE
+    } else {
+        super::BaselineRead::one(0)
+    };
     let mut output =
         LayoutOutput::from_sizes_and_baselines(c.container_size, overflow_rect, Baselines::from_first(first));
     output.oof_candidates = candidates;

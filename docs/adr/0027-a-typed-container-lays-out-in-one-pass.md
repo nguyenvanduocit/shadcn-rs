@@ -496,8 +496,10 @@ asked once.
       it measured lays a `50%` child out again in that pass, with a ratio or without: only a layout answers a
       baseline today. A baseline question in the measure protocol (size and first baseline, cached like a
       measure) is issue 1031, for the architect. The generator holds a `50%` child only in a one-line baseline
-      row under a block, and judges such a tree as built, without edits: edits under it leave an item at a
-      stale baseline, live against cold (issue 1033).
+      row under a block. Such a tree was judged as built, without edits, until BASELINE-STALE (issue 1033,
+      2026-12-12) fixed the stale baseline its edits left: a relayout boundary below laid out alone with a new
+      first baseline, which its parent's answer was built on (ADR-0014, "Boundaries are decided per change",
+      amended). Its seeds now get their edits.
     - *Issue 97* no longer reproduces on its stated shape (`grid(auto 1fr) > row-wrap > typed root`); a
       regression test holds the bound there. Roots under deeper CSS chains still reach a fourth or fifth finite
       width (Taffy's grid track-size estimates among them): D095's revisit clause, issue 1027, architect.

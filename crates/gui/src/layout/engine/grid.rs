@@ -1718,10 +1718,13 @@ fn run<S: NodeStyle, L: Measure>(
         },
     );
     let baseline = if c.contain.suppresses_baseline() {
+        view.node.baseline_read = super::BaselineRead::NONE;
         None
     } else {
-        // The first item is in the first row, and none is aligned by its baseline.
+        // The first item is in the first row, and none is aligned by its
+        // baseline: its first baseline is the one child's it read (issue 1033).
         let first = s.items.first()?;
+        view.node.baseline_read = super::BaselineRead::one(first.child);
         Some(first.y + first.baseline.unwrap_or(first.height))
     };
     if c.is_scroll_container {

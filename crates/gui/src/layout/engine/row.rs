@@ -1596,6 +1596,10 @@ fn preliminary<S: NodeStyle, L: Measure>(
 
     give_plans(plans);
     let first = items.first().map(|item| item.baseline);
+    // The one child whose first baseline it read (issue 1033).
+    view.node.baseline_read = items
+        .first()
+        .map_or(super::BaselineRead::NONE, |item| super::BaselineRead::one(item.child));
     let mut output =
         LayoutOutput::from_sizes_and_baselines(c.container_size, overflow_rect, Baselines::from_first(first));
     output.oof_candidates = candidates;

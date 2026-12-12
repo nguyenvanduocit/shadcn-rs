@@ -575,18 +575,19 @@ fn preliminary<S: NodeStyle, L: Measure>(
     } else {
         lines.first()
     };
-    let first_vertical_baseline = first_line.and_then(|line| {
+    let first_item = first_line.and_then(|line| {
         let line = line_items(&items, line);
         if constants.is_column {
-            let item = if is_reverse(dir) { line.last() } else { line.first() };
-            item.map(|child| child.baseline)
+            if is_reverse(dir) { line.last() } else { line.first() }
         } else {
             line.iter()
                 .find(|item| item.participates_in_baseline_alignment(dir))
                 .or_else(|| line.first())
-                .map(|child| child.baseline)
         }
     });
+    // The one child whose first baseline it read (issue 1033).
+    view.node.baseline_read = first_item.map_or(super::BaselineRead::NONE, |item| super::BaselineRead::one(item.child));
+    let first_vertical_baseline = first_item.map(|child| child.baseline);
 
     let mut output = LayoutOutput::from_sizes_and_baselines(
         constants.container_size,

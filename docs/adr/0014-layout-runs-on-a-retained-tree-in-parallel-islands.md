@@ -172,6 +172,15 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   alone when its parent fixed its size and used nothing else (Flutter's rule, `is_boundary`). Otherwise it is laid
   out again for every answer it gave and compared with the old ones (as Blink stops at a box whose size did not
   change); only a differing answer dirties the parent. A wrong boundary therefore costs time, never a wrong layout.
+  *Amended (BASELINE-STALE, issue 1033, 2026-12-12):* a parent that fixed a child's size still reads its first
+  baseline (its own is its first child's; a row aligning on baselines places its items by them). A boundary laid
+  out alone is compared with the answer its parent used (found as a hit finds it, `Key::answers_final`), graded
+  by `cache::moved`, the scrollable overflow aside: a moved size, margin or out-of-flow box goes up; a moved first
+  baseline goes up only if the parent's last final layout read that child's (`BaselineRead`, recorded per
+  container as `ParentUse` records sizes: flexbox and the grid read one item's, a typed container the first that
+  has one); a last baseline no container reads. Flutter has the same hole and sends every change of a node whose
+  baseline was cached to its parent (`box.dart:2845-2856`); here only what was read goes, so an edit that moves
+  nothing read costs what it did (`docs/research-2026-12-12-baseline-cache.md`).
 - **Superseded by [ADR-0039](0039-a-parent-runs-in-parallel-only-the-questions-it-asks.md) (2026-11-30):
   a parent runs in parallel only the questions it asks; the guess below is deleted.**
   **Parallel layout is speculative, by subtree.** On a cache miss of child `i`, the same input is put to its alike
