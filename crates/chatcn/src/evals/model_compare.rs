@@ -428,6 +428,7 @@ fn handle_for(handles: Signal<Vec<(String, ScrollHandle)>>, sync: Computed<bool>
     let keep = me;
     let id = id.to_owned();
     let joined = Signal::new(false);
+    let last_wheel = Signal::new(0);
     me.on_layout(move |_| {
         if !joined.get_untracked() {
             joined.set(true);
@@ -438,7 +439,12 @@ fn handle_for(handles: Signal<Vec<(String, ScrollHandle)>>, sync: Computed<bool>
             });
         }
         // The reader's wheel on this answer moves the others while Sync scroll is on.
-        if !me.take_wheeled() || !sync.get_untracked() {
+        let wheels = me.wheels();
+        let wheeled = wheels != last_wheel.get_untracked();
+        if wheeled {
+            last_wheel.set(wheels);
+        }
+        if !wheeled || !sync.get_untracked() {
             return false;
         }
         let at = me.offset();

@@ -69,7 +69,7 @@ fn resting_clamped_anchor() {
     for row in [99, 98] {
         scene.act("request past the last viewport top", || {
             list.scroll_to_row(row);
-            request_target = list.anchor();
+            request_target = list.peek(|s| s.position.anchor()).unwrap();
         });
         scene.settle().unwrap();
     }

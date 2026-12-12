@@ -536,7 +536,7 @@ pub(crate) struct Runtime {
     pub(crate) settles: bool,
     pub(crate) late: Vec<LateWrite>,
     /// The enclosing frame collects writers across its layout passes.
-    feedback: Option<LayoutWriters>,
+    feedback: Option<FeedbackPass>,
     /// While a cold frame runs: its undo log ([`ColdLog`]).
     #[cfg(debug_assertions)]
     cold: Option<Box<ColdLog>>,
@@ -1440,6 +1440,9 @@ impl Runtime {
             fresh
         });
         if fresh {
+            if let Some(pass) = &mut self.feedback {
+                pass.requested = true;
+            }
             self.structure_pending = self.structure_pending.saturating_add(1);
             self.gate = true;
             self.bump_hold();
@@ -2205,7 +2208,7 @@ impl Runtime {
                 .and_then(|id| self.live(id))
                 .filter(|owner| owner.kind == Kind::Effect)
                 .map(|owner| owner.created_at)
-            && let Some(writers) = &mut self.feedback
+            && let Some(FeedbackPass { writers, .. }) = &mut self.feedback
             && writers.last() != Some(&site)
         {
             writers.push(site);
@@ -3166,17 +3169,103 @@ fn refresh_once(i: usize, flags: u8) {
 
 type LayoutWriters = smallvec::SmallVec<[&'static Location<'static>; 4]>;
 
+/// Commands can run under an effect or a binding. Keep the allocation
+/// owner and suspend only its dependency collection, even on unwind.
+struct Command {
+    _untracked: OwnerGuard,
+    #[cfg(debug_assertions)]
+    caller: Option<(NodeId, usize, &'static str)>,
+}
+
+impl Drop for Command {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        if let Some((id, before, name)) = self.caller
+            && try_with(|rt| rt.live(id).is_some_and(|n| n.deps_tail != before)) == Some(true)
+        {
+            eprintln!("gui: scroll command {name} subscribed its caller");
+            crate::field::fault("scroll-command-subscription", name, "layout");
+        }
+    }
+}
+
+struct FeedbackPass {
+    writers: LayoutWriters,
+    requested: bool,
+    deferred: Vec<Box<dyn FnOnce()>>,
+    can_relayout: bool,
+}
+
 /// Observe only the synchronous flush. Restore an outer frame's
 /// observation on re-entry or unwind.
-pub(crate) struct LayoutFeedback(Option<LayoutWriters>);
+pub(crate) struct LayoutFeedback(Option<FeedbackPass>);
 
 impl LayoutFeedback {
-    pub(crate) fn begin() -> Self {
-        Self(with(|rt| rt.feedback.replace(LayoutWriters::new())))
+    pub(crate) fn command(_name: &'static str) -> impl Drop {
+        let guard = OwnerGuard::enter(None, false);
+        #[cfg(debug_assertions)]
+        let caller = with(|rt| {
+            let id = rt.id_of(guard.prev_sub)?;
+            Some((id, rt.live(id)?.deps_tail, _name))
+        });
+        Command {
+            _untracked: guard,
+            #[cfg(debug_assertions)]
+            caller,
+        }
+    }
+
+    /// A list or handle request can need a pass even when it does
+    /// not change the viewport's tracked inputs.
+    pub(crate) fn requested() {
+        with(|rt| {
+            if let Some(pass) = &mut rt.feedback {
+                pass.requested = true;
+            }
+        });
+    }
+
+    pub(crate) fn has_request(&self) -> bool {
+        with(|rt| rt.feedback.as_ref().is_some_and(|p| p.requested))
+    }
+
+    /// Only used at the limit. The window takes this queue before
+    /// leaving feedback and drains it before its next first layout.
+    pub(crate) fn defer(f: Box<dyn FnOnce()>) {
+        with(|rt| {
+            if let Some(pass) = &mut rt.feedback {
+                pass.deferred.push(f);
+            }
+        });
+    }
+
+    pub(crate) fn take_deferred(&self) -> Vec<Box<dyn FnOnce()>> {
+        with(|rt| {
+            rt.feedback
+                .as_mut()
+                .map(|p| std::mem::take(&mut p.deferred))
+                .unwrap_or_default()
+        })
+    }
+
+    /// Only publish while there is budget to lay out a dependent node.
+    pub(crate) fn can_relayout() -> bool {
+        with(|rt| rt.feedback.as_ref().is_none_or(|pass| pass.can_relayout))
+    }
+
+    pub(crate) fn begin(can_relayout: bool) -> Self {
+        Self(with(|rt| {
+            rt.feedback.replace(FeedbackPass {
+                writers: LayoutWriters::new(),
+                requested: false,
+                deferred: Vec::new(),
+                can_relayout,
+            })
+        }))
     }
 
     pub(crate) fn finish(self) -> LayoutWriters {
-        with(|rt| rt.feedback.take().unwrap_or_default())
+        with(|rt| rt.feedback.take().map(|pass| pass.writers).unwrap_or_default())
     }
 }
 

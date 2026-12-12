@@ -95,7 +95,27 @@ Progress (updated as tasks land):
   with the referee's own question identity. The 1085 diagnosis: M1 + M3 only, so ADR-0055 stands and IMA-KEYS owns it.
 - LIST-OUTPUTS-PORT: r1 Codex FAIL (4 IMPORTANT: class 59 batched append, the auto_scroll-off hand-off, re-arm within
   the edge threshold, frozen thumb class 35); r2 fixed all four port-side, Codex verify PASS. Merge queued.
-  Next: ON-LAYOUT-REMOVE (brief `docs/m10/on-layout-remove-brief.md`).
+  Next: ON-LAYOUT-REMOVE (brief `docs/m10/on-layout-remove-brief.md`). Merged 290cfed4.
+- ON-LAYOUT-REMOVE r1 stopped on engine gaps #1113 (ScrollHandle publishes before the feedback step) and #1114 (no
+  tracked wheel at an edge). Second port in a row to find a missing output (after #1107), so D422: architect closed the
+  class with ADR-0054 §2.6 (D428: the full hook surface mapped to outputs/requests, checked against all 23 callers;
+  D429: tracked `wheels()` incl. edge-clamped steps, `reveal_child`). New engine task SCROLL-OUTPUTS owns 1113, 1114.
+- L2F-BASELINE started (6.3-astra xhigh) while SCROLL-OUTPUTS waited for the architect. Mid-task architect ruling D430
+  (B answers keyed on what the whole answer reads; `baseline_reads_height`). r1: Codex FAIL (4 IMPORTANT), Claude FAIL
+  (1 IMPORTANT); two of them hit the new deferral (`defer_to_parent`) from both sides. r2 brief
+  `docs/m10/l2f-baseline-r2-brief.md`, which waits until SCROLL-OUTPUTS goes to review (one writer, D340).
+- SCROLL-OUTPUTS r1 started (engineer c9823e37); the two chatcn `take_wheeled` reads are moved in this task (D410).
+  r1: Codex FAIL (6 IMPORTANT), Claude FAIL (1). Both causes came from D428 itself, so the architect ruled before r2:
+  D431 (getters are tracked; commands run untracked through one entry on the live model; class 60; a feedback write
+  costs a pass only if it marks work, so #1101 is re-homed here) and D432 (the last permitted pass publishes nothing;
+  one request slot with a generation; reset keeps offset, request and generation). r2 brief
+  `docs/m10/scroll-outputs-r2-brief.md`; waits for L2F-BASELINE r2 (one writer).
+- L2F-BASELINE merged e727091c (1084, 1087, 1088, 1116). r2 grouped the five r1 findings by mechanism: one
+  child-work collection for local and deferred layout; content width in either question order; a declared leaf
+  baseline-reads-height; projected-cell counting. r2 PASS from both reviewers.
+- Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).
+- Order now: L2F-BASELINE → SCROLL-OUTPUTS → ON-LAYOUT-REMOVE r2 → HANDLE-WORKLIST → RATIO → IMA-INTRINSIC → IMA-KEYS
+  → IMA-GATES → L2F-ITEMS-*.
 - Order now: LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → L2F-BASELINE → RATIO → IMA-INTRINSIC → IMA-KEYS
   → IMA-GATES → L2F-ITEMS-*.
 - (older) Order: LIST-OUTPUTS-END → L2F-FIX r2 → LIST-OUTPUTS-PORT → ON-LAYOUT-REMOVE → HANDLE-WORKLIST → IMA-TRACE →

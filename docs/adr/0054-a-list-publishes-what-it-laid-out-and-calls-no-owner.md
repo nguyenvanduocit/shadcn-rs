@@ -9,6 +9,11 @@ Decisions:
 - D413: a request retires into a derived anchor;
 - D414: the dirty worklist;
 - D415: #33 and #35.
+- D427: `ListView::end_space` (#1107).
+- D428: the hooks' whole surface, published at their timing.
+- D429: the gesture output and `reveal_child`, through task SCROLL-OUTPUTS (#1113, #1114).
+- D431: getters and commands read different things (class 60).
+- D432: one snapshot at the pass cap, position kept apart from layout, one request slot per handle.
 
 The ADR is not accepted. Acceptance needs three things:
 - the performance-dx-lead's budget call (issue #1096);
@@ -150,6 +155,99 @@ This lands only after `on_layout` is removed. Until then an opaque owner still e
 - `autoscrolling` is a `watch` on `view().top` while `stick() != Free`, plus the existing timer.
 - `place`, `set_end_space`, `hold_settle` and `sync_follow` are deleted.
 
+### 2.6 The whole surface of the hooks, and its timing (D428, D429; issues #1107, #1113, #1114)
+
+Each port off `on_layout` hit one more missing output:
+- #1107: the end space was not published.
+- #1113: `ScrollHandle::laid_out` published during placement, before the feedback scope opened.
+- #1114: an edge wheel changed no geometry, so no published value changed.
+
+The cause was that §2.1 listed only `ListState`'s outputs. It also assumed that because `ScrollHandle::layout()` was
+tracked, it had the hook's timing. It did not. The hook's whole surface is stated here once.
+
+**Timing (D428).** The hook ran inside `reactive::LayoutFeedback`, after every layout pass of the frame (up to
+`LAYOUT_PASSES`), before paint, and after the list's own step. Returning `true` asked for one more pass in the same
+frame. The rules that replace it:
+- Every output below is published only in that step, on every pass, with an equality check.
+- `ScrollHandle::laid_out` records the layout and marks the handle. It no longer bumps a tracked version during
+  placement.
+- Any write an effect makes inside the step marks the pass busy. That is the power `true` gave.
+
+**The surface, mapped.** Each item is either an output with the timing above or an engine request.
+
+| What the hook could see or do | Replacement |
+|---|---|
+| `ScrollLayout` `id`, `path`, `bounds`, `padding`, `offset`, `max`, `children` (key, bounds, `focus_within`) | `ScrollHandle::layout()`, published in the step |
+| `ScrollHandle::offset()` | Tracked, from the same publication |
+| `ScrollHandle::take_wheeled()` | Deleted. Use `wheels()` instead. |
+| `ScrollHandle::wheels()` (was untracked) | A tracked counter, published in the step. It counts every accepted reader step, including steps clamped at an edge. An edge-only step marks the handle and requests a frame (D429). |
+| `ScrollHandle::reach()` | Becomes `pub(crate)`. It is a compositor detail that owners must not observe. |
+| A keyed child revealed once its geometry exists (`tree_chat`, `action_filmstrip`, `deck_generator`) | `ScrollHandle::reveal_child(key, Align)`. It is a request held until the child is laid out, then retired in the step into the clamped offset that pass applied (D413's rule). |
+| Follow the bottom while content grows (`reasoning`, `ansi_output`, `research_progress`, `artifact_panel`, `agent_lanes`) | `ScrollHandle::follow_end` |
+| Sync the other panes from the reader's gesture (`model_compare`) or from the offset ratio while leading (`response_compare`) | `watch(wheels(), layout())`. Writes to the other handles land in the same frame through the busy pass. |
+| `ListLayout` `width`, `viewport`, `top`, `extent`, and the end space | `ListState::view()` |
+| `ListLayout` `rows` | `ListState::rows()` |
+| `ListLayout` `wheeled` | `ListState::wheels()` |
+| Getters on `ListState`: `anchor`, `window`, `extent`, `offset_of`, `row_height`, `is_measured`, `viewport_height`, `end_space`, `follows_tail`, `is_at_end`, `focused_row`, `pinned`, `view_top` | Each subscribes to the publication its value comes from (the getter rule) |
+| Returning `true` | A write by an effect in the step (D428) |
+
+**Coverage.** The table was checked against all 23 caller files in the ON-LAYOUT-REMOVE brief:
+- the 13 chatcn sources and `tests/it/workspace.rs`, which is the splitter API and out of scope;
+- primitives `select` and `scroll_area`;
+- shadcn `message_scroller`;
+- gui-pbt;
+- the gui tests and the internal tests.
+
+Every observation and action those callers make is in the table.
+
+**Peers.**
+- Flutter publishes metrics only on a change (`scroll_position.dart:634-684`), and reports an attempt that moves
+  nothing as an `OverscrollNotification` (`scroll_position.dart:373-395, 1068-1071`).
+- Compose hands the unconsumed delta to `onPostScroll` (`NestedScrollModifier.kt:55-69`).
+- Chromium fires `wheel` at an edge but no `scroll`.
+
+Our single publication point in the same frame is the feedback step, which plays the role of Chrome's ResizeObserver
+step.
+
+**Getters and commands read different things (D431, amends the getter rule).**
+
+*Getters* read the published snapshot, tracked. That is what the screen shows. The getters are:
+- on `ScrollHandle`: `layout`, `offset`, `wheels`;
+- on `ListState`: `view`, `rows`, `stick`, `focused_row`, `anchor`, `window`, `extent`, `offset_of`, `row_height`,
+  `is_measured`, `viewport_height`, `end_space`, `follows_tail`, `is_at_end`, `pinned`, `view_top`, `len`.
+
+*Commands* are every method that writes or requests:
+- in gui: `scroll_to*`, `scroll_into_view`, `reveal_child`, `set_stick`, `splice`, `reorder`, `follow_*`,
+  `set_end_space`;
+- in primitives and shadcn: Select's `reveal_row` and `step`, and the like.
+
+Rules for commands:
+- A command runs its whole body untracked, through one command entry.
+- It reads the live model: the current extents and length after this turn's splices, and the pending request slot.
+  It never reads the published snapshot and never calls a public getter.
+- If a command adds a dependency to the active subscriber, a debug check faults and names the command (class 60).
+- A component command that needs geometry delegates to a gui command; it does not compute from getters.
+- A write in the feedback step marks the pass busy only if it marks work: a layout or structure mark, or a list or
+  handle request (#1101).
+
+Peers make the same split:
+- Compose: `scrollToItem` and `requestScrollToItem` write the scroll-position state, internal reads go through
+  `Snapshot.withoutReadObservation`, and `layoutInfo` is the observable snapshot.
+- Flutter: `jumpTo` acts on the live `pixels`, and listeners hear separate notifications.
+
+**At the pass cap (D432).**
+1. The last permitted pass publishes nothing to tracked readers. Its outputs are held as pending and published at the
+   first feedback step of the next frame, which is scheduled at once (ADR-0026, "At the cap"). The presented frame,
+   its bindings and the cold rebuild therefore all read the snapshot published before that pass. The cold check judges
+   the frame normally against that snapshot.
+2. Engine state never lags the frame. The last pass takes in its measurements and derives its anchor from its own
+   placement (D413). A re-window it wants waits for the next frame; the pass never restores the old state.
+3. Position is state; layout is a cache. The applied offset, the pending request and its generation live apart from
+   the laid-out geometry, so `reset` clears the geometry and keeps them.
+4. A `ScrollHandle` has one request slot, `Pending::{Offset, Reveal { key, align }, End}`, with a generation. A newer
+   request replaces the older one whole. A replaced request's bookkeeping (`edge_request`, `jumped`) cannot touch it.
+5. The thumb is one frame late at the cap by rule 1. That is consistent with the cold rebuild, and accepted.
+
 ## 3. Alternatives
 
 1. **Keep the hook and certify its inputs** (the stamp cache, then more compared inputs). Rejected. Opaque reads make
@@ -216,11 +314,19 @@ attribution is #1096, linked to issues 646 and 724.
 2. **LIST-OUTPUTS** (engine lane, cap 3, gpt-6.3-astra xhigh): §2.1, §2.2 and the generator. `on_layout` stays as a
    temporary boundary until task 4.
 3. **LIST-OUTPUTS-PORT** (port lane, cap 2): message-scroller, primitives `select` and `scroll_area`.
-4. **ON-LAYOUT-REMOVE** (port lane, cap 2): delete both hooks and the two gate sites. Move the 14 chatcn call sites,
+4. **SCROLL-OUTPUTS** (engine lane, cap 3, gpt-6.3-astra xhigh, D429): §2.6.
+   - Red tests: the two repros in `crates/gui/src/scroll.rs`, plain and cold.
+   - The owner-output referee is extended to plain scroll handles: edge-only wheel steps, requests triggered by
+     geometry, and owner runs counted exactly.
+   - Broken variants that must be caught: publishing at placement, an edge wheel that is not counted, a getter that
+     does not subscribe.
+   - Then ON-LAYOUT-REMOVE resumes as r2.
+5. **ON-LAYOUT-REMOVE** (port lane, cap 2): delete both hooks and the two gate sites. Move the 14 chatcn call sites,
    gui-pbt, and the gui tests that probe through `on_layout`. Workspace check: no `on_layout(` on `ListState` or
    `ScrollHandle`.
-5. **HANDLE-WORKLIST** (engine lane, cap 3, gpt-6.3-astra xhigh): §2.4.
-6. **performance-dx-lead**: bench and attribution (#1096).
+6. **HANDLE-WORKLIST** (engine lane, cap 3, gpt-6.3-astra xhigh): §2.4. It reuses SCROLL-OUTPUTS' "publish only for
+   marked handles" path.
+7. **performance-dx-lead**: bench and attribution (#1096).
 
 ## 8. Revisit if
 

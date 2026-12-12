@@ -478,15 +478,17 @@ type Hook = Rc<dyn Fn(&ListLayout) -> bool>;
 
 /// Geometry may be shared across passes. Wheel intent belongs to one call,
 /// and an arbitrary owner callback may also read state outside the engine.
-fn call_layout_owner(owner: Option<(Hook, Rc<ListLayout>)>, scroll: ScrollHandle) -> bool {
-    let changed = owner.is_some_and(|(f, mut layout)| {
-        if scroll.take_wheeled() {
-            Rc::make_mut(&mut layout).wheeled = true;
-        }
-        #[cfg(feature = "testing")]
-        crate::testing::phase::mark("list_user");
-        f(&layout)
-    });
+fn call_layout_owner(owner: Option<(Hook, Rc<ListLayout>)>, wheeled: bool) -> bool {
+    // The last placement defers publication and cannot run an owner hook.
+    let changed = crate::reactive::LayoutFeedback::can_relayout()
+        && owner.is_some_and(|(f, mut layout)| {
+            if wheeled {
+                Rc::make_mut(&mut layout).wheeled = true;
+            }
+            #[cfg(feature = "testing")]
+            crate::testing::phase::mark("list_user");
+            f(&layout)
+        });
     #[cfg(feature = "testing")]
     crate::testing::phase::mark("scroll_handle");
     changed
@@ -632,6 +634,9 @@ struct State {
     /// at: the pins check compares only a plan as new as the inputs
     /// ([`ListState::check_pins`]).
     planned_at: u64,
+    /// The measured model is ahead of the current frame's window.
+    /// Keep its layout inputs until the next feedback step.
+    rewindow: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -827,6 +832,7 @@ impl crate::engine::Parts for State {
             planned,
             plans,
             planned_at,
+            rewindow,
         } = self;
         // The app's callback, its own box (or let go of at once, live
         // sharing it).
@@ -878,6 +884,7 @@ impl crate::engine::Parts for State {
             taken,
             plans,
             planned_at,
+            rewindow,
         );
     }
 }
@@ -939,6 +946,7 @@ impl crate::engine::ForkClone for State {
             planned,
             plans,
             planned_at,
+            rewindow,
         } = self;
         Self {
             settled_layout: None,
@@ -986,6 +994,7 @@ impl crate::engine::ForkClone for State {
             planned: planned.as_ref().map(|(n, plan)| (*n, Rc::clone(plan))),
             plans: *plans,
             planned_at: *planned_at,
+            rewindow: *rewindow,
         }
     }
 }
@@ -1736,7 +1745,15 @@ fn set_changed<T: Clone + PartialEq + 'static>(signal: Signal<T>, value: T) -> b
     if signal.with_untracked(|v| *v == value) {
         return false;
     }
-    signal.set(value);
+    if crate::reactive::LayoutFeedback::can_relayout() {
+        signal.set(value);
+    } else {
+        crate::reactive::LayoutFeedback::defer(Box::new(move || {
+            if signal.is_alive() {
+                signal.set(value);
+            }
+        }));
+    }
     true
 }
 
@@ -1791,6 +1808,7 @@ impl ListState {
             planned: None,
             plans: 0,
             planned_at: 0,
+            rewindow: false,
         };
         let me = Self(crate::engine::allocate(&LISTS, state));
         scroll.set_owner(me);
@@ -1940,7 +1958,7 @@ impl ListState {
     /// Rows it holds.
     #[must_use]
     pub fn len(&self) -> u64 {
-        self.read(|s| s.extents.len()).unwrap_or(0)
+        self.peek(|s| s.outputs.heights).map_or(0, |v| v.with(|h| h.0.len()))
     }
 
     /// Whether the list contains zero rows.
@@ -1952,40 +1970,36 @@ impl ListState {
     /// Where it is scrolled to.
     #[must_use]
     pub fn anchor(&self) -> Anchor {
-        let Some((version, anchor)) = self.read(|s| (s.version, s.position.anchor())) else {
-            return Anchor::default();
-        };
-        version.with(|_| ());
-        anchor
+        self.peek(|s| s.outputs.anchor).map(|v| v.get()).unwrap_or_default()
     }
 
     /// The rows built (in view or prefetched).
     #[must_use]
     pub fn window(&self) -> std::ops::Range<u64> {
-        let Some((version, w)) = self.read(|s| (s.version, s.window)) else {
-            return 0..0;
-        };
-        version.with(|_| ());
-        w.first..w.last
+        self.peek(|s| s.outputs.window).map(|v| v.get()).unwrap_or_default()
     }
 
     /// The rows' total height in pixels, measured and estimated.
     #[must_use]
     pub fn extent(&self) -> f64 {
-        pixels(self.read(|s| s.extents.extent()).unwrap_or(0))
+        self.view().extent
     }
 
     /// The top of `row` in pixels from the first row's top (the extent for `row == len`).
     #[must_use]
     pub fn offset_of(&self, row: u64) -> f64 {
-        pixels(self.read(|s| s.extents.offset_of(row)).unwrap_or(0))
+        self.peek(|s| s.outputs.heights)
+            .map_or(0.0, |v| v.with(|h| pixels(h.0.offset_of(row))))
     }
 
     /// `row`'s height in pixels, measured or estimated; 0 past the end.
     #[must_use]
     pub fn row_height(&self, row: u64) -> f32 {
-        let h = self.read(|s| s.extents.height(row)).flatten().unwrap_or(0);
-        crate::convert::f64_to_f32(pixels(u64::from(h)))
+        let height = self
+            .peek(|s| s.outputs.heights)
+            .and_then(|v| v.with(|h| h.0.height(row)))
+            .unwrap_or(0);
+        crate::convert::f64_to_f32(pixels(u64::from(height)))
     }
 
     /// Change measured `row`'s height by `delta` pixels without laying it
@@ -1993,6 +2007,7 @@ impl ListState {
     /// row comes in after it), and a row not built is not measured again
     /// until it is. A row not measured keeps its estimate.
     pub fn adjust_row_height(&self, row: u64, delta: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::adjust_row_height");
         let changed = self.write(|s| {
             if !s.extents.is_measured(row) {
                 return false;
@@ -2030,6 +2045,7 @@ impl ListState {
     /// holder of its own (`Self::lend_heights_for`).
     #[must_use]
     pub fn lend_heights(&self) -> Heights {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::lend_heights");
         self.lend_heights_for(crate::engine::unique_id(&HOLDERS))
     }
 
@@ -2176,6 +2192,7 @@ impl ListState {
         rows: u64,
         to: impl Fn(u64) -> Option<u64>,
     ) -> Result<Heights, Heights> {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::reorder_with");
         let Heights {
             mut extents,
             loan,
@@ -2304,19 +2321,20 @@ impl ListState {
     /// Whether `row`'s height was measured.
     #[must_use]
     pub fn is_measured(&self, row: u64) -> bool {
-        self.read(|s| s.extents.is_measured(row)).unwrap_or(false)
+        self.peek(|s| s.outputs.heights)
+            .is_some_and(|v| v.with(|h| h.0.is_measured(row)))
     }
 
-    /// The viewport's height as last laid out (a first guess before that).
+    /// The viewport height at the last publication, initially zero.
     #[must_use]
     pub fn viewport_height(&self) -> f32 {
-        self.read(viewport_height).unwrap_or(FIRST_VIEWPORT)
+        self.view().viewport
     }
 
     /// Runs its height tree holds (rows measured apart, not rows).
     #[must_use]
     pub fn runs(&self) -> usize {
-        self.read(|s| s.extents.runs()).unwrap_or(0)
+        self.peek(|s| s.outputs.heights).map_or(0, |v| v.with(|h| h.0.runs()))
     }
 
     /// The heap bytes its height tree holds ([`ExtentTree::heap_bytes`]).
@@ -2324,12 +2342,14 @@ impl ListState {
     #[doc(hidden)]
     #[must_use]
     pub fn extent_heap_bytes(&self) -> usize {
-        self.read(|s| s.extents.heap_bytes()).unwrap_or(0)
+        self.peek(|s| s.outputs.heights)
+            .map_or(0, |v| v.with(|h| h.0.heap_bytes()))
     }
 
     /// Build `px` pixels of rows beyond the viewport on each side (one
     /// viewport by default).
     pub fn set_prefetch(&self, px: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_prefetch");
         let px = Some(px.max(0.0));
         if self.write(|s| std::mem::replace(&mut s.prefetch, px) != px) == Some(true) {
             // The window is decided anew from it.
@@ -2340,6 +2360,7 @@ impl ListState {
     /// Replace the current scroll command. A row may be requested in the
     /// same turn that adds it to the data. Its key is checked by the source.
     pub fn set_stick(&self, stick: Stick) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_stick");
         if matches!(stick, Stick::Row { margin, .. } if !margin.is_finite()) {
             crate::field::fault("nonfinite-list-margin", "ListState::set_stick", "scroll");
             return;
@@ -2375,6 +2396,7 @@ impl ListState {
 
     /// Keep the last row in view as rows are added while the view is at the end.
     pub fn follow_tail(&self, follow: bool) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::follow_tail");
         let changed = self.write(|s| {
             if std::mem::replace(&mut s.follow, follow) == follow {
                 return None;
@@ -2402,22 +2424,19 @@ impl ListState {
     /// Whether it follows its tail.
     #[must_use]
     pub fn follows_tail(&self) -> bool {
-        self.read(|s| s.follow).unwrap_or(false)
+        self.peek(|s| s.outputs.follow).is_some_and(|v| v.get())
     }
 
     /// Whether the view is at the end.
     #[must_use]
     pub fn is_at_end(&self) -> bool {
-        let Some((version, pinned)) = self.read(|s| (s.version, s.pinned)) else {
-            return false;
-        };
-        version.with(|_| ());
-        pinned
+        self.peek(|s| s.outputs.at_end).is_some_and(|v| v.get())
     }
 
     /// Leave `px` pixels of room below the last row (so the last rows can
     /// scroll up to the top); 0 by default.
     pub fn set_end_space(&self, px: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_end_space");
         let room = units(px);
         if self.write(|s| {
             let space = if room > 0 {
@@ -2442,11 +2461,13 @@ impl ListState {
     /// up to `max` pixels, as a box of `max-height` and `overflow: auto`
     /// does; `None`: it fills the height its parent gives it.
     pub fn fit_rows(&self, max: Option<f32>) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::fit_rows");
         self.write(|s| s.fit = max);
     }
 
     /// Draw no scrollbar (`scrollbar-width: none`), or draw it again.
     pub fn hide_scrollbar(&self, hide: bool) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::hide_scrollbar");
         if let Some(no_scrollbar) = self.read(|s| s.no_scrollbar) {
             no_scrollbar.set(hide);
         }
@@ -2459,6 +2480,7 @@ impl ListState {
     /// A caller's closure, reached only through the gate: a fork never runs
     /// it (ADR-0028, rule 5) and asks for no pass again.
     pub fn on_layout(&self, f: impl Fn(&ListLayout) -> bool + 'static) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::on_layout");
         // Its owner, taken now, is asked as it would run (ADR-0036).
         let kept = crate::engine::Kept::new(crate::engine::Site::ListLayout);
         let hook: Hook = Rc::new(move |l: &ListLayout| kept.call(|| f(l)).unwrap_or(false));
@@ -2471,6 +2493,7 @@ impl ListState {
     /// highlighted by the keyboard (`aria-activedescendant`). A change
     /// builds the list's rows again.
     pub fn set_active(&self, row: Option<u64>) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_active");
         self.write(|s| s.pins.set_active(row));
     }
 
@@ -2483,6 +2506,7 @@ impl ListState {
     /// unmounting lets go of `f` unless another owner gave one since.
     #[track_caller]
     pub fn active_from(&self, f: impl Fn() -> Option<u64> + 'static) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::active_from");
         let f: ActiveFrom = Rc::new(f);
         if let Some(active_from) = self.read(|s| s.active_from) {
             active_from.hold(f);
@@ -2494,6 +2518,7 @@ impl ListState {
     /// neighbours, not the rows in view. A change builds the list's rows
     /// again.
     pub fn keep_around_focus(&self, rows: u64) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::keep_around_focus");
         self.write(|s| s.pins.set_around(rows));
     }
 
@@ -2501,12 +2526,7 @@ impl ListState {
     /// or an item-aligned opening.
     #[must_use]
     pub fn pinned(&self) -> Vec<u64> {
-        let Some(version) = self.read(|s| s.version) else {
-            return Vec::new();
-        };
-        version.with(|_| ());
-        self.read(|s| s.built.pins.iter().map(|(row, _)| *row).collect())
-            .unwrap_or_default()
+        self.peek(|s| s.outputs.pins).map(|v| v.get()).unwrap_or_default()
     }
 
     /// Bring the row keyed `key` into view (a screen reader asked); whether
@@ -2634,6 +2654,7 @@ impl ListState {
 
     /// Scroll so `row`'s top is the viewport's.
     pub fn scroll_to_row(&self, row: u64) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to_row");
         self.scroll_to(Anchor {
             row,
             key: None,
@@ -2644,6 +2665,7 @@ impl ListState {
     /// Centre a row in the viewport, building room around it for an
     /// item-aligned layer to place a part of the row over its trigger.
     pub fn scroll_to_row_centred(&self, row: u64) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to_row_centred");
         self.write(|s| {
             let prepared = if s.alignment.is_some() || s.aligned.is_some_and(|a| a.rev == Some(s.requests)) {
                 s.window
@@ -2679,6 +2701,7 @@ impl ListState {
     /// both insets cannot fit, the top takes priority. An open layer keeps
     /// its alignment when an overlay resizes. A disposed list ignores this call.
     pub fn set_alignment_overlays(&self, top: Option<crate::NodeRef>, bottom: Option<crate::NodeRef>) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_alignment_overlays");
         LISTS.with_borrow(|lists| lists.write(self.0, |s| s.alignment_overlays = (top, bottom)));
     }
 
@@ -2686,12 +2709,14 @@ impl ListState {
     /// around it are measured (within the extent: the start and the end
     /// clamp it).
     pub fn scroll_to(&self, anchor: Anchor) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to");
         self.jump_to(anchor, None);
     }
 
     /// Scroll so `row`'s bottom lies `above` pixels above the viewport's,
     /// at whatever height the row is measured.
     pub fn scroll_to_row_bottom(&self, row: u64, above: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to_row_bottom");
         self.jump_to(
             Anchor {
                 row,
@@ -2725,31 +2750,110 @@ impl ListState {
     /// Scroll as little as shows `row` whole (its top when it is taller than
     /// the viewport); nothing when it shows already.
     pub fn scroll_into_view(&self, row: u64) {
-        if row >= self.len() {
-            return;
-        }
-        let vp = f64::from(self.viewport_height());
-        let top = self.offset_of(row);
-        let height = f64::from(self.row_height(row));
-        let view = self.view_top();
-        if top < view || height > vp {
-            self.scroll_to_row(row);
-        } else if top + height > view + vp {
-            self.scroll_to_row_bottom(row, 0.0);
-        }
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_into_view");
+        self.scroll_into_view_inset(row, 0.0, 0.0);
     }
 
-    /// The viewport's top in pixels from the first row's, as the anchor puts it.
+    /// Run a component command against the live viewport, optional row's
+    /// (absolute top, height) and stick policy, including this turn's edits.
+    /// No list borrow is held while the component issues its request.
+    #[inline]
+    pub fn command<R>(
+        &self,
+        name: &'static str,
+        row: Option<u64>,
+        run: impl FnOnce(ListView, Option<(f64, f32)>, Stick) -> R,
+    ) -> R {
+        let _command = crate::reactive::LayoutFeedback::command(name);
+        let (view, row, stick) = self.command_inputs(row);
+        run(view, row, stick)
+    }
+
+    fn command_inputs(&self, row: Option<u64>) -> (ListView, Option<(f64, f32)>, Stick) {
+        self.read(|s| {
+            let e = &s.extents;
+            let view = ListView {
+                width: s.viewport.0,
+                viewport: s.viewport.1,
+                top: pixels(top_units_at(s, e, s.position.anchor())),
+                extent: pixels(e.extent()),
+                end_space: pixels(s.end_space.units()),
+            };
+            let bounds = row.and_then(|index| {
+                let height = e.height(index)?;
+                Some((
+                    pixels(e.offset_of(index)),
+                    crate::convert::f64_to_f32(pixels(u64::from(height))),
+                ))
+            });
+            (view, bounds, s.stick)
+        })
+        .unwrap_or_default()
+    }
+
+    /// Reveal a row between overlays at the top and bottom of the viewport.
+    /// Returns whether this command requested a move.
+    pub fn scroll_into_view_inset(&self, row: u64, above: f32, below: f32) -> bool {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_into_view_inset");
+        let Some((top, bottom, view, viewport)) = self
+            .read(|s| {
+                let e = &s.extents;
+                let height = e.height(row)?;
+                let top = pixels(e.offset_of(row));
+                Some((
+                    top,
+                    top + pixels(u64::from(height)),
+                    pixels(top_units_at(s, e, s.position.anchor())),
+                    viewport_height(s),
+                ))
+            })
+            .flatten()
+        else {
+            return false;
+        };
+        if top < view + f64::from(above) || bottom - top > f64::from(viewport - above - below) {
+            self.jump_to(Anchor::default().row(row).offset(-above), None);
+        } else if bottom > view + f64::from(viewport - below) {
+            self.jump_to(Anchor::default().row(row), Some(below));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Scroll by one measured item height, using the supplied estimate
+    /// until the reference row has been built.
+    pub fn scroll_by_item(&self, row: Option<u64>, estimate: f32, up: bool) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_by_item");
+        let Some(fraction) = self
+            .read(|s| {
+                let extent = &s.extents;
+                let room = total(s, extent).saturating_sub(u64::from(units(viewport_height(s))));
+                if room == 0 {
+                    return None;
+                }
+                let dy = row
+                    .and_then(|r| extent.measured_height(r))
+                    .map_or(f64::from(estimate), |h| pixels(u64::from(h)));
+                let top = pixels(top_units_at(s, extent, s.position.anchor()));
+                Some((top + if up { -dy } else { dy }) / pixels(room))
+            })
+            .flatten()
+        else {
+            return;
+        };
+        self.scroll_to_fraction(fraction);
+    }
+
+    /// Published viewport top in pixels from the first row.
     #[must_use]
     pub fn view_top(&self) -> f64 {
-        pixels(
-            self.read(|s| top_units_at(s, &s.extents, s.position.anchor()))
-                .unwrap_or(0),
-        )
+        self.view().top
     }
 
     /// Scroll to the end (and follow it if [`Self::follow_tail`] is on).
     pub fn scroll_to_end(&self) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to_end");
         self.write(|s| {
             end_alignment(s);
             ask(s, None, false);
@@ -2762,6 +2866,7 @@ impl ListState {
 
     /// Scroll so a `fraction` of the whole extent lies above the viewport.
     pub fn scroll_to_fraction(&self, fraction: f64) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_to_fraction");
         self.write(|s| {
             replace_stick(
                 s,
@@ -2796,6 +2901,7 @@ impl ListState {
     /// yet measured); the anchor keeps its row. If it was removed, the
     /// next surviving row keeps its position in the viewport.
     pub fn splice(&self, at: u64, removed: u64, inserted: u64) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::splice");
         // The row holding focus now, found while the rows built are known
         // by place, and where the splice puts it.
         let focus = self.focus_now().map(|row| spliced_row(row, at, removed, inserted));
@@ -2875,6 +2981,7 @@ impl ListState {
     /// that writes the list (scrolls it, splices it) is; what it wrote
     /// stands, and the caller asks again.
     pub fn reorder(&self, rows: u64, to: impl Fn(u64) -> Option<u64>) -> bool {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::reorder");
         // The caller's mapping runs with no list borrowed (it may read this
         // list, or make another): the heights are a persistent tree, taken
         // out in O(1), reordered, put back.
@@ -2939,6 +3046,7 @@ impl ListState {
     }
 
     fn bump(&self) {
+        crate::reactive::LayoutFeedback::requested();
         if let Some(version) = self.read(|s| s.version) {
             version.update(|v| *v = v.wrapping_add(1));
         }
@@ -3039,7 +3147,7 @@ impl ListState {
             if hold {
                 scroll.hold_end_y(EndHold::Persistent);
             }
-            return call_layout_owner(owner, scroll);
+            return call_layout_owner(owner, false);
         }
         let width = l.bounds.width;
         let height = (l.bounds.height - l.padding.top - l.padding.bottom).max(0.0);
@@ -3051,6 +3159,7 @@ impl ListState {
         let y = target + l.padding.top;
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_measure");
+        let publish = crate::reactive::LayoutFeedback::can_relayout();
         let measured = self.write(|s| {
             let (old_width, _) = s.viewport;
             s.viewport = (width, height);
@@ -3121,7 +3230,7 @@ impl ListState {
                 coords.extents = s.extents.clone();
                 s.window.top = coords.pivot.at(&s.extents, w.first);
             }
-            if unpinned {
+            if unpinned && publish {
                 return Measured::Unpinned;
             }
             Measured::Rows {
@@ -3206,8 +3315,7 @@ impl ListState {
             if signal.get_untracked().unwrap_or(initial) == h {
                 return false;
             }
-            signal.set(Some(h));
-            true
+            set_changed(signal, Some(h))
         });
         let (at_end, wants_end, next) = (settled.at_end, settled.wants_end, settled.next);
         let placed = if wants_end {
@@ -3215,37 +3323,40 @@ impl ListState {
         } else {
             (next.offset() - target).abs() <= PLACED
         };
-        if self.peek(|s| s.windowed) == Some(true) {
-            let rewindow = next.first != w.first || next.last != w.last;
-            let needs_origin = self.peek(|s| {
+
+        let windowed = self.peek(|s| s.windowed) == Some(true);
+        let rewindow = next.first != w.first || next.last != w.last;
+        let needs_origin = windowed
+            && self.peek(|s| {
                 s.coordinates.is_some()
                     && !fits_list_band(next, &s.extents)
                     && next.top != rebased_top(&s.extents, next.first)
             }) == Some(true);
-            if rewindow || needs_origin || settled.space_changed {
-                self.bump();
-                return true;
+        let rebuild = windowed && (rewindow || needs_origin || settled.space_changed);
+        let retry = rebuild || rewindow || !placed;
+        if retry && publish {
+            if !rebuild {
+                // A windowed rebuild places its own plan on the next pass.
+                if !windowed {
+                    self.write(|s| s.window = next);
+                }
+                self.place(next, Move::Rebase);
             }
-        }
-        if next.first != w.first || next.last != w.last || !placed {
-            // The next render builds this window, put where it shows the
-            // viewport.
-            if self.peek(|s| !s.windowed) == Some(true) {
-                self.write(|s| s.window = next);
-            }
-            self.place(next, Move::Rebase);
             self.bump();
             return true;
         }
         // The rows built still cover it: nothing to build. Unless focus
         // moved, the rows they pin are those built.
-        if cfg!(debug_assertions) && !refocused {
+        if cfg!(debug_assertions) && !refocused && !retry {
             self.check_pins(w);
         }
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_hook");
-        let Some((owner, outputs, view, laid_out, stick, focus)) = self.write(|s| {
-            s.window = next;
+        let Some((owner, outputs, publication)) = self.write(|s| {
+            // The cap defers a different window, never measurement of
+            // the rows in this one. Derive the anchor from the actual boxes.
+            s.rewindow = retry;
+            s.window = if retry { w } else { next };
             let visible_top = l.offset.1 + l.padding.top;
             let applied = (s.requests == revision)
                 .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
@@ -3306,7 +3417,8 @@ impl ListState {
                     }),
                 )
             });
-            if !thumb_moved
+            if !retry
+                && !thumb_moved
                 && !fitted
                 && !refocused
                 && s.to_end == EndJump::Idle
@@ -3321,19 +3433,28 @@ impl ListState {
                     owner_layout: owner.as_ref().map(|(_, layout)| Rc::clone(layout)),
                 });
             }
-            (
-                owner,
-                s.outputs,
-                view,
-                laid_out,
-                s.stick,
-                s.pins.focus_row().map(|(row, _)| row),
-            )
+            (owner, s.outputs, outputs::Publication::capture(s, view, laid_out))
         }) else {
             return false;
         };
-        outputs.publish(view, laid_out, stick, scroll.wheels(), focus);
-        let owner = self.is_alive() && call_layout_owner(owner, scroll);
+        let wheels = scroll.accepted_steps();
+        if !publish {
+            let list = *self;
+            crate::reactive::LayoutFeedback::defer(Box::new(move || {
+                if list.is_alive() {
+                    if retry {
+                        list.poke(|s| s.rewindow = false);
+                    }
+                    outputs.publish(publication, wheels);
+                    if list.is_alive() && (retry || refocused) {
+                        list.bump();
+                    }
+                }
+            }));
+            return true;
+        }
+        let wheeled = outputs.publish(publication, wheels);
+        let owner = self.is_alive() && call_layout_owner(owner, wheeled);
         thumb_moved | fitted | owner | refocused
     }
 
@@ -3440,10 +3561,26 @@ impl ListState {
                 )
             })
             .unwrap_or_default();
+        // During the last placement only the engine's measured model
+        // advances. Keep the applied range and origin until the next frame,
+        // still resolving the source's keys and pins independently.
+        let held = self
+            .peek(|s| {
+                let p = &s.planned.as_ref()?.1;
+                (s.rewindow && p.rows == rows && p.shape == shape && p.rev == rev).then(|| Rc::clone(p))
+            })
+            .flatten();
+        if let Some(p) = &held {
+            window = p.window;
+        }
         let keys: Vec<ElementKey> = (window.first..window.last).map(key).collect();
-        let (pivot, rebased) = ext.as_ref().map_or((None, false), |ext| {
-            window_pivot(coordinates.as_ref(), &mut window, ext, &keys, anchor)
-        });
+        let (pivot, rebased) = if let Some(p) = &held {
+            (p.pivot, p.rebased)
+        } else {
+            ext.as_ref().map_or((None, false), |ext| {
+                window_pivot(coordinates.as_ref(), &mut window, ext, &keys, anchor)
+            })
+        };
         let focus = self.noted_focus(window, &keys).or(focus_row);
         let (focus, pins, read) = self.pins_for(focus, window, rows, source, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
@@ -3452,6 +3589,9 @@ impl ListState {
             .filter(|_| window.last < rows)
             .map_or(0, |ext| total.saturating_sub(ext.offset_of(window.last)));
         let head = ext.as_ref().map_or(0, |ext| ext.offset_of(window.first));
+        let (head, tail, end_space) = held
+            .as_ref()
+            .map_or((head, tail, end_space), |p| (p.head, p.tail, p.end_space));
         Plan {
             stick,
             end_space,
@@ -4020,7 +4160,8 @@ mod tests {
         list.scroll_to_row(500);
         let _ = marker.layout_origin([(0, pivot.key)].into_iter(), false);
         assert!(list.peek(|s| s.coordinates.is_none() && s.taken.is_none()).unwrap());
-        assert_eq!(list.anchor().row, 500);
+        assert_eq!(list.peek(|s| s.position.anchor().row), Some(500));
+        assert_eq!(list.anchor().row, 0, "no publication before placement");
 
         list.dispose();
         assert_eq!(marker.layout_origin([(0, pivot.key)].into_iter(), false), (0, 0));
@@ -4973,12 +5114,14 @@ mod tests {
         let held = ids.with_untracked(Vec::len);
         assert!(held > 200, "rows came in during the frame");
         assert_eq!(
-            state.len(),
-            u64::try_from(held).unwrap(),
+            state.peek(|s| s.extents.len()),
+            u64::try_from(held).ok(),
             "the list holds the rows the frame built"
         );
         assert_eq!(top(&s), 1050, "the reader's row is painted at the top");
         assert_eq!(top_of(&s, 1050), shown, "at the offset it was");
+        s.frame("publish the final plan").unwrap();
+        assert_eq!(state.len(), u64::try_from(held).unwrap());
     }
 
     #[test]
@@ -5106,16 +5249,27 @@ mod tests {
         let far = ROWS - 10;
         let (h, extent, mean) = (state.row_height(3), state.extent(), state.row_height(far));
         state.adjust_row_height(3, 32.0);
-        assert_eq!(state.row_height(3), h + 32.0);
+        assert_eq!(live_height(state, 3), h + 32.0);
         // A measured height moved, so did the mean the rows not built take.
-        assert!(state.row_height(far) > mean);
+        assert!(live_height(state, far) > mean);
         state.adjust_row_height(3, -32.0);
-        assert_eq!(state.row_height(3), h);
-        assert_eq!(state.extent(), extent, "back where it was, the mean too");
+        assert_eq!(live_height(state, 3), h);
+        assert_eq!(
+            state.peek(|s| pixels(s.extents.extent())).unwrap(),
+            extent,
+            "back where it was, the mean too"
+        );
         // A row not measured keeps its estimate.
-        let estimate = state.row_height(far);
+        let estimate = live_height(state, far);
         state.adjust_row_height(far, 32.0);
-        assert_eq!(state.row_height(far), estimate);
+        assert_eq!(live_height(state, far), estimate);
+    }
+
+    // Height-tree tests issue edits without another presentation. Inspect the
+    // working tree here. The public row_height still describes the last frame.
+    fn live_height(state: ListState, row: u64) -> f32 {
+        let h = state.peek(|s| s.extents.height(row)).flatten().unwrap();
+        crate::convert::f64_to_f32(pixels(u64::from(h)))
     }
 
     /// Rows measured once and laid out again at another height: the
@@ -5233,8 +5387,8 @@ mod tests {
         let seen = crate::sum_tree::visits() - before;
         assert!(replaced.is_ok(), "put in place, the old heights handed back");
         assert!(seen < 2_000, "{seen} entries looked at");
-        assert_eq!(state.row_height(n - 1 - 4), 30.0, "measured since the loan");
-        assert_eq!(state.row_height(n - 1 - 5), 21.0);
+        assert_eq!(live_height(state, n - 1 - 4), 30.0, "measured since the loan");
+        assert_eq!(live_height(state, n - 1 - 5), 21.0);
     }
 
     /// Three rows measured A 10, B 20, C 30; one of them sorted into C, B
@@ -5260,7 +5414,7 @@ mod tests {
         state.splice(0, 1, 0);
         lent.reorder(2, to);
         assert!(state.reorder_with(lent, 2, to).is_err(), "refused");
-        assert_eq!((state.row_height(0), state.row_height(1)), (20.0, 30.0), "B, C");
+        assert_eq!((live_height(state, 0), live_height(state, 1)), (20.0, 30.0), "B, C");
     }
 
     /// Loan A, a row measured 20 then 30, loan B, then A comes back: A is
@@ -5277,9 +5431,9 @@ mod tests {
         let b = state.lend_heights();
         a.reorder(10, Some);
         assert!(state.reorder_with(a, 10, Some).is_err(), "A is void");
-        assert_eq!(state.row_height(0), 30.0);
+        assert_eq!(live_height(state, 0), 30.0);
         assert!(state.reorder_with(b, 10, Some).is_ok(), "B is live");
-        assert_eq!(state.row_height(0), 30.0, "noted for B, kept");
+        assert_eq!(live_height(state, 0), 30.0, "noted for B, kept");
     }
 
     /// The caller's mapping runs with no list borrowed (Codex, F1 review
@@ -5294,7 +5448,7 @@ mod tests {
         });
         let made = std::cell::RefCell::new(Vec::new());
         let reverse = |p: u64| {
-            let n = state.len();
+            let n = state.peek(|s| s.extents.len()).unwrap();
             made.borrow_mut().push(ListState::new(10.0));
             n.checked_sub(1).and_then(|last| last.checked_sub(p))
         };
@@ -5302,9 +5456,9 @@ mod tests {
         state.adjust_row_height(2, 10.0);
         lent.reorder(10, reverse);
         assert!(state.reorder_with(lent, 10, reverse).is_ok());
-        assert_eq!(state.row_height(7), 30.0, "the row measured since, mapped");
+        assert_eq!(live_height(state, 7), 30.0, "the row measured since, mapped");
         state.reorder(10, reverse);
-        assert_eq!(state.row_height(2), 30.0, "and back");
+        assert_eq!(live_height(state, 2), 30.0, "and back");
         assert!(made.borrow().iter().all(|l| l.is_alive()));
         for l in made.take() {
             l.dispose();
@@ -5355,7 +5509,7 @@ mod tests {
         let mut newer = newer.take().expect("lent within");
         newer.reorder(10, Some);
         assert!(state.reorder_with(newer, 10, Some).is_ok(), "the newer loan stands");
-        assert_eq!(state.row_height(3), 35.0);
+        assert_eq!(live_height(state, 3), 35.0);
     }
 
     /// Loan A's mapping lends B and measures row 3 again, 35 to 40 px
@@ -5383,7 +5537,7 @@ mod tests {
         let mut b = newer.take().expect("lent within");
         b.reorder(10, Some);
         assert!(state.reorder_with(b, 10, Some).is_ok(), "B stands");
-        assert_eq!(state.row_height(3), 40.0, "measured for B, kept");
+        assert_eq!(live_height(state, 3), 40.0, "measured for B, kept");
     }
 
     /// A splice while the anchor is mapped refuses the reorder, and the
@@ -5402,7 +5556,7 @@ mod tests {
             let splice = |p: u64| {
                 if spliced.get().is_none() {
                     state.splice(0, 1, 0);
-                    spliced.set(Some(state.anchor()));
+                    spliced.set(Some(state.peek(|s| s.position.anchor()).unwrap()));
                 }
                 Some(9 - p)
             };
@@ -5412,8 +5566,12 @@ mod tests {
             }
             lent.reorder(10, |p| Some(9 - p));
             assert!(state.reorder_with(lent, 10, splice).is_err(), "refused");
-            assert_eq!(Some(state.anchor()), spliced.get(), "the splice's anchor");
-            assert_eq!(state.len(), 9);
+            assert_eq!(
+                Some(state.peek(|s| s.position.anchor()).unwrap()),
+                spliced.get(),
+                "the splice's anchor"
+            );
+            assert_eq!(state.peek(|s| s.extents.len()).unwrap(), 9);
             assert!(!state.is_lent(), "the refused loan ended");
         }
     }
@@ -5438,7 +5596,7 @@ mod tests {
         lent.reorder(10, Some);
         assert!(state.reorder_with(lent, 10, wobble).is_err());
         assert!(!state.is_lent());
-        let h = state.row_height(0);
+        let h = live_height(state, 0);
         assert!(h == 30.0 || h == 31.0 || h == 32.0, "{h}");
     }
 
@@ -5464,8 +5622,8 @@ mod tests {
         state.adjust_row_height(2, 5.0);
         lent.reorder(10, |p| Some(9 - p));
         assert!(state.reorder_with(lent, 10, reverse).is_ok());
-        assert_eq!(state.row_height(7), 35.0, "measured since the loan");
-        assert_eq!(state.row_height(8), 40.0, "measured by the mapping");
+        assert_eq!(live_height(state, 7), 35.0, "measured since the loan");
+        assert_eq!(live_height(state, 8), 40.0, "measured by the mapping");
     }
 
     /// Codex 5 (F1 review 4): a mapping that scrolls the list to row 7
@@ -5483,12 +5641,16 @@ mod tests {
         let mut lent = state.lend_heights();
         lent.reorder(10, Some);
         assert!(state.reorder_with(lent, 10, scrolls).is_err(), "reorder_with refused");
-        assert_eq!(state.anchor().row, 7, "row 7 stands");
+        assert_eq!(state.peek(|s| s.position.anchor()).unwrap().row, 7, "row 7 stands");
         state.scroll_to_row(0);
         assert!(!state.reorder(10, scrolls), "plain reorder refused");
-        assert_eq!(state.anchor().row, 7, "row 7 stands");
+        assert_eq!(state.peek(|s| s.position.anchor()).unwrap().row, 7, "row 7 stands");
         assert!(state.reorder(10, |p| Some(9 - p)), "a mapping that only maps commits");
-        assert_eq!(state.anchor().row, 2, "the anchor follows its row");
+        assert_eq!(
+            state.peek(|s| s.position.anchor()).unwrap().row,
+            2,
+            "the anchor follows its row"
+        );
     }
 
     /// Codex 3 (F1 review 5): the read set is taken before any call of
@@ -5520,7 +5682,7 @@ mod tests {
                 assert!(!state.reorder(10, to), "plain reorder refused");
             }
             assert!(!first.get(), "`to` ran");
-            assert_eq!(state.anchor().row, 7, "row 7 stands");
+            assert_eq!(state.peek(|s| s.position.anchor()).unwrap().row, 7, "row 7 stands");
         }
     }
 
@@ -5626,7 +5788,7 @@ mod tests {
             Some(9 - p)
         };
         assert!(!state.reorder(10, splices), "refused");
-        assert_eq!(state.len(), 15, "the splice stands");
+        assert_eq!(state.peek(|s| s.extents.len()).unwrap(), 15, "the splice stands");
     }
 
     /// A fork's first write of a list copies its state in O(1), however
@@ -5652,7 +5814,7 @@ mod tests {
             state.adjust_row_height(0, 1.0);
         });
         assert!(bytes < 64 * 1024, "{bytes} bytes for one write of one list");
-        assert_eq!(state.row_height(0), 21.0, "put back");
+        assert_eq!(live_height(state, 0), 21.0, "put back");
     }
 
     /// The rows noted since a loan fill their allocation, then a fork notes

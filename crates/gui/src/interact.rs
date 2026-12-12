@@ -6748,14 +6748,18 @@ mod tests {
         let frame = laid_out(&list(&handle), &ui, &mut text);
         let delta = scrolled(&frame);
         ui.take_scroll(&frame, &[delta]);
-        assert_eq!(handle.offset(), (0.0, 30.0), "the compositor's scroll is taken");
+        assert_eq!(
+            motion::px2(handle.wanted()),
+            (0.0, 30.0),
+            "the compositor's scroll is taken"
+        );
         // After the jump, it moves from it.
         let handle = ScrollHandle::new();
         let frame = laid_out(&list(&handle), &ui, &mut text);
         let delta = scrolled(&frame);
         handle.scroll_to((0.0, 200.0));
         ui.take_scroll(&frame, &[delta]);
-        assert_eq!(handle.offset(), (0.0, 230.0), "from the jump");
+        assert_eq!(motion::px2(handle.wanted()), (0.0, 230.0), "from the jump");
         let next = laid_out(&list(&handle), &ui, &mut text);
         let s = next
             .node(keyed(&next, 2))
@@ -6766,7 +6770,7 @@ mod tests {
         // Taken twice before a layout: each lands once, in order.
         ui.take_scroll(&next, &[scrolled_from(&next, 2, 10.0)]);
         ui.take_scroll(&next, &[scrolled_from(&next, 2, 10.0)]);
-        assert_eq!(handle.offset(), (0.0, 250.0), "two takes, each once");
+        assert_eq!(motion::px2(handle.wanted()), (0.0, 250.0), "two takes, each once");
     }
 
     /// The compositor's scroll of the container keyed `key` in `frame`, by
@@ -6860,13 +6864,24 @@ mod tests {
             .into_element();
         let frame = laid_out(&list, &ui, &mut text);
         assert!(ui.wheel_at(&frame, notched((10.0, 10.0)), (0.0, 500.0), None).redraw);
+        assert_eq!(handle.offset(), (0.0, 0.0), "still unpublished");
+        let frame = laid_out(&list, &ui, &mut text);
+        publish_wheel_steps(handle);
         assert_eq!(handle.offset(), (0.0, 340.0), "at its end");
         let wheels = handle.wheels();
-        let frame = laid_out(&list, &ui, &mut text);
         let out = ui.wheel_at(&frame, notched((10.0, 10.0)), (0.0, 40.0), None);
         assert!(out.redraw, "taken");
         assert_eq!(handle.offset(), (0.0, 340.0), "nothing moved");
+        assert_eq!(handle.wheels(), wheels, "pending until feedback");
+        publish_wheel_steps(handle);
         assert_eq!(handle.wheels(), wheels + 1, "but it was scrolled");
+    }
+
+    // These input fixtures lay out directly, without the pipeline's feedback walk.
+    fn publish_wheel_steps(handle: ScrollHandle) {
+        let feedback = crate::reactive::LayoutFeedback::begin(true);
+        assert!(!handle.after_layout(None));
+        assert!(feedback.finish().is_empty());
     }
 
     /// The edge rule the compositor's route has, through the UI's own
@@ -6903,10 +6918,13 @@ mod tests {
             Some((0.0, 340.0)),
             "nothing moved"
         );
+        assert_eq!(handle.wheels(), wheels, "pending until feedback");
+        publish_wheel_steps(handle);
         assert_eq!(handle.wheels(), wheels + 1, "but it was scrolled");
         let frame = laid_out(&list, &ui, &mut text);
         let out = ui.wheel_at(&frame, notched((10.0, 10.0)), (40.0, 0.0), None);
         assert!(!out.redraw, "a sideways step is not the list's");
+        publish_wheel_steps(handle);
         assert_eq!(handle.wheels(), wheels + 1, "and counts for nothing");
     }
 
@@ -6966,7 +6984,7 @@ mod tests {
             assert_eq!(allocations, 0, "delta {k} allocates nothing");
         }
         // Each added once to where the UI holds it, no layout between.
-        assert_eq!(handle.offset(), (0.0, 102.0));
+        assert_eq!(motion::px2(handle.wanted()), (0.0, 102.0));
         // A pass wrote a node in place since (the frame's log has news no
         // reader of it read): every reader on the delta's path, the
         // layers' stack and the containers' index, reads that node alone.
@@ -7402,7 +7420,10 @@ mod tests {
             let frame = laid_out(&list(&h), &ui, &mut text);
             ui.touch(&frame, &mut text, &ev);
         }
-        assert!(h.offset().1 > 100.0, "from where the program put it: {:?}", h.offset());
+        assert!(
+            crate::compositor::motion::px2(h.wanted()).1 > 100.0,
+            "from the pending jump"
+        );
     }
 
     /// Two lists side by side, each 100 px wide and 60 px tall (200 px of

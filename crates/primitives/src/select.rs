@@ -475,11 +475,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         });
         gui::watch(
             move || (state.view(), state.rows()),
-            move |(view, _), _| {
+            move |_, _| {
                 if self.parts().pending_reveal.take()
                     && let Some(row) = self.highlighted_row()
                 {
-                    self.reveal_row(state, row, view.top, view.viewport);
+                    self.reveal_row(state, row);
                 }
             },
         );
@@ -783,10 +783,14 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     }
 
     fn reveal(self, keyboard: bool) {
+        gui::scroll::command("Select::reveal", || self.reveal_untracked(keyboard));
+    }
+
+    fn reveal_untracked(self, keyboard: bool) {
         let (Some(state), Some(row)) = (self.state(), self.highlighted_row()) else {
             return;
         };
-        let moved = self.reveal_row(state, row, state.view_top(), state.viewport_height());
+        let moved = self.reveal_row(state, row);
         if keyboard {
             self.parts().pending_reveal.set(moved);
         }
@@ -797,27 +801,11 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
         display_row(&*options, self.list.index_in(&*options)?)
     }
 
-    fn reveal_row(self, state: ListState, row: u64, view: f64, viewport: f32) -> bool {
-        if row >= state.len() {
-            return false;
-        }
-        let (up, down) = self.scroll_insets();
-        let top = state.offset_of(row);
-        let next = row.saturating_add(1);
-        let bottom = state.offset_of(next);
-        if top < view + f64::from(up) || bottom - top > f64::from(viewport - up - down) {
-            state.scroll_to(gui::list::Anchor::default().row(row).offset(-up));
-        } else if bottom > view + f64::from(viewport - down) {
-            if next == state.len() {
-                state.scroll_to_row(row);
-            } else {
-                // The next row's top is this row's bottom, even as its height is measured.
-                state.scroll_to(gui::list::Anchor::default().row(next).offset(down - viewport));
-            }
-        } else {
-            return false;
-        }
-        true
+    fn reveal_row(self, state: ListState, row: u64) -> bool {
+        gui::scroll::command("Select::reveal_row", || {
+            let (up, down) = self.scroll_insets();
+            state.scroll_into_view_inset(row, up, down)
+        })
     }
 
     fn scroll_insets(self) -> (f32, f32) {
@@ -994,15 +982,17 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
     }
 
     fn step(self, up: bool) {
+        gui::scroll::command("Select::step", || self.step_untracked(up));
+    }
+
+    fn step_untracked(self, up: bool) {
         self.stop_scrolling();
         if !self.open.get_untracked() {
             return;
         }
-        let dy = if up { -self.step_height() } else { self.step_height() };
         let Some(state) = self.state() else { return };
-        let room = state.extent() - f64::from(state.viewport_height());
-        if room > 0.0 {
-            state.scroll_to_fraction((state.view_top() + f64::from(dy)) / room);
+        if let Some(window) = self.window.get_untracked() {
+            state.scroll_by_item(self.anchor_row(), window.estimate, up);
         }
         // The select owns the step, not whatever runs this (a hover
         // handler's render scope, which may run again): closing, leaving
@@ -1172,17 +1162,20 @@ impl<T: Clone + Eq + std::hash::Hash + 'static, M: Choice<T>> Select<T, M> {
 
     /// Place the held popup, lining up the measured anchor text in item-aligned mode.
     pub fn positioning(self, aligned: bool, popper: gui::Positioning) -> impl Fn() -> gui::Positioning + 'static {
+        // Measuring other rows changes the height tree. The layer only
+        // depends on the five-row minimum for the selected option.
+        let minimum = aligned.then(|| Computed::new(move || self.aligned_min_height()));
         move || {
-            if !aligned {
+            let Some(minimum) = minimum else {
                 return popper;
-            }
+            };
             let Some(part) = self
                 .alignment_target
                 .with(|target| target.as_ref().map(|(_, part)| *part))
             else {
                 return popper;
             };
-            crate::popper::over(part, self.value_part, self.direction(), self.aligned_min_height())
+            crate::popper::over(part, self.value_part, self.direction(), minimum.get())
         }
     }
 }

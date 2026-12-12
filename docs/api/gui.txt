@@ -849,6 +849,7 @@ impl core::clone::Clone for gui::scene::Gradient
 impl core::clone::Clone for gui::scene::Held
 impl core::clone::Clone for gui::scene::Item
 impl core::clone::Clone for gui::scene::PixelRect
+impl core::clone::Clone for gui::scroll::Align
 impl core::clone::Clone for gui::scroll::ScrollChild
 impl core::clone::Clone for gui::scroll::ScrollChild
 impl core::clone::Clone for gui::scroll::ScrollHandle
@@ -1249,6 +1250,7 @@ impl core::clone::TrivialClone for gui::scene::Drawn
 impl core::clone::TrivialClone for gui::scene::GpuPasses
 impl core::clone::TrivialClone for gui::scene::Held
 impl core::clone::TrivialClone for gui::scene::PixelRect
+impl core::clone::TrivialClone for gui::scroll::Align
 impl core::clone::TrivialClone for gui::scroll::ScrollHandle
 impl core::clone::TrivialClone for gui::scroll::ScrollHandle
 impl core::clone::TrivialClone for gui::shape::Backdrop
@@ -1587,6 +1589,7 @@ impl core::cmp::Eq for gui::scene::Drawn
 impl core::cmp::Eq for gui::scene::GpuPasses
 impl core::cmp::Eq for gui::scene::Held
 impl core::cmp::Eq for gui::scene::PixelRect
+impl core::cmp::Eq for gui::scroll::Align
 impl core::cmp::Eq for gui::scroll::ScrollHandle
 impl core::cmp::Eq for gui::scroll::ScrollHandle
 impl core::cmp::Eq for gui::shape::Blend
@@ -1998,6 +2001,7 @@ impl core::cmp::PartialEq for gui::scene::Gradient
 impl core::cmp::PartialEq for gui::scene::Held
 impl core::cmp::PartialEq for gui::scene::Item
 impl core::cmp::PartialEq for gui::scene::PixelRect
+impl core::cmp::PartialEq for gui::scroll::Align
 impl core::cmp::PartialEq for gui::scroll::ScrollChild
 impl core::cmp::PartialEq for gui::scroll::ScrollChild
 impl core::cmp::PartialEq for gui::scroll::ScrollHandle
@@ -2334,6 +2338,7 @@ impl core::default::Default for gui::scene::Drawn
 impl core::default::Default for gui::scene::GpuPasses
 impl core::default::Default for gui::scene::Held
 impl core::default::Default for gui::scene::PixelRect
+impl core::default::Default for gui::scroll::Align
 impl core::default::Default for gui::scroll::ScrollHandle
 impl core::default::Default for gui::scroll::ScrollHandle
 impl core::default::Default for gui::scroll::ScrollLayout
@@ -2804,6 +2809,7 @@ impl core::fmt::Debug for gui::scene::Gradient
 impl core::fmt::Debug for gui::scene::Held
 impl core::fmt::Debug for gui::scene::Item
 impl core::fmt::Debug for gui::scene::PixelRect
+impl core::fmt::Debug for gui::scroll::Align
 impl core::fmt::Debug for gui::scroll::ScrollChild
 impl core::fmt::Debug for gui::scroll::ScrollChild
 impl core::fmt::Debug for gui::scroll::ScrollHandle
@@ -3328,6 +3334,7 @@ impl core::marker::Copy for gui::scene::Drawn
 impl core::marker::Copy for gui::scene::GpuPasses
 impl core::marker::Copy for gui::scene::Held
 impl core::marker::Copy for gui::scene::PixelRect
+impl core::marker::Copy for gui::scroll::Align
 impl core::marker::Copy for gui::scroll::ScrollHandle
 impl core::marker::Copy for gui::scroll::ScrollHandle
 impl core::marker::Copy for gui::shape::Backdrop
@@ -3870,6 +3877,7 @@ impl core::marker::Freeze for gui::scene::Gradient
 impl core::marker::Freeze for gui::scene::Held
 impl core::marker::Freeze for gui::scene::Item
 impl core::marker::Freeze for gui::scene::PixelRect
+impl core::marker::Freeze for gui::scroll::Align
 impl core::marker::Freeze for gui::scroll::ScrollChild
 impl core::marker::Freeze for gui::scroll::ScrollChild
 impl core::marker::Freeze for gui::scroll::ScrollHandle
@@ -4392,6 +4400,7 @@ impl core::marker::Send for gui::scene::Gradient
 impl core::marker::Send for gui::scene::Held
 impl core::marker::Send for gui::scene::Item
 impl core::marker::Send for gui::scene::PixelRect
+impl core::marker::Send for gui::scroll::Align
 impl core::marker::Send for gui::scroll::ScrollChild
 impl core::marker::Send for gui::scroll::ScrollChild
 impl core::marker::Send for gui::shape::Backdrop
@@ -4857,6 +4866,7 @@ impl core::marker::StructuralPartialEq for gui::scene::Gradient
 impl core::marker::StructuralPartialEq for gui::scene::Held
 impl core::marker::StructuralPartialEq for gui::scene::Item
 impl core::marker::StructuralPartialEq for gui::scene::PixelRect
+impl core::marker::StructuralPartialEq for gui::scroll::Align
 impl core::marker::StructuralPartialEq for gui::scroll::ScrollChild
 impl core::marker::StructuralPartialEq for gui::scroll::ScrollChild
 impl core::marker::StructuralPartialEq for gui::scroll::ScrollHandle
@@ -5367,6 +5377,7 @@ impl core::marker::Sync for gui::scene::Gradient
 impl core::marker::Sync for gui::scene::Held
 impl core::marker::Sync for gui::scene::Item
 impl core::marker::Sync for gui::scene::PixelRect
+impl core::marker::Sync for gui::scroll::Align
 impl core::marker::Sync for gui::scroll::ScrollChild
 impl core::marker::Sync for gui::scroll::ScrollChild
 impl core::marker::Sync for gui::shape::Backdrop
@@ -5950,6 +5961,7 @@ impl core::marker::Unpin for gui::scene::Gradient
 impl core::marker::Unpin for gui::scene::Held
 impl core::marker::Unpin for gui::scene::Item
 impl core::marker::Unpin for gui::scene::PixelRect
+impl core::marker::Unpin for gui::scroll::Align
 impl core::marker::Unpin for gui::scroll::ScrollChild
 impl core::marker::Unpin for gui::scroll::ScrollChild
 impl core::marker::Unpin for gui::scroll::ScrollHandle
@@ -6543,6 +6555,7 @@ impl core::marker::UnsafeUnpin for gui::scene::Gradient
 impl core::marker::UnsafeUnpin for gui::scene::Held
 impl core::marker::UnsafeUnpin for gui::scene::Item
 impl core::marker::UnsafeUnpin for gui::scene::PixelRect
+impl core::marker::UnsafeUnpin for gui::scroll::Align
 impl core::marker::UnsafeUnpin for gui::scroll::ScrollChild
 impl core::marker::UnsafeUnpin for gui::scroll::ScrollChild
 impl core::marker::UnsafeUnpin for gui::scroll::ScrollHandle
@@ -7090,6 +7103,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for gui::scene::Gradient
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scene::Held
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scene::Item
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scene::PixelRect
+impl core::panic::unwind_safe::RefUnwindSafe for gui::scroll::Align
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scroll::ScrollChild
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scroll::ScrollChild
 impl core::panic::unwind_safe::RefUnwindSafe for gui::scroll::ScrollHandle
@@ -7622,6 +7636,7 @@ impl core::panic::unwind_safe::UnwindSafe for gui::scene::Gradient
 impl core::panic::unwind_safe::UnwindSafe for gui::scene::Held
 impl core::panic::unwind_safe::UnwindSafe for gui::scene::Item
 impl core::panic::unwind_safe::UnwindSafe for gui::scene::PixelRect
+impl core::panic::unwind_safe::UnwindSafe for gui::scroll::Align
 impl core::panic::unwind_safe::UnwindSafe for gui::scroll::ScrollChild
 impl core::panic::unwind_safe::UnwindSafe for gui::scroll::ScrollChild
 impl core::panic::unwind_safe::UnwindSafe for gui::scroll::ScrollHandle
@@ -10187,6 +10202,7 @@ pub enum gui::reactive::Change
 pub enum gui::reactive::Changes
 pub enum gui::reactive::Phase
 pub enum gui::scene::Gradient
+pub enum gui::scroll::Align
 pub enum gui::shape::Blend
 pub enum gui::shape::Shape
 pub enum gui::style::Align
@@ -14882,6 +14898,9 @@ pub fn gui::list::virtual_list::ListState::assert_fields_are_eq(&self)
 pub fn gui::list::virtual_list::ListState::clone(&self) -> gui::list::virtual_list::ListState
 pub fn gui::list::virtual_list::ListState::clone(&self) -> gui::list::virtual_list::ListState
 pub fn gui::list::virtual_list::ListState::clone(&self) -> gui::list::virtual_list::ListState
+pub fn gui::list::virtual_list::ListState::command<R>(&self, &'static str, core::option::Option<u64>, impl core::ops::function::FnOnce(gui::list::ListView, core::option::Option<(f64, f32)>, gui::list::Stick) -> R) -> R
+pub fn gui::list::virtual_list::ListState::command<R>(&self, &'static str, core::option::Option<u64>, impl core::ops::function::FnOnce(gui::list::ListView, core::option::Option<(f64, f32)>, gui::list::Stick) -> R) -> R
+pub fn gui::list::virtual_list::ListState::command<R>(&self, &'static str, core::option::Option<u64>, impl core::ops::function::FnOnce(gui::list::ListView, core::option::Option<(f64, f32)>, gui::list::Stick) -> R) -> R
 pub fn gui::list::virtual_list::ListState::default() -> Self
 pub fn gui::list::virtual_list::ListState::default() -> Self
 pub fn gui::list::virtual_list::ListState::default() -> Self
@@ -14969,9 +14988,15 @@ pub fn gui::list::virtual_list::ListState::rows(&self) -> alloc::rc::Rc<[gui::li
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
 pub fn gui::list::virtual_list::ListState::runs(&self) -> usize
+pub fn gui::list::virtual_list::ListState::scroll_by_item(&self, core::option::Option<u64>, f32, bool)
+pub fn gui::list::virtual_list::ListState::scroll_by_item(&self, core::option::Option<u64>, f32, bool)
+pub fn gui::list::virtual_list::ListState::scroll_by_item(&self, core::option::Option<u64>, f32, bool)
 pub fn gui::list::virtual_list::ListState::scroll_into_view(&self, u64)
 pub fn gui::list::virtual_list::ListState::scroll_into_view(&self, u64)
 pub fn gui::list::virtual_list::ListState::scroll_into_view(&self, u64)
+pub fn gui::list::virtual_list::ListState::scroll_into_view_inset(&self, u64, f32, f32) -> bool
+pub fn gui::list::virtual_list::ListState::scroll_into_view_inset(&self, u64, f32, f32) -> bool
+pub fn gui::list::virtual_list::ListState::scroll_into_view_inset(&self, u64, f32, f32) -> bool
 pub fn gui::list::virtual_list::ListState::scroll_to(&self, gui::list::virtual_list::Anchor)
 pub fn gui::list::virtual_list::ListState::scroll_to(&self, gui::list::virtual_list::Anchor)
 pub fn gui::list::virtual_list::ListState::scroll_to(&self, gui::list::virtual_list::Anchor)
@@ -15668,6 +15693,11 @@ pub fn gui::scene::PixelRect::default() -> gui::scene::PixelRect
 pub fn gui::scene::PixelRect::eq(&self, &gui::scene::PixelRect) -> bool
 pub fn gui::scene::PixelRect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scene::PixelRect::hash<__H: core::hash::Hasher>(&self, &mut __H)
+pub fn gui::scroll::Align::assert_fields_are_eq(&self)
+pub fn gui::scroll::Align::clone(&self) -> gui::scroll::Align
+pub fn gui::scroll::Align::default() -> gui::scroll::Align
+pub fn gui::scroll::Align::eq(&self, &gui::scroll::Align) -> bool
+pub fn gui::scroll::Align::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scroll::ScrollChild::clone(&self) -> gui::scroll::ScrollChild
 pub fn gui::scroll::ScrollChild::clone(&self) -> gui::scroll::ScrollChild
 pub fn gui::scroll::ScrollChild::eq(&self, &gui::scroll::ScrollChild) -> bool
@@ -15678,6 +15708,8 @@ pub fn gui::scroll::ScrollHandle::assert_fields_are_eq(&self)
 pub fn gui::scroll::ScrollHandle::assert_fields_are_eq(&self)
 pub fn gui::scroll::ScrollHandle::clone(&self) -> gui::scroll::ScrollHandle
 pub fn gui::scroll::ScrollHandle::clone(&self) -> gui::scroll::ScrollHandle
+pub fn gui::scroll::ScrollHandle::command<R>(&self, &'static str, impl core::ops::function::FnOnce((f32, f32), core::option::Option<&gui::scroll::ScrollLayout>) -> R) -> R
+pub fn gui::scroll::ScrollHandle::command<R>(&self, &'static str, impl core::ops::function::FnOnce((f32, f32), core::option::Option<&gui::scroll::ScrollLayout>) -> R) -> R
 pub fn gui::scroll::ScrollHandle::default() -> Self
 pub fn gui::scroll::ScrollHandle::default() -> Self
 pub fn gui::scroll::ScrollHandle::dispose(self)
@@ -15704,14 +15736,12 @@ pub fn gui::scroll::ScrollHandle::on_layout(&self, impl core::ops::function::Fn(
 pub fn gui::scroll::ScrollHandle::on_layout(&self, impl core::ops::function::Fn(&gui::scroll::ScrollLayout) -> bool + 'static)
 pub fn gui::scroll::ScrollHandle::on_reveal(&self, impl core::ops::function::Fn(gui::element::ElementKey) -> bool + 'static)
 pub fn gui::scroll::ScrollHandle::on_reveal(&self, impl core::ops::function::Fn(gui::element::ElementKey) -> bool + 'static)
-pub fn gui::scroll::ScrollHandle::reach(&self) -> (f32, f32)
-pub fn gui::scroll::ScrollHandle::reach(&self) -> (f32, f32)
 pub fn gui::scroll::ScrollHandle::reset(&self)
 pub fn gui::scroll::ScrollHandle::reset(&self)
+pub fn gui::scroll::ScrollHandle::reveal_child(&self, gui::element::ElementKey, gui::scroll::Align)
+pub fn gui::scroll::ScrollHandle::reveal_child(&self, gui::element::ElementKey, gui::scroll::Align)
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
-pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
-pub fn gui::scroll::ScrollHandle::take_wheeled(&self) -> bool
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64
 pub fn gui::scroll::ScrollLayout::clone(&self) -> gui::scroll::ScrollLayout
@@ -15722,6 +15752,7 @@ pub fn gui::scroll::ScrollLayout::eq(&self, &gui::scroll::ScrollLayout) -> bool
 pub fn gui::scroll::ScrollLayout::eq(&self, &gui::scroll::ScrollLayout) -> bool
 pub fn gui::scroll::ScrollLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scroll::ScrollLayout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn gui::scroll::command<R>(&'static str, impl core::ops::function::FnOnce() -> R) -> R
 pub fn gui::shape::Backdrop::clone(&self) -> gui::shape::Backdrop
 pub fn gui::shape::Backdrop::clone(&self) -> gui::shape::Backdrop
 pub fn gui::shape::Backdrop::clone(&self) -> gui::shape::Backdrop
@@ -19693,6 +19724,10 @@ pub gui::scene::PixelRect::height: u32
 pub gui::scene::PixelRect::width: u32
 pub gui::scene::PixelRect::x: i32
 pub gui::scene::PixelRect::y: i32
+pub gui::scroll::Align::Center
+pub gui::scroll::Align::End
+pub gui::scroll::Align::Nearest
+pub gui::scroll::Align::Start
 pub gui::scroll::ScrollChild::bounds: gui::geometry::Bounds
 pub gui::scroll::ScrollChild::focus_within: bool
 pub gui::scroll::ScrollChild::key: core::option::Option<gui::element::ElementKey>
@@ -20819,6 +20854,7 @@ shape enum gui::reactive::Changes exhaustive
 shape enum gui::reactive::Phase exhaustive
 shape enum gui::scene::Gradient exhaustive
 shape enum gui::scene::Item non_exhaustive
+shape enum gui::scroll::Align exhaustive
 shape enum gui::shape::Blend exhaustive
 shape enum gui::shape::Shape exhaustive
 shape enum gui::style::Align exhaustive
@@ -21622,6 +21658,10 @@ shape variant gui::scene::Item::Shadow exhaustive struct bounds:public radius:pu
 shape variant gui::scene::Item::Superellipse exhaustive struct outer:public outer_radius:public inner:public inner_radius:public k:public color:public
 shape variant gui::scene::Item::TextThrough exhaustive struct region:public mask:public background:public fill:public
 shape variant gui::scene::Item::World exhaustive tuple 0:public
+shape variant gui::scroll::Align::Center exhaustive plain
+shape variant gui::scroll::Align::End exhaustive plain
+shape variant gui::scroll::Align::Nearest exhaustive plain
+shape variant gui::scroll::Align::Start exhaustive plain
 shape variant gui::shape::Blend::Darken exhaustive plain
 shape variant gui::shape::Blend::Lighten exhaustive plain
 shape variant gui::shape::Blend::Normal exhaustive plain

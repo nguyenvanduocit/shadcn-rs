@@ -371,10 +371,10 @@ impl IntoElement for DocumentViewer {
             );
             // Scrolling by hand moves the counter to the page that fills the top third of the view.
             let _spy = gui::watch(
-                move || scroll.offset().1,
-                move |y, _| {
+                move || (scroll.offset().1, scroll.wheels()),
+                move |(y, wheels), (_, previous)| {
                     // The move this viewer made is not the reader's: the counter keeps the page it went to.
-                    let wheeled = scroll.take_wheeled();
+                    let wheeled = wheels != previous;
                     if ours.get_untracked() && !wheeled {
                         ours.set(false);
                         return;

@@ -16,6 +16,10 @@ published outputs) and steers with `set_stick` / `ScrollHandle::follow_end`.
   playground/response_compare.rs, research/research_progress.rs, runs/agent_lanes.rs, workspace/artifact_panel.rs,
   writing/deck_generator.rs, tests/it/workspace.rs.
 - gui-pbt/tests/virtual_list.rs; gui/tests/{dispatch_kinds, fork_r17, k4d_gate, k4d_r2}.rs.
+- Inside gui (also claimed): engine.rs (:4513 test), engine/turn.rs, layout/place.rs, list/mod.rs, lib.rs re-exports,
+  compositor/tests.rs, list/virtual_list/windowed/tests.rs, tests/process_state.rs; chatcn tests/it/writing/compose.rs,
+  gallery/writing/deck_generator.rs; primitives scroll_area.rs and tests/structure.rs if they still name the payload
+  types; docs/api/gui.txt snapshot. `ScrollLayout` / `ListLayout` stay only if a published output still uses them.
 - NOT in scope: `Splitter::on_layout` / `Resizable::on_layout` (primitives/splitter.rs, shadcn/resizable.rs,
   chatcn/workspace/resizable.rs, primitives/tests/structure.rs:3191). That is a different API (pane sizes).
 

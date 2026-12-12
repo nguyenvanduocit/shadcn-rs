@@ -3,6 +3,8 @@ use super::*;
 use crate::list::{Edge, Hold, RowLayout, Stick};
 use crate::reactive::{Effect, Scope, watch};
 
+mod feedback;
+
 #[test]
 fn class2_feedback_loop_names_the_effect_at_the_pass_limit() {
     let list = ListState::new(20.0);
@@ -538,6 +540,34 @@ fn class37_exact_fit_then_shrink_keeps_the_growing_hold() {
     assert_eq!(list.stick(), hold);
 }
 
+#[test]
+fn class2_scroll_outputs_defer_the_final_permitted_pass() {
+    let list = ListState::new(20.0);
+    let mut scene = simple(list);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let seen = log.clone();
+    let steps = watch(
+        move || list.view().top,
+        move |top, _| {
+            seen.borrow_mut().push(*top);
+            match *top {
+                20.0 => list.scroll_to_row(2),
+                40.0 => list.scroll_to_row(3),
+                60.0 => list.scroll_to_row(4),
+                _ => {}
+            }
+        },
+    );
+    scene.act("start", || list.scroll_to_row(1));
+    scene.frame("settled on fourth pass").unwrap();
+    assert_eq!(frame_anchor(&scene, 100, |_| 20.0).row, 4);
+    assert_eq!(*log.borrow(), [20.0, 40.0, 60.0]);
+    scene.frame("first feedback after the cap").unwrap();
+    assert_eq!(*log.borrow(), [20.0, 40.0, 60.0, 80.0]);
+    assert!(scene.feedback_faults().is_empty());
+    steps.dispose();
+}
+
 fn feedback_with_telemetry(row: u64, cold: bool) {
     let list = ListState::new(20.0);
     let mut scene = simple(list);
@@ -833,6 +863,168 @@ impl Model {
     fn extent(&self) -> f32 {
         self.prefix(self.count.saturating_sub(1)) + self.last_height
     }
+}
+
+#[test]
+fn class9_57_scroll_outputs_track_list_heights_when_the_extent_stays_equal() {
+    let list = ListState::new(20.0);
+    let shift = Signal::new(0.0);
+    list.set_prefetch(400.0);
+    let mut scene = hundred(move || {
+        virtual_each(
+            &list,
+            || 8,
+            |i| i,
+            move |r| {
+                div().height(move || match r.key() {
+                    0 => 20.0 + shift.get(),
+                    1 => 20.0 - shift.get(),
+                    _ => 20.0,
+                })
+            },
+        )
+        .height(100.0)
+        .into_element()
+    });
+    let scope = Scope::new();
+    let (heights, prefixes) = scope.run(|| (counter(move || list.row_height(0)), counter(move || list.offset_of(1))));
+    scene.act("move the boundary between two rows", || shift.set(4.0));
+    scene.frame("constant extent").unwrap();
+    assert_eq!(list.extent(), 160.0);
+    assert_eq!((list.row_height(0), list.offset_of(1)), (24.0, 24.0));
+    assert_eq!((heights.get(), prefixes.get()), (2, 2));
+    scope.dispose();
+}
+
+#[test]
+fn class2_59_scroll_outputs_publish_the_applied_list_anchor() {
+    let list = ListState::new(20.0);
+    let mut scene = simple(list);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let reader = watch(
+        move || list.anchor(),
+        move |anchor, _| log.borrow_mut().push(anchor.row),
+    );
+    scene.act("overshoot the end", || list.scroll_to_row(99));
+    scene.frame("applied anchor").unwrap();
+    assert_eq!(frame_anchor(&scene, 100, |_| 20.0).row, 95);
+    assert_eq!(*seen.borrow(), [95]);
+    reader.dispose();
+}
+
+// D428/D429. A scroll container and a list have the same feedback
+// boundary. Each case starts from an independently priced 100 px viewport.
+fn replay_scroll_outputs(seed: u64, cold: bool) {
+    let mut rng = crate::testing::Rng::new(seed);
+    for step in 0..3 {
+        let label = format!("seed {seed} edit {step}");
+        match seed.wrapping_add(step) % 3 {
+            0 => {
+                let h = crate::ScrollHandle::new();
+                let height = Signal::new(300.0);
+                let mut scene = hundred(move || {
+                    div()
+                        .height(100.0)
+                        .width(100.0)
+                        .overflow_y(crate::Overflow::Scroll)
+                        .track_scroll(&h)
+                        .child(div().height(move || height.get()))
+                        .into_element()
+                });
+                scene.check_cold(cold);
+                let scope = Scope::new();
+                let target = px(1_u64.saturating_add(rng.below(6)));
+                let (geometry, offset, both) = scope.run(|| {
+                    watch(
+                        move || h.layout(),
+                        move |layout, _| {
+                            if layout.as_ref().is_some_and(|l| l.max.1 > 200.0 && l.offset.1 == 0.0) {
+                                h.scroll_to((0.0, target));
+                            }
+                        },
+                    );
+                    (
+                        counter(move || h.layout()),
+                        counter(move || h.offset()),
+                        counter(move || (h.layout(), h.offset())),
+                    )
+                });
+                scene.act("new extent", || height.set(300.0 + target));
+                scene.frame(&label).unwrap();
+                let scroll = scene.last().walk().find_map(|n| n.scroll(OUTSIDE)).unwrap();
+                assert_eq!((scroll.max.1, scroll.offset.1), (200.0 + target, target), "{label}");
+                assert_eq!(scene.presented().scroll.first().unwrap().offset.1, target, "{label}");
+                // Growth publishes once, and the correction publishes once.
+                assert_eq!((geometry.get(), offset.get(), both.get()), (3, 2, 3), "{label}");
+                scope.dispose();
+            }
+            1 => {
+                let h = crate::ScrollHandle::new();
+                let mut scene = hundred(move || {
+                    div()
+                        .width(100.0)
+                        .height(100.0)
+                        .overflow_y(crate::Overflow::Scroll)
+                        .track_scroll(&h)
+                        .child(div().height(300.0))
+                        .into_element()
+                });
+                scene.check_cold(cold);
+                let scope = Scope::new();
+                let (wheels, geometry) = scope.run(|| (counter(move || h.wheels()), counter(move || h.layout())));
+                let mut expected = 0_u64;
+                for edit in 0..5 {
+                    let steps = if edit < 3 {
+                        1_u64.saturating_add(rng.below(4))
+                    } else {
+                        0
+                    };
+                    scene.act("clamped steps or rest", || {
+                        for _ in 0..steps {
+                            assert!(!h.wheel((0, -64)));
+                        }
+                    });
+                    expected = expected.saturating_add(steps);
+                    scene.frame(&label).unwrap();
+                    assert_eq!(scene.presented().scroll.first().unwrap().offset.1, 0.0, "{label}");
+                    assert_eq!(h.wheels(), expected, "{label}");
+                    assert_eq!(
+                        (wheels.get(), geometry.get()),
+                        (2_u32.saturating_add(edit.min(2)), 1),
+                        "{label}"
+                    );
+                }
+                scope.dispose();
+            }
+            _ => {
+                let list = ListState::new(20.0);
+                let mut scene = hundred(move || {
+                    virtual_each(&list, || 1_000, |i| i, |_| div().height(20.0))
+                        .height(100.0)
+                        .into_element()
+                });
+                scene.check_cold(cold);
+                let row = 500_u64.saturating_add(rng.below(200));
+                let scope = Scope::new();
+                let measured = scope.run(|| counter(move || list.is_measured(row)));
+                assert!(!list.is_measured(row));
+                scene.act("measure a distant row", || list.scroll_to_row(row));
+                scene.frame(&label).unwrap();
+                assert_eq!(frame_anchor(&scene, 1_000, |_| 20.0).row, row, "{label}");
+                assert!(list.is_measured(row));
+                assert_eq!(measured.get(), 2, "{label}");
+                scope.dispose();
+            }
+        }
+    }
+}
+
+#[test]
+fn class2_9_11_13_57_59_seeded_scroll_outputs() {
+    crate::testing::run_seeded(4, &[1113, 1114], |seed| {
+        replay_scroll_outputs(seed, crate::app::cold_check_asked())
+    });
 }
 
 fn counter<T: 'static>(read: impl Fn() -> T + 'static) -> Rc<Cell<u32>> {

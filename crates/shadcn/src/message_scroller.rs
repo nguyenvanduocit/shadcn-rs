@@ -265,8 +265,8 @@ impl Engine {
         }
     }
 
-    fn ready(&mut self) {
-        if self.list.view().viewport > 0.0 && !self.flush_pending_scroll_to_message() {
+    fn ready(&mut self, viewport: f32) {
+        if viewport > 0.0 && !self.flush_pending_scroll_to_message() {
             self.apply_default_scroll_position();
         }
     }
@@ -291,7 +291,8 @@ impl Engine {
     // ── Moving the viewport ────────────────────────────────────────────────
 
     fn current_stick(&self) -> Stick {
-        self.requested_stick.unwrap_or_else(|| self.list.stick())
+        self.list
+            .command("MessageScroller::current_stick", None, |_, _, stick| stick)
     }
 
     fn request_stick(&mut self, stick: Stick) {
@@ -329,29 +330,34 @@ impl Engine {
     }
 
     fn scroll_to_start(&mut self) -> bool {
-        if self.list.view().viewport <= 0.0 {
-            return false;
-        }
-        self.requested_stick = Some(Stick::Free);
-        self.list.scroll_to_row(0);
-        true
+        let list = self.list;
+        list.command("MessageScroller::scroll_to_start", None, |view, _, _| {
+            if view.viewport <= 0.0 {
+                return false;
+            }
+            self.requested_stick = Some(Stick::Free);
+            list.scroll_to_row(0);
+            true
+        })
     }
 
     fn scroll_to_end(&mut self) -> bool {
-        let view = self.list.view();
-        if view.viewport <= 0.0 {
-            return false;
-        }
-        if view.extent - f64::from(view.viewport) - view.top > SCROLL_EPSILON {
-            self.mark_autoscrolling();
-        }
-        if self.props.get_untracked().auto_scroll {
-            self.request_stick(Stick::End);
-        } else {
-            self.requested_stick = Some(Stick::Free);
-            self.list.scroll_to_end();
-        }
-        true
+        let list = self.list;
+        list.command("MessageScroller::scroll_to_end", None, |view, _, _| {
+            if view.viewport <= 0.0 {
+                return false;
+            }
+            if view.extent - f64::from(view.viewport) - view.top > SCROLL_EPSILON {
+                self.mark_autoscrolling();
+            }
+            if self.props.get_untracked().auto_scroll {
+                self.request_stick(Stick::End);
+            } else {
+                self.requested_stick = Some(Stick::Free);
+                self.list.scroll_to_end();
+            }
+            true
+        })
     }
 
     fn place_turn(&mut self, row: u64, key: Option<ElementKey>) {
@@ -367,60 +373,65 @@ impl Engine {
     }
 
     fn scroll_to_element(&mut self, row: u64, options: MessageScrollerScrollOptions) -> bool {
-        if self.list.view().viewport <= 0.0 || row >= self.list.len() {
-            return false;
-        }
-        let edge = match options.align {
-            MessageScrollerScrollAlign::Start => Edge::Start,
-            MessageScrollerScrollAlign::Center => Edge::Center,
-            MessageScrollerScrollAlign::End => Edge::End,
-            MessageScrollerScrollAlign::Nearest => {
-                let view = self.list.view();
-                let top = self.list.offset_of(row);
-                let h = f64::from(self.visual_height_of(row, self.list.row_height(row)));
-                if top >= view.top && top + h <= view.top + f64::from(view.viewport) {
-                    return true;
-                }
-                if top < view.top { Edge::Start } else { Edge::End }
+        let list = self.list;
+        list.command("MessageScroller::scroll_to_element", Some(row), |view, bounds, _| {
+            let Some((top, height)) = bounds else { return false };
+            if view.viewport <= 0.0 {
+                return false;
             }
-        };
-        // Stick aligns the whole row, including the gap below the message.
-        let gap = if row.saturating_add(1) < self.len {
-            self.gap
-        } else {
-            0.0
-        };
-        let margin = options
-            .scroll_margin
-            .unwrap_or(self.props.get_untracked().scroll_margin);
-        let margin = match edge {
-            Edge::Start => margin,
-            Edge::Center => margin + gap * 0.5,
-            Edge::End => margin - gap,
-        };
-        self.request_stick(Stick::Row {
-            row,
-            key: None,
-            edge,
-            margin,
-            hold: Hold::UntilPlaced,
-            then_end: false,
-        });
-        true
+            let edge = match options.align {
+                MessageScrollerScrollAlign::Start => Edge::Start,
+                MessageScrollerScrollAlign::Center => Edge::Center,
+                MessageScrollerScrollAlign::End => Edge::End,
+                MessageScrollerScrollAlign::Nearest => {
+                    let h = f64::from(self.visual_height_of(row, height));
+                    if top >= view.top && top + h <= view.top + f64::from(view.viewport) {
+                        return true;
+                    }
+                    if top < view.top { Edge::Start } else { Edge::End }
+                }
+            };
+            // Stick aligns the whole row, including the gap below the message.
+            let gap = if row.saturating_add(1) < self.len {
+                self.gap
+            } else {
+                0.0
+            };
+            let margin = options
+                .scroll_margin
+                .unwrap_or(self.props.get_untracked().scroll_margin);
+            let margin = match edge {
+                Edge::Start => margin,
+                Edge::Center => margin + gap * 0.5,
+                Edge::End => margin - gap,
+            };
+            self.request_stick(Stick::Row {
+                row,
+                key: None,
+                edge,
+                margin,
+                hold: Hold::UntilPlaced,
+                then_end: false,
+            });
+            true
+        })
     }
 
     fn scroll_to_message(&mut self, row: u64, options: MessageScrollerScrollOptions) -> bool {
-        self.default_applied = true;
-        if self.list.view().viewport > 0.0 && self.len > 0 {
-            if row >= self.len {
-                return false;
+        let list = self.list;
+        list.command("MessageScroller::scroll_to_message", None, |view, _, _| {
+            self.default_applied = true;
+            if view.viewport > 0.0 && self.len > 0 {
+                if row >= self.len {
+                    return false;
+                }
+                self.pending = None;
+                return self.scroll_to_element(row, options);
             }
-            self.pending = None;
-            return self.scroll_to_element(row, options);
-        }
-        // Before the thread has a message laid out: placed once it has.
-        self.pending = Some((row, options));
-        true
+            // Before the thread has a message laid out: placed once it has.
+            self.pending = Some((row, options));
+            true
+        })
     }
 
     fn flush_pending_scroll_to_message(&mut self) -> bool {
@@ -442,13 +453,19 @@ impl Engine {
         let applied = match self.props.get_untracked().default_scroll_position {
             MessageScrollerDefaultScrollPosition::Start => self.scroll_to_start(),
             MessageScrollerDefaultScrollPosition::End => self.scroll_to_end(),
-            MessageScrollerDefaultScrollPosition::LastAnchor => match self.last_anchor {
-                Some(a) if self.list.extent() - self.list.offset_of(a) > f64::from(self.list.viewport_height()) => {
-                    self.place_turn(a, None);
-                    true
-                }
-                _ => self.scroll_to_end(),
-            },
+            MessageScrollerDefaultScrollPosition::LastAnchor => {
+                let list = self.list;
+                list.command("MessageScroller::last_anchor", self.last_anchor, |view, bounds, _| {
+                    if let (Some(a), Some((top, _))) = (self.last_anchor, bounds)
+                        && view.extent - top > f64::from(view.viewport)
+                    {
+                        self.place_turn(a, None);
+                        true
+                    } else {
+                        self.scroll_to_end()
+                    }
+                })
+            }
         };
         if applied {
             self.default_applied = true;
@@ -538,7 +555,7 @@ impl MessageScroller {
                         {
                             e.request_stick(Stick::End);
                         }
-                        e.ready();
+                        e.ready(view.viewport);
                         if wheels == old_wheels && *stick != Stick::Free && view.top - old.top > SCROLL_EPSILON {
                             e.mark_autoscrolling();
                         }
@@ -1376,6 +1393,24 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn class60_nearest_uses_the_jump_just_requested() {
+        let (mut s, state) = scenario(MessageScrollerProps::default(), uniform_thread());
+        assert_message_top(&s, "m19", HEIGHT - 100.0);
+        s.act("jump and reveal before layout", || {
+            assert!(state.scroll_to_start());
+            assert!(state.scroll_to_message(
+                19,
+                MessageScrollerScrollOptions {
+                    align: MessageScrollerScrollAlign::Nearest,
+                    scroll_margin: None,
+                }
+            ));
+        });
+        s.settle().unwrap();
+        assert_message_top(&s, "m19", HEIGHT - 100.0);
     }
 
     #[test]

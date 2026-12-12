@@ -18,6 +18,14 @@ use crate::geometry::{Bounds, NodeId};
 use crate::profile::{Cause, CauseKind, site::Site, wire};
 use crate::style::Edges;
 
+/// Run a component scroll command without subscribing the caller to its
+/// implementation reads. Evaluate the caller's arguments before entering.
+#[inline]
+pub fn command<R>(name: &'static str, run: impl FnOnce() -> R) -> R {
+    let _command = crate::reactive::LayoutFeedback::command(name);
+    run()
+}
+
 /// All three scroll holders publish a changed offset as a scroll at the owning node.
 pub(crate) fn offset_changed(site: Site) -> wire::Within {
     wire::caused(CauseKind::Scroll);
@@ -214,11 +222,133 @@ impl EndHold {
     }
 }
 
+/// Placement of a requested child within its scroll container.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    /// Move only far enough to show the child.
+    #[default]
+    Nearest,
+    /// Align the child's leading edge with the padded viewport.
+    Start,
+    /// Centre the child in the padded viewport.
+    Center,
+    /// Align the child's trailing edge with the padded viewport.
+    End,
+}
+
+impl Align {
+    fn target(self, layout: &ScrollLayout, child: Bounds) -> Exact {
+        let axis = |offset: f32, leading: f32, trailing: f32, size: f32, origin: f32, length: f32| {
+            let start = origin - leading;
+            let end = origin + length - (size - trailing);
+            match self {
+                Self::Start => start,
+                Self::Center => (start + end) * 0.5,
+                Self::End => end,
+                // A child covering the viewport is already visible.
+                Self::Nearest => offset.clamp(start.min(end), start.max(end)),
+            }
+        };
+        let p = layout.padding;
+        let x = axis(
+            layout.offset.0,
+            p.left,
+            p.right,
+            layout.bounds.width,
+            child.x,
+            child.width,
+        );
+        let y = axis(
+            layout.offset.1,
+            p.top,
+            p.bottom,
+            layout.bounds.height,
+            child.y,
+            child.height,
+        );
+        motion::Range {
+            start: layout.start,
+            end: layout.end,
+        }
+        .clamp(motion::units2((x, y)))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Outputs {
+    layout: crate::Signal<Option<Rc<ScrollLayout>>>,
+    offset: crate::Signal<(f32, f32)>,
+    wheels: crate::Signal<u64>,
+}
+
+impl Outputs {
+    fn new() -> Self {
+        crate::reactive::detached(|| Self {
+            layout: crate::Signal::labeled("scroll layout", None),
+            offset: crate::Signal::labeled("shown scroll offset", (0.0, 0.0)),
+            wheels: crate::Signal::labeled("scroll wheels", 0),
+        })
+    }
+
+    fn publish(self, layout: Option<Rc<ScrollLayout>>, wheels: u64) {
+        crate::batch(|| {
+            if let Some(l) = &layout {
+                self.offset.set(l.offset);
+            }
+            self.layout.set(layout);
+            self.wheels.set(wheels);
+        });
+    }
+}
+
+/// Only one command can be outstanding. Edge speculation and reveal
+/// correction belong to the request that created them.
+#[derive(Clone, Copy)]
+enum Pending {
+    Offset {
+        target: Exact,
+        edge: bool,
+    },
+    Reveal {
+        key: ElementKey,
+        align: Align,
+        target: Option<Exact>,
+    },
+    End,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Request {
+    generation: u64,
+    pending: Option<Pending>,
+}
+
+impl State {
+    fn target(&self) -> Exact {
+        match self.request.pending {
+            Some(
+                Pending::Offset { target, .. }
+                | Pending::Reveal {
+                    target: Some(target), ..
+                },
+            ) => target,
+            Some(Pending::End) => (self.pos.0, i64::MAX),
+            _ => self.pos,
+        }
+    }
+
+    fn edge_request(&self) -> bool {
+        matches!(self.request.pending, Some(Pending::Offset { edge: true, .. }))
+    }
+}
+
 /// A scroll handle's state, in [`HANDLES`].
 struct State {
-    /// Bumped when a layout differs from the last: what a render read
-    /// through [`ScrollHandle::layout`] renders again.
-    version: crate::Signal<u64>,
+    /// Placement stamp for the list's steady-pass cache. Only the
+    /// post-layout step can wake readers of the outputs.
+    version: u64,
+    outputs: Outputs,
+    request: Request,
     /// Bumped when the offset is set other than by a layout: the layout
     /// that placed the container reads it, so a wheel or `scroll_to`
     /// places that container again and nothing else (ADR-0013).
@@ -226,11 +356,7 @@ struct State {
     /// Site of the mounted scroller and whether its offset changed before its layout hooks ran.
     site: Site,
     scroll_pending: bool,
-    /// A jump past the current edge waits for the next layout's actual range.
-    /// A retained viewport consumes the request against its existing range.
-    edge_request: bool,
-    /// Where the next layout puts the container, clamped then, exactly
-    /// ([`motion`]): every motion adds to it in whole units.
+    /// Exact position of the last placement, independent of its geometry cache.
     pos: Exact,
     /// Held at its end on each axis ([`ScrollHandle::keep_at`]): each
     /// layout puts it at that layout's end, until it is moved.
@@ -245,9 +371,8 @@ struct State {
     window: WindowId,
     attachment: Attachment,
     glide: Option<Exact>,
-    /// The reader scrolled it since the last [`ScrollHandle::take_wheeled`]
-    /// (moved or held against an edge).
-    wheeled: bool,
+    /// Geometry or reader intent has not yet been published.
+    dirty: bool,
     /// How many times the reader scrolled it (its wheel, the UI's or the
     /// compositor's), never reset: what shows an overlay scrollbar.
     wheels: u64,
@@ -256,10 +381,6 @@ struct State {
     /// a virtual list holding a jump not yet shown lays it on top of the
     /// jump's anchor (ADR-0032 I5), not over it.
     added: Exact,
-    /// Bumped by each jump ([`Move::Jump`]): a commit with another than
-    /// the last tells the compositor to stop what it moves by itself there
-    /// (ADR-0032, I4). A count, compared only with itself.
-    generation: u64,
     owner: Option<Rc<dyn ScrollOwner>>,
     hook: Option<Hook>,
     /// Takes in what the render built the children from, after each layout
@@ -296,10 +417,11 @@ impl crate::engine::Parts for State {
     fn parts(self, out: &mut Vec<Box<dyn std::any::Any>>) {
         let Self {
             version,
+            outputs,
+            request,
             moved,
             site,
             scroll_pending,
-            edge_request,
             pos,
             end,
             follow_end,
@@ -307,10 +429,9 @@ impl crate::engine::Parts for State {
             window,
             attachment,
             glide,
-            wheeled,
+            dirty,
             wheels,
             added,
-            generation,
             owner,
             hook,
             take,
@@ -327,20 +448,20 @@ impl crate::engine::Parts for State {
         // Data: nothing to drop.
         let _data = (
             version,
+            outputs,
+            request,
             moved,
             site,
             scroll_pending,
-            edge_request,
             pos,
             end,
             follow_end,
             window,
             attachment,
             glide,
-            wheeled,
+            dirty,
             wheels,
             added,
-            generation,
             reach,
         );
     }
@@ -354,10 +475,11 @@ impl crate::engine::ForkClone for State {
     fn fork_clone(&self) -> Self {
         let Self {
             version,
+            outputs,
+            request,
             moved,
             site,
             scroll_pending,
-            edge_request,
             pos,
             end,
             follow_end,
@@ -365,10 +487,9 @@ impl crate::engine::ForkClone for State {
             window,
             attachment,
             glide,
-            wheeled,
+            dirty,
             wheels,
             added,
-            generation,
             owner,
             hook,
             take,
@@ -378,10 +499,11 @@ impl crate::engine::ForkClone for State {
         } = self;
         Self {
             version: *version,
+            outputs: *outputs,
+            request: *request,
             moved: *moved,
             site: *site,
             scroll_pending: *scroll_pending,
-            edge_request: *edge_request,
             pos: *pos,
             end: *end,
             follow_end: *follow_end,
@@ -389,10 +511,9 @@ impl crate::engine::ForkClone for State {
             window: *window,
             attachment: *attachment,
             glide: *glide,
-            wheeled: *wheeled,
+            dirty: *dirty,
             wheels: *wheels,
             added: *added,
-            generation: *generation,
             owner: owner.as_ref().map(Rc::clone),
             hook: hook.as_ref().map(Rc::clone),
             take: take.as_ref().map(Rc::clone),
@@ -438,11 +559,12 @@ impl ScrollHandle {
     #[must_use]
     pub fn new() -> Self {
         let state = State {
-            version: crate::reactive::detached(|| crate::Signal::labeled("scroll layout", 0)),
+            version: 0,
+            outputs: Outputs::new(),
+            request: Request::default(),
             moved: crate::reactive::detached(|| crate::Signal::labeled("scroll offset", 0)),
             site: wire::site(),
             scroll_pending: false,
-            edge_request: false,
             pos: (0, 0),
             end: (false, EndHold::Released),
             follow_end: false,
@@ -450,10 +572,9 @@ impl ScrollHandle {
             window: crate::focus::window_id(),
             attachment: Attachment::New,
             glide: None,
-            wheeled: false,
+            dirty: false,
             wheels: 0,
             added: (0, 0),
-            generation: 0,
             owner: None,
             hook: None,
             take: None,
@@ -471,7 +592,9 @@ impl ScrollHandle {
         // `try_with`: a holder may drop it as the thread's state is torn
         // down, when the state is gone already.
         if let Ok(Some(s)) = HANDLES.try_with(|h| h.with_mut(|h| h.remove(self.0))) {
-            s.version.dispose_quietly();
+            s.outputs.layout.dispose_quietly();
+            s.outputs.offset.dispose_quietly();
+            s.outputs.wheels.dispose_quietly();
             s.moved.dispose_quietly();
         }
     }
@@ -491,40 +614,22 @@ impl ScrollHandle {
         HANDLES.with_borrow(|h| h.len())
     }
 
-    /// Start it afresh, as a handle never laid out: at the top, read as
-    /// not laid out until its next layout (which a layer's placement
-    /// scrolls as it opens): a jump (`Move::Jump`). What one handle,
-    /// kept by its owner, does in place of a new one made for each opening.
-    ///
-    /// Clears [`Self::follow_end`]. Also resets the offset to the top, the ends reached, the last layout,
-    /// whether the reader scrolled it, the reach the compositor may scroll
-    /// (none), and the generation (a new one). It keeps its hooks (the layout
-    /// hook and `Self::on_wheel`), a take or reveal asked for and not yet
-    /// laid out, and the scrolls counted ([`Self::wheels`]), which never go
-    /// back. Both signals it bumps are told.
+    /// Clear the geometry cache. Preserve the applied position, pending
+    /// command, generation, follow policy and accepted reader steps.
     #[track_caller]
     pub fn reset(&self) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::reset");
         self.used();
         if self.reject_owned_write("ScrollHandle::reset") {
             return;
         }
-        let signals = self.write(|s| {
-            Self::jumped(s);
-            s.pos = (0, 0);
-            s.end = (false, EndHold::Released);
-            s.follow_end = false;
+        self.write(|s| {
             s.laid = None;
-            s.scroll_pending = false;
-            s.wheeled = false;
-            (s.version, s.moved)
+            s.dirty = true;
         });
-        if let Some((version, moved)) = signals {
-            version.update(|v| *v = v.wrapping_add(1));
-            moved.update(|m| *m = m.wrapping_add(1));
-        }
+        self.moved();
     }
 
-    /// Read its state; `None` once it is gone. `f` reaches no handle.
     fn read<R>(self, f: impl FnOnce(&State) -> R) -> Option<R> {
         HANDLES.with_borrow(|h| h.read(self.0, f))
     }
@@ -544,25 +649,19 @@ impl ScrollHandle {
         crate::engine::check_alive(self.is_alive(), "scroll handle");
     }
 
-    /// The offset shown, or asked for since the last layout.
+    /// The offset published by the most recent feedback step.
     #[must_use]
     #[track_caller]
     pub fn offset(&self) -> (f32, f32) {
         self.used();
-        let Some((version, offset)) = self.read(|s| {
-            let shown = s.laid.as_ref().filter(|l| l.pos == s.pos);
-            (s.version, shown.map_or_else(|| motion::px2(s.pos), |l| l.offset))
-        }) else {
-            return (0.0, 0.0);
-        };
-        version.with(|_| ());
-        offset
+        self.read(|s| s.outputs.offset).map(|v| v.get()).unwrap_or_default()
     }
 
     /// Follow the vertical end, starting with the next layout. Scrolling
     /// away suspends following until the reader reaches the end again.
     /// Turning it off keeps the current offset.
     pub fn follow_end(&self, follow: bool) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::follow_end");
         if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::follow_end") {
             return;
         }
@@ -572,8 +671,12 @@ impl ScrollHandle {
             }
             if follow {
                 Self::jumped(s);
+                s.request.pending = Some(Pending::End);
                 s.end.1 = EndHold::Persistent;
             } else {
+                if matches!(s.request.pending, Some(Pending::End)) {
+                    s.request.pending = None;
+                }
                 s.end.1 = EndHold::Released;
             }
             follow
@@ -583,11 +686,72 @@ impl ScrollHandle {
         }
     }
 
+    /// Reveal a keyed direct child as soon as it is laid out. A later
+    /// jump or reader gesture supersedes the request.
+    #[track_caller]
+    pub fn reveal_child(&self, key: ElementKey, align: Align) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::reveal_child");
+        self.used();
+        if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::reveal_child") {
+            return;
+        }
+        self.write(|s| {
+            Self::jumped(s);
+            s.end = (false, EndHold::Released);
+            s.request.pending = Some(Pending::Reveal {
+                key,
+                align,
+                target: None,
+            });
+        });
+        // Even an unchanged viewport can already have the requested child.
+        self.moved();
+    }
+
+    /// A request survives missing geometry and a correction pass. Retire
+    /// it only when the frame shows the clamped destination (D413).
+    fn place_child(&self, layout: &ScrollLayout, key: ElementKey, align: Align) -> bool {
+        let Some(child) = layout.children.iter().find(|c| c.key == Some(key)) else {
+            return false;
+        };
+        let target = align.target(layout, child.bounds);
+        if target == layout.pos {
+            self.write(|s| s.request.pending = None);
+            return false;
+        }
+        self.write(|s| {
+            s.request.pending = Some(Pending::Reveal {
+                key,
+                align,
+                target: Some(target),
+            });
+            s.end = (false, EndHold::Released);
+        });
+        self.moved();
+        true
+    }
+
+    /// Run a component command with the live position (including pending
+    /// jumps) and the last placement's range and viewport. The position in
+    /// the placement itself may already be out of date.
+    #[inline]
+    pub fn command<R>(&self, name: &'static str, run: impl FnOnce((f32, f32), Option<&ScrollLayout>) -> R) -> R {
+        let _command = crate::reactive::LayoutFeedback::command(name);
+        let (offset, layout) = self.command_inputs();
+        run(offset, layout.as_deref())
+    }
+
+    fn command_inputs(&self) -> ((f32, f32), Option<Rc<ScrollLayout>>) {
+        self.read(|s| (motion::px2(Self::pos_now(s)), s.laid.clone()))
+            .unwrap_or_default()
+    }
+
     /// Scroll to `offset`; the next layout clamps it to what the content
     /// allows. A jump to the settled offset does no work. If the compositor
     /// is moving, a jump to that same offset still stops the motion. Late requests
     /// after the scroller unmounts or its window closes are ignored.
     pub fn scroll_to(&self, offset: (f32, f32)) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::scroll_to");
         if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::scroll_to") {
             return;
         }
@@ -599,9 +763,12 @@ impl ScrollHandle {
                     start: layout.start,
                     end: layout.end,
                 };
-                let idle = s.glide.is_none() && s.reach == (0., 0.) && s.end == (false, EndHold::Released);
-                let at_target = (s.pos == layout.pos || s.edge_request) && range.clamp(pos) == layout.pos;
-                (idle && at_target).then_some((s.pos, layout.pos))
+                let idle = (s.request.pending.is_none() || s.edge_request())
+                    && s.glide.is_none()
+                    && s.reach == (0., 0.)
+                    && s.end == (false, EndHold::Released);
+                let at_target = (s.target() == layout.pos || s.edge_request()) && range.clamp(pos) == layout.pos;
+                (idle && at_target).then_some((s.target(), layout.pos))
             })
             .flatten();
         let Some((requested, shown)) = settled else {
@@ -611,8 +778,10 @@ impl ScrollHandle {
         if requested != pos {
             // A same-turn append can extend the range. Keep the raw target without waking layout.
             self.write(|s| {
-                s.pos = pos;
-                s.edge_request = pos != shown;
+                s.request.pending = (pos != shown).then_some(Pending::Offset {
+                    target: pos,
+                    edge: true,
+                });
             });
         }
     }
@@ -623,6 +792,7 @@ impl ScrollHandle {
     /// the target and reduced motion uses [`Self::scroll_to`].
     /// Before the first layout the request jumps. Late requests are ignored.
     pub fn glide_to(&self, offset: (f32, f32)) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::glide_to");
         if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::glide_to") {
             return;
         }
@@ -643,8 +813,10 @@ impl ScrollHandle {
     }
 
     pub(crate) fn glide_request(self, id: NodeId) -> Option<(u64, Exact)> {
-        self.read(|s| (s.attachment == Attachment::Mounted(NodeKey::of(id))).then_some((s.generation, s.glide?)))
-            .flatten()
+        self.read(|s| {
+            (s.attachment == Attachment::Mounted(NodeKey::of(id))).then_some((s.request.generation, s.glide?))
+        })
+        .flatten()
     }
 
     fn accepts_scroll_write(&self) -> bool {
@@ -679,6 +851,9 @@ impl ScrollHandle {
             if s.window == window && s.attachment == Attachment::Mounted(key) {
                 s.glide = None;
                 s.attachment = Attachment::Unmounted;
+                if matches!(s.request.pending, Some(Pending::Reveal { .. })) {
+                    s.request.pending = None;
+                }
                 s.scroll_pending = false;
             }
         });
@@ -702,7 +877,7 @@ impl ScrollHandle {
     /// added since has moved the end, and the end it is held at moves
     /// with it); a [`Move::Rebase`] there is no move at all.
     pub(crate) fn keep_at(&self, offset: (f32, f32), kind: Move) {
-        let Some((at, end)) = self.read(|s| (s.pos, s.laid.as_ref().map(|l| l.end))) else {
+        let Some((at, end)) = self.read(|s| (s.target(), s.laid.as_ref().map(|l| l.end))) else {
             return;
         };
         // Exactly ([`motion`]): deep in a long list an `f32` of pixels
@@ -719,6 +894,10 @@ impl ScrollHandle {
         self.write(|s| {
             if kind == Move::Jump {
                 Self::jumped(s);
+                s.request.pending = Some(Pending::Offset {
+                    target: at,
+                    edge: false,
+                });
             }
             let end_y = if offset.1 != f32::MAX {
                 EndHold::Released
@@ -752,17 +931,20 @@ impl ScrollHandle {
     fn put(&self, offset: (f32, f32), kind: Move) -> bool {
         let pos = motion::units2(offset);
         let wrote = self.write(|s| {
-            if s.pos == pos && kind == Move::Rebase {
+            if s.target() == pos && kind == Move::Rebase {
                 return false;
             }
             if kind == Move::Jump {
                 Self::jumped(s);
             }
             #[cfg(test)]
-            if s.pos != pos {
+            if s.target() != pos {
                 counted_offset_write();
             }
-            s.pos = pos;
+            s.request.pending = Some(Pending::Offset {
+                target: pos,
+                edge: false,
+            });
             s.end = (false, EndHold::Released);
             s.added = (0, 0);
             true
@@ -777,10 +959,10 @@ impl ScrollHandle {
     /// A jump: a new generation, and how far the compositor may scroll it,
     /// measured from where it was, goes.
     fn jumped(s: &mut State) {
-        s.edge_request = false;
+        s.request.pending = None;
         s.reach = (0.0, 0.0);
         s.glide = None;
-        s.generation = s.generation.wrapping_add(1);
+        s.request.generation = s.request.generation.wrapping_add(1);
         s.added = (0, 0);
     }
 
@@ -794,17 +976,20 @@ impl ScrollHandle {
     /// list owner still needs the net displacement since it last read it.
     pub(crate) fn stop_at_drawn(&self, pos: Exact, generation: u64) -> bool {
         let stopped = self.write(|s| {
-            if s.generation != generation {
+            if s.request.generation != generation {
                 return false;
             }
             let from = Self::pos_now(s);
             let added = motion::add2(s.added, motion::sub2(pos, from));
             Self::jumped(s);
             #[cfg(test)]
-            if s.pos != pos {
+            if s.target() != pos {
                 counted_offset_write();
             }
-            s.pos = pos;
+            s.request.pending = Some(Pending::Offset {
+                target: pos,
+                edge: false,
+            });
             s.end = (false, EndHold::Released);
             s.added = added;
             true
@@ -828,13 +1013,14 @@ impl ScrollHandle {
     /// Where the UI holds it now, exactly, as a write starts from: its end
     /// when held there (the range last laid out).
     fn pos_now(s: &State) -> Exact {
-        let end = s.laid.as_ref().map_or((i64::MAX, i64::MAX), |l| l.end);
+        let end = s.laid.as_ref().map_or(s.pos, |l| l.end);
+        let at = s.target();
         (
-            if s.end.0 { end.0 } else { s.pos.0 },
+            if s.end.0 { end.0 } else { at.0 },
             if s.end.1.current() != EndHold::Released {
                 end.1
             } else {
-                s.pos.1
+                at.1
             },
         )
     }
@@ -864,15 +1050,17 @@ impl ScrollHandle {
             // What moved it, clamped first (Opus r9 nit): a push past an
             // edge adds nothing to what a list lays on its anchor.
             s.added = motion::add2(s.added, motion::sub2(to, from));
-            if to == s.pos && s.end == (false, EndHold::Released) {
+            if to == s.target() && s.end == (false, EndHold::Released) {
                 return false;
             }
             #[cfg(test)]
-            if s.pos != to {
+            if s.target() != to {
                 counted_offset_write();
             }
-            s.pos = to;
-            s.edge_request = false;
+            s.request.pending = Some(Pending::Offset {
+                target: to,
+                edge: false,
+            });
             s.end = (
                 false,
                 if s.follow_end && to.1 == range.end.1 {
@@ -895,19 +1083,23 @@ impl ScrollHandle {
     /// its overlay scrollbar as one that moves it does (Chrome's overlay
     /// scrollbars flash on every scroll the container takes). Counted
     /// apart from the offset written, so a wheel that writes nothing still
-    /// counts, and its owner is told at once ([`Self::on_wheel`]), with no
-    /// layout.
+    /// counts. The private thumb hook runs immediately, and owners
+    /// observe the count in the next frame's feedback step.
     fn wheeled(&self, steps: u32) {
         if steps == 0 {
             return;
         }
-        let told = self
-            .write(|s| {
-                s.wheeled = true;
-                s.wheels = s.wheels.wrapping_add(u64::from(steps));
-                s.on_wheel.clone()
-            })
-            .flatten();
+        let Some(told) = self.write(|s| {
+            if matches!(s.request.pending, Some(Pending::Reveal { .. })) {
+                s.request.pending = None;
+            }
+            s.dirty = true;
+            s.wheels = s.wheels.wrapping_add(u64::from(steps));
+            s.on_wheel.clone()
+        }) else {
+            return;
+        };
+        crate::component::frame_due();
         if let Some(f) = told {
             let _scroll = self.scroll_scope();
             f();
@@ -932,6 +1124,7 @@ impl ScrollHandle {
     }
 
     fn moved(&self) {
+        crate::reactive::LayoutFeedback::requested();
         if let Some((moved, site)) = self.read(|s| (s.moved, s.site)) {
             let _scroll = wire::enter(site, Cause::scroll(site));
             moved.update(|m| *m = m.wrapping_add(1));
@@ -942,7 +1135,7 @@ impl ScrollHandle {
     /// offset places the container again. Exactly ([`motion`]); an axis
     /// held at its end is `i64::MAX`, which the layout clamps to its end.
     pub(crate) fn wanted(&self) -> Exact {
-        let Some((moved, at, end)) = self.read(|s| (s.moved, s.pos, s.end)) else {
+        let Some((moved, at, end)) = self.read(|s| (s.moved, s.target(), s.end)) else {
             return (0, 0);
         };
         moved.with(|_| ());
@@ -959,14 +1152,14 @@ impl ScrollHandle {
     /// How many times the offset was set other than by the compositor's scroll.
     #[must_use]
     pub(crate) fn generation(&self) -> u64 {
-        self.read(|s| s.generation).unwrap_or(0)
+        self.read(|s| s.request.generation).unwrap_or(0)
     }
 
-    /// A jump that waited at the old edge gets a generation only if the new range lets it move.
+    /// An edge request jumps only if this placement can actually move it.
     pub(crate) fn generation_at(&self, pos: Exact) -> u64 {
         self.read(|s| {
-            let jumped = s.edge_request && s.laid.as_ref().is_some_and(|old| old.pos != pos);
-            s.generation.wrapping_add(u64::from(jumped))
+            let jumped = s.edge_request() && s.pos != pos;
+            s.request.generation.wrapping_add(u64::from(jumped))
         })
         .unwrap_or(0)
     }
@@ -976,26 +1169,20 @@ impl ScrollHandle {
     #[track_caller]
     pub fn layout(&self) -> Option<ScrollLayout> {
         self.used();
-        let (version, laid) = self.read(|s| (s.version, s.laid.as_deref().cloned()))?;
-        version.with(|_| ());
-        laid
+        self.read(|s| s.outputs.layout)?.with(|l| l.as_deref().cloned())
     }
 
-    /// Whether the reader scrolled it with the wheel since the last call
-    /// (moved or held against an edge).
-    #[track_caller]
-    pub fn take_wheeled(&self) -> bool {
-        self.used();
-        self.write(|s| std::mem::take(&mut s.wheeled)).unwrap_or(false)
+    pub(crate) fn accepted_steps(&self) -> u64 {
+        self.read(|s| s.wheels).unwrap_or_default()
     }
 
-    /// How many times the reader has scrolled it: a change since last read
-    /// means they scrolled it (an overlay scrollbar shows).
+    /// Accepted reader steps through the last layout, including gestures
+    /// clamped at an edge. Programmatic jumps do not advance this counter.
     #[must_use]
     #[track_caller]
     pub fn wheels(&self) -> u64 {
         self.used();
-        self.read(|s| s.wheels).unwrap_or(0)
+        self.read(|s| s.outputs.wheels).map_or(0, |v| v.get())
     }
 
     /// Run `f` after each layout of the container. It returns whether it
@@ -1003,12 +1190,15 @@ impl ScrollHandle {
     /// offset), and then the frame is laid out again before it is painted.
     #[track_caller]
     pub fn on_layout(&self, f: impl Fn(&ScrollLayout) -> bool + 'static) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::on_layout");
         self.used();
         // A caller's closure: reached only through the gate, so a fork
         // never runs it (ADR-0028, rule 5) and asks for no pass again; its
         // owner, taken now, is asked as it would run (ADR-0036).
         let kept = crate::engine::Kept::new(crate::engine::Site::ScrollLayout);
-        let hook: Hook = Rc::new(move |l: &ScrollLayout, _: Option<&Built>| kept.call(|| f(l)).unwrap_or(false));
+        let hook: Hook = Rc::new(move |l: &ScrollLayout, _: Option<&Built>| {
+            crate::reactive::LayoutFeedback::can_relayout() && kept.call(|| f(l)).unwrap_or(false)
+        });
         // What it held is dropped once the state is let go.
         let _was = self.write(|s| s.hook.replace(hook));
     }
@@ -1035,17 +1225,14 @@ impl ScrollHandle {
 
     pub(crate) fn take_built(&self, built: Option<&Built>) -> bool {
         let Some((take, pending, site, edge)) =
-            self.read(|s| (s.take.clone(), s.scroll_pending, s.site, s.edge_request))
+            self.read(|s| (s.take.clone(), s.scroll_pending, s.site, s.edge_request()))
         else {
             return false;
         };
         if edge {
             // The pass reused this viewport. Its published range is still current.
             self.write(|s| {
-                if let Some(layout) = &s.laid {
-                    s.pos = layout.pos;
-                }
-                s.edge_request = false;
+                s.request.pending = None;
             });
         }
         let (Some(take), Some(built)) = (take, built) else {
@@ -1061,6 +1248,7 @@ impl ScrollHandle {
     /// whether it scrolled.
     #[track_caller]
     pub fn on_reveal(&self, f: impl Fn(ElementKey) -> bool + 'static) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::on_reveal");
         self.used();
         // A caller's closure, through the gate: a fork scrolls nothing; its
         // owner, taken now, is asked as it would run (ADR-0036).
@@ -1078,7 +1266,7 @@ impl ScrollHandle {
 
     pub(crate) fn laid_out(&self, layout: ScrollLayout) {
         let window = crate::focus::window_id();
-        let changed = self.write(|s| {
+        self.write(|s| {
             // Exactly where the layout put it: the clamp of an exact place,
             // never its pixels read back (a list deep down would round).
             let attachment = Attachment::Mounted(NodeKey::of(layout.id));
@@ -1086,7 +1274,7 @@ impl ScrollHandle {
                 s.glide = None;
             }
             #[cfg(test)]
-            if s.pos != layout.pos {
+            if s.target() != layout.pos {
                 counted_offset_write();
             }
             let scrolled = s.attachment == attachment
@@ -1094,11 +1282,13 @@ impl ScrollHandle {
                 && s.laid
                     .as_ref()
                     .is_some_and(|last| last.distance_from_start() != layout.distance_from_start());
-            if s.edge_request && s.laid.as_ref().is_some_and(|last| last.pos != layout.pos) {
+            if s.edge_request() && s.pos != layout.pos {
                 Self::jumped(s);
             }
             s.scroll_pending |= scrolled;
-            s.edge_request = false;
+            if !matches!(s.request.pending, Some(Pending::Reveal { .. })) {
+                s.request.pending = None;
+            }
             s.pos = layout.pos;
             s.end.1 = if s.follow_end && layout.pos.1 == layout.end.1 {
                 EndHold::Persistent
@@ -1109,7 +1299,7 @@ impl ScrollHandle {
             s.attachment = attachment;
             s.site = wire::site();
             if s.laid.as_deref() == Some(&layout) {
-                return None;
+                return;
             }
             // In place while it is live's alone (no allocation); a new one
             // where a check's copy shares it, which is left as it was.
@@ -1117,12 +1307,9 @@ impl ScrollHandle {
                 Some(laid) => *laid = layout,
                 None => s.laid = Some(Rc::new(layout)),
             }
-            Some((s.version, s.site, scrolled))
+            s.version = s.version.wrapping_add(1);
+            s.dirty = true;
         });
-        if let Some((version, site, scrolled)) = changed.flatten() {
-            let _scroll = scrolled.then(|| offset_changed(site));
-            version.update(|v| *v = v.wrapping_add(1));
-        }
     }
 
     /// The UI's own wheel scrolled it by `delta`, added to where the UI has
@@ -1143,7 +1330,7 @@ impl ScrollHandle {
     /// whether or not they moved it: counted, nothing written (a scroll
     /// asked since still lands).
     pub(crate) fn wheeled_by(&self, steps: u32) {
-        // Nothing moved by this: nothing is placed again, no hook runs.
+        // Intent alone needs feedback even when placement can be reused.
         self.wheeled(steps);
     }
 
@@ -1151,7 +1338,7 @@ impl ScrollHandle {
     /// frame's shows, signed as an offset moves (zero when it is still).
     #[must_use]
     #[track_caller]
-    pub fn reach(&self) -> (f32, f32) {
+    pub(crate) fn reach(&self) -> (f32, f32) {
         self.used();
         self.read(|s| s.reach).unwrap_or((0.0, 0.0))
     }
@@ -1164,28 +1351,62 @@ impl ScrollHandle {
     /// and bounds. Pending reader input still has to be consumed by the list.
     pub(crate) fn list_layout_stamp(&self, layout: &ScrollLayout) -> Option<(u64, f32)> {
         self.read(|s| {
-            (s.added == (0, 0) && s.pos == layout.pos && s.laid.as_deref().is_some_and(|l| std::ptr::eq(l, layout)))
-                .then(|| (s.version.get_untracked(), s.reach.1))
+            (s.added == (0, 0)
+                && s.target() == layout.pos
+                && s.laid.as_deref().is_some_and(|l| std::ptr::eq(l, layout)))
+            .then_some((s.version, s.reach.1))
         })
         .flatten()
     }
 
-    /// Run the hook on the last layout; whether the frame must be laid out again.
+    /// Publish a pass before running the temporary owner hook. All calls
+    /// out are made after releasing the slab borrow.
     pub(crate) fn after_layout(&self, built: Option<&Built>) -> bool {
-        // Cloned out, so the hook may set a new one.
-        let Some((hook, laid, pending, site)) =
-            self.read(|s| (s.hook.clone(), s.laid.clone(), s.scroll_pending, s.site))
-        else {
+        let Some((hook, laid, pending, site, update, child)) = self.read(|s| {
+            (
+                s.hook.clone(),
+                s.laid.clone(),
+                s.scroll_pending,
+                s.site,
+                s.dirty.then_some((s.outputs, s.wheels)),
+                match s.request.pending {
+                    Some(Pending::Reveal { key, align, .. }) => Some((key, align)),
+                    _ => None,
+                },
+            )
+        }) else {
             return false;
         };
-        let _scroll = pending.then(|| {
-            self.write(|s| s.scroll_pending = false);
-            wire::enter(site, Cause::scroll(site))
-        });
-        match (hook, laid) {
-            (Some(f), Some(l)) => f(&l, built),
-            _ => false,
+        if pending || update.is_some() {
+            self.write(|s| {
+                s.scroll_pending = false;
+                s.dirty = false;
+            });
         }
+        let _scroll = pending.then(|| offset_changed(site));
+        let publish = crate::reactive::LayoutFeedback::can_relayout();
+        let corrected = child
+            .filter(|_| publish)
+            .zip(laid.as_deref())
+            .is_some_and(|((key, align), l)| self.place_child(l, key, align));
+        if let Some((outputs, wheels)) = update {
+            if publish {
+                outputs.publish(laid.clone(), wheels);
+            } else {
+                let placed = laid.clone();
+                let handle = *self;
+                crate::reactive::LayoutFeedback::defer(Box::new(move || {
+                    if handle.is_alive() {
+                        outputs.publish(placed, wheels);
+                    }
+                }));
+            }
+        }
+        let requested = match (hook, laid) {
+            (Some(f), Some(l)) if self.is_alive() => f(&l, built),
+            _ => false,
+        };
+        corrected || requested
     }
 }
 
@@ -1221,6 +1442,112 @@ mod tests {
         let at = std::time::Duration::from_millis(ms);
         s.at(at);
         s.compositor_frame(crate::clock::Moment::nanos(at));
+    }
+
+    #[test]
+    fn a_reveal_from_changed_scroll_geometry_reaches_the_presented_frame() {
+        let (handle, rows, mut s) = glide_list();
+        s.act("reveal the new child when its geometry is available", || {
+            crate::watch(
+                move || handle.layout(),
+                move |layout, _| {
+                    if layout.as_ref().is_some_and(|l| l.max.1 == 1920.0 && l.offset.1 == 0.0) {
+                        handle.scroll_to((0.0, 120.0));
+                    }
+                },
+            );
+            rows.set(101);
+        });
+        s.frame("new child and reveal").expect("presented");
+        assert_eq!(shown_y(&s, handle), 120.0);
+    }
+
+    #[test]
+    fn class2_59_scroll_outputs_wait_for_feedback_and_keep_the_applied_offset() {
+        let (h, rows, mut scene) = glide_list();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let events = seen.clone();
+        let owner = crate::watch(
+            move || h.layout(),
+            move |layout, _| {
+                let l = layout.as_ref().unwrap();
+                if l.offset.1 == 0.0 {
+                    h.scroll_to((0.0, 120.0));
+                }
+                events.borrow_mut().push((l.offset.1, h.offset().1));
+            },
+        );
+        scene.act("grow", || rows.set(101));
+        scene.frame("request and applied answer").unwrap();
+        assert_eq!(*seen.borrow(), [(0.0, 0.0), (120.0, 120.0)]);
+        assert_eq!(shown_y(&scene, h), 120.0);
+        owner.dispose();
+    }
+
+    #[test]
+    fn class9_59_scroll_outputs_reveal_a_late_key_once() {
+        let h = ScrollHandle::new();
+        let present = Signal::new(false);
+        let extra = Signal::new(0.0);
+        let mut scene = Scenario::measuring(
+            move || {
+                div()
+                    .width(100.0)
+                    .height(100.0)
+                    .overflow_y(Overflow::Scroll)
+                    .track_scroll(&h)
+                    .child(div().height(180.0))
+                    .child(crate::component::show(
+                        move || present.get(),
+                        || div().key(42).height(20.0),
+                    ))
+                    .child(div().height(move || extra.get()))
+                    .into_element()
+            },
+            100,
+            100,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        scene.act("request absent child", || {
+            h.reveal_child(42, super::Align::Start);
+        });
+        scene.frame("not yet").unwrap();
+        assert_eq!(shown_y(&scene, h), 0.0);
+        scene.act("key arrives", || present.set(true));
+        scene.frame("reveal clamps at the end").unwrap();
+        assert_eq!(shown_y(&scene, h), 100.0);
+        scene.act("range grows", || extra.set(200.0));
+        scene.frame("retired into the clamped offset").unwrap();
+        assert_eq!(shown_y(&scene, h), 100.0);
+        // The keyed row now spans 180..200 in the 100 px viewport.
+        for (align, y) in [
+            (super::Align::Center, 140.0),
+            (super::Align::Nearest, 140.0),
+            (super::Align::Start, 180.0),
+            (super::Align::End, 100.0),
+        ] {
+            scene.act("reveal existing key", || h.reveal_child(42, align));
+            scene.frame("alignment").unwrap();
+            assert_eq!(shown_y(&scene, h), y);
+        }
+    }
+
+    #[test]
+    fn class11_13_57_scroll_outputs_count_every_accepted_step_and_sleep_at_rest() {
+        let (h, _, mut scene) = glide_list();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let samples = seen.clone();
+        let owner = crate::Effect::new(move || samples.borrow_mut().push((h.wheels(), h.offset())));
+        scene.act("three accepted steps at the top", || h.wheeled_by(3));
+        scene.frame("intent alone").unwrap();
+        assert_eq!(shown_y(&scene, h), 0.0);
+        for _ in 0..4 {
+            scene.frame("at rest").unwrap();
+        }
+        assert_eq!(*seen.borrow(), [(0, (0.0, 0.0)), (3, (0.0, 0.0))]);
+        owner.dispose();
     }
 
     fn request_glide(s: &mut Scenario, h: ScrollHandle, y: f32) {
@@ -1606,12 +1933,12 @@ mod tests {
         s.act("unmount", || mounted.set(false));
         s.at(std::time::Duration::from_millis(unmount_ms));
         s.settle().expect("unmount committed");
-        let unmounted = h.offset().1;
+        let unmounted = motion::px2(h.wanted()).1;
         s.act("late writes on detached scroller", || {
             h.glide_to((0.0, 900.0));
             h.scroll_to((0.0, 750.0));
         });
-        let after_requests = h.offset().1;
+        let after_requests = motion::px2(h.wanted()).1;
         s.act("remount", || mounted.set(true));
         s.settle().expect("remount committed");
         glide_tick(&mut s, 500);
@@ -1657,7 +1984,7 @@ mod tests {
         glide_tick(&mut s, 90);
         let shown = shown_y(&s, h);
         h.on_wheel(move || {
-            assert!((h.offset().1 - shown - 20.0).abs() < 0.002);
+            assert!((motion::px2(h.wanted()).1 - shown - 20.0).abs() < 0.002);
             h.glide_to((0.0, 450.0));
         });
         assert!(s.wheel(20.0));
@@ -1943,7 +2270,7 @@ mod tests {
         s.frame("at 90").expect("a frame");
         let _ = h.take_added();
         assert!(h.add(motion::units2((0.0, 30.0))));
-        assert_eq!(h.offset(), (0.0, 100.0));
+        assert_eq!(motion::px2(h.wanted()), (0.0, 100.0));
         assert_eq!(h.take_added(), (0.0, 10.0), "what moved it");
     }
 
@@ -2013,6 +2340,55 @@ mod tests {
         assert_eq!(h.offset(), (0.0, 100.0), "nothing moved");
         assert!(h.wheels() > wheels, "but it was scrolled");
         assert_eq!(placed(), before, "and it was not placed again");
+    }
+
+    #[test]
+    fn a_wheel_against_the_leading_answer_syncs_the_other_answer() {
+        let (leader, other) = (ScrollHandle::new(), ScrollHandle::new());
+        let answer = |handle| {
+            div()
+                .width(100.0)
+                .height(100.0)
+                .overflow_y(Overflow::Scroll)
+                .track_scroll(&handle)
+                .child(div().height(300.0))
+        };
+        let mut scene = Scenario::measuring(
+            move || {
+                div()
+                    .display(Display::Flex)
+                    .child(answer(leader))
+                    .child(answer(other))
+                    .into_element()
+            },
+            200,
+            100,
+            1.0,
+        )
+        .expect("two answers");
+        scene.hover(50.0, 50.0);
+        scene.frame("open answers").unwrap();
+        assert!(scene.wheel(300.0));
+        scene.frame("reader reaches the end with sync off").unwrap();
+        assert_eq!(shown_y(&scene, leader), 200.0);
+        assert_eq!(shown_y(&scene, other), 0.0);
+        scene.act("enable synchronized scrolling", || {
+            crate::watch(
+                move || (leader.wheels(), leader.layout()),
+                move |(wheels, layout), (previous, _)| {
+                    if wheels != previous
+                        && let Some(layout) = layout
+                    {
+                        other.scroll_to(layout.offset);
+                    }
+                },
+            );
+        });
+        let before = leader.wheels();
+        assert!(scene.wheel(30.0));
+        scene.frame("another wheel at the same edge").unwrap();
+        assert!(leader.wheels() > before);
+        assert_eq!(shown_y(&scene, other), 200.0);
     }
 
     /// A list held at its end, wheeled against it (the compositor's wheel
@@ -2181,7 +2557,7 @@ mod tests {
         );
         s.handle(key);
         assert_eq!(
-            h.offset(),
+            motion::px2(h.wanted()),
             (0.0, 0.0),
             "the key's place: the turn before it was taken first"
         );
@@ -2349,7 +2725,11 @@ mod tests {
         crate::window::run_ui_loop(&mut through, msgs);
         assert!(through.at_idle.is_empty(), "the wheel turned");
         drop(through);
-        assert_eq!(h.offset(), (0.0, 100.0), "the move jumped it, the wheel not taken");
+        assert_eq!(
+            motion::px2(h.wanted()),
+            (0.0, 100.0),
+            "the move jumped it, the wheel not taken"
+        );
         s.frame("the jump comes").expect("a frame");
         s.frame("the wheel after it").expect("a frame");
         assert_eq!(h.offset(), (0.0, 140.0), "the wheel goes on from the jump");
@@ -2394,7 +2774,7 @@ mod tests {
         crate::window::run_ui_loop(&mut through, msgs);
         assert!(through.at_idle.is_empty(), "the program jumped");
         drop(through);
-        let panned = h.offset();
+        let panned = motion::px2(h.wanted());
         assert!(panned.1 > 500.0, "the pan moved it on from the jump: {panned:?}");
         s.frame("after").expect("a frame");
         assert_eq!(h.offset(), panned);
@@ -2528,12 +2908,12 @@ mod tests {
         let free = ScrollHandle::new();
         crate::Scope::new().dispose();
         free.scroll_to((0.0, 5.0));
-        assert_eq!(free.offset(), (0.0, 5.0));
+        assert_eq!(motion::px2(free.wanted()), (0.0, 5.0));
+        assert_eq!(free.offset(), (0.0, 0.0));
         free.dispose();
     }
 
-    /// A handle reset reads as one never laid out, at the top, under a new
-    /// generation; its scrolls counted stay.
+    /// Reset drops only geometry. Pending movement and its generation survive.
     #[test]
     fn a_reset_handle_reads_as_never_laid_out() {
         let h = ScrollHandle::new();
@@ -2545,13 +2925,17 @@ mod tests {
             ..ScrollLayout::default()
         });
         h.wheel(motion::units2((0.0, 50.0)));
+        h.after_layout(None);
         let (generation, wheels) = (h.generation(), h.wheels());
+        assert_eq!(wheels, 1);
         h.reset();
+        assert!(h.layout().is_some(), "the previously published geometry");
+        h.after_layout(None);
         assert_eq!(h.layout(), None);
-        assert_eq!(h.offset(), (0.0, 0.0));
-        assert!(h.generation() > generation, "a new generation");
+        assert_eq!(h.offset(), (0.0, 40.0));
+        assert_eq!(motion::px2(h.wanted()), (0.0, 90.0));
+        assert_eq!(h.generation(), generation);
         assert_eq!(h.wheels(), wheels);
-        assert!(!h.take_wheeled());
         h.dispose();
     }
 

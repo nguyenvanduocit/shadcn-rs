@@ -74832,3 +74832,272 @@ date	commit	case	key	value	note
 2026-12-12 19:59	6a899f9c	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
 2026-12-12 19:59	6a899f9c	layout-bench/cold 5000 rows parallel	layout_misses	170007	
 2026-12-12 19:59	6a899f9c	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 20:26	290cfed4	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 20:26	290cfed4	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 20:26	290cfed4	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 20:26	290cfed4	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 20:43	290cfed4	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 20:43	290cfed4	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 20:43	290cfed4	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 20:43	290cfed4	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 20:54	290cfed4	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 20:54	290cfed4	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 20:54	290cfed4	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 20:54	290cfed4	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 21:52	290cfed4	steady_list_hook/rest	setups	0	
+2026-12-12 21:52	290cfed4	steady_list_hook/rest	unmounts	0	
+2026-12-12 21:52	290cfed4	steady_list_hook/rest	bindings	0	
+2026-12-12 21:52	290cfed4	steady_list_hook/rest	hover_at	0	
+2026-12-12 21:52	290cfed4	steady_list_hook/rest	list_measure	0	
+2026-12-12 22:03	290cfed4	steady_list_hook/rest	setups	0	
+2026-12-12 22:03	290cfed4	steady_list_hook/rest	unmounts	0	
+2026-12-12 22:03	290cfed4	steady_list_hook/rest	bindings	0	
+2026-12-12 22:03	290cfed4	steady_list_hook/rest	hover_at	0	
+2026-12-12 22:03	290cfed4	steady_list_hook/rest	list_measure	0	
+2026-12-12 22:17	290cfed4	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 22:17	290cfed4	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 22:17	290cfed4	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 22:17	290cfed4	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=100	alloc	7	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=1000	alloc	7	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/hoisted shrink n=10000	alloc	7	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=100	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=100	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=100	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=100	alloc	4	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=1000	alloc	4	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned same-width n=10000	alloc	4	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=100	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=100	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=100	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=100	alloc	4	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=1000	alloc	4	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-12 22:20	290cfed4	layout/adorned in-box n=10000	alloc	4	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=100	alloc	2	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=1000	alloc	2	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/initial containing block rename n=10000	alloc	2	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=100	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=100	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=100	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=100	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=100	alloc	5	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=1000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=1000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=1000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=1000	alloc	5	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=10000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=10000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=10000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/in-box rename n=10000	alloc	5	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=100	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=100	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=100	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=100	alloc	3	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=1000	alloc	3	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/escaping shrink n=10000	alloc	3	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=100	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=100	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=100	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=100	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=100	alloc	2	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=1000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=1000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=1000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=1000	alloc	2	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=10000	layout_calls	2	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=10000	layout_misses	1	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=10000	layout_scan	4	
+2026-12-12 22:20	290cfed4	layout/same-width rename n=10000	alloc	2	
+2026-12-12 22:23	290cfed4	layout-bench/cold 5000 rows sequential	layout_misses	170007	
+2026-12-12 22:23	290cfed4	layout-bench/cold 5000 rows sequential	leaf_measures	60000	
+2026-12-12 22:23	290cfed4	layout-bench/cold 5000 rows parallel	layout_misses	170007	
+2026-12-12 22:23	290cfed4	layout-bench/cold 5000 rows parallel	leaf_measures	60000	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=100	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=100	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=100	overflow_walk	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=100	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=100	alloc	7	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=1000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=1000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=1000	overflow_walk	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=1000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=1000	alloc	7	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=10000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=10000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=10000	overflow_walk	2	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=10000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/hoisted shrink n=10000	alloc	7	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=100	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=100	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=100	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=100	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=100	alloc	4	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=1000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=1000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=1000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=1000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=1000	alloc	4	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=10000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=10000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=10000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=10000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned same-width n=10000	alloc	4	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=100	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=100	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=100	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=100	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=100	alloc	4	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=1000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=1000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=1000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=1000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=1000	alloc	4	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=10000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=10000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=10000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=10000	layout_scan	8	
+2026-12-12 22:23	290cfed4	layout/adorned in-box n=10000	alloc	4	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=100	layout_calls	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=100	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=100	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=100	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=100	alloc	2	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=1000	layout_calls	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=1000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=1000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=1000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=1000	alloc	2	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=10000	layout_calls	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=10000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=10000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=10000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/initial containing block rename n=10000	alloc	2	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=100	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=1000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/positioned leaf shrink among unrelated siblings n=10000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=100	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=100	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=100	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=100	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=100	alloc	5	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=1000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=1000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=1000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=1000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=1000	alloc	5	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=10000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=10000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=10000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=10000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/in-box rename n=10000	alloc	5	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=100	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=100	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=100	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=100	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=100	alloc	3	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=1000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=1000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=1000	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=1000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=1000	alloc	3	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=10000	layout_calls	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=10000	layout_misses	2	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=10000	overflow_walk	1	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=10000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/escaping shrink n=10000	alloc	3	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=100	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=100	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=100	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=100	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=100	alloc	2	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=1000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=1000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=1000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=1000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=1000	alloc	2	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=10000	layout_calls	2	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=10000	layout_misses	1	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=10000	overflow_walk	0	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=10000	layout_scan	4	
+2026-12-12 22:23	290cfed4	layout/same-width rename n=10000	alloc	2	
+2026-12-12 23:14	e727091c	steady_list_hook/rest	setups	0	
+2026-12-12 23:14	e727091c	steady_list_hook/rest	unmounts	0	
+2026-12-12 23:14	e727091c	steady_list_hook/rest	bindings	0	
+2026-12-12 23:14	e727091c	steady_list_hook/rest	hover_at	0	
+2026-12-12 23:14	e727091c	steady_list_hook/rest	list_measure	0	

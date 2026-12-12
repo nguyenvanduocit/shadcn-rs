@@ -140,6 +140,47 @@ impl Stick {
     }
 }
 
+/// The persistent root also distinguishes measured rows from equal
+/// estimates. A viewport or total-height comparison cannot detect that.
+#[derive(Clone, Debug)]
+pub(super) struct Heights(pub(super) ExtentTree);
+
+impl PartialEq for Heights {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.same(&other.0)
+    }
+}
+
+pub(super) struct Publication {
+    view: ListView,
+    rows: Rc<[RowLayout]>,
+    stick: Stick,
+    focus: Option<u64>,
+    anchor: super::Anchor,
+    window: std::ops::Range<u64>,
+    at_end: bool,
+    follow: bool,
+    pins: Vec<u64>,
+    heights: Heights,
+}
+
+impl Publication {
+    pub(super) fn capture(s: &super::State, view: ListView, rows: Rc<[RowLayout]>) -> Self {
+        Self {
+            view,
+            rows,
+            stick: s.stick,
+            focus: s.pins.focus_row().map(|(row, _)| row),
+            anchor: s.position.anchor(),
+            window: s.window.first..s.window.last,
+            at_end: s.pinned,
+            follow: s.follow,
+            pins: s.built.pins.iter().map(|(row, _)| *row).collect(),
+            heights: Heights(s.extents.clone()),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Outputs {
     view: Signal<ListView>,
@@ -147,6 +188,12 @@ pub(super) struct Outputs {
     stick: Signal<Stick>,
     wheels: Signal<u64>,
     focus: Signal<Option<u64>>,
+    pub(super) anchor: Signal<super::Anchor>,
+    pub(super) window: Signal<std::ops::Range<u64>>,
+    pub(super) at_end: Signal<bool>,
+    pub(super) follow: Signal<bool>,
+    pub(super) pins: Signal<Vec<u64>>,
+    pub(super) heights: Signal<Heights>,
 }
 
 impl Outputs {
@@ -157,6 +204,12 @@ impl Outputs {
             stick: Signal::labeled("list stick", Stick::Free),
             wheels: Signal::labeled("list wheels", 0),
             focus: Signal::labeled("list focus", None),
+            anchor: Signal::labeled("list anchor", super::Anchor::default()),
+            window: Signal::labeled("list window", 0..0),
+            at_end: Signal::labeled("list at end", false),
+            follow: Signal::labeled("list follow permission", false),
+            pins: Signal::labeled("list pins", Vec::new()),
+            heights: Signal::labeled("list heights", Heights(ExtentTree::new(0, 0))),
         })
     }
 
@@ -166,6 +219,12 @@ impl Outputs {
         self.stick.with(|_| ());
         self.wheels.with(|_| ());
         self.focus.with(|_| ());
+        self.anchor.with(|_| ());
+        self.window.with(|_| ());
+        self.at_end.with(|_| ());
+        self.follow.with(|_| ());
+        self.pins.with(|_| ());
+        self.heights.with(|_| ());
     }
 
     pub(super) fn dispose(self) {
@@ -174,18 +233,32 @@ impl Outputs {
         self.stick.dispose_quietly();
         self.wheels.dispose_quietly();
         self.focus.dispose_quietly();
+        self.anchor.dispose_quietly();
+        self.window.dispose_quietly();
+        self.at_end.dispose_quietly();
+        self.follow.dispose_quietly();
+        self.pins.dispose_quietly();
+        self.heights.dispose_quietly();
     }
 
-    pub(super) fn publish(self, view: ListView, rows: Rc<[RowLayout]>, stick: Stick, wheels: u64, focus: Option<u64>) {
+    pub(super) fn publish(self, pass: Publication, wheels: u64) -> bool {
+        let wheeled = self.wheels.get_untracked() != wheels;
         // Signal::set compares structurally before writing. Batching also
         // deduplicates an owner subscribed to more than one output.
         crate::reactive::batch(|| {
-            self.view.set(view);
-            self.rows.set(rows);
-            self.stick.set(stick);
+            self.view.set(pass.view);
+            self.rows.set(pass.rows);
+            self.stick.set(pass.stick);
             self.wheels.set(wheels);
-            self.focus.set(focus);
+            self.focus.set(pass.focus);
+            self.anchor.set(pass.anchor);
+            self.window.set(pass.window);
+            self.at_end.set(pass.at_end);
+            self.follow.set(pass.follow);
+            self.pins.set(pass.pins);
+            self.heights.set(pass.heights);
         });
+        wheeled
     }
 }
 

@@ -491,8 +491,7 @@ impl ScrollArea {
             return;
         }
         let handle = self.handle();
-        let (x, _) = handle.offset();
-        handle.scroll_to((x, 0.0));
+        handle.command("ScrollArea::scroll_top", |(x, _), _| handle.scroll_to((x, 0.0)));
     }
 
     /// Back to the top left corner (reka's `scrollTopLeft`).
@@ -578,19 +577,11 @@ impl ScrollArea {
             ))
     }
 
-    /// The virtualizer's offset from its top and how far it goes, in
-    /// pixels, exact over any extent.
-    fn list_range(list: &ListState) -> (f64, f64) {
-        let view = list.view();
-        (
-            list.view_top(),
-            (view.extent + view.end_space - f64::from(view.viewport)).max(0.0),
-        )
+    fn list_max(view: gui::list::ListView) -> f64 {
+        (view.extent + view.end_space - f64::from(view.viewport)).max(0.0)
     }
 
-    /// Put the virtualizer's top `to` pixels below its first row's.
-    fn list_scroll_to(list: &ListState, to: f64) {
-        let (_, max) = Self::list_range(list);
+    fn list_scroll_to(list: &ListState, to: f64, max: f64) {
         if max > 0.0 {
             list.scroll_to_fraction((to / max).clamp(0.0, 1.0));
         }
@@ -604,13 +595,15 @@ impl ScrollArea {
         if !bars.vertical() {
             return false;
         }
-        let (y, max) = Self::list_range(&list);
-        let page = f64::from(list.viewport_height());
-        let Some((_, to)) = key((0.0, y), (0.0, max), page, Bars::Vertical, ev, itself, false) else {
-            return false;
-        };
-        Self::list_scroll_to(&list, to);
-        true
+        list.command("ScrollArea::key_virtual", None, |view, _, _| {
+            let max = Self::list_max(view);
+            let page = f64::from(view.viewport);
+            let Some((_, to)) = key((0.0, view.top), (0.0, max), page, Bars::Vertical, ev, itself, false) else {
+                return false;
+            };
+            Self::list_scroll_to(&list, to, max);
+            true
+        })
     }
 
     const fn bar(self, axis: Axis) -> Bar {
@@ -786,21 +779,22 @@ impl ScrollArea {
             .track_focus(focus)
             .on_key_down(move |ev| {
                 let bars = gui::untracked(|| self.options()).bars;
-                let Some(layout) = keys.layout() else {
-                    return false;
-                };
-                let (x, y) = layout.offset;
-                let (max_x, max_y) = layout.max;
-                let page = f64::from(layout.bounds.height);
-                let offset = (f64::from(x), f64::from(y));
-                let max = (f64::from(max_x), f64::from(max_y));
-                match key(offset, max, page, bars, ev, focus.is_focused(), self.rtl()) {
-                    Some((x, y)) => {
-                        keys.scroll_to((narrow(x), narrow(y)));
-                        true
+                keys.command("ScrollArea::key", |(x, y), layout| {
+                    let Some(layout) = layout else {
+                        return false;
+                    };
+                    let (max_x, max_y) = layout.max;
+                    let page = f64::from(layout.bounds.height);
+                    let offset = (f64::from(x), f64::from(y));
+                    let max = (f64::from(max_x), f64::from(max_y));
+                    match key(offset, max, page, bars, ev, focus.is_focused(), self.rtl()) {
+                        Some((x, y)) => {
+                            keys.scroll_to((narrow(x), narrow(y)));
+                            true
+                        }
+                        None => false,
                     }
-                    None => false,
-                }
+                })
             })
     }
 
@@ -922,19 +916,22 @@ impl ScrollArea {
     fn set_offset(self, axis: Axis, to: f32) {
         if let Some(list) = self.list() {
             if axis == Axis::Vertical {
-                Self::list_scroll_to(&list, f64::from(to));
+                list.command("ScrollArea::set_offset", None, |view, _, _| {
+                    Self::list_scroll_to(&list, f64::from(to), Self::list_max(view));
+                });
             }
             return;
         }
         let handle = self.handle();
-        let (x, y) = handle.offset();
-        let to = match axis {
-            Axis::Horizontal => (to, y),
-            Axis::Vertical => (x, to),
-        };
-        if to != (x, y) {
-            handle.scroll_to(to);
-        }
+        handle.command("ScrollArea::set_offset", |(x, y), _| {
+            let to = match axis {
+                Axis::Horizontal => (to, y),
+                Axis::Vertical => (x, to),
+            };
+            if to != (x, y) {
+                handle.scroll_to(to);
+            }
+        });
     }
 
     fn drag(self, axis: Axis, e: &DragEvent) {
@@ -983,21 +980,25 @@ impl ScrollArea {
             if axis != Axis::Vertical {
                 return false;
             }
-            let (offset, max) = Self::list_range(&list);
-            let to = offset + f64::from(w.dy);
-            Self::list_scroll_to(&list, to.clamp(0.0, max));
-            return to > 0.0 && to < max;
+            return list.command("ScrollArea::wheel", None, |view, _, _| {
+                let max = Self::list_max(view);
+                let to = view.top + f64::from(w.dy);
+                Self::list_scroll_to(&list, to, max);
+                to > 0.0 && to < max
+            });
         }
-        let (_, _, offset, max) = gui::untracked(|| self.metrics.get()).along(axis);
-        // The vertical delta, on the horizontal bar too; right to left the
-        // start is the right edge.
-        let to = if axis == Axis::Horizontal && self.rtl() {
-            offset - w.dy
-        } else {
-            offset + w.dy
-        };
-        self.set_offset(axis, to.clamp(0.0, max));
-        to > 0.0 && to < max
+        let handle = self.handle();
+        handle.command("ScrollArea::wheel", |(x, y), layout| {
+            let Some(layout) = layout else { return false };
+            // The vertical delta also scrolls a horizontal bar.
+            let (to, max) = match axis {
+                Axis::Horizontal if self.rtl() => (x - w.dy, layout.max.0),
+                Axis::Horizontal => (x + w.dy, layout.max.0),
+                Axis::Vertical => (y + w.dy, layout.max.1),
+            };
+            self.set_offset(axis, to.clamp(0.0, max));
+            to > 0.0 && to < max
+        })
     }
 }
 
@@ -1107,6 +1108,32 @@ mod tests {
             pad_end: 1.0,
             thickness: 10.0,
         }
+    }
+
+    #[test]
+    fn class60_scroll_top_keeps_a_horizontal_request_from_the_same_turn() {
+        use super::*;
+        let held = Rc::new(std::cell::Cell::new(None));
+        let mounted = Rc::clone(&held);
+        let mut scene = gui::Scenario::measuring(
+            move || {
+                let area = ScrollArea::new(|| ScrollAreaOptions::default().bars(Bars::Both), gui::Direction::Ltr);
+                mounted.set(Some(area));
+                area.viewport(gui::div().size(100.)).child(gui::div().size(500.))
+            },
+            100,
+            100,
+            1.,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        let area = held.get().unwrap();
+        scene.act("jump and reset just the vertical axis", || {
+            area.handle().scroll_to((40., 80.));
+            area.scroll_top();
+        });
+        scene.frame("both commands").unwrap();
+        assert_eq!(area.handle().offset(), (40., 0.));
     }
 
     #[test]

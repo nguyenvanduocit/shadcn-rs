@@ -103,6 +103,8 @@ impl Drop for Routing<'_> {
 
 /// Turns a component into frames and routes input back into it.
 pub struct Pipeline {
+    /// Outputs of the last permitted placement, owned by this window.
+    deferred_scroll: Vec<Box<dyn FnOnce()>>,
     /// Tests of state outside the layout diff can inspect the actual rebuild.
     #[cfg(all(test, debug_assertions))]
     pub(crate) cold_referee: Option<fn(&Frame, &Frame)>,
@@ -311,6 +313,7 @@ impl Pipeline {
         Self {
             #[cfg(test)]
             feedback_faults: Vec::new(),
+            deferred_scroll: Vec::new(),
             #[cfg(all(test, debug_assertions))]
             cold_referee: None,
             _closing: crate::engine::Ends::new(Closing {
@@ -1111,12 +1114,25 @@ impl Pipeline {
             self.tree.over_alignment_rebuilds = 0;
             self.tree.over_alignment_round_fault = None;
         }
+        if !self.deferred_scroll.is_empty() {
+            let deferred = std::mem::take(&mut self.deferred_scroll);
+            self.tree.frame_for_callbacks().with_current(|| {
+                let feedback = reactive::LayoutFeedback::begin(true);
+                crate::batch(|| {
+                    for publish in deferred {
+                        publish();
+                    }
+                });
+                // The upcoming placement already incorporates these writes.
+                let _ = feedback.finish();
+            });
+        }
         let mut again = self.pass_aligned(&mut timings, 0);
         let mut writers = smallvec::SmallVec::<[_; 4]>::new();
         // What a scroll handle's hook changes after layout (an offset, a spacer
         // below the content), a node that starts leaving and a height that
         // was measured show in this frame, not the next.
-        for pass in 1..LAYOUT_PASSES {
+        for pass in 1..=LAYOUT_PASSES {
             #[cfg(test)]
             if self.tree.rebuild_over {
                 // The deferred-widening variant leaves the partial frame
@@ -1139,14 +1155,16 @@ impl Pipeline {
             #[cfg(feature = "testing")]
             crate::testing::phase::mark("hook_scroll");
             let hooks = frame.with_current(|| {
-                let feedback = reactive::LayoutFeedback::begin();
+                let feedback = reactive::LayoutFeedback::begin(pass < LAYOUT_PASSES);
                 let scrolled = after_layout(frame);
-                let sites = feedback.finish();
-                let wrote = !sites.is_empty();
-                writers.extend(sites);
+                let requested = feedback.has_request();
+                if pass == LAYOUT_PASSES {
+                    self.deferred_scroll = feedback.take_deferred();
+                }
+                writers.extend(feedback.finish());
                 // A passive watcher can write before the one changing
                 // layout. Report all participants, including earlier passes.
-                if wrote && pass.saturating_add(1) == LAYOUT_PASSES {
+                if !writers.is_empty() && pass == LAYOUT_PASSES {
                     writers.sort_unstable();
                     writers.dedup();
                     for &site in &writers {
@@ -1158,7 +1176,12 @@ impl Pipeline {
                         self.feedback_faults.push(site);
                     }
                 }
-                let scrolled = scrolled || wrote;
+                if pass == LAYOUT_PASSES {
+                    return true;
+                }
+                // Ordinary writes count through the layout and structure
+                // marks they actually produced, never the writer log.
+                let scrolled = scrolled || requested;
                 #[cfg(feature = "testing")]
                 crate::testing::phase::mark("hook_post");
                 let posted = crate::component::run_post();
@@ -1184,6 +1207,12 @@ impl Pipeline {
             }
             if lost {
                 self.input_state.sync_focus(&self.tree);
+            }
+            if pass == LAYOUT_PASSES {
+                if !self.deferred_scroll.is_empty() {
+                    crate::component::frame_due();
+                }
+                break;
             }
             again = self.pass_aligned(&mut timings, pass);
         }
