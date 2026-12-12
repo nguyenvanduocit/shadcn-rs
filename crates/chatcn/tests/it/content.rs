@@ -524,6 +524,101 @@ fn json_viewer_opens_one_level_and_search_opens_the_path_to_a_match() {
     assert_eq!(text_in(&s, "json-viewer-count").as_deref(), Some("1 of 1"));
 }
 
+fn resume_ansi(append: bool) -> (f32, f32) {
+    let held = Held::default();
+    let keep = held.clone();
+    let mut scene = mount_sized(720, 900, move || {
+        let (text, live) = keep.keep((Signal::new("line\n".repeat(100)), Signal::new(true)));
+        gui::div().width(600.0).child(ansi_output(
+            AnsiOutputProps::default()
+                .text(move || text.get())
+                .streaming(move || live.get()),
+        ))
+    });
+    let presented = |s: &gui::Scenario| {
+        s.presented()
+            .scroll
+            .first()
+            .expect("presented ANSI scroll offset")
+            .offset
+            .1
+    };
+    assert_eq!(presented(&scene), 1604.0);
+    let body = bounds(&scene, "ansi-output-body").expect("ANSI viewport");
+    scene.hover(body.x + 40.0, body.y + 40.0);
+    assert!(scene.wheel(-100.0));
+    scene.frame("read earlier lines").expect("reader wheel frame");
+    assert_eq!(presented(&scene), 1504.0);
+    let (text, live) = held.get();
+    scene.act("stop", || live.set(false));
+    scene.frame("paused").expect("stopped frame");
+    assert_eq!(presented(&scene), 1504.0);
+    scene.act("restart", || live.set(true));
+    scene.frame("same lines").expect("restart frame");
+    let restarted = presented(&scene);
+    if append {
+        scene.act("append", || text.update(|v| v.push_str(&"line\n".repeat(5))));
+        scene.frame("five more lines").expect("append frame");
+        let pane = scene
+            .last()
+            .walk()
+            .find(|n| n.name == Some("ansi-output-body"))
+            .expect("ANSI pane after append");
+        assert_eq!(
+            pane.scroll(gui::inspect::OUTSIDE)
+                .expect("scroll range after append")
+                .max
+                .1,
+            1699.0
+        );
+    }
+    (restarted, presented(&scene))
+}
+
+#[test]
+fn follow_within_resume_stream_away() {
+    assert_eq!(resume_ansi(false).0, 1504.0);
+}
+
+#[test]
+fn restart_stream_with_reader_away() {
+    assert_eq!(resume_ansi(true), (1504.0, 1504.0));
+}
+
+#[test]
+fn streaming_one_pixel_from_end() {
+    let held = Held::default();
+    let keep = held.clone();
+    let mut s = mount_sized(720, 900, move || {
+        let text = keep.keep(Signal::new("line\n".repeat(100)));
+        gui::div().width(600.0).child(ansi_output(
+            AnsiOutputProps::default().text(move || text.get()).streaming(true),
+        ))
+    });
+    let position = |s: &gui::Scenario| {
+        let body = s
+            .last()
+            .walk()
+            .find(|n| n.name == Some("ansi-output-body"))
+            .and_then(|n| n.scroll(gui::inspect::OUTSIDE))
+            .expect("output scroller");
+        let shown = s.presented();
+        let offset = shown.scroll.first().expect("presented output").offset.1;
+        (offset, body.max.1)
+    };
+    assert_eq!(position(&s), (1604.0, 1604.0));
+    let body = bounds(&s, "ansi-output-body").expect("output viewport");
+    s.hover(body.x + 40.0, body.y + 40.0);
+    assert!(s.wheel(-1.0));
+    s.frame("one pixel up").expect("wheel");
+    assert_eq!(position(&s), (1603.0, 1604.0));
+    s.act("five more lines", || {
+        held.get().update(|v| v.push_str(&"line\n".repeat(5)))
+    });
+    s.frame("stream continues").expect("append");
+    assert_eq!(position(&s), (1699.0, 1699.0));
+}
+
 #[test]
 fn ansi_output_streams_a_line_at_a_time_and_marks_a_failure() {
     let held: Held<(Signal<String>, Signal<Option<i32>>)> = Held::default();

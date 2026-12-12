@@ -186,8 +186,6 @@ struct Engine {
     last_anchor: Option<u64>,
     default_applied: bool,
     pending: Option<(u64, MessageScrollerScrollOptions)>,
-    /// A command issued since the last settled output, visible to later actions in the same batch.
-    requested_stick: Option<Stick>,
     handled_anchors: Set<ElementKey>,
     /// Bumped by each programmatic scroll; the timer that ends autoscrolling
     /// acts only for the last.
@@ -249,13 +247,13 @@ impl Engine {
                 _ => None,
             };
             (self.len, self.first, self.last) = (len, first, last);
-            if self.pending.is_none() && prepended == 0 {
-                if added_anchors.len() > 1 && self.current_stick() == Stick::End {
-                    self.scroll_to_end();
-                } else if let Some(&(row, key)) = added_anchors.first().or(replaced_anchor.as_ref()) {
-                    self.place_turn(row, Some(key));
-                    self.handled_anchors.insert(key);
-                }
+            if self.pending.is_none()
+                && prepended == 0
+                && !(added_anchors.len() > 1 && self.current_stick() == Stick::End)
+                && let Some(&(row, key)) = added_anchors.first().or(replaced_anchor.as_ref())
+            {
+                self.place_turn(row, Some(key));
+                self.handled_anchors.insert(key);
             }
         }
         if !self.default_applied
@@ -295,31 +293,6 @@ impl Engine {
             .command("MessageScroller::current_stick", None, |_, _, stick| stick)
     }
 
-    fn request_stick(&mut self, stick: Stick) {
-        self.requested_stick = Some(stick);
-        self.list.set_stick(stick);
-    }
-
-    fn change_follow(&mut self, follow: bool) {
-        let mut stick = self.current_stick();
-        if let Stick::Row {
-            hold: Hold::WhileGrowing,
-            ref mut then_end,
-            ..
-        } = stick
-        {
-            *then_end = follow;
-            self.request_stick(stick);
-        } else if follow {
-            self.request_stick(Stick::End);
-        } else {
-            if stick == Stick::End {
-                self.requested_stick = Some(Stick::Free);
-            }
-            self.list.follow_tail(false);
-        }
-    }
-
     /// A row's height without the gap below it.
     fn visual_height_of(&self, row: u64, height: f32) -> f32 {
         if row.saturating_add(1) < self.len {
@@ -335,7 +308,6 @@ impl Engine {
             if view.viewport <= 0.0 {
                 return false;
             }
-            self.requested_stick = Some(Stick::Free);
             list.scroll_to_row(0);
             true
         })
@@ -350,19 +322,14 @@ impl Engine {
             if view.extent - f64::from(view.viewport) - view.top > SCROLL_EPSILON {
                 self.mark_autoscrolling();
             }
-            if self.props.get_untracked().auto_scroll {
-                self.request_stick(Stick::End);
-            } else {
-                self.requested_stick = Some(Stick::Free);
-                self.list.scroll_to_end();
-            }
+            list.scroll_to_end();
             true
         })
     }
 
     fn place_turn(&mut self, row: u64, key: Option<ElementKey>) {
         let props = self.props.get_untracked();
-        self.request_stick(Stick::Row {
+        self.list.set_stick(Stick::Row {
             row,
             key,
             edge: Edge::Start,
@@ -405,7 +372,7 @@ impl Engine {
                 Edge::Center => margin + gap * 0.5,
                 Edge::End => margin - gap,
             };
-            self.request_stick(Stick::Row {
+            self.list.set_stick(Stick::Row {
                 row,
                 key: None,
                 edge,
@@ -493,13 +460,19 @@ impl MessageScroller {
     /// Made in the provider's setup: what it makes belongs to the provider.
     fn new(props: MessageScrollerProps) -> Self {
         let list = ListState::new(ROW_ESTIMATE);
+        list.set_end_tolerance(props.scroll_edge_threshold);
         list.follow_tail(props.auto_scroll);
+        // Build the first window at the requested edge. The ready callback
+        // also handles a thread that first mounts without messages.
+        if props.default_scroll_position == MessageScrollerDefaultScrollPosition::End {
+            list.scroll_to_end();
+        }
         let props = Signal::new(props);
         let scrollable = list.derive(move |view, _| {
             let threshold = f64::from(props.get().scroll_edge_threshold);
             MessageScrollerScrollable {
                 start: view.top > threshold,
-                end: list.stick() != Stick::End && view.extent - view.top - f64::from(view.viewport) > threshold,
+                end: !list.is_at_end(),
             }
         });
         let visibility = gui::Holder::new();
@@ -519,7 +492,6 @@ impl MessageScroller {
                 last_anchor: None,
                 default_applied: false,
                 pending: None,
-                requested_stick: None,
                 handled_anchors: Set::default(),
                 autoscroll_run: 0,
                 #[cfg(test)]
@@ -538,22 +510,6 @@ impl MessageScroller {
                         #[cfg(test)]
                         {
                             e.owner_runs = e.owner_runs.saturating_add(1);
-                        }
-                        let requested = e.requested_stick.take();
-                        let props = e.props.get_untracked();
-                        let gap = view.extent - view.top - f64::from(view.viewport);
-                        let previous_gap = old.extent - old.top - f64::from(old.viewport);
-                        // Re-arm on the reader's return. A release moving away from the end,
-                        // or a programmatic one-shot inside the threshold, keeps its placement.
-                        if *stick == Stick::Free
-                            && props.auto_scroll
-                            && (requested.is_none() || wheels != old_wheels)
-                            && view.top > old.top
-                            && gap < previous_gap
-                            && view.end_space == 0.0
-                            && gap <= f64::from(props.scroll_edge_threshold)
-                        {
-                            e.request_stick(Stick::End);
                         }
                         e.ready(view.viewport);
                         if wheels == old_wheels && *stick != Stick::Free && view.top - old.top > SCROLL_EPSILON {
@@ -632,8 +588,12 @@ impl MessageScroller {
     /// peek, the margin, the edge threshold, following the end).
     fn set_props(&self, props: MessageScrollerProps) {
         let previous = self.engine.with(|e| e.props);
-        if previous.get_untracked().auto_scroll != props.auto_scroll {
-            self.engine.with_mut(|e| e.change_follow(props.auto_scroll));
+        let old = previous.get_untracked();
+        if old.scroll_edge_threshold != props.scroll_edge_threshold {
+            self.list.set_end_tolerance(props.scroll_edge_threshold);
+        }
+        if old.auto_scroll != props.auto_scroll {
+            self.list.follow_tail(props.auto_scroll);
         }
         previous.set(props);
     }
@@ -1447,16 +1407,49 @@ mod tests {
             let props = MessageScrollerProps::default()
                 .auto_scroll(true)
                 .scroll_edge_threshold(threshold);
-            let (mut scene, _) = scenario(props, msgs);
+            let (mut scene, state) = scenario(props, msgs);
             scene.hover(200.0, 300.0);
             scene.wheel(-100.0);
             scene.settle().unwrap();
             scene.wheel(96.0);
             scene.settle().unwrap();
+            assert_message_top(&scene, "m19", HEIGHT - 100.0 + 4.0);
+            assert_eq!(state.list().is_at_end(), threshold >= 4.0);
+            assert_eq!(state.scrollable().end, threshold < 4.0);
             scene.act("grow on return", || msgs.update(|rows| rows[19].height = 200.0));
             scene.settle().unwrap();
             assert_eq!(top_of(&scene, "m19"), Some(expected));
         }
+    }
+
+    #[test]
+    fn class37_57_seeded_reader_and_button_share_the_follow_tolerance() {
+        gui::testing::run_seeded(3, &[1122], |seed| {
+            let mut rng = gui::testing::Rng::new(seed);
+            let gap = 4.0 + f32::from(u16::try_from(rng.below(40)).unwrap());
+            let msgs = uniform_thread();
+            let props = Signal::new(
+                MessageScrollerProps::default()
+                    .auto_scroll(true)
+                    .scroll_edge_threshold(gap),
+            );
+            let (mut scene, state) = scenario(props, msgs);
+            scene.hover(200.0, 300.0);
+            scene.wheel(-gap);
+            scene.frame("stop on the boundary").unwrap();
+            for within in [gap, gap - 1.0, gap + 1.0] {
+                scene.act("change only the tolerance", || {
+                    props.update(|p| p.scroll_edge_threshold = within)
+                });
+                scene.frame("same boxes").unwrap();
+                assert_message_top(&scene, "m19", HEIGHT - 100.0 + gap);
+                assert_eq!(state.list().is_at_end(), gap <= within);
+                assert_eq!(state.scrollable().end, gap > within);
+            }
+            scene.act("grow the last reply", || msgs.update(|rows| rows[19].height = 200.0));
+            scene.frame("the first frame follows").unwrap();
+            assert_message_top(&scene, "m19", HEIGHT - 200.0);
+        });
     }
 
     #[test]

@@ -1,6 +1,6 @@
-//! Conversation: the thread's scroller. It follows the bottom only while the reader is there, lets go the moment
-//! they scroll up, and scrolls each new user turn near the top so the reply has room; history loaded above keeps
-//! the reader where they were.
+//! Conversation follows replies while the reader stays within the configured distance of the bottom.
+//! It scrolls each new user turn near the top so the reply has room. Loading history above keeps the
+//! reader where they were.
 //!
 //! The engine is shadcn's message scroller (a virtual list, so a thread of a million messages builds only what is
 //! in view): following the tail, anchoring a new turn, keeping the place on prepend and re-following content that

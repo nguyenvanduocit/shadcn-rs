@@ -350,3 +350,10 @@ Each class names the question to ask and where it bit us.
     *SCROLL-OUTPUTS r1 (Codex 2, 3; Claude 1): a reveal effect re-ran 4 times and a 60 px wheel ended at 120. An
     append then a reveal in one callback stayed at top 20 instead of 1,920, because the command saw the previous
     length.*
+61. **A permission toggle that acts.** Does turning on a permission or mode (follow, auto-scroll, snapping, a
+    hold) also perform the action it permits, so that a toggle driven by app state (a stream starting again, a prop
+    changing) moves the reader? Enabling a permission only arms it, judged against the last settled state. An action
+    is an explicit command (D436). Test: with the reader away from the target, toggle the permission off and on with no
+    new content. Nothing moves. Then return within the tolerance, and the permission takes effect.
+    *FOLLOW-WITHIN r1 (Codex, Claude): restarting a chatcn stream turned follow on and pulled a reader 100 px away back
+    to the end (1504 to 1604) with no new content.*

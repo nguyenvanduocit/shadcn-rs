@@ -121,6 +121,14 @@ Progress (updated as tasks land):
   regex; the Taffy root and absolute adapters; general-grid rows go to GRID-RATIO #1121). r2 brief
   `docs/m10/ratio-r2-brief.md`; waits for ON-LAYOUT-REMOVE r2 (one writer).
 - ON-LAYOUT-REMOVE r2 (port, last round) started on top of SCROLL-OUTPUTS.
+- ON-LAYOUT-REMOVE merged 9328b80c: both hooks gone. r2 Codex FAIL on the follow tolerance, which is the same class as
+  LIST-OUTPUTS-PORT r1 #3 (each component invents a threshold over an exact-end hold). Loop check, so the architect
+  ruled D435: the engine owns `Stick::End { within }`. New task FOLLOW-WITHIN (#1122); the merge went first per the
+  architect.
+- RATIO merged 8c4f5495 (1102, 1103, 1104, 1108, 1119, 1120). Enforcement is by an opaque `Ratio` type. The Chrome
+  covering array has 2,789 rows. r2 PASS from both reviewers.
+- Order now: FOLLOW-WITHIN → HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
+  L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).
 - Order now: L2F-BASELINE → SCROLL-OUTPUTS → ON-LAYOUT-REMOVE r2 → HANDLE-WORKLIST → RATIO → IMA-INTRINSIC → IMA-KEYS
   → IMA-GATES → L2F-ITEMS-*.

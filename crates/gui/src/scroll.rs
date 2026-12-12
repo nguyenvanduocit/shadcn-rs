@@ -208,10 +208,33 @@ pub(crate) enum Move {
 pub(crate) enum EndHold {
     Released,
     Persistent,
+    /// Inside the follow tolerance. Keep the reader's exact position
+    /// until a placement increases the end of this range.
+    Near(i64),
     ThroughFrame(u32),
 }
 
+pub(crate) const DEFAULT_END_TOLERANCE: f32 = 0.5;
+
 impl EndHold {
+    /// D435. Compare the distance on the motion grid, before rounding
+    /// either endpoint to a display pixel.
+    pub(crate) fn following(pos: i64, end: i64, within: f32) -> Self {
+        if motion::px(end.saturating_sub(pos)) <= within {
+            if pos == end { Self::Persistent } else { Self::Near(end) }
+        } else {
+            Self::Released
+        }
+    }
+
+    fn targets_end(self, end: i64) -> bool {
+        match self.current() {
+            Self::Released => false,
+            Self::Near(previous) => end > previous,
+            Self::Persistent | Self::ThroughFrame(_) => true,
+        }
+    }
+
     fn current(self) -> Self {
         if let Self::ThroughFrame(frame) = self
             && frame != crate::reactive::frame_number()
@@ -279,6 +302,7 @@ struct Outputs {
     layout: crate::Signal<Option<Rc<ScrollLayout>>>,
     offset: crate::Signal<(f32, f32)>,
     wheels: crate::Signal<u64>,
+    at_end: crate::Signal<bool>,
 }
 
 impl Outputs {
@@ -287,14 +311,20 @@ impl Outputs {
             layout: crate::Signal::labeled("scroll layout", None),
             offset: crate::Signal::labeled("shown scroll offset", (0.0, 0.0)),
             wheels: crate::Signal::labeled("scroll wheels", 0),
+            at_end: crate::Signal::labeled("scroll at end", false),
         })
     }
 
-    fn publish(self, layout: Option<Rc<ScrollLayout>>, wheels: u64) {
+    fn publish(self, layout: Option<Rc<ScrollLayout>>, wheels: u64, within: f32) {
         crate::batch(|| {
             if let Some(l) = &layout {
                 self.offset.set(l.offset);
             }
+            self.at_end.set(
+                layout
+                    .as_ref()
+                    .is_some_and(|l| EndHold::following(l.pos.1, l.end.1, within) != EndHold::Released),
+            );
             self.layout.set(layout);
             self.wheels.set(wheels);
         });
@@ -364,6 +394,7 @@ struct State {
     /// A plain scroller re-arms the vertical hold on reaching its end.
     /// Virtual lists own their policy in data coordinates.
     follow_end: bool,
+    within: f32,
     /// The container as last laid out, its children with it: replaced
     /// whole by a layout that differs (in place while live holds it alone),
     /// never written in part, so a check's copy shares it.
@@ -425,6 +456,7 @@ impl crate::engine::Parts for State {
             pos,
             end,
             follow_end,
+            within,
             laid,
             window,
             attachment,
@@ -456,6 +488,7 @@ impl crate::engine::Parts for State {
             pos,
             end,
             follow_end,
+            within,
             window,
             attachment,
             glide,
@@ -483,6 +516,7 @@ impl crate::engine::ForkClone for State {
             pos,
             end,
             follow_end,
+            within,
             laid,
             window,
             attachment,
@@ -507,6 +541,7 @@ impl crate::engine::ForkClone for State {
             pos: *pos,
             end: *end,
             follow_end: *follow_end,
+            within: *within,
             laid: laid.as_ref().map(Rc::clone),
             window: *window,
             attachment: *attachment,
@@ -568,6 +603,7 @@ impl ScrollHandle {
             pos: (0, 0),
             end: (false, EndHold::Released),
             follow_end: false,
+            within: DEFAULT_END_TOLERANCE,
             laid: None,
             window: crate::focus::window_id(),
             attachment: Attachment::New,
@@ -595,6 +631,7 @@ impl ScrollHandle {
             s.outputs.layout.dispose_quietly();
             s.outputs.offset.dispose_quietly();
             s.outputs.wheels.dispose_quietly();
+            s.outputs.at_end.dispose_quietly();
             s.moved.dispose_quietly();
         }
     }
@@ -657,33 +694,63 @@ impl ScrollHandle {
         self.read(|s| s.outputs.offset).map(|v| v.get()).unwrap_or_default()
     }
 
-    /// Follow the vertical end, starting with the next layout. Scrolling
-    /// away suspends following until the reader reaches the end again.
-    /// Turning it off keeps the current offset.
+    /// Allow the vertical end to be followed on growth. Enabling this
+    /// preserves the reader's position. Use [Self::scroll_to_end] to jump.
     pub fn follow_end(&self, follow: bool) {
         let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::follow_end");
-        if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::follow_end") {
+        self.configure_end(Some(follow), None);
+    }
+
+    /// Set the logical pixel tolerance for [Self::at_end] and following
+    /// growth. The default is 0.5 px, including when follow is disabled.
+    pub fn set_end_tolerance(&self, px: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::set_end_tolerance");
+        if !px.is_finite() || px < 0.0 {
+            crate::field::fault("invalid-end-tolerance", "ScrollHandle::set_end_tolerance", "scroll");
+            return;
+        }
+        self.configure_end(None, Some(px));
+    }
+
+    fn configure_end(&self, follow: Option<bool>, within: Option<f32>) {
+        if !self.accepts_scroll_write() || self.reject_owned_write("scroll end policy") {
             return;
         }
         let changed = self.write(|s| {
-            if std::mem::replace(&mut s.follow_end, follow) == follow {
+            let follow = follow.unwrap_or(s.follow_end);
+            let within = within.unwrap_or(s.within);
+            if s.follow_end == follow && s.within == within {
                 return false;
             }
-            if follow {
-                Self::jumped(s);
-                s.request.pending = Some(Pending::End);
-                s.end.1 = EndHold::Persistent;
-            } else {
-                if matches!(s.request.pending, Some(Pending::End)) {
-                    s.request.pending = None;
-                }
-                s.end.1 = EndHold::Released;
-            }
-            follow
+            s.follow_end = follow;
+            s.within = within;
+            s.dirty = true;
+            // D436. A policy change neither issues nor cancels a request.
+            // Only the placement before this update can arm a hold.
+            s.end.1 = match &s.laid {
+                Some(l) if follow && s.request.pending.is_none() => EndHold::following(l.pos.1, l.end.1, within),
+                _ => EndHold::Released,
+            };
+            true
         });
         if changed == Some(true) {
             self.moved();
         }
+    }
+
+    /// Jump to the next layout's vertical end, keeping the follow permission.
+    pub fn scroll_to_end(&self) {
+        let _command = crate::reactive::LayoutFeedback::command("ScrollHandle::scroll_to_end");
+        if !self.accepts_scroll_write() || self.reject_owned_write("ScrollHandle::scroll_to_end") {
+            return;
+        }
+        self.write(|s| {
+            Self::jumped(s);
+            s.request.pending = Some(Pending::End);
+            s.end.1 = EndHold::Released;
+            s.added = (0, 0);
+        });
+        self.moved();
     }
 
     /// Reveal a keyed direct child as soon as it is laid out. A later
@@ -890,7 +957,7 @@ impl ScrollHandle {
             return;
         }
         // Held: an axis held at its end is placed at each layout's end
-        // ([`Self::wanted`]) until it moves or its owner releases the hold.
+        // ([`Self::wanted_for_end`]) until it moves or its owner releases the hold.
         self.write(|s| {
             if kind == Move::Jump {
                 Self::jumped(s);
@@ -1017,11 +1084,7 @@ impl ScrollHandle {
         let at = s.target();
         (
             if s.end.0 { end.0 } else { at.0 },
-            if s.end.1.current() != EndHold::Released {
-                end.1
-            } else {
-                at.1
-            },
+            if s.end.1.targets_end(end.1) { end.1 } else { at.1 },
         )
     }
 
@@ -1063,8 +1126,8 @@ impl ScrollHandle {
             });
             s.end = (
                 false,
-                if s.follow_end && to.1 == range.end.1 {
-                    EndHold::Persistent
+                if s.follow_end {
+                    EndHold::following(to.1, range.end.1, s.within)
                 } else {
                     EndHold::Released
                 },
@@ -1134,14 +1197,19 @@ impl ScrollHandle {
     /// The offset the next layout puts it at, read by that layout: a set
     /// offset places the container again. Exactly ([`motion`]); an axis
     /// held at its end is `i64::MAX`, which the layout clamps to its end.
+    #[cfg(test)]
     pub(crate) fn wanted(&self) -> Exact {
+        self.wanted_for_end(i64::MIN)
+    }
+
+    pub(crate) fn wanted_for_end(&self, vertical_end: i64) -> Exact {
         let Some((moved, at, end)) = self.read(|s| (s.moved, s.target(), s.end)) else {
             return (0, 0);
         };
         moved.with(|_| ());
         (
             if end.0 { i64::MAX } else { at.0 },
-            if end.1.current() != EndHold::Released {
+            if end.1.targets_end(vertical_end) {
                 i64::MAX
             } else {
                 at.1
@@ -1170,6 +1238,15 @@ impl ScrollHandle {
     pub fn layout(&self) -> Option<ScrollLayout> {
         self.used();
         self.read(|s| s.outputs.layout)?.with(|l| l.as_deref().cloned())
+    }
+
+    /// Whether the last published placement was within the configured
+    /// tolerance of the vertical end. False before the first placement.
+    #[must_use]
+    #[track_caller]
+    pub fn at_end(&self) -> bool {
+        self.used();
+        self.read(|s| s.outputs.at_end).is_some_and(|v| v.get())
     }
 
     pub(crate) fn accepted_steps(&self) -> u64 {
@@ -1270,8 +1347,8 @@ impl ScrollHandle {
                 s.request.pending = None;
             }
             s.pos = layout.pos;
-            s.end.1 = if s.follow_end && layout.pos.1 == layout.end.1 {
-                EndHold::Persistent
+            s.end.1 = if s.follow_end {
+                EndHold::following(layout.pos.1, layout.end.1, s.within)
             } else {
                 s.end.1.current()
             };
@@ -1348,7 +1425,7 @@ impl ScrollHandle {
                 s.laid.clone(),
                 s.scroll_pending,
                 s.site,
-                s.dirty.then_some((s.outputs, s.wheels)),
+                s.dirty.then_some((s.outputs, s.wheels, s.within)),
                 match s.request.pending {
                     Some(Pending::Reveal { key, align, .. }) => Some((key, align)),
                     _ => None,
@@ -1369,15 +1446,15 @@ impl ScrollHandle {
             .filter(|_| publish)
             .zip(laid.as_deref())
             .is_some_and(|((key, align), l)| self.place_child(l, key, align));
-        if let Some((outputs, wheels)) = update {
+        if let Some((outputs, wheels, within)) = update {
             if publish {
-                outputs.publish(laid.clone(), wheels);
+                outputs.publish(laid.clone(), wheels, within);
             } else {
                 let placed = laid.clone();
                 let handle = *self;
                 crate::reactive::LayoutFeedback::defer(Box::new(move || {
                     if handle.is_alive() {
-                        outputs.publish(placed, wheels);
+                        outputs.publish(placed, wheels, within);
                     }
                 }));
             }

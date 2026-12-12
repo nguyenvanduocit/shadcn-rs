@@ -246,14 +246,14 @@ pub fn hero_terminal_agent(props: HeroTerminalAgentProps) -> Element {
         let prompt = p.prompt;
         let height = p.height;
         let list = ListState::new(24.0);
+        list.set_end_tolerance(16.0);
         list.set_stick(gui::list::Stick::End);
+        list.scroll_to_end();
         gui::watch(
             move || shown.get(),
-            move |&count, &previous| {
-                let view = list.view();
-                let near_tail = view.extent - view.top - f64::from(view.viewport) < 16.0;
-                if count == 0 || (count > previous && near_tail && list.stick() == gui::list::Stick::Free) {
-                    list.set_stick(gui::list::Stick::End);
+            move |&count, _| {
+                if count == 0 {
+                    list.scroll_to_end();
                 }
             },
         );

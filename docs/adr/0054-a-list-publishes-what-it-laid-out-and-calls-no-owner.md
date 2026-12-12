@@ -15,6 +15,8 @@ Decisions:
 - D431: getters and commands read different things (class 60).
 - D432: one snapshot at the pass cap, position kept apart from layout, one request slot per handle.
 - D435: one follow tolerance, owned by the engine (FOLLOW-WITHIN, #1122).
+- D436: enabling follow only arms; setters are judged against the last settled placement; one tolerance per scroller
+  (class 61).
 
 The ADR is not accepted. Acceptance needs three things:
 - the performance-dx-lead's budget call (issue #1096);
@@ -270,6 +272,23 @@ Peers agree on one tolerance for release and re-arm:
 - the shadcn React message-scroller exposes its threshold as a prop.
 
 Task: FOLLOW-WITHIN (#1122).
+
+*Amended by D436 (FOLLOW-WITHIN r1). These rules replace the `Stick::End { within }` and `follow_end_within` shape
+above.*
+1. **One end tolerance per scroller.** It is stored apart from the follow permission and the `Stick` policy:
+   `ScrollHandle::set_end_tolerance(px)` and `ListState::set_end_tolerance(px)`, default 0.5 px.
+   - `at_end` and `is_at_end` use it whether or not follow is on.
+   - `follow_end(bool)` and `set_stick(Stick::End)` toggle only the permission and never reset the tolerance.
+   - `Stick::End` carries no tolerance, and `follow_end_within` is removed.
+2. **Enabling follow is a permission, not a move.**
+   - Turning follow on arms the hold only if the last settled position passes the tolerance test. Otherwise the hold
+     stays released until the reader returns within the tolerance.
+   - It never scrolls. Jumping to the end is the command `scroll_to_end`.
+   - This is failure class 61. GPUI snaps on set (`test_set_follow_tail_snaps_to_bottom`, `list.rs:3266`) because its
+     app sets follow once. Ours is toggled from live state, so arming is judged, not acted on.
+3. **Setter decisions use the last settled placement.** Every arm or release decision a setter makes (follow on or
+   off, a tolerance change) is judged against the applied offset and the max of the last layout. It is never judged
+   against a range that grew in the same update. Growth after that point is followed only if the hold was armed.
 
 ## 3. Alternatives
 

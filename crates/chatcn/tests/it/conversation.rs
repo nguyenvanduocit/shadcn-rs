@@ -1544,20 +1544,17 @@ fn conversation_does_not_count_history_prepended_above_as_unread() {
 
 /// The top of the turn whose text is `text`, from the conversation's top.
 fn turn_top(s: &gui::Scenario, text: &str) -> Option<f32> {
-    let nodes = &s.last().walk().cloned().collect::<Vec<_>>();
-    let top = bounds(s, "conversation")?.y;
-    let at = nodes.iter().position(|n| match &n.content {
-        gui::layout::Content::Text { content, .. } => content.as_ref() == text,
-        _ => false,
-    })?;
-    let mut i = at;
-    loop {
-        let n = nodes.get(i)?;
-        if n.name == Some("conversation-turn") {
-            return Some(n.bounds(gui::inspect::OUTSIDE).y - top);
-        }
-        i = n.parent?;
-    }
+    let frame = s.last();
+    let run = frame
+        .walk()
+        .find(|n| matches!(&n.content, gui::layout::Content::Text { content, .. } if content.as_ref() == text))?;
+    // A recycled row's frame slot can differ from its index in paint order.
+    let at = frame.index_of(run.id)?;
+    let turn = frame
+        .walk()
+        .find(|n| n.name == Some("conversation-turn") && frame.index_of(n.id).is_some_and(|i| frame.is_below(at, i)))?;
+    let viewport = frame.walk().find(|n| n.name == Some("conversation"))?;
+    Some(gui::testing::window_bounds(frame, turn).y - gui::testing::window_bounds(frame, viewport).y)
 }
 
 #[test]

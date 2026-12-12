@@ -14991,6 +14991,9 @@ pub fn gui::list::virtual_list::ListState::set_alignment_overlays(&self, core::o
 pub fn gui::list::virtual_list::ListState::set_end_space(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_end_space(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_end_space(&self, f32)
+pub fn gui::list::virtual_list::ListState::set_end_tolerance(&self, f32)
+pub fn gui::list::virtual_list::ListState::set_end_tolerance(&self, f32)
+pub fn gui::list::virtual_list::ListState::set_end_tolerance(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
 pub fn gui::list::virtual_list::ListState::set_prefetch(&self, f32)
@@ -15673,6 +15676,8 @@ pub fn gui::scroll::ScrollChild::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 pub fn gui::scroll::ScrollChild::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn gui::scroll::ScrollHandle::assert_fields_are_eq(&self)
 pub fn gui::scroll::ScrollHandle::assert_fields_are_eq(&self)
+pub fn gui::scroll::ScrollHandle::at_end(&self) -> bool
+pub fn gui::scroll::ScrollHandle::at_end(&self) -> bool
 pub fn gui::scroll::ScrollHandle::clone(&self) -> gui::scroll::ScrollHandle
 pub fn gui::scroll::ScrollHandle::clone(&self) -> gui::scroll::ScrollHandle
 pub fn gui::scroll::ScrollHandle::command<R>(&self, &'static str, impl core::ops::function::FnOnce((f32, f32), core::option::Option<&gui::scroll::ScrollLayout>) -> R) -> R
@@ -15707,6 +15712,10 @@ pub fn gui::scroll::ScrollHandle::reveal_child(&self, gui::element::ElementKey, 
 pub fn gui::scroll::ScrollHandle::reveal_child(&self, gui::element::ElementKey, gui::scroll::Align)
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
 pub fn gui::scroll::ScrollHandle::scroll_to(&self, (f32, f32))
+pub fn gui::scroll::ScrollHandle::scroll_to_end(&self)
+pub fn gui::scroll::ScrollHandle::scroll_to_end(&self)
+pub fn gui::scroll::ScrollHandle::set_end_tolerance(&self, f32)
+pub fn gui::scroll::ScrollHandle::set_end_tolerance(&self, f32)
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64
 pub fn gui::scroll::ScrollHandle::wheels(&self) -> u64
 pub fn gui::scroll::ScrollLayout::clone(&self) -> gui::scroll::ScrollLayout

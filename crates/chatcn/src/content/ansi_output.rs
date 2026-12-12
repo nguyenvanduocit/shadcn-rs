@@ -5,9 +5,8 @@
 //! links underline.
 //!
 //! The parser ([`AnsiParser`]) is incremental: given the whole output so far, it parses only what was added, and
-//! a finished line is a frozen `Rc` that its row never draws again. While streaming the view follows the bottom
-//! only while the reader is there; any scroll up lets go. A polite live region says when the command finishes or
-//! fails, not every line.
+//! a finished line is a frozen `Rc` that its row never draws again. Streaming follows new lines while the reader
+//! stays within 2 px of the bottom. A polite live region announces completion or failure.
 
 use std::rc::Rc;
 

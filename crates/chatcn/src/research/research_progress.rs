@@ -943,6 +943,10 @@ pub(crate) fn follow(scroll: ScrollHandle) {
 
 /// Streaming panes resume following within two logical pixels of the end.
 pub(crate) fn follow_while(scroll: ScrollHandle, live: impl Fn() -> bool + 'static) {
-    let enabled = Computed::new(move || live() && scroll.layout().is_none_or(|l| l.max.1 - l.offset.1 <= 2.0));
-    gui::Effect::new(move || scroll.follow_end(enabled.get()));
+    scroll.set_end_tolerance(2.0);
+    let live = Computed::new(live);
+    if live.get_untracked() {
+        scroll.scroll_to_end();
+    }
+    gui::Effect::new(move || scroll.follow_end(live.get()));
 }

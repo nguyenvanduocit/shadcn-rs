@@ -535,6 +535,13 @@ struct State {
     /// The active policy. Follow permission survives a reader's release.
     stick: Stick,
     follow: bool,
+    /// Retained through release, including a growing Row's hand-off.
+    within: f32,
+    /// The applied placement is independent of pending edits to rows or end space.
+    settled_end: Option<SettledEnd>,
+    /// Data-space maximum when the reader stopped just short of it.
+    /// Rebuilding the same window must preserve that reader's anchor.
+    near_end: Option<u64>,
     /// The view is at the end (where a following list stays).
     pinned: bool,
     /// An end command remains active through the frame that reaches it.
@@ -727,6 +734,13 @@ impl Built {
 // A logged value (ADR-0034 S7, audited): `&State` changes nothing.
 crate::engine::fork_value_audited!(State);
 impl crate::engine::parts_seal::Sealed for State {}
+#[derive(Clone, Copy)]
+struct SettledEnd {
+    pos: i64,
+    max: i64,
+    data_max: u64,
+}
+
 struct SettledLayout {
     stamp: (u64, f32),
     no_scrollbar: bool,
@@ -767,6 +781,9 @@ impl crate::engine::Parts for State {
             outputs,
             stick,
             follow,
+            within,
+            settled_end,
+            near_end,
             pinned,
             to_end,
             end_space,
@@ -818,6 +835,9 @@ impl crate::engine::Parts for State {
             outputs,
             stick,
             follow,
+            within,
+            settled_end,
+            near_end,
             pinned,
             to_end,
             end_space,
@@ -876,6 +896,9 @@ impl crate::engine::ForkClone for State {
             outputs,
             stick,
             follow,
+            within,
+            settled_end,
+            near_end,
             pinned,
             to_end,
             end_space,
@@ -923,6 +946,9 @@ impl crate::engine::ForkClone for State {
             outputs: *outputs,
             stick: *stick,
             follow: *follow,
+            within: *within,
+            settled_end: *settled_end,
+            near_end: *near_end,
             pinned: *pinned,
             to_end: *to_end,
             end_space: *end_space,
@@ -1282,6 +1308,7 @@ fn total(s: &State, ext: &ExtentTree) -> u64 {
 /// Jumps choose a new place. Releasing a hold instead keeps the room
 /// supporting the existing presented anchor.
 fn replace_stick(s: &mut State, stick: Stick) {
+    s.near_end = None;
     s.stick = stick;
     s.end_space = s.end_space.without_hold();
 }
@@ -1317,7 +1344,14 @@ fn resolve_space(s: &mut State) -> bool {
 /// Whether the view is to show the end, wherever the rows' measured
 /// heights put it.
 fn wants_end(s: &State) -> bool {
-    s.stick == Stick::End || s.to_end.active()
+    wants_end_for(s, &s.extents)
+}
+
+fn wants_end_for(s: &State, ext: &ExtentTree) -> bool {
+    s.to_end.active()
+        || (s.stick == Stick::End
+            && s.near_end
+                .is_none_or(|previous| total(s, ext).saturating_sub(u64::from(units(viewport_height(s)))) > previous))
 }
 
 /// Release the placed offset and the prepared rows. The measured room
@@ -1341,8 +1375,9 @@ fn absorb(s: &mut State, added: f32) {
         return;
     }
     let at_end = wants_end(s);
-    if matches!(s.stick, Stick::Row { .. }) {
+    if !at_end {
         s.stick = Stick::Free;
+        s.near_end = None;
     }
     if !at_end && let Position::Asked(r) = &mut s.position {
         match &mut r.bottom {
@@ -1363,6 +1398,7 @@ fn absorb(s: &mut State, added: f32) {
     let up = crate::convert::f64_to_u64(signed_units(f64::from(-added)));
     let (row, into) = s.extents.row_at(room.saturating_sub(up));
     s.pinned = false;
+    s.near_end = None;
     s.stick = Stick::Free;
     s.to_end = EndJump::Idle;
     *s.position.anchor_mut() = Anchor {
@@ -1384,7 +1420,7 @@ fn top_for(s: &State, ext: &ExtentTree, a: Anchor, stick: Stick) -> u64 {
     }
     let vp = u64::from(units(viewport_height(s)));
     let room = total(s, ext).saturating_sub(vp);
-    if wants_end(s) {
+    if wants_end_for(s, ext) {
         return room;
     }
     if let Some(target) = stick.target(ext, vp) {
@@ -1736,6 +1772,9 @@ impl ListState {
             outputs: Outputs::new(),
             stick: Stick::Free,
             follow: false,
+            within: crate::scroll::DEFAULT_END_TOLERANCE,
+            settled_end: None,
+            near_end: None,
             pinned: false,
             to_end: EndJump::Idle,
             end_space: EndSpace::Natural,
@@ -2309,6 +2348,10 @@ impl ListState {
     /// same turn that adds it to the data. Its key is checked by the source.
     pub fn set_stick(&self, stick: Stick) {
         let _command = crate::reactive::LayoutFeedback::command("ListState::set_stick");
+        if stick == Stick::End {
+            self.configure_end(Some(true), None);
+            return;
+        }
         if matches!(stick, Stick::Row { margin, .. } if !margin.is_finite()) {
             crate::field::fault("nonfinite-list-margin", "ListState::set_stick", "scroll");
             return;
@@ -2318,18 +2361,14 @@ impl ListState {
                 end_alignment(s);
                 s.to_end = EndJump::Idle;
                 s.stick = stick;
-                match stick {
-                    Stick::Free => s.follow = false,
-                    Stick::End => {
-                        s.follow = true;
-                        s.end_space = s.end_space.without_hold();
+                s.near_end = None;
+                if let Stick::Row { hold, then_end, .. } = stick {
+                    if hold == Hold::WhileGrowing {
+                        s.follow = then_end;
                     }
-                    Stick::Row { hold, then_end, .. } => {
-                        if hold == Hold::WhileGrowing {
-                            s.follow = then_end;
-                        }
-                        s.end_space = stick.space(&s.extents, viewport_height(s)).unwrap_or_default();
-                    }
+                    s.end_space = stick.space(&s.extents, viewport_height(s)).unwrap_or_default();
+                } else {
+                    s.follow = false;
                 }
                 ask(s, None, false);
                 if let Stick::Row { row, key, .. } = stick {
@@ -2342,30 +2381,75 @@ impl ListState {
         }
     }
 
-    /// Keep the last row in view as rows are added while the view is at the end.
+    /// Set the logical pixel tolerance for [Self::is_at_end] and following
+    /// growth. The default is 0.5 px, including when follow is disabled.
+    pub fn set_end_tolerance(&self, within: f32) {
+        let _command = crate::reactive::LayoutFeedback::command("ListState::set_end_tolerance");
+        if !within.is_finite() || within < 0.0 {
+            crate::field::fault("invalid-end-tolerance", "ListState::set_end_tolerance", "scroll");
+            return;
+        }
+        self.configure_end(None, Some(within));
+    }
+
+    /// Allow following growth at the end, preserving the reader's place.
+    /// Use [Self::scroll_to_end] for an explicit jump.
     pub fn follow_tail(&self, follow: bool) {
         let _command = crate::reactive::LayoutFeedback::command("ListState::follow_tail");
+        self.configure_end(Some(follow), None);
+    }
+
+    fn configure_end(&self, follow: Option<bool>, within: Option<f32>) {
         let changed = self.write(|s| {
-            if std::mem::replace(&mut s.follow, follow) == follow {
+            let follow = follow.unwrap_or(s.follow);
+            let within = within.unwrap_or(s.within);
+            if s.follow == follow && s.within == within {
                 return None;
             }
-            if follow {
-                replace_stick(s, Stick::End);
-                s.pinned = true;
-            } else if s.stick == Stick::End {
-                s.stick = Stick::Free;
+            s.follow = follow;
+            s.within = within;
+            if let Stick::Row {
+                hold: Hold::WhileGrowing,
+                then_end,
+                ..
+            } = &mut s.stick
+            {
+                *then_end = follow;
             }
-            Some((s.scroll, s.to_end))
-        });
-        if let Some(Some((scroll, jump))) = changed {
-            if !follow {
-                match jump {
-                    EndJump::Idle => scroll.hold_end_y(EndHold::Released),
-                    EndJump::Pending => {}
-                    EndJump::Reached(frame) => scroll.hold_end_y(EndHold::ThroughFrame(frame)),
+            let hold = if s.to_end.active() {
+                // A one-shot jump still owns this frame, even with follow off.
+                s.stick = if follow { Stick::End } else { Stick::Free };
+                match s.to_end {
+                    EndJump::Reached(frame) if !follow => Some(EndHold::ThroughFrame(frame)),
+                    _ => None,
                 }
+            } else if matches!(s.stick, Stick::Row { .. }) || s.position.request().is_some() {
+                None
+            } else {
+                // D436. Neither a pending append nor a changed spacer can
+                // move the boundary against which this setter is judged.
+                let hold = match s.settled_end {
+                    Some(last) if follow => EndHold::following(last.pos, last.max, within),
+                    _ => EndHold::Released,
+                };
+                s.stick = if hold == EndHold::Released {
+                    Stick::Free
+                } else {
+                    Stick::End
+                };
+                s.near_end = s
+                    .settled_end
+                    .filter(|_| matches!(hold, EndHold::Near(_)))
+                    .map(|last| last.data_max);
+                Some(hold)
+            };
+            Some((s.scroll, hold))
+        });
+        if let Some(Some((scroll, hold))) = changed {
+            if let Some(hold) = hold {
+                scroll.hold_end_y(hold);
             }
-            self.moved(Move::Rebase);
+            self.bump();
         }
     }
 
@@ -3073,7 +3157,7 @@ impl ListState {
                     && cached.plans == s.plans
                     && cached.version == s.version.get_untracked()
                     && cached.no_scrollbar == s.no_scrollbar.get_untracked())
-                .then_some(s.stick == Stick::End)
+                .then_some(s.stick == Stick::End && s.near_end.is_none())
             })
             .flatten()
         {
@@ -3194,7 +3278,8 @@ impl ListState {
         // every list, it reads the state once.
         let Some(settled) = self.write(|s| {
             let space_changed = resolve_space(s);
-            let at_end = l.max.1 - l.offset.1 <= 0.5 && w.last >= s.extents.len();
+            let follow = EndHold::following(l.pos.1, l.end.1, s.within);
+            let at_end = follow != EndHold::Released && (s.windowed || w.last >= s.extents.len());
             // Manual space is part of the scrollable end. A positive
             // anchor hold is only a temporary limit on the reader's range.
             if at_end
@@ -3205,14 +3290,19 @@ impl ListState {
             {
                 s.stick = Stick::End;
             }
+            // The wheel lands where the reader put it. A later increase
+            // of the range, including an append outside this window, follows.
+            let following = s.stick == Stick::End;
+            s.near_end = (following && at_end && matches!(follow, EndHold::Near(_)))
+                .then(|| total(s, &s.extents).saturating_sub(u64::from(units(height))));
             let wants_end = wants_end(s);
             s.to_end = match (s.to_end.active(), at_end) {
                 (true, true) => EndJump::Reached(crate::reactive::frame_number()),
                 (true, false) => EndJump::Pending,
                 (false, _) => EndJump::Idle,
             };
-            let hold_end = match (at_end, s.stick == Stick::End, s.to_end) {
-                (true, true, _) => Some(EndHold::Persistent),
+            let hold_end = match (at_end, following, s.to_end) {
+                (true, true, _) => Some(follow),
                 (true, false, EndJump::Reached(frame)) => Some(EndHold::ThroughFrame(frame)),
                 _ => None,
             };
@@ -3290,6 +3380,11 @@ impl ListState {
             // the rows in this one. Derive the anchor from the actual boxes.
             s.rewindow = retry;
             s.window = if retry { w } else { next };
+            s.settled_end = (s.windowed || w.last >= s.extents.len()).then(|| SettledEnd {
+                pos: l.pos.1,
+                max: l.end.1,
+                data_max: total(s, &s.extents).saturating_sub(u64::from(units(height))),
+            });
             let visible_top = l.offset.1 + l.padding.top;
             let applied = (s.requests == revision)
                 .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
@@ -4423,6 +4518,7 @@ mod tests {
     fn a_followed_tail_stays_in_view_as_rows_arrive() {
         let state = ListState::new(30.0);
         state.follow_tail(true);
+        state.scroll_to_end();
         let n = Signal::new(50_u64);
         let st = state;
         let mut s = Scenario::measuring(

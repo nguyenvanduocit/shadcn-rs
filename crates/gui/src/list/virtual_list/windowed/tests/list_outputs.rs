@@ -4,6 +4,7 @@ use crate::list::{Edge, Hold, RowLayout, Stick};
 use crate::reactive::{Effect, Scope, watch};
 
 mod feedback;
+mod tolerance;
 
 #[test]
 fn class2_feedback_loop_names_the_effect_at_the_pass_limit() {
@@ -182,6 +183,7 @@ fn class2_owner_can_replace_stick_in_the_same_frame() {
         move |top, _| {
             if *top == 20.0 {
                 list.set_stick(Stick::End);
+                list.scroll_to_end();
             }
         },
     );
@@ -213,6 +215,7 @@ fn class2_owner_can_replace_stick_in_the_same_frame() {
     scene.act("follow again", || {
         focus.focus();
         list.set_stick(Stick::End);
+        list.scroll_to_end();
     });
     scene.frame("at end").unwrap();
     assert_eq!(list.stick(), Stick::End);
@@ -644,6 +647,7 @@ fn class37_plain_scroll_follows_releases_and_rearms() {
     let h = crate::scroll::ScrollHandle::new();
     let height = Signal::new(300.0);
     h.follow_end(true);
+    h.scroll_to_end();
     let mut scene = hundred(move || {
         div()
             .height(100.0)
@@ -1022,7 +1026,8 @@ fn replay_scroll_outputs(seed: u64, cold: bool) {
 
 #[test]
 fn class2_9_11_13_57_59_seeded_scroll_outputs() {
-    crate::testing::run_seeded(4, &[1113, 1114], |seed| {
+    crate::testing::run_seeded(6, &[1113, 1114, 1122], |seed| {
+        tolerance::generated(seed, crate::app::cold_check_asked());
         replay_scroll_outputs(seed, crate::app::cold_check_asked())
     });
 }
@@ -1164,6 +1169,7 @@ fn replay(seed: u64, cold: bool) -> Vec<(Anchor, Option<u64>)> {
                     model.stick = Stick::End;
                     model.top = px(model.count) - 400.0;
                     list.set_stick(Stick::End);
+                    list.scroll_to_end();
                 }
                 6 | 8 => {
                     model.count = model.count.saturating_add(1).saturating_add(rng.below(3));

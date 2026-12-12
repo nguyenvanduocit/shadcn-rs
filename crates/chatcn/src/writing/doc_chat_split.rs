@@ -755,6 +755,7 @@ impl IntoElement for DocChatSplit {
             let thread_list = ListState::new(64.0);
             thread_list.fit_rows(Some(THREAD_HEIGHT));
             thread_list.follow_tail(true);
+            thread_list.scroll_to_end();
             let document = col(14.0)
                 .named("doc-chat-split-document")
                 .role(Role::Article)

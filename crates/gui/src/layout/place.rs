@@ -771,10 +771,6 @@ impl LayoutTree {
                 // Exactly ([`crate::compositor::motion`]): the place held,
                 // clamped to the range's end on the same grid; its pixels
                 // are what is drawn.
-                let want = match &ex.behaviour.scroll {
-                    Some(h) => h.wanted(),
-                    None => state.scroll.get(&id()).copied().unwrap_or_default(),
-                };
                 use crate::compositor::{motion, scroll_within_built};
                 let mut start = (0, 0);
                 let mut end = motion::units2(max);
@@ -800,6 +796,10 @@ impl LayoutTree {
                         end.1 = motion::units(built_bottom).saturating_add(tail).max(last);
                         (first, last)
                     });
+                let want = match &ex.behaviour.scroll {
+                    Some(h) => h.wanted_for_end(end.1),
+                    None => state.scroll.get(&id()).copied().unwrap_or_default(),
+                };
                 let pos = motion::Range { start, end }.clamp(want);
                 let generation = match &ex.behaviour.scroll {
                     Some(h) => h.generation_at(pos),

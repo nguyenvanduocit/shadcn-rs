@@ -45,7 +45,7 @@ pub enum Stick {
     /// Keep the reader's place by the presented anchor.
     #[default]
     Free,
-    /// Follow the tail, resuming when the reader returns to it.
+    /// Enable tail follow without moving. Use ListState::scroll_to_end to jump.
     End,
     /// Place a data row, creating room below the last row as needed.
     Row {
