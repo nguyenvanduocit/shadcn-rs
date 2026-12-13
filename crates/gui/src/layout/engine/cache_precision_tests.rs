@@ -1,4 +1,4 @@
-//! What a node's cache answers at a known height (issues 91 and 92, D372).
+//! What a node's cache answers at a known height (issues 91 and 92, D441).
 //!
 //! - **91.** A leaf whose style sets its width as a length has that width
 //!   in a question of its inherent size, at any height its ratio would
@@ -6,12 +6,9 @@
 //!   question of its content size (Taffy's flex and grid probes) its style
 //!   size is not read and the ratio turns a known height into its width:
 //!   there it reads the height.
-//! - **92.** A both-sizes size question at a known height, on a node whose
-//!   width reads no height and whose answer has the height it is given, is
-//!   answered from an answer at the same width limit without a run: its
-//!   width is that answer's, its height the one known (the seed-250 shape,
-//!   `W(U)`, `B(<=0 x U)`, `B(<=0 x =h)`: the third is a hit). A node whose
-//!   width reads its height never is.
+//! - **92.** With D441 the third seed-250 question has an imposed
+//!   height. Keep its answer separate from the open one. Repeating
+//!   either original question must hit, in either order.
 //!
 //! Each answer is judged against the same question put to a fresh node
 //! (an empty cache: its own algorithm runs).
@@ -186,11 +183,9 @@ fn ratio_with_width() -> N {
     )
 }
 
-/// Issue 92, gate (2): on a typed row of text and on a text leaf, the
-/// third question of the seed-250 shape is a hit, the width of the
-/// answer at `<=0` and the height known; the node ran one measure less.
+/// An imposed height cannot replace a natural answer or vice versa.
 #[test]
-fn the_third_question_of_the_seed_250_shape_is_a_hit() {
+fn seed_250_reuses_open_and_exact_answers_independently() {
     let shapes: [Shape; 3] = [
         ("typed row of text", || {
             N::row(Style::default(), |r| {
@@ -205,14 +200,19 @@ fn the_third_question_of_the_seed_250_shape_is_a_hit() {
         ("text leaf", || words("ab cd")),
     ];
     for (name, make) in shapes {
-        assert!(!settled(make()).width_reads_height, "{name}: its width reads no height");
-        let questions = seed_250(30.0);
+        assert!(
+            !settled(make()).width_reads_height(),
+            "{name}: its width reads no height"
+        );
+        let [w, open, exact] = seed_250(30.0);
+        let questions = [w, open, exact, open, exact];
         let got = put(&make, &questions);
         assert_fresh(&make, &questions, &got, name);
         // Runs of its own algorithm and of its children's.
         let misses: Vec<u64> = got.iter().map(|(_, m)| *m).collect();
         assert!(misses[0] > 0 && misses[1] > 0, "{name}: {misses:?}");
-        assert_eq!(misses[2], 0, "{name}: the third question is a hit");
+        assert!(misses[2] > 0, "{name}: the exact answer reads its height");
+        assert_eq!(&misses[3..], &[0, 0]);
         assert_eq!(got[2].0.size.width, got[1].0.size.width, "{name}");
         assert_eq!(got[2].0.size.height, 30.0, "{name}");
         if cfg!(debug_assertions) {
@@ -221,13 +221,13 @@ fn the_third_question_of_the_seed_250_shape_is_a_hit() {
             for q in questions {
                 compute(&mut n, q, None, &mut (), Schedule::default(), &mut stats);
             }
-            assert_eq!(n.passes().measures(), 2, "{name}: {}", n.passes().questions());
+            assert_eq!(n.passes().measures(), 3, "{name}: {}", n.passes().questions());
         }
     }
 }
 
 /// D430. In the original seed-250 column a fill takes its height from
-/// its parent. Only the hugging column above keeps the D372 shortcut.
+/// its parent. The two heights must produce separate answers.
 #[test]
 fn baseline_path_through_a_fill_keeps_the_proposed_height() {
     let make: fn() -> N = || {
@@ -235,8 +235,7 @@ fn baseline_path_through_a_fill_keeps_the_proposed_height() {
             c.fill(1.0, words("ab cd ef"));
         })
     };
-    let column = settled(make());
-    assert!(!column.width_reads_height && column.baseline_reads_height);
+
     let questions = seed_250(30.0);
     let got = put(&make, &questions);
     assert_fresh(&make, &questions, &got, "fill");
@@ -266,7 +265,10 @@ fn a_node_whose_width_reads_its_height_runs_each_question() {
         }),
     ];
     for (name, make) in shapes {
-        assert!(settled(make()).width_reads_height, "{name}: its width reads its height");
+        assert!(
+            settled(make()).width_reads_height(),
+            "{name}: its width reads its height"
+        );
         let questions = seed_250(30.0);
         let got = put(&make, &questions);
         assert_fresh(&make, &questions, &got, name);
@@ -518,8 +520,8 @@ fn question(r: &mut Rng, mode: SizingMode) -> LayoutInput {
 }
 
 /// The question generator: seeded nodes, each put a seeded sequence of
-/// questions, each answer judged against a fresh node's run with D372's
-/// path off (the referee: every question runs, nothing is cached), in its
+/// questions, each answer judged against a fresh node's run with full
+/// inputs (each question starts with an empty cache), in its
 /// size (a width alone: its width) and its margins. The first that differs.
 fn questions_match_fresh(seeds: u64) -> Option<String> {
     for seed in 0..seeds {
@@ -551,9 +553,9 @@ fn questions_match_fresh(seeds: u64) -> Option<String> {
             };
             if !same {
                 return Some(format!(
-                    "seed {seed}, question {i} {q:?}: {:?} where a fresh node gives {:?} (flags {}, {}, {}); \
+                    "seed {seed}, question {i} {q:?}: {:?} where a fresh node gives {:?}; \
                      questions {questions:?}",
-                    got.size, want.size, n.width_reads_height, n.content_width_reads_height, n.known_height,
+                    got.size, want.size,
                 ));
             }
         }
@@ -580,20 +582,20 @@ fn the_question_generator_catches_a_known_height_answer_where_the_width_reads_th
 
 /// Issue 91: a leaf with a ratio whose style sets its width as a length
 /// reads no height for its width in a question of its inherent size, so
-/// the seed-250 shape's third question is a hit there; in one of its
+/// the third question retains that width. In a question of its
 /// content size the ratio turns each known height into a width, so each
 /// width alone at a known height is its own answer.
 #[test]
 fn a_ratio_leaf_with_a_length_width_reads_no_height_in_its_inherent_size_only() {
     let make: fn() -> N = ratio_with_width;
     assert!(
-        !settled(make()).width_reads_height,
+        !settled(make()).width_reads_height(),
         "a length width is its width at any height"
     );
     let questions = seed_250(30.0);
     let got = put(&make, &questions);
     assert_fresh(&make, &questions, &got, "inherent size");
-    assert_eq!(got[2].1, 0, "the third question is a hit");
+    assert_eq!(got[2].0.size.width, got[1].0.size.width);
     // Its content size: its width at a known height 10 is 20, at 30 is 60.
     let content = |h: f32| {
         ask(

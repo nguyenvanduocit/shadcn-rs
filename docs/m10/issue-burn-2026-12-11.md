@@ -154,6 +154,23 @@ Progress (updated as tasks land):
 - #1089 resolved, by the on_layout removal plus HANDLE-WORKLIST (0 owner runs at rest).
 - GUI-HYGIENE merged 54b7767f (1130, 1029, 1035). Release gui builds with no warnings. The devtools token is
   listed in the order audit. field_log is equal with field on and off, plain and cold. Codex PASS.
+- IMA-INTRINSIC merged b622107f (1111, 1112, 1125). r3 PASS from both reviewers. #1131 (oracle vs Chrome sample) went to
+  IMA-GATES, #1132 to IMA-KEYS.
+- TELEMETRY-FIX r1: #1079 fixed. The independent Codex review FAILED with 3 IMPORTANT findings:
+  - an in-flight group is counted as lost;
+  - the test still depends on wall time;
+  - the replay assertion accepts the wrong group.
+
+  r2, the last round, is following docs/m10/telemetry-fix-r2-brief.md.
+- IMA-KEYS r1 (D439): the named report went from 28 to 8 over-bound nodes, with 0 repeats, 0 unequal merges, R5
+  growth 0 and 145,005 misses. The full sweep still shows 9,132 over-bound occurrences in 59 seeds (#1127, #1133). This
+  is a loop signal (D422), so a fresh architect is researching the measure-bound invariant itself, with peers Blink,
+  Taffy, Yoga, Flutter and Compose.
+- D440 (fresh architect, loop break): ADR-0055 s5's per-node source model is withdrawn and replaced by the edge law.
+  A child's distinct widths and questions may exceed its parent's only by a per-algorithm table. New task IMA-EDGE
+  takes 1127 and 1133. IMA-KEYS r1 is in review (Codex 6.3 and Claude) against D439 as amended by D440.
+- TELEMETRY-FIX merged 703d86da (1079, 1082, 1083, 1036). r2 Codex PASS.
+- LIST-ALLOC-SLUG (1117, 1075) is in progress as the only writer.
 - Order now: HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
   L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).

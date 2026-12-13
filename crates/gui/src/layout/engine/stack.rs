@@ -84,15 +84,10 @@ struct Item {
     scrollbar_width: f32,
     grow: f32,
     shrink: f32,
-    reads: Size<bool>,
     baseline: bool,
     flex_basis: f32,
     basis_is_definite: bool,
-    /// The two actual main-axis measurements agreed at this width.
-    equal_probes: bool,
     resolved_min: f32,
-    /// Its content contribution under a min- or max-content constraint.
-    contribution: Option<f32>,
     /// It was asked a size probe for these answers: reusing them uses
     /// more of it than a final layout at a fixed size (not a boundary).
     probed: bool,
@@ -104,7 +99,7 @@ struct Item {
 /// An item's final layout as it answered it.
 #[derive(Clone, Copy, Debug)]
 struct Final {
-    input: LayoutInput,
+    key: super::cache::Identity,
     /// The item's cache serial once it answered: it is still placed for it.
     serial: u32,
     size: Size<f32>,
@@ -117,7 +112,6 @@ struct Flex {
     hypothetical_inner: f32,
     hypothetical_outer: f32,
     inner_flex_basis: f32,
-    content_flex_fraction: f32,
     target: Size<f32>,
     outer_target: Size<f32>,
     frozen: bool,
@@ -265,29 +259,15 @@ fn child_first_baseline(first: Option<f32>, height: f32, overflow_y: Overflow) -
     }
 }
 
-/// Whether a final layout cached for `old` answers `new`, as the item's cache would.
-fn answers(old: &LayoutInput, new: &LayoutInput, reads: Size<bool>) -> bool {
-    let bits = |v: Option<f32>| v.map(f32::to_bits);
-    bits(old.known_dimensions.width) == bits(new.known_dimensions.width)
-        && bits(old.known_dimensions.height) == bits(new.known_dimensions.height)
-        && old.known_dimensions_are_definite == new.known_dimensions_are_definite
-        && (!reads.width || bits(old.parent_size.width) == bits(new.parent_size.width))
-        && (!reads.height || bits(old.parent_size.height) == bits(new.parent_size.height))
-}
-
 /// Lay `view`'s node out as a flex column for `inputs`, as
 /// `taffy::compute_flexbox_layout` would; `None` when it is not a column
 /// this takes (before anything was laid out: Taffy's own algorithm runs).
 pub(super) fn compute<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
 ) -> Option<LayoutOutput> {
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        run_mode,
-        ..
-    } = inputs;
+    let known_dimensions = inputs.known();
+    let run_mode = inputs.run_mode();
     let calc = S::calc;
     let (styled_known, contain) = {
         let style = view.node.style.view();
@@ -298,26 +278,23 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             return None;
         }
         let contain = style.contain();
-        let padding = style.padding().resolve_or_zero(parent_size.width, calc);
-        let border = style.border().resolve_or_zero(parent_size.width, calc);
+        let padding = inputs.edges(style.padding(), calc);
+        let border = inputs.edges(style.border(), calc);
         let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
         let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
             padding_border_sum
         } else {
             Size::ZERO
         };
-        let min_size = style
-            .min_size()
-            .maybe_resolve(parent_size, calc)
+        let min_size = inputs
+            .resolve(style.min_size().map(taffy::Dimension::from), calc)
             .maybe_add(box_sizing_adjustment);
-        let max_size = style
-            .max_size()
-            .maybe_resolve(parent_size, calc)
+        let max_size = inputs
+            .resolve(style.max_size().map(taffy::Dimension::from), calc)
             .maybe_add(box_sizing_adjustment);
-        let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
-            style
-                .size()
-                .maybe_resolve(parent_size, calc)
+        let clamped_style_size = if inputs.sizing_mode() == SizingMode::InherentSize {
+            inputs
+                .resolve(style.size(), calc)
                 .maybe_add(box_sizing_adjustment)
                 .maybe_clamp(min_size, max_size)
         } else {
@@ -332,7 +309,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
             .maybe_max(padding_border_sum));
         (styled, contain)
     };
-    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -340,7 +317,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         {
             return Some(LayoutOutput::from_outer_size(Size { width, height }));
         }
-        if inputs.axis == RequestedAxis::Horizontal
+        if inputs.axis() == RequestedAxis::Horizontal
             && let Some(width) = styled_known.width
         {
             return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
@@ -348,17 +325,9 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     }
     // The column case needs the width: the items stretch across it.
     styled_known.width?;
-    let definite = inputs
-        .known_dimensions_are_definite
-        .zip_map(known_dimensions, |d, k| d || k.is_none());
-    let mut output = preliminary(
-        view,
-        LayoutInput {
-            known_dimensions: styled_known,
-            known_dimensions_are_definite: definite,
-            ..inputs
-        },
-    )?;
+    let definite = inputs.definite().zip_map(known_dimensions, |d, k| d || k.is_none());
+    let inputs = line_limit(view, inputs);
+    let mut output = preliminary(view, inputs.sized(styled_known).with_definite(definite))?;
     if contain.suppresses_baseline() {
         output.baselines = Baselines::NONE;
     }
@@ -370,11 +339,11 @@ fn constants<S: NodeStyle>(
     style: &super::ratio::StyleView<S::Ref<'_>>,
     known_dimensions: Size<Option<f32>>,
     definite: Size<bool>,
-    parent_size: Size<Option<f32>>,
+    inputs: super::In<'_>,
 ) -> Constants {
     let calc = S::calc;
-    let padding = style.padding().resolve_or_zero(parent_size.width, calc);
-    let border = style.border().resolve_or_zero(parent_size.width, calc);
+    let padding = inputs.edges(style.padding(), calc);
+    let border = inputs.edges(style.border(), calc);
     let padding_border_sum = size_add(padding.sum_axes(), border.sum_axes());
     let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
         padding_border_sum
@@ -419,13 +388,11 @@ fn constants<S: NodeStyle>(
     let known_main_size_is_definite = definite.height;
     let gap = style.gap().resolve_or_zero(node_inner_size.or(Size::zero()), calc);
     Constants {
-        min_size: style
-            .min_size()
-            .maybe_resolve(parent_size, calc)
+        min_size: inputs
+            .resolve(style.min_size().map(taffy::Dimension::from), calc)
             .maybe_add(box_sizing_adjustment),
-        max_size: style
-            .max_size()
-            .maybe_resolve(parent_size, calc)
+        max_size: inputs
+            .resolve(style.max_size().map(taffy::Dimension::from), calc)
             .maybe_add(box_sizing_adjustment),
         border,
         content_box_inset,
@@ -450,7 +417,6 @@ fn constants<S: NodeStyle>(
 fn item_style<S: NodeStyle>(
     style: &super::ratio::StyleView<S::Ref<'_>>,
     c: &Constants,
-    reads: Size<bool>,
     baseline: bool,
 ) -> Option<Item> {
     let calc = S::calc;
@@ -552,13 +518,10 @@ fn item_style<S: NodeStyle>(
         scrollbar_width: style.scrollbar_width(),
         grow: style.flex_grow(),
         shrink: style.flex_shrink(),
-        reads,
         baseline,
         flex_basis: definite_basis.unwrap_or(0.0),
         basis_is_definite: definite_basis.is_some(),
-        equal_probes: false,
         resolved_min: 0.0,
-        contribution: None,
         probed: false,
         last: None,
         fresh: false,
@@ -584,18 +547,7 @@ fn cross_space(c: &Constants, available: Size<AvailableSpace>, item: &Item) -> A
     }
 }
 
-/// A size probe of item `i` (Taffy's `measure_child_size`, the vertical axis).
-fn probe<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    i: usize,
-    known: Size<Option<f32>>,
-    parent: Size<Option<f32>>,
-    available: Size<AvailableSpace>,
-) -> f32 {
-    ask(view, i, probe_input(known, parent, available))
-}
-
-/// The input [`probe`] asks.
+/// The vertical size question for one item.
 fn probe_input(known: Size<Option<f32>>, parent: Size<Option<f32>>, available: Size<AvailableSpace>) -> LayoutInput {
     LayoutInput {
         known_dimensions: known,
@@ -684,10 +636,9 @@ fn final_plan(item: &Item, f: &Flex, c: &Constants, serial: Option<u32>) -> (Lay
             .map(|s| AvailableSpace::Definite(s.max(0.0))),
         vertical_margins_are_collapsible: Line::FALSE,
     };
-    let kept = item
-        .last
-        .as_ref()
-        .is_some_and(|last| Some(last.serial) == serial && answers(&last.input, &input, item.reads));
+    let kept = item.last.as_ref().is_some_and(|last| {
+        Some(last.serial) == serial && last.key.matches(super::cache::Identity::new(&input, super::Reads::ALL))
+    });
     (input, kept)
 }
 
@@ -714,14 +665,11 @@ fn base_size<S: NodeStyle, L: Measure>(
         item.probed = true;
     }
     let pb_main = item.padding.vertical_axis_sum() + item.border.vertical_axis_sum();
-    let before_floor = item.flex_basis;
     item.flex_basis = item.flex_basis.max(pb_main);
     item.resolved_min = match (min, item.min.height.or(automatic(item))) {
         (_, Some(min)) => min,
         (Some(min), None) => {
             let min_content = ask(view, i, min);
-            item.equal_probes = basis.is_some_and(|p| p.available_space.height == AvailableSpace::MaxContent)
-                && min_content.to_bits() == before_floor.to_bits();
             item.probed = true;
             let pb = rect_add(item.padding, item.border).sum_axes();
             min_content
@@ -733,86 +681,16 @@ fn base_size<S: NodeStyle, L: Measure>(
     };
 }
 
-/// The item's content contribution under a min- or max-content constraint
-/// (Taffy's `determine_container_main_size`, the `MinContent | MaxContent` arm).
-fn contribution<S: NodeStyle, L: Measure>(
-    view: &mut View<'_, S, L>,
-    i: usize,
-    item: &Item,
-    c: &Constants,
-    available: Size<AvailableSpace>,
-) -> (f32, bool) {
-    let style_min = item.min.height;
-    let margin_sum = item.margin.vertical_axis_sum();
-    let style_preferred = item.height;
-    let style_max = item.max.height;
-    let clamping_basis = Some(item.flex_basis);
-    let flex_basis_min = clamping_basis.filter(|_| item.shrink == 0.0);
-    let flex_basis_max = clamping_basis.filter(|_| item.grow == 0.0);
-    let min_main_size = style_min
-        .maybe_max(flex_basis_min)
-        .or(flex_basis_min)
-        .unwrap_or(item.resolved_min)
-        .max(item.resolved_min);
-    let max_main_size = style_max
-        .maybe_min(flex_basis_max)
-        .or(flex_basis_max)
-        .unwrap_or(f32::INFINITY);
-    let scroll = item.overflow.x.is_scroll_container() || item.overflow.y.is_scroll_container();
-    match (min_main_size, style_preferred, max_main_size) {
-        (min, Some(pref), max) if max <= min || max <= pref => (pref.min(max).max(min) + margin_sum, false),
-        (min, _, max) if max <= min => (min + margin_sum, false),
-        _ if scroll => (item.flex_basis + margin_sum, false),
-        (_, Some(pref), _) => {
-            let pb = item.padding.vertical_axis_sum() + item.border.vertical_axis_sum();
-            (
-                (pref.max(pb).max(item.flex_basis) + margin_sum).maybe_clamp(style_min, style_max),
-                false,
-            )
-        }
-        _ => {
-            let cross = available
-                .width
-                .map_definite_value(|val| {
-                    (c.node_inner_size.width.unwrap_or(val) - item.margin.horizontal_axis_sum()).max(0.0)
-                })
-                .maybe_clamp(item.min.width, item.max.width);
-            let space = Size {
-                width: cross,
-                height: available.height,
-            };
-            let known = Size {
-                width: cross.into_option(),
-                height: None,
-            };
-            let measured = probe(view, i, known, c.node_inner_size, space);
-            (
-                (measured.max(item.flex_basis) + margin_sum).maybe_clamp(style_min, style_max),
-                true,
-            )
-        }
-    }
-}
-
 /// Taffy's `compute_preliminary` for a column.
 #[expect(clippy::too_many_lines, reason = "Taffy's algorithm, step by step, in its order")]
-fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> Option<LayoutOutput> {
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        available_space,
-        run_mode,
-        ..
-    } = inputs;
+fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> Option<LayoutOutput> {
+    let known_dimensions = inputs.known();
+    let available_space = inputs.available();
+    let run_mode = inputs.run_mode();
     let calc = S::calc;
     let mut c = {
         let style = view.node.style.view();
-        constants::<S>(
-            &style,
-            known_dimensions,
-            inputs.known_dimensions_are_definite,
-            parent_size,
-        )
+        constants::<S>(&style, known_dimensions, inputs.definite(), inputs)
     };
     let count = view.node.children.len();
     if count == 0 {
@@ -839,7 +717,7 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
     // column, else for this run only.
     let keep = count >= MEMO_MIN.load(std::sync::atomic::Ordering::Relaxed);
     let mut memo: Box<Memo> = view.node.stack.take().unwrap_or_default();
-    let mut entry = memo.take(&inputs, count);
+    let mut entry = memo.take(&inputs.contribution(), count);
     let filled = fill(view, &mut entry, &mut memo.asks, &c, available);
     if !filled {
         // Not a column this takes: what was found stays for the next run.
@@ -873,77 +751,12 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
         c.container_size.height = outer_main;
     } else {
         let inset = c.content_box_inset.vertical_axis_sum();
-        let definite = |items: &[Item]| {
-            let total = items
-                .iter()
-                .map(|item| {
-                    let pb = rect_add(item.padding, item.border).vertical_axis_sum();
-                    (item.flex_basis.maybe_max(item.min.height) + item.margin.vertical_axis_sum()).max(pb)
-                })
-                .sum::<f32>();
+        // Chrome sizes one open line from the flex bases. The caller's
+        // available block limit does not select a contribution algorithm.
+        let outer = c.node_outer_size.height.unwrap_or_else(|| {
+            let total = flex.iter().map(|f| f.hypothetical_outer).sum::<f32>();
             total + sum_axis_gaps(c.gap.height, count) + inset
-        };
-        let outer: f32 = match c.node_outer_size.height {
-            Some(h) => h,
-            None => match available.height {
-                AvailableSpace::Definite(_) => definite(items),
-                AvailableSpace::MinContent | AvailableSpace::MaxContent => {
-                    for (i, item) in items.iter_mut().enumerate() {
-                        let value = match item.contribution {
-                            Some(v) => v,
-                            None => {
-                                let (v, probed) = contribution(view, i, item, &c, available);
-                                item.contribution = Some(v);
-                                item.probed |= probed;
-                                v
-                            }
-                        };
-                        if let Some(f) = flex.get_mut(i) {
-                            let margin_sum = item.margin.vertical_axis_sum();
-                            let diff = value - margin_sum - item.flex_basis;
-                            f.content_flex_fraction = if diff > 0.0 {
-                                diff / 1.0_f32.max(item.grow)
-                            } else if diff < 0.0 {
-                                diff / (1.0_f32.max(item.shrink) * f.inner_flex_basis)
-                            } else {
-                                0.0
-                            };
-                        }
-                    }
-                    let sum = items
-                        .iter()
-                        .zip(&flex)
-                        .map(|(item, f)| {
-                            let fraction = f.content_flex_fraction;
-                            let flex_contribution = if fraction > 0.0 {
-                                1.0_f32.max(item.grow) * fraction
-                            } else if fraction < 0.0 {
-                                let scaled = 1.0_f32.max(item.shrink) * f.inner_flex_basis;
-                                if scaled == 0.0 { 0.0 } else { scaled * fraction }
-                            } else {
-                                0.0
-                            };
-                            item.flex_basis + flex_contribution + item.margin.vertical_axis_sum()
-                        })
-                        .sum::<f32>();
-                    let gaps = sum_axis_gaps(c.gap.height, count);
-                    0.0_f32.max(0.0_f32.max(sum + gaps)) + inset
-                }
-            },
-        };
-        // At a known width, basis and contribution use the same child
-        // proposal except for the block limit. If both endpoints agreed
-        // for every item, MinContent gives the same sum as MaxContent.
-        // Check the definite-space formula separately before declaring
-        // the vertical answer independent of available height.
-        if run_mode == RunMode::ComputeSize
-            && inputs.axis == RequestedAxis::Vertical
-            && available.height == AvailableSpace::MaxContent
-            && items.iter().all(|i| i.equal_probes)
-            && outer.to_bits() == definite(items).to_bits()
-        {
-            view.node.free_answer = true;
-        }
+        });
         let outer = outer
             .maybe_clamp(c.min_size.height, c.max_size.height)
             .max(inset - c.scrollbar_gutter.y);
@@ -955,7 +768,7 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
         let style = view.node.style.view();
         c.gap.height = style.gap().height.maybe_resolve(inner, calc).unwrap_or(0.0);
     }
-    if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Vertical {
+    if run_mode == RunMode::ComputeSize && inputs.axis() == RequestedAxis::Vertical {
         let height = c.container_size.height;
         memo.put(entry);
         if keep {
@@ -1090,7 +903,10 @@ fn preliminary<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: Layo
                 let oof = out.oof_candidates.take();
                 let serial = view.node.children.get(i).map_or(0, |n| n.cache.serial());
                 item.last = oof.is_empty().then_some(Final {
-                    input,
+                    key: super::cache::Identity::new(
+                        &input,
+                        view.node.children.get(i).map_or(super::Reads::ALL, |n| n.last_reads),
+                    ),
                     serial,
                     size: out.size,
                     first_baseline: out.baselines.first,
@@ -1308,10 +1124,9 @@ fn plan<S: NodeStyle, L: Measure>(chunk: &mut PlanChunk<'_, S, L, Item, Planned<
             it.fresh = false;
             continue;
         }
-        let reads = child.style.reads_parent();
         let baseline = child.style.baseline();
         let style = child.style.view();
-        let Some(mut item) = item_style::<S>(&style, c, reads, baseline) else {
+        let Some(mut item) = item_style::<S>(&style, c, baseline) else {
             chunk.taken = false;
             return;
         };
@@ -1473,3 +1288,22 @@ impl Memo {
 
 #[cfg(test)]
 mod tests;
+
+/// A single-line column measures an open line. An atomic custom
+/// item can ask to receive a block limit instead.
+pub(super) fn line_limit<'a, S: NodeStyle, L: Measure>(view: &View<'_, S, L>, inputs: super::In<'a>) -> super::In<'a> {
+    let style = view.node.style.view();
+    if super::axes::is_column(style.flex_direction())
+        && !super::axes::is_multi_line(style.flex_wrap())
+        && inputs.known_height().is_none()
+        && !view
+            .node
+            .children
+            .iter()
+            .any(|n| n.leaf.as_ref().is_some_and(|leaf| leaf.reads().available_height))
+    {
+        inputs.open()
+    } else {
+        inputs
+    }
+}

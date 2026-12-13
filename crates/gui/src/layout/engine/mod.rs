@@ -47,6 +47,12 @@ mod overflow;
 #[cfg(test)]
 mod position_tests;
 mod ratio;
+mod reads;
+#[cfg(any(test, feature = "testing"))]
+pub use reads::In;
+#[cfg(not(any(test, feature = "testing")))]
+use reads::In;
+use reads::Reads;
 mod row;
 mod sizing;
 mod stack;
@@ -364,6 +370,21 @@ pub struct MeasureReads {
 }
 
 impl MeasureReads {
+    /// A callback cannot depend on a dimension the adapter did not supply.
+    #[inline]
+    fn filter(
+        self,
+        mut known: Size<Option<f32>>,
+        mut space: Size<AvailableSpace>,
+    ) -> (Size<Option<f32>>, Size<AvailableSpace>) {
+        if !self.width_reads_height && !self.baseline_reads_height {
+            known.height = None;
+        }
+        if !self.available_height && !self.width_reads_height && !self.baseline_reads_height {
+            space.height = AvailableSpace::MaxContent;
+        }
+        (known, space)
+    }
     /// It may read anything.
     pub const ALL: Self = Self {
         available_height: true,
@@ -787,48 +808,22 @@ impl ParentUse {
     }
 }
 
-/// What a node's answers read of the height it is given, and what its
-/// answer at a known height is ([`Node::heights_read`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Heights {
-    /// An answer with no known height reads the available height.
-    available: bool,
-    /// Its width reads the height it is given in a question of its
-    /// inherent size (a typed parent's).
-    width: bool,
-    /// The same in a question of its content size (a CSS parent's probes).
-    content_width: bool,
-    /// Its baseline offset can change at a different height (D430).
-    baseline: bool,
-    /// Its answer to a size question at a known height has that height
-    /// ([`cache::Reads::known_height`]).
-    known: bool,
-}
-
 /// Child contributions to its parent's subtree count, float and positioned
-/// flags, and three height dependency predicates used by typed, grid and flex.
+/// flags, and the intrinsic pair dependency.
 #[derive(Default, Debug, Clone, Copy)]
 struct ChildSummary {
     count: u32,
     floats: bool,
     positioned: bool,
-    width_reads_height: bool,
-    flow_width_reads_height: bool,
-    row_reads_height: bool,
-    baseline_reads_height: bool,
     intrinsic_block: bool,
 }
 
 impl ChildSummary {
-    fn counts(self) -> [u64; 8] {
+    fn counts(self) -> [u64; 4] {
         [
             self.count.into(),
             self.floats.into(),
             self.positioned.into(),
-            self.width_reads_height.into(),
-            self.flow_width_reads_height.into(),
-            self.row_reads_height.into(),
-            self.baseline_reads_height.into(),
             self.intrinsic_block.into(),
         ]
     }
@@ -900,7 +895,7 @@ pub struct Node<S: NodeStyle, L> {
     queued: bool,
     discovery_scans: u64,
     accounted: ChildSummary,
-    child_totals: [u64; 8],
+    child_totals: [u64; 4],
     /// Nodes in its subtree, itself included.
     count: u32,
     /// Its layout changed since [`Node::take_moved`].
@@ -952,18 +947,8 @@ pub struct Node<S: NodeStyle, L> {
     /// A leaf with children: its children's boxes in its lines, as its
     /// last final layout laid them ([`inline`]).
     inline: Vec<InlineBox>,
-    /// What its answers read of the height it is given (as last settled,
-    /// [`Node::heights_read`]): the available height, its width in a
-    /// question of its inherent size and in one of its content size, and
-    /// whether its answer at a known height is that height.
-    reads_available_height: bool,
-    width_reads_height: bool,
-    content_width_reads_height: bool,
-    baseline_reads_height: bool,
-    known_height: bool,
-    /// The answer its own algorithm just gave read no available height
-    /// (found as it ran; taken when the answer is cached).
-    free_answer: bool,
+    /// Mask of the last delivered answer, including cache hits.
+    last_reads: Reads,
     /// The component path that made it (ADR-0051 §3.1): where its layout
     /// runs are charged. Written once, by its owner.
     pub(crate) site: crate::profile::site::Site,
@@ -1274,12 +1259,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             grid: grid::Memo::default(),
             inline_hidden: false,
             inline: Vec::new(),
-            reads_available_height: true,
-            width_reads_height: true,
-            content_width_reads_height: true,
-            baseline_reads_height: true,
-            known_height: false,
-            free_answer: false,
+            last_reads: Reads::ALL,
             site: crate::profile::site::Site::ROOT,
             row_stamp: attr::RowStamp::default(),
             cause: crate::profile::Cause::UNKNOWN,
@@ -1312,15 +1292,9 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
     }
 
-    /// `input` as its own algorithm reads it, the form its cache and its
-    /// counters key it by (ADR-0027, "Amended (L2 r2, D084)", E1). A typed
-    /// container reads its limits only: a height it is not given is
-    /// `Unbounded` whatever the CSS parent said of it (definite, min- or
-    /// max-content), and a width it is asked alone is the same at any
-    /// height unless its width reads one. Whether a known size is definite
-    /// it does not read. So the CSS intrinsic probes that differ only there
-    /// are one question, answered once. Inline containment gives every
-    /// content-based width question the same width before either path.
+    /// Translate a CSS proposal into the node's layout protocol before
+    /// lookup. Typed containers receive resolved limits (D091). Each
+    /// entry records which fields of that proposal its algorithm used.
     #[inline(always)]
     fn asked(&self, mut input: LayoutInput) -> LayoutInput {
         #[cfg(any(test, feature = "testing"))]
@@ -1349,51 +1323,21 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         if input.axis == taffy::RequestedAxis::Vertical {
             input.axis = taffy::RequestedAxis::Both;
         }
-        let width_only = input.run_mode == RunMode::ComputeSize
-            && input.axis == taffy::RequestedAxis::Horizontal
-            && !self.width_reads_height;
-        if width_only {
-            input.known_dimensions.height = None;
-        }
         // Its own size, min and max are all it reads of the sizing mode
         // (`typed::frame`): with none set, the two modes are one.
         let style = self.style.view();
         if style.size() == Size::auto() && style.min_size() == Size::auto() && style.max_size() == Size::auto() {
             input.sizing_mode = taffy::SizingMode::InherentSize;
         }
-        // The parent's size on an axis its own percentages do not read.
-        let reads = self.style.reads_parent();
-        if !reads.width {
-            input.parent_size.width = None;
-        }
-        if !reads.height {
-            input.parent_size.height = None;
-        }
-        input.known_dimensions_are_definite = Size {
-            width: true,
-            height: true,
-        };
         // Its width and height as `typed::frame` resolves them (D091,
         // rule 2): two inputs its own size, min and max clamp to one limit
         // are one question.
-        // Percentage height is consumed by resolution. Its basis only
-        // survives for min/max. A width-only question must drop the
-        // unused basis before resolution too, so projection is idempotent.
-        let drop_basis = input.sizing_mode == taffy::SizingMode::ContentSize
-            || (!style.min_size().height.into_raw().uses_percentage()
-                && !style.max_size().height.into_raw().uses_percentage());
-        if width_only && drop_basis {
-            input.parent_size.height = None;
-        }
-        let mut projected = typed::limits(&style, input, S::calc);
-        if drop_basis {
-            projected.parent_size.height = None;
-        }
-        projected
+        typed::limits(&style, input, S::calc)
     }
 
     /// Read the cached answer, observing the selected entry when tracing.
-    fn cached(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
+    fn cached(&mut self, input: &LayoutInput, pass: u64) -> Option<LayoutOutput> {
+        self.cache.begin_pass(pass);
         #[cfg(any(test, feature = "testing"))]
         {
             self.trace.sync();
@@ -1401,14 +1345,17 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 return None;
             }
         }
-        let hit = self.cache.get(input, self.reads(input.sizing_mode))?;
+        #[cfg(any(test, feature = "testing"))]
+        let hit = if self.trace.variant == TraceVariant::IgnoreMask {
+            self.cache.lookup(input, true)
+        } else {
+            self.cache.get(input)
+        }?;
+        #[cfg(not(any(test, feature = "testing")))]
+        let hit = self.cache.get(input)?;
+        self.last_reads = hit.reads;
         #[cfg(any(test, feature = "testing"))]
         {
-            if self.trace.variant == TraceVariant::KeyHeight
-                && hit.source.available_space.height != input.available_space.height
-            {
-                return None;
-            }
             self.trace.served = Some(hit.source);
         }
         Some(hit.output)
@@ -1420,199 +1367,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             return intrinsic::has_pair(self, input);
         }
         let input = self.asked(input);
-        self.cache.has(&input, self.reads(input.sizing_mode))
-    }
-
-    /// What its answers read in a question in `mode`, for its cache
-    /// ([`cache::Reads`]): its width's reading of the height is that mode's
-    /// (issue 91).
-    fn reads(&self, mode: taffy::SizingMode) -> cache::Reads {
-        cache::Reads {
-            parent: self.style.reads_parent(),
-            available_height: self.reads_available_height,
-            width_reads_height: match mode {
-                taffy::SizingMode::InherentSize => self.width_reads_height,
-                taffy::SizingMode::ContentSize => self.content_width_reads_height,
-            },
-            baseline_reads_height: self.baseline_reads_height,
-            known_height: self.known_height,
-        }
-    }
-
-    /// What its answers read of the height, as last settled.
-    fn heights(&self) -> Heights {
-        Heights {
-            available: self.reads_available_height,
-            width: self.width_reads_height,
-            content_width: self.content_width_reads_height,
-            baseline: self.baseline_reads_height,
-            known: self.known_height,
-        }
-    }
-
-    fn set_heights(&mut self, h: Heights) {
-        self.reads_available_height = h.available;
-        self.width_reads_height = h.width;
-        self.content_width_reads_height = h.content_width;
-        self.baseline_reads_height = h.baseline;
-        self.known_height = h.known;
-    }
-
-    /// What its answers read of the height ([`Heights`]), from its style,
-    /// its leaf and its children as settled. Each is a property of the
-    /// algorithm that lays it out, read from its source:
-    ///
-    /// - A leaf ([`leaf::compute`], Taffy's `compute_leaf_layout` ported)
-    ///   passes the available height to the measure and nowhere else, and
-    ///   its width is the measured width unless the style's aspect ratio
-    ///   derives it from the height. A width its style sets as a length is
-    ///   its width in a question of its inherent size, whatever the measure
-    ///   or the ratio would make of a height (issue 91); a question of its
-    ///   content size does not read its style's size.
-    /// - A leaf with children ([`inline`]) gives it to them: it reads it.
-    /// - A flex row (`compute_flexbox_layout`, single-line): the available
-    ///   height becomes each item's available height, and the known height
-    ///   of a stretched item whose height is not a length, but only in its
-    ///   width probes (flex base size, min-content size). Such a row reads it
-    ///   only through items that read it: an item reading the available
-    ///   height, or a stretched one whose width probes read the height.
-    /// - Anything else reads it.
-    fn heights_read(&self) -> Heights {
-        let style = self.style.view();
-        // `display: none`: zero, whatever it is given.
-        if self.style.display() == Display::None {
-            return Heights {
-                available: false,
-                width: false,
-                content_width: false,
-                baseline: false,
-                known: false,
-            };
-        }
-        // A typed container reads no available height: a height it is not
-        // given is `Unbounded` (`typed::frame`, and `Node::asked`, which
-        // keys it so). Its width is its children's widths (a row's sum, a
-        // column's or a stack's widest, each asked width-alone in its
-        // inherent size, `typed::question`): it reads a height only where
-        // one of theirs does, in either size it is asked. A known height is
-        // `Exact` once asked (`typed::limits`, within its own min and max
-        // and above its padding), and its answer's (`typed::outer`) where
-        // its own algorithm lays it out (a child in flow).
-        if let Some(typed) = self.typed
-            && !self.children.is_empty()
-        {
-            let width = self.child_totals[3] != 0;
-            let offset = typed.kind == typed::Kind::Column
-                && (typed.reverse
-                    || !matches!(
-                        FlexboxContainerStyle::justify_content(&style).keyword,
-                        taffy::AlignContentKeyword::Normal
-                            | taffy::AlignContentKeyword::Start
-                            | taffy::AlignContentKeyword::FlexStart
-                    ));
-            return Heights {
-                available: false,
-                width,
-                content_width: width,
-                baseline: offset || self.child_totals[6] != 0,
-                known: true,
-            };
-        }
-        if self.children.is_empty() {
-            let m = self.leaf.as_ref().map_or(MeasureReads::WIDTH_ONLY, Measure::reads);
-            let ratio = ratio::of(&style).is_some();
-            let content_width = m.width_reads_height || m.available_height || ratio;
-            // Read only where the measure or the ratio reads the height.
-            let set = || matches!(style.size().width.expand(), taffy::style::ExpandedDimension::Length(_));
-            // Its answer at a known height is that height unless its own
-            // min or max height clamps it, a ratio carries a width limit
-            // into one (`ratio::transferred_min_max`), or its padding and border floor
-            // it (`leaf::compute`'s `clamped_size` and last `maybe_max`).
-            // A zero length (one comparison; a zero percent, rare, counts
-            // as not flat, so its answers run).
-            let flat = |v: taffy::LengthPercentage| v == <taffy::LengthPercentage as taffy::prelude::TaffyZero>::ZERO;
-            let (padding, border) = (style.padding(), style.border());
-            let known = style.min_size().height.is_auto()
-                && style.max_size().height.is_auto()
-                && !(ratio && (!style.min_size().width.is_auto() || !style.max_size().width.is_auto()))
-                && [padding.top, padding.bottom, border.top, border.bottom]
-                    .into_iter()
-                    .all(flat);
-            return Heights {
-                available: m.available_height,
-                width: content_width && !set(),
-                content_width,
-                baseline: m.baseline_reads_height,
-                known,
-            };
-        }
-        let (available, width) = self.container_heights_read();
-        Heights {
-            available,
-            width,
-            content_width: width,
-            baseline: true,
-            known: false,
-        }
-    }
-
-    /// [`Node::heights_read`] for a node with children laid out by a CSS
-    /// algorithm: whether its answers read the available height, and its
-    /// width the height it is given (in either size it is asked).
-    fn container_heights_read(&self) -> (bool, bool) {
-        let style = self.style.view();
-        // Any child's width as it reads a height (in flow).
-        let items_read = || self.child_totals[4] != 0;
-        // A grid sizes its columns before its rows; its height reaches its
-        // columns only through an item whose width reads the height it is
-        // given (Taffy's column re-run when a min-content contribution
-        // changes, `compute/grid/mod.rs` 351-393), or through rows it
-        // repeats to fill it (`auto-fill`, `auto-fit`), which place items.
-        if self.leaf.is_none() && self.style.display() == Display::Grid && ratio::of(&style).is_none() {
-            use taffy::GridContainerStyle as _;
-            let repeats = style
-                .grid_template_rows()
-                .is_some_and(|mut rows| rows.any(|r| r.is_auto_repetition()));
-            return (true, repeats || items_read());
-        }
-        let row = matches!(
-            style.flex_direction(),
-            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-        );
-        // A leaf with children ([`inline`]) reads it: it gives it to them.
-        // A column-wrap's width is its lines', and how many lines it has
-        // is its height's: its width reads it.
-        if self.leaf.is_some()
-            || self.style.display() != Display::Flex
-            || ratio::of(&style).is_some()
-            || (style.flex_wrap() != taffy::FlexWrap::NoWrap && !row)
-        {
-            return (true, true);
-        }
-        // A row-wrap's width is its widest line's or its items' (main axis,
-        // `flex.rs` `determine_container_main_size`), each item probed for
-        // its width at a height: the line's available cross, which the
-        // multi-line path makes the known height of a stretched item
-        // without a ratio (`flex.rs`, `determine_flex_base_size`, the
-        // `ckd.set_cross` under `child.preferred.is_none() || definite`)
-        // and leaves the available height of any other. Either way the
-        // width reads a height only through an item whose width reads one:
-        // the single-line row's rule (D091, rule 5). Its own height (the
-        // lines' cross sizes, the divided cross space) it is not this
-        // precise about: it reads the available height.
-        if style.flex_wrap() != taffy::FlexWrap::NoWrap {
-            return (true, items_read());
-        }
-        // A single-line flex container's width is its items' widths, each
-        // probed at the height it gives them (known where stretched or
-        // flexed, else available): it reads a height only through an item
-        // whose width reads one (D084: else every typed container above a
-        // CSS one asks its width at each height).
-        let width = items_read();
-        if !row {
-            return (true, width);
-        }
-        (self.child_totals[5] != 0, width)
+        self.cache.has(&input)
     }
 
     /// A leaf with children: their boxes in its lines as its last final
@@ -1707,22 +1462,20 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
     }
 
-    /// Whether its width reads the height it is given in a question of its
-    /// inherent size (a typed parent's), as last settled
-    /// (`Node::heights_read`): its cache answers a width probe at any
-    /// height from one entry when it does not.
-    #[must_use]
+    /// Test-only intrinsic referee. Not used to key measures.
     #[cfg(any(test, feature = "testing"))]
     pub fn width_reads_height(&self) -> bool {
-        self.width_reads_height
+        !matches!(
+            self.style.view().size().width.expand(),
+            taffy::style::ExpandedDimension::Length(_)
+        ) && self.content_width_reads_height()
     }
-
-    /// Whether its width reads the height it is given in a question of its
-    /// content size (a CSS parent's probes), as last settled.
-    #[must_use]
+    /// Content-size probes ignore a preferred width.
     #[cfg(any(test, feature = "testing"))]
     pub fn content_width_reads_height(&self) -> bool {
-        self.content_width_reads_height
+        self.intrinsic_depends_on_block()
+            || ratio::of(&self.style.view()).is_some()
+            || self.children.iter().any(Self::width_reads_height)
     }
 
     /// Whether its parent fixed its size and used nothing else of it.
@@ -1744,7 +1497,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
     }
 
     fn discard_check(&mut self) {
-        for answer in self.check.drain(..) {
+        while let Some(answer) = self.check.pop() {
             self.cache.unverified(answer);
         }
     }
@@ -1811,11 +1564,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             count: c.count,
             floats: c.floats,
             positioned: c.subtree_has_positioned(),
-            // A typed parent asks its children their inherent size; a CSS
-            // parent's probes ask their content size too, where a width
-            // reads a height wherever it does in their inherent size.
-            width_reads_height: c.width_reads_height,
-            flow_width_reads_height: flow && c.content_width_reads_height,
             // Contributions ask for inherent widths. A child's block
             // dependency reaches us only via a percentage or a stretch.
             // Grid accounts separately for its track sizing probes.
@@ -1838,31 +1586,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                             && !axes::is_multi_line(container.flex_wrap())
                             && stretch
                     }),
-            // Any in-flow child can supply the first line. Account for
-            // changes here so a single edit never scans all the siblings.
-            baseline_reads_height: self.typed.is_some_and(|t| {
-                use typed::{Align, Kind, Slot};
-                if c.style.display() == Display::None || matches!(c.item.slot, Slot::Overlay(_)) {
-                    return false;
-                }
-                if c.style.reads_parent().height || ratio::of(&item).is_some() {
-                    return true;
-                }
-                match t.kind {
-                    Kind::Column => matches!(c.item.slot, Slot::Fill(_) | Slot::Fit(_) | Slot::Spacer),
-                    Kind::Stack => match c.item.slot {
-                        Slot::Child(p) => matches!(p.y, Align::Center | Align::End),
-                        Slot::Matching => true,
-                        _ => false,
-                    },
-                    Kind::Row => match c.item.align.unwrap_or_else(|| typed::alignment(align_items.keyword)) {
-                        Align::Center | Align::End => true,
-                        Align::Stretch => c.baseline_reads_height,
-                        Align::Start => false,
-                    },
-                }
-            }),
-            row_reads_height: flow && (c.reads_available_height || stretch && c.content_width_reads_height),
         };
         let old = std::mem::replace(&mut c.accounted, new);
         for ((total, old), new) in self.child_totals.iter_mut().zip(old.counts()).zip(new.counts()) {
@@ -1873,7 +1596,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     fn reindex_children(&mut self) -> bool {
         let mut membership_changed = false;
-        self.child_totals = [0; 8];
+        self.child_totals = [0; 4];
         self.dirty_slots.clear();
         for i in 0..self.children.len() {
             if let Some(c) = self.children.get_mut(i) {
@@ -1911,11 +1634,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
 
     fn finish_settle(&mut self, style: bool, content: bool, children: Change, had_positioned: bool) -> Change {
         self.count = u32::try_from(self.child_totals[0].saturating_add(1)).unwrap_or(u32::MAX);
-        // What its answers read changed: its cached answers, and its
-        // parent's built on them, were matched on what it read before.
-        let reads = self.heights_read();
-        let style = style || reads != self.heights();
-        self.set_heights(reads);
         self.floats = self.style.view().float().is_floated() || self.child_totals[1] != 0;
         // Out-of-flow boxes inside it before or after the change: one that
         // left or joined its containing block's list is not laid out alone.
@@ -2035,12 +1753,6 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
             .iter_mut()
             .fold(1_u32, |n, c| n.saturating_add(c.recount()));
         self.reindex_children();
-        let reads = self.heights_read();
-        if reads != self.heights() {
-            // Its answers were matched on what it read before.
-            self.invalidate();
-            self.set_heights(reads);
-        }
         self.floats = self.style.view().float().is_floated() || self.children.iter().any(|c| c.floats);
         self.was_out_of_flow = self.out_of_flow();
         self.count
@@ -2507,7 +2219,7 @@ fn relayout<S: NodeStyle, L: Measure>(
             // baseline: what moved goes up as far as the parent read it
             // (issue 1033).
             let asked = node.asked(input);
-            let before = node.cache.final_answer(&asked, node.reads(asked.sizing_mode)).cloned();
+            let before = node.cache.final_answer(&asked).cloned();
             let out = compute(node, input, None, cx, schedule, stats);
             let moved = before.map_or(cache::Moved::Answer, |b| cache::moved(&b, &out));
             if cache::boundary_whole_answer() {
@@ -2556,8 +2268,6 @@ fn verify<S: NodeStyle, L: Measure>(
         } else {
             compute_against(node, answer.input, None, cx, schedule, stats, Some(&answer.output))
         };
-        // An old answer that read no available height may have answered the
-        // parent under other heights too: it stands only if the new one is as free.
         let same = match answer.input.run_mode {
             // The complete measure includes both lines and all margins.
             RunMode::ComputeSize => cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(&answer.output),
@@ -2583,8 +2293,7 @@ fn verify<S: NodeStyle, L: Measure>(
                 }
                 cache::moved(&previous, &output) == cache::Moved::Nothing
             }
-        } && (!answer.free_height
-            || node.cache.is_free(&answer.input, node.reads(answer.input.sizing_mode)));
+        };
         // One answer differs: the parent lays out again, asking what it
         // needs (what this run found is cached for it).
         if !same {
@@ -2703,7 +2412,9 @@ fn compute_against<S: NodeStyle, L: Measure>(
     if input.run_mode == RunMode::PerformHiddenLayout {
         let out = taffy::compute_hidden_layout(&mut view, NodeId::new(SELF));
         #[cfg(any(test, feature = "testing"))]
-        view.node.trace.observe(&view.node.children, raw, input, true, &out);
+        view.node
+            .trace
+            .observe(&view.node.children, raw, input, view.node.last_reads, true, &out);
         return out;
     }
     // In a block formatting context with floats, a box's layout reads where
@@ -2719,7 +2430,9 @@ fn compute_against<S: NodeStyle, L: Measure>(
         }
         let out = run(&mut view, input, block, previous);
         #[cfg(any(test, feature = "testing"))]
-        view.node.trace.observe(&view.node.children, raw, input, true, &out);
+        view.node
+            .trace
+            .observe(&view.node.children, raw, input, view.node.last_reads, true, &out);
         return out;
     }
     #[cfg(any(test, feature = "testing"))]
@@ -2732,7 +2445,9 @@ fn compute_against<S: NodeStyle, L: Measure>(
         run(view, input, block, previous)
     });
     #[cfg(any(test, feature = "testing"))]
-    view.node.trace.observe(&view.node.children, raw, input, ran, &out);
+    view.node
+        .trace
+        .observe(&view.node.children, raw, input, view.node.last_reads, ran, &out);
     out
 }
 
@@ -2765,9 +2480,11 @@ fn compute_missed<S: NodeStyle, L: Measure>(
     };
     view.node.in_flow = false;
     let output = run(&mut view, input, None, None);
-    #[cfg(any(test, feature = "testing"))]
-    view.node.trace.observe(&view.node.children, raw, input, true, &output);
     view.cache_store(NodeId::new(SELF), &input, output.clone());
+    #[cfg(any(test, feature = "testing"))]
+    view.node
+        .trace
+        .observe(&view.node.children, raw, input, view.node.last_reads, true, &output);
     output
 }
 
@@ -2801,11 +2518,7 @@ fn run<S: NodeStyle, L: Measure>(
         op.active()
             && still
             && previous.map_or_else(
-                || {
-                    view.node
-                        .cache
-                        .same_output(&input, &output, view.node.reads(input.sizing_mode))
-                },
+                || view.node.cache.same_output(&input, &output),
                 |old| {
                     if input.run_mode == RunMode::ComputeSize {
                         cache::SizeAnswer::of(&output) == cache::SizeAnswer::of(old)
@@ -2825,10 +2538,13 @@ fn run_own<S: NodeStyle, L: Measure>(
     block: Option<&mut BlockContext<'_>>,
 ) -> LayoutOutput {
     view.stats.ran.count(&input);
-    view.node.free_answer = false;
+    let recorded = std::cell::Cell::new(Reads::default());
+    let input = In::new(input, &recorded);
+    #[cfg(any(test, feature = "testing"))]
+    let input = input.variant(view.node.trace.variant);
     let placements = view.stats.placements;
     let old_origin = view.node.scroll_reversed;
-    if input.run_mode == RunMode::PerformLayout {
+    if input.run_mode() == RunMode::PerformLayout {
         // The ids out-of-flow descendants get here are named afresh by each
         // final layout. A size probe keeps them: the final layout cached
         // still hands them out, and a probe names nothing it keeps.
@@ -2848,7 +2564,7 @@ fn run_own<S: NodeStyle, L: Measure>(
     let inlines = view.node.children.iter().any(|child| !child.span_overlay);
     // Both-axis probes need the baseline-contributing item at its resolved
     // proposal. The size-only shortcuts remain for single-axis questions.
-    let guides = input.run_mode == RunMode::ComputeSize && input.axis == taffy::RequestedAxis::Both;
+    let guides = input.run_mode() == RunMode::ComputeSize && input.axis() == taffy::RequestedAxis::Both;
     let mut output = match (view.node.style.display(), !inlines) {
         (Display::None, _) => taffy::compute_hidden_layout(view, me),
         // A typed container: its own algorithm, named by its caller
@@ -2886,6 +2602,7 @@ fn run_own<S: NodeStyle, L: Measure>(
             leaf::compute_recording(
                 input,
                 &style,
+                leaf.map_or(MeasureReads::WIDTH_ONLY, Measure::reads),
                 S::calc,
                 leaf.is_some_and(Measure::replaced),
                 &mut node.overflow_union.base,
@@ -2897,6 +2614,7 @@ fn run_own<S: NodeStyle, L: Measure>(
                             return m;
                         }
                         stats.measures = stats.measures.saturating_add(1);
+                        let (known, available) = leaf.reads().filter(known, available);
                         let m = leaf.measure(cx, known, available);
                         if alone {
                             cache.keep_measured(width, exact, m);
@@ -2908,7 +2626,8 @@ fn run_own<S: NodeStyle, L: Measure>(
             )
         }
     };
-    if input.run_mode == RunMode::PerformLayout {
+    view.node.last_reads = recorded.get();
+    if input.run_mode() == RunMode::PerformLayout {
         #[cfg(any(debug_assertions, test))]
         view.node.overflow_union.finish();
         view.node.moved |= old_origin != view.node.scroll_reversed;
@@ -3127,6 +2846,17 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         #[cfg(any(test, feature = "testing"))]
         {
             c.trace.intrinsic_parent = self.node.trace.intrinsic_run;
+            if c.trace.variant == TraceVariant::Uncached
+                && input.run_mode == RunMode::ComputeSize
+                && block.is_none()
+                && let Some((_, out)) = c
+                    .trace
+                    .replay
+                    .as_ref()
+                    .and_then(|v| v.probes.iter().find(|(p, _)| trace::same_request(p, &sent)))
+            {
+                return out.clone();
+            }
         }
         let parent_input = input;
         // A CSS parent's min-content question to a typed child (ADR-0027,
@@ -3181,9 +2911,9 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         // (and nothing has laid it out since): it is not looked up again.
         let mut missed = false;
         if block.is_none() && input.run_mode != RunMode::PerformHiddenLayout {
-            if let Some(mut out) = c.cached(&input) {
+            if let Some(mut out) = c.cached(&input, self.stats.pass) {
                 #[cfg(any(test, feature = "testing"))]
-                c.trace.observe(&c.children, sent, input, false, &out);
+                c.trace.observe(&c.children, sent, input, c.last_reads, false, &out);
                 c.in_flow = false;
                 self.stats.calls = self.stats.calls.saturating_add(1);
                 self.adopt(i, &mut out);
@@ -3200,6 +2930,14 @@ impl<S: NodeStyle, L: Measure> View<'_, S, L> {
         } else {
             compute(c, input, block, self.cx, self.schedule, self.stats)
         };
+        #[cfg(any(test, feature = "testing"))]
+        if missed
+            && c.trace.variant == TraceVariant::Uncached
+            && sent.run_mode == RunMode::ComputeSize
+            && let Some(v) = &mut c.trace.replay
+        {
+            v.probes.push((sent, out.clone()));
+        }
         self.adopt(i, &mut out);
         out
     }
@@ -3427,27 +3165,38 @@ impl<S: NodeStyle, L: Measure> CacheTree for View<'_, S, L> {
             return None;
         }
         let n = self.node.resolve_mut(u64::from(id))?;
-        n.cached(input)
+        n.cached(input, self.stats.pass)
     }
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, output: LayoutOutput) {
         if let Some(n) = self.node.resolve_mut(u64::from(id)) {
             #[cfg(any(test, feature = "testing"))]
             if n.trace.variant == TraceVariant::Evict && input.run_mode == RunMode::ComputeSize {
-                n.cache.evict_sizes();
+                n.cache.discard_probes();
             }
             #[cfg(any(test, feature = "testing"))]
-            let output = if n.trace.variant == TraceVariant::DropBaseline && input.run_mode == RunMode::ComputeSize {
-                LayoutOutput {
-                    baselines: taffy::Baselines::NONE,
-                    ..output
+            let output = if input.run_mode == RunMode::ComputeSize {
+                let mut saved = output;
+                match n.trace.variant {
+                    TraceVariant::DropBaseline => saved.baselines = taffy::Baselines::NONE,
+                    TraceVariant::CorruptThrough => {
+                        saved.margins_can_collapse_through = !saved.margins_can_collapse_through
+                    }
+                    TraceVariant::CorruptMargin => {
+                        saved.top_margin = taffy::CollapsibleMarginSet::from_margin(5.).collapse_with_margin(-5.)
+                    }
+                    _ => {}
                 }
+                saved
             } else {
                 output
             };
             let in_flow = n.in_flow;
-            let free = std::mem::take(&mut n.free_answer);
-            n.cache.store(input, &output, in_flow, free);
+            #[cfg(any(test, feature = "testing"))]
+            if n.trace.variant == TraceVariant::Uncached {
+                return;
+            }
+            n.cache.store(input, &output, in_flow, n.last_reads);
         }
     }
 

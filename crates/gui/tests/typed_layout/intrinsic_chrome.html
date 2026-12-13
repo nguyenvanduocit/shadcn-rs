@@ -78,6 +78,15 @@ for (let max = 21; max < 100; max++) {
     if (actual.some(w => w !== max)) results.inflexibleRows.push({max, width, actual})
   }
 }
+results.columnBasis = []
+for (const height of ['auto', 'min-content', 'max-content']) {
+  for (const grow of [0, 1]) {
+    const item = box('height:100px;min-height:0;flex:' + grow + ' 1 30px')
+    document.body.innerHTML = box('display:flex;flex-direction:column;width:80px;height:' + height, item)
+    const col = document.body.firstChild
+    results.columnBasis.push([col.offsetHeight, col.firstChild.offsetHeight])
+  }
+}
 results.balance = CSS.supports('flex-wrap','balance')
 document.body.innerText = JSON.stringify(results)
 </script>

@@ -572,7 +572,7 @@ fn walk<S: NodeStyle, L>(
         Passes::default()
     };
     // D430 counts B by all the inputs of its size and lines.
-    let reads = node.width_reads_height || node.baseline_reads_height;
+    let reads = p.read_block();
     let judge = |bound| p.fault(bound, reads);
     // The root of a region: a typed node whose parent is a CSS container.
     let root = typed && parent == Some(false);
@@ -797,7 +797,7 @@ struct Limits {
 /// asks exactly them. Two inputs it resolves to one pair of limits are one
 /// question; it is idempotent, and `frame` of it is `frame` of `input`.
 pub(super) fn limits<T: CoreStyle>(style: &T, mut input: LayoutInput, calc: fn(*const (), f32) -> f32) -> LayoutInput {
-    let l = resolve(style, &input, calc);
+    let l = resolve(style, &super::In::new(input, &std::cell::Cell::default()), calc);
     let (w_known, w_space) = match l.w {
         Limit::Exact(v) => (Some(v), AvailableSpace::Definite(v)),
         Limit::AtMost(v) => (None, AvailableSpace::Definite(v)),
@@ -819,26 +819,29 @@ pub(super) fn limits<T: CoreStyle>(style: &T, mut input: LayoutInput, calc: fn(*
     input
 }
 
-fn resolve<T: CoreStyle>(style: &T, input: &LayoutInput, calc: fn(*const (), f32) -> f32) -> Limits {
-    let parent = input.parent_size;
-    let padding = style.padding().resolve_or_zero(parent.width, calc);
-    let border = style.border().resolve_or_zero(parent.width, calc);
+fn resolve<T: CoreStyle>(style: &T, input: &super::In<'_>, calc: fn(*const (), f32) -> f32) -> Limits {
+    let padding = input.edges(style.padding(), calc);
+    let border = input.edges(style.border(), calc);
     let pb = (padding + border).sum_axes();
     let adjust = if style.box_sizing() == BoxSizing::ContentBox {
         pb
     } else {
         Size::ZERO
     };
-    let (set, min, max) = if input.sizing_mode == SizingMode::InherentSize {
+    let (set, min, max) = if input.sizing_mode() == SizingMode::InherentSize {
         (
-            style.size().maybe_resolve(parent, calc).maybe_add(adjust),
-            style.min_size().maybe_resolve(parent, calc).maybe_add(adjust),
-            style.max_size().maybe_resolve(parent, calc).maybe_add(adjust),
+            input.resolve(style.size(), calc).maybe_add(adjust),
+            input
+                .resolve(style.min_size().map(taffy::Dimension::from), calc)
+                .maybe_add(adjust),
+            input
+                .resolve(style.max_size().map(taffy::Dimension::from), calc)
+                .maybe_add(adjust),
         )
     } else {
         (Size::NONE, Size::NONE, Size::NONE)
     };
-    let known = input.known_dimensions;
+    let known = input.known();
     // Its outer size, wherever it comes from (the parent's exact size, its
     // own style), within its own min and max and never below its padding
     // and border: the one place the floor applies (CSS's box model; Taffy
@@ -848,7 +851,7 @@ fn resolve<T: CoreStyle>(style: &T, input: &LayoutInput, calc: fn(*const (), f32
     };
     let w = match own(known.width, set.width, min.width, max.width, pb.width) {
         Some(v) => Limit::Exact(v),
-        None => match (input.available_space.width, max.width) {
+        None => match (input.width(), max.width) {
             (AvailableSpace::Definite(v), m) => Limit::AtMost(m.map_or(v, |m| v.min(m))),
             (AvailableSpace::MaxContent, Some(m)) => Limit::AtMost(m),
             (AvailableSpace::MaxContent, None) => Limit::Unbounded,
@@ -882,7 +885,7 @@ pub(super) fn alignment(keyword: AlignItemsKeyword) -> Align {
 
 fn frame<T: CoreStyle + FlexboxContainerStyle>(
     style: &T,
-    input: &LayoutInput,
+    input: &super::In<'_>,
     calc: fn(*const (), f32) -> f32,
 ) -> Frame {
     let Limits {
@@ -1014,7 +1017,7 @@ fn question((w, h): (Limit, Limit), parent: Size<Option<f32>>, q: Q) -> LayoutIn
 }
 
 /// Lay the typed node of `view` out for `input`.
-pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: LayoutInput) -> LayoutOutput {
+pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: super::In<'_>) -> LayoutOutput {
     let Some(typed) = view.node.typed else {
         return LayoutOutput::HIDDEN;
     };
@@ -1029,10 +1032,10 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
 fn run<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     typed: Typed,
-    input: LayoutInput,
+    input: super::In<'_>,
     cells: &mut Vec<Member>,
 ) -> LayoutOutput {
-    let q = match (input.run_mode, input.axis) {
+    let q = match (input.run_mode(), input.axis()) {
         (RunMode::PerformLayout, _) => Q::Layout,
         (_, RequestedAxis::Horizontal) => Q::Width,
         _ => Q::Both,
@@ -1213,7 +1216,7 @@ pub(super) fn intrinsic<S: NodeStyle, L: Measure>(
     use super::intrinsic::Widths;
     let row = kind == Kind::Row;
     input.sizing_mode = SizingMode::ContentSize;
-    let mut f = frame(style, &input, S::calc);
+    let mut f = frame(style, &super::In::new(input, &std::cell::Cell::default()), S::calc);
     f.h = input.known_dimensions.height.map_or(Limit::Unbounded, Limit::Exact);
     f.pb.height = 0.;
     gather(cx.children(), row, &f, cells);
@@ -1454,7 +1457,12 @@ fn line<S: NodeStyle, L: Measure>(
                     // was given (stretched across an `Exact` column) is
                     // its width at any height, whatever it reads.
                     let given = matches!(limits.0, Limit::Exact(_));
-                    if !x && (given || !view.node.children.get(i).is_some_and(|n| n.width_reads_height)) {
+                    if !x
+                        && (given
+                            || !view.node.children.get(i).is_some_and(|n| {
+                                n.intrinsic_depends_on_block() || super::ratio::of(&n.style.view()).is_some()
+                            }))
+                    {
                         c.cross = s.width;
                         c.measured_cross = true;
                     }
@@ -1615,7 +1623,7 @@ fn line<S: NodeStyle, L: Measure>(
                     .node
                     .children
                     .get(i)
-                    .is_some_and(|n| !x && stretched || n.baseline_reads_height)
+                    .is_some_and(|n| !x && stretched || n.last_reads.has(super::Reads::HEIGHT | super::Reads::LIMIT))
             {
                 let cl = if stretched {
                     Limit::Exact(target(c))

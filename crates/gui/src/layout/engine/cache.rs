@@ -1,15 +1,9 @@
 //! Each node's layout cache, keyed by the inputs the node reads (ADR-0014).
 //!
-//! Taffy's own `Cache` compares a final layout's whole `parent_size`, so a
-//! node that reads no percentage misses whenever its parent's size moves:
-//! benchmark 5.2 saw one row growing 20 px rerun 5 000 sibling rows. An
-//! entry here records which axes of the parent size the node read (its own
-//! percentages, from its style), and matches on those only, as Ladybird's
-//! `fc_run_cache` records what a run did not read. Known dimensions and
-//! available space are keyed as Taffy keys them (a known dimension stands
-//! for the available space on its axis, which it then makes irrelevant).
-//! Taffy's repeated min- and max-content probes are memoized in up to
-//! [`MEASURE_SLOTS`] size entries, replaced second-chance.
+//! Each entry keeps the mask recorded during its run. Known sizes and
+//! available space remain independent even at an imposed size.
+//! A pass keeps every distinct projected size. At invalidation the
+//! second-chance hand trims its overflow back to [`MEASURE_SLOTS`].
 //!
 //! Entries keep the whole input they answered, so a node whose content
 //! changed can be laid out again for each of them and its new answers
@@ -50,60 +44,18 @@ fn axis_key(known: Option<f32>, available: AvailableSpace) -> (Kind, u32) {
     }
 }
 
-/// Which of a node's inputs its answers read, beyond what the key always
-/// compares (ADR-0014: an entry matches on what was read only).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Reads {
-    /// The axes of its parent's size its own percentages read.
-    pub parent: Size<bool>,
-    /// An answer given with no known height reads the available height:
-    /// whether it is definite, min- or max-content, and how much.
-    pub available_height: bool,
-    /// A width probe (`RequestedAxis::Horizontal`) reads the height it is
-    /// given, known or available, in the sizing mode it is asked in (a
-    /// node gives the flag of that mode, `Node::reads`: in its content
-    /// size its own size, min and max are not read, so a ratio turns a
-    /// known height into a width whatever width its style sets, issue 91).
-    pub width_reads_height: bool,
-    /// A baseline in a both-sizes answer depends on the proposed height.
-    pub baseline_reads_height: bool,
-    /// A size question at a known height above zero is answered with that
-    /// height whatever its width (a typed container's `Exact` height; a
-    /// leaf no min, max, padding or border of its own clamps): with a width
-    /// that reads no height, the answer at that width and the height known
-    /// is its answer (D372).
-    pub known_height: bool,
-}
+use super::reads::Reads;
 
-impl Reads {
-    /// Everything: what Taffy's own cache assumes, but the parent size,
-    /// read on the axes `parent` says.
-    #[must_use]
-    #[cfg(any(test, feature = "testing"))]
-    pub const fn all(parent: Size<bool>) -> Self {
-        Self {
-            parent,
-            available_height: true,
-            width_reads_height: true,
-            baseline_reads_height: true,
-            known_height: false,
-        }
-    }
-}
-
-/// Whether the cache answers a both-sizes question at a known height from
-/// an answer at the same width (D372), for the referees: as built (`On`),
-/// never (`Off`: the cold rebuild a generator judges by), or also on a
-/// node whose width or baseline reads its height (`Broken`: the variant they must
-/// catch). Per thread: a sequential schedule's.
+/// Compare the recorded projection with full proposals or deliberately
+/// omit block dimensions even when consumed. Thread-local for the referee.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
     /// As built.
     On,
-    /// Never: each such question runs.
+    /// Use all fields, even unread ones.
     Off,
-    /// Also where the width reads its height (a deliberately broken variant).
+    /// Ignore known and available height (deliberately broken).
     Broken,
 }
 
@@ -118,157 +70,159 @@ pub fn set_precision(precision: Precision) -> Precision {
     PRECISION.replace(precision)
 }
 
-/// What an entry was computed from. Kinds and presence sit apart from the
-/// bits they qualify, so the key stays 24 bytes (it is in every entry).
+/// Six independently varying coordinates, including both the known
+/// and available size on each axis. Tags never consume float bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
+    known: [u32; 2],
     space: [u32; 2],
-    kind: [Kind; 2],
-    /// The parent size's bits, 0 where it has none ([`Key::has_parent`]).
     parent: [u32; 2],
-    has_parent: [bool; 2],
-    /// Dimension definiteness, including the initial block basis of a content probe.
-    definite: [bool; 2],
-    /// 1 horizontal, 2 vertical, 3 both.
-    axis: u8,
-    /// A size probe (else a final layout).
-    probe: bool,
 }
 
-const _: () = assert!(size_of::<Key>() == 24, "a key is in every cache entry");
+const _: () = assert!(size_of::<Key>() == 24 && size_of::<Reads>() == 1);
 
-/// Opaque store identity, for explaining an observed answer.
+/// Low bits match Reads. A second bit for the block keyword is
+/// selected with LIMIT. The upper byte always participates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Identity {
+    key: Key,
+    tags: u16,
+    reads: Reads,
+}
+
+impl Identity {
+    const PLACEMENT: u16 = 1 << 15;
+
+    #[inline]
+    pub(super) fn new(p: &LayoutInput, reads: Reads) -> Self {
+        let k = p.known_dimensions;
+        let a = p.available_space;
+        let parent = p.parent_size;
+        let (x, w) = axis_key(None, a.width);
+        let (y, h) = axis_key(None, a.height);
+        let bit = |v: bool, flag: u8| if v { u16::from(flag) } else { 0 };
+        let tags = bit(y == Kind::MinContent, Reads::LIMIT)
+            | bit(y == Kind::MaxContent, 128)
+            | bit(p.known_dimensions_are_definite.height, Reads::DEFINITE)
+            | bit(parent.width.is_some(), Reads::X)
+            | bit(parent.height.is_some(), Reads::Y)
+            | bit(p.vertical_margins_are_collapsible.start, Reads::START)
+            | bit(p.vertical_margins_are_collapsible.end, Reads::END)
+            | bit(k.height.is_some(), Reads::HEIGHT)
+            | (u16::from(k.width.is_some()) << 8)
+            | (u16::from(p.known_dimensions_are_definite.width) << 9)
+            | (match x {
+                Kind::Known => 0,
+                Kind::Definite => 1,
+                Kind::MinContent => 2,
+                Kind::MaxContent => 3,
+            } << 10)
+            | (u16::from(p.sizing_mode == SizingMode::InherentSize) << 12)
+            | (match p.axis {
+                RequestedAxis::Horizontal => 1,
+                RequestedAxis::Vertical => 2,
+                RequestedAxis::Both => 3,
+            } << 13)
+            | if p.run_mode == RunMode::PerformLayout {
+                Self::PLACEMENT
+            } else {
+                0
+            };
+        let bits = |v: Option<f32>| v.unwrap_or(0.).to_bits();
+        Self {
+            key: Key {
+                known: [bits(k.width), bits(k.height)],
+                space: [w, h],
+                parent: [bits(parent.width), bits(parent.height)],
+            },
+            tags,
+            reads,
+        }
+    }
+
+    /// The one projection used for entries and their callers. The
+    /// producing run alone determines which fields may be omitted.
+    #[inline]
+    fn masked(mut self, reads: Reads) -> Self {
+        let has = |b| reads.has(b);
+        self.tags &= 0xff00 | u16::from(reads.0) | if has(Reads::LIMIT) { 128 } else { 0 };
+        if !has(Reads::LIMIT) {
+            self.key.space[1] = 0;
+        }
+        if !has(Reads::HEIGHT) {
+            self.key.known[1] = 0;
+        }
+        if !has(Reads::X) {
+            self.key.parent[0] = 0;
+        }
+        if !has(Reads::Y) {
+            self.key.parent[1] = 0;
+        }
+        self.reads = reads;
+        self
+    }
+    #[inline]
+    pub(super) fn matches(self, request: Self) -> bool {
+        self.masked(self.reads) == request.masked(self.reads)
+    }
+    #[inline]
+    fn placement(mut self) -> Self {
+        self.tags |= Self::PLACEMENT;
+        self
+    }
+    fn axis(self) -> u16 {
+        (self.tags >> 13) & 3
+    }
+    #[cfg(all(debug_assertions, any(test, feature = "testing")))]
+    fn block_read(self) -> bool {
+        self.reads
+            .has(Reads::HEIGHT | Reads::LIMIT | Reads::Y | Reads::DEFINITE)
+    }
+}
+
+/// Opaque identity of the producing run, for the IMA observer.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TraceKey(Key, u8);
+pub struct TraceKey(Identity);
 
 #[cfg(any(test, feature = "testing"))]
 impl TraceKey {
-    pub(super) fn observed(input: &LayoutInput) -> Self {
-        Self(Key::of(input), mode_of(input))
+    pub(super) fn observed(input: &LayoutInput, reads: Reads) -> Self {
+        Self(Identity::new(input, reads).masked(reads))
+    }
+    pub(super) fn matches(self, other: Self) -> bool {
+        self.0.matches(other.0)
+    }
+    pub(super) fn difference(self, other: Self) -> &'static str {
+        let (a, b) = (self.0, other.0);
+        let tags = a.tags ^ b.tags;
+        if a.axis() != b.axis() {
+            "axis"
+        } else if tags & (0x1000 | 48) != 0 {
+            "mode_or_margins"
+        } else if a.key.known[0] != b.key.known[0] || a.key.space[0] != b.key.space[0] || tags & 0xd00 != 0 {
+            "inline"
+        } else if a.key.known[1] != b.key.known[1] || tags & 64 != 0 {
+            "known_block"
+        } else if a.key.space[1] != b.key.space[1] || tags & 129 != 0 {
+            "available_block"
+        } else if tags & 0x202 != 0 {
+            "definiteness"
+        } else if a.key.parent[0] != b.key.parent[0] || tags & 4 != 0 {
+            "percentage_inline"
+        } else if a.key.parent[1] != b.key.parent[1] || tags & 8 != 0 {
+            "percentage_block"
+        } else {
+            "same"
+        }
     }
 }
 
 pub(super) struct Hit {
     pub output: LayoutOutput,
+    pub reads: Reads,
     #[cfg(any(test, feature = "testing"))]
     pub source: LayoutInput,
-}
-
-impl Key {
-    fn of(input: &LayoutInput) -> Self {
-        let k = input.known_dimensions;
-        let a = input.available_space;
-        let (w, h) = (axis_key(k.width, a.width), axis_key(k.height, a.height));
-        let p = input.parent_size;
-        Self {
-            space: [w.1, h.1],
-            kind: [w.0, h.0],
-            parent: [p.width.map_or(0, f32::to_bits), p.height.map_or(0, f32::to_bits)],
-            has_parent: [p.width.is_some(), p.height.is_some()],
-            definite: [
-                input.known_dimensions_are_definite.width || k.width.is_none(),
-                super::ratio::block_definite(input),
-            ],
-            axis: match input.axis {
-                RequestedAxis::Horizontal => 1,
-                RequestedAxis::Vertical => 2,
-                RequestedAxis::Both => 3,
-            },
-            probe: input.run_mode == RunMode::ComputeSize,
-        }
-    }
-
-    /// Whether an entry under `self` answers a request under `want`, for a
-    /// node whose answers read what `reads` says; `free`: this entry's
-    /// answer was found not to read the available height.
-    fn answers(&self, want: &Self, reads: Reads, free: bool) -> bool {
-        self.same_width(want, reads) && self.answers_at_width(want, reads, free)
-    }
-
-    /// Whether a final layout kept under `self` answers a final layout
-    /// asked under `want`: the one judgement of "the same question" a hit,
-    /// [`NodeCache::has`] and [`NodeCache::final_answer`] share.
-    #[inline]
-    fn answers_final(&self, want: &Self, reads: Reads, free: bool) -> bool {
-        self.answers(want, reads, free) && self.axis == 3
-    }
-
-    /// Whether an entry under `self` was asked at the width `want` is: its
-    /// limit and kind, whether it is definite, and the parent's width where
-    /// its percentages read it.
-    #[inline]
-    fn same_width(&self, want: &Self, reads: Reads) -> bool {
-        self.space[0] == want.space[0]
-            && self.kind[0] == want.kind[0]
-            && self.definite[0] == want.definite[0]
-            && (!reads.parent.width || (self.parent[0] == want.parent[0] && self.has_parent[0] == want.has_parent[0]))
-    }
-
-    /// [`Key::answers`] for an entry at `want`'s width ([`Key::same_width`]).
-    #[inline]
-    fn answers_at_width(&self, want: &Self, reads: Reads, free: bool) -> bool {
-        let space = |i: usize| self.space.get(i) == want.space.get(i) && self.kind.get(i) == want.kind.get(i);
-        let parent =
-            |i: usize| self.parent.get(i) == want.parent.get(i) && self.has_parent.get(i) == want.has_parent.get(i);
-        if !(self.axis == 3 || self.axis == want.axis) {
-            return false;
-        }
-        // A width probe of a node whose width reads no height: any height
-        // it is given gives the same width.
-        if want.probe && want.axis == 1 && !reads.width_reads_height {
-            return true;
-        }
-        // An available height unused for size can still move the line.
-        let height = if (free || !reads.available_height)
-            && (want.axis != 3 || !reads.baseline_reads_height)
-            && self.kind[1] != Kind::Known
-            && want.kind[1] != Kind::Known
-        {
-            true
-        } else {
-            space(1)
-        };
-        height && self.definite[1] == want.definite[1] && (!reads.parent.height || parent(1))
-    }
-}
-
-/// The height a both-sizes size question at a known height above zero is
-/// answered with from an answer at its width, without a run (D372), on a
-/// node whose width and baseline offsets ignore height (D430) and
-/// whose answer has the height it is given: that height. `None` for any
-/// other question or node.
-#[inline]
-fn known_height(want: &Key, reads: Reads) -> Option<f32> {
-    if !(reads.known_height && want.axis == 3 && want.kind[1] == Kind::Known && want.probe) {
-        return None;
-    }
-    let height = f32::from_bits(want.space[1]);
-    #[cfg(any(test, feature = "testing"))]
-    let independent = match PRECISION.get() {
-        Precision::On => !reads.width_reads_height && !reads.baseline_reads_height,
-        Precision::Off => false,
-        Precision::Broken => true,
-    };
-    #[cfg(not(any(test, feature = "testing")))]
-    let independent = !reads.width_reads_height && !reads.baseline_reads_height;
-    (height > 0.0 && independent).then_some(height)
-}
-
-/// The inputs an entry's key leaves out, the same for every entry (as
-/// Taffy's `CacheMode`): the sizing mode and which vertical margins collapse.
-fn mode_of(input: &LayoutInput) -> u8 {
-    let mut m = 0;
-    if input.sizing_mode == SizingMode::InherentSize {
-        m |= 1;
-    }
-    if input.vertical_margins_are_collapsible.start {
-        m |= 2;
-    }
-    if input.vertical_margins_are_collapsible.end {
-        m |= 4;
-    }
-    m
 }
 
 /// An answer the node gave, and what it was asked.
@@ -280,9 +234,6 @@ pub struct Answer<T = LayoutOutput> {
     pub output: T,
     /// It was laid out in its parent's block formatting context.
     pub in_flow: bool,
-    /// The algorithm that gave it found it read no available height (a
-    /// grid whose rows came out the same under any).
-    pub free_height: bool,
 }
 
 /// What a size question's answer is: its size, and the margins a block
@@ -316,11 +267,6 @@ impl SizeAnswer {
             bottom_margin: output.bottom_margin,
             margins_can_collapse_through: output.margins_can_collapse_through,
         }
-    }
-
-    /// Whether no margins collapse at its top or bottom.
-    fn margin_free(&self) -> bool {
-        self.top_margin == CollapsibleMarginSet::ZERO && self.bottom_margin == CollapsibleMarginSet::ZERO
     }
 
     /// The output a hit hands its parent.
@@ -464,15 +410,15 @@ fn drop_margin_answers() -> bool {
 pub struct NodeCache {
     // Content widths survive switches of the size/placement cache's mode.
     pub(super) intrinsic: super::intrinsic::Store,
-    mode: u8,
     // An invalidated final answer stays available for outcome comparison only.
-    layout: Option<(Key, Answer)>,
+    layout: Option<(Identity, Answer)>,
     layout_valid: bool,
-    sizes: Vec<(Key, Probe)>,
-    previous_sizes: Vec<(Key, Probe)>,
+    sizes: Vec<(Identity, Probe)>,
+    previous_sizes: Vec<(Identity, Probe)>,
     /// Which of `sizes` were used since the replacing hand last passed them.
     used: u32,
     hand: usize,
+    overflow_pass: u64,
     /// An answer since the last clear is not here (replaced, or never
     /// kept): the entries no longer list everything the parent was told.
     lost: bool,
@@ -619,7 +565,7 @@ pub enum Bound {
 struct Cell {
     mode: SizingMode,
     width: Option<Option<u32>>,
-    proposal: Option<BudgetQuestion>,
+    proposal: Option<Identity>,
     height: Option<(Kind, u32)>,
 }
 
@@ -642,30 +588,29 @@ struct BudgetQuestion {
     mode: SizingMode,
     kind: [Kind; 2],
     space: [u32; 2],
-    axis: u8,
-    parent: [Option<u32>; 2],
-    definite: [bool; 2],
+    axis: u16,
+    identity: Identity,
 }
 
 #[cfg(all(debug_assertions, any(test, feature = "testing")))]
 impl BudgetQuestion {
-    fn from_limits(p: &LayoutInput) -> Self {
-        let width = axis_key(p.known_dimensions.width, p.available_space.width);
-        let height = axis_key(p.known_dimensions.height, p.available_space.height);
+    fn from_projection(p: &LayoutInput, projection: TraceKey) -> Self {
+        let identity = projection.0;
+        let (x, w) = axis_key(p.known_dimensions.width, p.available_space.width);
+        let (y, h) = axis_key(
+            p.known_dimensions.height.filter(|_| identity.reads.has(Reads::HEIGHT)),
+            if identity.reads.has(Reads::LIMIT) {
+                p.available_space.height
+            } else {
+                AvailableSpace::MaxContent
+            },
+        );
         Self {
             mode: p.sizing_mode,
-            kind: [width.0, height.0],
-            space: [width.1, height.1],
-            axis: match p.axis {
-                RequestedAxis::Horizontal => 1,
-                RequestedAxis::Vertical => 2,
-                RequestedAxis::Both => 3,
-            },
-            parent: [p.parent_size.width, p.parent_size.height].map(|v| v.map(f32::to_bits)),
-            definite: [
-                p.known_dimensions.width.is_none() || p.known_dimensions_are_definite.width,
-                super::ratio::block_definite(p),
-            ],
+            kind: [x, y],
+            space: [w, h],
+            axis: identity.axis(),
+            identity,
         }
     }
 }
@@ -689,6 +634,10 @@ fn counted(key: BudgetQuestion) -> BudgetQuestion {
 impl Passes {
     /// Count a run of the node's algorithm for `input`.
     pub fn record(&mut self, input: &LayoutInput) {
+        self.record_projection(input, TraceKey::observed(input, Reads::ALL));
+    }
+
+    pub(super) fn record_projection(&mut self, input: &LayoutInput, projection: TraceKey) {
         #[cfg(debug_assertions)]
         match input.run_mode {
             RunMode::PerformHiddenLayout => {}
@@ -715,7 +664,7 @@ impl Passes {
                 }
             }
             RunMode::ComputeSize => {
-                let key = BudgetQuestion::from_limits(input);
+                let key = BudgetQuestion::from_projection(input, projection);
                 if let Some(at) = self.keys.iter().position(|k| *k == Some(key)) {
                     if let Some(n) = self.runs.get_mut(at) {
                         *n = n.saturating_add(1);
@@ -731,18 +680,22 @@ impl Passes {
             }
         }
         #[cfg(not(debug_assertions))]
-        let _ = (&self, input);
+        let _ = (&self, input, projection);
     }
 
     /// Note the height a run of its algorithm for `input` answered: kept
     /// for a measure (not a probe at its min-content, not a layout), where
     /// [`Passes::record`] keeps its key.
     pub fn answered(&mut self, input: &LayoutInput, height: f32) {
+        self.answer_projection(input, TraceKey::observed(input, Reads::ALL), height);
+    }
+
+    pub(super) fn answer_projection(&mut self, input: &LayoutInput, projection: TraceKey, height: f32) {
         #[cfg(debug_assertions)]
         if input.run_mode == RunMode::ComputeSize
             && !(input.known_dimensions.width.is_none() && input.available_space.width == AvailableSpace::MinContent)
         {
-            let key = BudgetQuestion::from_limits(input);
+            let key = BudgetQuestion::from_projection(input, projection);
             if let Some(at) = self.keys.iter().position(|k| *k == Some(key))
                 && let Some(a) = self.answers.get_mut(at)
             {
@@ -750,7 +703,7 @@ impl Passes {
             }
         }
         #[cfg(not(debug_assertions))]
-        let _ = (&self, input, height);
+        let _ = (&self, input, projection, height);
     }
 }
 
@@ -791,16 +744,16 @@ impl Passes {
             let cell = Cell {
                 mode: k.mode,
                 width: widths.then_some(w),
-                proposal: (widths && k.axis == 3).then(|| {
-                    let mut key = *k;
-                    // A zero height can change collapse-through. D372
-                    // derives positive known heights only.
-                    if !heights && key.kind[1] == Kind::Known && f32::from_bits(key.space[1]) > 0.0 {
-                        key.kind[1] = Kind::MaxContent;
-                        key.space[1] = 0;
-                        key.definite[1] = true;
+                // B carries the producing run's projection, including both
+                // collapse modes and any containing block it consulted.
+                // In synthetic traces the caller can suppress height.
+                proposal: (k.axis == 3).then(|| {
+                    let id = k.identity;
+                    if heights {
+                        id
+                    } else {
+                        id.masked(Reads(id.reads.0 & !(Reads::HEIGHT | Reads::LIMIT)))
                     }
-                    key
                 }),
                 height: heights.then(|| height_of((k.kind[1], k.space[1]))),
             };
@@ -902,6 +855,13 @@ impl Passes {
         return self.counted_runs().len().saturating_add(usize::from(self.more));
         #[cfg(not(debug_assertions))]
         0
+    }
+
+    pub(super) fn read_block(&self) -> bool {
+        #[cfg(debug_assertions)]
+        return self.keys.iter().flatten().any(|k| k.identity.block_read());
+        #[cfg(not(debug_assertions))]
+        false
     }
 
     /// Whether one height was asked twice: a measure ran twice at the same
@@ -1154,13 +1114,8 @@ impl NodeCache {
     /// A fixed both-axis probe can share a relayout boundary only if
     /// every such answer is covered by the one placement it will recheck.
     pub(super) fn covered_by(&self, input: &LayoutInput) -> bool {
-        let key = Key::of(input);
-        !self.lost
-            && self.intrinsic.is_empty()
-            && self
-                .sizes
-                .iter()
-                .all(|(k, a)| *k == key && mode_of(&a.input) == mode_of(input))
+        let key = Identity::new(input, Reads::ALL);
+        !self.lost && self.intrinsic.is_empty() && self.sizes.iter().all(|(k, _)| k.matches(key))
     }
 
     /// Whether it holds a final layout its subtree is placed for.
@@ -1192,8 +1147,41 @@ impl NodeCache {
         self.serial
     }
 
+    /// The tail of the same vector is this pass's overflow. Trim at
+    /// invalidation or lazily at the first access of the following pass
+    /// (a resize need not explicitly clear unchanged descendants).
+    #[inline]
+    pub(super) fn begin_pass(&mut self, pass: u64) {
+        if self.overflow_pass != pass {
+            self.overflow_pass = pass;
+            if self.sizes.len() > MEASURE_SLOTS {
+                self.evict_sizes();
+            }
+        }
+    }
+
+    #[cold]
+    fn evict_sizes(&mut self) {
+        for extra in MEASURE_SLOTS..self.sizes.len() {
+            while self.is_marked(self.hand) {
+                self.unmark(self.hand);
+                self.hand = self.hand.saturating_add(1) % MEASURE_SLOTS;
+            }
+            let at = self.hand;
+            if let Some((slots, tail)) = self.sizes.split_at_mut_checked(extra)
+                && let (Some(old), Some(new)) = (slots.get_mut(at), tail.first_mut())
+            {
+                std::mem::swap(old, new);
+            }
+            self.mark(at);
+            self.hand = self.hand.saturating_add(1) % MEASURE_SLOTS;
+            self.lost = true;
+        }
+        self.sizes.truncate(MEASURE_SLOTS);
+    }
+
     #[cfg(any(test, feature = "testing"))]
-    pub(super) fn evict_sizes(&mut self) {
+    pub(super) fn discard_probes(&mut self) {
         self.sizes.clear();
         self.used = 0;
         self.hand = 0;
@@ -1214,6 +1202,9 @@ impl NodeCache {
     /// Discard saved layouts and measurements and advance the cache generation.
     pub fn clear(&mut self) {
         self.intrinsic.clear();
+        if self.sizes.len() > MEASURE_SLOTS {
+            self.evict_sizes();
+        }
         self.measures = [None, None];
         self.generation = self.generation.wrapping_add(1);
         self.layout_valid = false;
@@ -1245,7 +1236,7 @@ impl NodeCache {
         // supply its current questions if a kind has multiple candidates.
         let ambiguous = match self.sizes.as_slice() {
             [] | [_] => false,
-            [(a, _), (b, _)] => a.axis == b.axis,
+            [(a, _), (b, _)] => a.axis() == b.axis(),
             _ => true,
         };
         // Replaying only measures and placements would omit a contribution
@@ -1257,14 +1248,13 @@ impl NodeCache {
         // The final answer includes the complete B answer at its proposal.
         // Verify it once, retaining a separate check whenever the probe
         // covered a wider set of inputs or came from a different context.
-        let covered = |key: &Key, probe: &Probe| {
+        let covered = |key: &Identity, probe: &Probe| {
             self.layout_valid
                 && self.layout.as_ref().is_some_and(|(k, layout)| {
-                    key.axis == 3
-                        && *key == (Key { probe: true, ..*k })
-                        && mode_of(&probe.input) == mode_of(&layout.input)
+                    key.axis() == 3
+                        && key.placement().matches(*k)
+                        && key.reads == k.reads
                         && probe.in_flow == layout.in_flow
-                        && (!probe.free_height || layout.free_height)
                         && probe.output == SizeAnswer::of(&layout.output)
                 })
         };
@@ -1276,7 +1266,6 @@ impl NodeCache {
                 input: a.input,
                 output: a.output.output(),
                 in_flow: a.in_flow,
-                free_height: a.free_height,
             })
             .collect();
         if self.layout_valid {
@@ -1290,218 +1279,110 @@ impl NodeCache {
     /// only. It cannot satisfy a subsequent layout request.
     pub(super) fn unverified(&mut self, answer: Answer) {
         if self.layout.is_none() && answer.input.run_mode == RunMode::PerformLayout {
-            self.layout = Some((Key::of(&answer.input), answer));
+            self.layout = Some((Identity::new(&answer.input, Reads::ALL), answer));
         }
     }
 
-    /// The final layout it gave for `input` (as its own algorithm reads
-    /// it), kept past a clear: the answer its parent used, which a relayout
-    /// boundary laid out alone is judged against ([`moved`]). Found as a
-    /// hit is ([`Key::answers_final`]), so a question its parent asked again
-    /// in another form the entry answers (a resize it reads nothing of)
-    /// finds it (review r1, F1).
-    pub(super) fn final_answer(&self, input: &LayoutInput, reads: Reads) -> Option<&LayoutOutput> {
-        if mode_of(input) != self.mode {
-            return None;
-        }
-        let want = Key::of(input);
+    /// Retired placements are available only for attributing a change.
+    pub(super) fn final_answer(&self, input: &LayoutInput) -> Option<&LayoutOutput> {
+        let want = Identity::new(input, Reads::ALL);
         self.layout
             .as_ref()
-            .filter(|(k, a)| {
-                k.answers_final(&want, reads, a.free_height)
-                    // r1's broken variant also found it by its exact input.
-                    && (!boundary_whole_answer() || a.input == *input)
-            })
+            .filter(|(k, a)| k.matches(want) && (!boundary_whole_answer() || a.input == *input))
             .map(|(_, a)| &a.output)
     }
 
-    /// Compare a miss to the previous final layout or the matching size
-    /// probe. Retired answers never take part in cache lookup.
-    pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput, reads: Reads) -> bool {
+    pub(super) fn same_output(&self, input: &LayoutInput, output: &LayoutOutput) -> bool {
         match input.run_mode {
             RunMode::PerformLayout => self.layout.as_ref().is_some_and(|(_, a)| a.output == *output),
             RunMode::ComputeSize => {
-                let key = Key::of(input);
+                let key = Identity::new(input, Reads::ALL);
                 self.sizes
                     .iter()
                     .chain(&self.previous_sizes)
-                    .find(|(k, a)| mode_of(&a.input) == mode_of(input) && k.answers(&key, reads, a.free_height))
+                    .find(|(k, _)| k.matches(key))
                     .is_some_and(|(_, a)| a.output == SizeAnswer::of(output))
             }
             RunMode::PerformHiddenLayout => false,
         }
     }
 
-    /// Whether it holds a result for `input` (nothing marked used).
-    pub fn has(&self, input: &LayoutInput, reads: Reads) -> bool {
-        if mode_of(input) != self.mode {
-            return false;
-        }
-        let want = Key::of(input);
+    fn placement(&self, want: Identity) -> Option<&(Identity, Answer)> {
+        self.layout
+            .as_ref()
+            .filter(|(k, _)| self.layout_valid && k.matches(want.placement()))
+    }
+
+    /// Whether the question already has an answer, without marking it used.
+    pub(super) fn has(&self, input: &LayoutInput) -> bool {
+        let key = Identity::new(input, Reads::ALL);
         match input.run_mode {
-            RunMode::PerformLayout => self
-                .layout
-                .as_ref()
-                .is_some_and(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height)),
-            RunMode::ComputeSize => {
-                self.matching_layout(&want, reads).is_some()
-                    || self.sizes.iter().any(|(k, a)| k.answers(&want, reads, a.free_height))
-                    || self.at_known_height(&want, reads).is_some()
-            }
+            RunMode::PerformLayout => self.placed && self.placement(key).is_some(),
+            RunMode::ComputeSize => self.placement(key).is_some() || self.sizes.iter().any(|(k, _)| k.matches(key)),
             RunMode::PerformHiddenLayout => false,
         }
     }
 
-    /// A placement carries the complete measure at the same proposal.
-    fn matching_layout(&self, want: &Key, reads: Reads) -> Option<&Answer> {
-        let (k, a) = self.layout.as_ref()?;
-        (self.layout_valid && k.answers_final(want, reads, a.free_height)).then_some(a)
+    pub(super) fn get(&mut self, input: &LayoutInput) -> Option<Hit> {
+        self.lookup(input, false)
     }
-
-    /// The answer to `want`, a size question no entry answers, from an
-    /// entry at its width (D372): where [`known_height`] gives the height,
-    /// the first complete entry at its width, including the baselines.
-    /// Where it is, and the answer's
-    /// size. Its first test inline, the rest out of line.
-    #[inline]
-    fn at_known_height(&self, want: &Key, reads: Reads) -> Option<(usize, Size<f32>)> {
-        if !(want.axis == 3 && want.kind[1] == Kind::Known && reads.known_height) {
+    pub(super) fn lookup(&mut self, input: &LayoutInput, ignore_mask: bool) -> Option<Hit> {
+        if !self.layout_valid && (input.run_mode != RunMode::ComputeSize || self.sizes.is_empty()) {
             return None;
         }
-        self.width_at_known_height(want, reads)
-    }
-
-    /// [`NodeCache::at_known_height`] past its first test.
-    #[inline(never)]
-    fn width_at_known_height(&self, want: &Key, reads: Reads) -> Option<(usize, Size<f32>)> {
-        let height = known_height(want, reads)?;
-        // Only from an entry with no margins: the nodes this is asked of (a
-        // typed container, a leaf: `Node::heights_read`) answer none, and
-        // at a height above zero nothing collapses through them, which is
-        // the answer `LayoutOutput::from_outer_size` builds. One that did
-        // carry margins runs (review L2-COUNTS-B r1, B4).
-        let at = self
-            .sizes
-            .iter()
-            .position(|(k, a)| k.same_width(want, reads) && k.axis == 3 && a.output.margin_free())?;
-        let (_, a) = self.sizes.get(at)?;
-        Some((
-            at,
-            Size {
-                width: a.output.size.width,
-                height,
-            },
-        ))
-    }
-
-    /// [`NodeCache::at_known_height`]'s answer, marked used and kept as a
-    /// run's answer would be: the answers checked after a change are every
-    /// one it gave.
-    #[inline]
-    fn answer_at_known_height(&mut self, input: &LayoutInput, want: &Key, reads: Reads) -> Option<Hit> {
-        let (at, size) = self.at_known_height(want, reads)?;
-        let entry = &self.sizes.get(at)?.1;
-        let in_flow = entry.in_flow;
-        #[cfg(any(test, feature = "testing"))]
-        let source = entry.input;
-        let mut output = entry.output.output();
-        output.size = size;
-        output.margins_can_collapse_through = false;
+        let want = Identity::new(input, Reads::ALL);
+        if input.run_mode == RunMode::PerformHiddenLayout {
+            return None;
+        }
+        let place = input.run_mode == RunMode::PerformLayout;
+        // D418. A placed answer also supplies the full B answer, at
+        // precisely the same proposal on every field it consumed.
+        if (!place || self.placed)
+            && let Some((id, a)) = self.placement(want)
+        {
+            return Some(Hit {
+                output: if place {
+                    a.output.clone()
+                } else {
+                    SizeAnswer::of(&a.output).output()
+                },
+                reads: id.reads,
+                #[cfg(any(test, feature = "testing"))]
+                source: a.input,
+            });
+        }
+        if place {
+            return None;
+        }
+        let at = self.sizes.iter().position(|(k, _)| {
+            let mut id = *k;
+            if ignore_mask {
+                id.reads = Reads::default();
+            }
+            id.matches(want)
+        })?;
         self.mark(at);
-        self.store(input, &output, in_flow, false);
+        let (id, a) = self.sizes.get(at)?;
         Some(Hit {
-            output,
+            output: a.output.output(),
+            reads: id.reads,
             #[cfg(any(test, feature = "testing"))]
-            source,
+            source: a.input,
         })
     }
 
-    /// Whether the result cached for `input` was found to read no available
-    /// height ([`Answer::free_height`]).
-    pub fn is_free(&self, input: &LayoutInput, reads: Reads) -> bool {
-        let want = Key::of(input);
-        match input.run_mode {
-            RunMode::PerformLayout => self
-                .layout
-                .as_ref()
-                .is_some_and(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height) && a.free_height),
-            RunMode::ComputeSize => self
-                .sizes
-                .iter()
-                .find(|(k, a)| k.answers(&want, reads, a.free_height))
-                .map(|(_, a)| a.free_height)
-                .unwrap_or_else(|| self.matching_layout(&want, reads).is_some_and(|a| a.free_height)),
-            RunMode::PerformHiddenLayout => false,
-        }
-    }
-
-    /// The result cached for `input`, for a node whose answers read what `reads` says.
-    pub(super) fn get(&mut self, input: &LayoutInput, reads: Reads) -> Option<Hit> {
-        if mode_of(input) != self.mode {
-            return None;
-        }
-        let want = Key::of(input);
-        match input.run_mode {
-            RunMode::PerformLayout => self
-                .layout
-                .as_ref()
-                .filter(|(k, a)| self.placed && k.answers_final(&want, reads, a.free_height))
-                .map(|(_, a)| Hit {
-                    output: a.output.clone(),
-                    #[cfg(any(test, feature = "testing"))]
-                    source: a.input,
-                }),
-            RunMode::ComputeSize => {
-                if let Some(found) = self
-                    .sizes
-                    .iter()
-                    .position(|(k, a)| k.answers(&want, reads, a.free_height))
-                {
-                    self.mark(found);
-                    return self.sizes.get(found).map(|(_, a)| Hit {
-                        output: a.output.output(),
-                        #[cfg(any(test, feature = "testing"))]
-                        source: a.input,
-                    });
-                }
-                if let Some(a) = self.matching_layout(&want, reads) {
-                    return Some(Hit {
-                        output: SizeAnswer::of(&a.output).output(),
-                        #[cfg(any(test, feature = "testing"))]
-                        source: a.input,
-                    });
-                }
-                // Only on a miss, before a run (D372): a hit pays nothing.
-                self.answer_at_known_height(input, &want, reads)
-            }
-            RunMode::PerformHiddenLayout => None,
-        }
-    }
-
-    /// Keep `output` as the answer to `input`; `free_height`: the algorithm
-    /// found it read no available height ([`Answer::free_height`]).
-    pub fn store(&mut self, input: &LayoutInput, output: &LayoutOutput, in_flow: bool, free_height: bool) {
-        if input.run_mode == RunMode::PerformHiddenLayout {
-            return;
-        }
-        let mode = mode_of(input);
-        if mode != self.mode {
-            let had = !self.is_empty();
-            // What its leaf measured does not depend on the sizing mode
-            // (the same content, the same width): the answers a parent's
-            // pair measure kept stand.
-            let measures = self.measures;
-            let intrinsic = std::mem::take(&mut self.intrinsic);
-            self.clear();
-            self.intrinsic = intrinsic;
-            self.measures = measures;
-            self.lost = had;
-            self.mode = mode;
-        }
-        let key = Key::of(input);
+    /// Keep one answer for this projection across mode switches.
+    pub(super) fn store(&mut self, input: &LayoutInput, output: &LayoutOutput, in_flow: bool, reads: Reads) {
+        #[cfg(any(test, feature = "testing"))]
+        let reads = match PRECISION.get() {
+            Precision::Broken => Reads(reads.0 & !(Reads::LIMIT | Reads::HEIGHT)),
+            Precision::Off => Reads::ALL,
+            Precision::On => reads,
+        };
+        let key = Identity::new(input, reads);
         match input.run_mode {
             RunMode::PerformLayout => {
-                if self.layout_valid && self.layout.as_ref().is_some_and(|(k, _)| *k != key) {
+                if self.layout_valid && self.layout.as_ref().is_some_and(|(k, _)| !k.matches(key)) {
                     self.lost = true;
                 }
                 self.serial = self.serial.wrapping_add(1);
@@ -1513,7 +1394,6 @@ impl NodeCache {
                         input: *input,
                         output: output.clone(),
                         in_flow,
-                        free_height,
                     },
                 ));
             }
@@ -1532,37 +1412,16 @@ impl NodeCache {
                     input: *input,
                     output: SizeAnswer::of(output),
                     in_flow,
-                    free_height,
                 };
-                if let Some(at) = self.sizes.iter().position(|(k, _)| *k == key) {
-                    if let Some(slot) = self.sizes.get_mut(at) {
-                        slot.1 = answer;
-                    }
-                    self.mark(at);
-                    return;
+                debug_assert!(
+                    !self.sizes.iter().any(|(k, _)| k.matches(key)),
+                    "duplicate projected measure {key:?} at {input:?}"
+                );
+                if self.sizes.capacity() == 0 {
+                    self.sizes.reserve_exact(4);
                 }
-                if self.sizes.len() < MEASURE_SLOTS {
-                    if self.sizes.capacity() == 0 {
-                        self.sizes.reserve_exact(4);
-                    }
-                    self.sizes.push((key, answer));
-                    let at = self.sizes.len().saturating_sub(1);
-                    self.mark(at);
-                    return;
-                }
-                // Second chance: pass over the entries used since the hand last
-                // came by, clearing their marks, and replace the first unused one.
-                while self.is_marked(self.hand) {
-                    self.unmark(self.hand);
-                    self.hand = (self.hand.saturating_add(1)) % MEASURE_SLOTS;
-                }
-                let at = self.hand;
-                if let Some(slot) = self.sizes.get_mut(at) {
-                    *slot = (key, answer);
-                }
-                self.lost = true;
-                self.mark(at);
-                self.hand = (self.hand.saturating_add(1)) % MEASURE_SLOTS;
+                self.sizes.push((key, answer));
+                self.mark(self.sizes.len().saturating_sub(1));
             }
             RunMode::PerformHiddenLayout => {}
         }
@@ -1634,14 +1493,8 @@ mod tests {
         LayoutOutput::from_outer_size(Size { width: v, height: v })
     }
 
-    const NONE: Reads = Reads::all(Size {
-        width: false,
-        height: false,
-    });
-    const BOTH: Reads = Reads::all(Size {
-        width: true,
-        height: true,
-    });
+    const NONE: Reads = Reads(127 & !(Reads::X | Reads::Y));
+    const BOTH: Reads = Reads::ALL;
 
     #[test]
     fn baseline_answers_keep_both_lines_and_detect_a_change_to_either() {
@@ -1662,30 +1515,97 @@ mod tests {
     }
 
     #[test]
+    fn every_subset_of_getters_keys_exactly_its_own_fields() {
+        type Field = (u8, fn(super::super::In<'_>), fn(&mut LayoutInput));
+        let fields: [Field; 7] = [
+            (
+                Reads::LIMIT,
+                |p| {
+                    p.available_height();
+                },
+                |p| p.available_space.height = AvailableSpace::MinContent,
+            ),
+            (
+                Reads::DEFINITE,
+                |p| {
+                    p.block_definite();
+                },
+                |p| p.known_dimensions_are_definite.height = false,
+            ),
+            (
+                Reads::X,
+                |p| {
+                    p.parent_width();
+                },
+                |p| p.parent_size.width = Some(0.),
+            ),
+            (
+                Reads::Y,
+                |p| {
+                    p.parent_height();
+                },
+                |p| p.parent_size.height = Some(0.),
+            ),
+            (
+                Reads::START,
+                |p| {
+                    p.start();
+                },
+                |p| p.vertical_margins_are_collapsible.start = true,
+            ),
+            (
+                Reads::END,
+                |p| {
+                    p.end();
+                },
+                |p| p.vertical_margins_are_collapsible.end = true,
+            ),
+            (
+                Reads::HEIGHT,
+                |p| {
+                    p.known_height();
+                },
+                |p| p.known_dimensions.height = Some(0.),
+            ),
+        ];
+        let base = measure(80., None);
+        for bits in 0..=Reads::ALL.0 {
+            let recorder = std::cell::Cell::default();
+            let input = super::super::In::new(base, &recorder);
+            for (bit, read, _) in fields {
+                if bits & bit != 0 {
+                    read(input);
+                }
+            }
+            assert_eq!(recorder.get(), Reads(bits));
+            let mut cache = NodeCache::default();
+            cache.store(&base, &out(12.), false, recorder.get());
+            // A second run of this node may consume a different subset.
+            cache.store(&measure(90., None), &out(16.), false, Reads(bits ^ Reads::ALL.0));
+            for (bit, _, change) in fields {
+                let mut next = base;
+                change(&mut next);
+                let hit = bits & bit == 0;
+                assert_eq!(cache.get(&next).is_some(), hit);
+                next.known_dimensions.width = Some(90.);
+                assert_eq!(cache.get(&next).is_some(), !hit);
+            }
+            input.taffy();
+            assert_eq!(recorder.get(), Reads::ALL);
+        }
+    }
+
+    #[test]
     fn baseline_key_keeps_available_height_even_when_size_is_free() {
         let mut cache = NodeCache::default();
         let p = measure(80.0, None);
         let mut other = p;
         other.available_space.height = AvailableSpace::Definite(20.0);
-        let reads = Reads {
-            available_height: false,
-            width_reads_height: false,
-            baseline_reads_height: true,
-            ..NONE
-        };
-        cache.store(&p, &out(8.0), false, true);
-        assert!(cache.get(&other, reads).is_none());
-        assert!(
-            cache
-                .get(
-                    &other,
-                    Reads {
-                        baseline_reads_height: false,
-                        ..reads
-                    }
-                )
-                .is_some()
-        );
+        cache.store(&p, &out(8.), false, NONE);
+        assert!(cache.get(&other).is_none());
+        cache.clear();
+        cache.store(&p, &out(8.), false, Reads(NONE.0 & !Reads::LIMIT));
+        assert!(cache.get(&other).is_some());
     }
 
     #[test]
@@ -1695,23 +1615,51 @@ mod tests {
         let mut output = out(20.0);
         output.baselines.first = Some(5.0);
         output.baselines.last = Some(15.0);
-        cache.store(&input, &output, true, false);
+        cache.store(&input, &output, true, BOTH);
         input.run_mode = RunMode::ComputeSize;
-        assert_eq!(
-            cache.get(&input, BOTH).map(|h| h.output.baselines),
-            Some(output.baselines)
-        );
+        assert_eq!(cache.get(&input).map(|h| h.output.baselines), Some(output.baselines));
         input.parent_size.height = Some(30.0);
-        assert!(cache.get(&input, BOTH).is_none());
+        assert!(cache.get(&input).is_none());
     }
 
     #[test]
     fn a_node_that_reads_no_percentage_keeps_its_layout_when_its_parent_grows() {
         let mut c = NodeCache::default();
-        c.store(&perform(100.0, 20.0, (100.0, 5000.0)), &out(1.0), false, false);
-        assert!(c.get(&perform(100.0, 20.0, (100.0, 5020.0)), NONE).is_some());
-        assert!(c.get(&perform(100.0, 20.0, (100.0, 5020.0)), BOTH).is_none());
-        assert!(c.get(&perform(101.0, 20.0, (100.0, 5000.0)), NONE).is_none());
+        c.store(&perform(100.0, 20.0, (100.0, 5000.0)), &out(1.0), false, NONE);
+        assert!(c.get(&perform(100.0, 20.0, (100.0, 5020.0))).is_some());
+
+        assert!(c.get(&perform(101.0, 20.0, (100.0, 5000.0))).is_none());
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "duplicate projected")]
+    fn keys_duplicate_insert_faults() {
+        let mut c = NodeCache::default();
+        for _ in 0..2 {
+            c.store(&measure(66., None), &out(1.), false, NONE);
+        }
+    }
+
+    #[test]
+    fn keys_overflow_lasts_until_trim() {
+        let mut c = NodeCache::default();
+        for resize in 0..1000_u16 {
+            let pass = u64::from(resize) + 1;
+            c.begin_pass(pass);
+            assert!(c.sizes.len() <= MEASURE_SLOTS);
+            let start = f32::from(resize) * 20.;
+            for offset in 0..20_u16 {
+                let w = start + f32::from(offset);
+                c.store(&measure(w, None), &out(w), false, NONE);
+            }
+            c.begin_pass(pass);
+            for offset in 0..20_u16 {
+                assert!(c.has(&measure(start + f32::from(offset), None)));
+            }
+        }
+        c.clear();
+        assert_eq!(c.previous_sizes.len(), MEASURE_SLOTS);
     }
 
     #[test]
@@ -1722,21 +1670,24 @@ mod tests {
                 &measure(f32::from(u16::try_from(i).unwrap()), None),
                 &out(1.0),
                 false,
-                false,
+                NONE,
             );
         }
-        assert!(c.get(&measure(3.0, None), NONE).is_some());
-        c.store(&measure(100.0, None), &out(2.0), false, false);
-        c.store(&measure(101.0, None), &out(2.0), false, false);
-        assert!(c.get(&measure(100.0, None), NONE).is_some());
+        assert!(c.get(&measure(3.0, None)).is_some());
+        c.store(&measure(100.0, None), &out(2.0), false, NONE);
+        c.store(&measure(101.0, None), &out(2.0), false, NONE);
+        assert!(c.get(&measure(100.0, None)).is_some());
+        assert_eq!(c.sizes.len(), MEASURE_SLOTS + 2);
+        c.begin_pass(1);
         assert_eq!(c.sizes.len(), MEASURE_SLOTS);
+        assert!(c.has(&measure(100.0, None)));
     }
 
     #[test]
     fn baseline_verification_defers_historical_widths_to_the_parent() {
         let mut c = NodeCache::default();
         for width in [374.0, 274.0] {
-            c.store(&measure(width, None), &out(width), false, false);
+            c.store(&measure(width, None), &out(width), false, NONE);
         }
         assert!(c.take_check().is_none());
         assert!(c.is_empty());
@@ -1745,30 +1696,30 @@ mod tests {
     #[test]
     fn the_answers_are_checked_only_while_all_are_kept() {
         let mut c = NodeCache::default();
-        c.store(&measure(1.0, None), &out(1.0), false, false);
-        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, false);
+        c.store(&measure(1.0, None), &out(1.0), false, NONE);
+        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
         assert_eq!(c.take_check().map(|a| a.len()), Some(2));
         assert!(c.is_empty());
-        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, false);
-        c.store(&perform(2.0, 1.0, (1.0, 1.0)), &out(1.0), false, false);
+        c.store(&perform(1.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
+        c.store(&perform(2.0, 1.0, (1.0, 1.0)), &out(1.0), false, NONE);
         assert!(c.take_check().is_none(), "the first final layout was replaced");
         for i in 0..=MEASURE_SLOTS {
             c.store(
                 &measure(f32::from(u16::try_from(i).unwrap()), None),
                 &out(1.0),
                 false,
-                false,
+                NONE,
             );
         }
-        assert!(c.take_check().is_none(), "a probe was replaced");
+        assert!(
+            c.take_check().is_none(),
+            "multiple historical proposals require the parent"
+        );
     }
 
     #[test]
     fn an_answer_that_reads_no_available_height_serves_every_one() {
-        let free = Reads {
-            available_height: false,
-            ..NONE
-        };
+        let free = Reads(NONE.0 & !Reads::LIMIT);
         let probe = |height: AvailableSpace| LayoutInput {
             axis: RequestedAxis::Vertical,
             available_space: Size {
@@ -1778,10 +1729,10 @@ mod tests {
             ..measure(100.0, None)
         };
         let mut c = NodeCache::default();
-        c.store(&probe(AvailableSpace::MinContent), &out(1.0), false, false);
-        assert!(c.get(&probe(AvailableSpace::MaxContent), free).is_some());
-        assert!(c.get(&probe(AvailableSpace::Definite(24.0)), free).is_some());
-        assert!(c.get(&probe(AvailableSpace::MaxContent), NONE).is_none());
+        c.store(&probe(AvailableSpace::MinContent), &out(1.0), false, free);
+        assert!(c.get(&probe(AvailableSpace::MaxContent)).is_some());
+        assert!(c.get(&probe(AvailableSpace::Definite(24.0))).is_some());
+
         let known = LayoutInput {
             known_dimensions: Size {
                 width: Some(100.0),
@@ -1789,16 +1740,12 @@ mod tests {
             },
             ..probe(AvailableSpace::MinContent)
         };
-        assert!(c.get(&known, free).is_none(), "a known height is read");
+        assert!(c.get(&known).is_none(), "a known height is read");
     }
 
     #[test]
     fn a_width_that_reads_no_height_serves_every_height() {
-        let free = Reads {
-            available_height: false,
-            width_reads_height: false,
-            ..NONE
-        };
+        let free = Reads(NONE.0 & !(Reads::HEIGHT | Reads::LIMIT));
         let width = |known: Option<f32>, height: AvailableSpace| LayoutInput {
             axis: RequestedAxis::Horizontal,
             known_dimensions: Size {
@@ -1812,36 +1759,30 @@ mod tests {
             ..measure(0.0, None)
         };
         let mut c = NodeCache::default();
-        c.store(&width(None, AvailableSpace::MaxContent), &out(1.0), false, false);
-        assert!(
-            c.get(&width(Some(20.0), AvailableSpace::Definite(20.0)), free)
-                .is_some()
-        );
-        assert!(
-            c.get(&width(Some(20.0), AvailableSpace::Definite(20.0)), NONE)
-                .is_none()
-        );
+        c.store(&width(None, AvailableSpace::MaxContent), &out(1.0), false, free);
+        assert!(c.get(&width(Some(20.0), AvailableSpace::Definite(20.0))).is_some());
+
         let height = LayoutInput {
             axis: RequestedAxis::Vertical,
             ..width(None, AvailableSpace::MaxContent)
         };
-        assert!(c.get(&height, free).is_none(), "a width probe answers no height probe");
+        assert!(c.get(&height).is_none(), "a width probe answers no height probe");
     }
 
     #[test]
     fn an_unplaced_final_layout_answers_no_final_layout_but_is_still_checked() {
         let mut c = NodeCache::default();
         let input = perform(100.0, 20.0, (100.0, 20.0));
-        c.store(&input, &out(1.0), false, false);
+        c.store(&input, &out(1.0), false, NONE);
         let serial = c.serial();
-        assert!(c.get(&input, NONE).is_some());
+        assert!(c.get(&input).is_some());
         c.unplace();
         assert_ne!(c.serial(), serial, "a memo of the final layout misses too");
-        assert!(c.get(&input, NONE).is_none());
-        assert!(!c.has(&input, NONE) && !c.has_layout());
+        assert!(c.get(&input).is_none());
+        assert!(!c.has(&input) && !c.has_layout());
         assert_eq!(c.take_check().map(|a| a.len()), Some(1));
-        c.store(&input, &out(1.0), false, false);
-        assert!(c.get(&input, NONE).is_some(), "laid out again, it is placed");
+        c.store(&input, &out(1.0), false, NONE);
+        assert!(c.get(&input).is_some(), "laid out again, it is placed");
     }
 
     #[test]
@@ -1861,9 +1802,9 @@ mod tests {
             ..measure(0.0, parent)
         };
         let mut c = NodeCache::default();
-        c.store(&measure(1.5, None), &out(1.0), false, false);
-        assert!(c.get(&measure(1.5, None), BOTH).is_some());
-        assert!(c.get(&available(AvailableSpace::Definite(-1.0), None), BOTH).is_none());
+        c.store(&measure(1.5, None), &out(1.0), false, NONE);
+        assert!(c.get(&measure(1.5, None)).is_some());
+        assert!(c.get(&available(AvailableSpace::Definite(-1.0), None)).is_none());
         // And every kind against every other, at the bits that once met.
         let kinds = [-1.0_f32, 1.5, f32::INFINITY, f32::NEG_INFINITY]
             .into_iter()
@@ -1876,23 +1817,27 @@ mod tests {
             .collect::<Vec<_>>();
         for (i, a) in kinds.iter().enumerate() {
             for (j, b) in kinds.iter().enumerate() {
-                assert_eq!(Key::of(a) == Key::of(b), i == j, "{a:?} against {b:?}");
+                assert_eq!(
+                    Identity::new(a, BOTH).matches(Identity::new(b, BOTH)),
+                    i == j,
+                    "{a:?} against {b:?}"
+                );
             }
         }
     }
 
     #[test]
-    fn another_mode_misses_and_storing_under_it_drops_the_rest() {
+    fn another_mode_misses_and_keeps_previous_probes() {
         let mut c = NodeCache::default();
-        c.store(&measure(1.0, None), &out(1.0), false, false);
+        c.store(&measure(1.0, None), &out(1.0), false, NONE);
         let other = LayoutInput {
             sizing_mode: SizingMode::ContentSize,
             ..measure(1.0, None)
         };
-        assert!(c.get(&other, NONE).is_none());
-        c.store(&other, &out(2.0), false, false);
-        assert!(c.get(&measure(1.0, None), NONE).is_none());
-        assert!(c.get(&other, NONE).is_some());
+        assert!(c.get(&other).is_none());
+        c.store(&other, &out(2.0), false, NONE);
+        assert!(c.get(&measure(1.0, None)).is_some());
+        assert!(c.get(&other).is_some());
     }
 
     /// Issue 1033: what moved between two final layouts, from what any
@@ -1916,13 +1861,10 @@ mod tests {
         assert_eq!(moved(&before, &out(11.0)), Moved::Answer);
         let mut c = NodeCache::default();
         let asked = perform(10.0, 10.0, (100.0, 100.0));
-        c.store(&asked, &before, false, false);
+        c.store(&asked, &before, false, NONE);
         c.clear();
-        assert_eq!(c.final_answer(&asked, NONE), Some(&before));
-        assert_eq!(
-            c.final_answer(&perform(10.0, 10.0, (500.0, 100.0)), NONE),
-            Some(&before)
-        );
-        assert_eq!(c.final_answer(&perform(10.0, 12.0, (100.0, 100.0)), NONE), None);
+        assert_eq!(c.final_answer(&asked), Some(&before));
+        assert_eq!(c.final_answer(&perform(10.0, 10.0, (500.0, 100.0))), Some(&before));
+        assert_eq!(c.final_answer(&perform(10.0, 12.0, (100.0, 100.0))), None);
     }
 }

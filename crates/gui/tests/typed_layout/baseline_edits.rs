@@ -303,8 +303,8 @@ fn undeclared_custom_leaf_keeps_both_lines() {
     assert_eq!((actual.baselines.first, actual.baselines.last), (Some(20.), Some(20.)));
 }
 
-// Compare the direct Passes counter with a real trace. The mode switch
-// evicts the first B, forcing a second execution under a different raw key.
+// The pass store keeps both sizing modes. Inject eviction to force a
+// second execution of the first B under a different raw key.
 pub(super) fn projected_repeat_is_live_only_when_raw_inputs_differ() {
     let mut rng = Rng(397);
     for step in 0..16 {
@@ -339,6 +339,7 @@ pub(super) fn projected_repeat_is_live_only_when_raw_inputs_differ() {
             );
             n.recount();
             n.trace_questions();
+            n.trace_variant(TraceVariant::Evict);
             with_precision(precision, || {
                 n.question_pass(&mut |n| {
                     for ask in [a, b, last] {
@@ -348,7 +349,7 @@ pub(super) fn projected_repeat_is_live_only_when_raw_inputs_differ() {
             });
             let qs = n.questions();
             assert!(qs.iter().all(|q| q.ran));
-            assert_eq!(qs[0].projected, qs[2].projected);
+            assert!(qs[0].same_measure(&qs[2]));
             assert_eq!(same_request(&qs[0].raw, &qs[2].raw), last == a);
             let passes = n.passes();
             for bound in [Bound::RegionRoot, Bound::Below(3)] {

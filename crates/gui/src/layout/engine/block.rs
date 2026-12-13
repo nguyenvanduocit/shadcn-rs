@@ -275,10 +275,15 @@ fn order_of(i: usize) -> u32 {
 /// block formatting context.
 pub(super) fn compute<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     block_ctx: Option<&mut BlockContext<'_>>,
 ) -> LayoutOutput {
-    let run_mode = inputs.run_mode;
+    let inputs = if view.node.style.view().size().height.is_stretch() {
+        inputs
+    } else {
+        inputs.open()
+    };
+    let run_mode = inputs.run_mode();
     let (establishes_new_bfc, contain) = {
         let style = view.node.style.view();
         let overflow = style.overflow();
@@ -294,7 +299,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     // Short-circuit layout if the container's size is fully determined by
     // the container's size and the run mode is ComputeSize. (A ratio leaves
     // one axis unknown here: it decides it below, with the content.)
-    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -302,7 +307,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
         {
             return LayoutOutput::from_outer_size(Size { width, height });
         }
-        if inputs.axis == RequestedAxis::Horizontal
+        if inputs.axis() == RequestedAxis::Horizontal
             && let Some(width) = styled.width
         {
             return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
@@ -310,44 +315,24 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(
     }
 
     let mut output = match ratio {
-        None => {
-            in_context(
-                view,
-                LayoutInput {
-                    known_dimensions: styled,
-                    ..inputs
-                },
-                establishes_new_bfc,
-                block_ctx,
-                Ask::LAYOUT,
-            )
-            .0
-        }
+        None => in_context(view, inputs.sized(styled), establishes_new_bfc, block_ctx, Ask::LAYOUT).0,
         Some(ratio) => {
             // Only the last run joins the parent's formatting context: the
             // runs before it must place no float there.
             let mut block_ctx = block_ctx;
             let basis = initial_block_size(&inputs, Some(ratio));
-            with_ratio(
-                view,
-                LayoutInput {
-                    known_dimensions: styled,
-                    ..inputs
-                },
-                ratio,
-                &mut |view, inputs, last| {
-                    if !last && inputs.axis == RequestedAxis::Horizontal {
-                        return (super::intrinsic::own(view, inputs), None);
-                    }
-                    in_context(
-                        view,
-                        inputs,
-                        establishes_new_bfc,
-                        if last { block_ctx.as_deref_mut() } else { None },
-                        Ask { content: true, basis },
-                    )
-                },
-            )
+            with_ratio(view, inputs.sized(styled), ratio, &mut |view, inputs, last| {
+                if !last && inputs.axis() == RequestedAxis::Horizontal {
+                    return (super::intrinsic::own(view, inputs.contribution()), None);
+                }
+                in_context(
+                    view,
+                    inputs,
+                    establishes_new_bfc,
+                    if last { block_ctx.as_deref_mut() } else { None },
+                    Ask { content: true, basis },
+                )
+            })
         }
     };
     if contain.suppresses_baseline() {
@@ -380,7 +365,7 @@ impl Ask {
 /// ([`compute_inner`]).
 fn in_context<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     establishes_new_bfc: bool,
     block_ctx: Option<&mut BlockContext<'_>>,
     ask: Ask,
@@ -399,19 +384,16 @@ fn in_context<S: NodeStyle, L: Measure>(
 #[expect(clippy::too_many_lines, reason = "Taffy's compute_inner, ported as one step")]
 fn compute_inner<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     block_ctx: &mut BlockContext<'_>,
     ask: Ask,
 ) -> (LayoutOutput, Option<f32>) {
     let content = ask.content;
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        available_space,
-        run_mode,
-        vertical_margins_are_collapsible,
-        ..
-    } = inputs;
+    let known_dimensions = inputs.known();
+    let parent_size = inputs.parent();
+    let available_space = inputs.available();
+    let run_mode = inputs.run_mode();
+    let vertical_margins_are_collapsible = inputs.margins();
     let calc = S::calc;
 
     let style = view.node.style.view();
@@ -527,7 +509,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     // (Asked what its content takes, it lays the content out even at a
     // known height.)
     if let (RunMode::ComputeSize, Some(container_outer_height), false) = (run_mode, known_dimensions.height, content)
-        && inputs.axis != RequestedAxis::Both
+        && inputs.axis() != RequestedAxis::Both
     {
         return (
             LayoutOutput::from_outer_size(Size {
@@ -537,7 +519,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
             None,
         );
     }
-    if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
+    if run_mode == RunMode::ComputeSize && inputs.axis() == RequestedAxis::Horizontal {
         return (
             LayoutOutput::from_outer_size(Size {
                 width: container_outer_width,
@@ -550,7 +532,7 @@ fn compute_inner<S: NodeStyle, L: Measure>(
     let container_percentage_resolution_height =
         percentage_basis_dimensions
             .height
-            .or(if inputs.sizing_mode == SizingMode::InherentSize {
+            .or(if inputs.sizing_mode() == SizingMode::InherentSize {
                 size.height.maybe_max(min_size.height)
             } else {
                 None

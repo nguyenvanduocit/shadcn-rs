@@ -31,7 +31,7 @@ use super::{
 
 /// Lay `view`'s node, a leaf with children, out for `input`.
 #[expect(clippy::arithmetic_side_effects, reason = "f32 layout arithmetic")]
-pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: LayoutInput) -> LayoutOutput {
+pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input: super::In<'_>) -> LayoutOutput {
     let View {
         node,
         cx,
@@ -65,6 +65,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let mut out = leaf::compute_recording(
         input,
         &style,
+        super::MeasureReads::ALL,
         calc,
         leaf.replaced(),
         &mut content,
@@ -72,16 +73,17 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             let laid = boxes(children, known, available, None, &mut **cx, schedule, stats);
             let boxes: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
             stats.measures = stats.measures.saturating_add(1);
+            let (known, available) = leaf.reads().filter(known, available);
             leaf.measure_inline(&mut **cx, known, available, &boxes)
         },
     );
-    if input.run_mode != RunMode::PerformLayout {
+    if input.run_mode() != RunMode::PerformLayout {
         return out;
     }
     // Placed in the content box the final layout gave it, at its width, as
     // its text is painted there.
-    let padding = style.padding().resolve_or_zero(input.parent_size.width, calc);
-    let border = style.border().resolve_or_zero(input.parent_size.width, calc);
+    let padding = style.padding().resolve_or_zero(input.parent_width(), calc);
+    let border = style.border().resolve_or_zero(input.parent_width(), calc);
     let inset = padding + border;
     let width = (out.size.width - inset.left - inset.right).max(0.0);
     let height = (out.size.height - inset.top - inset.bottom).max(0.0);
@@ -91,7 +93,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     };
     let space = Size {
         width: AvailableSpace::Definite(width),
-        height: input.available_space.height,
+        height: input.available_height(),
     };
     let laid = boxes(children, known, space, Some(run), &mut **cx, schedule, stats);
     let boxed: Vec<InlineBox> = laid.iter().map(|l| l.boxed).collect();
@@ -111,7 +113,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
             set_hidden(c, false);
             let hidden = LayoutInput {
                 run_mode: RunMode::PerformHiddenLayout,
-                ..input
+                ..LayoutInput::HIDDEN
             };
             compute_node(c, hidden, None, &mut **cx, schedule, stats);
             continue;
@@ -355,9 +357,10 @@ fn lay<S: NodeStyle, L: Measure>(
     }
     let resolved = super::intrinsic::resolve(c, input, cx, schedule, stats);
     let projected = c.asked(resolved);
-    if let Some(out) = c.cached(&projected) {
+    if let Some(out) = c.cached(&projected, stats.pass) {
         #[cfg(any(test, feature = "testing"))]
-        c.trace.observe(&c.children, input, projected, false, &out);
+        c.trace
+            .observe(&c.children, input, projected, c.last_reads, false, &out);
         c.in_flow = false;
         stats.calls = stats.calls.saturating_add(1);
         return out;

@@ -56,6 +56,8 @@ mod baseline_edits;
 mod ima;
 #[path = "typed_layout/intrinsic_chrome.rs"]
 mod intrinsic_chrome;
+#[path = "typed_layout/keys.rs"]
+mod keys;
 use gui::layout::engine::{Question, QuestionKind, TraceVariant, cold_answer, same_request, trace_ask};
 type Style = taffy::Style<String>;
 
@@ -80,6 +82,7 @@ enum Leaf {
     /// A box 8 x 8 whose first baseline is 5 px down and whose last is
     /// this far down (as text measures both: issue 1033, review r1).
     Lined(f32),
+    Limit,
 }
 
 /// [`Leaf::Tall`]'s size.
@@ -138,6 +141,7 @@ impl Measure for Leaf {
     type Cx = Count;
     fn reads(&self) -> MeasureReads {
         match self {
+            Self::Limit => MeasureReads::ALL,
             Self::Tall(_) => MeasureReads {
                 available_height: true,
                 width_reads_height: true,
@@ -152,6 +156,15 @@ impl Measure for Leaf {
         match self {
             Self::Text(s) => text_size(s, known.width.map_or(available.width, AvailableSpace::Definite)).into(),
             Self::Tall(s) => tall_size(s, known, available).into(),
+            Self::Limit => Size {
+                width: 20.,
+                height: match available.height {
+                    AvailableSpace::Definite(h) => h,
+                    AvailableSpace::MaxContent => 40.,
+                    AvailableSpace::MinContent => 10.,
+                },
+            }
+            .into(),
             Self::Lined(last) => Measured {
                 size: Size {
                     width: 8.0,
@@ -2264,12 +2277,10 @@ fn layout_allocates_nothing_steady_and_a_constant_on_change() {
     );
 }
 
-/// L2-COUNTS-A r1 L3: the first layout of a fresh tree in which D372's
-/// path answers questions (a CSS column measures a start-aligned row
-/// first at open height and again at its flexed height) allocates no
-/// more with the path on than off, runs fewer, and measures no more.
+/// L2-COUNTS-A r1 L3 under D441. A fresh tree and a label with
+/// two block limits. Masking must save work without more allocations.
 #[test]
-fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
+fn a_first_layout_allocates_no_more_with_recorded_reads() {
     let fresh = || {
         let mut n = N::column(Style::default(), |c| {
             for i in 0..200 {
@@ -2295,8 +2306,7 @@ fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
                     r.hug(ratio);
                     r.fit(1.0, text("tail"));
                 }));
-                // A width-only answer has no lines. Exercise D372 with
-                // a full measure available before the known-height ask.
+                // Keep natural and imposed B heights in the workload.
                 c.fit(
                     1.0,
                     flex_column(vec![N::row(Style::default(), |r| {
@@ -2317,9 +2327,23 @@ fn a_first_layout_allocates_no_more_with_the_known_height_answer() {
                 height: AvailableSpace::MaxContent,
             };
             let mut stats = None;
-            let a = allocs(|| stats = Some(n.compute_root(space, &mut Count::default(), SEQUENTIAL)));
+            let mut label = text("same width");
+            label.recount();
+            label.trace_questions();
+            let mut count = Count::default();
+            let a = allocs(|| {
+                stats = Some(n.compute_root(space, &mut Count::default(), SEQUENTIAL));
+                label.question_pass(&mut |node| {
+                    for h in [AvailableSpace::MinContent, AvailableSpace::MaxContent] {
+                        let mut p = ask_at(Some(60.), false);
+                        p.available_space.height = h;
+                        trace_ask(node, p, &mut count);
+                    }
+                });
+            });
             let stats = stats.expect("a layout ran");
-            (a, stats.misses, stats.measures, n.layout().size)
+            let runs = label.questions().iter().filter(|q| q.ran).count() as u64;
+            (a, stats.misses + runs, stats.measures + count.0, n.layout().size)
         })
     };
     // Once to warm what a thread sets up on its first layout.
@@ -4240,9 +4264,8 @@ fn run_traced(
         let live = engine_boxes(ours);
         let mut cold = build(desc);
         cold.recount();
-        // Every question the cold rebuild is asked runs: an answer at a
-        // known height taken from one at its width (D372) is judged, not
-        // repeated (failure class 11).
+        // Class 11. The cold rebuild compares all seven fields,
+        // independent of the bitmask recorded by the live run.
         with_precision(Precision::Off, || {
             cold.compute_root(space, &mut Count::default(), SEQUENTIAL);
         });
@@ -4559,11 +4582,19 @@ fn typed_trees_match_a_cold_rebuild_and_the_model_after_every_edit() {
             "a kind never occurs over {seeds} seeds: {seen:?}"
         );
     }
-    let run_seeds: Vec<u64> = if from >= BLOCK_SEEDS {
+    let mut run_seeds: Vec<u64> = if from >= BLOCK_SEEDS {
         (from..seeds).collect()
     } else {
         generator_seeds(seeds).filter(|&s| s >= from).collect()
     };
+    // Disjoint deterministic shards for the fresh-subtree replay.
+    if let Ok(shard) = std::env::var("TYPED_SHARD") {
+        let (index, total) = shard.split_once('/').expect("zero-based index/count");
+        let index: usize = index.parse().expect("index");
+        let total: usize = total.parse().expect("count");
+        assert!(index < total);
+        run_seeds = run_seeds.into_iter().skip(index).step_by(total).collect();
+    }
     eprintln!("{} seeds on 4 schedules, {steps} steps, every check", run_seeds.len());
     // `TYPED_ALL=1` lists every seed that fails, not only the first.
     let all = std::env::var_os("TYPED_ALL").is_some();
@@ -5376,14 +5407,11 @@ fn a_strict_node_at_a_third_finite_height_is_a_fault() {
     assert!(f.as_ref().is_some_and(|f| f.contains("second question")), "{f:?}");
 }
 
-/// Issue 96: a known and an at-most height of one value are one height
-/// (`finite_heights`), so the budget and the repeat rule count them as one
-/// question (each is still kept, in its kind, for the referee). A node
-/// below a region root asked both sizes at `AtMost(10)` and at `Exact(10)`
-/// was asked one height twice, under every bound; with the two kept apart,
-/// five questions at three heights passed `Bound::Below(3)`.
+/// Issue 96 counts one finite height. D441 distinguishes two B
+/// proposals if the algorithm inspected whether the height was imposed.
+/// A repeat of either is still a fault. Probes retain their height rule.
 #[test]
-fn an_at_most_and_a_known_height_of_one_value_are_one_question() {
+fn an_at_most_and_a_known_height_are_distinct_when_observed() {
     use gui::layout::engine::{Bound, Passes};
     if !cfg!(debug_assertions) {
         return;
@@ -5401,10 +5429,12 @@ fn an_at_most_and_a_known_height_of_one_value_are_one_question() {
         for h in [10.0, 20.0, 30.0] {
             p.record(&probe_at(Some(h)));
         }
-        assert_eq!(p.measures(), 1, "one height, one question: {}", p.questions());
+        assert_eq!(p.measures(), 2, "two observed proposals: {}", p.questions());
         let q = p.questions();
         assert!(q.contains("<=10") && q.contains("x =10"), "both kinds kept: {q}");
-        assert!(p.repeated(), "the height asked twice: {}", p.questions());
+        assert!(!p.repeated(), "one run per projection: {}", p.questions());
+        p.record(&both(10., true));
+        assert!(p.repeated());
         let f = p.fault(Bound::Below(3), reads);
         assert!(
             f.as_ref().is_some_and(|f| f.contains("one run twice")),
@@ -6690,7 +6720,8 @@ fn ima_trace_review_observer_modes() {
         assert_eq!(n.passes().measures(), 2);
         assert_eq!(n.passes().fault(gui::layout::engine::Bound::Strict, false), None);
         trace_ask(n, a, &mut Count::default());
-        assert!(n.passes().repeated());
+        assert!(!n.passes().repeated());
+        assert!(!n.questions()[2].ran, "a mode switch may not evict a probe");
     });
 }
 
@@ -7007,7 +7038,6 @@ fn ima_depth_samples(level: fn(Vec<N>) -> N, typed_first: bool, extra: bool, s: 
 }
 
 #[test]
-#[ignore = "1085: report marginal growth until IMA-KEYS"]
 fn ima_trace_1085_marginal_slope() {
     let samples = ima_depth_samples(RATIO_CHAIN.1, false, false, SEQUENTIAL);
     let (slope, per_node, growth) = ima::complexity(&samples);
@@ -7144,7 +7174,15 @@ fn ima_report_node(n: &N, d: &Desc, bounds: &mut impl Iterator<Item = usize>, co
         );
     }
     counts[1] += usize::from(f.layouts > 1);
-    counts[2] += f.repeats + f.splits;
+    if let Some(q) = n.questions().first()
+        && !f.split_reads.is_empty()
+        && std::env::var_os("IMA_REPORT").is_some()
+    {
+        for read in &f.split_reads {
+            eprintln!("IMA split {} {} {read}", q.pass, q.node);
+        }
+    }
+    counts[2] += f.repeats;
     counts[3] += f.merges;
     for (c, desc) in n.children.iter().zip(&d.children) {
         ima_report_node(c, desc, bounds, counts);
@@ -7200,9 +7238,10 @@ fn ima_trace_seeded_model_report() {
         }
     }
     assert_eq!(counts[1], 0, "a node ran layout twice");
+    assert_eq!(counts[2], 0, "a projected measure ran twice");
     assert_eq!(counts[3], 0, "an answer differs from fresh replay");
     eprintln!(
-        "IMA report over bound / M2 layouts / M3 repeats and equal splits / unequal merges / over with M1 / over row-wrap or flow-root: {counts:?}"
+        "IMA report over bound / M2 layouts / M3 repeats / unequal merges / over with M1 / over row-wrap or flow-root: {counts:?}"
     );
     assert_eq!(counts[4], 0, "intrinsic-origin measures exceeded the structural bound");
     assert_eq!(counts[5], 0, "row-wrap or flow-root exceeded the structural bound");
@@ -8020,7 +8059,7 @@ fn baseline_over_a_boundary(top: f32, first: bool) -> N {
     } else {
         JustifyContent::CENTER
     };
-    let block = css_box(
+    let mut block = css_box(
         Style {
             display: Display::Flex,
             flex_direction: FlexDirection::Column,
@@ -8029,6 +8068,9 @@ fn baseline_over_a_boundary(top: f32, first: bool) -> N {
         },
         vec![centred],
     );
+    // A directly built tree skips settle. Start the parent's first
+    // use record as a newly settled container would.
+    block.invalidate();
     let mut row = css_box(
         Style {
             display: Display::Flex,
@@ -8408,7 +8450,6 @@ fn depth_tail(css: &str, level: fn(Vec<N>) -> N, typed_first: bool, s: Schedule)
 /// first it passes, and [`the_bridge_region_scales_by_a_constant_factor`]
 /// gates it.
 #[test]
-#[ignore = "issue 1085: a CSS ratio chain's work per node grows with depth (L2F-RATIO-DEPTH, D403)"]
 fn issue_1085_a_css_ratio_chain_keeps_constant_work_per_node_in_depth() {
     let mut fail = Vec::new();
     for s in FOUR {

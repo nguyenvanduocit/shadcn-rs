@@ -251,6 +251,36 @@ fn d437_item_construction() {
 }
 
 #[test]
+fn intrinsic_generator_rejects_a_stale_row_fraction() {
+    for (width, basis) in [(20., 60.), (60., 20.)] {
+        let make = || {
+            let mut c = fixed(width);
+            c.style.flex_basis = length(basis);
+            c.style.flex_grow = 2.;
+            c.style.flex_shrink = 2.;
+            c.style.min_size.width = length(0.);
+            boxn(Display::Flex, vec![c])
+        };
+        let expected = cold_pair(&make());
+        let widths = |variant| {
+            [AvailableSpace::MinContent, AvailableSpace::MaxContent].map(|w| {
+                let mut n = make();
+                n.recount();
+                n.trace_variant(variant);
+                let input = LayoutInput {
+                    run_mode: RunMode::PerformLayout,
+                    axis: RequestedAxis::Both,
+                    ..p(w)
+                };
+                n.trace_algorithm(input, &mut ()).size.width
+            })
+        };
+        assert_eq!(widths(super::TraceVariant::Normal), expected);
+        assert_ne!(widths(super::TraceVariant::StaleRowFraction), expected);
+    }
+}
+
+#[test]
 fn intrinsic_generator_rejects_a_stale_row_basis() {
     use super::TraceVariant::{Normal, StaleRowBasis};
     // Vary the Chrome max control between the 20px preferred size
@@ -717,4 +747,36 @@ fn intrinsic_column_keeps_distinct_block_limits_when_an_item_reads_them() {
         trace_ask(&mut col, q, &mut ()).size.height
     });
     assert_eq!(actual, [40., 10., 40.]);
+}
+
+#[test]
+fn keys_column_main_size_uses_the_flex_basis() {
+    // Chromium 145, columnBasis in intrinsic_chrome.html. A flexible
+    // item with a 30px basis and 100px preferred height takes 30px.
+    for grow in [0., 1.] {
+        for space in [
+            AvailableSpace::MaxContent,
+            AvailableSpace::MinContent,
+            AvailableSpace::Definite(600.),
+        ] {
+            let mut item = fixed(20.);
+            item.style.size.height = length(100.);
+            item.style.min_size.height = length(0.);
+            item.style.flex_basis = length(30.);
+            item.style.flex_grow = grow;
+            let mut col = boxn(Display::Flex, vec![item]);
+            col.style.flex_direction = FlexDirection::Column;
+            col.recount();
+            let mut q = p(AvailableSpace::Definite(80.));
+            q.known_dimensions.width = Some(80.);
+            q.available_space.height = space;
+            q.axis = RequestedAxis::Both;
+            q.run_mode = RunMode::PerformLayout;
+            assert_eq!(
+                trace_ask(&mut col, q, &mut ()).size.height,
+                30.,
+                "{space:?} grow {grow}"
+            );
+        }
+    }
 }

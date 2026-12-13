@@ -230,8 +230,13 @@ pub(super) fn project_block_limit<S: super::NodeStyle, L: super::Measure>(
 /// The children's percentage basis, before applying the automatic minimum.
 /// An imposed height (e.g. flexed main size or stretched cross size)
 /// already occupies the axis and precludes a vertical transfer.
-pub(super) fn initial_block_size(input: &LayoutInput, ratio: Option<Transfer>) -> Option<f32> {
-    if !block_definite(input) {
+pub(super) fn initial_block_size(input: &super::In<'_>, ratio: Option<Transfer>) -> Option<f32> {
+    if !(input.block_definite()
+        || (input.known_height().is_none()
+            && !(input.run_mode() == RunMode::ComputeSize
+                && input.axis() == RequestedAxis::Vertical
+                && input.sizing_mode() == SizingMode::ContentSize)))
+    {
         return None;
     }
     match ratio {
@@ -239,7 +244,7 @@ pub(super) fn initial_block_size(input: &LayoutInput, ratio: Option<Transfer>) -
         // A horizontal transfer can start at the box's styled height
         // even when the parent supplied no height.
         Some(r) => Some(r.source),
-        None => input.known_dimensions.height,
+        None => input.known_height(),
     }
 }
 
@@ -341,12 +346,12 @@ pub(super) fn root_input<S: super::NodeStyle, L: super::Measure>(node: &super::N
 /// preferred size. Limits still constrain the transfer.
 pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
     view: &mut super::View<'_, S, L>,
-    input: &LayoutInput,
+    input: &super::In<'_>,
     measure_width: fn(&mut super::View<'_, S, L>, LayoutInput) -> f32,
 ) -> (Dimensions, Option<Transfer>) {
     let style = view.node.style.view();
     let calc = S::calc;
-    let parent = input.parent_size;
+    let parent = input.parent();
     let padding = style.padding().resolve_or_zero(parent.width, calc);
     let border = style.border().resolve_or_zero(parent.width, calc);
     let floor = rect_add(padding, border).sum_axes();
@@ -362,7 +367,7 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
     let (min, max) = transferred_min_max(raw_min, raw_max, preferred, size);
     let min = min.maybe_add(adjustment);
     let max = max.maybe_add(adjustment);
-    let styled = if input.sizing_mode == SizingMode::InherentSize {
+    let styled = if input.sizing_mode() == SizingMode::InherentSize {
         size.maybe_resolve(parent, calc)
             .maybe_add(adjustment)
             .maybe_clamp(min, max)
@@ -377,13 +382,13 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
         (Some(min), Some(max)) if max <= min => Some(min),
         _ => None,
     });
-    let mut imposed = input.known_dimensions;
+    let mut imposed = input.known();
     // Taffy sends the measured height back to an absolute box as known
     // for placement (oof.rs:694-721). A natural height leaves the same
     // dependent axis open as in the measurement.
     if preferred.is_some()
         && style.position().is_out_of_flow()
-        && input.run_mode == RunMode::PerformLayout
+        && input.run_mode() == RunMode::PerformLayout
         && positioned_height_from_width(&style)
     {
         imposed.height = None;
@@ -406,13 +411,13 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
     };
     let mut known = imposed.or(fixed).or(styled).maybe_max(floor);
     drop(style);
-    if known == Size::NONE && !(input.run_mode == RunMode::ComputeSize && input.axis == RequestedAxis::Horizontal) {
+    if known == Size::NONE && !(input.run_mode() == RunMode::ComputeSize && input.axis() == RequestedAxis::Horizontal) {
         let width = measure_width(
             view,
             LayoutInput {
                 axis: RequestedAxis::Horizontal,
                 run_mode: RunMode::ComputeSize,
-                ..*input
+                ..input.contribution()
             },
         );
         known = from_content(known, width.maybe_clamp(min.width, max.width).max(floor.width));
@@ -420,7 +425,7 @@ pub(super) fn geometry<S: super::NodeStyle, L: super::Measure>(
     let ratio = Transfer::find(
         &view.node.style.view(),
         r,
-        (known, input.sizing_mode),
+        (known, input.sizing_mode()),
         adjustment,
         (raw_min, raw_max),
         floor,
@@ -512,34 +517,27 @@ pub fn set_layout_ratio_probe(on: bool) -> bool {
     LAYOUT_RATIO_PROBE.replace(on)
 }
 
-type LayoutRun<'a, V> = dyn FnMut(&mut V, LayoutInput, bool) -> (LayoutOutput, Option<f32>) + 'a;
+type LayoutRun<'a, V> = dyn FnMut(&mut V, super::In<'_>, bool) -> (LayoutOutput, Option<f32>) + 'a;
 
 /// Measure content at the tentative height (the percentage basis), or
 /// min-content at an open width. Only the settled run may place children
 /// or join an inherited formatting context. The bool names that final run.
 pub(super) fn with_ratio<V>(
     view: &mut V,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     ratio: Transfer,
     run: &mut LayoutRun<'_, V>,
 ) -> LayoutOutput {
-    let known = inputs.known_dimensions;
-    let at = |size: f32| LayoutInput {
-        known_dimensions: ratio.set(known, size),
-        ..inputs
-    };
+    let known = inputs.known();
+    let at = |size: f32| inputs.sized(ratio.set(known, size));
     if !ratio.content_minimum {
         return run(view, at(ratio.size), true).0;
     }
     let content = match ratio.axis {
         AbsoluteAxis::Vertical => {
-            let probe = LayoutInput {
-                run_mode: RunMode::ComputeSize,
-                axis: RequestedAxis::Vertical,
-                ..at(ratio.size)
-            };
+            let probe = at(ratio.size).measuring(RequestedAxis::Vertical);
             #[cfg(any(test, feature = "testing"))]
-            let probe = if LAYOUT_RATIO_PROBE.get() && inputs.run_mode == RunMode::PerformLayout {
+            let probe = if LAYOUT_RATIO_PROBE.get() && inputs.run_mode() == RunMode::PerformLayout {
                 at(ratio.size)
             } else {
                 probe
@@ -549,15 +547,9 @@ pub(super) fn with_ratio<V>(
         AbsoluteAxis::Horizontal => {
             run(
                 view,
-                LayoutInput {
-                    run_mode: RunMode::ComputeSize,
-                    axis: RequestedAxis::Horizontal,
-                    available_space: Size {
-                        width: AvailableSpace::MinContent,
-                        height: inputs.available_space.height,
-                    },
-                    ..inputs
-                },
+                inputs
+                    .measuring(RequestedAxis::Horizontal)
+                    .with_width(AvailableSpace::MinContent),
                 false,
             )
             .0

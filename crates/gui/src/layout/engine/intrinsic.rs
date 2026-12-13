@@ -66,6 +66,7 @@ pub(super) struct Widths {
 }
 
 use super::{Measure, Node, NodeStyle, RunStats, Schedule, View, axes, ratio, typed};
+use taffy::GridContainerStyle as _;
 use taffy::{
     AvailableSpace, BoxSizing, CoreStyle, Display, FlexboxContainerStyle, LayoutInput, LayoutOutput, MaybeMath,
     MaybeResolve, Overflow, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode,
@@ -209,7 +210,17 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
         }
         if self.typed.is_none() && self.leaf.is_none() {
             match self.style.display() {
-                Display::Grid => return self.content_width_reads_height,
+                Display::Grid => {
+                    return self
+                        .children
+                        .iter()
+                        .any(|c| c.intrinsic_depends_on_block() || ratio::of(&c.style.view()).is_some())
+                        || self
+                            .style
+                            .view()
+                            .grid_template_rows()
+                            .is_some_and(|mut rows| rows.any(|r| r.is_auto_repetition()));
+                }
                 Display::Flex => {
                     let s = self.style.view();
                     if axes::is_column(s.flex_direction()) && axes::is_multi_line(s.flex_wrap()) {
@@ -219,7 +230,7 @@ impl<S: NodeStyle, L: Measure> Node<S, L> {
                 _ => {}
             }
         }
-        self.child_totals[7] != 0
+        self.child_totals[3] != 0
     }
 }
 
@@ -276,25 +287,38 @@ fn leaf_width<S: NodeStyle, L: Measure>(
     stats.calls = stats.calls.saturating_add(1);
     let mut ran = false;
     let mut answer = |p: LayoutInput| {
-        if let Some(out) = node.cached(&p) {
+        if let Some(out) = node.cached(&p, stats.pass) {
             return out.size.width;
         }
         ran = true;
         let mut overflow = taffy::Rect::ZERO;
+        let recorder = std::cell::Cell::default();
         let out = super::leaf::compute_recording(
-            p,
+            super::In::new(p, &recorder),
             &node.style.view(),
+            node.leaf
+                .as_ref()
+                .map_or(super::MeasureReads::WIDTH_ONLY, Measure::reads),
             S::calc,
             node.leaf.as_ref().is_some_and(Measure::replaced),
             &mut overflow,
             |known, space| {
                 stats.measures = stats.measures.saturating_add(1);
-                node.leaf
-                    .as_ref()
-                    .map_or_else(|| super::Measured::size(Size::ZERO), |l| l.measure(cx, known, space))
+                node.leaf.as_ref().map_or_else(
+                    || super::Measured::size(Size::ZERO),
+                    |l| {
+                        let (known, space) = l.reads().filter(known, space);
+                        l.measure(cx, known, space)
+                    },
+                )
             },
         );
-        node.cache.store(&p, &out, false, false);
+        #[cfg(any(test, feature = "testing"))]
+        if node.trace.variant == super::TraceVariant::Uncached {
+            return out.size.width;
+        }
+        node.last_reads = recorder.get();
+        node.cache.store(&p, &out, false, node.last_reads);
         out.size.width
     };
     let b = second.map_or(0., &mut answer);
@@ -304,8 +328,14 @@ fn leaf_width<S: NodeStyle, L: Measure>(
         stats.ran.count(&input);
     }
     #[cfg(any(test, feature = "testing"))]
-    node.trace
-        .observe(&node.children, input, input, ran, &Widths::fixed(a).output(input));
+    node.trace.observe(
+        &node.children,
+        input,
+        input,
+        node.last_reads,
+        ran,
+        &Widths::fixed(a).output(input),
+    );
     (a, b)
 }
 
@@ -318,15 +348,6 @@ pub(super) fn resolve<S: NodeStyle, L: Measure>(
     stats: &mut RunStats,
 ) -> LayoutInput {
     ratio::project_block_limit(node, &mut input);
-    if node.typed.is_none()
-        && node.leaf.is_none()
-        && matches!(node.style.display(), Display::Block | Display::FlowRoot)
-        && !node.children.is_empty()
-    {
-        // Block uses the available inline size only. It proposes its own
-        // content height to descendants, independently of this keyword.
-        input.available_space.height = AvailableSpace::MaxContent;
-    }
     if input.known_dimensions.width.is_some()
         || input.run_mode == RunMode::PerformHiddenLayout
         || matches!(input.available_space.width, AvailableSpace::Definite(_))
@@ -343,7 +364,7 @@ pub(super) fn resolve<S: NodeStyle, L: Measure>(
                     && !node.children.iter().any(|c| c.style.reads_parent().width))
                 && input.sizing_mode == SizingMode::InherentSize
                 && !node.style.view().size().width.is_sizing_keyword())
-        || node.style.display() == Display::Grid && node.content_width_reads_height
+        || node.style.display() == Display::Grid && node.intrinsic_depends_on_block()
         || node.height_reading_leaf()
     {
         return input;
@@ -483,6 +504,16 @@ fn query<S: NodeStyle, L: Measure>(
     stats: &mut RunStats,
 ) -> Widths {
     stats.calls = stats.calls.saturating_add(1);
+    #[cfg(any(test, feature = "testing"))]
+    if node.trace.variant == super::TraceVariant::Uncached
+        && let Some(replay) = &node.trace.replay
+        && let Some((_, pair)) = replay
+            .widths
+            .iter()
+            .find(|(p, _)| super::trace::same_request(p, &input))
+    {
+        return *pair;
+    }
     let frame = BoxWidths::resolve(node, input);
     let block = frame.block.filter(|_| node.intrinsic_depends_on_block());
     #[cfg(any(test, feature = "testing"))]
@@ -504,6 +535,9 @@ fn query<S: NodeStyle, L: Measure>(
         Widths::fixed(w)
     } else if let Some(t) = frame.transfer.filter(|t| !t.content_minimum) {
         Widths::fixed(t.size)
+    } else if node.leaf.is_none() && node.children.is_empty() && node.style.display() != Display::Grid {
+        // A box without any content has only its insets and limits.
+        frame.outer(Widths::default())
     } else if let Some(pair) = cached.filter(|_| !bypass) {
         frame.outer(pair)
     } else {
@@ -517,8 +551,18 @@ fn query<S: NodeStyle, L: Measure>(
         frame.outer(pair)
     };
     #[cfg(any(test, feature = "testing"))]
-    node.trace
-        .observe(&node.children, input, proposal(None, block), ran, &widths.output(input));
+    if bypass && let Some(replay) = &mut node.trace.replay {
+        replay.widths.push((input, widths));
+    }
+    #[cfg(any(test, feature = "testing"))]
+    node.trace.observe(
+        &node.children,
+        input,
+        proposal(None, block),
+        super::Reads::ALL,
+        ran,
+        &widths.output(input),
+    );
     #[cfg(not(any(test, feature = "testing")))]
     let _ = ran;
     widths
@@ -558,6 +602,8 @@ fn content<S: NodeStyle, L: Measure>(
             width: AvailableSpace::MinContent,
             height,
         };
+        let (_, min) = leaf.reads().filter(known, min);
+        let (known, max) = leaf.reads().filter(known, max);
         let ([a, b], passes) = leaf.measure_pair(cx.worker, known, max, min);
         cx.stats.measures = cx.stats.measures.saturating_add(passes);
         if leaf.reads().width_alone {
@@ -651,8 +697,7 @@ fn inline_widths<S: NodeStyle, L: Measure>(cx: &mut IntrinsicCx<'_, S, L>, leaf:
     }
     let mut measure = |width, objects: &[super::InlineBox]| {
         cx.stats.measures = cx.stats.measures.saturating_add(1);
-        leaf.measure_inline(
-            cx.worker,
+        let (known, space) = leaf.reads().filter(
             Size {
                 width: None,
                 height: cx.block,
@@ -661,10 +706,8 @@ fn inline_widths<S: NodeStyle, L: Measure>(cx: &mut IntrinsicCx<'_, S, L>, leaf:
                 width,
                 height: cx.block.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
             },
-            objects,
-        )
-        .size
-        .width
+        );
+        leaf.measure_inline(cx.worker, known, space, objects).size.width
     };
     let min = measure(AvailableSpace::MinContent, &boxes);
     for (b, width) in boxes.iter_mut().zip(maxima) {

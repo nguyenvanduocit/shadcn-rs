@@ -35,14 +35,16 @@ pub(super) fn current() -> Option<Pass> {
 static TRACE_IDS: crate::engine::IdKind = crate::engine::IdKind::new("layout trace");
 
 /// Bits delivered by an algorithm, for attributing otherwise identical probes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObservedAnswer {
     /// Width and height delivered to this caller, as bits.
     pub size: [u32; 2],
     /// First and last offsets, in bits, from the border-box top.
     pub baselines: [Option<u32>; 2],
-    margins: [u32; 2],
-    through: bool,
+    /// Positive and negative components remain distinct in each set.
+    pub margins: [taffy::CollapsibleMarginSet; 2],
+    /// Collapses through to the next sibling.
+    pub through: bool,
 }
 
 /// One request to a node.
@@ -83,6 +85,21 @@ pub enum QuestionKind {
 }
 
 impl Question {
+    /// Equality of the observed measure identities. Cold output replay
+    /// remains independent of projection and compares the original inputs.
+    pub fn same_measure(&self, other: &Self) -> bool {
+        self.kind() == QuestionKind::Measure && other.kind() == QuestionKind::Measure && self.key.matches(other.key)
+    }
+
+    /// First differing retained field explaining two runs with equal answers.
+    pub fn split_read(&self, other: &Self) -> &'static str {
+        if self.kind() == QuestionKind::Intrinsic {
+            "intrinsic_pair"
+        } else {
+            self.key.difference(other.key)
+        }
+    }
+
     /// The operation requested by the caller, before projection.
     pub fn kind(&self) -> QuestionKind {
         if self.raw.run_mode != taffy::RunMode::ComputeSize {
@@ -125,8 +142,30 @@ pub enum TraceVariant {
     UnclampedFlexItem,
     /// Simulate a row that still freezes an inflexible item at its raw basis.
     StaleRowBasis,
+    /// Use the old row contribution without the flex fraction.
+    StaleRowFraction,
+    /// Project away a wrapping column's available block size.
+    DropAvailableHeight,
+    /// Project away the block size that positions a baseline.
+    DropLineHeight,
     /// Bypass the answer store during independent cold execution.
     Uncached,
+    /// Omit the definiteness getter's read.
+    ForgetDefiniteness,
+    /// Omit the block limit getter's read.
+    ForgetLimit,
+    /// Disregard masked fields at lookup.
+    IgnoreMask,
+    /// Preserve the resolved margin but change its components.
+    CorruptMargin,
+    /// Change only collapse-through.
+    CorruptThrough,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Replay {
+    pub(super) probes: Vec<(LayoutInput, LayoutOutput)>,
+    pub(super) widths: Vec<(LayoutInput, super::intrinsic::Widths)>,
 }
 
 #[derive(Debug, Default)]
@@ -144,10 +183,17 @@ pub(super) struct Trace {
     runs: smallvec::SmallVec<[LayoutInput; 2]>,
     pub(super) summary: Passes,
     pub(super) events: Option<Vec<Question>>,
+    // Deep-chain replay alone. Each root question still builds a fresh
+    // tree. Within it the same raw child measure can recur exponentially.
+    pub(super) replay: Option<Box<Replay>>,
 }
 
 impl Trace {
     pub(super) fn begin(&mut self) -> Scope {
+        // Release has no pass counters. Install a pass only for a trace.
+        if !cfg!(debug_assertions) && self.events.is_none() {
+            return enter(None);
+        }
         let epoch = self.root_epoch.get_or_insert_with(Default::default);
         let id = super::next_run();
         epoch.store(id, Ordering::Relaxed);
@@ -195,10 +241,15 @@ impl Trace {
         children: &[Node<S, L>],
         raw: LayoutInput,
         projected: LayoutInput,
+        reads: super::Reads,
         ran: bool,
         out: &LayoutOutput,
     ) {
         self.sync();
+        if !cfg!(debug_assertions) && self.events.is_none() {
+            return;
+        }
+        let key = super::TraceKey::observed(&projected, reads);
         if ran {
             #[cfg(debug_assertions)]
             if raw.run_mode == taffy::RunMode::ComputeSize {
@@ -208,8 +259,8 @@ impl Trace {
                     self.runs.push(raw);
                 }
             }
-            self.summary.record(&projected);
-            self.summary.answered(&projected, out.size.height);
+            self.summary.record_projection(&projected, key);
+            self.summary.answer_projection(&projected, key, out.size.height);
         }
         let representative = if ran {
             projected
@@ -224,10 +275,7 @@ impl Trace {
                     out.baselines.first.map(f32::to_bits),
                     out.baselines.last.map(f32::to_bits),
                 ],
-                margins: [
-                    out.top_margin.resolve().to_bits(),
-                    out.bottom_margin.resolve().to_bits(),
-                ],
+                margins: [out.top_margin, out.bottom_margin],
                 through: out.margins_can_collapse_through,
             };
             let mut boxes = Vec::new();
@@ -240,7 +288,7 @@ impl Trace {
                 raw,
                 projected,
                 source: representative,
-                key: super::TraceKey::observed(&representative),
+                key,
                 boxes,
                 ran,
                 intrinsic_origin,
@@ -321,6 +369,15 @@ impl<S: NodeStyle, L> Node<S, L> {
         self.compute_pass(space, cx, schedule)
     }
 
+    /// Share bit-identical child subproblems within one fresh replay of a
+    /// chain. No projection, placement or live cache participates.
+    pub fn replay_chain(&mut self) {
+        for c in &mut self.children {
+            c.trace.replay = Some(Box::default());
+            c.replay_chain();
+        }
+    }
+
     /// Capture raw proposals on subsequent passes of this tree.
     pub fn trace_questions(&mut self) {
         self.trace.events.get_or_insert_with(Vec::new);
@@ -338,11 +395,18 @@ impl<S: NodeStyle, L> Node<S, L> {
 
 /// Send an actual question to this node with the normal projection and cache.
 pub fn trace_ask<S: NodeStyle, L: Measure>(node: &mut Node<S, L>, input: LayoutInput, cx: &mut L::Cx) -> LayoutOutput {
-    let mut stats = RunStats {
-        pass: current().map_or_else(super::next_run, |p| p.id),
-        ..RunStats::default()
-    };
-    super::compute(node, input, None, cx, Schedule::default(), &mut stats)
+    node.trace_ask_on(input, cx, Schedule::default())
+}
+
+impl<S: NodeStyle, L: Measure> Node<S, L> {
+    /// Send a parent proposal through the normal cache on a chosen schedule.
+    pub fn trace_ask_on(&mut self, input: LayoutInput, cx: &mut L::Cx, schedule: Schedule) -> LayoutOutput {
+        let mut stats = RunStats {
+            pass: current().map_or_else(super::next_run, |p| p.id),
+            ..RunStats::default()
+        };
+        super::compute(self, input, None, cx, schedule, &mut stats)
+    }
 }
 
 fn uncached<S: NodeStyle, L>(node: &mut Node<S, L>) {
@@ -364,17 +428,25 @@ pub fn cold_answer<S: NodeStyle, L: Measure>(
         return super::intrinsic::width(node, input, cx, Schedule::default(), &mut RunStats::default());
     }
     let input = super::intrinsic::resolve(node, input, cx, Schedule::default(), &mut RunStats::default());
-    let mut view = View {
-        node,
-        cx,
-        schedule: Schedule::default(),
-        stats: &mut RunStats::default(),
-        placing_root: false,
-        grid_measure: None,
-        oof_area: taffy::Size::NONE,
-    };
-    if input.run_mode == taffy::RunMode::PerformHiddenLayout {
-        return taffy::compute_hidden_layout(&mut view, taffy::NodeId::new(super::SELF));
+    node.trace_algorithm(input, cx)
+}
+
+impl<S: NodeStyle, L: Measure> Node<S, L> {
+    /// Ask the underlying algorithm with the supplied limits. Exercises
+    /// open axes which the normal adapter may have already resolved.
+    pub fn trace_algorithm(&mut self, input: LayoutInput, cx: &mut L::Cx) -> LayoutOutput {
+        let mut view = View {
+            node: self,
+            cx,
+            schedule: Schedule::default(),
+            stats: &mut RunStats::default(),
+            placing_root: false,
+            grid_measure: None,
+            oof_area: taffy::Size::NONE,
+        };
+        if input.run_mode == taffy::RunMode::PerformHiddenLayout {
+            return taffy::compute_hidden_layout(&mut view, taffy::NodeId::new(super::SELF));
+        }
+        super::run_own(&mut view, input, None)
     }
-    super::run_own(&mut view, input, None)
 }

@@ -116,3 +116,28 @@ pub(super) fn line_length(basis: f32, min: Option<f32>, margin: f32, floor: f32)
 pub(super) fn clamp_target(target: f32, minimum: f32, maximum: Option<f32>) -> f32 {
     target.maybe_clamp(Some(minimum), maximum).max(0.0)
 }
+
+/// Convert the item's content contribution to its flex fraction and back
+/// in the same float order for both layout paths. A zero inner basis
+/// cannot shrink, even when the content contribution is smaller.
+#[inline]
+pub(super) fn content_main_size(contribution: f32, margin: f32, basis: f32, inner: f32, grow: f32, shrink: f32) -> f32 {
+    let diff = contribution - margin - basis;
+    let grow = grow.max(1.);
+    let scaled = shrink.max(1.) * inner;
+    let fraction = if diff > 0. {
+        diff / grow
+    } else if diff < 0. && scaled != 0. {
+        diff / scaled
+    } else {
+        0.
+    };
+    let delta = if fraction > 0. {
+        grow * fraction
+    } else if fraction < 0. {
+        scaled * fraction
+    } else {
+        0.
+    };
+    basis + delta + margin
+}

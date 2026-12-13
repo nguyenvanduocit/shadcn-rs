@@ -357,3 +357,14 @@ Each class names the question to ask and where it bit us.
     new content. Nothing moves. Then return within the tolerance, and the permission takes effect.
     *FOLLOW-WITHIN r1 (Codex, Claude): restarting a chatcn stream turned follow on and pulled a reader 100 px away back
     to the end (1504 to 1604) with no new content.*
+62. **A key disagrees with what the answer reads.** Does a single-line column run twice when only the
+    available-height keyword changes? Can a wrapped column reuse the wrong line breaks, or a centred child
+    the wrong baseline, when the height changes? Vary one input at a time. Count runs and compare the
+    requested fields with a fresh subtree. Flip definiteness at identical sizes, vary the available height
+    of a fixed paragraph and ask for all four margin modes. Record each optional input at its getter,
+    including forwarded values. Give a leaf neutral values for undeclared inputs. Compare both margin
+    sets and collapse-through, and reject duplicate insertions. Cross the slot limit in one pass and
+    re-ask its first question before trimming at invalidation.
+    *D441. A missed definiteness read returned a 20 px baseline instead of 50. A forwarded limit left
+    an inline child at 60 px after its parent grew to 90.*
+    *IMA-KEYS (#1126, D439). Seeds 3 and 1000000 split equal vertical answers at 66 and 6 px respectively.*

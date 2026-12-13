@@ -33,11 +33,7 @@
 //!   max-content, none under min-content, the space left under a definite
 //!   one.
 //!
-//! The rows' expansion steps map an unknown height to max-content and read
-//! nothing of it. So an answer stands for every available height when each
-//! item's two candidates are the same value and every row's growth limit
-//! equals its base size; the cache then matches it whatever the height
-//! ([`super::cache::Answer::free_height`]).
+//! The grid declares the available block limit because row maximisation reads it.
 //!
 //! An item's `aspect-ratio` is its own to resolve (`ratio.rs`), where
 //! Taffy's grid carries it through the item's size, min and max as definite
@@ -432,14 +428,11 @@ struct Constants {
     inner_node_size: Size<Option<f32>>,
 }
 
-fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: &LayoutInput) -> Constants {
+fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: &super::In<'_>) -> Constants {
     let calc = S::calc;
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        available_space,
-        ..
-    } = *inputs;
+    let known_dimensions = inputs.known();
+    let parent_size = inputs.parent();
+    let available_space = inputs.available();
     let padding = style.padding().resolve_or_zero(parent_size.width, calc);
     let border = style.border().resolve_or_zero(parent_size.width, calc);
     let padding_border = rect_add(padding, border);
@@ -457,7 +450,7 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
         .max_size()
         .maybe_resolve(parent_size, calc)
         .maybe_add(box_sizing_adjustment);
-    let preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
+    let preferred_size = if inputs.sizing_mode() == SizingMode::InherentSize {
         style
             .size()
             .maybe_resolve(parent_size, calc)
@@ -536,26 +529,24 @@ fn constants<S: NodeStyle>(style: &super::ratio::StyleView<S::Ref<'_>>, inputs: 
 /// takes (before any child was asked: Taffy's own algorithm runs).
 pub(super) fn compute<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
 ) -> Option<LayoutOutput> {
     let c = {
         let style = view.node.style.view();
         constants::<S>(&style, &inputs)
     };
     // Taffy's short-circuits: the size is all that was asked and it is known.
-    if inputs.run_mode == RunMode::ComputeSize {
+    if inputs.run_mode() == RunMode::ComputeSize {
         if let Size {
             width: Some(width),
             height: Some(height),
         } = c.outer_node_size
         {
-            view.node.free_answer = true;
             return Some(LayoutOutput::from_outer_size(Size { width, height }));
         }
-        if inputs.axis == RequestedAxis::Horizontal
+        if inputs.axis() == RequestedAxis::Horizontal
             && let Some(width) = c.outer_node_size.width
         {
-            view.node.free_answer = true;
             return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
         }
     }
@@ -1035,6 +1026,17 @@ fn content_height<S: NodeStyle, L: Measure>(
         item.max_content = Some(v);
     } else {
         item.min_content = Some(v);
+        // The two probes have identical inline inputs at a known area
+        // width. A child with no block limit dependency answers both.
+        if area.width.is_some()
+            && view
+                .node
+                .children
+                .get(item.child)
+                .is_some_and(|n| !n.last_reads.has(super::Reads::LIMIT))
+        {
+            item.max_content = Some(v);
+        }
     }
     v
 }
@@ -1212,7 +1214,6 @@ fn contribute<S: NodeStyle, L: Measure>(
 }
 
 /// The track sizing algorithm for the rows: `auto` tracks, span-1 items.
-/// Returns whether the result stands for any available height.
 fn size_rows<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
     s: &mut Scratch,
@@ -1227,7 +1228,6 @@ fn size_rows<S: NodeStyle, L: Measure>(
     if sized(&s.rows, basis, calc) {
         return Some(true);
     }
-    let mut free = true;
     // 11.5 Resolve intrinsic track sizes: one span-1 batch, in document order.
     if !recalled {
         contribute(view, s, inner)?;
@@ -1239,12 +1239,6 @@ fn size_rows<S: NodeStyle, L: Measure>(
             (AvailableSpace::MinContent | AvailableSpace::MaxContent, Some(v)) => v,
             _ => minimum_size,
         };
-        // Under a definite space and under a min- or max-content one the same value?
-        if let Some(v) = limited_min_content
-            && v.to_bits() != minimum_size.to_bits()
-        {
-            free = false;
-        }
         let track = s.rows.get_mut(item.row)?;
         track.base = f32::max(track.base, space);
         // Growth limit (`auto` maximum: the max-content contribution).
@@ -1254,10 +1248,12 @@ fn size_rows<S: NodeStyle, L: Measure>(
     for t in s.rows.iter_mut().filter(|t| t.growth == f32::INFINITY) {
         t.growth = t.base;
     }
-    // Maximising is the same under any space when no row can grow.
-    free &= s.rows.iter().all(|t| {
-        t.base.is_finite() && t.base.to_bits() != (-0.0_f32).to_bits() && t.base.to_bits() == t.growth.to_bits()
-    });
+    let settled = s
+        .rows
+        .iter()
+        .all(|t| t.base.is_finite() && t.base.to_bits() == t.growth.to_bits());
+    // At either keyword track sizing has already computed both endpoints.
+    // Only maximisation can move a base towards its growth limit.
     maximise(&mut s.rows, available);
     // 11.7 Expand flexible tracks: no row is flexible. 11.8 Stretch `auto` tracks.
     let expansion = inner
@@ -1266,7 +1262,7 @@ fn size_rows<S: NodeStyle, L: Measure>(
     if c.align_content == AlignContent::STRETCH {
         stretch_auto(&mut s.rows, c.inner_min_size.height, expansion);
     }
-    Some(free)
+    Some(settled)
 }
 
 /// Taffy's `align_tracks`, left to right.
@@ -1626,7 +1622,7 @@ fn place<S: NodeStyle, L: Measure>(
 #[expect(clippy::too_many_lines, reason = "Taffy's algorithm, step by step, in its order")]
 fn run<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: &LayoutInput,
+    inputs: &super::In<'_>,
     c: &Constants,
     s: &mut Scratch,
 ) -> Option<LayoutOutput> {
@@ -1637,18 +1633,14 @@ fn run<S: NodeStyle, L: Measure>(
     let mut inner = c.inner_node_size;
     let column_sum: f32 = s.columns.iter().map(|t| t.base).sum();
     inner.width = inner.width.or(Some(column_sum));
-    let free = size_rows(view, s, c, inner, recalled)?;
+    let settled = size_rows(view, s, c, inner, recalled)?;
     // Sizing the rows leaves nothing a next run's sizing would read (it
     // sets each base and growth limit afresh, and ends with nothing planned).
     if !recalled {
         remember(view, c, s);
     }
     let row_sum: f32 = s.rows.iter().map(|t| t.base).sum();
-    // The available height is read only when no height is given.
-    let given = inputs.known_dimensions.or(c.preferred_size);
-    if given.height.is_some() || free {
-        view.node.free_answer = true;
-    }
+    let given = inputs.known().or(c.preferred_size);
     let inset = c.content_box_inset;
     let border_box = Size {
         width: given
@@ -1662,8 +1654,25 @@ fn run<S: NodeStyle, L: Measure>(
             .maybe_clamp(c.min_size.height, c.max_size.height)
             .max(c.padding_border_size.height),
     };
-    if inputs.run_mode == RunMode::ComputeSize {
-        return Some(LayoutOutput::from_outer_size(border_box));
+    if inputs.run_mode() == RunMode::ComputeSize {
+        let answer = LayoutOutput::from_outer_size(border_box);
+        // The two keywords use the same limited contribution. If no
+        // row can grow, this traversal proved both answers. Keep each
+        // under its own projection, including the original keyword.
+        if settled
+            && inputs.axis() == RequestedAxis::Vertical
+            && given.height.is_none()
+            && inputs.available_height() == AvailableSpace::MaxContent
+        {
+            use taffy::CacheTree as _;
+            let mut min = inputs.contribution();
+            min.available_space.height = AvailableSpace::MinContent;
+            if !view.node.has_answer(min) {
+                view.node.last_reads = inputs.recorded();
+                view.cache_store(NodeId::new(super::SELF), &min, answer.clone());
+            }
+        }
+        return Some(answer);
     }
     let content_box = Size {
         width: f32::max(0.0, border_box.width - inset.horizontal_axis_sum()),
@@ -1783,17 +1792,17 @@ fn run<S: NodeStyle, L: Measure>(
 /// content's size without it (a content-size probe, which does not read
 /// the preferred size the ratio is carried from), and then laid out at the
 /// larger.
-pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
+pub(super) fn fallback<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> LayoutOutput {
     let mut out = fallback_layout(view, inputs);
-    if inputs.run_mode == RunMode::PerformLayout {
+    if inputs.run_mode() == RunMode::PerformLayout {
         // Taffy owns the general grid algorithm. Read its final placements in
         // the same padding-box coordinates as grid/alignment.rs.
         let style = view.node.style.view();
         let rtl = style.direction().is_rtl();
         let overflow = style.overflow();
         let scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
-        let border = style.border().resolve_or_zero(inputs.parent_size.width, S::calc);
-        let padding = style.padding().resolve_or_zero(inputs.parent_size.width, S::calc);
+        let border = style.border().resolve_or_zero(inputs.parent_width(), S::calc);
+        let padding = style.padding().resolve_or_zero(inputs.parent_width(), S::calc);
         drop(style);
         if view.node.children.is_empty() {
             // Even with no items the padding box belongs to the grid.
@@ -1898,31 +1907,25 @@ fn grid_answer<S: NodeStyle, L: Measure>(
     (super::cache::SizeAnswer::of(&output).output(), view.grid_measure.take())
 }
 
-fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
+fn fallback_layout<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> LayoutOutput {
     if of(&view.node.style.view()).is_none() {
-        return grid_answer(view, inputs).0;
+        return grid_answer(view, inputs.taffy()).0;
     }
     let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
     let Some(ratio) = ratio else {
-        return grid_answer(view, inputs).0;
+        return grid_answer(view, inputs.taffy()).0;
     };
     let basis = initial_block_size(&inputs, Some(ratio));
-    with_ratio(
-        view,
-        LayoutInput {
-            known_dimensions: styled,
-            ..inputs
-        },
-        ratio,
-        &mut |view, mut inputs, last| {
-            if !last && ratio.axis == taffy::AbsoluteAxis::Vertical {
-                inputs.axis = RequestedAxis::Both;
-                inputs.known_dimensions.height = basis;
-            } else if !last {
-                return (super::intrinsic::own(view, inputs), None);
-            }
-            let (out, rows) = grid_answer(view, inputs);
-            (out, rows.map(|h| h + ratio.floor))
-        },
-    )
+    with_ratio(view, inputs.sized(styled), ratio, &mut |view, mut inputs, last| {
+        if !last && ratio.axis == taffy::AbsoluteAxis::Vertical {
+            inputs = inputs.measuring(RequestedAxis::Both).sized(Size {
+                height: basis,
+                ..inputs.known()
+            });
+        } else if !last {
+            return (super::intrinsic::own(view, inputs.contribution()), None);
+        }
+        let (out, rows) = grid_answer(view, inputs.taffy());
+        (out, rows.map(|h| h + ratio.floor))
+    })
 }

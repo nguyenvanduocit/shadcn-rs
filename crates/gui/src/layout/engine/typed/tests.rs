@@ -301,10 +301,9 @@ fn asked_is_idempotent_and_frame_reads_it_as_it_reads_the_input() {
     let calc = <Style as NodeStyle>::calc;
     for seed in 0..20_000_u64 {
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        let mut node: Node<Style, Fixed> = Node::row(style(&mut r), |row| {
+        let node: Node<Style, Fixed> = Node::row(style(&mut r), |row| {
             row.hug(Node::new(Style::default(), Some(Fixed)));
         });
-        node.width_reads_height = r.below(2) == 0;
         let given = input(&mut r);
         let asked = node.asked(given);
         let again = node.asked(asked);
@@ -314,28 +313,13 @@ fn asked_is_idempotent_and_frame_reads_it_as_it_reads_the_input() {
             "seed {seed}: not idempotent"
         );
         let style = node.style.view();
-        let (a, b) = (frame(&style, &given, calc), frame(&style, &asked, calc));
-        let alone = given.run_mode == RunMode::ComputeSize
-            && given.axis == RequestedAxis::Horizontal
-            && !node.width_reads_height;
-        if alone {
-            assert_eq!(
-                format!("{:?}", a.w),
-                format!("{:?}", b.w),
-                "seed {seed}: {given:?} -> {asked:?}"
-            );
-            assert_eq!(
-                format!("{:?}", (a.pb, a.min, a.max)),
-                format!("{:?}", (b.pb, b.min, b.max)),
-                "seed {seed}"
-            );
-        } else {
-            assert_eq!(
-                format!("{a:?}"),
-                format!("{b:?}"),
-                "seed {seed}: {given:?} -> {asked:?}"
-            );
-        }
+        let frame_for = |input| frame(&style, &super::super::In::new(input, &std::cell::Cell::default()), calc);
+        let (a, b) = (frame_for(given), frame_for(asked));
+        assert_eq!(
+            format!("{a:?}"),
+            format!("{b:?}"),
+            "seed {seed}: {given:?} -> {asked:?}"
+        );
     }
 }
 
@@ -343,7 +327,7 @@ fn asked_is_idempotent_and_frame_reads_it_as_it_reads_the_input() {
 /// `AtMost(400)` under a `max-width` of 100 are both `AtMost(100)`.
 #[test]
 fn two_widths_its_max_clamps_to_one_are_one_key() {
-    let mut node: Node<Style, Fixed> = Node::row(
+    let node: Node<Style, Fixed> = Node::row(
         Style {
             max_size: Size {
                 width: length(100.0),
@@ -355,7 +339,6 @@ fn two_widths_its_max_clamps_to_one_are_one_key() {
             row.hug(Node::new(Style::default(), Some(Fixed)));
         },
     );
-    node.width_reads_height = false;
     let at = |w: f32| LayoutInput {
         run_mode: RunMode::ComputeSize,
         sizing_mode: SizingMode::InherentSize,

@@ -80,7 +80,6 @@ struct Item {
     inner_flex_basis: f32,
     violation: f32,
     frozen: bool,
-    content_flex_fraction: f32,
     hypothetical_inner_size: Size<f32>,
     hypothetical_outer_size: Size<f32>,
     target_size: Size<f32>,
@@ -250,13 +249,14 @@ fn self_alignment_safety(alignment: AlignItems, overflows: bool) -> AlignItemsKe
 
 /// Lay `view`'s node out as a flex container for `inputs` (Taffy's
 /// `compute_flexbox_layout`).
-pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: LayoutInput) -> LayoutOutput {
-    let run_mode = inputs.run_mode;
-    let known_dimensions = inputs.known_dimensions;
+pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, inputs: super::In<'_>) -> LayoutOutput {
+    let inputs = super::stack::line_limit(view, inputs);
+    let run_mode = inputs.run_mode();
+    let known_dimensions = inputs.known();
     let contain = view.node.style.view().contain();
     let (styled, ratio) = geometry(view, &inputs, super::intrinsic::own_width);
 
-    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
         if let Size {
             width: Some(width),
             height: Some(height),
@@ -264,7 +264,7 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
         {
             return LayoutOutput::from_outer_size(Size { width, height });
         }
-        if inputs.axis == RequestedAxis::Horizontal
+        if inputs.axis() == RequestedAxis::Horizontal
             && let Some(width) = styled.width
         {
             return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
@@ -274,17 +274,13 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     // The definiteness flags apply only to sizes the parent gave; those
     // from the node's own style are definite.
     let mut known_dimensions_are_definite = inputs
-        .known_dimensions_are_definite
+        .definite()
         .zip_map(known_dimensions, |is_definite, known| is_definite || known.is_none());
     let basis = ratio.and_then(|r| initial_block_size(&inputs, Some(r)));
     if ratio.is_some() {
         known_dimensions_are_definite.height = basis.is_some();
     }
-    let mut inputs = LayoutInput {
-        known_dimensions: styled,
-        known_dimensions_are_definite,
-        ..inputs
-    };
+    let mut inputs = inputs.sized(styled).with_definite(known_dimensions_are_definite);
 
     // A single-line row whose width is not known: sized and laid out as
     // Chrome does (`row::settled_width`).
@@ -305,8 +301,8 @@ pub(super) fn compute<S: NodeStyle, L: Measure>(view: &mut View<'_, S, L>, input
     let mut output = match ratio {
         None => preliminary(view, inputs, false, None).0,
         Some(ratio) => with_ratio(view, inputs, ratio, &mut |view, inputs, last| {
-            if !last && inputs.axis == RequestedAxis::Horizontal {
-                return (super::intrinsic::own(view, inputs), None);
+            if !last && inputs.axis() == RequestedAxis::Horizontal {
+                return (super::intrinsic::own(view, inputs.contribution()), None);
             }
             preliminary(view, inputs, !last && ratio.axis == AbsoluteAxis::Vertical, basis)
         }),
@@ -429,26 +425,23 @@ fn size_lines<S: NodeStyle, L: Measure>(
 #[expect(clippy::too_many_lines, reason = "Taffy's compute_preliminary, ported as one step")]
 fn preliminary<S: NodeStyle, L: Measure>(
     view: &mut View<'_, S, L>,
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     reports: bool,
     basis: Option<f32>,
 ) -> (LayoutOutput, Option<f32>) {
     debug_assert!(
-        !super::intrinsic::horizontal(inputs),
+        !(inputs.run_mode() == RunMode::ComputeSize && inputs.axis() == RequestedAxis::Horizontal),
         "width-only request reached preliminary layout"
     );
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        available_space,
-        run_mode,
-        ..
-    } = inputs;
+    let known_dimensions = inputs.known();
+    let parent_size = inputs.parent();
+    let available_space = inputs.available();
+    let run_mode = inputs.run_mode();
 
     let mut constants = constants::<S>(
         &view.node.style.view(),
         known_dimensions,
-        inputs.known_dimensions_are_definite,
+        inputs.definite(),
         basis,
         parent_size,
         available_space,
@@ -465,7 +458,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     let available_space = determine_available_space(known_dimensions, available_space, &constants);
     let (mut items, mut lines, mut content) = form_lines(view, &mut constants, available_space, reports);
 
-    if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis) {
+    if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis()) {
         let size = Size::ZERO.with_main(dir, constants.container_size.main(dir));
         return (LayoutOutput::from_outer_size(size), content);
     }
@@ -494,7 +487,7 @@ fn preliminary<S: NodeStyle, L: Measure>(
     resolve_cross_axis_auto_margins(&lines, &mut items, &constants);
     let total_line_cross_size = determine_container_cross_size(&lines, known_dimensions, &mut constants);
 
-    if run_mode == RunMode::ComputeSize && inputs.axis != RequestedAxis::Both {
+    if run_mode == RunMode::ComputeSize && inputs.axis() != RequestedAxis::Both {
         return (LayoutOutput::from_outer_size(constants.container_size), content);
     }
 
@@ -615,12 +608,9 @@ fn baseline_item<'a>(lines: &[FlexLine], items: &'a [Item], constants: &Constant
 }
 
 /// Taffy's `compute_empty_container_layout`.
-fn empty_container_layout(inputs: LayoutInput, mut constants: Constants) -> LayoutOutput {
-    let LayoutInput {
-        known_dimensions,
-        run_mode,
-        ..
-    } = inputs;
+fn empty_container_layout(inputs: super::In<'_>, mut constants: Constants) -> LayoutOutput {
+    let known_dimensions = inputs.known();
+    let run_mode = inputs.run_mode();
     let dir = constants.dir;
     if let Some(inner_main_size) = constants.node_inner_size.main(dir) {
         let outer_main_size = inner_main_size + main_sum(constants.content_box_inset, dir);
@@ -629,7 +619,7 @@ fn empty_container_layout(inputs: LayoutInput, mut constants: Constants) -> Layo
     } else {
         empty_container_main_size(&mut constants);
     }
-    if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis) {
+    if run_mode == RunMode::ComputeSize && main_axis_is_requested_axis(dir, inputs.axis()) {
         let size = Size::ZERO.with_main(dir, constants.container_size.main(dir));
         return LayoutOutput::from_outer_size(size);
     }
@@ -891,7 +881,6 @@ fn generate_anonymous_flex_items<S: NodeStyle, L: Measure>(
             hypothetical_outer_size: Size::zero(),
             target_size: Size::zero(),
             outer_target_size: Size::zero(),
-            content_flex_fraction: 0.0,
             baseline: 0.0,
             offset_main: 0.0,
             offset_cross: 0.0,
@@ -1499,6 +1488,13 @@ fn determine_container_main_size<S: NodeStyle, L: Measure>(
 
     let outer_main_size: f32 = match constants.node_outer_size.main(dir) {
         Some(size) => size,
+        None if constants.is_column && !constants.is_wrap => {
+            let total = items
+                .iter()
+                .map(|item| item.hypothetical_outer_size.main(dir))
+                .sum::<f32>();
+            total + sum_axis_gaps(constants.gap.main(dir), items.len()) + main_content_box_inset
+        }
         None => match available_space.main(dir) {
             AvailableSpace::Definite(main_axis_available_space) => {
                 let main_axis_gap = constants.gap.main(dir);
@@ -1567,41 +1563,19 @@ fn determine_container_main_size<S: NodeStyle, L: Measure>(
                 let mut main_size = 0.0;
                 for line in lines.iter() {
                     let line_len = line.len();
-                    for item in line_items_mut(items, line) {
-                        let content_contribution = content_contribution(view, item, available_space, constants);
-                        let margin_sum = main_sum(item.margin, dir);
-                        item.content_flex_fraction = {
-                            let diff = content_contribution - margin_sum - item.flex_basis;
-                            if diff > 0.0 {
-                                diff / 1.0_f32.max(item.flex_grow)
-                            } else if diff < 0.0 {
-                                let scaled_shrink_factor = 1.0_f32.max(item.flex_shrink) * item.inner_flex_basis;
-                                diff / scaled_shrink_factor
-                            } else {
-                                0.0
-                            }
-                        };
-                    }
-
                     let floor_by_largest_item = constants.is_wrap && constants.is_row;
                     let mut largest_item_size = 0.0_f32;
                     let item_main_size_sum = line_items(items, line)
                         .iter()
                         .map(|item| {
-                            let flex_fraction = item.content_flex_fraction;
-                            let flex_contribution = if item.content_flex_fraction > 0.0 {
-                                1.0_f32.max(item.flex_grow) * flex_fraction
-                            } else if item.content_flex_fraction < 0.0 {
-                                let scaled_shrink_factor = 1.0_f32.max(item.flex_shrink) * item.inner_flex_basis;
-                                if scaled_shrink_factor == 0.0 {
-                                    0.0
-                                } else {
-                                    scaled_shrink_factor * flex_fraction
-                                }
-                            } else {
-                                0.0
-                            };
-                            let size = item.flex_basis + flex_contribution + main_sum(item.margin, dir);
+                            let size = flex_item::content_main_size(
+                                content_contribution(view, item, available_space, constants),
+                                main_sum(item.margin, dir),
+                                item.flex_basis,
+                                item.inner_flex_basis,
+                                item.flex_grow,
+                                item.flex_shrink,
+                            );
                             if floor_by_largest_item {
                                 largest_item_size = largest_item_size.max(size);
                             }

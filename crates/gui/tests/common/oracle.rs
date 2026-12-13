@@ -476,6 +476,78 @@ fn flexbox_counted<T: LayoutFlexboxContainer>(
         inputs.available_space.width = AvailableSpace::Definite(width);
         adjusted = true;
     }
+    // D439. Chrome 145 uses the unflexed line under both block keywords
+    // (intrinsic_chrome.html, columnBasis). Let Taffy lay the items out
+    // with both flex factors frozen to obtain the hypothetical sizes.
+    let s = style(tree, id);
+    if !row
+        && s.flex_wrap == FlexWrap::NoWrap
+        && inputs.known_dimensions.height.is_none()
+        && (inputs.sizing_mode == SizingMode::ContentSize
+            || s.size
+                .height
+                .maybe_resolve(inputs.parent_size.height, |_, _| 0.)
+                .is_none())
+        && tree.child_count(id) > 0
+    {
+        inputs.available_space.height = AvailableSpace::MaxContent;
+        use taffy::{MaybeMath, ResolveOrZero};
+        let parent = inputs.parent_size.width;
+        let pb = (s.padding.resolve_or_zero(parent, |_, _| 0.) + s.border.resolve_or_zero(parent, |_, _| 0.))
+            .vertical_axis_sum();
+        let inset = pb
+            + if s.overflow.x == taffy::Overflow::Scroll {
+                s.scrollbar_width
+            } else {
+                0.
+            };
+        let adjust = if s.box_sizing == BoxSizing::ContentBox { pb } else { 0. };
+        let min = s
+            .min_size
+            .height
+            .maybe_resolve(inputs.parent_size.height, |_, _| 0.)
+            .maybe_add(adjust);
+        let max = s
+            .max_size
+            .height
+            .maybe_resolve(inputs.parent_size.height, |_, _| 0.)
+            .maybe_add(adjust);
+        let gap = s.gap.height.resolve_or_zero(Some(0.), |_, _| 0.);
+        let items: Vec<_> = tree
+            .child_ids(id)
+            .filter_map(|n| {
+                let c = style(tree, n);
+                (!c.position.is_out_of_flow() && c.display != Display::None).then_some((n, c.flex_grow, c.flex_shrink))
+            })
+            .collect();
+        for &(n, _, _) in &items {
+            let c = style_mut(tree, n);
+            c.flex_grow = 0.;
+            c.flex_shrink = 0.;
+        }
+        let trial = LayoutInput {
+            run_mode: RunMode::PerformLayout,
+            axis: RequestedAxis::Both,
+            ..inputs
+        };
+        compute_flexbox_layout(tree, id, trial);
+        let mut height = 0.;
+        for &(n, grow, shrink) in &items {
+            let l = layout(tree, n);
+            height += l.size.height
+                + style(tree, n)
+                    .margin
+                    .resolve_or_zero(inputs.known_dimensions.width, |_, _| 0.)
+                    .vertical_axis_sum();
+            let c = style_mut(tree, n);
+            c.flex_grow = grow;
+            c.flex_shrink = shrink;
+        }
+        let total = height + gap * items.len().saturating_sub(1) as f32 + inset;
+        inputs.known_dimensions.height = Some(total.maybe_clamp(min, max).max(pb));
+        inputs.known_dimensions_are_definite.height = false;
+        adjusted = true;
+    }
     let s = style(tree, id);
     // Chrome's wrap-reverse goldens: overflowing stretch aligns to flex-start.
     // Taffy 0.15.1 makes stretch implicitly safe. Compare the same line's

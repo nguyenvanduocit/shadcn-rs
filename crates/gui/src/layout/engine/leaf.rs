@@ -18,9 +18,11 @@
 //!   container and a replaced element do not have), clamped by the axis's
 //!   min and max.
 
+#[cfg(any(test, feature = "testing"))]
+use taffy::LayoutInput;
 use taffy::{
-    AvailableSpace, Baselines, BoxSizing, CollapsibleMarginSet, CoreStyle, LayoutInput, LayoutOutput, MaybeMath,
-    MaybeResolve, Overflow, Rect, ResolveOrZero, RunMode, Size, SizingMode,
+    AvailableSpace, Baselines, BoxSizing, CollapsibleMarginSet, CoreStyle, LayoutOutput, MaybeMath, Overflow, Rect,
+    RunMode, Size, SizingMode,
 };
 
 use super::ratio::{Transfer, leaf_limits, of};
@@ -61,14 +63,15 @@ impl From<Size<f32>> for Measured {
 pub fn compute(
     inputs: LayoutInput,
     style: &impl CoreStyle,
-    calc: impl Fn(*const (), f32) -> f32,
+    calc: fn(*const (), f32) -> f32,
     replaced: bool,
     measure: impl FnMut(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
 ) -> LayoutOutput {
     let mut content = Rect::ZERO;
     compute_recording(
-        inputs,
+        super::In::new(inputs, &std::cell::Cell::default()),
         &super::ratio::StyleView::taffy(style),
+        super::MeasureReads::ALL,
         calc,
         replaced,
         &mut content,
@@ -80,25 +83,22 @@ pub fn compute(
 /// content edges separate so the line can union them with the final padding box.
 #[expect(clippy::arithmetic_side_effects, reason = "f32 layout arithmetic")]
 pub(super) fn compute_recording(
-    inputs: LayoutInput,
+    inputs: super::In<'_>,
     style: &super::ratio::StyleView<impl CoreStyle>,
-    calc: impl Fn(*const (), f32) -> f32,
+    reads: super::MeasureReads,
+    calc: fn(*const (), f32) -> f32,
     replaced: bool,
     content: &mut Rect<f32>,
     mut measure: impl FnMut(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
 ) -> LayoutOutput {
-    let LayoutInput {
-        known_dimensions,
-        parent_size,
-        available_space,
-        sizing_mode,
-        run_mode,
-        ..
-    } = inputs;
+    let known_dimensions = inputs.known();
+
+    let sizing_mode = inputs.sizing_mode();
+    let run_mode = inputs.run_mode();
 
     // Percentage padding and border resolve against the inline size on both axes.
-    let padding = style.padding().resolve_or_zero(parent_size.width, &calc);
-    let border = style.border().resolve_or_zero(parent_size.width, &calc);
+    let padding = inputs.edges(style.padding(), calc);
+    let border = inputs.edges(style.border(), calc);
     let padding_border = padding + border;
     let pb_sum = padding_border.sum_axes();
     let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox {
@@ -112,18 +112,17 @@ pub(super) fn compute_recording(
     // a preferred width whose automatic minimum can exceed that transfer.
     let set = match sizing_mode {
         SizingMode::ContentSize => known_dimensions,
-        SizingMode::InherentSize => known_dimensions.or(style
-            .size()
-            .maybe_resolve(parent_size, &calc)
-            .maybe_add(box_sizing_adjustment)),
+        SizingMode::InherentSize => {
+            known_dimensions.or(inputs.resolve(style.size(), calc).maybe_add(box_sizing_adjustment))
+        }
     };
     let preferred = of(style);
     let limits = if sizing_mode == SizingMode::InherentSize || preferred.is_some() {
         leaf_limits(
             style,
             preferred.filter(|_| set == Size::NONE),
-            style.min_size().maybe_resolve(parent_size, &calc),
-            style.max_size().maybe_resolve(parent_size, &calc),
+            inputs.resolve(style.min_size().map(taffy::Dimension::from), calc),
+            inputs.resolve(style.max_size().map(taffy::Dimension::from), calc),
             box_sizing_adjustment,
         )
     } else {
@@ -172,7 +171,7 @@ pub(super) fn compute_recording(
     // Both sizes known, and the content cannot make either larger: a size
     // probe needs no measure.
     if run_mode == RunMode::ComputeSize
-        && inputs.axis != taffy::RequestedAxis::Both
+        && inputs.axis() != taffy::RequestedAxis::Both
         && has_styles_preventing_being_collapsed_through
         && !ratio.is_some_and(|r| r.content_minimum)
         && let Size {
@@ -228,7 +227,7 @@ pub(super) fn compute_recording(
         width: known_dimensions
             .width
             .map(AvailableSpace::from)
-            .unwrap_or(available_space.width)
+            .unwrap_or(inputs.width())
             .maybe_set(known_dimensions.width)
             .maybe_set(node_size.width)
             .map_definite_value(|size| {
@@ -237,7 +236,13 @@ pub(super) fn compute_recording(
         height: known_dimensions
             .height
             .map(AvailableSpace::from)
-            .unwrap_or(available_space.height)
+            .unwrap_or_else(|| {
+                if reads.available_height || reads.width_reads_height || reads.baseline_reads_height {
+                    inputs.available_height()
+                } else {
+                    AvailableSpace::MaxContent
+                }
+            })
             .maybe_set(known_dimensions.height)
             .maybe_set(node_size.height)
             .map_definite_value(|size| {
