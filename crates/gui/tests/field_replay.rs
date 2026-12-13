@@ -6,6 +6,140 @@ use gui::prelude::*;
 const HEADER: &str = "gui-input-log 3\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n";
 const RECORDED_HEADER: &str = "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n";
 
+#[global_allocator]
+static HEAP: gui::heap::Counting = gui::heap::COUNTING;
+
+#[test]
+fn field_replay_frames_have_flat_live_heap() {
+    use std::fmt::Write as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    if !in_isolated_process("field_replay_frames_have_flat_live_heap") {
+        return;
+    }
+    for (hover, late) in [(false, false), (true, false), (false, true)] {
+        let mut log = format!("{RECORDED_HEADER}0 obs turn\n0 resize 100 100 1\n0 obs grant 0\n0 obs commit\n");
+        for draw in 1..=2048 {
+            writeln!(log, "{draw} obs drawn {draw} {draw}").expect("draw");
+            if hover {
+                writeln!(log, "{draw} obs hover {draw}").expect("hover");
+            }
+            if draw == 1024 || draw == 2048 {
+                writeln!(log, "{draw} obs turn").expect("sampling turn");
+            }
+        }
+        if late {
+            for draw in 1..=2048 {
+                writeln!(log, "2049 obs seen {draw}\n{draw} move 50 50").expect("late input");
+            }
+        }
+        let samples = Arc::new([AtomicU64::new(0), AtomicU64::new(0)]);
+        let probe = samples.clone();
+        let outcome = replay(&log, move || {
+            for (i, delay) in [1024, 2048].into_iter().enumerate() {
+                let probe = probe.clone();
+                gui::clock::after(std::time::Duration::from_millis(delay), move || {
+                    probe[i].store(gui::heap::now().expect("counting allocator").live, Ordering::Relaxed);
+                });
+            }
+            || div().size(100.0).into_element()
+        });
+        assert_eq!(outcome, Replayed::Clean);
+        let [half, end] = samples.each_ref().map(|n| n.load(Ordering::Relaxed));
+        assert!(half > 0 && end > 0);
+        println!("field replay live bytes at draws 1024 and 2048 (hover={hover}, late={late}): {half}, {end}");
+        assert!(
+            end.saturating_sub(half) <= 1024,
+            "retained heap grew from {half} to {end}"
+        );
+    }
+}
+
+#[test]
+fn field_replay_frames_route_late_input_and_hover_after_restart() {
+    use std::fmt::Write as _;
+    use std::sync::{Arc, Mutex};
+
+    let play = |log: &str| {
+        let clicks = Arc::new(Mutex::new(Vec::new()));
+        let trace = Arc::clone(&clicks);
+        let outcome = replay(log, move || {
+            move || {
+                let trace = Arc::clone(&trace);
+                div()
+                    .size(100.0)
+                    .on_click(move |_| {
+                        trace.lock().unwrap().push(gui::clock::current_nanos());
+                    })
+                    .into_element()
+            }
+        });
+        assert_eq!(outcome, Replayed::Clean);
+        clicks.lock().unwrap().clone()
+    };
+    gui::testing::run_seeded(4, &[], |seed| {
+        let mut rng = gui::testing::Rng::new(seed);
+        let mut log = format!(
+            "{RECORDED_HEADER}0 obs turn\n0 obs uncommitted\n0 obs drawn 1 0\n0 resize 100 100 1\n\
+         0 obs grant 0\n0 obs commit\n1 obs drawn 2 1\n1 obs seen 1\n"
+        );
+        let mut live = gui::compositor::Compositor::new(gui::text::Glyphs::for_os());
+        let mut at = 0;
+        for n in 1..=100 {
+            if n == 2 {
+                at = 1;
+            }
+            if n >= 3 {
+                at += 1 + rng.below(9);
+                writeln!(log, "{at} obs drawn {n} {at}").unwrap();
+            }
+            live.compose(at * 1_000_000);
+            if (3..99).contains(&n) && rng.below(4) == 0 {
+                writeln!(log, "{at} obs present-pending {n}").unwrap();
+            } else {
+                live.did_present();
+            }
+        }
+        // Resize fallback blits the same presentation across later vblanks.
+        // Even a failed blit must leave the earlier successful draw hittable.
+        for later in at + 1..=at + 70 {
+            writeln!(log, "{later} obs drawn 100 {later}\n{later} obs present-pending 100").unwrap();
+            live.tick(later * 1_000_000);
+        }
+        // The sticky selection still names the empty window after the live
+        // timeline has aged out the corresponding draw.
+        log.push_str("1100 obs turn\n2 move 50 50\n2 down\n2 up\n1100 obs hover 99\n");
+        assert!(play(&log).is_empty());
+        // Resolve the same producer stamps on the live timeline. The idle hover
+        // carries its own selection independently of the most recent input.
+        let timeline = live.timeline();
+        let mut expected = Vec::new();
+        for i in 0..32u64 {
+            let turn = 1101 + i;
+            let stamp = match i % 3 {
+                0 => 1,
+                1 => at,
+                _ => rng.below(at),
+            };
+            let seen = timeline.seen_at(stamp * 1_000_000);
+            let gui::compositor::Seen::Frame(frame) = seen else {
+                panic!("expected a numbered presentation");
+            };
+            writeln!(
+                log,
+                "{turn} obs turn\n{turn} obs seen {frame}\n{stamp} move 50 50\n{stamp} down\n{stamp} up\n{turn} obs hover 99"
+            )
+            .unwrap();
+            if matches!(timeline.resolve(seen), gui::compositor::Shown::Frame(_)) {
+                expected.push(turn * 1_000_000);
+            }
+        }
+        assert_eq!(play(&log), expected);
+        assert_eq!(play(&log), expected);
+    });
+}
+
 fn short_watch() -> Watch {
     Watch {
         window: std::time::Duration::from_millis(300),

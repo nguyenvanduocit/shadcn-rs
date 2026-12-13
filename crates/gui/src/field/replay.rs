@@ -861,8 +861,7 @@ fn session<C: FnOnce() -> crate::Element + Clone + 'static>(
     let outcome = crate::engine::attempt(|| {
         let mut scenario =
             Scenario::field_replay(setup, options, log.header.size, log.header.scale).map_err(|e| e.to_string())?;
-        let (played, heap) =
-            crate::heap::measure(|| crate::compositor::replay::play(&mut scenario, &log, Some(&mut driver)));
+        let (played, heap) = crate::heap::measure(|| crate::compositor::replay::play(&mut scenario, &log, &mut driver));
         TRACE.with_borrow_mut(|t| {
             if let Some(t) = t {
                 t.work.allocations = heap.map(|heap| heap.allocations);
@@ -873,7 +872,7 @@ fn session<C: FnOnce() -> crate::Element + Clone + 'static>(
     let trace = TRACE.with_borrow_mut(Option::take).unwrap_or_default();
     phase(WatchPhase::Engine);
     let mut result = match outcome {
-        Ok(Ok(_)) => driver.finish(&trace),
+        Ok(Ok(())) => driver.finish(&trace),
         Ok(Err(why)) => driver.diverged(&trace, why),
         Err(failure) => {
             failure.dismiss();
@@ -1552,10 +1551,14 @@ mod tests {
             let timer = 2 + rng.below(5);
             let next = up_turn + 1;
             let next_turn = up_turn + timer + rng.below(10);
+            let frame = 1 + rng.below(1000);
+            let newer = frame + 1;
             let log = format!(
                 "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed {seed}\nwall 0\n\
                  {start} obs turn\n{grant} obs turn\n{grant} obs grant {present}\n{grant} obs commit\n\
-                 {} obs turn\n{press} move 10 10\n{down_turn} obs turn\n{press} down\n\
+                 {grant} obs drawn {frame} {present}\n{press} obs seen {frame}\n\
+                 {} obs turn\n{press} move 10 10\n{press} obs drawn {newer} {press}\n\
+                 {down_turn} obs turn\n{press} down\n\
                  {up_turn} obs turn\n{press} up\n{next_turn} obs turn\n{next} obs grant {}\n{next_turn} obs commit\n\
                  {} obs turn\n",
                 press - 1,

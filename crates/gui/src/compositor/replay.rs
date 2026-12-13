@@ -21,8 +21,8 @@
 
 use std::time::Duration;
 
-use super::Shown;
 use super::input_log::{Event, InputLog, Observation, Routed, Router, Stamped, Told};
+use super::{Seen, Shown};
 #[cfg(test)]
 use std::{cell::RefCell, rc::Rc};
 
@@ -1315,25 +1315,200 @@ fn f64_from(i: usize) -> f64 {
     f64::from(u32::try_from(i).unwrap_or(u32::MAX))
 }
 
+#[test]
+fn field_replay_frames_match_live_dispatch_at_eviction() {
+    use super::{Commit, Compositor};
+    use std::fmt::Write as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let clicks = Arc::new(AtomicUsize::new(0));
+    let page = {
+        let clicks = clicks.clone();
+        move || {
+            let clicks = clicks.clone();
+            div()
+                .size(100.0)
+                .on_click(move |_| {
+                    clicks.fetch_add(1, Ordering::Relaxed);
+                })
+                .into_element()
+        }
+    };
+    let mut live = Scenario::measuring(page.clone(), 100, 100, 1.0).unwrap();
+    live.settle().unwrap();
+    let mut compositor = Compositor::new(crate::text::Glyphs::for_os());
+    let mut commit = Commit::default();
+    commit.between(compositor.committed(), live.parts().1.compositor.committed());
+    compositor.apply(&mut commit);
+    let mut log = String::from(
+        "gui-input-log 4\nplatform other\nwindow 100 100 1\nseed 0\nwall 1234\n\
+        0 obs turn\n0 resize 100 100 1\n0 obs grant 0\n0 obs commit\n",
+    );
+    for draw in 1..=100u64 {
+        compositor.compose(draw * 1_000_000);
+        compositor.did_present();
+        writeln!(log, "{draw} obs drawn {draw} {draw}").unwrap();
+    }
+    let timeline = compositor.timeline();
+    for (stamp, number, expected) in [(1, 36, 0), (37, 37, 1), (100, 100, 1)] {
+        let seen = timeline.seen_at(stamp * 1_000_000);
+        assert_eq!(seen, Seen::Frame(number));
+        let shown = timeline.resolve(seen);
+        for input in [
+            Input::PointerMoved { x: 50., y: 50. },
+            Input::MouseDown { x: 50., y: 50. },
+            Input::MouseUp { x: 50., y: 50. },
+        ] {
+            live.pipeline_mut().input_shown(input, &shown);
+        }
+        let live_clicks = clicks.swap(0, Ordering::Relaxed);
+        assert_eq!(live_clicks, expected);
+        let recorded =
+            format!("{log}101 obs turn\n{stamp} obs seen {number}\n{stamp} move 50 50\n{stamp} down\n{stamp} up\n");
+        let page = page.clone();
+        assert_eq!(
+            crate::field::replay(&recorded, move || page),
+            crate::field::Replayed::Clean
+        );
+        assert_eq!(clicks.swap(0, Ordering::Relaxed), live_clicks, "frame {number}");
+    }
+}
+
 /// A line of a recorded log, in its order.
 #[derive(Clone, Copy)]
 enum Line<'a> {
-    Event(&'a Stamped),
+    Event(&'a Stamped, Option<Seen>),
     Observed(Observation),
+    PendingDraw(u64, Option<f64>),
+    ResizeFallback(Option<f64>),
+}
+
+#[derive(Clone, Copy)]
+enum Retention {
+    None,
+    KeepDraw,
+    LastRead(u64),
+}
+
+struct RecordedPresentation {
+    number: u64,
+    present_at: u64,
+    shown: Option<Shown>,
+    blank: bool,
+}
+
+#[derive(Default)]
+struct RecordedFrames {
+    window: std::collections::VecDeque<RecordedPresentation>,
+    evicted: Option<u64>,
+}
+
+impl RecordedFrames {
+    fn enter(&mut self, frame: RecordedPresentation) {
+        super::enter_presentation(
+            &mut self.window,
+            frame,
+            |p| p.present_at,
+            |p| self.evicted = Some(p.number),
+        );
+    }
+
+    fn resolve(&self, n: u64) -> Result<(Shown, bool), String> {
+        let Some(frame) = self.window.iter().rev().find(|p| p.number == n) else {
+            return Ok((Shown::Gone(n), false));
+        };
+        debug_assert!(frame.shown.is_some(), "released replay frame {n} before its last read");
+        frame
+            .shown
+            .clone()
+            .map(|shown| (shown, frame.blank))
+            .ok_or_else(|| format!("released replay frame {n} before its last read"))
+    }
+
+    fn routed(&self, s: &Scenario, routed: Option<Seen>) -> Result<(Shown, bool), String> {
+        match routed {
+            Some(Seen::Frame(n)) => self.resolve(n),
+            Some(Seen::BeforeFirst) => Ok((Shown::BeforeFirst, false)),
+            None => Ok((s.shown(), false)),
+        }
+    }
+
+    fn last_read(&mut self, n: u64) {
+        if let Some(frame) = self.window.iter_mut().rev().find(|p| p.number == n) {
+            frame.shown = None;
+        }
+    }
+}
+
+// A recorded number and the replay compositor's own number can differ.
+// Neither an evicted frame nor a synthesized blank has local hit tables.
+fn compositor_stamp(shown: &Shown, blank: bool) -> Seen {
+    if blank || matches!(shown, Shown::Gone(_)) {
+        Seen::Frame(u64::MAX)
+    } else {
+        shown.seen()
+    }
 }
 
 /// A recorded log's lines in the one order the render thread wrote them
 /// (ADR-0033): its events and what it did between them.
-fn lines(log: &InputLog) -> Vec<(Line<'_>, f64)> {
+fn lines(log: &InputLog) -> Vec<(Line<'_>, f64, Retention)> {
     let mut lines = Vec::with_capacity(log.events.len().saturating_add(log.observed.len()));
     let mut observed = log.observed.iter().peekable();
+    let mut routed = None;
     for (i, e) in log.events.iter().enumerate() {
         while let Some(o) = observed.next_if(|o| o.after <= i) {
-            lines.push((Line::Observed(o.what), o.at));
+            if let Observation::Seen(frame) = o.what {
+                routed = Some(frame.map_or(Seen::BeforeFirst, Seen::Frame));
+            }
+            lines.push((Line::Observed(o.what), o.at, Retention::None));
         }
-        lines.push((Line::Event(e), e.at));
+        lines.push((Line::Event(e, routed), e.at, Retention::None));
     }
-    lines.extend(observed.map(|o| (Line::Observed(o.what), o.at)));
+    lines.extend(observed.map(|o| (Line::Observed(o.what), o.at, Retention::None)));
+    // A resize fallback ticks and blits the previous image. Its draw record
+    // repeats the last composed frame number. A pending marker describes
+    // that particular attempt, even if its number has appeared before.
+    let mut previous = None;
+    for (line, _, _) in &mut lines {
+        match *line {
+            Line::Observed(Observation::Drawn(n, at)) => {
+                if previous.as_ref().is_some_and(|(number, _)| *number == n) {
+                    *line = Line::ResizeFallback(at);
+                }
+                previous = Some((n, line));
+            }
+            Line::Observed(Observation::PresentPending(n)) => {
+                if let Some((number, last)) = &mut previous
+                    && *number == n
+                    && let Line::Observed(Observation::Drawn(_, at)) = **last
+                {
+                    **last = Line::PendingDraw(n, at);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Walking backward pairs each last read with its producing draw. A seen
+    // marker selects a frame; only a subsequent input consumes it.
+    let mut needed = crate::hash::Set::default();
+    for (line, _, retention) in lines.iter_mut().rev() {
+        let frame = match *line {
+            Line::Observed(Observation::Drawn(n, _)) => {
+                if needed.remove(&n) {
+                    *retention = Retention::KeepDraw;
+                }
+                continue;
+            }
+            Line::Observed(Observation::Hover(Some(n))) => n,
+            Line::Event(e, Some(Seen::Frame(n))) if !matches!(e.event, Event::Told(_)) => n,
+            _ => continue,
+        };
+        if needed.insert(frame) {
+            *retention = Retention::LastRead(frame);
+        }
+    }
     lines
 }
 
@@ -1356,14 +1531,21 @@ fn lines(log: &InputLog) -> Vec<(Line<'_>, f64)> {
 /// routes in what was drawn last.
 #[cfg(test)]
 pub(crate) fn replay_observed(s: &mut Scenario, log: &InputLog) -> std::collections::BTreeMap<u64, Shown> {
-    play(s, log, None).expect("a recorded replay")
+    let mut observed = std::collections::BTreeMap::new();
+    play_lines(s, log, None, Some(&mut observed)).expect("a recorded replay");
+    observed
 }
 
-pub(crate) fn play(
+pub(crate) fn play(s: &mut Scenario, log: &InputLog, field: &mut Driver) -> Result<(), String> {
+    play_lines(s, log, Some(field), None)
+}
+
+fn play_lines(
     s: &mut Scenario,
     log: &InputLog,
     mut field: Option<&mut Driver>,
-) -> Result<std::collections::BTreeMap<u64, Shown>, String> {
+    mut observed: Option<&mut std::collections::BTreeMap<u64, Shown>>,
+) -> Result<(), String> {
     // Mail is delivered where the log took it, and nowhere else.
     let synthetic = field.is_some() && log.observed.is_empty();
     let recorded_turns = field.is_some() && !synthetic;
@@ -1398,14 +1580,6 @@ pub(crate) fn play(
     };
     // The log draws its frames itself.
     let draws = log.observed.iter().any(|o| matches!(o.what, Observation::Drawn(..)));
-    let unpresented: crate::hash::Set<_> = log
-        .observed
-        .iter()
-        .filter_map(|o| match o.what {
-            Observation::PresentPending(frame) => Some(frame),
-            _ => None,
-        })
-        .collect();
     // Input went straight to the UI here (the render thread made afresh):
     // the UI scrolls the wheels, as it did live.
     let mut diverted = false;
@@ -1421,18 +1595,9 @@ pub(crate) fn play(
     );
     // The latest display time a frame was drawn for.
     let mut drawn_for = 0_u64;
-    // The live frames drawn, as the replay drew each.
-    let mut frames: std::collections::BTreeMap<u64, Shown> = std::collections::BTreeMap::new();
-    // The live frames drawn before any commit: empty windows.
-    let mut blank: crate::hash::Set<u64> = crate::hash::Set::default();
-    // The frame the events are routed in, as the log last said.
-    let mut routed: Option<Option<u64>> = None;
-    let shown_for =
-        |s: &Scenario, routed: Option<Option<u64>>, frames: &std::collections::BTreeMap<u64, Shown>| match routed {
-            Some(Some(n)) => frames.get(&n).cloned().unwrap_or_else(|| s.shown()),
-            Some(None) => Shown::BeforeFirst,
-            None => s.shown(),
-        };
+    // Numbered presentations still needed by this log, including whether
+    // each was an empty window drawn before the first commit.
+    let mut frames = RecordedFrames::default();
     let offset = if field.is_some() { 0.0 } else { 1.0 };
     let nanos = |seconds: f64| {
         Duration::try_from_secs_f64((seconds + offset).max(0.0))
@@ -1446,10 +1611,10 @@ pub(crate) fn play(
         }
     };
     let mut next_frame = 0;
-    for (index, (line, line_at)) in lines(log).into_iter().enumerate() {
+    for (index, (line, line_at, retention)) in lines(log).into_iter().enumerate() {
         if let Some(field) = &mut field {
             if field.before(index, |at| advance(s, at)) {
-                return Ok(frames);
+                return Ok(());
             }
             if synthetic && nanos(line_at) >= next_frame && index != 0 {
                 let time = nanos(line_at);
@@ -1471,7 +1636,7 @@ pub(crate) fn play(
                     s.advance_replay(Duration::from_nanos(nanos(line_at)), clock::advance_turn);
                 }
             }
-            Line::Event(e) => {
+            Line::Event(e, routed) => {
                 if let Some(field) = &field
                     && !matches!(e.event, Event::Told(_))
                 {
@@ -1496,7 +1661,7 @@ pub(crate) fn play(
                         wheeled |= phase.stops_a_fling(precise);
                         let at = clock::instant_of(now);
                         let input = Input::diverted_wheel(point, delta, at, precise, phase);
-                        let shown = shown_for(s, routed, &frames);
+                        let (shown, _) = frames.routed(s, routed)?;
                         s.send_shown(input, shown);
                     }
                     // The live compositor had no scene yet: it found no
@@ -1508,13 +1673,8 @@ pub(crate) fn play(
                         precise,
                         phase,
                     } => {
-                        let shown = shown_for(s, routed, &frames);
-                        // A frame drawn live before any commit routes into
-                        // nothing (no tables: what its empty ones found).
-                        let seen = match routed {
-                            Some(Some(n)) if blank.contains(&n) => super::Seen::Frame(u64::MAX),
-                            _ => shown.seen(),
-                        };
+                        let (shown, blank) = frames.routed(s, routed)?;
+                        let seen = compositor_stamp(&shown, blank);
                         let h = s.parts().1;
                         match h.compositor.dispatch_wheel(super::WheelInput {
                             point,
@@ -1538,7 +1698,8 @@ pub(crate) fn play(
                     }
                     Routed::Ui(Input::PointerMoved { x, y }) if pressed => {
                         s.take_pull();
-                        let seen = shown_for(s, routed, &frames).seen();
+                        let (shown, blank) = frames.routed(s, routed)?;
+                        let seen = compositor_stamp(&shown, blank);
                         if let Some(first) = held.push(now, x, y, seen) {
                             send_move(s, first);
                         }
@@ -1564,7 +1725,7 @@ pub(crate) fn play(
                                 field.before(index.saturating_add(1), |at| {
                                     advance(s, at);
                                 });
-                                return Ok(frames);
+                                return Ok(());
                             }
                             if matches!(told, Told::Paste { .. }) {
                                 field.paste()?;
@@ -1587,12 +1748,12 @@ pub(crate) fn play(
                             Input::MouseUp { .. } | Input::Blur => pressed = false,
                             _ => {}
                         }
-                        let shown = shown_for(s, routed, &frames);
+                        let (shown, _) = frames.routed(s, routed)?;
                         s.send_shown(input, shown);
                     }
                 }
             }
-            Line::Observed(Observation::Seen(n)) => routed = Some(n),
+            Line::Observed(Observation::Seen(_)) => {}
             Line::Observed(Observation::Frame(n, digest)) => {
                 if let Some(field) = &mut field {
                     field.digest(n, digest)?;
@@ -1664,7 +1825,7 @@ pub(crate) fn play(
                     watchdog::phase(WatchPhase::Mail { site, nth });
                     loop {
                         if watchdog::cancelled() {
-                            return Ok(frames);
+                            return Ok(());
                         }
                         match s.mail_logged(at, watchdog::POLL) {
                             crate::mailbox::Delivery::Arrived => break,
@@ -1689,28 +1850,45 @@ pub(crate) fn play(
             // window, which input routed in it finds nothing in, as live
             // (the replay's own compositor already holds the app's first
             // frame).
-            Line::Observed(Observation::Drawn(n, present)) if uncommitted => {
+            Line::ResizeFallback(present) => {
                 let present = present.map_or_else(clock::current_nanos, nanos);
                 drawn_for = drawn_for.max(present);
-                let mut empty =
-                    super::Presented::of(&crate::scene::Scene::new(log.header.size, log.header.scale, None), 0);
-                empty.frame = n;
-                empty.present_at = present;
-                frames.insert(n, Shown::Frame(std::sync::Arc::new(empty)));
-                blank.insert(n);
+                s.compositor().tick(present);
             }
-            Line::Observed(Observation::Drawn(n, present)) => {
+            Line::Observed(Observation::Drawn(n, present)) | Line::PendingDraw(n, present) => {
                 // At the display time the live compositor ticked to (ahead
                 // of the clock, as live: the UI's clock runs on meanwhile).
                 let present = present.map_or_else(clock::current_nanos, nanos);
                 drawn_for = drawn_for.max(present);
-                let h = s.parts().1;
-                h.draw_observed(present, !unpresented.contains(&n));
-                let shown = s.shown();
-                if !recorded_turns {
-                    s.pipeline_mut().converge(&shown);
+                let presented = !matches!(line, Line::PendingDraw(..));
+                let keep = presented && matches!(retention, Retention::KeepDraw);
+                let shown = if uncommitted {
+                    (keep || observed.is_some()).then(|| {
+                        let mut empty =
+                            super::Presented::of(&crate::scene::Scene::new(log.header.size, log.header.scale, None), 0);
+                        empty.frame = n;
+                        empty.present_at = present;
+                        Shown::Frame(std::sync::Arc::new(empty))
+                    })
+                } else {
+                    s.parts().1.draw_observed(present, presented);
+                    let shown = s.shown();
+                    if !recorded_turns {
+                        s.pipeline_mut().converge(&shown);
+                    }
+                    Some(shown)
+                };
+                if let (Some(archive), Some(shown)) = (observed.as_deref_mut(), &shown) {
+                    archive.insert(n, shown.clone());
                 }
-                frames.insert(n, shown);
+                if presented {
+                    frames.enter(RecordedPresentation {
+                        number: n,
+                        present_at: present,
+                        shown: shown.filter(|_| keep),
+                        blank: uncommitted,
+                    });
+                }
             }
             Line::Observed(Observation::Hover(frame)) => {
                 advance(s, line_at);
@@ -1718,10 +1896,13 @@ pub(crate) fn play(
                     field.action();
                 }
                 let shown = match frame {
-                    Some(n) => frames
-                        .get(&n)
-                        .cloned()
-                        .ok_or_else(|| format!("hover frame {n} was not drawn"))?,
+                    Some(n) => {
+                        let (shown, _) = frames.resolve(n)?;
+                        if matches!(shown, Shown::Gone(_)) && frames.evicted.is_none_or(|last| n > last) {
+                            return Err(format!("hover frame {n} was not drawn"));
+                        }
+                        shown
+                    }
                     None => Shown::BeforeFirst,
                 };
                 s.pipeline_mut().converge(&shown);
@@ -1764,6 +1945,9 @@ pub(crate) fn play(
                 s.pipeline_mut().recommit();
             }
         }
+        if let Retention::LastRead(n) = retention {
+            frames.last_read(n);
+        }
         // One side holds a gesture's latch at a time, moving with the
         // route (ADR-0033): none on the compositor while input goes
         // straight to the UI, and a gesture the compositor scrolls a
@@ -1782,7 +1966,7 @@ pub(crate) fn play(
     if let Some(field) = &mut field
         && field.before(field.eof(), |at| advance(s, at))
     {
-        return Ok(frames);
+        return Ok(());
     }
     watchdog::phase(WatchPhase::Engine);
     flush(s, &mut held);
@@ -1807,7 +1991,7 @@ pub(crate) fn play(
                 s.settle().map_err(|e| e.to_string())?;
             }
         }
-        return Ok(frames);
+        return Ok(());
     }
     // Past the last display time a frame was drawn for: the timeline goes
     // forward.
@@ -1815,7 +1999,7 @@ pub(crate) fn play(
         clock::advance_to(Duration::from_nanos(drawn_for));
     }
     s.settle().map_err(|e| e.to_string())?;
-    Ok(frames)
+    Ok(())
 }
 
 /// The wheel gesture each side latched, by identity: the UI's, and the
@@ -2064,6 +2248,24 @@ fn a_flinging_list() -> Scenario {
     s.settle().expect("a frame");
     s.compositor().set_flings(true);
     s
+}
+
+#[test]
+fn field_replay_frames_resize_fallback_keeps_the_original_scroll_position() {
+    let mut s = a_flinging_list();
+    // Live blits the previous image while the resize commit is outstanding.
+    // Its repeated number must keep the scroll position before the wheel.
+    let log = "gui-input-log 4\nplatform other\nwindow 100 100 1\n\
+               1 obs drawn 51 1\n2 obs seen 51\n2 move 50 50\n3 wheel lines 0 -1 none\n\
+               4 resize 100 120 1\n5 obs grant 7\n6 obs drawn 51 7\n\
+               8 obs commit\n9 obs drawn 52 10\n";
+    let frames = replay_observed(&mut s, &InputLog::parse(log).unwrap());
+    let offset = |n| match &frames[&n] {
+        Shown::Frame(p) => p.scroll[0].offset.1,
+        other => panic!("missing frame {n}: {other:?}"),
+    };
+    assert_eq!(offset(51), 0.0);
+    assert!(offset(52) > 0.0);
 }
 
 /// Codex r11 2: a trackpad's gesture lifted at 20 ms, then a compositor
@@ -3232,7 +3434,7 @@ fn run_faulted(faults: &[(usize, Fault)], tag: usize) -> Option<Faulted> {
 #[cfg(test)]
 fn diverted_input(log: &InputLog) -> bool {
     let mut diverted = false;
-    lines(log).into_iter().any(|(line, _)| match line {
+    lines(log).into_iter().any(|(line, _, _)| match line {
         Line::Observed(Observation::Diverted) => {
             diverted = true;
             false
@@ -3241,8 +3443,8 @@ fn diverted_input(log: &InputLog) -> bool {
             diverted = false;
             false
         }
-        Line::Event(_) => diverted,
-        Line::Observed(_) => false,
+        Line::Event(..) => diverted,
+        Line::Observed(_) | Line::PendingDraw(..) | Line::ResizeFallback(_) => false,
     })
 }
 

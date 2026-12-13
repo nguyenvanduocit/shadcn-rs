@@ -1347,6 +1347,24 @@ pub const RETAIN: u64 = 250_000_000;
 /// (ADR-0015): `min(ceil(RETAIN / interval) + 1, KEPT)`.
 pub const KEPT: usize = 64;
 
+/// Enter one successful presentation and release everything outside the
+/// input window. Replay uses recorded frame numbers and the same vblanks.
+fn enter_presentation<T>(
+    shown: &mut std::collections::VecDeque<T>,
+    frame: T,
+    present_at: fn(&T) -> u64,
+    mut release: impl FnMut(T),
+) {
+    let start = present_at(&frame).saturating_sub(RETAIN);
+    shown.push_back(frame);
+    // Keep the frame showing at the start of the time window.
+    while shown.len() > KEPT || shown.get(1).is_some_and(|next| present_at(next) < start) {
+        if let Some(oldest) = shown.pop_front() {
+            release(oldest);
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Timeline {
     /// Shown, oldest first.
@@ -1543,16 +1561,15 @@ impl OnScreen {
             frame.present_at,
             t.shown.back().map(|b| (b.frame, b.present_at))
         );
-        let start = frame.present_at.saturating_sub(RETAIN);
-        t.shown.push_back(frame);
-        // The oldest goes once the next one showed before the start: one
-        // that showed up to it is kept.
-        while t.shown.len() > KEPT || t.shown.get(1).is_some_and(|next| next.present_at < start) {
-            if let Some(p) = t.shown.pop_front() {
+        enter_presentation(
+            &mut t.shown,
+            frame,
+            |p| p.present_at,
+            |p| {
                 t.gone = Some(p.frame);
                 let_go.push_back(p);
-            }
-        }
+            },
+        );
     }
 
     /// The stamp of what the display showed at `t` (nanoseconds on the
