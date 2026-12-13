@@ -585,6 +585,9 @@ struct Retained {
 
 /// What a chunk is recorded from.
 enum Input {
+    /// The prior input was taken for recording. If drawing unwinds, the
+    /// old display has no matching input and the retry must record again.
+    Recording,
     /// A node's box and content, as in its paint space.
     Node {
         node: Box<FrameNode>,
@@ -1298,11 +1301,13 @@ impl Painter {
         self.reclaim();
         let target = (size, scale, text.generation(), background);
         let log = frame.slot_changes.since(&mut self.read);
-        let same = self.target == Some(target) && !resend;
-        self.target = Some(target);
+        // A failed record has consumed the slot log and may have moved
+        // buffers out of the scene. Rebuild from the frame on its retry.
+        let same = self.target.take() == Some(target) && !resend;
         match log {
             Since::Logged(log) if same => {
                 if self.record_scroll_only(frame, log, commit) {
+                    self.target = Some(target);
                     self.stats.chunks = self.scene.chunks.len();
                     return;
                 }
@@ -1334,6 +1339,7 @@ impl Painter {
             self.stats.prop_writes = commit.properties.count();
         }
         self.stats.chunks = self.scene.chunks.len();
+        self.target = Some(target);
     }
 
     /// Scroll-only writes preserve the hit table and every recording that
@@ -3462,12 +3468,12 @@ impl Painter {
         let cull = band;
         // A chunk that held as many the last time it recorded (`steady`)
         // records straight into a display with room for that (`Pool`);
-        // one new, or whose size changed, into scratch first, then moved
-        // into the display that fits what it recorded.
+        // one new, previously empty or whose size changed, into scratch
+        // first. An empty recording can then keep its published display.
         let last = self.chunks.get(&id).map(|r| (r.display.items.len(), r.steady));
         op.resume_shape(self.chunks.get(&id).and_then(|r| r.pieces.last().copied()));
         let mut display = match last {
-            Some((held, true)) => Some(self.blank(held)),
+            Some((held, true)) if held > 0 => Some(self.blank(held)),
             _ => None,
         };
         let mut scratch = std::mem::take(&mut self.recording);
@@ -3483,17 +3489,18 @@ impl Painter {
             Some(d) => &mut d.items,
             None => &mut scratch,
         };
-        // The node as recorded, written over what the chunk kept of it.
-        let mut fresh = None;
-        let view: &FrameNode = match self.chunks.get_mut(&id) {
-            Some(Retained {
-                input: Input::Node { node: kept, .. },
-                ..
-            }) => {
-                in_space_into(node, kept);
+        // Reuse the old box and content buffers, but publish this input
+        // together with the display only after the picture has drawn.
+        let view = match self
+            .chunks
+            .get_mut(&id)
+            .map(|r| std::mem::replace(&mut r.input, Input::Recording))
+        {
+            Some(Input::Node { node: mut kept, .. }) => {
+                in_space_into(node, &mut kept);
                 kept
             }
-            _ => fresh.insert(Box::new(in_space(node))),
+            _ => Box::new(in_space(node)),
         };
         text.clear_drawn();
         let mut target = Target {
@@ -3507,12 +3514,12 @@ impl Painter {
             if !view.look.invisible {
                 // A text input's content, under its own clip.
                 if matches!(view.content, Content::Input { .. }) {
-                    record_content(&mut target, view, text, caret);
+                    record_content(&mut target, &view, text, caret);
                 }
-                record_overlay(&mut target, view);
+                record_overlay(&mut target, &view);
             }
         } else {
-            record_node(view, &mut target, text, cull, caret);
+            record_node(&view, &mut target, text, cull, caret);
         }
         let recorded = target.items.len();
         // It stays steady while the display taken for what it held the
@@ -3524,13 +3531,23 @@ impl Painter {
             Some(d) => d,
             None => {
                 self.recording_peak = self.recording_peak.max(recorded);
-                let mut d = self.blank(recorded);
-                let m = Arc::get_mut(&mut d);
-                debug_assert!(m.is_some(), "a display just taken is shared with nothing");
-                if let Some(m) = m {
-                    m.items.append(&mut scratch);
+                if let Some(old) = self
+                    .chunks
+                    .get(&id)
+                    .filter(|r| recorded == 0 && r.display.items.is_empty() && r.display.site == node.charged.site)
+                {
+                    Arc::clone(&old.display)
+                } else {
+                    let mut d = self.blank(recorded);
+                    let m = Arc::get_mut(&mut d);
+                    debug_assert!(m.is_some(), "a display just taken is shared with nothing");
+                    if let Some(m) = m {
+                        m.items.append(&mut scratch);
+                        d
+                    } else {
+                        Arc::new(Display::new(std::mem::take(&mut scratch)))
+                    }
                 }
-                d
             }
         };
         self.recording = scratch;
@@ -3541,19 +3558,18 @@ impl Painter {
             op.unchanged(self.chunks.get(&id).is_some_and(|r| r.display.items == display.items));
         }
         text.pin_drawn();
-        let replaced = match (self.chunks.get_mut(&id), fresh) {
-            (Some(r), None) => {
-                if let Input::Node {
-                    snap: s,
-                    caret: c,
-                    scale: k,
-                    text: g,
-                    cull: was_cull,
-                    ..
-                } = &mut r.input
-                {
-                    (*s, *c, *k, *g, *was_cull) = (snap, caret, scale, generation, cull);
-                }
+        let input = Input::Node {
+            node: view,
+            snap,
+            caret,
+            scale,
+            text: generation,
+            cull,
+        };
+        let replaced = match self.chunks.entry(id) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                let r = entry.into_mut();
+                r.input = input;
                 text.unpin(&r.pieces);
                 text.swap_drawn(&mut r.pieces);
                 r.properties = moved;
@@ -3561,35 +3577,21 @@ impl Painter {
                 r.steady = steady;
                 Some(std::mem::replace(&mut r.display, Arc::clone(&display)))
             }
-            (_, fresh) => {
-                let pieces = text.take_drawn();
-                let input = Input::Node {
-                    node: fresh.unwrap_or_else(|| Box::new(in_space(node))),
-                    snap,
-                    caret,
-                    scale,
-                    text: generation,
-                    cull,
-                };
-                self.chunks
-                    .insert(
-                        id,
-                        Retained {
-                            input,
-                            display: Arc::clone(&display),
-                            pieces,
-                            properties: moved,
-                            seen: now,
-                            steady,
-                        },
-                    )
-                    .map(|old| {
-                        text.unpin(&old.pieces);
-                        old.display
-                    })
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(Retained {
+                    input,
+                    display: Arc::clone(&display),
+                    pieces: text.take_drawn(),
+                    properties: moved,
+                    seen: now,
+                    steady,
+                });
+                None
             }
         };
-        if let Some(old) = replaced {
+        if let Some(old) = replaced
+            && !Arc::ptr_eq(&old, &display)
+        {
             self.retire(old);
         }
         display
@@ -4923,6 +4925,98 @@ fn tables_differ(frame: &Frame, a: &Scene, b: &Scene) -> Option<String> {
 #[expect(clippy::arithmetic_side_effects, reason = "test rooms are far from overflowing")]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Debug)]
+    struct TestPicture {
+        black: bool,
+        panic_on_draw: Arc<AtomicBool>,
+    }
+
+    impl PartialEq for TestPicture {
+        fn eq(&self, other: &Self) -> bool {
+            self.black == other.black && Arc::ptr_eq(&self.panic_on_draw, &other.panic_on_draw)
+        }
+    }
+
+    impl crate::chunk::Picture for TestPicture {
+        fn draw(&self, area: Bounds, _: f32, _: u64, items: &mut Vec<Item>) {
+            if self.black {
+                items.push(Item::Rect {
+                    bounds: area,
+                    color: Color::BLACK,
+                });
+                assert!(
+                    !self.panic_on_draw.swap(false, Ordering::Relaxed),
+                    "picture panicked after emitting its rectangle"
+                );
+            }
+        }
+    }
+
+    fn picture_scene(black: crate::Signal<bool>) -> (crate::Scenario, Arc<AtomicBool>) {
+        use crate::prelude::*;
+        let panic_on_draw = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&panic_on_draw);
+        let mut scene = crate::Scenario::measuring(
+            move || {
+                crate::div().background(Color::WHITE).child(
+                    crate::drawing(move || {
+                        crate::chunk::Drawing::new(TestPicture {
+                            black: black.get(),
+                            panic_on_draw: Arc::clone(&flag),
+                        })
+                    })
+                    .width(40.0)
+                    .height(40.0),
+                )
+            },
+            40,
+            40,
+            1.0,
+        )
+        .unwrap();
+        scene.settle().unwrap();
+        (scene, panic_on_draw)
+    }
+
+    #[test]
+    fn recovered_picture_frame_shows_black_at_center() {
+        let black = crate::Signal::new(false);
+        let (mut scene, panic_on_draw) = picture_scene(black);
+        assert_eq!(scene.shot(false).unwrap().pixel(20, 20), Some([255; 4]));
+        scene.act("show black", || black.set(true));
+        panic_on_draw.store(true, Ordering::Relaxed);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scene.settle())).is_err());
+        assert!(!panic_on_draw.load(Ordering::Relaxed));
+        scene.settle().unwrap();
+        assert_eq!(scene.shot(false).unwrap().pixel(20, 20), Some([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn retry_after_picture_panic_matches_fresh_recording() {
+        let black = crate::Signal::new(false);
+        let (mut scene, panic_on_draw) = picture_scene(black);
+        let mut painter = Painter::default();
+        let mut text = TextSystem::new();
+        let mut commit = Commit::default();
+        let mut record = |p: &mut Painter, f: &Frame| {
+            p.record(f, &mut text, (40, 40), 1.0, Color::WHITE, true, &mut commit);
+            p.scene()
+                .items()
+                .filter(|i| matches!(i, Item::Rect { color, .. } if *color == Color::BLACK))
+                .count()
+        };
+        assert_eq!(record(&mut painter, scene.last()), 0);
+        scene.act("show black", || black.set(true));
+        scene.settle().unwrap();
+        panic_on_draw.store(true, Ordering::Relaxed);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| record(&mut painter, scene.last()))).is_err());
+        assert!(!panic_on_draw.load(Ordering::Relaxed));
+        let expected = record(&mut Painter::default(), scene.last());
+        assert_eq!(expected, 1);
+        assert_eq!(record(&mut painter, scene.last()), expected);
+    }
 
     #[test]
     fn resizing_a_former_clip_owner_does_no_gpu_work() {

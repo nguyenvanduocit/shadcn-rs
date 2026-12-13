@@ -502,6 +502,8 @@ pub struct TextSystem {
     /// Scratch: the runs and inline boxes of the key a piece is looked up by.
     key_runs: Vec<PieceRun>,
     key_boxes: Vec<(usize, u32, u32, u32, u64)>,
+    /// Parley resolves a family list as it is pushed into the builder.
+    family_names: Scratch<parley::style::FontFamilyName<'static>>,
     /// Scratch [`TextSystem::draw`] works in.
     scratch: DrawScratch,
     /// Pieces kept shaped while a retained paint chunk shows them (ADR-0016),
@@ -562,6 +564,7 @@ pub(crate) struct LiveCaches {
     drawn: Scratch<u64>,
     key_runs: Vec<PieceRun>,
     key_boxes: Vec<(usize, u32, u32, u32, u64)>,
+    family_names: Scratch<parley::style::FontFamilyName<'static>>,
     scratch: DrawScratch,
     pinned: Map<u64, u32>,
     units: Units,
@@ -590,6 +593,7 @@ impl TextSystem {
             drawn: std::mem::take(&mut self.drawn),
             key_runs: std::mem::take(&mut self.key_runs),
             key_boxes: std::mem::take(&mut self.key_boxes),
+            family_names: std::mem::take(&mut self.family_names),
             scratch: std::mem::take(&mut self.scratch),
             pinned: std::mem::take(&mut self.pinned),
             units: std::mem::take(&mut self.units),
@@ -616,6 +620,7 @@ impl TextSystem {
             drawn,
             key_runs,
             key_boxes,
+            family_names,
             scratch,
             pinned,
             units,
@@ -637,6 +642,7 @@ impl TextSystem {
         self.drawn = drawn;
         self.key_runs = key_runs;
         self.key_boxes = key_boxes;
+        self.family_names = family_names;
         self.scratch = scratch;
         self.pinned = pinned;
         self.units = units;
@@ -704,10 +710,13 @@ fn hash_of(content: &str, key: &ShapeKey) -> u64 {
 /// monospace` do; what none has falls back per script. Chrome's
 /// `monospace` on macOS is Menlo (its default fixed font), where
 /// fontique's is Courier, which lacks the symbols code shows (✓, ✗).
-fn family(family: FontFamily) -> ParleyFamily<'static> {
+fn family<'a>(
+    family: FontFamily,
+    scratch: &'a mut Scratch<parley::style::FontFamilyName<'static>>,
+) -> ParleyFamily<'a> {
     use parley::style::{FontFamilyName, GenericFamily as Generic};
     use std::borrow::Cow;
-    let mut stack = Vec::with_capacity(family.names.len().saturating_add(2));
+    let stack = scratch.reuse();
     stack.extend(family.names.iter().map(|n| FontFamilyName::Named(Cow::Borrowed(*n))));
     let generic = match family.generic {
         GenericFamily::SansSerif => Generic::SansSerif,
@@ -721,33 +730,44 @@ fn family(family: FontFamily) -> ParleyFamily<'static> {
         GenericFamily::SystemUi => Generic::SystemUi,
     };
     stack.push(FontFamilyName::Generic(generic));
-    ParleyFamily::List(Cow::Owned(stack))
+    ParleyFamily::List(stack.as_slice().into())
 }
 
 /// Parley properties for a style: the font, its size (also its `opsz`, as
 /// Chrome's `font-optical-sizing: auto` sets it), weight, slant, tracking,
 /// `tnum`, the line height, and overflow wrapping (`break-word`).
-fn properties(s: &StyleKey, brush: u32) -> Vec<StyleProperty<'static, u32>> {
+fn properties(
+    b: &mut parley::RangedBuilder<'_, u32>,
+    stack: &mut Scratch<parley::style::FontFamilyName<'static>>,
+    s: &StyleKey,
+    brush: u32,
+    range: Option<Range<usize>>,
+) {
     let size = f32::from_bits(s.size);
-    let mut props = vec![
-        StyleProperty::FontFamily(family(s.family)),
+    let variations = [FontVariation::new(parley::setting::Tag::new(b"opsz"), size)];
+    let features = [FontFeature::new(parley::setting::Tag::new(b"tnum"), 1)];
+    let mut push = |prop| match &range {
+        Some(range) => b.push(prop, range.clone()),
+        None => b.push_default(prop),
+    };
+    for prop in [
+        StyleProperty::FontFamily(family(s.family, stack)),
         StyleProperty::FontSize(size),
         StyleProperty::FontWeight(FontWeight::new(f32::from(s.weight))),
         StyleProperty::FontStyle(if s.italic { FontStyle::Italic } else { FontStyle::Normal }),
         StyleProperty::LetterSpacing(f32::from_bits(s.tracking) * size),
         StyleProperty::LineHeight(LineHeight::Absolute(f32::from_bits(s.line_height))),
         StyleProperty::OverflowWrap(OverflowWrap::BreakWord),
-        StyleProperty::FontVariations(parley::FontVariations::List(std::borrow::Cow::Owned(vec![
-            FontVariation::new(parley::setting::Tag::new(b"opsz"), size),
-        ]))),
+        StyleProperty::FontVariations(parley::FontVariations::List(variations.as_slice().into())),
         StyleProperty::Brush(brush),
-    ];
+    ] {
+        push(prop);
+    }
     if s.tabular_nums {
-        props.push(StyleProperty::FontFeatures(parley::FontFeatures::List(
-            std::borrow::Cow::Owned(vec![FontFeature::new(parley::setting::Tag::new(b"tnum"), 1)]),
+        push(StyleProperty::FontFeatures(parley::FontFeatures::List(
+            features.as_slice().into(),
         )));
     }
-    props
 }
 
 /// The inline box id of the padding at the start of run `index`.
@@ -780,6 +800,7 @@ impl TextSystem {
             drawn: Scratch::default(),
             key_runs: Vec::new(),
             key_boxes: Vec::new(),
+            family_names: Scratch::default(),
             scratch: DrawScratch::default(),
             pinned: Map::default(),
             whole_origins: cfg!(all(unix, not(target_os = "macos"))),
@@ -971,17 +992,19 @@ impl TextSystem {
         // after its "/". Every judgement of where a line may break (lines,
         // min-content, pretty, balance, clamp) reads this one analysis.
         b.set_line_break_override(Some(parley::CHROMIUM_LINE_BREAK_OVERRIDE));
-        for prop in properties(&key.base, 0) {
-            b.push_default(prop);
-        }
+        properties(&mut b, &mut self.family_names, &key.base, 0, None);
         for run in &key.runs {
             let range = run.range.0.saturating_add(lead)..run.range.1.saturating_add(lead);
             if range.is_empty() {
                 continue;
             }
-            for prop in properties(&run.style, run.index.saturating_add(1)) {
-                b.push(prop, range.clone());
-            }
+            properties(
+                &mut b,
+                &mut self.family_names,
+                &run.style,
+                run.index.saturating_add(1),
+                Some(range),
+            );
         }
         // A run's horizontal padding takes room in the line as more letter
         // spacing after the character before it and after its own last
@@ -3055,6 +3078,7 @@ impl TextSystem {
         self.frame = frame.saturating_add(1);
         self.drawn.clear();
         self.drawn.trim();
+        self.family_names.trim();
         self.scratch.trim();
         TextDecorations::sweep();
     }

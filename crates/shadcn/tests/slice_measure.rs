@@ -362,6 +362,31 @@ fn slice_select_open_close() {
 
 #[test]
 #[ignore = "a measurement: run in release with --ignored --nocapture"]
+fn slice_select_first_open_allocations() {
+    let measured = [(1000, 2029), (10000, 2027)].map(|(n, limit)| {
+        let open = Signal::new(false);
+        let mut scene = Scenario::measuring(move || select_page(n, open, Some(0)), 800, 600, 1.0).expect("select");
+        scene.settle().expect("closed");
+        assert!(scene.open_layers().is_empty());
+        let first = measure(&mut scene, || open.set(true));
+        assert!(!scene.open_layers().is_empty());
+        print(&format!("select first-open budget n={n}"), first);
+        (first, limit)
+    });
+    for (first, limit) in measured {
+        assert_eq!((first.setups, first.unmounts), (0, 0));
+        assert!(first.bindings <= 9);
+        if !cfg!(debug_assertions) {
+            assert!(
+                (1..=limit).contains(&first.frame_alloc),
+                "{first:?}, allocation limit {limit}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "a measurement: run in release with --ignored --nocapture"]
 fn slice_item_aligned_select_open_close() {
     let mut first_open_cost = None;
     for (n, deep) in [(1000, 900), (10000, 9000)] {

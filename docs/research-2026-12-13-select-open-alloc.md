@@ -1,0 +1,8 @@
+
+# Measuring first-open Select allocations
+
+Tessera enables a thread-local counter only around the operation under test, and checks a construction that must allocate before testing cheap clones (`references/tessera/crates/tessera-components/tests/modifier_allocations.rs:59–93`). Viva measures component interactions after preparing their fixtures and enforces an explicit allocation limit (`references/viva/internal/componentdemo/benchmark_test.go:12–27,84–86`).
+
+For #1134 the operation is the first frame of opening an item-aligned Select at row zero in a settled, previously closed scene. Use a fresh scene for each size. The existing SLICE harness measures UI-thread frame allocations outside headless commit and reports bindings, setups and unmounts alongside them. The release limits are 2,029 at 1k options and 2,027 at 10k. Allocation stacks explain costs; the uninstrumented frame counter decides the budget.
+
+Round 2 uses two observations after a user callback unwinds. Ephyra's bbtree repro compares the state after a panic during a split with the state after the same operation completes (`references/ephyra/case-studies/bbtree/bugs/bbtree-get-or-insert-closure-panic-in-split-abo/posted.md:92–115`). For painting, compare the retried recording to a fresh painter on the same frame and read the center pixel from the presented image. For scratch recovery, Burin warms its fixture and compares the late workload with its control after repeated frames (`references/burin/tests/perf_suite.rs:590–620`). Our recovery test measures live bytes in an isolated process after each of four font-stack pulses.

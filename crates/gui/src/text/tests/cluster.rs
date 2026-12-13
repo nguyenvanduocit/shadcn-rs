@@ -323,6 +323,22 @@ struct Report {
 fn generate(seed: u64) -> Report {
     let mut report = Report::default();
     let base = style(16.0, 24.0, 400);
+    // A fresh single-style shape supplies the expected advance. Comparing
+    // two mixed-style shapes could let both pick the same stale family.
+    let mut rng = crate::random::Rng::new(seed);
+    let probe = "iiiW".repeat(rng.index(6).saturating_add(1));
+    let mono = base.clone().family(FontFamily::GEIST_MONO);
+    let mut reused = TextSystem::new();
+    for (paragraph, span) in [(&base, &mono), (&mono, &base)] {
+        let expected = TextSystem::new().measure(probe.as_str(), span, None).0;
+        assert_ne!(TextSystem::new().measure(probe.as_str(), paragraph, None).0, expected);
+        let runs = [run(0..probe.len(), span.clone())];
+        assert_eq!(
+            reused.measure(Paragraph::new(&probe, &runs), paragraph, None).0,
+            expected,
+            "seed {seed}: run family"
+        );
+    }
     for (ci, &(name, cluster)) in CLUSTERS.iter().enumerate() {
         let chars = cluster.chars().count();
         let mut splits: Vec<Split> = (1..chars).map(Split::From).collect();
@@ -353,7 +369,7 @@ fn generate(seed: u64) -> Report {
                         },
                         ..base.clone()
                     };
-                    let other = match rng.index(3) {
+                    let mut other = match rng.index(3) {
                         0 => ResolvedText {
                             size: 20.0,
                             ..t.clone()
@@ -367,6 +383,11 @@ fn generate(seed: u64) -> Report {
                             ..t.clone()
                         },
                     };
+                    // Alternate the run's fallback stack length across cases.
+                    // The base and run share the shaper's family scratch.
+                    if direction == Direction::Rtl {
+                        other.family = FontFamily::GEIST_MONO.names(&["Unlisted test face", crate::text::MONO]);
+                    }
                     let (head, tail) = if direction == Direction::Rtl {
                         ("\u{5d0}\u{5d1} ", " \u{5d2}\u{5d3}")
                     } else {
