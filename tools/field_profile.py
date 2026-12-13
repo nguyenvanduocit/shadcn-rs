@@ -149,6 +149,8 @@ def get_varint(buf, pos: int) -> tuple[int, int]:
             raise FormatError("varint exceeds u64")
         result |= (byte & 0x7F) << shift
         if byte < 0x80:
+            if shift and byte == 0:
+                raise FormatError("non-canonical varint")
             return result, pos
         shift += 7
 

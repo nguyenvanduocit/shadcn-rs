@@ -41,8 +41,8 @@ const STATUSES: [u16; 5] = [202, 400, 413, 500, 304];
 const PAGE_NAMES: [&str; 4] = ["Home", "Search", "Settings", "Details"];
 
 pub(super) fn offline_worker(name: &str) -> (Worker, Stub) {
-    let dir = testkit::folder(name);
     let stub = Stub::start();
+    let dir = testkit::folder(name);
     let mut config = Config::new(gui::field::App::new("field", "1"), &dir);
     config.endpoint = stub.url.clone();
     let transport = super::Transport::new(&config).unwrap();
@@ -64,6 +64,199 @@ pub(super) fn drain(worker: &mut Worker) {
     worker.send(false);
     worker.finish_answers(std::time::Duration::from_secs(30));
     assert!(worker.flight.is_empty());
+}
+
+/// Drive the worker's real POST/answer channels without a socket, scheduler, or clock.
+struct Relay {
+    posts: std::sync::mpsc::Receiver<super::Post>,
+    answers: std::sync::mpsc::Sender<super::Answer>,
+}
+
+impl Relay {
+    fn worker(config: Config, session: &str) -> (Worker, Self) {
+        let (requests, posts) = std::sync::mpsc::channel();
+        let (answers, received) = std::sync::mpsc::channel();
+        let transport = super::Transport {
+            requests,
+            answers: received,
+        };
+        let worker = Worker::new(
+            config,
+            transport,
+            session.into(),
+            Arc::default(),
+            Arc::default(),
+            Wall::fixed(0),
+        );
+        (worker, Self { posts, answers })
+    }
+
+    fn receive(&self) -> (String, Vec<Value>) {
+        let post = self.posts.try_recv().expect("worker submitted a POST");
+        assert!(!post.rum);
+        let lines: Vec<_> = post
+            .groups
+            .iter()
+            .flat_map(|(group, range)| &group[range.clone()])
+            .collect();
+        let body = format!(
+            "[{}]",
+            lines.into_iter().map(String::as_str).collect::<Vec<_>>().join(",")
+        );
+        let logs: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert!(body.len() <= 5_000_000 && logs.len() <= 1000);
+        (post.id, logs)
+    }
+
+    fn answer(&self, id: String, outcome: super::Outcome) {
+        self.answers.send(super::Answer { id, outcome }).unwrap();
+    }
+}
+
+/// Every physical repeat must form exactly the one committed batch whose ACK was suppressed.
+fn replay_order(batches: &[Vec<Value>], suppressed: &[Value]) -> Result<Vec<u64>, &'static str> {
+    let mut seen = HashSet::new();
+    let mut ordered = Vec::new();
+    let mut repeats = 0usize;
+    for batch in batches {
+        let mut copies = 0usize;
+        for log in batch {
+            let key = if log["kind"] == "session" {
+                (log["session_id"].as_str(), None)
+            } else {
+                (None, Some(log["id"].as_u64().ok_or("missing fixture id")?))
+            };
+            if seen.insert(key) {
+                ordered.extend(key.1);
+            } else {
+                copies = copies.saturating_add(1);
+            }
+        }
+        if copies > 0 {
+            if copies != batch.len() || batch != suppressed {
+                return Err("the replay differs from the batch whose ACK was suppressed");
+            }
+            repeats = repeats.saturating_add(1);
+        }
+    }
+    if repeats != 1 || batches.iter().filter(|batch| batch.as_slice() == suppressed).count() != 2 {
+        return Err("expected the identical suppressed batch twice");
+    }
+    Ok(ordered)
+}
+
+#[test]
+fn replay_of_an_acknowledged_group_cannot_stand_in_for_the_lost_ack() {
+    let zero = vec![serde_json::json!({"id":0})];
+    let two = vec![serde_json::json!({"id":2})];
+    assert!(replay_order(&[zero.clone(), two.clone(), two.clone()], &zero).is_err());
+    assert_eq!(replay_order(&[zero.clone(), zero.clone(), two], &zero), Ok(vec![0, 2]));
+}
+
+#[test]
+fn held_session_ack_at_exit_is_uncertain() {
+    const CHILD: &str = "TELEMETRY_HELD_SESSION_ACK";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let dir = testkit::folder("held-session");
+        std::fs::create_dir_all(&dir).unwrap();
+        let spool = dir.join("spool");
+        std::fs::write(&spool, b"refuse groups").unwrap();
+        let (received, receipt) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let stub = Stub::before_log_reply(move || {
+            received.send(()).unwrap();
+            held.recv().unwrap();
+        });
+        let config = Config::new(gui::field::App::new("held", "1"), &dir)
+            .endpoint(&stub.url)
+            .rum_application("");
+        let telemetry = crate::Telemetry::start(config.clone());
+        receipt.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        let posted = stub.logs();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0]["session_id"], telemetry.session());
+        if mode == "carry" {
+            std::fs::remove_file(&spool).unwrap();
+            std::fs::create_dir(&spool).unwrap();
+        }
+        drop(telemetry);
+        release.send(()).unwrap();
+        if mode == "carry" {
+            let (mut restart, relay) = Relay::worker(config, "next");
+            restart
+                .spool
+                .put(Kind::Window, &[r#"{"kind":"window"}"#.to_owned()], epoch_millis());
+            restart.send(false);
+            let (_, batch) = relay.receive();
+            assert_eq!(batch.len(), 3);
+            assert_eq!(batch.iter().filter(|log| **log == posted[0]).count(), 1);
+            let window = batch.iter().find(|log| log["kind"] == "window").unwrap();
+            assert!(window.get("dropped.spool").is_none());
+        }
+        return;
+    }
+    for mode in ["refused", "carry"] {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "worker::conserve::held_session_ack_at_exit_is_uncertain",
+                "--nocapture",
+            ])
+            .env(CHILD, mode)
+            .output()
+            .unwrap();
+        let summary = String::from_utf8(child.stderr).unwrap();
+        assert!(child.status.success(), "{summary}");
+        assert!(!summary.lines().any(|s| s.starts_with("spool ")), "{summary}");
+        assert_eq!(
+            summary.lines().any(|s| s == "uncertain 1"),
+            mode == "refused",
+            "{summary}"
+        );
+    }
+}
+
+#[test]
+fn timed_out_prefix_is_reoffered_and_only_unsent_logs_count_as_lost() {
+    let dir = testkit::folder("unanswered-prefix");
+    let config = Config::new(gui::field::App::new("field", "1"), &dir);
+    let (mut worker, relay) = Relay::worker(config, "abc");
+    for item in worker.spool.items() {
+        worker.spool.remove(&item.name);
+    }
+    let spool = dir.join("spool");
+    let saved = dir.join("saved");
+    std::fs::rename(&spool, &saved).unwrap();
+    std::fs::write(&spool, b"refuse group writes").unwrap();
+    let lines: Vec<_> = (0..1001).map(|id| serde_json::json!({"id":id}).to_string()).collect();
+    worker.spool.put(Kind::Other, &lines, 1);
+    worker.spool.put(Kind::Other, &[r#"{"id":1001}"#.to_owned()], 2);
+    worker.send(false);
+    let (id, batch) = relay.receive();
+    assert_eq!(batch.len(), 1000);
+    relay.answer(id, super::Outcome::Unanswered);
+    worker.apply_ready();
+    // The retry was refused, but the first request could have been committed.
+    worker.send(false);
+    let (id, retry) = relay.receive();
+    assert_eq!(retry, batch);
+    relay.answer(id, super::Outcome::Retry);
+    worker.apply_ready();
+    std::fs::remove_file(&spool).unwrap();
+    std::fs::rename(saved, &spool).unwrap();
+    worker.finish_with(Worker::apply_ready);
+    let mut restart = Spool::in_folder(&dir, "next".into());
+    restart.put(Kind::Window, &[r#"{"kind":"window"}"#.to_owned()], 3);
+    let items = restart.items();
+    assert_eq!(items.len(), 2);
+    assert_eq!(restart.claim(&items[0].name).unwrap().1, lines[..1000]);
+    let window: Value = serde_json::from_str(&restart.claim(&items[1].name).unwrap().1[0]).unwrap();
+    assert_eq!(window["dropped.spool"], 2);
+}
+
+#[test]
+fn seed_17_timeout_precedes_relay_receipt() {
+    generated_retry(17);
 }
 
 #[test]
@@ -114,67 +307,168 @@ fn field_send_c_replay_hard_stop() {
 }
 
 #[test]
-fn field_send_c_generated_retries() {
-    for seed in [1, 17, 71] {
-        let (mut worker, stub) = offline_worker(&format!("retry-{seed}"));
-        let mut rng = Rng(seed);
-        let mut ids = Vec::new();
-        for group in 0..8 {
-            let mut lines = Vec::new();
-            let extra = if group < 2 { 0 } else { rng.below(4) };
-            for _ in 0..=extra {
-                let id = u64::try_from(ids.len()).unwrap();
-                let pad = "x".repeat(usize::try_from(700_000 + rng.below(280_000)).unwrap());
-                lines.push(serde_json::json!({"id":id,"pad":pad}).to_string());
-                ids.push(id);
-            }
-            worker.spool.put(Kind::Other, &lines, group);
-        }
-        stub.answer(&[if rng.below(2) == 0 { 429 } else { 500 }]);
-        worker.send(false);
-        if rng.below(2) == 0 {
-            worker.finish_answers(std::time::Duration::from_secs(5));
-        }
+fn memory_only_window_is_counted_at_exit() {
+    let (mut worker, stub) = offline_worker("memory-at-exit");
+    let dir = worker.config.directory.join("spool");
+    let saved = dir.with_extension("saved");
+    let durable = r#"{"kind":"frames","frames":13}"#.to_owned();
+    worker.spool.put(Kind::Other, std::slice::from_ref(&durable), 1);
+    std::fs::rename(&dir, &saved).unwrap();
+    std::fs::write(&dir, b"refuse group writes").unwrap();
+    let delivered = r#"{"kind":"frames","frames":21}"#.to_owned();
+    assert!(worker.put(Kind::Other, &[delivered], 1));
+    drain(&mut worker);
+    assert_eq!(stub.logs()[0]["frames"], 21);
+    let lines = [
+        r#"{"kind":"window","frames_unsent":3,"dropped.messages":4}"#.to_owned(),
+        r#"{"kind":"frames","frames":5}"#.to_owned(),
+    ];
+    assert!(worker.put(Kind::Window, &lines, 2));
+    let memory = worker.spool.items().pop().unwrap();
+    assert!(worker.spool.claim(&memory.name).unwrap().0.is_none());
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(saved, &dir).unwrap();
+    worker.finish();
+    let mut restart = Spool::in_folder(&worker.config.directory, "next".into());
+    restart.put(Kind::Window, &[r#"{"kind":"window"}"#.to_owned()], 3);
+    let items = restart.items();
+    assert_eq!(items.len(), 2);
+    assert_eq!(restart.claim(&items[0].name).unwrap().1, [durable]);
+    let next: Value = serde_json::from_str(&restart.claim(&items[1].name).unwrap().1[0]).unwrap();
+    assert_eq!(next["dropped.spool"], 2);
+    assert_eq!(next["dropped.lost_frames"], 8);
+    assert_eq!(next["dropped.messages"], 4);
+}
+
+#[test]
+fn memory_losses_are_reported_when_even_the_exit_carry_is_refused() {
+    const CHILD: &str = "TELEMETRY_FIX_REFUSE_CARRY";
+    if std::env::var_os(CHILD).is_some() {
+        let (mut worker, _) = offline_worker("refuse-carry");
+        let dir = worker.config.directory.join("spool");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(dir, b"refuse group and carry writes").unwrap();
+        worker.counters.add("messages", 4);
+        assert!(worker.put(Kind::Other, &[r#"{"kind":"frames","frames":5}"#.to_owned()], 1));
         worker.finish();
-        assert_eq!(worker.spool.items().len(), 8);
-        let config = worker.config.clone();
-        drop(worker);
-        let transport = super::Transport::new(&config).unwrap();
-        let mut worker = Worker::new(
-            config,
-            transport,
-            "def".into(),
-            Arc::default(),
-            Arc::default(),
-            Wall::fixed(0),
-        );
-        drain(&mut worker);
-        let requests = stub.requests.lock().unwrap();
-        assert!(
-            requests
-                .iter()
-                .all(|&(bytes, count)| bytes <= 5_000_000 && count <= 1000),
-            "seed {seed}"
-        );
-        assert!(requests[0].1 >= 2, "seed {seed}");
-        let got: Vec<_> = stub.logs().iter().filter_map(|l| l["id"].as_u64()).collect();
-        assert_eq!(got, ids);
+        return;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "worker::conserve::memory_losses_are_reported_when_even_the_exit_carry_is_refused",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let summary = String::from_utf8(child.stderr).unwrap();
+    assert!(child.status.success(), "{summary}");
+    for expected in ["messages 4", "spool 1", "lost_frames 5"] {
+        assert_eq!(summary.lines().filter(|s| *s == expected).count(), 1, "{summary}");
     }
 }
 
 #[test]
+fn field_send_c_generated_retries() {
+    for seed in [1, 71] {
+        generated_retry(seed);
+    }
+}
+
+fn generated_retry(seed: u64) {
+    use super::Outcome;
+    let dir = testkit::folder(&format!("retry-{seed}"));
+    let config = Config::new(gui::field::App::new("field", "1"), dir);
+    let (mut worker, relay) = Relay::worker(config.clone(), "abc");
+    for item in worker.spool.items() {
+        worker.spool.remove(&item.name);
+    }
+    let mut rng = Rng(seed);
+    let mut ids = Vec::new();
+    for group in 0..8 {
+        let mut lines = Vec::new();
+        let extra = if group < 2 { 0 } else { rng.below(4) };
+        for _ in 0..=extra {
+            let id = u64::try_from(ids.len()).unwrap();
+            let pad = "x".repeat(usize::try_from(700_000u64.saturating_add(rng.below(280_000))).unwrap());
+            lines.push(serde_json::json!({"id":id,"pad":pad}).to_string());
+            ids.push(id);
+        }
+        worker.spool.put(Kind::Other, &lines, group);
+    }
+    worker.send(false);
+    if seed == 17 {
+        // The relay holds the bytes for six seconds. Fire the five-second client timeout
+        // before forwarding them to the receiver, whose transient refusal arrives too late.
+        relay.answer(worker.flight[0].id.clone(), Outcome::Unanswered);
+        worker.apply_ready();
+        assert!(worker.flight.is_empty());
+    }
+    let (id, first) = relay.receive();
+    assert!(first.len() >= 2);
+    if seed == 1 {
+        relay.answer(id, Outcome::Retry);
+    }
+    // Seed 71 has no client answer at the stop boundary. Only this case retains the flight.
+    worker.finish_with(Worker::apply_ready);
+    assert_eq!(!worker.flight.is_empty(), seed == 71);
+    assert_eq!(worker.spool.items().len(), 8);
+    drop(worker);
+
+    let (mut worker, relay) = Relay::worker(config, "def");
+    worker.send(false);
+    let (id, suppressed) = relay.receive();
+    let mut committed = vec![suppressed.clone()];
+    relay.answer(id, Outcome::Unanswered);
+    worker.apply_ready();
+    worker.send(false);
+    while !worker.flight.is_empty() {
+        let (id, batch) = relay.receive();
+        committed.push(batch);
+        relay.answer(id, Outcome::Sent);
+        worker.apply_ready();
+    }
+    assert!(worker.spool.items().is_empty());
+    assert_eq!(replay_order(&committed, &suppressed), Ok(ids));
+}
+
+#[test]
 fn field_send_c_rejected_group_isolated() {
-    let (mut worker, stub) = offline_worker("isolate");
+    use super::Outcome;
+    let config = Config::new(gui::field::App::new("field", "1"), testkit::folder("isolate"));
+    let (mut worker, relay) = Relay::worker(config, "abc");
+    for item in worker.spool.items() {
+        worker.spool.remove(&item.name);
+    }
     for i in 0..3 {
         worker
             .spool
             .put(Kind::Other, &[serde_json::json!({"id":i}).to_string()], i);
     }
-    stub.answer(&[413, 202, 400, 202]);
-    drain(&mut worker);
-    let ids: Vec<_> = stub.logs().iter().map(|l| l["id"].as_u64().unwrap()).collect();
-    assert_eq!(ids, [0, 2]);
-    assert_eq!(stub.requests.lock().unwrap()[0].1, 3);
+    worker.send(false);
+    let (id, batch) = relay.receive();
+    assert_eq!(batch.len(), 3);
+    relay.answer(id, Outcome::Rejected);
+    worker.apply_ready();
+    let (id, suppressed) = relay.receive();
+    assert_eq!(suppressed, [serde_json::json!({"id":0})]);
+    let mut committed = vec![suppressed.clone()];
+    relay.answer(id, Outcome::Unanswered);
+    worker.apply_ready();
+    worker.send(false);
+    while !worker.flight.is_empty() {
+        let (id, batch) = relay.receive();
+        assert_eq!(batch.len(), 1);
+        if batch[0]["id"] == 1 {
+            relay.answer(id, Outcome::Rejected);
+        } else {
+            committed.push(batch);
+            relay.answer(id, Outcome::Sent);
+        }
+        worker.apply_ready();
+    }
+    assert!(worker.spool.items().is_empty());
+    assert_eq!(replay_order(&committed, &suppressed), Ok(vec![0, 2]));
     assert_eq!(worker.counters.take_count("rejected"), 1);
 }
 

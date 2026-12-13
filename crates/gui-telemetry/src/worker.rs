@@ -336,8 +336,10 @@ enum Outcome {
     Sent,
     /// Refused for good (400, 413): resending cannot help.
     Rejected,
-    /// No answer, or one worth another try (5xx, 403, 408, 429).
+    /// An HTTP answer worth another try (5xx, 403, 408, 429).
     Retry,
+    /// The client received no HTTP answer. The receiver may already have stored the request.
+    Unanswered,
 }
 
 /// What [`Worker::pair_views`] did to the rest of a RUM group: the views it snapshotted again, the actions it held back.
@@ -696,6 +698,10 @@ impl Worker {
         // as the answer wait, with headroom for a late macOS scheduler wake.
         let stop = Instant::now();
         let deadline = stop.checked_add(Duration::from_millis(5)).unwrap_or(stop);
+        self.finish_with(|worker| worker.finish_answers_until(deadline));
+    }
+
+    fn finish_with(&mut self, wait_for_answers: impl FnOnce(&mut Self)) {
         self.closing = true;
         if let Some(rum) = &mut self.rum {
             rum.take_clocks(Sample::now());
@@ -709,19 +715,45 @@ impl Worker {
         self.send(true);
         let pending = self.closed_names.pending_count();
         self.counters.add("pending_names", pending);
-        self.spool.add_carry(&self.counters.carry());
+        let mut carry = self.counters.carry();
+        if self.spool.add_carry(&carry) {
+            carry.clear();
+        }
         #[cfg(test)]
         conserve::checkpoint("staged");
-        self.finish_answers_until(deadline);
+        wait_for_answers(self);
         #[cfg(test)]
         conserve::checkpoint("answered");
+        self.apply_ready();
+        for flight in &self.flight {
+            if flight.claim.is_none() {
+                self.spool.offered(&flight.id, flight.range.len());
+            }
+        }
+        let mut offers = String::new();
+        let mut uncertain = 0usize;
+        while let Some((submitted, unsent)) = self.spool.pop_memory(&mut offers) {
+            uncertain = uncertain.saturating_add(submitted);
+            self.counters.lose(&unsent, Loss::Spool);
+            self.reoffer(&unsent);
+        }
         // A permanent refusal during the wait may have returned more counts, and definitions no window can carry.
         self.counters.add(
             "pending_names",
             self.closed_names.pending_count().saturating_sub(pending),
         );
-        let carry = self.counters.carry();
-        self.spool.add_carry(&carry);
+        carry.push_str(&self.counters.carry());
+        offers.push_str(&carry);
+        if !self.spool.add_carry(&offers) {
+            if uncertain > 0 {
+                carry.push_str(&format!("uncertain {uncertain}\n"));
+            }
+            use std::io::Write;
+            drop(write!(
+                std::io::stderr().lock(),
+                "telemetry could not persist exit counts\n{carry}"
+            ));
+        }
     }
 
     /// Whether to send now.
@@ -1262,7 +1294,14 @@ impl Worker {
         if answer.id != first.id {
             return;
         }
-        if answer.outcome == Outcome::Retry {
+        if answer.outcome == Outcome::Unanswered {
+            for f in &self.flight {
+                if f.claim.is_none() {
+                    self.spool.offered(&f.id, f.range.len());
+                }
+            }
+        }
+        if matches!(answer.outcome, Outcome::Retry | Outcome::Unanswered) {
             self.queue.retain(|i| i.is_rum() != first.rum);
             self.flight.clear();
         } else if answer.outcome == Outcome::Rejected && self.flight.len() > 1 {
@@ -1387,7 +1426,8 @@ fn post(agent: &ureq::Agent, endpoint: &str, token: &str, request: Request) -> O
         Ok(response) if response.status().is_success() => Outcome::Sent,
         Ok(_) => Outcome::Retry,
         Err(ureq::Error::StatusCode(400 | 413)) => Outcome::Rejected,
-        Err(_) => Outcome::Retry,
+        Err(ureq::Error::StatusCode(_)) => Outcome::Retry,
+        Err(_) => Outcome::Unanswered,
     }
 }
 

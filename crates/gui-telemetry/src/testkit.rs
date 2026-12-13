@@ -37,6 +37,11 @@ pub(crate) struct Stub {
 
 impl Stub {
     pub(crate) fn start() -> Self {
+        Self::before_log_reply(|| {})
+    }
+
+    /// Let a test hold the response after the intake has processed the request.
+    pub(crate) fn before_log_reply(mut received: impl FnMut() + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -77,6 +82,7 @@ impl Stub {
                     if (200..300).contains(&status) {
                         store.lock().unwrap().extend(logs);
                     }
+                    received();
                     status
                 } else if line.starts_with("POST /rum?") {
                     let status = rum_statuses.lock().unwrap().pop_front().unwrap_or(202);

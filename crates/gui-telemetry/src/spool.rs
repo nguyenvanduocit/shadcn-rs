@@ -90,7 +90,9 @@ pub(crate) struct Put {
 pub(crate) struct Spool {
     /// `None` when the folder cannot be written: files are kept in `memory`.
     dir: Option<PathBuf>,
-    memory: BTreeMap<String, Vec<u8>>,
+    /// Retain the configured path so a directory that recovers during the run can take the exit ledger.
+    carry_dir: PathBuf,
+    memory: BTreeMap<String, MemoryGroup>,
     /// Tells this process's files from another's written in the same millisecond.
     tag: String,
     seq: u64,
@@ -102,6 +104,23 @@ pub(crate) struct Spool {
     stale_rum: u64,
 }
 
+struct MemoryGroup {
+    kind: Kind,
+    body: Vec<u8>,
+    /// Prefix of the remaining group submitted without a definitive answer.
+    offered: usize,
+}
+
+impl MemoryGroup {
+    fn new(kind: Kind, body: String) -> Self {
+        Self {
+            kind,
+            body: body.into_bytes(),
+            offered: 0,
+        }
+    }
+}
+
 const DAY_FILE: &str = "volume";
 const DAY_LOCK: &str = "volume.lock";
 const DAY_PENDING: &str = "volume.tmp";
@@ -109,7 +128,7 @@ const CARRY_FILE: &str = "carry";
 const TMP: &str = ".jsonl.tmp";
 
 /// The stable sidecar serializes carry replacement across processes. The carry path
-/// holds either count lines or an entire committed window awaiting its final rename.
+/// holds count lines and replay records, or an entire committed window awaiting its final rename.
 struct Carry {
     _lock: Lock,
     dir: PathBuf,
@@ -120,6 +139,56 @@ impl Carry {
     fn replace(&self, text: &str) -> bool {
         let tmp = self.dir.join("carry.tmp");
         fs::write(&tmp, text).is_ok() && fs::rename(tmp, self.dir.join(CARRY_FILE)).is_ok()
+    }
+
+    /// Stage each complete replay group, then atomically trade its payload in carry for a publish marker.
+    /// A crash before the trade restages the same bytes. After it, a missing stage means the rename already ran,
+    /// even if a sender has since consumed the published group. Count lines stay in both ledger versions.
+    fn publish_reoffers(&self) -> Option<()> {
+        if !self
+            .text
+            .lines()
+            .any(|s| s.starts_with("offer ") || s.starts_with("publish "))
+        {
+            return Some(());
+        }
+        let mut counts = String::new();
+        let mut names = Vec::new();
+        for row in self.text.lines() {
+            let offer = row.strip_prefix("offer ").and_then(|s| s.split_once(' '));
+            let name = if let Some((name, _)) = offer {
+                name
+            } else if let Some(name) = row.strip_prefix("publish ") {
+                name
+            } else {
+                counts.push_str(row);
+                counts.push('\n');
+                continue;
+            };
+            if std::path::Path::new(name).file_name()?.to_str()? != name || !name.ends_with(".jsonl") {
+                return None;
+            }
+            if let Some((_, payload)) = offer {
+                let lines: Vec<String> = serde_json::from_str(payload).ok()?;
+                fs::write(self.dir.join(format!("{name}.offer")), lines.join("\n") + "\n").ok()?;
+            }
+            names.push(name);
+        }
+        let mut markers = counts.clone();
+        for name in &names {
+            markers.push_str(&format!("publish {name}\n"));
+        }
+        if markers != self.text && !self.replace(&markers) {
+            return None;
+        }
+        for name in names {
+            let stage = self.dir.join(format!("{name}.offer"));
+            if stage.try_exists().ok()? {
+                let _claim = Claim::acquire(&self.dir, name)?;
+                fs::rename(stage, self.dir.join(name)).ok()?;
+            }
+        }
+        self.replace(&counts).then_some(())
     }
 }
 
@@ -203,7 +272,8 @@ impl Drop for Claim {
 impl Spool {
     /// The spool in `dir` (made when missing), holding at most `cap` bytes. Writes a crash left half done are removed.
     pub(crate) fn new(dir: PathBuf, tag: String, cap: u64) -> Self {
-        let dir = fs::create_dir_all(&dir).is_ok().then_some(dir);
+        let carry_dir = dir;
+        let dir = fs::create_dir_all(&carry_dir).is_ok().then(|| carry_dir.clone());
         let mut stale = 0u64;
         let mut stale_rum = 0u64;
         if let Some(entries) = dir.as_ref().and_then(|d| fs::read_dir(d).ok()) {
@@ -235,6 +305,7 @@ impl Spool {
         }
         let mut spool = Self {
             dir,
+            carry_dir,
             memory: BTreeMap::new(),
             tag,
             seq: 0,
@@ -245,6 +316,8 @@ impl Spool {
         };
         // Finish a window whose owner died after replacing carry but before publication.
         if let Some(carry) = spool.lock_carry() {
+            // A refused publication leaves its durable payload or publish marker for the next opener.
+            let _published = carry.publish_reoffers();
             // Either temp can precede its commit point when the previous owner dies.
             for name in ["carry.next", "carry.tmp"] {
                 drop(fs::remove_file(carry.dir.join(name)));
@@ -285,7 +358,7 @@ impl Spool {
     }
 
     fn lock_carry(&mut self) -> Option<Carry> {
-        let dir = self.dir.clone()?;
+        let dir = self.carry_dir.clone();
         let lock = open_lock(&dir.join("carry.lock"))?;
         lock.lock().ok()?;
         let lock = Lock(lock);
@@ -356,14 +429,14 @@ impl Spool {
     }
 
     /// Keep `text` (`key count` lines) for the next worker, after what is kept already.
-    pub(crate) fn add_carry(&mut self, text: &str) {
+    pub(crate) fn add_carry(&mut self, text: &str) -> bool {
         if text.is_empty() {
-            return;
+            return true;
         }
-        if let Some(mut carry) = self.lock_carry() {
+        self.lock_carry().is_some_and(|mut carry| {
             carry.text.push_str(text);
-            carry.replace(&carry.text);
-        }
+            carry.replace(&carry.text)
+        })
     }
 
     /// The spool of telemetry's folder: `<dir>/spool`, at most [`SPOOL_BYTES`].
@@ -463,7 +536,7 @@ impl Spool {
             Some(dir) => match Claim::acquire(dir, &name) {
                 Some(claim) => Some(claim),
                 None => {
-                    self.memory.insert(name, body.into_bytes());
+                    self.memory.insert(name, MemoryGroup::new(kind, body));
                     return put;
                 }
             },
@@ -485,7 +558,7 @@ impl Spool {
             }
         }
         if !self.write_group(&name, &body) {
-            self.memory.insert(name, body.into_bytes());
+            self.memory.insert(name, MemoryGroup::new(kind, body));
         }
         put
     }
@@ -521,8 +594,9 @@ impl Spool {
             body.push_str(line);
             body.push('\n');
         }
-        if self.memory.contains_key(name) {
-            self.memory.insert(name.to_owned(), body.into_bytes());
+        if let Some(group) = self.memory.get_mut(name) {
+            group.body = body.into_bytes();
+            group.offered = 0;
             true
         } else {
             self.write_group(name, &body)
@@ -554,7 +628,7 @@ impl Spool {
             }
             // Memory fallback groups have no file lock. Their outstanding POST
             // must retain the same protection against eviction as a disk group.
-            if sending(&item.name) {
+            if sending(&item.name) || self.memory.get(&item.name).is_some_and(|group| group.offered > 0) {
                 continue;
             }
             if let Some((claim, lines)) = self.claim(&item.name) {
@@ -581,9 +655,9 @@ impl Spool {
         let mut items: Vec<Item> = self
             .memory
             .iter()
-            .map(|(name, body)| Item {
+            .map(|(name, group)| Item {
                 name: name.clone(),
-                size: u64::try_from(body.len()).unwrap_or(u64::MAX),
+                size: u64::try_from(group.body.len()).unwrap_or(u64::MAX),
             })
             .collect();
         if let Some(entries) = self.dir.as_ref().and_then(|d| fs::read_dir(d).ok()) {
@@ -614,17 +688,43 @@ impl Spool {
 
     /// A group's lines; `None` when it is gone (another process sent it).
     fn read(&self, name: &str) -> Option<Vec<String>> {
-        let bytes = match self.memory.get(name) {
-            Some(body) => body.clone(),
-            None => fs::read(self.dir.as_ref()?.join(name)).ok()?,
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        Some(
-            text.lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
+        if let Some(group) = self.memory.get(name) {
+            return Some(Self::lines(&group.body));
+        }
+        Some(Self::lines(&fs::read(self.dir.as_ref()?.join(name)).ok()?))
+    }
+
+    fn lines(body: &[u8]) -> Vec<String> {
+        String::from_utf8_lossy(body)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub(crate) fn offered(&mut self, name: &str, logs: usize) {
+        if let Some(group) = self.memory.get_mut(name) {
+            group.offered = group.offered.max(logs);
+        }
+    }
+
+    /// Append the unanswered prefix to the exit ledger. Only the unsubmitted tail is a known loss.
+    pub(crate) fn pop_memory(&mut self, offers: &mut String) -> Option<(usize, Vec<String>)> {
+        let (name, group) = self.memory.pop_first()?;
+        let mut lines = Self::lines(&group.body);
+        let unsent = lines.split_off(group.offered);
+        if !lines.is_empty() {
+            // Keep the original sort position and kind, with a fresh filename for this replay.
+            let replay = format!(
+                "{name}-{}-{}{}.jsonl",
+                crate::rum::uuid(),
+                group.kind.letter(),
+                lines.len()
+            );
+            let payload = serde_json::Value::from(lines);
+            offers.push_str(&format!("offer {replay} {payload}\n"));
+        }
+        Some((group.offered, unsent))
     }
 
     /// Delete a group: it was sent, or dropped.
@@ -667,6 +767,27 @@ mod tests {
     /// The logs of the groups a put dropped.
     fn logs(dropped: Vec<Vec<String>>) -> usize {
         dropped.iter().map(Vec::len).sum()
+    }
+
+    #[test]
+    fn restart_finishes_partial_reoffer_publication_once() {
+        let dir = folder("reoffer-recovery");
+        fs::create_dir_all(&dir).unwrap();
+        let sent = "0000000000001-t-000001-s1.jsonl";
+        let waiting = "0000000000002-t-000002-o1.jsonl";
+        fs::write(
+            dir.join(CARRY_FILE),
+            format!("messages 4\npublish {sent}\npublish {waiting}\n"),
+        )
+        .unwrap();
+        fs::write(dir.join(format!("{waiting}.offer")), "{\"id\":2}\n").unwrap();
+        let mut spool = Spool::new(dir.clone(), "restart".into(), 3000);
+        assert_eq!(spool.items().len(), 1);
+        assert_eq!(spool.claim(waiting).unwrap().1, [r#"{"id":2}"#]);
+        assert!(spool.remove(waiting));
+        let again = Spool::new(dir.clone(), "again".into(), 3000);
+        assert!(again.items().is_empty());
+        assert_eq!(fs::read_to_string(dir.join(CARRY_FILE)).unwrap(), "messages 4\n");
     }
 
     /// Codex r2 (item 4), the eviction path: a group the disk will not remove is still held, so it is not handed back
