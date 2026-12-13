@@ -45,16 +45,39 @@ pub(super) enum Slot {
     /// Row `row` of the data, keyed `key`; `pinned`: kept built outside
     /// the window, above the viewport where nothing shows it.
     Row { row: u64, key: ElementKey, pinned: bool },
+    /// The spacer standing for the window's `index`-th gap, rows not built
+    /// (D455 4): as tall as they are, so the next rows lie at their offsets.
+    /// Its height's bits, in pixels.
+    Gap { index: usize, height: u32 },
     /// The room below the last row: its height's bits, in pixels.
     End { height: u32 },
 }
 
+/// A slot's key in the [`each`]: a row's own, a gap's place, the room below.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum SlotKey {
+    Row(ElementKey),
+    Gap(usize),
+    End,
+}
+
+/// Diagnostics (a duplicate key) name a row by its own key.
+impl std::fmt::Debug for SlotKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Row(key) => write!(f, "{key:?}"),
+            Self::Gap(index) => write!(f, "gap {index}"),
+            Self::End => f.write_str("end"),
+        }
+    }
+}
+
 impl Slot {
-    /// Its key in the [`each`]: a row's own, `None` for the room below.
-    fn key(&self) -> Option<ElementKey> {
+    fn key(&self) -> SlotKey {
         match *self {
-            Self::Row { key, .. } => Some(key),
-            Self::End { .. } => None,
+            Self::Row { key, .. } => SlotKey::Row(key),
+            Self::Gap { index, .. } => SlotKey::Gap(index),
+            Self::End { .. } => SlotKey::End,
         }
     }
 }
@@ -68,13 +91,13 @@ impl Slot {
 const KEYS_CHECKED_MAX: u64 = 1 << 20;
 
 /// A row of a windowed list's [`each`].
-pub(super) type RowOf = Row<Slot, Option<ElementKey>>;
+pub(super) type RowOf = Row<Slot, SlotKey>;
 
 /// Row `r`'s row of the data, tracked.
 pub(super) fn row_of(r: RowOf) -> u64 {
     r.with_item(|s| match *s {
         Slot::Row { row, .. } => row,
-        Slot::End { .. } => 0,
+        Slot::Gap { .. } | Slot::End { .. } => 0,
     })
 }
 
@@ -138,12 +161,33 @@ impl ListState {
         let w = plan.window;
         let (before, after) = plan.pins.split_at(plan.pins_before.min(plan.pins.len()));
         let pin = |&(row, key): &(u64, ElementKey)| Slot::Row { row, key, pinned: true };
-        let mut out = Vec::with_capacity(plan.keys.len().saturating_add(plan.pins.len()).saturating_add(1));
+        let mut out = Vec::with_capacity(
+            plan.keys
+                .len()
+                .saturating_add(plan.gaps.len())
+                .saturating_add(plan.pins.len())
+                .saturating_add(1),
+        );
         out.extend(before.iter().map(pin));
-        out.extend((w.first..w.last).zip(&plan.keys).map(|(row, &key)| Slot::Row {
-            row,
-            key,
-            pinned: false,
+        out.extend(plan.segments().each_child().filter_map(|child| match child {
+            super::Child::Row(i, row) => Some(Slot::Row {
+                row,
+                key: *plan.keys.get(i)?,
+                pinned: false,
+            }),
+            super::Child::Gap(index) => {
+                let extent = plan.gaps.get(index)?.extent;
+                #[cfg(test)]
+                let extent = if super::broken(super::Broken::TopToBuilt) {
+                    0
+                } else {
+                    extent
+                };
+                Some(Slot::Gap {
+                    index,
+                    height: crate::convert::f64_to_f32(pixels(extent)).to_bits(),
+                })
+            }
         }));
         out.extend(after.iter().map(pin));
         let end_space = plan.end_space.height();
@@ -346,15 +390,19 @@ pub fn virtual_each_in<E: IntoElement>(
         // Its owner ended: it holds no rows.
         return div().named("virtual-list");
     };
+    let row_source = crate::access::RowSource::of(&view);
     LISTS.with_borrow(|lists| {
         lists.write(s.0, |st| {
             st.scroll.mark_feedback();
             st.windowed = true;
+            #[cfg(debug_assertions)]
+            {
+                st.row_budget.source = Some(row_source);
+            }
         })
     });
     let rows: Rc<dyn ListRows> = Rc::new(rows);
     let key: Rc<dyn Fn(u64) -> ElementKey> = Rc::new(key);
-    let row_source = crate::access::RowSource::of(&view);
     #[cfg(debug_assertions)]
     check_keys(s, Rc::clone(&rows), Rc::clone(&key), row_source);
     let source = {
@@ -365,6 +413,7 @@ pub fn virtual_each_in<E: IntoElement>(
     let positions = Rc::clone(&rows);
     let built = each(source, Slot::key, move |r: RowOf| match r.item_untracked() {
         Slot::Row { key: row_key, .. } => placed(r, row_key, &view, row_source, Rc::clone(&positions), Rc::clone(&key)),
+        Slot::Gap { .. } => gap(r),
         Slot::End { .. } => end(r),
     });
     let scroller = viewport(
@@ -473,12 +522,21 @@ pub(super) fn read_group_heading(rows: &dyn ListRows, row: u64) -> Option<Option
 
 /// The room below the last row, as tall as its item says.
 fn end(r: RowOf) -> Element {
+    spacer(r, "virtual-list-end")
+}
+
+/// The spacer standing for a gap of rows not built, as tall as they are.
+fn gap(r: RowOf) -> Element {
+    spacer(r, "virtual-list-gap")
+}
+
+fn spacer(r: RowOf, name: &'static str) -> Element {
     div()
-        .named("virtual-list-end")
+        .named(name)
         .flex(Flex::NONE)
         .height(move || {
             r.with_item(|s| match *s {
-                Slot::End { height } => f32::from_bits(height),
+                Slot::End { height } | Slot::Gap { height, .. } => f32::from_bits(height),
                 Slot::Row { .. } => 0.0,
             })
         })

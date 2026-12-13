@@ -57,12 +57,15 @@ impl Run {
     }
 }
 
-/// Rows, the measured among them, and the measured rows' extent, in units.
+/// Rows, the measured among them, the measured rows' extent, in units, and
+/// the tallest measured row (D458: a walk for rows a device pixel tall
+/// skips a subtree with none).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Sum {
     rows: u64,
     measured: u64,
     extent: u64,
+    max: u32,
 }
 
 impl Sum {
@@ -80,6 +83,7 @@ impl Summary for Sum {
         self.rows = self.rows.saturating_add(other.rows);
         self.measured = self.measured.saturating_add(other.measured);
         self.extent = self.extent.saturating_add(other.extent);
+        self.max = self.max.max(other.max);
     }
 }
 
@@ -91,6 +95,7 @@ impl Item for Run {
                 rows: self.rows,
                 measured: self.rows,
                 extent: self.rows.saturating_mul(u64::from(self.height)),
+                max: self.height,
             }
         } else {
             Sum {
@@ -257,6 +262,45 @@ impl ExtentTree {
             before.summary.rows.saturating_add(k),
             into.saturating_sub(k.saturating_mul(h)),
         )
+    }
+
+    /// First row reaching past `offset`: its bottom lies below it, or it
+    /// has no height and its top is at or below it (D455's intersection of
+    /// a zero-height row). `len` when no row does.
+    pub(super) fn first_reaching(&self, offset: u64) -> u64 {
+        let estimate = self.estimate();
+        let (i, before) = self.runs.seek(|t| t.summary.extent_at(estimate) < offset);
+        let Some(run) = self.runs.get(i) else {
+            return self.len();
+        };
+        let into = offset.saturating_sub(before.summary.extent_at(estimate));
+        let rows = into.checked_div(u64::from(run.height_at(estimate))).unwrap_or(0);
+        before.summary.rows.saturating_add(rows).min(self.len())
+    }
+
+    /// The runs among rows `from..to` whose rows are at least `min` units
+    /// tall (unmeasured rows at the estimate), each as its first row in
+    /// range, its rows in range and their height. A subtree with no such
+    /// row is skipped whole (its tallest measured row is in its summary):
+    /// O(k log n) for `k` runs found, however many short runs lie between.
+    pub(super) fn tall_runs(&self, from: u64, to: u64, min: u32) -> impl Iterator<Item = (u64, u64, u32)> + '_ {
+        let estimate = self.estimate();
+        let unmeasured_tall = estimate >= min;
+        let (mut i, _) = self.runs.seek(|t| t.summary.rows <= from);
+        std::iter::from_fn(move || {
+            let (k, before) = self
+                .runs
+                .find_from(i, &mut |s| s.max >= min || (unmeasured_tall && s.rows > s.measured))?;
+            let run = self.runs.get(k)?;
+            let start = before.summary.rows;
+            if start >= to {
+                return None;
+            }
+            i = k.saturating_add(1);
+            let first = start.max(from);
+            let end = start.saturating_add(run.rows).min(to);
+            Some((first, end.saturating_sub(first), run.height_at(estimate)))
+        })
     }
 
     /// Set `row`'s measured height; whether it changed.
@@ -524,6 +568,21 @@ mod tests {
                 );
                 assert_eq!(into, off - top);
             }
+            // D458: the tall runs a skipping walk finds are the rows at
+            // least `min` tall, in order, with their heights.
+            let len = o.heights.len() as u64;
+            let from = r.below(len + 1);
+            let to = from + r.below(len + 1 - from);
+            let min = u32::try_from(r.below(260)).unwrap();
+            let found: Vec<(u64, u32)> = t
+                .tall_runs(from, to, min)
+                .flat_map(|(first, n, h)| (first..first + n).map(move |row| (row, h)))
+                .collect();
+            let want: Vec<(u64, u32)> = (from..to)
+                .map(|row| (row, o.height(usize::try_from(row).unwrap())))
+                .filter(|&(_, h)| h >= min)
+                .collect();
+            assert_eq!(found, want, "tall runs of {from}..{to} at {min}");
         }
     }
 

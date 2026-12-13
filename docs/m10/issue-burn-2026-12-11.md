@@ -170,7 +170,194 @@ Progress (updated as tasks land):
   A child's distinct widths and questions may exceed its parent's only by a per-algorithm table. New task IMA-EDGE
   takes 1127 and 1133. IMA-KEYS r1 is in review (Codex 6.3 and Claude) against D439 as amended by D440.
 - TELEMETRY-FIX merged 703d86da (1079, 1082, 1083, 1036). r2 Codex PASS.
-- LIST-ALLOC-SLUG (1117, 1075) is in progress as the only writer.
+- IMA-KEYS merged e1d9451f (1085, 1110, 1126, 1132). r1 failed both reviews: the declared reads were derived from
+  style. The architect ruled D441: reads are recorded by construction through an In<'_> wrapper, and each entry is
+  keyed on a mask of what it read. r2 passed both reviews. Over-bound counts (15,448, informational) are now IMA-EDGE's.
+- LIST-ALLOC-SLUG r1 (1117 list part, 1075): Codex FAIL (an empty splice wakes height readers), Claude PASS.
+  #1135 (the real-frame path copy) is pulled in, and #1134 (the Select remainder) went to PERF-DX. r2 is in progress.
+- LIST-ALLOC-SLUG merged c22f0463 (1117 list part, 1135, 1075). Both r2 reviews PASS.
+  - A held publication never forces a sum-tree copy, and equal publications let readers sleep.
+  - Slug glyphs age on gui::clock and are released in one idle wake.
+- IMA-EDGE K0 falsified D440. Chrome-legal flex needs 3 child widths from 1 parent width, and the sweep found 4,012
+  fresh / 5,944 live violations. The architect ruled D442, superseding D440 and D421: no per-node or per-edge question
+  count is gated.
+  - Built-in layouts keep the by-construction properties and are gated by R5 slopes on 64-deep random chains.
+  - User layouts get Compose's one-measure rule. performance-dx-lead is consulted on the Solver API before K2.
+  - 1127 and 1133 close as legal CSS once the deep-chain R5 passes.
+
+  This closes the count-bound loop (D084–D397, ADR-0055 s5, D440) by design.
+- IMA-EDGE K1 found positive R5 slopes (#1137). The architect ruled D444: row over column-wrap is a regime artifact,
+  flat within each regime. R5 now compares repeated blocks inside one deep tree under a fixed regime. #1139 holds
+  seed 0's Chrome divergence.
+- SLUG-ARENA merged 8696f37d (1136, 1032). Both r2 reviews PASS.
+  - The glyph arena compacts while glyphs are still drawn.
+  - Page labels are escaped at the collector, and shared labels warn.
+- IMA-EDGE resumed on D444 as the only writer.
+- D445: a Measure question carries a wants-baselines bit, and the block rule widens to 6 repetitions with blocks
+  2–4 gated. This fixed #1140 and #1141. Next, #1142 (1,032 → 1,416 → 1,800) and #1143 (402 → 408) surfaced.
+- D446: forwarding a limit is not reading it, and grid asks baselines only from baseline contributors. The block
+  rule is now 8 repetitions, blocks 2–6 gated, and it fails on two or more rising steps.
+  - Standing rule for the engineer: sweep to completion, cluster the failures, diagnose each cluster with four
+    questions, and fix within the contract.
+  - Escalate in one batch, and only for a contract change or a cluster where two fixes failed.
+- REPLAY-HEAP r2: both reviews PASS (r1 Codex FAIL: replay dispatched into a frame live had evicted).
+  - Live and replay now share one eviction rule.
+  - Heap growth is 8 B (was 666,520 B).
+  - A resize fallback keeps the original frame and scroll position.
+  - Merged dd146806 (gate PASS), and the task is done. IMA-EDGE resumed as the only writer.
+- IMA-EDGE after D446:
+  - Fixed: #1142, #1143, #1139, grid baseline contributors, K2 admission, and K3 (model removed).
+  - Gates passed: 674 seeds, Chrome and Taffy, and the D443 perf gate (140,005 misses, ×1.0016 instructions).
+  - Blocked on #1145, 7 of 1,860 R5 cases: deep 1fr/2fr chains grow f32 widths to 9.6e31, where Chrome saturates
+    at 24.8M, and two arithmetic paths then differ by one float step.
+  - The block rule was rewritten three times in one day, a loop sign (D422). A fresh architect researcher is ruling
+    on the numeric domain by design. Filed: #1144 (RATIO) and #1146 (IMA-INTRINSIC).
+- SELECT-OPEN-ALLOC started (#1134) with engineer 10d8da06 while IMA-EDGE waits. It will be paused when the ruling
+  lands.
+- SELECT-OPEN-ALLOC r1 handed off. Release first-open allocations went 2,344 → 1,879 at 1k and 2,342 → 1,877 at 10k,
+  with nine bindings throughout.
+  - Text properties fell 174 → 0, blank displays 246 → 128, and glyph drawing 167 → 1.
+  - The Codex and Claude r1 reviews are running.
+- D447 (fresh architect): every layout length that crosses a node boundary is finite and capped at ±2^25 px, as in
+  Blink, Ladybird and Servo. The R5 gate is unchanged; this breaks the loop of gate rewrites.
+  - #1145 was superseded by #1147 (IMA-EDGE).
+  - IMA-EDGE resumed as the only writer.
+  - performance-dx-lead was asked for the cap's instruction budget.
+- D448 (performance-dx-lead) sets the cap budget:
+  - At most ×1.003 instructions per edit and ×1.005 in total.
+  - Misses stay at exactly 140,005, with 0 fields clamped in the bench.
+  - No new allocations, and the key, entry and answer types keep their sizes.
+  - The counter stays in release, behind one range-and-NaN test per field.
+- SELECT-OPEN-ALLOC r1: Codex FAIL with 2 IMPORTANT findings, Claude PASS with 1 NIT.
+  - A panic in `Picture::draw` leaves the new input paired with the old display. The order bug predates this task.
+  - The `family_names` scratch keeps its peak capacity (1.57 MB).
+  - The r2 brief is ready. It starts when IMA-EDGE hands off its r1 (one writer).
+- IMA-EDGE after D447 stopped at #1148. The cap removed every out-of-domain value, but 15 failures remain in the
+  domain (there were 7 before).
+  - The cap costs ×1.030 instructions against a budget of ×1.003.
+  - 4 Chrome boxes are a real bug: seed 1000045 has a root height of 5.59M where Chrome gives 1,249.
+  - D447's prediction was falsified, and this is the fifth rule step in one day. Loop rule: a committee of two model
+    families (Codex 6.3 astra xhigh and Claude Opus 5.5 high) is diagnosing the gate against the engine. Brief:
+    docs/m10/committee-r5-loop-brief.md.
+- SELECT-OPEN-ALLOC r2 is running as the only writer while IMA-EDGE waits.
+- Committee consensus after two exchanges:
+  - **Diagnosis.** The fault is mainly in the referee, and the cap made it worse. The in-tree rise count assumes that
+    blocks repeat their inputs, but 1fr/2fr, ratio and percent chains scale by 3 to 9 per level. All 15 failing
+    chains saturate, and none that stays below E rises twice.
+  - **IMA-EDGE-A goes to review now**, with the D447 clamp removed. The R5 gate has three parts:
+    - the four mutations on stationary chains;
+    - D446 only on in-domain chains (finite, below E);
+    - out-of-domain chains reported, and gated only on the properties that hold by construction.
+  - **New tasks:**
+    - IMA-EXTENT: finite arithmetic at the producer, following Blink. It also covers the D448 budget, class 63 and
+      the seed 1000045 Chrome boxes.
+    - IMA-COVER: pair coverage and a fifth mutation.
+    - IMA-GROWTH: research on a symbolic closure proof, later.
+  - The D447 architect was asked to record the superseding decision.
+- D449 was recorded. It supersedes D447's implementation and D446's growth criterion, and adds condition (d): the
+  out-of-domain set is pinned as an exact list, and any chain that changes class fails.
+  - Tasks IMA-EXTENT, IMA-COVER and IMA-GROWTH were added, with their issues.
+  - #1147 was re-homed to IMA-EXTENT.
+- SELECT-OPEN-ALLOC r2 fixed the picture-panic retry and the family-stack reclaim (back to the 591,030 B baseline),
+  and the generator now sees stale scratch. The budget is unchanged at 1879/1877.
+  - Kept reviewers are verifying.
+  - IMA-EDGE resumed on D449 as the only writer: clamp removed, domain-scoped R5 gate, and #1152 (API snapshot).
+- SELECT-OPEN-ALLOC merged 1014786f (#1134): both r2 reviews passed and the task is done. Build dirs of 10 done tasks
+  were removed.
+- #1076 decided:
+  - D450 (performance-dx-lead): at most 8,192 measured runs per list, evicted back to 6,144 starting from the run
+    farthest from the anchor. Tree ≤ 512 KiB.
+  - D451 (architect co-sign): protects the request target and the Stick::Row row. Eviction runs in the measure step,
+    never on the last pass, and the model computes the eviction set itself.
+  - Task LIST-EXTENT-CAP is added and claimed. It starts when IMA-EDGE goes to review.
+- IMA-EDGE-A on D449 is functionally green:
+  - 1,708 in-domain growth cases pass, and all 228 out-of-domain cases are pinned and structurally verified.
+  - The four mutations are caught.
+  - Checks passing: 674 seeds, Chrome, 6,688 Taffy fixtures, keys, and check.sh. #1152 is cleared.
+  - Instructions are ×1.048 against its own pre-EDGE binary, which breaks the D443 limit of ×1.002.
+  - #1153 is re-homed back to IMA-EDGE, and the engineer profiles and fixes it before review.
+- #1153 fixed: idle trace scopes went from 140,006 entries to 1, and instructions are ×0.996 against pre-EDGE.
+  - IMA-EDGE r1 review was launched with the IMA-KEYS reviewers (Codex 73a9b266, Claude aa596a70).
+  - LIST-EXTENT-CAP was started with engineer 10d8da06 as the only writer.
+- LIST-EXTENT-CAP stopped on #1154. Prefetch is a pixel margin, so zero-height rows let it cover any number of rows:
+  65,538 keys for N = 65,536, while the protected window grows with the row count.
+  - D452 (architect): the window is bounded in rows. Visible rows ≤ ceil(viewport px) + 1, and prefetch is
+    min(margin, 256 rows). Rows past the budget are not built but stay reachable by index.
+  - Task LIST-WINDOW-ROWS started first, with the same engineer. LIST-EXTENT-CAP is parked until it merges.
+  - performance-dx-lead was asked for the row budget.
+- IMA-EDGE r1, Claude: FAIL with 1 IMPORTANT finding (class 62). A row-wrap stretch turns a forwarded height into the
+  child's known height without recording LIMIT, so available heights 40 and 80 merge.
+  - The Codex reviewer hit a provider content-filter false positive and was resumed with a reworded prompt.
+- IMA-EDGE r1, Codex: FAIL with 3 IMPORTANT findings.
+  - Stretch, content basis and the keyword probe lose a forwarded read (class 62, the same as Claude F1).
+  - Grid auto-repeat counts the area-template rows as fixed.
+  - The class repeated from IMA-KEYS, so it went to the D441 architect.
+    - D454: a forwarded limit is an opaque `Fwd` token, so the compiler rejects any use that does not record it.
+    - Propagation now happens in one place, from the reads of the answer actually used.
+  - The r2 brief is docs/m10/ima-edge-r2-brief.md. It starts when LIST-WINDOW-ROWS hands off.
+- D453 (performance-dx-lead): the row budget keeps both values, V = ceil(px) + 1 and P = 256. Release counts must be
+  equal on every list workload.
+- LIST-WINDOW-ROWS r1 handed off (#1154).
+  - Zero-height probe: 66, 257 and 257 keys (was 66, 8,194 and 65,538). The straddling run builds 401 keys (was
+    2,050).
+  - 83 scoreboard cases, 0 REGRESS, and steady list work stays 0.
+  - Filed #1155 (counters for the Select fixture) and #1156 (+1.8–2.85% instructions, but the flat control also rose
+    2.42%).
+  - Codex and Claude r1 reviews launched with the list reviewers.
+- IMA-EDGE r2 started on D454 (the `Fwd` token) plus the grid auto-repeat fix, as the only writer.
+- LIST-WINDOW-ROWS r1 failed both reviews.
+  - Architectural cause: one contiguous block ending at the anchor. A zero-height run longer than V uses up the
+    budget, so visible rows go unbuilt, which gives a wrong landing, a frozen wheel, a blank viewport and a cold
+    mismatch.
+  - Codex also found: zero prefetch still mounts 257 rows; a scale change keeps the stale cap; the fault fires on
+    ordinary lists.
+- D455 (architect) supersedes D452.
+  - Rows are chosen from geometry: every row ≥ 1 device px in view, then sub-pixel rows up to V.
+  - The window is the pixel span plus a gap list, and the scroll clamps to the extent.
+  - The referee is an independent model plus a pixel check.
+  - New failure class 64, because 63 is reserved for IMA-EXTENT.
+  - The r2 brief is ready and starts when IMA-EDGE hands off its r2.
+- The Codex account hit its usage limit; it resets 2026-12-19 11:07. Reloading the engineer did not help.
+  - IMA-EDGE r2 moved to a Claude Opus engineer (paseo aad3cfae), which continues from the tree and the handoff.
+  - D456 (engineering-manager): until the reset, the Codex review slot is filled by a second, independent Claude
+    reviewer, and Claude engineers stand in for Codex engineers.
+- IMA-EDGE r2 handed off by the Claude engineer.
+  - `Fwd` token (D454) and the grid auto-repeat fix.
+  - Gates: R5 at 854 in-domain chains per width, 674 seeds, Taffy, Chrome, oracles and keys all pass.
+  - Instructions ×0.9989.
+  - Filed #1157 (flex_wrap seed 92, `stretches()` with an unresolvable percentage width). It predates this task and
+    is outside its gate.
+  - Verify round: the kept Claude reviewer, plus a fresh Claude reviewer in the Codex slot (D456).
+- IMA-EDGE merged as ad35e6ef (gate PASS, task done). Both r2 reviews passed.
+  - Closes 1127, 1133, 1137, 1139, 1142, 1143, 1145, 1148, 1152 and 1153.
+  - This ends the day-long count-bound loop:
+    - the `Fwd` token makes a missed read impossible by construction;
+    - the R5 gate runs only in-domain, with out-of-domain chains pinned;
+    - layout_bench drops to 140,005 misses, with instructions at ×0.9989.
+  - Next in that area: IMA-EXTENT (finiteness at the producer), IMA-COVER, IMA-GATES and GRID-RATIO.
+- LIST-WINDOW-ROWS r2 resumed on D455 with a Claude engineer as the only writer.
+- LIST-WINDOW-ROWS r2 handed off:
+  - Rows are now chosen from geometry, and gaps are kept as spacers at their real height.
+  - 19 new tests and 5 broken variants. The generator ran 200 seeds plain and 100 cold. 96 measure cases with
+    0 REGRESS.
+  - The seeded tests found 3 more bugs, all fixed: a stale reveal target, an anchor below the viewport, and
+    Stick::Row over unbuilt rows.
+  - There are 3 deviations from D455; the architect is ruling on them.
+  - Filed #1158 (frame_slot cold allocation) and #1159 (a list_anchor broken variant panics).
+  - Verification is running: the kept Claude reviewer, plus a fresh Claude reviewer in the Codex slot (D456).
+- IMA-EXTENT started (#1147, #1149) with a Claude engineer as the only writer. It covers finiteness at the producer
+  (Blink-style), the D448 budget, class 63 and seed 1000045.
+- D457 (architect, on the LWR deviations):
+  - The fast path is accepted, provided it uses one edge rule with the slow path.
+  - 512 kept rows is rejected (class 37). Each side gets at most 256 rows, held through the prepared pins.
+  - A walk above 2V+1 is a budgeted cost.
+- D458 (performance-dx-lead) sets the walk limit: ≤ 16,384 runs and ≤ 1M instructions, measured with a 100k-row
+  sub-pixel probe.
+- LIST-WINDOW-ROWS r2: both verifications passed, so all r1 findings are fixed.
+  - #1158 and #1159 predate this change.
+  - r3 (the last round) carries D457, D458 and the seek NIT.
+  - IMA-EXTENT is paused for it. Its red extent test fails in 32/32 combinations on master. FrGrid at an unknown
+    width runs on Taffy's grid, so it can only be guarded at the entry point.
 - Order now: HANDLE-WORKLIST → IMA-INTRINSIC → IMA-KEYS → IMA-GATES → GRID-RATIO →
   L2F-ITEMS-*.
 - Build volume cleanup: removed the build dirs of 14 done tasks (28 -> 79 GiB free).

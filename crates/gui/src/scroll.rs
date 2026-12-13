@@ -35,6 +35,8 @@ pub(crate) fn offset_changed(site: Site) -> wire::Within {
 /// A scroll container as last laid out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScrollLayout {
+    /// Device pixels per logical pixel at this placement.
+    pub(crate) scale: f32,
     /// Which node the container is (ADR-0026).
     pub id: crate::geometry::NodeId,
     /// Where it sits in the tree (until the windowed list, K4c, reads `id`).

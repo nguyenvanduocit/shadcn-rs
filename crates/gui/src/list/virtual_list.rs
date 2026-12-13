@@ -134,11 +134,229 @@ impl Window {
 
 const LIST_BAND: i64 = 1 << 22;
 
+/// D453. Prefetch and compositor travel share the same row allowance on
+/// each side.
+const MARGIN_ROWS: u64 = 256;
+
+/// The device scale the window is chosen at, as last laid out, and the
+/// debug fault's latch (D455 7, 9).
+#[derive(Clone, Copy)]
+struct RowBudget {
+    scale: f32,
+    #[cfg(debug_assertions)]
+    source: Option<crate::access::RowSource>,
+    /// The fault was raised: once per list.
+    #[cfg(debug_assertions)]
+    raised: bool,
+}
+
+/// D453's visible budget V: `ceil(viewport device px) + 1` rows.
+fn visible_row_budget(height: f32, scale: f32) -> u64 {
+    // Convert back to device coordinates at layout precision. Widening
+    // first would turn 38 / 1.5 logical pixels back into 38.00000095.
+    crate::convert::f64_to_u64(f64::from((height * scale).ceil())).saturating_add(1)
+}
+
+/// A row of `height` units is at least one device pixel tall.
+fn device_tall(height: u32, scale: f32) -> bool {
+    f64::from(height) * f64::from(scale) >= f64::from(UNITS)
+}
+
+/// Rows inside a window's span that are not built (D455 4): `first..last`,
+/// and their extent in units, which the spacer standing for them takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Gap {
+    first: u64,
+    last: u64,
+    extent: u64,
+}
+
+/// What the window builds: its span and the gaps in it, which every
+/// ordinary list leaves empty. `unbuilt`: the budget left a row below one
+/// device pixel unbuilt, the misuse the debug fault names.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Span {
+    window: Window,
+    gaps: Vec<Gap>,
+    unbuilt: bool,
+}
+
+/// A container child of a window's rows: a built row (its index among the
+/// rows built, and the row), or the spacer standing for a gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Child {
+    Row(usize, u64),
+    Gap(usize),
+}
+
+/// The rows a window builds, `first..last` less its gaps, in order. Keys,
+/// placement, the anchor and the cold plan all read these (D455 4). With no
+/// gaps every lookup is arithmetic.
+#[derive(Clone, Copy)]
+struct Segments<'a> {
+    first: u64,
+    last: u64,
+    gaps: &'a [Gap],
+}
+
+impl<'a> Segments<'a> {
+    fn of(w: Window, gaps: &'a [Gap]) -> Self {
+        Self {
+            first: w.first,
+            last: w.last,
+            gaps,
+        }
+    }
+
+    /// Each segment of built rows, in order.
+    fn segments(self) -> impl Iterator<Item = std::ops::Range<u64>> + 'a {
+        let mut start = self.first;
+        let last = self.last;
+        self.gaps
+            .iter()
+            .map(|g| (g.first, g.last))
+            .chain(std::iter::once((last, last)))
+            .map(move |(stop, next)| {
+                let segment = start..stop.max(start);
+                start = next;
+                segment
+            })
+    }
+
+    fn rows(self) -> impl Iterator<Item = u64> + 'a {
+        self.segments().flatten()
+    }
+
+    fn contains(self, row: u64) -> bool {
+        (self.first..self.last).contains(&row) && !self.gaps.iter().any(|g| (g.first..g.last).contains(&row))
+    }
+
+    /// The `i`-th row built.
+    fn row(self, i: usize) -> Option<u64> {
+        let mut i = u64::try_from(i).ok()?;
+        for segment in self.segments() {
+            let n = segment.end.saturating_sub(segment.start);
+            if i < n {
+                return Some(segment.start.saturating_add(i));
+            }
+            i = i.saturating_sub(n);
+        }
+        None
+    }
+
+    /// `row`'s index among the rows built.
+    fn index(self, row: u64) -> Option<usize> {
+        let mut before = 0_u64;
+        for segment in self.segments() {
+            if segment.contains(&row) {
+                return usize::try_from(before.saturating_add(row.saturating_sub(segment.start))).ok();
+            }
+            before = before.saturating_add(segment.end.saturating_sub(segment.start));
+        }
+        None
+    }
+
+    /// The index of the first row built at or after `row`, else the last.
+    fn index_from(self, row: u64) -> Option<usize> {
+        let mut before = 0_u64;
+        let mut last = None;
+        for segment in self.segments() {
+            let n = segment.end.saturating_sub(segment.start);
+            if n > 0 && row < segment.end {
+                let into = row.saturating_sub(segment.start);
+                return usize::try_from(before.saturating_add(into)).ok();
+            }
+            before = before.saturating_add(n);
+            last = before.checked_sub(1);
+        }
+        last.and_then(|i| usize::try_from(i).ok())
+    }
+
+    /// What the window's `j`-th child is.
+    fn child(self, j: usize) -> Option<Child> {
+        let mut j = u64::try_from(j).ok()?;
+        let mut index = 0_u64;
+        for (k, segment) in self.segments().enumerate() {
+            let n = segment.end.saturating_sub(segment.start);
+            if j < n {
+                return Some(Child::Row(
+                    usize::try_from(index.saturating_add(j)).ok()?,
+                    segment.start.saturating_add(j),
+                ));
+            }
+            j = j.saturating_sub(n);
+            index = index.saturating_add(n);
+            if k < self.gaps.len() {
+                if j == 0 {
+                    return Some(Child::Gap(k));
+                }
+                j = j.saturating_sub(1);
+            }
+        }
+        None
+    }
+
+    /// Each of the window's children in order, without a search per child.
+    fn each_child(self) -> impl Iterator<Item = Child> + 'a {
+        let gaps = self.gaps.len();
+        self.segments()
+            .enumerate()
+            .scan(0_usize, move |base, (k, segment)| {
+                let start = segment.start;
+                let n = usize::try_from(segment.end.saturating_sub(start)).unwrap_or(0);
+                let from = *base;
+                *base = base.saturating_add(n);
+                Some(
+                    (0..n)
+                        .map(move |i| {
+                            Child::Row(
+                                from.saturating_add(i),
+                                start.saturating_add(u64::try_from(i).unwrap_or(0)),
+                            )
+                        })
+                        .chain((k < gaps).then_some(Child::Gap(k))),
+                )
+            })
+            .flatten()
+    }
+}
+
 #[cfg(test)]
 crate::engine::engine_local! {
     [Shared("test instrumentation counts live list rebases on this thread")]
     pub(crate) static REBASES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     [Fork] static LIST_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    [Shared("a test's deliberately broken window selection, which its referee must catch")]
+    pub(crate) static BROKEN: std::cell::Cell<Option<Broken>> = const { std::cell::Cell::new(None) };
+    [Shared("test instrumentation counts the runs a window choice walks and its seeks (D458)")]
+    pub(crate) static WALK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    [Shared("test instrumentation counts the viewport seeks a window choice makes (D457 NIT)")]
+    pub(crate) static SEEKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Broken window selections a referee must catch (LIST-WINDOW-ROWS r2).
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Broken {
+    /// r1: one contiguous block of V rows from the top of the viewport.
+    ContiguousCut,
+    /// The visible rows taken as V rows ending at the anchor's row.
+    FromAnchor,
+    /// A margin of 0 still builds its side.
+    ZeroMarginBuilds,
+    /// The scale read at the first layout, kept after.
+    CachedScale,
+    /// The rows after a gap placed against the rows before it, so the top
+    /// clamps to the rows built.
+    TopToBuilt,
+    /// Rows a side built before kept past [`MARGIN_ROWS`] (D457 2: history
+    /// a cold plan does not have).
+    KeptRows,
+}
+
+#[cfg(test)]
+fn broken(b: Broken) -> bool {
+    BROKEN.get() == Some(b)
 }
 
 fn list_pixels(units: i64) -> f32 {
@@ -146,7 +364,10 @@ fn list_pixels(units: i64) -> f32 {
 }
 
 fn extent_delta(ext: &ExtentTree, from: u64, to: u64) -> i64 {
-    let (from, to) = (ext.offset_of(from), ext.offset_of(to));
+    offset_delta(ext.offset_of(from), ext.offset_of(to))
+}
+
+fn offset_delta(from: u64, to: u64) -> i64 {
     let delta = i64::try_from(from.abs_diff(to)).unwrap_or(i64::MAX);
     if from <= to { delta } else { delta.saturating_neg() }
 }
@@ -181,36 +402,25 @@ struct Coordinates {
 
 impl Coordinates {
     fn find(&self, row: u64, key: ElementKey) -> Option<u64> {
-        let first = self.plan.window.first;
+        let rows = self.plan.segments();
         let keys = &self.plan.keys;
-        if row.checked_sub(first).and_then(|i| keys.get(usize::try_from(i).ok()?)) == Some(&key) {
+        if rows.index(row).and_then(|i| keys.get(i)) == Some(&key) {
             return Some(row);
         }
-        keys.iter()
-            .position(|&old| old == key)
-            .map(|i| first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX)))
+        keys.iter().position(|&old| old == key).and_then(|i| rows.row(i))
     }
 
-    fn nearest(&self, first: u64, keys: &[ElementKey], row: u64) -> Option<(u64, u64)> {
+    fn nearest(&self, rows: Segments<'_>, keys: &[ElementKey], row: u64) -> Option<(u64, u64)> {
         let previous: crate::hash::Map<_, _> = self
             .plan
             .keys
             .iter()
             .copied()
-            .enumerate()
-            .map(|(i, key)| {
-                (
-                    key,
-                    self.plan
-                        .window
-                        .first
-                        .saturating_add(u64::try_from(i).unwrap_or(u64::MAX)),
-                )
-            })
+            .zip(self.plan.segments().rows())
             .collect();
         keys.iter()
-            .enumerate()
-            .filter_map(|(i, key)| Some((first.saturating_add(u64::try_from(i).ok()?), *previous.get(key)?)))
+            .zip(rows.rows())
+            .filter_map(|(key, next)| Some((next, *previous.get(key)?)))
             .min_by_key(|&(next, _)| next.abs_diff(row))
     }
 }
@@ -227,29 +437,28 @@ fn fits_list_band(window: Window, extents: &ExtentTree) -> bool {
 fn window_pivot(
     old: Option<&(Coordinates, ExtentTree)>,
     window: &mut Window,
+    gaps: &[Gap],
     extents: &ExtentTree,
     keys: &[ElementKey],
     anchor: Anchor,
 ) -> (Option<Pivot>, bool) {
-    let row = anchor
-        .row
-        .clamp(window.first, window.last.saturating_sub(1).max(window.first));
-    let Some(&key) = usize::try_from(row.saturating_sub(window.first))
-        .ok()
-        .and_then(|i| keys.get(i))
+    let rows = Segments::of(*window, gaps);
+    // The pivot is a row built: the anchor's, or the next one built.
+    let Some((row, &key)) = rows
+        .index_from(anchor.row)
+        .and_then(|i| Some((rows.row(i)?, keys.get(i)?)))
     else {
         return (None, false);
     };
     let retained = old.and_then(|(old, old_heights)| {
-        let at = |i: usize| window.first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX));
         let retained = old
             .find(row, key)
             .map(|previous| (row, previous))
-            .or_else(|| old.nearest(window.first, keys, row))?;
+            .or_else(|| old.nearest(rows, keys, row))?;
         let matched = keys
             .iter()
             .position(|&k| k == old.pivot.key)
-            .map(|i| (at(i), old.pivot.row));
+            .and_then(|i| Some((rows.row(i)?, old.pivot.row)));
         let (next, previous) = matched.unwrap_or(retained);
         let top = old
             .pivot
@@ -268,10 +477,7 @@ fn window_pivot(
     } else {
         retained.map_or(row, |(_, row)| row)
     };
-    let key = keys
-        .get(usize::try_from(row.saturating_sub(window.first)).unwrap_or(usize::MAX))
-        .copied()
-        .unwrap_or(key);
+    let key = rows.index(row).and_then(|i| keys.get(i)).copied().unwrap_or(key);
     let y = window.top.saturating_add(extent_delta(extents, window.first, row));
     (Some(Pivot { key, row, y }), rebased)
 }
@@ -334,8 +540,12 @@ struct Plan {
     window: Window,
     pivot: Option<Pivot>,
     rebased: bool,
-    /// The keys of the window's rows, in order.
+    /// The keys of the window's rows built, in order.
     keys: Vec<ElementKey>,
+    /// The rows of the window's span not built (D455), empty for every
+    /// ordinary list; `unbuilt`: the budget left a sub-pixel row unbuilt.
+    gaps: Vec<Gap>,
+    unbuilt: bool,
     /// The rows built outside the window, in order, and how many come before it.
     pins: Vec<(u64, ElementKey)>,
     pins_before: usize,
@@ -526,6 +736,7 @@ struct State {
     built: Rc<Built>,
     /// The scroll container's content box as last laid out: width, height.
     viewport: (f32, f32),
+    row_budget: RowBudget,
     /// Its top in window pixels (where a thumb drag is measured from).
     top: f32,
     scroll: ScrollHandle,
@@ -625,7 +836,21 @@ struct Aligned {
 fn prepared_window(s: &State) -> Window {
     s.alignment
         .map(|a| a.prepared)
-        .or_else(|| s.aligned.filter(|a| a.rev == Some(s.requests)).map(|a| a.prepared))
+        .or_else(|| {
+            // The rows an opening measured stay mounted until a new scroll
+            // takes over, as pins where the row budget cuts them (D457 2).
+            s.aligned.filter(|a| a.rev == Some(s.requests)).map(|a| {
+                if a.prepared.first < a.prepared.last {
+                    Window {
+                        first: a.prepared.first.min(a.window.first),
+                        last: a.prepared.last.max(a.window.last),
+                        ..a.prepared
+                    }
+                } else {
+                    a.window
+                }
+            })
+        })
         .unwrap_or_default()
 }
 
@@ -680,7 +905,7 @@ fn forget_built(s: &mut State, focus: FocusNow) {
     if let Some(aligned) = &mut s.aligned {
         aligned.rev = None;
     }
-    Built::set(&mut s.built, &[], &[], 0, Signalled::default());
+    Built::set(&mut s.built, BuiltRows::default(), Signalled::default());
     s.taken = None;
     // The off-window boxes belong to the items the source built. A
     // sibling's layout hook can replace those items before this hook runs.
@@ -693,8 +918,13 @@ fn forget_built(s: &mut State, focus: FocusNow) {
 /// a render's plan is taken in, never written in part.
 #[derive(Default)]
 struct Built {
-    /// The keys of the window's rows, in order.
+    /// The keys of the window's rows built, in order.
     keys: Vec<ElementKey>,
+    /// The window's gaps (D455), the plan's: reused scratch, empty for
+    /// every ordinary list.
+    gaps: Vec<Gap>,
+    /// The plan left a sub-pixel row unbuilt (the debug fault).
+    unbuilt: bool,
     /// The rows built outside the window (pinned), in order, and how many
     /// of them come before it.
     pins: Vec<(u64, ElementKey)>,
@@ -704,30 +934,56 @@ struct Built {
     read: Signalled,
 }
 
+/// The rows a plan builds, as [`Built::set`] takes them.
+#[derive(Clone, Copy, Default)]
+struct BuiltRows<'a> {
+    keys: &'a [ElementKey],
+    gaps: &'a [Gap],
+    unbuilt: bool,
+    pins: &'a [(u64, ElementKey)],
+    pins_before: usize,
+}
+
 impl Built {
     /// `built` made these rows: in place while live holds it alone (its
     /// room kept, no allocation once it has enough); a new one where a
     /// check's copy shares it, which costs what it holds, not what it
     /// replaces, and leaves live's as it was.
-    fn set(built: &mut Rc<Self>, keys: &[ElementKey], pins: &[(u64, ElementKey)], pins_before: usize, read: Signalled) {
+    fn set(built: &mut Rc<Self>, rows: BuiltRows<'_>, read: Signalled) {
         match Rc::get_mut(built) {
             Some(b) => {
                 b.keys.clear();
-                b.keys.extend_from_slice(keys);
+                b.keys.extend_from_slice(rows.keys);
+                b.gaps.clear();
+                b.gaps.extend_from_slice(rows.gaps);
+                b.unbuilt = rows.unbuilt;
                 b.pins.clear();
-                b.pins.extend_from_slice(pins);
-                b.pins_before = pins_before;
+                b.pins.extend_from_slice(rows.pins);
+                b.pins_before = rows.pins_before;
                 b.read = read;
             }
             None => {
                 *built = Rc::new(Self {
-                    keys: keys.to_vec(),
-                    pins: pins.to_vec(),
-                    pins_before,
+                    keys: rows.keys.to_vec(),
+                    gaps: rows.gaps.to_vec(),
+                    unbuilt: rows.unbuilt,
+                    pins: rows.pins.to_vec(),
+                    pins_before: rows.pins_before,
                     read,
                 });
             }
         }
+    }
+
+    /// The window `w`'s rows built, as these were.
+    fn segments(&self, w: Window) -> Segments<'_> {
+        Segments::of(w, &self.gaps)
+    }
+}
+
+impl Plan {
+    fn segments(&self) -> Segments<'_> {
+        Segments::of(self.window, &self.gaps)
     }
 }
 
@@ -768,6 +1024,7 @@ impl crate::engine::Parts for State {
             coordinates,
             built,
             viewport,
+            row_budget,
             top,
             scroll,
             prefetch,
@@ -822,6 +1079,7 @@ impl crate::engine::Parts for State {
             window,
             windowed,
             viewport,
+            row_budget,
             top,
             scroll,
             prefetch,
@@ -883,6 +1141,7 @@ impl crate::engine::ForkClone for State {
             coordinates,
             built,
             viewport,
+            row_budget,
             top,
             scroll,
             prefetch,
@@ -933,6 +1192,7 @@ impl crate::engine::ForkClone for State {
             coordinates: coordinates.clone(),
             built: Rc::clone(built),
             viewport: *viewport,
+            row_budget: *row_budget,
             top: *top,
             scroll: *scroll,
             prefetch: *prefetch,
@@ -1467,15 +1727,114 @@ fn request_offset(request: Option<Request>, ext: &ExtentTree, a: Anchor, row: u6
 /// The window over heights `ext`, the anchor at `anchor`, the compositor
 /// able to scroll `reach` pixels before the next commit shows
 /// ([`ListState::compute`]).
-fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: Stick) -> Window {
+fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: Stick) -> Span {
+    #[cfg(test)]
+    if let Some(span) = walk_probe::record(|| choose_at(s, ext, anchor, reach, stick)) {
+        return span;
+    }
+    choose_at(s, ext, anchor, reach, stick)
+}
+
+/// D458's probe (tests): each window computation's runs walked, retired
+/// instructions, and whether the row budget bound (the slow path).
+#[cfg(test)]
+pub(crate) mod walk_probe {
+    use std::cell::{Cell, RefCell};
+
+    /// One window computation: runs walked, tree entries looked at,
+    /// instructions, budget bound.
+    pub(crate) type Sample = (u64, u64, Option<u64>, bool);
+
+    crate::engine::engine_local! {
+        [Shared("a test's recording of window computations (D458 probe)")]
+        static SAMPLES: RefCell<Option<Vec<Sample>>> = const { RefCell::new(None) };
+        [Shared("set by the slow path while a window computation is recorded")]
+        pub(super) static BOUND: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Record from now on (drops what was recorded).
+    pub(crate) fn start() {
+        SAMPLES.with_borrow_mut(|s| *s = Some(Vec::new()));
+    }
+
+    /// What was recorded; stops recording.
+    pub(crate) fn take() -> Vec<Sample> {
+        SAMPLES.with_borrow_mut(Option::take).unwrap_or_default()
+    }
+
+    /// Run `f` under the recorder when recording (`None` otherwise).
+    pub(super) fn record(f: impl FnOnce() -> super::Span) -> Option<super::Span> {
+        if SAMPLES.with_borrow_mut(|s| s.is_none()) {
+            return None;
+        }
+        BOUND.with(|b| b.set(false));
+        let walked = super::WALK.with(Cell::get);
+        let entries = crate::sum_tree::visits();
+        let mut counter = crate::instructions::Instructions::start().ok();
+        let _ = counter.as_mut().and_then(crate::instructions::Instructions::read);
+        let before = counter.as_mut().and_then(crate::instructions::Instructions::read);
+        let span = f();
+        let after = counter.as_mut().and_then(crate::instructions::Instructions::read);
+        let runs = super::WALK.with(Cell::get).saturating_sub(walked);
+        let entries = crate::sum_tree::visits().saturating_sub(entries);
+        let instructions = before.zip(after).map(|(b, a)| a.saturating_sub(b));
+        let bound = BOUND.with(Cell::get);
+        SAMPLES.with_borrow_mut(|s| {
+            if let Some(s) = s {
+                s.push((runs, entries, instructions, bound));
+            }
+        });
+        Some(span)
+    }
+}
+
+/// [`compute_at`] itself.
+fn choose_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: Stick) -> Span {
     let len = ext.len();
     if len == 0 {
-        return Window::default();
+        return Span::default();
     }
     let vp_px = viewport_height(s);
     let vp = u64::from(units(vp_px));
     let rows_end = ext.extent();
     let top = top_for(s, ext, anchor, stick);
+    // D455 5: built besides what the geometry chooses, when they place the
+    // top (an end jump places it at the end, not at its target).
+    let forced = [
+        s.position
+            .request()
+            .filter(|_| !wants_end_for(s, ext))
+            .map(|_| anchor.row),
+        match stick {
+            Stick::Row { row, .. } => Some(row),
+            Stick::Free | Stick::End => None,
+        },
+    ];
+    // `planned`: `w` is the planner's span, which covers the viewport by
+    // construction; one that holds no more than V and the margin allowance
+    // rows already fits, so the viewport's two seeks are skipped.
+    let choose = |w: Window, viewport_top: u64, margin: bool, planned: bool| {
+        #[cfg(test)]
+        let margin = margin || broken(Broken::ZeroMarginBuilds);
+        let margins = (margin || reach < 0.0, margin || reach > 0.0);
+        let inside = |row: Option<u64>| row.is_none_or(|r| r >= len || (w.first..w.last).contains(&r));
+        if planned
+            && margins.0
+            && margins.1
+            && inside(forced[0])
+            && inside(forced[1])
+            && w.last.saturating_sub(w.first)
+                <= visible_row_budget(Visible::height(s), s.row_budget.scale).min(MARGIN_ROWS)
+        {
+            return Span {
+                window: w,
+                gaps: Vec::new(),
+                unbuilt: false,
+            };
+        }
+        let seen = Visible::at(s, ext, viewport_top);
+        select(s, ext, w, seen, margins, forced)
+    };
     let over = u64::from(units(s.prefetch.unwrap_or(vp_px)));
     if let Some((mut window, _)) = s.alignment.and_then(|a| a.extension)
         && window.last <= len
@@ -1483,7 +1842,7 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: St
         if s.windowed {
             window.local = crate::convert::f64_to_f32(pixels(top.saturating_sub(ext.offset_of(window.first))));
         }
-        return window;
+        return choose(window, top, true, false);
     }
     if let Some(mut aligned) = s.aligned.filter(|a| a.rev == Some(s.requests))
         && aligned.window.last <= len
@@ -1495,7 +1854,11 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: St
             let relative = extent_delta(ext, aligned.window.first, aligned.part.row);
             aligned.window.local = list_pixels(relative) + aligned.part.offset;
         }
-        return aligned.window;
+        let part = aligned.part;
+        let viewport_top = ext
+            .offset_of(part.row)
+            .saturating_add_signed(crate::convert::f64_to_i64(signed_units(f64::from(part.offset))));
+        return choose(aligned.window, viewport_top, true, false);
     }
     let open_margin = if s.alignment.is_some() {
         over.max(vp).saturating_add(u64::from(ext.estimate()))
@@ -1505,7 +1868,8 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: St
     let up = u64::from(units((-reach).max(0.0)));
     let down = u64::from(units(reach.max(0.0)));
     let range = |start: u64, end: u64| {
-        let first = ext.row_at(start).0;
+        // The leading edge includes the zero-height rows at it.
+        let first = ext.first_reaching(start).min(len.saturating_sub(1));
         let last = if end >= rows_end {
             len
         } else {
@@ -1556,18 +1920,319 @@ fn compute_at(s: &State, ext: &ExtentTree, anchor: Anchor, reach: f32, stick: St
         span(open_margin.saturating_add(up), open_margin.saturating_add(down))
     };
     let origin = ext.offset_of(first);
-    Window {
-        first,
-        last,
-        local: crate::convert::f64_to_f32(pixels(top.saturating_sub(origin))),
-        top: 0,
+    let margin = s.prefetch != Some(0.0) || s.alignment.is_some();
+    choose(
+        Window {
+            first,
+            last,
+            local: crate::convert::f64_to_f32(pixels(top.saturating_sub(origin))),
+            top: 0,
+        },
+        top,
+        margin,
+        s.alignment.is_none(),
+    )
+}
+
+/// The viewport the rows are chosen for (D455 1), at its top `top`: the
+/// rows reaching into it from the top as the pixel planner reaches them,
+/// `first..last` (`last` past the row its bottom edge falls on, as the
+/// planner's span ends), the edge in units, and the visible budget V at the
+/// scale this placement reads (D455 7).
+#[derive(Clone, Copy)]
+struct Visible {
+    top: u64,
+    end: u64,
+    first: u64,
+    last: u64,
+    budget: u64,
+}
+
+impl Visible {
+    /// The viewport height the rows are chosen for. Before opening, a
+    /// dormant popup can have a measured zero-height viewport and a
+    /// provisional preparation margin. Its rows are outside the viewport
+    /// and spend the margin allowance.
+    fn height(s: &State) -> f32 {
+        if s.viewport_path.is_some() {
+            s.viewport.1
+        } else {
+            viewport_height(s)
+        }
     }
+
+    fn at(s: &State, ext: &ExtentTree, top: u64) -> Self {
+        #[cfg(test)]
+        SEEKS.with(|c| c.set(c.get().saturating_add(1)));
+        let height = Self::height(s);
+        let end = top.saturating_add(u64::from(units(height)));
+        let len = ext.len();
+        let first = ext.first_reaching(top);
+        let last = if end >= ext.extent() {
+            len
+        } else {
+            ext.row_at(end).0.saturating_add(1).min(len)
+        };
+        Self {
+            top,
+            end,
+            first,
+            last: last.max(first),
+            budget: visible_row_budget(height, s.row_budget.scale),
+        }
+    }
+}
+
+/// The rows window `w` (the pixel planner's span) builds, chosen from
+/// geometry alone (D455 1-5): every visible row at least one device pixel
+/// tall, then the visible rows below it from the top until V is spent, and
+/// on each side the planner's rows nearest the viewport, at most
+/// [`MARGIN_ROWS`], none at a margin of 0 (`margins`); the `forced` rows
+/// besides (the asked target, the `Stick::Row` row). Whether rows were
+/// built before plays no part (D457 2): an opening holds its rows through
+/// its prepared-window pins.
+///
+/// One edge rule (D457 1): the viewport's rows are the planner's,
+/// `seen.first..seen.last`, zero-height rows at the bottom edge and the
+/// row starting there included; the fast path keeps them when they fit V,
+/// the slow path cuts the same rows by the budgets.
+///
+/// Fast path: the planner's counts against the budgets, two compares a side
+/// and no seek; every ordinary list keeps the planner's span as it was.
+fn select(
+    s: &State,
+    ext: &ExtentTree,
+    mut w: Window,
+    seen: Visible,
+    margins: (bool, bool),
+    forced: [Option<u64>; 2],
+) -> Span {
+    let len = ext.len();
+    let (b, c) = (seen.first, seen.last);
+    let cap = |(from, to): (u64, u64)| {
+        #[cfg(test)]
+        if broken(Broken::KeptRows) && s.window.first <= from && to <= s.window.last {
+            return MARGIN_ROWS.saturating_mul(2);
+        }
+        let _ = (from, to);
+        MARGIN_ROWS
+    };
+    let side = |(from, to): (u64, u64), on: bool| {
+        let n = to.saturating_sub(from);
+        (on || n == 0) && n <= cap((from, to))
+    };
+    let built = |row: Option<u64>| row.is_none_or(|r| r >= len || (w.first..w.last).contains(&r));
+    if w.first <= b
+        && c <= w.last
+        && c.saturating_sub(b) <= seen.budget
+        && side((w.first, b), margins.0)
+        && side((c, w.last), margins.1)
+        && built(forced[0])
+        && built(forced[1])
+    {
+        return Span {
+            window: w,
+            gaps: Vec::new(),
+            unbuilt: false,
+        };
+    }
+    #[cfg(test)]
+    walk_probe::BOUND.with(|b| b.set(true));
+    let scale = s.row_budget.scale;
+    let mut segments: Vec<std::ops::Range<u64>> = Vec::new();
+    let first = if margins.0 {
+        w.first.min(b).max(b.saturating_sub(cap((w.first, b))))
+    } else {
+        b
+    };
+    let mut unbuilt = margins.0 && sub_pixel(ext, w.first.min(first), first, scale);
+    add_segment(&mut segments, first..b);
+    let (c, left) = visible_rows(ext, seen, scale, &mut segments);
+    unbuilt |= left;
+    #[cfg(test)]
+    if broken(Broken::ContiguousCut) || broken(Broken::FromAnchor) {
+        segments.retain(|r| r.end <= b);
+        let a = s.position.anchor().row;
+        let visible = if broken(Broken::FromAnchor) && (b..c).contains(&a) {
+            a.saturating_add(1).saturating_sub(seen.budget).max(b)..a.saturating_add(1)
+        } else {
+            b..b.saturating_add(seen.budget).min(c)
+        };
+        add_segment(&mut segments, visible);
+    }
+    let last = if margins.1 {
+        w.last.max(c).min(c.saturating_add(cap((c, w.last))))
+    } else {
+        c
+    };
+    unbuilt |= margins.1 && sub_pixel(ext, last, w.last.max(last), scale);
+    add_segment(&mut segments, c..last);
+    for row in forced.into_iter().flatten().filter(|&r| r < len) {
+        segments.push(row..row.saturating_add(1));
+    }
+    segments.sort_unstable_by_key(|r| r.start);
+    let mut merged: Vec<std::ops::Range<u64>> = Vec::with_capacity(segments.len());
+    for r in segments {
+        match merged.last_mut() {
+            Some(m) if r.start <= m.end => m.end = m.end.max(r.end),
+            _ => merged.push(r),
+        }
+    }
+    // D455 2: rows the budget leaves unbuilt at the viewport's bottom, with
+    // no row built below them, stay covered by a gap to the visible end, so
+    // the scroll position never clamps to the rows built.
+    if merged.last().is_some_and(|m| m.end < c) {
+        merged.push(c..c);
+    }
+    let (first, last) = match (merged.first(), merged.last()) {
+        (Some(head), Some(tail)) => (head.start, tail.end),
+        _ => (b.min(len), b.min(len)),
+    };
+    let gaps = merged
+        .iter()
+        .zip(merged.iter().skip(1))
+        .map(|(a, z)| Gap {
+            first: a.end,
+            last: z.start,
+            extent: ext.offset_of(z.start).saturating_sub(ext.offset_of(a.end)),
+        })
+        .collect();
+    if first != w.first {
+        w.local = list_pixels(offset_delta(ext.offset_of(first), seen.top));
+    }
+    w.first = first;
+    w.last = last;
+    Span {
+        window: w,
+        gaps,
+        unbuilt,
+    }
+}
+
+/// Debug builds: the list `source` declared left rows below one device
+/// pixel unbuilt (D455 9). Named at its declaration, as a row fault is.
+#[cfg(debug_assertions)]
+fn budget_fault(source: Option<crate::access::RowSource>, path: &crate::geometry::NodePath) {
+    const REASON: &str = "list-window-row-budget";
+    let Some(source) = source else {
+        eprintln!("gui: {REASON}: a virtual list at {path:?} left rows below one device pixel unbuilt");
+        crate::field::fault(REASON, "virtual list", "layout");
+        return;
+    };
+    eprintln!(
+        "gui: {REASON}: list `{}` at {} left rows below one device pixel unbuilt; filter them in the source or use list::View",
+        source.list, source.site
+    );
+    crate::field::row_role_fault(crate::access::RowFault {
+        list: source.list,
+        component: source.component,
+        site: source.site,
+        reason: REASON,
+    });
+}
+
+/// Append `r` to sorted `segments`, joining the last when they touch.
+fn add_segment(segments: &mut Vec<std::ops::Range<u64>>, r: std::ops::Range<u64>) {
+    if r.is_empty() {
+        return;
+    }
+    match segments.last_mut() {
+        Some(last) if last.end == r.start => last.end = r.end,
+        _ => segments.push(r),
+    }
+}
+
+/// Whether rows `from..to`, left unbuilt by a margin's allowance, average
+/// below one device pixel: the misuse the debug fault names (D455 9), not a
+/// margin of ordinary rows longer than the allowance.
+fn sub_pixel(ext: &ExtentTree, from: u64, to: u64, scale: f32) -> bool {
+    let rows = to.saturating_sub(from);
+    if rows == 0 {
+        return false;
+    }
+    let extent = ext.offset_of(to).saturating_sub(ext.offset_of(from));
+    crate::convert::u64_to_f64(extent) * f64::from(scale) < crate::convert::u64_to_f64(rows) * f64::from(UNITS)
+}
+
+/// The fewest units [`device_tall`] accepts at `scale` (`u32::MAX`: none).
+fn tall_units(scale: f32) -> u32 {
+    if scale.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return u32::MAX;
+    }
+    let mut h = crate::convert::f32_to_u32((UNITS / scale).ceil());
+    // The division rounds; settle on the exact threshold.
+    while h > 0 && device_tall(h.saturating_sub(1), scale) {
+        h = h.saturating_sub(1);
+    }
+    while h < u32::MAX && !device_tall(h, scale) {
+        h = h.saturating_add(1);
+    }
+    h
+}
+
+/// D455 2: the viewport's rows `seen.first..seen.last` (the planner's, D457
+/// 1): every row at least one device pixel tall that starts above the
+/// bottom edge (these always fit V; the planner's edge row shows nothing
+/// and competes as a short row does), then the others in index order from
+/// the top until V is spent. Appends what it builds to `segments`; returns
+/// the end of the viewport's rows and whether a row was left unbuilt.
+///
+/// D458: the tall runs are found through the tree, which skips a subtree
+/// with no tall row, and the short rows between them are taken as ranges,
+/// so a choice costs O(k log n) for the k tall runs in view (k is at most
+/// the viewport's device pixels), not a pass over every short run.
+fn visible_rows(ext: &ExtentTree, seen: Visible, scale: f32, segments: &mut Vec<std::ops::Range<u64>>) -> (u64, bool) {
+    let (b, c) = (seen.first, seen.last);
+    // The rows each tall run shows: those starting above the edge.
+    let mut talls: Vec<std::ops::Range<u64>> = Vec::new();
+    let mut tall = 0_u64;
+    for (first, n, height) in ext.tall_runs(b, c, tall_units(scale)) {
+        #[cfg(test)]
+        WALK.with(|w| w.set(w.get().saturating_add(1)));
+        let y = ext.offset_of(first);
+        let shown = seen.end.saturating_sub(y).div_ceil(u64::from(height.max(1))).min(n);
+        if shown > 0 {
+            talls.push(first..first.saturating_add(shown));
+            tall = tall.saturating_add(shown);
+        }
+        if shown < n {
+            // The rest start at or below the edge: none of the later runs shows.
+            break;
+        }
+    }
+    let mut spare = seen.budget.saturating_sub(tall);
+    let mut left = false;
+    let mut at = b;
+    // The short rows before each tall run, then those after the last.
+    for run in talls.into_iter().map(Some).chain(std::iter::once(None)) {
+        #[cfg(test)]
+        WALK.with(|w| w.set(w.get().saturating_add(1)));
+        let to = run.as_ref().map_or(c, |r| r.start);
+        let n = to.saturating_sub(at);
+        let take = n.min(spare);
+        spare = spare.saturating_sub(take);
+        left |= take < n;
+        add_segment(segments, at..at.saturating_add(take));
+        if let Some(run) = run {
+            at = run.end;
+            add_segment(segments, run);
+        }
+    }
+    (c, left)
 }
 
 /// The rows pinned outside window `w`, in data order, each once. Keep the
 /// focused row and its neighbours, the active row, and any outgoing rows
 /// still held by an opening.
-fn pin_rows(focus: Option<u64>, active: Option<u64>, around: u64, w: Window, rows: u64, prepared: Window) -> Vec<u64> {
+/// A pinned row in a gap of the window is built as a pin (D455 5).
+fn pin_rows(
+    focus: Option<u64>,
+    active: Option<u64>,
+    around: u64,
+    w: Segments<'_>,
+    rows: u64,
+    prepared: Window,
+) -> Vec<u64> {
     let neighbours = focus
         .into_iter()
         .flat_map(|row| row.saturating_sub(around)..row.saturating_add(around).saturating_add(1).min(rows));
@@ -1575,38 +2240,42 @@ fn pin_rows(focus: Option<u64>, active: Option<u64>, around: u64, w: Window, row
         .into_iter()
         .chain(neighbours)
         .chain(active.filter(|&r| r < rows))
-        // Keep outgoing prepared keys mounted outside the new scroll range.
-        .chain(prepared.first..prepared.last.min(w.first).min(rows))
-        .chain(w.last.max(prepared.first)..prepared.last.min(rows))
-        .filter(|r| !(w.first..w.last).contains(r))
+        // Keep outgoing prepared keys mounted outside the rows built, in a
+        // gap too (D457 2): an opening holds its rows until it settles.
+        .chain(prepared.first..prepared.last.min(rows))
+        .filter(|&r| !w.contains(r))
         .collect();
     pins.sort_unstable();
     pins.dedup();
     pins
 }
 
-/// The row of a window starting at `first` whose key is `k` among `keys`,
-/// or among the rows `pins` holds.
-fn row_keyed(first: u64, keys: &[ElementKey], pins: &[(u64, ElementKey)], k: ElementKey) -> Option<u64> {
+/// The row of a window's rows `rows` whose key is `k` among `keys`, or
+/// among the rows `pins` holds.
+fn row_keyed(rows: Segments<'_>, keys: &[ElementKey], pins: &[(u64, ElementKey)], k: ElementKey) -> Option<u64> {
     keys.iter()
         .position(|key| *key == k)
-        .map(|j| first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX)))
+        .and_then(|j| rows.row(j))
         .or_else(|| pins.iter().find(|(_, key)| *key == k).map(|(r, _)| *r))
 }
 
 /// The row, and its key, of the container's child `j` when `built` built
-/// the window starting at `first`: the pinned rows before the window, the
-/// window's rows, the pinned rows after it (and nothing for the room below
-/// them). By place, so two rows sharing a key stay two.
-fn row_of_child(first: u64, built: &Built, j: usize) -> Option<KeyedRow> {
+/// window `w`: the pinned rows before the window, the window's rows and
+/// the spacers of its gaps (no row), the pinned rows after it (and nothing
+/// for the room below them). By place, so two rows sharing a key stay two.
+fn row_of_child(w: Window, built: &Built, j: usize) -> Option<KeyedRow> {
     let before = built.pins_before.min(built.pins.len());
     let Some(i) = j.checked_sub(before) else {
         return built.pins.get(j).copied();
     };
-    if let Some(&k) = built.keys.get(i) {
-        return Some((first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX)), k));
+    let children = built.keys.len().saturating_add(built.gaps.len());
+    if i < children {
+        return match built.segments(w).child(i)? {
+            Child::Row(index, row) => built.keys.get(index).map(|&k| (row, k)),
+            Child::Gap(_) => None,
+        };
     }
-    let after = i.saturating_sub(built.keys.len()).saturating_add(before);
+    let after = i.saturating_sub(children).saturating_add(before);
     built.pins.get(after).copied()
 }
 
@@ -1626,9 +2295,13 @@ fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32, pad
     } else {
         0.0
     };
-    let mut anchor = None;
-    for (j, child) in children.iter().enumerate() {
-        let row = s.window.first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX));
+    // D455 5: the first row built at least one device pixel tall in view,
+    // else the first built at the top, so plan, anchor, plan is a fixed point.
+    let scale = s.row_budget.scale;
+    let end = y + s.viewport.1;
+    let (mut at_top, mut last) = (None, None);
+    for (child, slot) in children.iter().zip(s.built.segments(s.window).each_child()) {
+        let Child::Row(i, row) = slot else { continue };
         let height = if s.windowed {
             list_pixels(i64::from(units(child.bounds.height)))
         } else {
@@ -1640,41 +2313,59 @@ fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32, pad
             .filter(|&old| old != units(height))
             .map_or(height, |old| crate::convert::f64_to_f32(pixels(u64::from(old))));
         let top = child.bounds.y + previous_shift;
-        anchor = Some(Anchor {
+        let anchor = Anchor {
             row,
-            key: s.built.keys.get(j).copied(),
+            key: s.built.keys.get(i).copied(),
             offset: (y - top).max(0.0),
-        });
-        if top + previous_height > y {
-            break;
+        };
+        if top + previous_height > y && top < end && device_tall(units(previous_height), scale) {
+            // A tall row below sub-pixel rows at the top holds the view
+            // from below it: a negative offset.
+            return Some(Anchor {
+                offset: y - top,
+                ..anchor
+            });
         }
+        if at_top.is_none() && top + previous_height >= y {
+            at_top = Some(anchor);
+        }
+        last = Some(anchor);
         previous_shift += previous_height - height;
     }
-    anchor
+    at_top.or(last)
 }
 
 /// The final placement uses this pass's actual boxes. Earlier measurement
 /// uses the old prefix to compensate for resizes; that prefix cannot say
-/// where a request ultimately landed.
+/// where a request ultimately landed. The anchor is chosen as
+/// [`layout_anchor`] chooses it (D455 5).
 fn applied_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32) -> Option<Anchor> {
     if s.extents.is_empty() {
         return Some(Anchor::default());
     }
-    let (j, child) = children
-        .iter()
-        .enumerate()
-        .find(|(_, child)| child.bounds.bottom() > y)
-        // End space may put the top beyond every row. Its offset belongs to the last row.
-        .or_else(|| {
-            (s.window.last == s.extents.len())
-                .then(|| children.iter().enumerate().next_back())
-                .flatten()
-        })?;
-    let key = *s.built.keys.get(j)?;
+    let scale = s.row_budget.scale;
+    let end = y + s.viewport.1;
+    let (mut at_top, mut last) = (None, None);
+    let mut hit = None;
+    for (child, slot) in children.iter().zip(s.built.segments(s.window).each_child()) {
+        let Child::Row(i, row) = slot else { continue };
+        if child.bounds.bottom() > y && child.bounds.y < end && device_tall(units(child.bounds.height), scale) {
+            hit = Some((i, row, child));
+            break;
+        }
+        if at_top.is_none() && child.bounds.bottom() >= y {
+            at_top = Some((i, row, child));
+        }
+        last = Some((i, row, child));
+    }
+    // End space may put the top beyond every row.
+    let (i, row, child) = hit
+        .or(at_top)
+        .or_else(|| last.filter(|_| s.window.last == s.extents.len()))?;
+    let key = *s.built.keys.get(i)?;
     if s.windowed && child.key != Some(key) {
         return None;
     }
-    let row = s.window.first.checked_add(u64::try_from(j).ok()?)?;
     Some(Anchor {
         row,
         key: Some(key),
@@ -1713,6 +2404,8 @@ struct Settled {
     hold_end: Option<EndHold>,
     /// The window that shows the viewport.
     next: Window,
+    /// Its rows built differ from those built in the same span (D455 4).
+    regapped: bool,
 }
 
 /// The thumb's top and height over a viewport `viewport` tall whose top is
@@ -1782,6 +2475,13 @@ impl ListState {
             coordinates: None,
             built: Rc::default(),
             viewport: (0.0, 0.0),
+            row_budget: RowBudget {
+                scale: 1.0,
+                #[cfg(debug_assertions)]
+                source: None,
+                #[cfg(debug_assertions)]
+                raised: false,
+            },
             top: 0.0,
             scroll,
             prefetch: None,
@@ -2572,7 +3272,7 @@ impl ListState {
     /// it is a row of this list.
     fn reveal(&self, key: ElementKey) -> bool {
         let row = self
-            .read(|s| row_keyed(s.window.first, &s.built.keys, &s.built.pins, key))
+            .read(|s| row_keyed(s.built.segments(s.window), &s.built.keys, &s.built.pins, key))
             .flatten();
         match row {
             Some(r) => {
@@ -2587,7 +3287,7 @@ impl ListState {
     /// `w` (its rows keyed `keys`): found as the list renders, not at the
     /// next layout, so a window that jumps before then (a scroll asked in
     /// the same turn) keeps it built.
-    fn noted_focus(&self, w: Window, keys: &[ElementKey]) -> Option<(u64, ElementKey)> {
+    fn noted_focus(&self, w: Segments<'_>, keys: &[ElementKey]) -> Option<(u64, ElementKey)> {
         let path = crate::untracked(crate::focus::focused).and_then(crate::focus::path_of)?;
         // A row is a child of this list's scroll container: the segment
         // past the container's in the focused node's path, and no other.
@@ -2619,15 +3319,11 @@ impl ListState {
         let row = laid
             .map(|(r, _)| r)
             .or_else(|| {
-                self.read(|s| row_keyed(s.window.first, &s.built.keys, &s.built.pins, k))
+                self.read(|s| row_keyed(s.built.segments(s.window), &s.built.keys, &s.built.pins, k))
                     .flatten()
             })
             // Or in the window this render builds.
-            .or_else(|| {
-                keys.iter()
-                    .position(|key| *key == k)
-                    .map(|j| w.first.saturating_add(u64::try_from(j).unwrap_or(u64::MAX)))
-            });
+            .or_else(|| keys.iter().position(|key| *key == k).and_then(|j| w.row(j)));
         row.map(|r| (r, k))
     }
 
@@ -2636,7 +3332,7 @@ impl ListState {
     fn pins_for(
         &self,
         focus: Option<(u64, ElementKey)>,
-        w: Window,
+        w: Segments<'_>,
         rows: u64,
         source: &dyn ListRows,
         key: &dyn Fn(u64) -> ElementKey,
@@ -2650,13 +3346,13 @@ impl ListState {
         // In valid data only the first row can need a heading above the
         // window. A failed read leaves that answer unknown, so use the
         // first successful row's answer.
-        let first_heading = (w.first..w.last).find_map(|row| windowed::read_group_heading(source, row));
+        let first_heading = w.rows().find_map(|row| windowed::read_group_heading(source, row));
         let headings = pins
             .iter()
             .copied()
             .filter_map(|row| windowed::read_group_heading(source, row).flatten())
             .chain(first_heading.flatten())
-            .filter(|&h| !(w.first..w.last).contains(&h))
+            .filter(|&h| !w.contains(h))
             .collect::<Vec<_>>();
         if !headings.is_empty() {
             pins.extend_from_slice(&headings);
@@ -2834,7 +3530,7 @@ impl ListState {
     /// Returns whether this command requested a move.
     pub fn scroll_into_view_inset(&self, row: u64, above: f32, below: f32) -> bool {
         let _command = crate::reactive::LayoutFeedback::command("ListState::scroll_into_view_inset");
-        let Some((top, bottom, view, viewport)) = self
+        let Some((top, bottom, view, viewport, built)) = self
             .read(|s| {
                 let e = &s.extents;
                 let height = e.height(row)?;
@@ -2844,6 +3540,7 @@ impl ListState {
                     top + pixels(u64::from(height)),
                     pixels(top_units_at(s, e, s.position.anchor())),
                     viewport_height(s),
+                    s.built.segments(s.window).contains(row),
                 ))
             })
             .flatten()
@@ -2854,6 +3551,15 @@ impl ListState {
             self.jump_to(Anchor::default().row(row).offset(-above), None);
         } else if bottom > view + f64::from(viewport - below) {
             self.jump_to(Anchor::default().row(row), Some(below));
+        } else if !built {
+            // Several unbuilt indices can occupy this very pixel. Keep the
+            // viewport offset and let the index choose the built slice.
+            self.jump_to(
+                Anchor::default()
+                    .row(row)
+                    .offset(crate::convert::f64_to_f32(view - top)),
+                None,
+            );
         } else {
             return false;
         }
@@ -3072,7 +3778,7 @@ impl ListState {
         let Some((window, held)) = self.read(|s| (s.window, s.pins.focus_row())) else {
             return FocusNow(None);
         };
-        FocusNow(self.noted_focus(window, &[]).or(held))
+        FocusNow(self.noted_focus(Segments::of(window, &[]), &[]).or(held))
     }
 
     /// What a reorder reads of the list, taken before any call of the
@@ -3156,7 +3862,7 @@ impl ListState {
     /// margin; this one is sized by the scroll's speed and the UI's latency.
     fn compute(&self) -> Window {
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        self.read(|s| compute_at(s, &s.extents, s.position.anchor(), reach, s.stick))
+        self.read(|s| compute_at(s, &s.extents, s.position.anchor(), reach, s.stick).window)
             .unwrap_or_default()
     }
 
@@ -3189,12 +3895,26 @@ impl ListState {
         let measured = self.write(|s| {
             let (old_width, _) = s.viewport;
             s.viewport = (width, height);
+            // The scale this placement was laid out at: the next window is
+            // chosen at it (D455 7), so a scale-only change chooses again.
+            let scale = if l.scale > 0.0 { l.scale } else { 1.0 };
+            #[cfg(test)]
+            let scale = if broken(Broken::CachedScale) && s.viewport_path.is_some() {
+                s.row_budget.scale
+            } else {
+                scale
+            };
+            s.row_budget.scale = scale;
             if s.viewport_path.as_ref() != Some(&l.path) {
                 s.viewport_path = Some(l.path.clone());
             }
             s.top = l.bounds.y;
             let w = s.window;
-            let built = usize::try_from(w.last.saturating_sub(w.first)).unwrap_or(usize::MAX);
+            let built = if s.windowed {
+                s.built.keys.len().saturating_add(s.built.gaps.len())
+            } else {
+                usize::try_from(w.last.saturating_sub(w.first)).unwrap_or(usize::MAX)
+            };
             // Only scrolling children can name the viewport's anchor.
             let before = s.built.pins_before.min(l.children.len());
             let rows = before..before.saturating_add(built).min(l.children.len());
@@ -3206,9 +3926,9 @@ impl ListState {
                 .children
                 .iter()
                 .position(|c| c.focus_within)
-                .and_then(|j| row_of_child(w.first, &s.built, j));
+                .and_then(|j| row_of_child(w, &s.built, j));
             let held = s.pins.focus_row();
-            let unpinned = held.is_some_and(|(r, _)| !(w.first..w.last).contains(&r)) && focus != held;
+            let unpinned = held.is_some_and(|(r, _)| !s.built.segments(w).contains(r)) && focus != held;
             // Through its setter: the window's source reads it, and runs
             // again for it (the rows kept around it, [`Pins`]).
             s.pins.set_focus_row(focus);
@@ -3239,13 +3959,13 @@ impl ListState {
             #[cfg(feature = "testing")]
             let mut laid_out_rows = 0_u64;
             for (j, child) in l.children.iter().enumerate() {
-                let item = row_of_child(w.first, &s.built, j);
+                let item = row_of_child(w, &s.built, j);
                 let Some(row) = (if !s.windowed || item.map(|(_, key)| key) == child.key {
                     item.map(|(row, _)| row)
                 } else {
                     child
                         .key
-                        .and_then(|key| row_keyed(w.first, &s.built.keys, &s.built.pins, key))
+                        .and_then(|key| row_keyed(s.built.segments(w), &s.built.keys, &s.built.pins, key))
                 }) else {
                     continue;
                 };
@@ -3255,6 +3975,13 @@ impl ListState {
                 }
                 let height = units(child.bounds.height);
                 measure_row(s, row, height);
+            }
+            // D455 9: once per list, only when the budget left a row below
+            // one device pixel unbuilt, never in a check's fork.
+            #[cfg(debug_assertions)]
+            if s.built.unbuilt && !s.row_budget.raised && !crate::engine::forking() {
+                s.row_budget.raised = true;
+                budget_fault(s.row_budget.source, &l.path);
             }
             #[cfg(feature = "testing")]
             crate::testing::note_resize_rows(laid_out_rows);
@@ -3332,13 +4059,21 @@ impl ListState {
                 wants_end,
                 hold_end,
                 next: Window::default(),
+                regapped: false,
             };
             s.pinned = at_end;
-            let mut next = compute_at(s, &s.extents, s.position.anchor(), reach, s.stick);
+            let span = compute_at(s, &s.extents, s.position.anchor(), reach, s.stick);
+            // Another choice of the rows in the same span builds again.
+            let regapped = s.windowed && span.gaps != s.built.gaps;
+            let mut next = span.window;
             if let Some(coords) = &s.coordinates {
                 next.top = coords.pivot.at(&s.extents, next.first);
             }
-            Settled { next, ..settled }
+            Settled {
+                next,
+                regapped,
+                ..settled
+            }
         }) else {
             return false;
         };
@@ -3355,7 +4090,7 @@ impl ListState {
             }
             set_changed(signal, Some(h))
         });
-        let (at_end, wants_end, next) = (settled.at_end, settled.wants_end, settled.next);
+        let (at_end, wants_end, next, regapped) = (settled.at_end, settled.wants_end, settled.next, settled.regapped);
         let placed = if wants_end {
             at_end
         } else {
@@ -3363,7 +4098,7 @@ impl ListState {
         };
 
         let windowed = self.peek(|s| s.windowed) == Some(true);
-        let rewindow = next.first != w.first || next.last != w.last;
+        let rewindow = next.first != w.first || next.last != w.last || regapped;
         let needs_origin = windowed
             && self.peek(|s| {
                 s.coordinates.is_some()
@@ -3390,7 +4125,7 @@ impl ListState {
         }
         #[cfg(feature = "testing")]
         crate::testing::phase::mark("list_hook");
-        let Some((outputs, publication)) = self.write(|s| {
+        let Some(outputs) = self.write(|s| {
             // The cap defers a different window, never measurement of
             // the rows in this one. Derive the anchor from the actual boxes.
             s.rewindow = retry;
@@ -3404,8 +4139,17 @@ impl ListState {
             let applied = (s.requests == revision)
                 .then(|| applied_anchor(s, l.children.get(rows.clone()).unwrap_or_default(), visible_top))
                 .flatten();
+            let mut respan = false;
             if let Some(anchor) = applied {
+                let asked = s.position.request().is_some();
                 s.position = Position::Held(anchor);
+                // D455 5: the target was built because the request placed
+                // the top. Applied, the rows built are the geometry's again,
+                // as a cold plan builds them: another pass when they differ.
+                if asked && s.windowed {
+                    let span = compute_at(s, &s.extents, anchor, reach, s.stick);
+                    respan = span.window.first != w.first || span.window.last != w.last || span.gaps != s.built.gaps;
+                }
             }
             if let Stick::Row {
                 row,
@@ -3434,7 +4178,7 @@ impl ListState {
                 .iter()
                 .enumerate()
                 .filter_map(|(j, child)| {
-                    let (row, _) = row_of_child(w.first, &s.built, j)?;
+                    let (row, _) = row_of_child(w, &s.built, j)?;
                     let row_top = if rows.contains(&j) {
                         child.bounds.y - visible_top
                     } else {
@@ -3447,10 +4191,11 @@ impl ListState {
                     })
                 })
                 .collect();
-            (s.outputs, outputs::Publication::capture(s, view, laid_out))
+            (s.outputs, outputs::Publication::capture(s, view, laid_out), respan)
         }) else {
             return false;
         };
+        let (outputs, publication, respan) = outputs;
         let wheels = scroll.accepted_steps();
         if !publish {
             let list = *self;
@@ -3460,7 +4205,7 @@ impl ListState {
                         list.poke(|s| s.rewindow = false);
                     }
                     outputs.publish(list, publication, wheels);
-                    if list.is_alive() && (retry || refocused) {
+                    if list.is_alive() && (retry || refocused || respan) {
                         list.bump();
                     }
                 }
@@ -3468,6 +4213,10 @@ impl ListState {
             return true;
         }
         outputs.publish(*self, publication, wheels);
+        if respan {
+            self.bump();
+            return true;
+        }
         thumb_moved | fitted | refocused
     }
 
@@ -3504,7 +4253,14 @@ impl ListState {
         // version, as they stand.
         let read = &built.read;
         let active = read.active.unwrap_or(set_active);
-        let mut want = pin_rows(focus.map(|(r, _)| r), active, around, w, read.rows, prepared);
+        let mut want = pin_rows(
+            focus.map(|(r, _)| r),
+            active,
+            around,
+            built.segments(w),
+            read.rows,
+            prepared,
+        );
         want.extend_from_slice(&read.headings);
         want.sort_unstable();
         want.dedup();
@@ -3552,7 +4308,7 @@ impl ListState {
             _ => policy.map(|row| (row < rows).then_some(row)),
         };
         let reach = self.scroll().map_or(0.0, |h| h.reach().1);
-        let (mut window, total, focus_row, rev, shape, ext, coordinates, anchor, end_space) = self
+        let (span, total, focus_row, rev, shape, ext, coordinates, anchor, end_space) = self
             .read(|s| {
                 // The heights as the data has them: rows added or removed at the end.
                 let resized = (s.extents.len() != rows).then(|| {
@@ -3587,19 +4343,27 @@ impl ListState {
                 (s.rewindow && p.rows == rows && p.shape == shape && p.rev == rev).then(|| Rc::clone(p))
             })
             .flatten();
+        let Span {
+            mut window,
+            mut gaps,
+            mut unbuilt,
+        } = span;
         if let Some(p) = &held {
             window = p.window;
+            gaps.clone_from(&p.gaps);
+            unbuilt = p.unbuilt;
         }
-        let keys: Vec<ElementKey> = (window.first..window.last).map(key).collect();
+        let keys: Vec<ElementKey> = Segments::of(window, &gaps).rows().map(key).collect();
         let (pivot, rebased) = if let Some(p) = &held {
             (p.pivot, p.rebased)
         } else {
             ext.as_ref().map_or((None, false), |ext| {
-                window_pivot(coordinates.as_ref(), &mut window, ext, &keys, anchor)
+                window_pivot(coordinates.as_ref(), &mut window, &gaps, ext, &keys, anchor)
             })
         };
-        let focus = self.noted_focus(window, &keys).or(focus_row);
-        let (focus, pins, read) = self.pins_for(focus, window, rows, source, key);
+        let segments = Segments::of(window, &gaps);
+        let focus = self.noted_focus(segments, &keys).or(focus_row);
+        let (focus, pins, read) = self.pins_for(focus, segments, rows, source, key);
         let pins_before = pins.iter().take_while(|(r, _)| *r < window.first).count();
         let tail = ext
             .as_ref()
@@ -3619,6 +4383,8 @@ impl ListState {
             rebased,
             shape,
             keys,
+            gaps,
+            unbuilt,
             pins,
             pins_before,
             focus,
@@ -3672,7 +4438,14 @@ impl ListState {
                 plan: Rc::clone(&p),
                 heights: outputs::HeightSnapshot::Current,
             });
-            Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read.clone());
+            let rows = BuiltRows {
+                keys: &p.keys,
+                gaps: &p.gaps,
+                unbuilt: p.unbuilt,
+                pins: &p.pins,
+                pins_before: p.pins_before,
+            };
+            Built::set(&mut s.built, rows, p.read.clone());
             s.pins.adopt_focus_row(p.focus);
             p.rebased
                 || p.followed.is_some()
@@ -3803,7 +4576,7 @@ impl Windowed {
                 // A panicking view is absent. Use a mounted key's position
                 // as described by the same plan.
                 let (index, key) = first?;
-                let row = row_keyed(p.window.first, &p.keys, &[], key)?;
+                let row = row_keyed(p.segments(), &p.keys, &[], key)?;
                 let y = pivot.at(&s.extents, row);
                 Some((index, Pivot { key, row, y }))
             })
@@ -3817,15 +4590,16 @@ impl Windowed {
 
 fn planned_part(s: &State, part: PartAt) -> Option<(&Plan, KeyedRow)> {
     let plan = s.planned.as_ref()?.1.as_ref();
+    let children = plan.keys.len().saturating_add(plan.gaps.len());
     let row = match part.child.checked_sub(plan.pins_before) {
         None => plan.pins.get(part.child).copied(),
-        Some(i) if i < plan.keys.len() => Some((
-            plan.window.first.saturating_add(u64::try_from(i).ok()?),
-            *plan.keys.get(i)?,
-        )),
+        Some(i) if i < children => match plan.segments().child(i)? {
+            Child::Row(index, row) => Some((row, *plan.keys.get(index)?)),
+            Child::Gap(_) => None,
+        },
         Some(i) => plan
             .pins
-            .get(plan.pins_before.saturating_add(i.saturating_sub(plan.keys.len())))
+            .get(plan.pins_before.saturating_add(i.saturating_sub(children)))
             .copied(),
     }?;
     Some((plan, row))
@@ -4161,6 +4935,95 @@ mod tests {
     use std::cell::Cell;
 
     const ROWS: u64 = 10_000_000;
+
+    pub(super) fn zero_run(n: u64, head: f32) -> ListState {
+        let list = ListState::new(24.0);
+        list.sync_len(n.saturating_add(2));
+        list.write(|s| {
+            s.viewport = (300.0, 400.0);
+            s.extents.set(0, units(head));
+            for row in 1..=n {
+                s.extents.set(row, 0);
+            }
+            s.extents.set(n.saturating_add(1), units(500.0));
+        });
+        list
+    }
+
+    #[test]
+    fn row_budget_prefetch_probe_1154() {
+        for n in [64, 8_192, 65_536] {
+            let list = zero_run(n, 401.0);
+            let plan = || list.plan(&|| n + 2, &|i| i);
+            assert_eq!(plan().keys.len(), usize::try_from((n + 2).min(257)).unwrap(), "N={n}");
+            list.set_prefetch(0.0);
+            assert_eq!(plan().keys, [0]);
+            let w = list
+                .peek(|s| compute_at(s, &s.extents, s.position.anchor(), 3000.0, s.stick).window)
+                .unwrap();
+            assert_eq!(w.last - w.first, (n + 2).min(257), "compositor reach, N={n}");
+            list.scroll_to_end();
+            let w = list
+                .peek(|s| compute_at(s, &s.extents, s.position.anchor(), -3000.0, s.stick).window)
+                .unwrap();
+            assert_eq!(
+                (w.first, w.last),
+                ((n + 2).saturating_sub(257), n + 2),
+                "upward reach, N={n}"
+            );
+            list.dispose();
+        }
+    }
+
+    #[test]
+    fn row_budget_visible_run_and_index_reach() {
+        let list = zero_run(2048, 100.0);
+        list.set_prefetch(0.0);
+        let plan = || list.plan(&|| 2050, &|i| i);
+        let first = plan();
+        // D455 2: both rows a device pixel tall, then 399 empty rows from
+        // the top; the 500 px row past the gap is built, at its offset.
+        let expected: Vec<u64> = (0..400).chain([2049]).collect();
+        assert_eq!(first.keys, expected);
+        assert_eq!(
+            first.gaps,
+            [Gap {
+                first: 400,
+                last: 2049,
+                extent: 0
+            }]
+        );
+        list.write(|s| {
+            s.window = first.window;
+            let rows = BuiltRows {
+                keys: &first.keys,
+                gaps: &first.gaps,
+                ..BuiltRows::default()
+            };
+            Built::set(&mut s.built, rows, Signalled::default());
+        });
+        // Row 1700 is in view but not built: the asked target is built
+        // besides V while the request stands (D455 5).
+        assert!(list.scroll_into_view_inset(1700, 0.0, 0.0));
+        let next = plan();
+        assert!(next.keys.contains(&1700));
+        assert_eq!(next.keys.len(), 402);
+        list.dispose();
+    }
+
+    #[test]
+    fn row_budget_zero_viewport_keeps_the_opening_preparation_margin() {
+        let list = ListState::new(24.0);
+        list.sync_len(1000);
+        list.write(|s| {
+            s.viewport_path = Some(crate::geometry::NodePath::default());
+            s.viewport = (300.0, 0.0);
+        });
+        // The unopened popup prepares two provisional 600 px bands.
+        // Its 50 offscreen neighbours fit within the margin allowance.
+        assert_eq!(list.plan(&|| 1000, &|i| i).keys, (0..51).collect::<Vec<_>>());
+        list.dispose();
+    }
 
     #[test]
     fn list_coords_plan_cannot_publish_a_pivot_after_a_request_or_disposal() {
@@ -5899,7 +6762,15 @@ mod tests {
         let n = 20_000_u64;
         let keys: Vec<ElementKey> = (0..n).collect();
         let pins: Vec<(u64, ElementKey)> = (0..n).map(|r| (r, r)).collect();
-        state.write(|s| Built::set(&mut s.built, &keys, &pins, 7, Signalled::default()));
+        state.write(|s| {
+            let rows = BuiltRows {
+                keys: &keys,
+                pins: &pins,
+                pins_before: 7,
+                ..BuiltRows::default()
+            };
+            Built::set(&mut s.built, rows, Signalled::default());
+        });
         let wake: Rc<dyn Fn()> = Rc::new(|| ());
         for holder in 1..=1_000 {
             state.wait_for_heights(holder, Rc::downgrade(&wake));

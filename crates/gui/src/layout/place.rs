@@ -825,6 +825,7 @@ impl LayoutTree {
             if let (Some(h), Some(s)) = (&ex.behaviour.scroll, scroll) {
                 let range = s.program_range();
                 let laid = ScrollLayout {
+                    scale: state.scale,
                     id: ex.id,
                     path: ex.path.clone(),
                     bounds,

@@ -533,6 +533,58 @@ impl<T: Item> SumTree<T> {
         }
     }
 
+    /// The first item at index `from` or after that `hit` accepts, with
+    /// the totals of the items before it. `hit` is asked of whole subtrees
+    /// too and must accept every subtree holding an item it accepts (a
+    /// maximum at least some bound): a subtree it refuses is skipped
+    /// whole, so finding `k` items costs O(k log n), not a pass over the
+    /// items between them.
+    pub fn find_from(
+        &self,
+        from: usize,
+        hit: &mut dyn FnMut(&T::Summary) -> bool,
+    ) -> Option<(usize, Totals<T::Summary>)> {
+        fn go<T: Item>(
+            node: &Node<T>,
+            from: usize,
+            before: &mut Totals<T::Summary>,
+            hit: &mut dyn FnMut(&T::Summary) -> bool,
+        ) -> Option<usize> {
+            match node {
+                Node::Leaf { items, .. } => {
+                    for item in items {
+                        visit(1);
+                        let one = Totals {
+                            count: 1,
+                            summary: item.summary(),
+                        };
+                        if before.count >= from && hit(&one.summary) {
+                            return Some(before.count);
+                        }
+                        before.add(&one);
+                    }
+                    None
+                }
+                Node::Inner { children, .. } => {
+                    for child in children {
+                        visit(1);
+                        let end = before.count.saturating_add(child.len());
+                        if end <= from || !hit(&child.totals().summary) {
+                            before.add(child.totals());
+                            continue;
+                        }
+                        if let Some(i) = go(child, from, before, hit) {
+                            return Some(i);
+                        }
+                    }
+                    None
+                }
+            }
+        }
+        let mut before = Totals::default();
+        go(&self.0, from, &mut before, hit).map(|i| (i, before))
+    }
+
     /// The totals of items `0..i`, in O(log n).
     #[must_use]
     #[cfg(test)]

@@ -202,6 +202,68 @@ Built in `crates/gui/src/layout/` (`mod.rs` the reconciler and the frame, `engin
   in use (L11; a scroll back and forth shapes nothing again, tested). The list draws its own scrollbar from the
   `u64` extent; a thumb drag anchors at the row under that fraction. Unmeasured rows take the mean of the rows
   measured. `aria-rowcount`/`aria-rowindex` (`Semantics::row_count`, `row_index`) carry the whole count.
+- **Bounded heights (D450 budget, D451 architect co-sign, issue 1076).** A list's `ExtentTree` holds at most 8,192
+  measured runs. When a measure leaves more, the list drops the runs farthest from the anchor back to the estimate
+  until 6,144 remain, about once per 2,048 new runs and never in a steady frame. This is a change to the
+  list-window contract, with these rules:
+  - **Never dropped.** Every row the current plan builds (window, prefetch, compositor reach, pins, item-aligned
+    extension), the anchor row (or the request target while a request is pending, ADR-0054 D413) and the
+    `Stick::Row` row.
+  - **When.** Eviction happens inside the list's measure write, before that step computes the next window and the
+    placement. The existing measured-height rebase compensates for it in the same step. It never happens on the last
+    permitted pass (ADR-0054 D432); it waits for the next frame.
+  - **Order.** A run's distance is the row distance from the anchor or request target to the run's nearest row. Each
+    step compares the outermost unprotected measured run at each end and drops the farther one. Ties go to the lower
+    index. Protected runs are skipped.
+  - **What may move.** Rows in the viewport move 0 px. `at_end` and the follow arm state do not change. Offsets
+    above the anchor, the extent and the thumb move only through the estimate, as a new measure moves them.
+  - **Verification.** The list-window generator has a variant with a cap of 64. Its model computes the expected
+    eviction set independently, and the cold rebuild takes the post-eviction tree as state (class 11). Broken
+    variants that must be caught: dropping a window row, skipping the compensation, dropping a request target, and
+    evicting on the last pass.
+  - **The window is bounded in rows as well as pixels (D452, D455, D457, issue 1154).** A row of zero height adds no pixels, so a
+    window bounded in pixels alone builds every such row it crosses. Every peer does this: Compose, Flutter and gpui
+    all fill by pixels. The rules:
+    - **Rows are chosen from geometry alone (D455, superseding D452's shape).** The inputs are the pixel top (from the
+      anchor, a request or `Stick`), the viewport, the measured heights, the device scale and the prefetch, never the
+      anchor's row or a planner's preferred row. A row `[y, y+h)` intersects `[a, b)` when `y < b` and `y+h > a`; a
+      zero-height row at an edge follows the pixel planner's visible range, one convention for every path and the
+      referee (D457). There is one definition, the planner's span cut by the budgets; an ordinary list's fast path is
+      its identity case, not a second rule. r1 cut the pixel window to one block ending at the anchor row, a second
+      bound from a different input (failure class 64): a zero run longer than the budget left visible rows unbuilt, froze
+      the wheel, landed a jump 160 px off and made the source disagree with the mount.
+    - **Visible rows.** The visible window builds at most `V = ceil(viewport height in device pixels) + 1` rows: every
+      intersecting row at least one device pixel tall (these always fit), then intersecting rows below one device
+      pixel in index order from the top until V is spent.
+    - **Prefetch and reach.** Each side takes the planner's margin rows nearest the viewport, at most P_ROWS = 256
+      (D453), whether or not they are built already: no hysteresis (D457). A margin of 0 builds none. Rows an
+      item-aligned opening needs while in flight are held only by its prepared-window pins, released when it settles.
+    - **Shape.** The window is its pixel span plus a sorted list of unbuilt gaps inside it, kept in retained list
+      scratch and empty for every ordinary list. Each built segment is placed at `offset_of(segment.first) - top`, as
+      pins are. Keys, placement, the anchor derivation and the cold plan read the same segments. The scroll position
+      clamps to the extent only, never to the built rows. The derived anchor is the first built row of at least one
+      device pixel in the viewport, else the first built row at the top, so plan, anchor, plan is a fixed point.
+      Pins, the asked request target and the `Stick::Row` row are built besides.
+    - **Scale.** The scale is read where the window is computed, from the layout input the pixel planner reads, so a
+      scale-only change plans again. It is never cached from `laid_out`.
+    - **Cost.** The fast path compares the pixel planner's visible and margin counts with V and P_ROWS: at most two
+      integer compares per side, no seek. Only a binding budget walks runs: P_ROWS per side, and the runs the
+      viewport touches, at most `2V + 1` when sub-pixel rows share a height and at most `min(64 x viewport px, 8,192)`
+      with distinct heights (D457). The performance-dx-lead budgets that walk as a per-interaction cost; if their
+      probe misses, the ExtentTree summary gains a max run height so the walk skips subtrees with no tall row.
+    - **No collapsing.** Rows are never collapsed into one slot, because an unbuilt row cannot report that its content
+      grew. A row within the budget is built and live. Rows beyond it are not built; the frame shows the rows within
+      it, deterministic and equal to a cold rebuild. A source edit to an unbuilt row returns its height to the
+      estimate (the D451 drop), so data-driven growth is measured again; growth from a row's own signals while it is
+      unbuilt stays unreported. Debug builds raise one fault per list, at `RowSource.site`, only when a row was left
+      unbuilt, naming the list and saying to filter through the source or `list::View`.
+    - **Referee.** The generator's model computes the expected built keys with a plain prefix sum over its own
+      heights and the rules above, never through `ExtentTree`, `compute_at` or the window bound. The pixel check
+      asserts that every intersecting row of at least one device pixel is painted at its offset.
+    - **Reachability.** Unbuilt rows stay reachable by index: row count and row index for a11y, `ScrollIntoView`,
+      keyboard navigation and `scroll_into_view`. Focus and active pins stay built.
+    - **Effect on the cap.** The protected set of the cap is bounded by the visible budget, plus twice P_ROWS, plus the
+      pins.
 - **Lists on data indices (L10).** `message_scroller` runs on the virtual list: the thread is a slice of messages,
   its rows are built for the window only (100 000 messages build fewer than 40 rows, tested), the list follows its
   tail while a reply streams, a new turn is anchored with a peek of the previous one, and `scroll_to_message` and

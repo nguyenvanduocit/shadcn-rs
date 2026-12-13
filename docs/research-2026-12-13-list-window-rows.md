@@ -1,0 +1,7 @@
+# Bounding a list window when rows have no height
+
+Compose measures successive indices until their accumulated height fills the viewport. A zero-height item advances the index alone. Its beyond-bounds pass limits extra items by count. Its cache-window test scrolls by a known distance and checks which item tags are composed. See `references/androidx/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/lazy/LazyListMeasure.kt:228–247,495–502,528–535` and AndroidX `LazyListCacheWindowTest.kt:90–115`.
+
+Flutter's sliver advances children until their trailing edge reaches the cache extent or the source ends. Its builder test counts which children the callback builds. See `references/flutter/packages/flutter/lib/src/rendering/sliver_list.dart:277–282` and Flutter `packages/flutter/test/widgets/list_view_builder_test.dart:260–281`. GPUI stops when visible height covers the viewport and overdraw. Its tests lay out a real list and inspect overdraw and scroll-anchor behaviour across frames. See `references/zed/crates/gpui/src/elements/list.rs:1080–1083,2504–2562`.
+
+D452 and D453 bound the number of indices a pixel query can admit. Tests should count actual keys with a fixed viewport and increasing run length, then check individual row identity, growth and indexed navigation in the presented window. The release comparison uses the same ordinary workloads on both sides of the change.

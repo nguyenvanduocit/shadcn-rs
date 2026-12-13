@@ -378,3 +378,28 @@ Each class names the question to ask and where it bit us.
     *IMA-EDGE r1. A wrapped row reused 20×80 at a limit of 80 instead of 10×80. A keyword
     item left its sibling at x = 16 instead of 68. See `typed_layout/forwarding.rs`.*
     *IMA-KEYS (#1126, D439). Seeds 3 and 1000000 split equal vertical answers at 66 and 6 px respectively.*
+63. *Reserved for IMA-EXTENT, "A length outside the layout domain" (D449).*
+64. **A second bound that disagrees with the first's geometry.** A window is chosen in pixels, then cut
+    again by a row count. Does the cut pick rows by index, from the anchor or from the edge, so that
+    the rows it keeps are not the rows the pixels show? Then a tall row past a run of zero-height rows
+    is left unbuilt and unpainted, the anchor lands on a row the viewport does not show, a jump lands
+    short, a wheel step is swallowed, or the scroll position clamps to the rows that were built. The
+    second bound must choose from the same geometry as the first: every visible row at least one
+    device pixel tall, then rows below one pixel from the top until the budget is spent, with gaps
+    standing in for the rest at their own heights. Take the device scale where the window is chosen.
+    A rule that runs only while a request is pending must hand back to the geometry once the request
+    is applied, as a cold plan would. Test with a model that sums its own heights, never through the
+    list's tree. Give it a pixel check of every row one device pixel tall or more. Use zero-height
+    runs longer than the budget, rows of half a pixel at 1x, 1.5x and 2x, scale switches, edge-exact
+    reveals, follow-end growth and a `Stick::Row` past the cut rows, plain and cold.
+    *LIST-WINDOW-ROWS r1 (#1154, D452). A contiguous cut by index from the top. A jump to row 30 of a
+    list with 3,000 zero rows landed at 560 instead of 720. Ten wheel steps of 24 px did not move it.
+    Rows 3,040–3,056 at top 960 were not painted. r2 (D455) found more. A reveal target kept built
+    after its request differed from the cold plan. A tall row below the top became the anchor with
+    its offset clamped to 0, which moved the view 117 px. A `Stick::Row` over cut rows clamped to
+    the rows built (top 0 instead of 11). r3 (D457, D458): one edge rule in the slow path and the
+    referee, the planner's rows; a row that starts on the bottom edge is not tall, or the window
+    creeps one row per pass (142 unmounts). Rows built before get no larger allowance than rows not
+    built; an opening's rows are held as pins. Tall rows are found by a max-height field in the
+    tree, not by walking runs (46,081 runs per choice on 100k rows of 1/64 and 2/64 px, now 1).
+    See `windowed/tests/row_budget.rs`.*

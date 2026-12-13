@@ -1903,6 +1903,18 @@ impl LayoutTree {
             // Scroll offsets and moving translations round to the new pixels.
             self.structure = true;
             seen.scale = state.scale;
+            // A scroll container's layout hook is told the scale it was
+            // placed at (a list chooses the rows it builds in device pixels,
+            // D455 3): each is placed again at the new one. Rare: no scratch.
+            let scrollers: Vec<u32> = self
+                .by_id
+                .values()
+                .map(|&(u, _)| u)
+                .filter(|&u| self.extra(u).is_some_and(|e| e.behaviour.scroll.is_some()))
+                .collect();
+            for u in scrollers {
+                self.mark(u, need::PLACE);
+            }
         }
         self.seen = Some(seen);
     }
