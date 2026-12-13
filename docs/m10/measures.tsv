@@ -75179,3 +75179,622 @@ date	commit	case	key	value	note
 2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	handle_visits	0	
 2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	list_steps	0	
 2026-12-13 04:23	a3f9ba7b	steady_list_hook/rest	plan_visits	0	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	alloc	3414	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	bytes	1.61596e+06	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	frame_alloc	2801	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	bindings	132	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	instr	1.65173e+07	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	setups	0	
+2026-12-13 07:55	703d86da	slice/command filter n=1000	unmounts	78	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	alloc	3369	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	bytes	2.31331e+06	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	frame_alloc	2758	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	bindings	129	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	instr	6.10978e+07	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	setups	0	
+2026-12-13 07:55	703d86da	slice/command filter n=10000	unmounts	78	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	alloc	3764	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	bytes	1.21126e+06	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	frame_alloc	2271	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	bindings	9	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	instr	2.19572e+07	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	alloc	2524	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	bytes	617017	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	frame_alloc	1717	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	instr	1.72742e+07	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	alloc	395	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	bytes	189027	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	frame_alloc	261	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	instr	1.03531e+07	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	alloc	3874	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	bytes	1.18415e+06	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	frame_alloc	2292	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	bindings	9	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	instr	2.19041e+07	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=1000 row=900	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	alloc	2729	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	bytes	650044	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	frame_alloc	1728	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	instr	1.78154e+07	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=1000 row=900	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	alloc	397	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	bytes	190839	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	frame_alloc	261	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	instr	1.03338e+07	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=1000 row=900	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	alloc	3740	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	bytes	1.20775e+06	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	frame_alloc	2269	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	bindings	9	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	instr	2.15445e+07	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	alloc	2523	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	bytes	617017	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	frame_alloc	1717	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	instr	1.69757e+07	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	alloc	395	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	bytes	189027	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	frame_alloc	261	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	instr	1.02323e+07	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=0	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	alloc	3894	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	bytes	1.19247e+06	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	frame_alloc	2292	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	bindings	9	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	instr	2.20225e+07	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned first open n=10000 row=9000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	alloc	2729	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	bytes	653359	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	frame_alloc	1728	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	instr	1.81707e+07	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned open n=10000 row=9000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	alloc	397	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	bytes	190841	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	frame_alloc	261	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	instr	1.03292e+07	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	setups	0	
+2026-12-13 07:55	703d86da	slice/select aligned close n=10000 row=9000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/options mount n=10	alloc	2903	
+2026-12-13 07:55	703d86da	slice/options mount n=10	bytes	1.44446e+06	
+2026-12-13 07:55	703d86da	slice/options mount n=10	frame_alloc	2732	
+2026-12-13 07:55	703d86da	slice/options mount n=10	bindings	135	
+2026-12-13 07:55	703d86da	slice/options mount n=10	instr	8.12516e+06	
+2026-12-13 07:55	703d86da	slice/options mount n=10	setups	0	
+2026-12-13 07:55	703d86da	slice/options mount n=10	unmounts	0	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	alloc	7766	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	bytes	4.51542e+06	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	frame_alloc	5614	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	bindings	499	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	instr	1.96522e+07	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	setups	0	
+2026-12-13 07:55	703d86da	slice/options mount n=1000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	alloc	25754	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	bytes	4.81708e+06	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	frame_alloc	5602	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	bindings	499	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	instr	3.01564e+07	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	setups	0	
+2026-12-13 07:55	703d86da	slice/options mount n=10000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select open n=10	alloc	560	
+2026-12-13 07:55	703d86da	slice/select open n=10	bytes	148746	
+2026-12-13 07:55	703d86da	slice/select open n=10	frame_alloc	293	
+2026-12-13 07:55	703d86da	slice/select open n=10	bindings	3	
+2026-12-13 07:55	703d86da	slice/select open n=10	instr	3.38371e+06	
+2026-12-13 07:55	703d86da	slice/select open n=10	setups	0	
+2026-12-13 07:55	703d86da	slice/select open n=10	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select close n=10	alloc	192	
+2026-12-13 07:55	703d86da	slice/select close n=10	bytes	84707	
+2026-12-13 07:55	703d86da	slice/select close n=10	frame_alloc	61	
+2026-12-13 07:55	703d86da	slice/select close n=10	bindings	3	
+2026-12-13 07:55	703d86da	slice/select close n=10	instr	2.1595e+06	
+2026-12-13 07:55	703d86da	slice/select close n=10	setups	0	
+2026-12-13 07:55	703d86da	slice/select close n=10	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select open n=1000	alloc	1572	
+2026-12-13 07:55	703d86da	slice/select open n=1000	bytes	414373	
+2026-12-13 07:55	703d86da	slice/select open n=1000	frame_alloc	991	
+2026-12-13 07:55	703d86da	slice/select open n=1000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select open n=1000	instr	9.62813e+06	
+2026-12-13 07:55	703d86da	slice/select open n=1000	setups	0	
+2026-12-13 07:55	703d86da	slice/select open n=1000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select close n=1000	alloc	328	
+2026-12-13 07:55	703d86da	slice/select close n=1000	bytes	165589	
+2026-12-13 07:55	703d86da	slice/select close n=1000	frame_alloc	182	
+2026-12-13 07:55	703d86da	slice/select close n=1000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select close n=1000	instr	5.75814e+06	
+2026-12-13 07:55	703d86da	slice/select close n=1000	setups	0	
+2026-12-13 07:55	703d86da	slice/select close n=1000	unmounts	1	
+2026-12-13 07:55	703d86da	slice/select open n=10000	alloc	1571	
+2026-12-13 07:55	703d86da	slice/select open n=10000	bytes	413077	
+2026-12-13 07:55	703d86da	slice/select open n=10000	frame_alloc	991	
+2026-12-13 07:55	703d86da	slice/select open n=10000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select open n=10000	instr	9.61913e+06	
+2026-12-13 07:55	703d86da	slice/select open n=10000	setups	0	
+2026-12-13 07:55	703d86da	slice/select open n=10000	unmounts	0	
+2026-12-13 07:55	703d86da	slice/select close n=10000	alloc	328	
+2026-12-13 07:55	703d86da	slice/select close n=10000	bytes	165589	
+2026-12-13 07:55	703d86da	slice/select close n=10000	frame_alloc	182	
+2026-12-13 07:55	703d86da	slice/select close n=10000	bindings	3	
+2026-12-13 07:55	703d86da	slice/select close n=10000	instr	5.77472e+06	
+2026-12-13 07:55	703d86da	slice/select close n=10000	setups	0	
+2026-12-13 07:55	703d86da	slice/select close n=10000	unmounts	1	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=1000	availability_reads	104	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=1000	value_reads	113	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=1000	bindings	440	
+2026-12-13 07:55	703d86da	slice/select open far selection n=1000	availability_reads	104	
+2026-12-13 07:55	703d86da	slice/select open far selection n=1000	value_reads	113	
+2026-12-13 07:55	703d86da	slice/select open far selection n=1000	bindings	441	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=10000	availability_reads	104	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=10000	value_reads	113	
+2026-12-13 07:55	703d86da	slice/select open disabled prefix n=10000	bindings	440	
+2026-12-13 07:55	703d86da	slice/select open far selection n=10000	availability_reads	104	
+2026-12-13 07:55	703d86da	slice/select open far selection n=10000	value_reads	113	
+2026-12-13 07:55	703d86da	slice/select open far selection n=10000	bindings	441	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	alloc	220	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	bytes	59915	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	frame_alloc	73	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	bindings	12	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	instr	1.30607e+06	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	setups	0	
+2026-12-13 07:55	703d86da	slice/tab change kept n=5	unmounts	0	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	alloc	298	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	bytes	107845	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	frame_alloc	148	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	bindings	8	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	instr	1.34868e+06	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	setups	0	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=5	unmounts	1	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	alloc	1235	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	bytes	560699	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	frame_alloc	1063	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	bindings	12	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	instr	1.92917e+07	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	setups	0	
+2026-12-13 07:55	703d86da	slice/tab change kept n=500	unmounts	0	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	alloc	1316	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	bytes	701944	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	frame_alloc	1142	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	bindings	8	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	instr	1.6945e+07	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	setups	0	
+2026-12-13 07:55	703d86da	slice/tab change not kept n=500	unmounts	1	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	setups	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	unmounts	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	bindings	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	hover_at	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	list_measure	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	handle_visits	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	list_steps	0	
+2026-12-13 07:56	703d86da	steady_list_hook/rest	plan_visits	0	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	alloc	3414	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	bytes	1.61132e+06	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	frame_alloc	2801	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	bindings	132	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	instr	1.64321e+07	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	setups	0	
+2026-12-13 08:54	703d86da	slice/command filter n=1000	unmounts	78	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	alloc	3369	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	bytes	2.30867e+06	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	frame_alloc	2758	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	bindings	129	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	instr	6.03786e+07	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	setups	0	
+2026-12-13 08:54	703d86da	slice/command filter n=10000	unmounts	78	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	alloc	3837	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	bytes	1.21626e+06	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	frame_alloc	2344	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	bindings	9	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	instr	2.14976e+07	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	alloc	2570	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	bytes	618105	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	frame_alloc	1763	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	instr	1.70757e+07	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	alloc	441	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	bytes	190051	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	frame_alloc	307	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	instr	1.02198e+07	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	alloc	3947	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	bytes	1.18916e+06	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	frame_alloc	2365	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	bindings	9	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	instr	2.14058e+07	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=1000 row=900	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	alloc	2776	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	bytes	651068	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	frame_alloc	1774	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	instr	1.76903e+07	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=1000 row=900	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	alloc	443	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	bytes	191863	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	frame_alloc	307	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	instr	1.02561e+07	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=1000 row=900	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	alloc	3813	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	bytes	1.21276e+06	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	frame_alloc	2342	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	bindings	9	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	instr	2.11979e+07	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	alloc	2569	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	bytes	618041	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	frame_alloc	1763	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	instr	1.694e+07	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	alloc	441	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	bytes	190051	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	frame_alloc	307	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	instr	1.01999e+07	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=0	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	alloc	3967	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	bytes	1.19748e+06	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	frame_alloc	2365	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	bindings	9	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	instr	2.19869e+07	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned first open n=10000 row=9000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	alloc	2775	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	bytes	654383	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	frame_alloc	1774	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	instr	1.8044e+07	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned open n=10000 row=9000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	alloc	443	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	bytes	191865	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	frame_alloc	307	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	instr	1.02491e+07	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	setups	0	
+2026-12-13 08:54	703d86da	slice/select aligned close n=10000 row=9000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/options mount n=10	alloc	2902	
+2026-12-13 08:54	703d86da	slice/options mount n=10	bytes	1.44064e+06	
+2026-12-13 08:54	703d86da	slice/options mount n=10	frame_alloc	2731	
+2026-12-13 08:54	703d86da	slice/options mount n=10	bindings	135	
+2026-12-13 08:54	703d86da	slice/options mount n=10	instr	8.09932e+06	
+2026-12-13 08:54	703d86da	slice/options mount n=10	setups	0	
+2026-12-13 08:54	703d86da	slice/options mount n=10	unmounts	0	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	alloc	7765	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	bytes	4.50487e+06	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	frame_alloc	5613	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	bindings	499	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	instr	1.92402e+07	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	setups	0	
+2026-12-13 08:54	703d86da	slice/options mount n=1000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	alloc	25753	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	bytes	4.80654e+06	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	frame_alloc	5601	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	bindings	499	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	instr	2.98689e+07	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	setups	0	
+2026-12-13 08:54	703d86da	slice/options mount n=10000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select open n=10	alloc	560	
+2026-12-13 08:54	703d86da	slice/select open n=10	bytes	148746	
+2026-12-13 08:54	703d86da	slice/select open n=10	frame_alloc	293	
+2026-12-13 08:54	703d86da	slice/select open n=10	bindings	3	
+2026-12-13 08:54	703d86da	slice/select open n=10	instr	3.32949e+06	
+2026-12-13 08:54	703d86da	slice/select open n=10	setups	0	
+2026-12-13 08:54	703d86da	slice/select open n=10	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select close n=10	alloc	192	
+2026-12-13 08:54	703d86da	slice/select close n=10	bytes	84707	
+2026-12-13 08:54	703d86da	slice/select close n=10	frame_alloc	61	
+2026-12-13 08:54	703d86da	slice/select close n=10	bindings	3	
+2026-12-13 08:54	703d86da	slice/select close n=10	instr	2.10454e+06	
+2026-12-13 08:54	703d86da	slice/select close n=10	setups	0	
+2026-12-13 08:54	703d86da	slice/select close n=10	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select open n=1000	alloc	1571	
+2026-12-13 08:54	703d86da	slice/select open n=1000	bytes	413733	
+2026-12-13 08:54	703d86da	slice/select open n=1000	frame_alloc	991	
+2026-12-13 08:54	703d86da	slice/select open n=1000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select open n=1000	instr	9.48732e+06	
+2026-12-13 08:54	703d86da	slice/select open n=1000	setups	0	
+2026-12-13 08:54	703d86da	slice/select open n=1000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select close n=1000	alloc	346	
+2026-12-13 08:54	703d86da	slice/select close n=1000	bytes	165773	
+2026-12-13 08:54	703d86da	slice/select close n=1000	frame_alloc	200	
+2026-12-13 08:54	703d86da	slice/select close n=1000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select close n=1000	instr	5.67128e+06	
+2026-12-13 08:54	703d86da	slice/select close n=1000	setups	0	
+2026-12-13 08:54	703d86da	slice/select close n=1000	unmounts	1	
+2026-12-13 08:54	703d86da	slice/select open n=10000	alloc	1572	
+2026-12-13 08:54	703d86da	slice/select open n=10000	bytes	413733	
+2026-12-13 08:54	703d86da	slice/select open n=10000	frame_alloc	991	
+2026-12-13 08:54	703d86da	slice/select open n=10000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select open n=10000	instr	9.45431e+06	
+2026-12-13 08:54	703d86da	slice/select open n=10000	setups	0	
+2026-12-13 08:54	703d86da	slice/select open n=10000	unmounts	0	
+2026-12-13 08:54	703d86da	slice/select close n=10000	alloc	346	
+2026-12-13 08:54	703d86da	slice/select close n=10000	bytes	165773	
+2026-12-13 08:54	703d86da	slice/select close n=10000	frame_alloc	200	
+2026-12-13 08:54	703d86da	slice/select close n=10000	bindings	3	
+2026-12-13 08:54	703d86da	slice/select close n=10000	instr	5.65528e+06	
+2026-12-13 08:54	703d86da	slice/select close n=10000	setups	0	
+2026-12-13 08:54	703d86da	slice/select close n=10000	unmounts	1	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=1000	availability_reads	104	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=1000	value_reads	113	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=1000	bindings	440	
+2026-12-13 08:54	703d86da	slice/select open far selection n=1000	availability_reads	104	
+2026-12-13 08:54	703d86da	slice/select open far selection n=1000	value_reads	113	
+2026-12-13 08:54	703d86da	slice/select open far selection n=1000	bindings	441	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=10000	availability_reads	104	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=10000	value_reads	113	
+2026-12-13 08:54	703d86da	slice/select open disabled prefix n=10000	bindings	440	
+2026-12-13 08:54	703d86da	slice/select open far selection n=10000	availability_reads	104	
+2026-12-13 08:54	703d86da	slice/select open far selection n=10000	value_reads	113	
+2026-12-13 08:54	703d86da	slice/select open far selection n=10000	bindings	441	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	alloc	220	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	bytes	59915	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	frame_alloc	73	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	bindings	12	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	instr	1.27543e+06	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	setups	0	
+2026-12-13 08:54	703d86da	slice/tab change kept n=5	unmounts	0	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	alloc	298	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	bytes	107413	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	frame_alloc	148	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	bindings	8	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	instr	1.32232e+06	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	setups	0	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=5	unmounts	1	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	alloc	1235	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	bytes	560699	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	frame_alloc	1063	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	bindings	12	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	instr	1.6308e+07	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	setups	0	
+2026-12-13 08:54	703d86da	slice/tab change kept n=500	unmounts	0	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	alloc	1316	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	bytes	701512	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	frame_alloc	1142	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	bindings	8	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	instr	1.41677e+07	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	setups	0	
+2026-12-13 08:54	703d86da	slice/tab change not kept n=500	unmounts	1	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	setups	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	unmounts	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	bindings	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	hover_at	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	list_measure	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	handle_visits	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	list_steps	0	
+2026-12-13 09:04	e1d9451f	steady_list_hook/rest	plan_visits	0	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	alloc	3412	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	bytes	1.61121e+06	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	frame_alloc	2799	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	bindings	132	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	instr	1.64611e+07	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/command filter n=1000	unmounts	78	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	alloc	3367	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	bytes	2.30856e+06	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	frame_alloc	2756	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	bindings	129	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	instr	6.03709e+07	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/command filter n=10000	unmounts	78	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	alloc	3837	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	bytes	1.21626e+06	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	frame_alloc	2344	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	bindings	9	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	instr	2.16397e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	alloc	2570	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	bytes	618105	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	frame_alloc	1763	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	instr	1.70965e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	alloc	441	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	bytes	190051	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	frame_alloc	307	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	instr	1.022e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	alloc	3947	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	bytes	1.18916e+06	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	frame_alloc	2365	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	bindings	9	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	instr	2.14787e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=1000 row=900	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	alloc	2776	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	bytes	651068	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	frame_alloc	1774	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	instr	1.77419e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=1000 row=900	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	alloc	443	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	bytes	191863	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	frame_alloc	307	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	instr	1.0253e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=1000 row=900	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	alloc	3813	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	bytes	1.21276e+06	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	frame_alloc	2342	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	bindings	9	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	instr	2.12698e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	alloc	2569	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	bytes	618041	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	frame_alloc	1763	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	instr	1.69544e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	alloc	441	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	bytes	190051	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	frame_alloc	307	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	instr	1.01973e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=0	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	alloc	3967	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	bytes	1.19748e+06	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	frame_alloc	2365	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	bindings	9	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	instr	2.20012e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned first open n=10000 row=9000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	alloc	2775	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	bytes	654383	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	frame_alloc	1774	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	instr	1.80356e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned open n=10000 row=9000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	alloc	443	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	bytes	191865	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	frame_alloc	307	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	instr	1.02446e+07	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select aligned close n=10000 row=9000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	alloc	2900	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	bytes	1.44053e+06	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	frame_alloc	2729	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	bindings	135	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	instr	8.07366e+06	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	setups	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	alloc	7763	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	bytes	4.50476e+06	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	frame_alloc	5611	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	bindings	499	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	instr	1.92754e+07	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=1000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	alloc	25751	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	bytes	4.80643e+06	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	frame_alloc	5599	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	bindings	499	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	instr	2.99402e+07	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/options mount n=10000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	alloc	560	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	bytes	148746	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	frame_alloc	293	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	instr	3.3352e+06	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select open n=10	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	alloc	192	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	bytes	84707	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	frame_alloc	61	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	instr	2.1057e+06	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=10	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	alloc	1571	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	bytes	413733	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	frame_alloc	991	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	instr	9.48464e+06	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select open n=1000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	alloc	346	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	bytes	165773	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	frame_alloc	200	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	instr	5.67067e+06	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=1000	unmounts	1	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	alloc	1572	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	bytes	413733	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	frame_alloc	991	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	instr	9.43236e+06	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select open n=10000	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	alloc	346	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	bytes	165773	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	frame_alloc	200	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	bindings	3	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	instr	5.65365e+06	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	setups	0	
+2026-12-13 09:04	e1d9451f	slice/select close n=10000	unmounts	1	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=1000	availability_reads	104	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=1000	value_reads	113	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=1000	bindings	440	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=1000	availability_reads	104	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=1000	value_reads	113	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=1000	bindings	441	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=10000	availability_reads	104	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=10000	value_reads	113	
+2026-12-13 09:04	e1d9451f	slice/select open disabled prefix n=10000	bindings	440	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=10000	availability_reads	104	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=10000	value_reads	113	
+2026-12-13 09:04	e1d9451f	slice/select open far selection n=10000	bindings	441	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	alloc	220	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	bytes	59915	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	frame_alloc	73	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	bindings	12	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	instr	1.27607e+06	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	setups	0	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=5	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	alloc	298	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	bytes	107413	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	frame_alloc	148	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	bindings	8	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	instr	1.31637e+06	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	setups	0	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=5	unmounts	1	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	alloc	1235	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	bytes	560699	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	frame_alloc	1063	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	bindings	12	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	instr	1.63046e+07	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	setups	0	
+2026-12-13 09:04	e1d9451f	slice/tab change kept n=500	unmounts	0	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	alloc	1316	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	bytes	701512	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	frame_alloc	1142	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	bindings	8	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	instr	1.41457e+07	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	setups	0	
+2026-12-13 09:04	e1d9451f	slice/tab change not kept n=500	unmounts	1	

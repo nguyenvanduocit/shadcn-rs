@@ -2268,7 +2268,6 @@ impl Renderer for GpuRenderer {
         let frame = self.frame;
         self.shape_paths
             .retain(|_, (_, used)| frame.saturating_sub(*used) < frame::SHAPE_FRAMES);
-        self.slugs.end_frame();
         self.end_kept();
         self.end_layers();
         self.data.end_frame();

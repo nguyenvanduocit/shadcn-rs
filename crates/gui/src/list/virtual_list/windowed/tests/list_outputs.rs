@@ -872,6 +872,76 @@ impl Model {
 }
 
 #[test]
+fn empty_tail_splice_keeps_height_reader_asleep() {
+    let list = ListState::new(20.0);
+    let mut scene = simple(list);
+    scene.check_cold(crate::app::cold_check_asked());
+    let scope = Scope::new();
+    let runs = scope.run(|| counter(move || list.row_height(0)));
+    scene.act("empty tail splice", || list.splice(list.len(), 0, 0));
+    scene.frame("unchanged heights").unwrap();
+    assert_eq!(list.row_height(0), 20.0);
+    assert_eq!(runs.get(), 1);
+    scope.dispose();
+}
+
+#[test]
+fn ten_edits_after_laid_out_frames_allocate_nothing() {
+    let list = ListState::new(20.0);
+    list.set_prefetch(460.0);
+    let height = Signal::new(20.0);
+    let mut scene = hundred(move || {
+        virtual_each(
+            &list,
+            || 10_000,
+            |i| i,
+            move |r| {
+                div().height(move || match r.key() {
+                    2 => height.get(),
+                    r if r % 2 == 0 => 20.0,
+                    _ => 21.0,
+                })
+            },
+        )
+        .height(100.0)
+        .into_element()
+    });
+    scene.check_cold(crate::app::cold_check_asked());
+    for row in (150..=9_000).step_by(150) {
+        scene.act("measure a new window", || list.scroll_to_row(row));
+        scene.frame("laid out").unwrap();
+    }
+    scene.act("return to start", || list.scroll_to_row(0));
+    scene.settle().unwrap();
+    assert!(list.runs() > 2_000, "the jumps built a multi-level index");
+    let mut counts = Vec::new();
+    for step in 0..10 {
+        let next = if step % 2 == 0 { 24.0 } else { 25.0 };
+        let delta = next - list.row_height(2);
+        scene.act("edit measured row", || {
+            // Schedule the window notification separately. The first height write still
+            // encounters exactly the tree retained by the preceding frame.
+            list.bump();
+            counts.push(crate::heap::allocations(|| list.adjust_row_height(2, delta)).1);
+            height.set(next);
+        });
+        scene.frame("present new height").unwrap();
+        assert_eq!(list.row_height(2), next);
+        assert_eq!(
+            scene
+                .last()
+                .walk()
+                .find(|n| n.seg.element_key() == Some(2))
+                .unwrap()
+                .bounds(OUTSIDE)
+                .height,
+            next
+        );
+    }
+    assert_eq!(counts, [0; 10], "allocations in each first edit after a frame");
+}
+
+#[test]
 fn class9_57_scroll_outputs_track_list_heights_when_the_extent_stays_equal() {
     let list = ListState::new(20.0);
     let shift = Signal::new(0.0);
@@ -1005,13 +1075,19 @@ fn replay_scroll_outputs(seed: u64, cold: bool) {
             }
             _ => {
                 let list = ListState::new(20.0);
+                let row = 500_u64.saturating_add(rng.below(200));
+                let pitch = Signal::new(20.0);
                 let mut scene = hundred(move || {
-                    virtual_each(&list, || 1_000, |i| i, |_| div().height(20.0))
-                        .height(100.0)
-                        .into_element()
+                    virtual_each(
+                        &list,
+                        || 1_000,
+                        |i| i,
+                        move |r| div().height(move || if r.key() == row { pitch.get() } else { 20.0 }),
+                    )
+                    .height(100.0)
+                    .into_element()
                 });
                 scene.check_cold(cold);
-                let row = 500_u64.saturating_add(rng.below(200));
                 let scope = Scope::new();
                 let measured = scope.run(|| counter(move || list.is_measured(row)));
                 assert!(!list.is_measured(row));
@@ -1020,6 +1096,45 @@ fn replay_scroll_outputs(seed: u64, cold: bool) {
                 assert_eq!(frame_anchor(&scene, 1_000, |_| 20.0).row, row, "{label}");
                 assert!(list.is_measured(row));
                 assert_eq!(measured.get(), 2, "{label}");
+                for op in 0..3 {
+                    let before = measured.get();
+                    scene.act("unchanged heights", || match op {
+                        0 => list.splice(rng.below(1_001), 0, 0),
+                        1 => list.sync_len(1_000),
+                        _ => {
+                            let mut loan = list.lend_heights();
+                            assert!(!loan.reorder_until(1_000, |i| 999_u64.checked_sub(i), &|| true));
+                            assert!(list.reorder_with(loan, 1_000, Some).is_ok());
+                        }
+                    });
+                    scene.frame(&label).unwrap();
+                    assert_eq!(measured.get(), before, "{label}, unchanged op {op}");
+                }
+                for _ in 0..3 {
+                    let old = pitch.get();
+                    let next = f32::from(21u16.saturating_add(u16::try_from(rng.below(25)).unwrap()));
+                    scene.act("read the published height after a live adjustment", || {
+                        list.adjust_row_height(row, 3.0);
+                        list.adjust_row_height(row.saturating_add(1), 5.0);
+                        pitch.set(next);
+                        assert_eq!(list.row_height(row.saturating_add(1)), 20.0);
+                        assert_eq!(list.row_height(row), old);
+                    });
+                    scene.frame(&label).unwrap();
+                    let bounds = scene
+                        .last()
+                        .walk()
+                        .find(|node| node.seg.element_key() == Some(row))
+                        .expect("the measured row is in the frame")
+                        .bounds(OUTSIDE);
+                    assert_eq!(bounds.height, next, "{label}");
+                    assert_eq!(list.row_height(row), bounds.height, "{label}");
+                    assert_eq!(
+                        list.offset_of(row.saturating_add(1)) - list.offset_of(row),
+                        f64::from(next),
+                        "{label}"
+                    );
+                }
                 scope.dispose();
             }
         }

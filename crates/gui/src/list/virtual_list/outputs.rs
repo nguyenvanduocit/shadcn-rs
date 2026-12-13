@@ -140,14 +140,50 @@ impl Stick {
     }
 }
 
-/// The persistent root also distinguishes measured rows from equal
-/// estimates. A viewport or total-height comparison cannot detect that.
-#[derive(Clone, Debug)]
-pub(super) struct Heights(pub(super) ExtentTree);
+/// Between publications, keep the previous value of one changed row inline.
+/// A second distinct edit, or a structural change, materializes the prior root.
+/// Settled lists own only one growing index, including lists without readers.
+#[derive(Clone, Default)]
+pub(super) struct HeightChanges {
+    pub(super) revision: u64,
+    pub(super) published: HeightSnapshot,
+}
 
-impl PartialEq for Heights {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.same(&other.0)
+/// A retained view of a list's live index, detached only when the two diverge.
+#[derive(Clone, Default)]
+pub(super) enum HeightSnapshot {
+    #[default]
+    Current,
+    BeforeRow(u64, Option<u32>),
+    Frozen(ExtentTree),
+}
+
+impl HeightSnapshot {
+    pub(super) fn before_row(&mut self, live: &ExtentTree, row: u64, previous: Option<u32>) {
+        match self {
+            Self::Current => *self = Self::BeforeRow(row, previous),
+            Self::BeforeRow(first, _) if *first != row => self.freeze(live),
+            _ => {}
+        }
+    }
+
+    pub(super) fn tree<'a>(&'a self, live: &'a ExtentTree) -> std::borrow::Cow<'a, ExtentTree> {
+        use std::borrow::Cow;
+        match self {
+            Self::Current => Cow::Borrowed(live),
+            Self::Frozen(tree) => Cow::Borrowed(tree),
+            Self::BeforeRow(row, height) => {
+                let mut root = live.clone();
+                root.set_height(*row, *height);
+                Cow::Owned(root)
+            }
+        }
+    }
+
+    pub(super) fn freeze(&mut self, live: &ExtentTree) {
+        if !matches!(self, Self::Frozen(_)) {
+            *self = Self::Frozen(self.tree(live).into_owned());
+        }
     }
 }
 
@@ -161,7 +197,8 @@ pub(super) struct Publication {
     at_end: bool,
     follow: bool,
     pins: Vec<u64>,
-    heights: Heights,
+    revision: u64,
+    heights: ExtentTree,
 }
 
 impl Publication {
@@ -176,8 +213,100 @@ impl Publication {
             at_end: s.pinned,
             follow: s.follow,
             pins: s.built.pins.iter().map(|(row, _)| *row).collect(),
-            heights: Heights(s.extents.clone()),
+            revision: s.height_changes.revision,
+            heights: s.extents.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+
+    #[test]
+    fn deferred_publication_keeps_the_captured_height_until_the_next_pass() {
+        let list = ListState::new(20.0);
+        list.sync_len(100);
+        let capture = || {
+            list.write(|s| (s.outputs, Publication::capture(s, ListView::default(), Rc::default())))
+                .unwrap()
+        };
+        let (outputs, initial) = capture();
+        outputs.publish(list, initial, 0);
+        list.write(|s| super::super::measure_row(s, 4, 128));
+        let (outputs, earlier) = capture();
+        list.write(|s| super::super::measure_row(s, 7, 384));
+        assert!(!list.is_measured(4));
+        assert!(!list.is_measured(7));
+        outputs.publish(list, earlier, 0);
+        assert!(list.is_measured(4));
+        assert!(!list.is_measured(7));
+        assert_eq!(list.row_height(8), 2.0);
+        let (outputs, later) = capture();
+        outputs.publish(list, later, 0);
+        assert_eq!(list.row_height(8), 4.0);
+        assert!(list.is_measured(7));
+    }
+
+    #[test]
+    fn a_list_without_a_feedback_pass_keeps_one_published_snapshot() {
+        let list = ListState::new(20.0);
+        list.sync_len(10_000_000);
+        let (outputs, pass) = list
+            .write(|s| {
+                for value in 1..=10_000 {
+                    super::super::measure_row(s, 8, value);
+                }
+                assert_eq!(s.extents.runs(), 3);
+                assert!(matches!(s.height_changes.published, HeightSnapshot::Frozen(_)));
+                (s.outputs, Publication::capture(s, ListView::default(), Rc::default()))
+            })
+            .unwrap();
+        assert_eq!(list.len(), 0);
+        outputs.publish(list, pass, 0);
+        assert_eq!(list.len(), 10_000_000);
+        assert_eq!(list.row_height(8), 156.25);
+        assert_eq!(
+            list.peek(|s| matches!(s.height_changes.published, HeightSnapshot::Current)),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn successive_height_publications_leave_single_row_edits_unshared() {
+        let list = ListState::new(20.0);
+        list.sync_len(10_000);
+        list.write(|s| {
+            for row in 0..2_000 {
+                let height = 20 + u32::try_from(row % 2).unwrap();
+                super::super::measure_row(s, row, height);
+            }
+        });
+        let publish = || {
+            let (outputs, pass) = list
+                .write(|s| (s.outputs, Publication::capture(s, ListView::default(), Rc::default())))
+                .unwrap();
+            outputs.publish(list, pass, 0);
+        };
+        publish();
+        let mut total = 0u64;
+        for row in 0..10 {
+            let before = list.row_height(row);
+            let allocations = list
+                .write(|s| {
+                    let ((), count) = crate::heap::allocations(|| {
+                        assert!(super::super::measure_row(s, row, 48));
+                    });
+                    count
+                })
+                .unwrap();
+            total = total.saturating_add(allocations);
+            assert_eq!(list.row_height(row), before, "old publication survives a live write");
+            publish();
+            assert_eq!(list.row_height(row), 0.75);
+        }
+        assert!(total <= 10, "ten edits under held publications allocated {total} times");
+        println!("ten measured row edits under held publications: {total} allocations");
     }
 }
 
@@ -193,7 +322,7 @@ pub(super) struct Outputs {
     pub(super) at_end: Signal<bool>,
     pub(super) follow: Signal<bool>,
     pub(super) pins: Signal<Vec<u64>>,
-    pub(super) heights: Signal<Heights>,
+    heights: Signal<u64>,
 }
 
 impl Outputs {
@@ -209,7 +338,7 @@ impl Outputs {
             at_end: Signal::labeled("list at end", false),
             follow: Signal::labeled("list follow permission", false),
             pins: Signal::labeled("list pins", Vec::new()),
-            heights: Signal::labeled("list heights", Heights(ExtentTree::new(0, 0))),
+            heights: Signal::labeled("list heights", 0),
         })
     }
 
@@ -241,7 +370,7 @@ impl Outputs {
         self.heights.dispose_quietly();
     }
 
-    pub(super) fn publish(self, pass: Publication, wheels: u64) {
+    pub(super) fn publish(self, list: ListState, pass: Publication, wheels: u64) {
         // Signal::set compares structurally before writing. Batching also
         // deduplicates an owner subscribed to more than one output.
         crate::reactive::batch(|| {
@@ -255,12 +384,39 @@ impl Outputs {
             self.at_end.set(pass.at_end);
             self.follow.set(pass.follow);
             self.pins.set(pass.pins);
-            self.heights.set(pass.heights);
+            if self.heights.get_untracked() != pass.revision {
+                self.heights.update(|revision| {
+                    super::LISTS.with_borrow(|lists| {
+                        lists.write(list.0, |s| {
+                            s.height_changes.published = if s.extents.same(&pass.heights) {
+                                HeightSnapshot::Current
+                            } else {
+                                HeightSnapshot::Frozen(pass.heights)
+                            };
+                        })
+                    });
+                    *revision = pass.revision;
+                });
+            }
         });
     }
 }
 
 impl ListState {
+    pub(super) fn published_heights(&self) -> Option<ExtentTree> {
+        let (revision, pending_row) = self.peek(|s| {
+            (
+                s.outputs.heights,
+                matches!(s.height_changes.published, HeightSnapshot::BeforeRow(..)),
+            )
+        })?;
+        revision.get();
+        if pending_row {
+            super::LISTS.with_borrow(|lists| lists.write(self.0, |s| s.height_changes.published.freeze(&s.extents)));
+        }
+        self.peek(|s| s.height_changes.published.tree(&s.extents).into_owned())
+    }
+
     /// The last settled viewport, tracked independently of the row window.
     #[must_use]
     pub fn view(&self) -> ListView {

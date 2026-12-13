@@ -952,6 +952,7 @@ impl GpuRenderer {
     /// Ready for a frame: the text settings, this frame's tables and the
     /// images kept chunks show.
     fn begin(&mut self, text: &mut Glyphs) {
+        self.age_slugs(crate::clock::current_nanos());
         self.sync_text(text);
         self.fr.reset();
         self.data.begin();
@@ -2390,6 +2391,7 @@ impl GpuRenderer {
             return;
         }
         self.overlay_shown = generation;
+        self.age_slugs(crate::clock::current_nanos());
         self.prepare(scene, text, true);
         let viewport = PixelRect {
             x: 0,
@@ -3433,6 +3435,15 @@ impl GpuRenderer {
         }
     }
 
+    /// If an expired arena shrank, release the bind group's reference to its old buffer too.
+    fn age_slugs(&mut self, now: u64) {
+        let generation = self.slugs.blobs.generation;
+        self.slugs.age(&self.device, now);
+        if self.slugs.blobs.generation != generation {
+            self.bind_groups.slug = None;
+        }
+    }
+
     /// The renderer at rest at `now`: its thread has nothing to draw and
     /// will draw no frame to age spare textures by. Each spare is aged by
     /// the clock from when the renderer was first at rest with it, and let
@@ -3444,9 +3455,12 @@ impl GpuRenderer {
         }
         self.spare_layers
             .retain(|s| s.rested.is_none_or(|at| now.saturating_duration_since(at) < SPARE_REST));
+        self.age_slugs(crate::clock::nanos(now));
+        let glyphs = self.slugs.next_wake();
         self.spare_layers
             .iter()
             .filter_map(|s| s.rested?.checked_add(SPARE_REST))
+            .chain(glyphs)
             .min()
     }
 

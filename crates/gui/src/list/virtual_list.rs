@@ -176,7 +176,7 @@ impl Pivot {
 struct Coordinates {
     pivot: Pivot,
     plan: Rc<Plan>,
-    extents: ExtentTree,
+    heights: outputs::HeightSnapshot,
 }
 
 impl Coordinates {
@@ -225,7 +225,7 @@ fn fits_list_band(window: Window, extents: &ExtentTree) -> bool {
 }
 
 fn window_pivot(
-    old: Option<&Coordinates>,
+    old: Option<&(Coordinates, ExtentTree)>,
     window: &mut Window,
     extents: &ExtentTree,
     keys: &[ElementKey],
@@ -240,7 +240,7 @@ fn window_pivot(
     else {
         return (None, false);
     };
-    let retained = old.and_then(|old| {
+    let retained = old.and_then(|(old, old_heights)| {
         let at = |i: usize| window.first.saturating_add(u64::try_from(i).unwrap_or(u64::MAX));
         let retained = old
             .find(row, key)
@@ -253,7 +253,7 @@ fn window_pivot(
         let (next, previous) = matched.unwrap_or(retained);
         let top = old
             .pivot
-            .at(&old.extents, previous)
+            .at(old_heights, previous)
             .saturating_add(extent_delta(extents, next, window.first));
         Some((top, retained.0))
     });
@@ -492,6 +492,7 @@ struct State {
     /// The heights: a persistent tree, so the fork's copy of the state is
     /// O(1) in them and its writes copy only the paths they walk.
     extents: ExtentTree,
+    height_changes: outputs::HeightChanges,
     /// Bumped by every change to which row is where (a splice, rows added
     /// or removed at the end, a reorder, a reset): heights lent before one
     /// no longer match ([`ListState::reorder_with`]).
@@ -751,6 +752,7 @@ impl crate::engine::Parts for State {
         let Self {
             version,
             extents,
+            height_changes,
             shape,
             lent,
             holder,
@@ -802,6 +804,7 @@ impl crate::engine::Parts for State {
         planned.map(|(_, plan)| plan).parts(out);
         // The engine's own: memory, a box each where it has drop glue.
         whole(extents, out);
+        whole(height_changes, out);
         whole(coordinates, out);
         whole(since_lent, out);
         whole(viewport_path, out);
@@ -864,6 +867,7 @@ impl crate::engine::ForkClone for State {
         let Self {
             version,
             extents,
+            height_changes,
             shape,
             lent,
             holder,
@@ -913,6 +917,7 @@ impl crate::engine::ForkClone for State {
         Self {
             version: *version,
             extents: extents.clone(),
+            height_changes: height_changes.clone(),
             shape: *shape,
             lent: *lent,
             holder: *holder,
@@ -1259,9 +1264,32 @@ impl Seen {
 }
 
 /// `row` was measured at `height` (units): heights lent lack it.
-fn note_measured(s: &mut State, row: u64, height: u32) {
+fn measure_row(s: &mut State, row: u64, height: u32) -> bool {
+    let previous = s.extents.measured_height(row);
+    if previous == Some(height) || row >= s.extents.len() {
+        return false;
+    }
+    s.height_changes.published.before_row(&s.extents, row, previous);
+    if let Some(coords) = &mut s.coordinates {
+        coords.heights.before_row(&s.extents, row, previous);
+    }
+    s.extents.set(row, height);
+    s.height_changes.revision = s.height_changes.revision.wrapping_add(1);
     if s.lent.is_some() {
         s.since_lent.push((row, height));
+    }
+    true
+}
+
+/// A structural operation can return the identical root (including a cancelled sort).
+/// Only a changed root advances the publication or detaches the last window's geometry.
+fn record_height_structure(s: &mut State, before: &ExtentTree) {
+    if !before.same(&s.extents) {
+        s.height_changes.published.freeze(before);
+        if let Some(coords) = &mut s.coordinates {
+            coords.heights.freeze(before);
+        }
+        s.height_changes.revision = s.height_changes.revision.wrapping_add(1);
     }
 }
 
@@ -1588,7 +1616,7 @@ fn row_of_child(first: u64, built: &Built, j: usize) -> Option<KeyedRow> {
 fn layout_anchor(s: &State, children: &[crate::scroll::ScrollChild], y: f32, padding: f32) -> Option<Anchor> {
     let mut previous_shift = if let Some(coords) = &s.coordinates {
         let first = children.first()?.bounds.y;
-        let previous = padding + list_pixels(coords.pivot.at(&coords.extents, s.window.first));
+        let previous = padding + list_pixels(coords.pivot.at(&coords.heights.tree(&s.extents), s.window.first));
         if y < previous {
             // A compositor scroll can reveal space before the old window.
             // Keep the delta already absorbed by poke so the plan covers it.
@@ -1738,6 +1766,7 @@ impl ListState {
         let state = State {
             version: detached(|| Signal::labeled("virtual list", 0)),
             extents: ExtentTree::new(0, units(estimate)),
+            height_changes: Default::default(),
             shape: 0,
             lent: None,
             holder: None,
@@ -1936,7 +1965,7 @@ impl ListState {
     /// Rows it holds.
     #[must_use]
     pub fn len(&self) -> u64 {
-        self.peek(|s| s.outputs.heights).map_or(0, |v| v.with(|h| h.0.len()))
+        self.published_heights().map_or(0, |h| h.len())
     }
 
     /// Whether the list contains zero rows.
@@ -1966,17 +1995,13 @@ impl ListState {
     /// The top of `row` in pixels from the first row's top (the extent for `row == len`).
     #[must_use]
     pub fn offset_of(&self, row: u64) -> f64 {
-        self.peek(|s| s.outputs.heights)
-            .map_or(0.0, |v| v.with(|h| pixels(h.0.offset_of(row))))
+        self.published_heights().map_or(0.0, |h| pixels(h.offset_of(row)))
     }
 
     /// `row`'s height in pixels, measured or estimated; 0 past the end.
     #[must_use]
     pub fn row_height(&self, row: u64) -> f32 {
-        let height = self
-            .peek(|s| s.outputs.heights)
-            .and_then(|v| v.with(|h| h.0.height(row)))
-            .unwrap_or(0);
+        let height = self.published_heights().and_then(|h| h.height(row)).unwrap_or(0);
         crate::convert::f64_to_f32(pixels(u64::from(height)))
     }
 
@@ -1997,11 +2022,7 @@ impl ListState {
             } else {
                 h.saturating_sub(d)
             };
-            if !s.extents.set(row, next) {
-                return false;
-            }
-            note_measured(s, row, next);
-            true
+            measure_row(s, row, next)
         });
         if changed == Some(true) {
             // The anchor holds its row: the content moved under the place.
@@ -2123,7 +2144,11 @@ impl ListState {
     /// Set the heights by hand (tests).
     #[cfg(test)]
     pub(crate) fn heights_mut(&self, f: impl FnOnce(&mut ExtentTree)) {
-        self.write(|s| f(&mut s.extents));
+        self.write(|s| {
+            let before = s.extents.clone();
+            f(&mut s.extents);
+            record_height_structure(s, &before);
+        });
     }
 
     /// End loan `loan` if it is the live one: nothing is noted for it any
@@ -2281,6 +2306,7 @@ impl ListState {
                 s.since_lent.recycle(spent);
             }
             let old = std::mem::replace(&mut s.extents, extents);
+            record_height_structure(s, &old);
             reshaped(s);
             follow.apply(s);
             Some(Ok(old))
@@ -2299,8 +2325,7 @@ impl ListState {
     /// Whether `row`'s height was measured.
     #[must_use]
     pub fn is_measured(&self, row: u64) -> bool {
-        self.peek(|s| s.outputs.heights)
-            .is_some_and(|v| v.with(|h| h.0.is_measured(row)))
+        self.published_heights().is_some_and(|h| h.is_measured(row))
     }
 
     /// The viewport height at the last publication, initially zero.
@@ -2312,7 +2337,7 @@ impl ListState {
     /// Runs its height tree holds (rows measured apart, not rows).
     #[must_use]
     pub fn runs(&self) -> usize {
-        self.peek(|s| s.outputs.heights).map_or(0, |v| v.with(|h| h.0.runs()))
+        self.published_heights().map_or(0, |h| h.runs())
     }
 
     /// The heap bytes its height tree holds ([`ExtentTree::heap_bytes`]).
@@ -2320,8 +2345,7 @@ impl ListState {
     #[doc(hidden)]
     #[must_use]
     pub fn extent_heap_bytes(&self) -> usize {
-        self.peek(|s| s.outputs.heights)
-            .map_or(0, |v| v.with(|h| h.0.heap_bytes()))
+        self.published_heights().map_or(0, |h| h.heap_bytes())
     }
 
     /// Build `px` pixels of rows beyond the viewport on each side (one
@@ -2937,7 +2961,9 @@ impl ListState {
                     offset: crate::convert::f64_to_f32(offset),
                 }
             });
+            let before = s.extents.clone();
             s.extents.splice(at, removed, inserted);
+            record_height_structure(s, &before);
             s.stick = s.stick.map(|row| spliced_row(row, at, removed, inserted));
             s.alignment = s
                 .alignment
@@ -3194,9 +3220,17 @@ impl ListState {
             {
                 s.position = Position::Held(anchor);
             }
+            // The anchor consumed the old coordinates. This pass will immediately install
+            // the measured ones, so none of its row writes needs to preserve the old index.
+            let coordinates = s.coordinates.take().map(|mut coords| {
+                coords.heights = outputs::HeightSnapshot::Current;
+                coords
+            });
             if old_width > 0.0 && old_width != width {
                 // Heights measured at another width: estimates again.
+                let before = s.extents.clone();
                 s.extents.reset();
+                record_height_structure(s, &before);
                 reshaped(s);
             }
             // The rows not built take the mean of those measured, which the
@@ -3220,14 +3254,12 @@ impl ListState {
                     laid_out_rows = laid_out_rows.saturating_add(1);
                 }
                 let height = units(child.bounds.height);
-                if s.extents.set(row, height) {
-                    note_measured(s, row, height);
-                }
+                measure_row(s, row, height);
             }
             #[cfg(feature = "testing")]
             crate::testing::note_resize_rows(laid_out_rows);
-            if let Some(coords) = &mut s.coordinates {
-                coords.extents = s.extents.clone();
+            s.coordinates = coordinates;
+            if let Some(coords) = &s.coordinates {
                 s.window.top = coords.pivot.at(&s.extents, w.first);
             }
             if unpinned && publish {
@@ -3427,7 +3459,7 @@ impl ListState {
                     if retry {
                         list.poke(|s| s.rewindow = false);
                     }
-                    outputs.publish(publication, wheels);
+                    outputs.publish(list, publication, wheels);
                     if list.is_alive() && (retry || refocused) {
                         list.bump();
                     }
@@ -3435,7 +3467,7 @@ impl ListState {
             }));
             return true;
         }
-        outputs.publish(publication, wheels);
+        outputs.publish(*self, publication, wheels);
         thumb_moved | fitted | refocused
     }
 
@@ -3497,7 +3529,9 @@ impl ListState {
         self.write(|s| {
             let len = s.extents.len();
             if len != rows {
+                let before = s.extents.clone();
                 resize(&mut s.extents, rows);
+                record_height_structure(s, &before);
                 // Rows added at the end move none; rows removed there go.
                 if rows < len {
                     reshaped(s);
@@ -3536,7 +3570,9 @@ impl ListState {
                     s.requests,
                     s.shape,
                     Some(ext.clone()),
-                    s.coordinates.clone(),
+                    s.coordinates
+                        .as_ref()
+                        .map(|coords| (coords.clone(), coords.heights.tree(&s.extents).into_owned())),
                     followed.unwrap_or(s.position.anchor()),
                     end_space,
                 )
@@ -3634,7 +3670,7 @@ impl ListState {
             s.coordinates = pivot.map(|pivot| Coordinates {
                 pivot,
                 plan: Rc::clone(&p),
-                extents: s.extents.clone(),
+                heights: outputs::HeightSnapshot::Current,
             });
             Built::set(&mut s.built, &p.keys, &p.pins, p.pins_before, p.read.clone());
             s.pins.adopt_focus_row(p.focus);

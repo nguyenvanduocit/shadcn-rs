@@ -2,8 +2,8 @@
 //! encoded once into a blob of bands, as HarfBuzz's `hb_gpu_draw_encode`
 //! encodes them (`references/harfbuzz/src/hb-gpu-draw.cc`), kept in a
 //! storage buffer keyed by font, glyph, variation and synthesis (not by
-//! size, unless the glyph is thickened by its size), and let go when unused
-//! for a few frames. `slug.wgsl` computes coverage from it.
+//! size, unless the glyph is thickened by its size), and released after
+//! one second without use, including during idle. `slug.wgsl` computes coverage from it.
 //!
 //! The blob differs from hb-gpu's in being `i32` texels (so coordinates
 //! keep 1/16 of a curve pixel and offsets are not biased) and in holding a
@@ -20,6 +20,8 @@ pub(crate) const UNITS: f32 = 16.0;
 pub(crate) const SLUG: usize = 5;
 /// Bands at most, each way (as the Slug paper caps them).
 const MAX_BANDS: usize = 16;
+const KEEP_NS: u64 = 1_000_000_000;
+const INITIAL_TEXELS: u32 = 1 << 14;
 /// Widen each curve's band range by a hair so the shader's `f32` band index
 /// and this `f64` one cannot disagree at a boundary (hb-gpu's `BAND_EPSILON`).
 const BAND_EPSILON: f64 = 1.0 / 1024.0;
@@ -53,13 +55,16 @@ impl SlugKey {
 pub(crate) struct Blob {
     pub(crate) range: Range,
     pub(crate) extents: [f32; 4],
-    used: u64,
 }
 
 pub(crate) struct Slugs {
     pub(crate) blobs: Arena,
-    cache: Map<SlugKey, Option<Blob>>,
-    frame: u64,
+    cache: Map<SlugKey, (Option<Blob>, u64)>,
+    now: u64,
+    /// Earliest possible expiry. A cache hit can postpone it until the next sweep.
+    next: Option<u64>,
+    /// The whole cache expires by this deadline if the compositor stays idle.
+    last_expiry: u64,
     /// Blobs encoded since made, for tests and devtools.
     pub(crate) encoded: u64,
 }
@@ -67,9 +72,11 @@ pub(crate) struct Slugs {
 impl Slugs {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         Self {
-            blobs: Arena::new(device, "gui slug blobs", 16, 1 << 14),
+            blobs: Arena::new(device, "gui slug blobs", 16, INITIAL_TEXELS),
             cache: Map::default(),
-            frame: 0,
+            now: crate::clock::current_nanos(),
+            next: None,
+            last_expiry: 0,
             encoded: 0,
         }
     }
@@ -82,12 +89,11 @@ impl Slugs {
         key: SlugKey,
         curves: impl FnOnce() -> Option<Vec<Vec<[[f32; 2]; 3]>>>,
     ) -> Option<Blob> {
-        let frame = self.frame;
-        if let Some(b) = self.cache.get_mut(&key) {
-            if let Some(b) = b {
-                b.used = frame;
-            }
-            return *b;
+        let expires = self.now.saturating_add(KEEP_NS);
+        self.last_expiry = self.last_expiry.max(expires);
+        if let Some((blob, due)) = self.cache.get_mut(&key) {
+            *due = (*due).max(expires);
+            return *blob;
         }
         let blob = curves().and_then(|c| encode(&c)).map(|(texels, extents)| {
             let range = self
@@ -96,13 +102,10 @@ impl Slugs {
             let bytes: Vec<u8> = texels.iter().flatten().flat_map(|v| v.to_ne_bytes()).collect();
             queue.write_buffer(&self.blobs.buffer, self.blobs.offset(range.start), &bytes);
             self.encoded = self.encoded.saturating_add(1);
-            Blob {
-                range,
-                extents,
-                used: frame,
-            }
+            Blob { range, extents }
         });
-        self.cache.insert(key, blob);
+        self.cache.insert(key, (blob, expires));
+        self.next = Some(self.next.map_or(expires, |due| due.min(expires)));
         blob
     }
 
@@ -111,24 +114,38 @@ impl Slugs {
     }
 
     pub(crate) fn held(&self) -> usize {
-        self.cache.values().flatten().count()
+        self.cache.values().filter(|(blob, _)| blob.is_some()).count()
     }
 
-    /// The frame is drawn: let go of blobs not drawn for a few frames.
-    pub(crate) fn end_frame(&mut self) {
-        let frame = self.frame;
-        let mut freed = Vec::new();
-        self.cache.retain(|_, b| match b {
-            Some(b) if frame.saturating_sub(b.used) >= 60 => {
-                freed.push(b.range);
-                false
-            }
-            _ => true,
-        });
-        for r in freed {
-            self.blobs.release(r);
+    /// Called before drawing or capture, and by the compositor's idle wake.
+    pub(crate) fn age(&mut self, device: &wgpu::Device, now: u64) {
+        self.now = now;
+        if self.next.is_none_or(|due| now < due) {
+            return;
         }
-        self.frame = self.frame.saturating_add(1);
+        self.next = None;
+        let mut holds_blob = false;
+        self.cache.retain(|_, (blob, due)| {
+            if now < *due {
+                holds_blob |= blob.is_some();
+                self.next = Some(self.next.map_or(*due, |next| next.min(*due)));
+                return true;
+            }
+            if let Some(blob) = blob {
+                self.blobs.release(blob.range);
+            }
+            false
+        });
+        if !holds_blob && self.blobs.bytes() > u64::from(INITIAL_TEXELS) * 16 {
+            let generation = self.blobs.generation.saturating_add(1);
+            self.blobs = Arena::new(device, "gui slug blobs", 16, INITIAL_TEXELS);
+            self.blobs.generation = generation;
+        }
+    }
+
+    /// One idle wake releases every entry. Active draws still age by individual deadlines.
+    pub(crate) fn next_wake(&self) -> Option<std::time::Instant> {
+        self.next.map(|_| crate::clock::instant_of(self.last_expiry))
     }
 }
 
@@ -367,6 +384,120 @@ pub(crate) fn winding(contours: &[Vec<[[f32; 2]; 3]>], p: [f64; 2]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::{GpuRenderer, Renderer};
+    use std::time::Duration;
+
+    #[test]
+    fn class46_staggered_glyphs_are_released_in_one_idle_wake() {
+        let _clock = crate::clock::script_held(Duration::ZERO);
+        let mut gpu = GpuRenderer::headless().expect("GPU");
+        let mut text = crate::text::Glyphs::for_os();
+        let scene = crate::scene::Scene::new((16, 16), 1.0, None);
+        for ms in [0_u32, 300, 600] {
+            crate::clock::advance_to(Duration::from_millis(u64::from(ms)));
+            gpu.render(&scene, &crate::scene::Changed::all(), &mut text);
+            let key = SlugKey {
+                font: 1,
+                glyph: ms,
+                axes: 0,
+                skew: 0,
+                ppem: 0,
+            };
+            gpu.slugs.blob(&gpu.device, &gpu.queue, key, || Some(square())).unwrap();
+            gpu.end_frame();
+        }
+        let due = gpu.rest(crate::clock::instant_of(600_000_000)).expect("one glyph wake");
+        assert_eq!(due, crate::clock::instant_of(1_600_000_000));
+        crate::clock::advance_to(Duration::from_millis(1_600));
+        assert_eq!(gpu.rest(due), None);
+        assert_eq!(gpu.slugs.held(), 0);
+    }
+
+    #[test]
+    fn class46_slug_survives_fast_frames_and_expires_at_rest() {
+        let _clock = crate::clock::script_held(Duration::ZERO);
+        let mut gpu = GpuRenderer::headless().expect("GPU");
+        let key = SlugKey {
+            font: 1,
+            glyph: 2,
+            axes: 0,
+            skew: 0,
+            ppem: 0,
+        };
+        gpu.slugs.blob(&gpu.device, &gpu.queue, key, || Some(square())).unwrap();
+        let mut text = crate::text::Glyphs::for_os();
+        let scene = crate::scene::Scene::new((16, 16), 1.0, None);
+        for ms in 1..=90 {
+            crate::clock::advance_to(Duration::from_millis(ms));
+            gpu.render(&scene, &crate::scene::Changed::default(), &mut text);
+            gpu.end_frame();
+        }
+        assert!(
+            gpu.slugs.cache.contains_key(&key),
+            "90 ms at high refresh retains the glyph"
+        );
+        let due = gpu.rest(crate::clock::instant_of(90_000_000)).expect("one idle wake");
+        assert_eq!(due, crate::clock::instant_of(1_000_000_000));
+        assert_eq!(gpu.rest(due), None);
+        assert_eq!(gpu.slugs.held(), 0, "a sleeping renderer released the range");
+        crate::clock::advance_to(Duration::from_secs(2));
+        gpu.rest(crate::clock::instant_of(2_000_000_000));
+        gpu.slugs.blob(&gpu.device, &gpu.queue, key, || Some(square())).unwrap();
+        crate::clock::advance_to(Duration::from_millis(2_400));
+        let now = crate::clock::instant_of(2_400_000_000);
+        gpu.rest(now);
+        gpu.slugs
+            .blob(&gpu.device, &gpu.queue, key, || panic!("glyph encoded twice"))
+            .unwrap();
+        assert_eq!(gpu.rest(now), Some(crate::clock::instant_of(3_400_000_000)));
+        crate::clock::advance_to(Duration::from_millis(3_401));
+        gpu.render(&scene, &crate::scene::Changed::default(), &mut text);
+        assert!(
+            !gpu.slugs.cache.contains_key(&key),
+            "begin retires the expired blob on a draw"
+        );
+    }
+
+    #[test]
+    fn class46_capture_reclaims_the_expired_glyph_arena_without_a_present() {
+        let _clock = crate::clock::script_held(Duration::ZERO);
+        let mut gpu = GpuRenderer::headless().expect("GPU");
+        let key = SlugKey {
+            font: 7,
+            glyph: 33,
+            axes: 0,
+            skew: 0,
+            ppem: 0,
+        };
+        let base = gpu.slugs.bytes();
+        gpu.slugs
+            .blob(&gpu.device, &gpu.queue, key, || Some(vec![square().remove(0); 512]))
+            .unwrap();
+        assert!(gpu.slugs.bytes() > base);
+        crate::clock::advance_to(Duration::from_secs(2));
+        let scene = crate::scene::Scene::new((16, 16), 1.0, None);
+        gpu.capture(&scene, None, &mut crate::text::Glyphs::for_os())
+            .expect("capture");
+        assert!(!gpu.slugs.cache.contains_key(&key));
+        assert_eq!(gpu.slugs.bytes(), base);
+        // Capture again with a grown buffer bound, then observe the idle release before any draw
+        // can rebuild the bind group against the smaller buffer.
+        gpu.slugs
+            .blob(&gpu.device, &gpu.queue, key, || Some(vec![square().remove(0); 512]))
+            .unwrap();
+        gpu.capture(&scene, None, &mut crate::text::Glyphs::for_os())
+            .expect("capture grown arena");
+        assert_eq!(
+            gpu.bind_groups.slug.as_ref().unwrap().key[2],
+            gpu.slugs.blobs.generation
+        );
+        crate::clock::advance_to(Duration::from_secs(4));
+        assert_eq!(gpu.rest(crate::clock::instant_of(4_000_000_000)), None);
+        assert!(
+            gpu.bind_groups.slug.is_none(),
+            "the grown buffer's bind group was released"
+        );
+    }
 
     fn square() -> Vec<Vec<[[f32; 2]; 3]>> {
         let pts = [[0.0, 0.0], [10.0, 0.0], [10.0, -10.0], [0.0, -10.0]];

@@ -261,29 +261,36 @@ impl ExtentTree {
 
     /// Set `row`'s measured height; whether it changed.
     pub fn set(&mut self, row: u64, height: u32) -> bool {
+        self.set_height(row, Some(height))
+    }
+
+    pub(super) fn set_height(&mut self, row: u64, height: Option<u32>) -> bool {
         let Some((i, before, run)) = self.find(row) else {
             return false;
         };
-        if run.height == height && run.measured {
+        if run.measured.then_some(run.height) == height {
             return false;
         }
         let at = row.saturating_sub(before.rows);
-        let mut parts = Vec::with_capacity(3);
-        if at > 0 {
-            parts.push(Run { rows: at, ..run });
-        }
-        parts.push(Run {
+        let measured = Run {
             rows: 1,
-            height,
-            measured: true,
-        });
+            height: height.unwrap_or(0),
+            measured: height.is_some(),
+        };
         let after = run.rows.saturating_sub(at).saturating_sub(1);
+        let index = if at == 0 {
+            self.runs.update(i, |r| *r = measured);
+            i
+        } else {
+            self.runs.update(i, |r| r.rows = at);
+            let index = i.saturating_add(1);
+            self.runs.insert(index, measured);
+            index
+        };
         if after > 0 {
-            parts.push(Run { rows: after, ..run });
+            self.runs.insert(index.saturating_add(1), Run { rows: after, ..run });
         }
-        self.runs.splice(i, 1, parts);
-        let at = if at > 0 { i.saturating_add(1) } else { i };
-        self.merge_around(at);
+        self.merge_around(index);
         true
     }
 
@@ -295,28 +302,16 @@ impl ExtentTree {
             && a.height == b.height
             && a.measured == b.measured
         {
-            self.runs.splice(
-                prev,
-                2,
-                [Run {
-                    rows: a.rows.saturating_add(b.rows),
-                    ..a
-                }],
-            );
+            self.runs.update(prev, |r| r.rows = a.rows.saturating_add(b.rows));
+            self.runs.remove(i);
             i = prev;
         }
         if let (Some(a), Some(b)) = (self.runs.get(i).copied(), self.runs.get(i.saturating_add(1)).copied())
             && a.height == b.height
             && a.measured == b.measured
         {
-            self.runs.splice(
-                i,
-                2,
-                [Run {
-                    rows: a.rows.saturating_add(b.rows),
-                    ..a
-                }],
-            );
+            self.runs.update(i, |r| r.rows = a.rows.saturating_add(b.rows));
+            self.runs.remove(i.saturating_add(1));
         }
     }
 
@@ -326,6 +321,9 @@ impl ExtentTree {
         let len = self.len();
         let at = at.min(len);
         let removed = removed.min(len.saturating_sub(at));
+        if removed == 0 && inserted == 0 {
+            return;
+        }
         // Cut the runs at `at` and at `at + removed`, drop what lies between.
         let first = self.cut(at);
         let last = self.cut(at.saturating_add(removed));
