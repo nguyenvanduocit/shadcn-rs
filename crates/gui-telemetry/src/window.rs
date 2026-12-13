@@ -321,7 +321,7 @@ impl Names {
 
     /// A page's name as sent: cut to [`NAME_BYTES`].
     pub(crate) fn page(&self, id: u16) -> String {
-        clip(self.page_name(id)).0
+        self.page_name(id).0
     }
 
     pub(crate) fn signal(&self, id: u32) -> String {
@@ -329,13 +329,52 @@ impl Names {
     }
 
     /// A page's name: what the app set, or the path of the panel that names it.
-    fn page_name(&self, id: u16) -> String {
+    fn page_name(&self, id: u16) -> (String, bool, Option<&'static str>) {
         match (id, self.pages.get(&id)) {
-            (PAGE_NONE, _) => "-".to_owned(),
-            (PAGE_OTHER, _) => "<other>".to_owned(),
-            (_, Some(PageLabel::Named(name))) => (*name).to_owned(),
-            (_, Some(PageLabel::Site(site))) => self.path(*site),
-            _ => format!("page#{id}"),
+            (PAGE_NONE, _) => ("-".to_owned(), false, None),
+            (PAGE_OTHER, _) => ("<other>".to_owned(), false, None),
+            (_, Some(PageLabel::Named(name))) => {
+                let label = page_atom(name);
+                if label.len() <= NAME_BYTES {
+                    (label, false, None)
+                } else {
+                    (
+                        format!("page-@{:016x}…", page_hash(PAGE_HASH_SEED, name.as_bytes())),
+                        true,
+                        Some(name),
+                    )
+                }
+            }
+            (_, Some(PageLabel::Site(site))) => {
+                let mut at = *site;
+                let Some((_, leaf)) = self.sites.get(site) else {
+                    return (format!("site#{site}"), false, None);
+                };
+                let mut parts = Vec::new();
+                let mut hash = PAGE_HASH_SEED;
+                let mut parent_bytes = 0usize;
+                // Hash the complete code path even when only its leaf fits on the wire.
+                for depth in 0..=self.sites.len() {
+                    if at == ROOT_SITE {
+                        break;
+                    }
+                    let Some(&(parent, name)) = self.sites.get(&at) else {
+                        hash = page_hash(hash, &at.to_le_bytes());
+                        parts.push(format!("site#{at}"));
+                        break;
+                    };
+                    hash = page_hash(hash, &name.code().to_le_bytes());
+                    if depth != 0 && parent_bytes <= NAME_BYTES {
+                        let part = page_atom(name.name());
+                        parent_bytes = parent_bytes.saturating_add(part.len()).saturating_add(1);
+                        parts.push(part);
+                    }
+                    at = parent;
+                }
+                parts.reverse();
+                qualified_page(&parts, leaf.name(), hash)
+            }
+            _ => (format!("page#{id}"), false, None),
         }
     }
 
@@ -410,8 +449,11 @@ impl Names {
         let mut taken = 0usize;
         let mut pages = Vec::new();
         for &id in self.pages_new.iter().skip(at.pages) {
-            let (text, was) = clip(self.page_name(id));
-            let entry = json!([id, text]);
+            let (text, was, separate_label) = self.page_name(id);
+            let entry = match separate_label {
+                Some(label) => json!([id, text, clip(label.to_owned()).0]),
+                None => json!([id, text]),
+            };
             if fits(&entry, taken > 0, was) {
                 pages.push(entry);
                 taken = taken.saturating_add(1);
@@ -454,6 +496,40 @@ impl Names {
         }
         at.signals = at.signals.saturating_add(names.len());
         (json!({ "sites": sites, "names": names, "pages": pages }), cut)
+    }
+}
+
+const PAGE_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn page_hash(hash: u64, bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(hash, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// Reserve the path and code separators, and the escape introducer itself.
+fn page_atom(name: &str) -> String {
+    if name == "-" {
+        return "%2D".to_owned();
+    }
+    name.replace('%', "%25").replace('>', "%3E").replace('@', "%40")
+}
+
+/// Keep the leaf and its distinguishing code when a parent path exceeds the wire budget.
+fn qualified_page(parents: &[String], label: &'static str, code: u64) -> (String, bool, Option<&'static str>) {
+    let qualified = format!("{}@{code:016x}", page_atom(label));
+    if qualified.len() > NAME_BYTES {
+        return (format!("site-@{code:016x}…"), true, Some(label));
+    }
+    let prefix = parents.join(">");
+    if parents.is_empty() {
+        (qualified, false, None)
+    } else if prefix.len().saturating_add(1).saturating_add(qualified.len()) <= NAME_BYTES {
+        (format!("{prefix}>{qualified}"), false, None)
+    } else if qualified.len().saturating_add('…'.len_utf8()) <= NAME_BYTES {
+        (format!("{qualified}…"), true, None)
+    } else {
+        (format!("site-@{code:016x}…"), true, Some(label))
     }
 }
 
@@ -1475,6 +1551,50 @@ mod tests {
         assert_eq!(home["waste"]["waste_ns"], Value::from(1_500u64));
         assert_eq!(pages["-"]["missed_vblanks"], Value::from(1u64));
         assert_eq!(logs[0]["names"]["pages"], json!([[1, "Home"]]));
+    }
+
+    #[test]
+    fn page_identity_preserves_literal_delimiters_and_site_codes() {
+        let mut w = windows();
+        let label = "Ops::Queue@night";
+        w.name(NameDelta::Page {
+            id: 1,
+            name: PageLabel::Named(label),
+        });
+        assert_eq!(w.names.page(1), "Ops::Queue%40night");
+        w.name(NameDelta::Site {
+            id: 1,
+            parent: 0,
+            name: SiteName::testing_engine("Parent>%40"),
+        });
+        for (id, ty) in [(2, std::any::TypeId::of::<u8>()), (3, std::any::TypeId::of::<u16>())] {
+            w.name(NameDelta::Site {
+                id,
+                parent: 1,
+                name: SiteName::testing_body(ty, "app::panel", Some(label), std::panic::Location::caller()),
+            });
+            w.name(NameDelta::Page {
+                id: u16::try_from(id).unwrap(),
+                name: PageLabel::Site(id),
+            });
+        }
+        assert!(w.names.page(2).starts_with("Parent%3E%2540>Ops::Queue%40night@"));
+        assert_ne!(w.names.page(2), w.names.page(3));
+        let punctuation = Box::leak("@>".repeat(120).into_boxed_str());
+        w.name(NameDelta::Page {
+            id: 4,
+            name: PageLabel::Named(punctuation),
+        });
+        w.block(&block(1_000, 4, 0, 1), 0);
+        w.close(Some(2_000), 0);
+        let logs = closed(&mut w);
+        let row = logs[0][0]["names"]["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r[0] == 4)
+            .unwrap();
+        assert_eq!(row[2], *punctuation, "escaping must not shorten an in-budget label");
     }
 
     #[test]

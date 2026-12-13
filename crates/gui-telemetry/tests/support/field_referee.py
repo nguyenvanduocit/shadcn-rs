@@ -142,7 +142,7 @@ def captured_frames(cache, session):
     for log in logs:
         if log.get("session_id") != session:
             continue
-        pages.update(log.get("names", {}).get("pages", []))
+        pages.update((row[0], row[1]) for row in log.get("names", {}).get("pages", []))
         if log["kind"] != "frames":
             continue
         records.update(frame_rows(zlib.decompress(base64.b85decode(log["blob"]))))

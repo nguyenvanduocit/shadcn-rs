@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 import types
+from urllib.parse import quote
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -323,26 +324,26 @@ def cmd_rank(args):
     emit(args, rows, fp.rank_text(rows, args.by))
 
 
-def flame_samples(args, sessions):
+def flame_samples(args, sessions, pages):
     if args.interaction:
         samples = []
         for session in sessions:
             for label, records in fp.interaction_records(session, args.interaction):
-                samples += fp.samples_from_records(session, records, label, args.page)
+                samples += fp.samples_from_records(session, records, label, pages)
         return samples
     if args.frames:
-        return [x for s in sessions for x in fp.samples_from_records(s, s.sorted_records(), page=args.page)]
-    return fp.samples_from_profiles(sessions, args.page, args.window)
+        return [x for s in sessions for x in fp.samples_from_records(s, s.sorted_records(), page=pages)]
+    return fp.samples_from_profiles(sessions, pages, args.window)
 
 
-def trace_records(args, session):
+def trace_records(args, session, pages):
     records = session.sorted_records()
     if args.interaction:
         selected = {(r["window"], r["frame"]) for _, recs in fp.interaction_records(session, args.interaction)
                     for r in recs}
         records = [r for r in records if (r["window"], r["frame"]) in selected]
-    if args.page:
-        records = [r for r in records if fp.page_matches(session.names.page(r["page"]), args.page)]
+    if pages is not None:
+        records = [r for r in records if session.names.page(r["page"]) in pages]
     if args.window is not None:
         records = [r for r in records if r["t0_ns"] // 10**10 == args.window]
     return records
@@ -350,11 +351,12 @@ def trace_records(args, session):
 
 def cmd_flame(args):
     sessions = store_of(args).select(args.sessions)
-    samples = flame_samples(args, sessions)
+    pages = fp.select_pages(sessions, args.page)
+    samples = flame_samples(args, sessions, pages)
     if not samples:
         raise Failure("no samples match (check --page, --interaction, --window)")
     label = "-".join(filter(None, [sessions[0].id[:8] if len(sessions) == 1 else f"{len(sessions)}sessions",
-                                   args.page and args.page.split(">")[-1], args.interaction and f"i{args.interaction}",
+                                   args.page and quote(args.page, safe="")[:100], args.interaction and f"i{args.interaction}",
                                    args.frames and "frames", args.window is not None and f"w{args.window}"]))
     prefix = out_prefix(args, label)
     formats = ("pprof", "speedscope", "trace") if args.format == "all" else (args.format,)
@@ -370,7 +372,7 @@ def cmd_flame(args):
     if "speedscope" in formats:
         path = prefix.with_name(prefix.name + ".speedscope.json")
         profiles = [(label, samples)] if len(sessions) == 1 else [
-            (f"{s.service} {s.version} {s.id[:8]}", flame_samples(args, [s])) for s in sessions]
+            (f"{s.service} {s.version} {s.id[:8]}", flame_samples(args, [s], pages)) for s in sessions]
         doc = fp.to_speedscope(profiles, args.type, label)
         path.write_text(json.dumps(doc))
         written.append((path, "open in https://www.speedscope.app"))
@@ -378,7 +380,7 @@ def cmd_flame(args):
         path = prefix.with_name(prefix.name + ".trace.json")
         events = []
         for pid, session in enumerate(sessions, 1):
-            doc = fp.to_trace(session, trace_records(args, session), session.actions, session.incidents, pid)
+            doc = fp.to_trace(session, trace_records(args, session, pages), session.actions, session.incidents, pid)
             events += doc["traceEvents"]
         path.write_text(json.dumps({"traceEvents": events, "displayTimeUnit": "ms",
                                     "otherData": {"note": "per-site boxes are synthetic: first-touch order, self time"}}))
@@ -417,8 +419,9 @@ def cmd_diff(args):
 
 
 def cmd_interaction(args):
-    rows = fp.interaction_rows(store_of(args).select(args.sessions))
-    emit(args, {"summary": fp.interaction_summary(rows), "inputs": rows}, fp.interaction_text(rows))
+    sessions = store_of(args).select(args.sessions)
+    rows = fp.interaction_rows(sessions)
+    emit(args, {"summary": fp.interaction_summary(rows), "inputs": rows}, fp.interaction_text(rows, sessions))
 
 
 def cmd_explain(args):
@@ -1008,7 +1011,7 @@ def round2_repros(check):
             actions = fp.interaction_rows([s])
             check("lost GPU time is excluded while measured zero contributes to the mean",
                   [r["gpu_ms"] for r in actions] == [None, 0.0, 12.0] and
-                  fp.interaction_summary(actions)[0]["gpu_ms"] == 6.0 and "gpu lost" in fp.interaction_text(actions),
+                  fp.interaction_summary(actions)[0]["gpu_ms"] == 6.0 and "gpu lost" in fp.interaction_text(actions, [s]),
                   actions)
             tasks = [r for r in rows if r["kind"] == "long_task"]
             check("long-task window survives JSON row and text output",
@@ -1471,11 +1474,12 @@ def main(argv=None):
     p = data(sub.add_parser("rank", help="site x why x phase x op ranked across sessions"))
     p.add_argument("sessions", nargs="*", help="session id prefixes, service or service@version (default all)")
     p.add_argument("--by", choices=sorted(fp.RANK_KEYS), default="waste")
-    p.add_argument("--page")
+    page_help = "declared page label or full identity (use =IDENTITY for an exact selection)"
+    p.add_argument("--page", help=page_help)
     p.add_argument("--limit", type=int, default=20)
     p = data(sub.add_parser("flame", help="pprof, speedscope and Chrome trace exports"), json_flag=False)
     p.add_argument("sessions", nargs="*")
-    p.add_argument("--page", help="page name or its last segment")
+    p.add_argument("--page", help=page_help)
     p.add_argument("--interaction", help="an input_seq or an input kind (click, key, scroll, ...)")
     p.add_argument("--frames", action="store_true", help="from the sent frame records instead of window profiles")
     p.add_argument("--window", type=int, help="one 10 s window")

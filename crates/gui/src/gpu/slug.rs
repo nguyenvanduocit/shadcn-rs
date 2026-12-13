@@ -118,28 +118,30 @@ impl Slugs {
     }
 
     /// Called before drawing or capture, and by the compositor's idle wake.
-    pub(crate) fn age(&mut self, device: &wgpu::Device, now: u64) {
+    pub(crate) fn age(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, now: u64) {
         self.now = now;
         if self.next.is_none_or(|due| now < due) {
             return;
         }
         self.next = None;
-        let mut holds_blob = false;
+        let mut released = false;
         self.cache.retain(|_, (blob, due)| {
             if now < *due {
-                holds_blob |= blob.is_some();
                 self.next = Some(self.next.map_or(*due, |next| next.min(*due)));
                 return true;
             }
             if let Some(blob) = blob {
                 self.blobs.release(blob.range);
+                released = true;
             }
             false
         });
-        if !holds_blob && self.blobs.bytes() > u64::from(INITIAL_TEXELS) * 16 {
-            let generation = self.blobs.generation.saturating_add(1);
-            self.blobs = Arena::new(device, "gui slug blobs", 16, INITIAL_TEXELS);
-            self.blobs.generation = generation;
+        if released {
+            let survivors = self
+                .cache
+                .values_mut()
+                .filter_map(|(blob, _)| blob.as_mut().map(|b| &mut b.range));
+            self.blobs.compact(device, queue, INITIAL_TEXELS, survivors);
         }
     }
 
@@ -386,6 +388,116 @@ mod tests {
     use super::*;
     use crate::gpu::{GpuRenderer, Renderer};
     use std::time::Duration;
+
+    #[test]
+    fn slug_sweeps_leave_growth_headroom_above_the_base_capacity() {
+        let _clock = crate::clock::script_held(Duration::ZERO);
+        let mut gpu = GpuRenderer::headless().expect("GPU");
+        let mut insert = |glyph, contours| {
+            let key = SlugKey {
+                font: 7,
+                glyph,
+                axes: 0,
+                skew: 0,
+                ppem: 0,
+            };
+            let blob = gpu.slugs.blob(&gpu.device, &gpu.queue, key, || Some(contours)).unwrap();
+            (key, gpu.slugs.blobs.size(blob.range))
+        };
+        for glyph in 0..4 {
+            insert(glyph, vec![square().remove(0); 512]);
+        }
+        let (last, mut live) = insert(4, square());
+        let mut keep = Vec::new();
+        while live < 192 * 1024 {
+            let (key, bytes) = insert(5 + u32::try_from(keep.len()).unwrap(), vec![square().remove(0); 8]);
+            live += bytes;
+            keep.push(key);
+        }
+        let cap = (2 * live).next_power_of_two();
+        assert!(cap > 256 * 1024 && gpu.slugs.blobs.bytes() >= 4 * live);
+        gpu.slugs.age(&gpu.device, &gpu.queue, KEEP_NS / 4);
+        gpu.slugs
+            .blob(&gpu.device, &gpu.queue, last, || panic!("already encoded"));
+        gpu.slugs.age(&gpu.device, &gpu.queue, KEEP_NS / 2);
+        for key in keep {
+            gpu.slugs
+                .blob(&gpu.device, &gpu.queue, key, || panic!("already encoded"));
+        }
+        gpu.slugs.age(&gpu.device, &gpu.queue, KEEP_NS);
+        assert_eq!(gpu.slugs.blobs.bytes(), cap, "room for twice the live texels");
+        let generation = gpu.slugs.blobs.generation;
+        gpu.slugs.age(&gpu.device, &gpu.queue, KEEP_NS + KEEP_NS / 4);
+        assert!(!gpu.slugs.cache.contains_key(&last));
+        assert_eq!(
+            gpu.slugs.blobs.generation, generation,
+            "one more release leaves the buffer in place"
+        );
+    }
+
+    #[test]
+    fn seeded_slug_burst_releases_capacity_while_live_glyphs_keep_drawing() {
+        use crate::color::Color;
+        use crate::scene::{Changed, Item, Scene};
+
+        let _clock = crate::clock::script_held(Duration::ZERO);
+        let mut gpu = GpuRenderer::headless().expect("GPU");
+        let mut text = crate::text::Glyphs::for_os();
+        let key = text.test_glyph(200.0).unwrap();
+        let base = gpu.slugs.bytes();
+        let mut rng = crate::testing::Rng::new(1136);
+        let mut ms = 0;
+        for count in [1, 3] {
+            let mut scene = Scene::new((480, 220), 1.0, Some(Color::WHITE));
+            let mut shifted = Scene::new((480, 220), 1.0, Some(Color::WHITE));
+            for i in 0..count {
+                // Distinct outlines at separated addresses inside the burst.
+                for _ in 0..96 {
+                    let glyph = u32::try_from(rng.below(600)).unwrap();
+                    let other = GlyphKey { glyph, ..key };
+                    gpu.slugs
+                        .blob(&gpu.device, &gpu.queue, SlugKey::of(&other, gpu.darkened), || {
+                            text.curves(&other)
+                        });
+                }
+                let live = GlyphKey { skew: 1 + i, ..key };
+                for (frame, x) in [(&mut scene, 5), (&mut shifted, 9)] {
+                    frame.push(vec![Item::Glyph {
+                        key: live,
+                        x: x + i32::from(i) * 150,
+                        y: 160,
+                        color: Color::BLACK,
+                    }]);
+                }
+                gpu.capture(&scene, None, &mut text).expect("draw the new glyph");
+            }
+            let before = gpu.capture(&scene, None, &mut text).unwrap();
+            assert!(before.data().as_chunks::<4>().0.iter().any(|p| p[0] == 0));
+            assert!(gpu.slugs.bytes() >= 4 * base);
+            let encoded = gpu.slugs.encoded;
+            let generation = gpu.slugs.blobs.generation;
+            let start = ms;
+            let mut frames = [&shifted, &scene].into_iter().cycle();
+            while ms - start < 2200 {
+                ms += 50 + rng.below(150);
+                crate::clock::advance_to(Duration::from_millis(ms));
+                gpu.render(frames.next().unwrap(), &Changed::all(), &mut text);
+                assert!(gpu.drawn().damage > 0);
+                gpu.end_frame();
+            }
+            let after = gpu.capture(&scene, None, &mut text).unwrap();
+            assert_eq!(gpu.slugs.held(), usize::try_from(count).unwrap());
+            assert_eq!(gpu.slugs.encoded, encoded, "survivors stayed encoded");
+            assert!(after == before, "the relocated curves draw the same pixels");
+            assert_eq!(gpu.slugs.bytes(), base, "survivors pinned the burst allocation");
+            assert_eq!(gpu.slugs.blobs.generation, generation + 1, "one replacement");
+            let wake = gpu.rest(crate::clock::instant_of(ms * 1_000_000)).unwrap();
+            ms += 1000;
+            crate::clock::advance_to(Duration::from_millis(ms));
+            assert_eq!(wake, crate::clock::instant_of(ms * 1_000_000));
+            assert_eq!(gpu.rest(wake), None);
+        }
+    }
 
     #[test]
     fn class46_staggered_glyphs_are_released_in_one_idle_wake() {

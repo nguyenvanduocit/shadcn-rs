@@ -83,6 +83,47 @@ impl Arena {
         Some(out)
     }
 
+    /// After ranges have been released, pack the survivors if at most a quarter
+    /// of a grown buffer is live. Leave room for growth before the next copy.
+    pub(super) fn compact<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        floor: u32,
+        survivors: impl Iterator<Item = &'a mut Range>,
+    ) {
+        if self.capacity <= floor {
+            return;
+        }
+        let free: u32 = self.free.iter().map(|r| r.len).sum();
+        let live = self.capacity.saturating_sub(free);
+        if live > self.capacity / 4 {
+            return;
+        }
+        let capacity = floor.max(live.saturating_mul(2).next_power_of_two());
+        let mut packed = Self::new(device, self.label, self.unit, capacity);
+        if live > 0 {
+            let mut copy = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("gui arena compaction"),
+            });
+            for range in survivors {
+                let dest = packed.alloc(device, queue, range.len);
+                copy.copy_buffer_to_buffer(
+                    &self.buffer,
+                    self.offset(range.start),
+                    &packed.buffer,
+                    packed.offset(dest.start),
+                    self.size(*range),
+                );
+                *range = dest;
+            }
+            queue.submit([copy.finish()]);
+        }
+        // Previously submitted frames retain the original buffer and offsets.
+        packed.generation = self.generation.saturating_add(1);
+        *self = packed;
+    }
+
     /// Give `r` back.
     pub(crate) fn release(&mut self, r: Range) {
         if r.len == 0 {

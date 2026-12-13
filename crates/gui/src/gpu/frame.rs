@@ -3438,7 +3438,7 @@ impl GpuRenderer {
     /// If an expired arena shrank, release the bind group's reference to its old buffer too.
     fn age_slugs(&mut self, now: u64) {
         let generation = self.slugs.blobs.generation;
-        self.slugs.age(&self.device, now);
+        self.slugs.age(&self.device, &self.queue, now);
         if self.slugs.blobs.generation != generation {
             self.bind_groups.slug = None;
         }

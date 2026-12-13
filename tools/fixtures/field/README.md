@@ -110,6 +110,14 @@ site's path is its parent chain up to the root. Site 0 is the root, site 1 `<oth
 site; name 0 and page 0xFFFF are `<other>`, page 0 is "no page". The tool merges the deltas of every log of a session
 before decoding, so their order does not matter.
 
+The collector escapes literal `%`, `>` and `@` in page labels as `%25`, `%3E` and `%40`. A literal
+dash is `%2D` when it is the entire label. A site page joins its labels with `>` and appends `@` and the
+16-hex hash of its path of site codes. An oversized path drops ancestors first. When the qualified leaf
+alone exceeds the 256-byte name budget, the page row carries `[id, bounded_identity, label]`. The label
+field has the usual 256-byte UTF-8 limit. Window summaries, RUM and samples all use the same identity.
+`--page Watcher` selects all pages with that label and lists their identities on stderr when ambiguous.
+The exact selector printed in a report, such as `=App>Watcher@0123456789abcdef`, selects one identity.
+
 A sites row (wire v4, D395, `gui::profile::SiteName`):
 - `name` is for display only: a body's label, else its type's last path segment without generic arguments
   (`card`), else an engine name (`app`, `each`, `gui::Scrollbar`, `…`). Two sites may print one name, and a label

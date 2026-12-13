@@ -13,11 +13,13 @@ import hashlib
 import json
 import math
 import struct
+import sys
 import zlib
 from bisect import bisect_left
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tools/fixtures/field"
@@ -598,6 +600,7 @@ class Names:
         self.sites = {ROOT_SITE: (None, "", None, None, None), OTHER_SITE: (ROOT_SITE, "<other>", None, None, None)}
         self.names = {0: "<other>"}
         self.pages = {PAGE_NONE: "-", PAGE_OTHER: "<other>"}
+        self.page_labels = {}
         self._paths = {}
 
     def merge(self, delta) -> None:
@@ -609,8 +612,10 @@ class Names:
             self.sites[int(sid)] = (int(parent), str(name), kind, code, at)
         for nid, name in delta.get("names", ()):
             self.names[int(nid)] = str(name)
-        for pid, name in delta.get("pages", ()):
+        for pid, name, *label in delta.get("pages", ()):
             self.pages[int(pid)] = str(name)
+            if label:
+                self.page_labels[name] = label[0]
         self._paths.clear()
 
     def path(self, sid: int) -> tuple:
@@ -1109,19 +1114,69 @@ class Agg:
 def aggregate_stacks(sessions, page=None, window=None, exact=False) -> dict:
     """(site, why, phase, op) -> Agg over the window profiles of the sessions."""
     out = defaultdict(Agg)
+    pages = select_pages(sessions, page)
     for session in sessions:
         for s in session.stacks:
             if not in_window(session, s, window):
                 continue
             r = resolve(session, s, exact)
-            if page and not page_matches(r["page"], page):
+            if pages is not None and r["page"] not in pages:
                 continue
             out[(r["site"], r["why"], r["phase"], r["op"])].add(s, session.id, r["page"])
     return out
 
 
-def page_matches(name: str, wanted: str) -> bool:
-    return name == wanted or name.split(">")[-1] == wanted
+def page_label(name: str | None) -> str:
+    """The collector escapes delimiters inside each label before joining the path."""
+    if name is None or name == "<other>":
+        return name or "-"
+    return unquote(name.rsplit(">", 1)[-1].partition("@")[0])
+
+
+class PageIndex:
+    def __init__(self, sessions):
+        self.names = set()
+        self.separate = {}
+        for session in sessions:
+            self.separate.update(session.names.page_labels)
+            self.names.update(session.page_names())
+            self.names.update(name for pid, name in session.names.pages.items() if pid not in (PAGE_NONE, PAGE_OTHER))
+            self.names.update(session.names.page(s["page"]) for s in session.stacks)
+            self.names.update(session.names.page(r["page"]) for r in session.records.values())
+            for event in (*session.incidents, *session.actions, *session.errors):
+                name = dig(event, "page") or dig(event, "view.name")
+                if name is not None:
+                    self.names.add(name)
+        self.labels = defaultdict(set)
+        for name in self.names:
+            self.labels[self.label(name)].add(name)
+
+    def label(self, name):
+        return self.separate[name] if name in self.separate else page_label(name)
+
+    def display(self, name):
+        label = self.label(name)
+        if len(self.labels.get(label, ())) > 1:
+            return f"{label} [={name}]"
+        return label
+
+
+def select_pages(sessions, wanted):
+    """Resolve a filter once across its input, including --format all and per-session exports."""
+    if wanted is None or isinstance(wanted, frozenset):
+        return wanted
+    pages = PageIndex(sessions)
+    if wanted.startswith("=") and wanted[1:] in pages.names:
+        return frozenset([wanted[1:]])
+    if wanted in pages.names and wanted != pages.label(wanted):
+        return frozenset([wanted])
+    matches = pages.labels.get(wanted)
+    if not matches:
+        matches = {name for name in pages.names if name.rsplit(">", 1)[-1] == wanted}
+    if len(matches) > 1:
+        print(f"warning: page {wanted!r} matches {len(matches)} identities: "
+              + ", ".join(f"={name}" for name in sorted(matches)), file=sys.stderr)
+    return frozenset(matches)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -1154,7 +1209,10 @@ def sessions_text(store: Store) -> str:
         ("session", "service", "version", "os", "start (UTC)", "dur s", "frames", "pages", "actions", "incidents",
          "rules"),
     )
-    extra = [f"{r['session'][:8]} pages: {' | '.join(r['pages'])}" for r in rows]
+    extra = []
+    for row in rows:
+        pages = PageIndex([store.sessions[row["session"]]])
+        extra.append(f"{row['session'][:8]} pages: {' | '.join(map(pages.display, row['pages']))}")
     # Detectors judged by different rules are not one series (R4): say so where a reader compares sessions.
     versions = sorted({v for r in rows for v in r["rules_versions"]})
     if len(versions) > 1:
@@ -1258,10 +1316,10 @@ def incident_rows(session):
     return rows
 
 
-def incident_context(row):
+def incident_context(row, display):
     keys = " ".join(f"{key} {row[key]}" for key in INCIDENT_KEYS if row[key] is not None)
     errors = ", ".join(row["rum_errors"])
-    return (f"{keys} page {row['page']}, signature {row['signature']}, "
+    return (f"{keys} page {display(row['page'])}, signature {row['signature']}, "
             f"jank {row['jank']}, latency {row['latency_ms']} ms, {row['attached_frames']} frames attached"
             + (f", RUM {'only ' if row['rum_only'] else ''}error {errors}" if errors else ""))
 
@@ -1391,12 +1449,13 @@ def timeline_rows(session: Session, start_s=None, end_s=None) -> list:
 
 
 def timeline_text(session: Session, rows) -> str:
+    display = PageIndex([session]).display
     out = [f"session {session.id} {session.service} {session.version} {session.os} start {stamp(session)} UTC"]
     for r in rows:
         t = f"{r['t_ns'] / 1e9:9.3f}s" if not r.get("approximate") else f"~{r['t_ns'] / 1e9:8.3f}s"
         k = r["kind"]
         if k == "view":
-            out.append(f"{t} VIEW    {r['page']} ({r['view']}, {r['time_spent_ms']} ms)")
+            out.append(f"{t} VIEW    {display(r['page'])} ({r['view']}, {r['time_spent_ms']} ms)")
         elif k == "window":
             out.append(f"{t} WINDOW  {r['window']}: {r['frames']} frames, folded {r['profile_folded']}")
             telemetry = {key: value for key, value in r.items()
@@ -1406,13 +1465,13 @@ def timeline_text(session: Session, rows) -> str:
                 out.append(f"{'':19}" + ", ".join(f"{key} {value}" for key, value in telemetry.items()))
             for name, p in r["pages"].items():
                 jank = ", ".join(f"{j} {n}" for j, n in (p["jank"] or {}).items() if n) or "none"
-                out.append(f"{'':11}         {name}: {p['frames']} frames, ui p95 {p['ui_p95_ms']} ms, shown p95 "
+                out.append(f"{'':11}         {display(name)}: {p['frames']} frames, ui p95 {p['ui_p95_ms']} ms, shown p95 "
                            f"{p['shown_p95_ms']} ms, missed {p['missed_vblanks']}, jank {jank}, unchanged "
                            f"{100 * p['waste_share']:.0f}% of ops")
         elif k == "frame":
             det = f" DETECT {r['detectors']}" if r["detectors"] else ""
             inputs = f" {r['inputs'][1]} UI inputs, first #{r['inputs'][0]}" if r["inputs"] else ""
-            out.append(f"{t} FRAME   {r['frame']} {r['page'].split('>')[-1]} causes {r['causes']}{inputs} ui "
+            out.append(f"{t} FRAME   {r['frame']} {display(r['page'])} causes {r['causes']}{inputs} ui "
                        f"{r['ui_ms']} (layout {r['layout_ms']}) render {r['render_ms']} gpu {gpu_text(r)} shown "
                        f"{r['shown_ms']} ms missed {r['missed']} jank {r['jank']} damage {r['damage_px']}{det}")
             out.append(f"{'':19}window {r['window']} present {r['present_seq']} shown {r['shown_ns']} ns "
@@ -1434,7 +1493,7 @@ def timeline_text(session: Session, rows) -> str:
                        f"{shown}{' estimated' if r['estimated'] else ''}, {len(r['members'])} inputs{det}"
                        + (", gpu lost" if r["gpu_status"] == "lost" else ""))
         elif k == "incident":
-            out.append(f"{t} INCIDENT {r['incident']} {r['detector'] or ''} {incident_context(r)}")
+            out.append(f"{t} INCIDENT {r['incident']} {r['detector'] or ''} {incident_context(r, display)}")
             for top in r["top"][:3]:
                 out.append(f"{'':19}{entry_text(top)}")
         else:
@@ -1562,7 +1621,8 @@ def gpu_text(row):
     return row["gpu_status"] if row["gpu_ms"] is None else row["gpu_ms"]
 
 
-def interaction_text(rows) -> str:
+def interaction_text(rows, sessions) -> str:
+    pages = {s.id: PageIndex([s]) for s in sessions}
     summary = interaction_summary(rows)
     head = table(
         [(s["input"], s["n"], s["p50_ms"], s["p95_ms"], s["max_ms"], s["with_record"], s["queue_ms"], s["ui_ms"],
@@ -1571,17 +1631,18 @@ def interaction_text(rows) -> str:
     )
     lines = [head]
     for r in rows:
+        display = pages[r["session"]].display
         extra = (f" gesture p95 {r['gesture_p95_ms']} ms, {r['frames']} frames, {r['missed']} missed, "
                  f"{r['distance_px']} px") if r["frames"] is not None else ""
         lines.append(f"{r['session'][:8]} {r['input']} #{r['input_seq']} {r['target']} {r['latency_ms']} ms "
-                     f"page {r['page']} window {r['window']} frame {r['frame']} present {r['present_seq']} "
+                     f"page {display(r['page'])} window {r['window']} frame {r['frame']} present {r['present_seq']} "
                      f"shown {r['shown_ns']} ns{extra}")
         if r["record"]:
             phases = " ".join(f"{k} {v}" for k, v in r["ui_phases_ms"].items()) or "-"
             lines.append(f"    queue {r['queue_ms']} | ui {r['ui_ms']} ({phases}) | render {r['render_ms']} | gpu "
                          f"{gpu_text(r)} | present {r['present_ms']} | input-to-shown {r['input_to_shown_ms']} ms")
             if r.get("causes"):
-                lines.append(f"    frame page {r['frame_page']}, causes {r['causes']}, detectors {r['detectors'] or 'none'}")
+                lines.append(f"    frame page {display(r['frame_page'])}, causes {r['causes']}, detectors {r['detectors'] or 'none'}")
             if r.get("present_detector"):
                 lines.append(f"    present detector {r['present_detector']}")
             lines += [f"      {s}" for s in r["sites"]]
@@ -1681,13 +1742,14 @@ def explain_detectors(session, window):
 
 
 def explain_text(session: Session, at_s=None, limit=10) -> str:
+    display = PageIndex([session]).display
     window = int(at_s // 10) if at_s is not None else None
     out = [f"EXPLAIN session {session.id}: {session.service} {session.version} on {session.os}, start "
            f"{stamp(session)} UTC, {session.duration_ns / 1e9:.1f} s, {session.frames} frames, "
            f"refresh {1e9 / session.interval_ns:.0f} Hz"]
     if window is not None:
         out.append(f"scope: window {window} ({window * 10}-{window * 10 + 10} s) around t={at_s:.3f} s")
-    out.append("pages: " + " | ".join(session.page_names()))
+    out.append("pages: " + " | ".join(map(display, session.page_names())))
     if session.problems:
         out += [f"DATA PROBLEM: {p}" for p in session.problems]
 
@@ -1696,14 +1758,14 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
     if not any(detected.values()):
         out.append("none")
     for row in detected["incidents"]:
-        out.append(f"- {row['incident']} {row['detector'] or ''} at {row['t_ns'] / 1e9:.3f} s, {incident_context(row)}")
+        out.append(f"- {row['incident']} {row['detector'] or ''} at {row['t_ns'] / 1e9:.3f} s, {incident_context(row, display)}")
         out.extend(f"    {entry_text(e)}" for e in row["top"][:3])
     for p in detected["detector_presents"][:limit]:
         out.append(f"- DETECT {p['detector']} on window {p['window']} present {p['present_seq']} "
                    f"shown {p['shown_ns']} ns")
     for r in detected["detector_frames"][:limit]:
         out.append(f"- DETECT {r['detectors']} on window {r['window']} frame {r['frame']} at {r['t_ns'] / 1e9:.3f} s, "
-                   f"page {r['page']}, causes {r['causes']}")
+                   f"page {display(r['page'])}, causes {r['causes']}")
         out.extend(f"    {entry_text(e)}" for e in r["top"])
 
     out.append("\n== Findings (site | why | phase | op)")
@@ -1713,7 +1775,7 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
     for i, f in enumerate(found, 1):
         out.append(f"{i}. DEFECT {f['kind']}: {f['site']} | why {f['why']} | phase {f['phase']} | op {f['op']}")
         out.append(f"   {f['detail']}; self {ms(f['self_ns'])} ms, waste {ms(f['waste_ns'])} ms; pages "
-                   f"{', '.join(p.split('>')[-1] for p in f['pages'])}; breaks: {f['principle']}")
+                   f"{', '.join(map(display, f['pages']))}; breaks: {f['principle']}")
 
     grouped = session.names.grouped_bodies()
     if grouped:
@@ -1766,7 +1828,7 @@ def explain_text(session: Session, at_s=None, limit=10) -> str:
             continue
         for name, p in (dig(w, "pages") or {}).items():
             jank = ", ".join(f"{j} {n}" for j, n in (p.get("jank") or {}).items() if n) or "none"
-            out.append(f"window {dig(w, 'window_index')} {name.split('>')[-1]}: {p.get('frames')} frames, ui p95 "
+            out.append(f"window {dig(w, 'window_index')} {display(name)}: {p.get('frames')} frames, ui p95 "
                        f"{(dig(p, 'phases_us.ui.p95') or 0) / 1e3:.2f} ms, gpu p95 "
                        f"{(dig(p, 'phases_us.gpu.p95') or 0) / 1e3:.2f} ms, shown p95 "
                        f"{(dig(p, 'phases_us.shown.p95') or 0) / 1e3:.2f} ms, missed {p.get('missed_vblanks')}, "
@@ -1796,23 +1858,25 @@ def values_of(s) -> dict:
 
 
 def samples_from_profiles(sessions, page=None, window=None) -> list:
+    pages = select_pages(sessions, page)
     out = []
     for session in sessions:
         for s in session.stacks:
             if not in_window(session, s, window):
                 continue
             name = session.names.page(s["page"])
-            if page and not page_matches(name, page):
+            if pages is not None and name not in pages:
                 continue
             out.append((stack_names(session, s), values_of(s), {"page": name}))
     return out
 
 
 def samples_from_records(session, records, interaction=None, page=None) -> list:
+    pages = select_pages([session], page)
     out = []
     for r in records:
         name = session.names.page(r["page"])
-        if page and not page_matches(name, page):
+        if pages is not None and name not in pages:
             continue
         labels = {"page": name, "frame": r["frame"]}
         if interaction:
